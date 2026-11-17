@@ -81,6 +81,7 @@ import {
   type ReviewProjectionIndex,
 } from './layout/text-index.js';
 import {
+  collectSelectedDocxElementContexts,
   hitTestSelectedDocxElementContext,
   type DocxElementContextOptions,
 } from './element-context.js';
@@ -2364,6 +2365,55 @@ export class DocxDocument {
       pageIndex,
       { includeResolved },
     );
+  }
+
+  /**
+   * Enumerate every rendered picture, chart and shape of a page, including
+   * inline resources, in paint order (back to front), with one detached,
+   * structured-cloneable context per occurrence: overlapping and fully
+   * covered occurrences are all listed. No painting is needed. Each context
+   * is the one {@link DocxDocument.getElementContextAt} returns for that
+   * occurrence (same `elementIndex`, `bounds`, `source` and text bounding),
+   * except that `point` is the centre of `bounds` in physical page points.
+   * `bounds` is the axis-aligned extent of the drawing's ink, or of an
+   * inline picture's visible outline (turned as painted and clipped to its
+   * line); enclosing text-box or cell clips are not applied.
+   *
+   * Options and their defaults are those of getElementContextAt: the active
+   * layout view unless `currentDate` / `showTrackedChanges` override it, and
+   * `maxTextCharacters` per context. Pass a small `maxTextCharacters` when only
+   * geometry is needed, as the text of every chart and shape is returned.
+   * Main-thread and worker modes return identical results.
+   *
+   * Naming contract across formats: `collect<Unit>Elements(unitIndex,
+   * options)` returns that format's own element context type, in paint order
+   * (here `DocxElementContext`; `PptxPresentation.collectSlideElements`
+   * returns `PptxElementContext`). `XlsxWorkbook.collectSheetElements` is a
+   * follow-up: it needs drawing bounds in sheet space.
+   */
+  async collectPageElements(
+    pageIndex: number,
+    opts: DocxElementContextOptions = {},
+  ): Promise<DocxElementContext[]> {
+    // Explicit fields only, as in getElementContextAt (#1974).
+    const viewOpts = this._withActiveView({
+      ...(opts.maxTextCharacters === undefined ? {} : { maxTextCharacters: opts.maxTextCharacters }),
+      ...(opts.currentDate === undefined ? {} : { currentDate: opts.currentDate }),
+      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }),
+    });
+    if (this._mode === 'worker') {
+      const res = await this._bridge.request(
+        (id) => ({ type: 'collectElements', id, pageIndex, opts: viewOpts }) satisfies RenderWorkerRequest,
+      );
+      return (res as Extract<RenderWorkerResponse, { type: 'elementsCollected' }>).contexts;
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    const services = runtime.services;
+    if (!services) throw new Error('Document layout services are not initialized');
+    return collectSelectedDocxElementContexts(services, pageIndex, {
+      ...viewOpts,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+    });
   }
 
   /**

@@ -230,6 +230,7 @@ function contextForElement(
   point: DocxPagePoint,
   registry: PaintResourceRegistry,
   maxTextCharacters: number,
+  bounds: DocxElementContext['bounds'] = mappedBounds(geometry),
 ): DocxElementContext | null {
   const elementType = 'drawing' in geometry
     ? drawingType(geometry.drawing)
@@ -269,7 +270,7 @@ function contextForElement(
     elementIndex,
     elementType,
     point: { ...point },
-    bounds: mappedBounds(geometry),
+    bounds,
     source: sourceLocator('drawing' in geometry ? geometry.drawing.source : geometry.source),
     ...(text === undefined ? {} : { text }),
     ...(mimeType === undefined ? {} : { mimeType }),
@@ -303,6 +304,48 @@ export function hitTestDocxElementContext(
     if (context) return context;
   }
   return null;
+}
+
+/** Every image, chart and shape occurrence of the page in paint order: the
+ * same geometry hit testing walks backward (elementGeometryForPage), walked
+ * forward, so overlapping and fully covered occurrences are all reported and
+ * `elementIndex` matches the hit-test context of the same occurrence. Each
+ * context has the bounds hit testing reports (mappedBounds: a drawing's ink
+ * bounds; an inline resource's visible outline, turned and line-clipped)
+ * and `point` at their centre. Enclosing story or cell clips are not applied
+ * to the bounds, so a clipped occurrence can still be listed. */
+export function collectDocxElementContexts(
+  layout: Parameters<typeof elementGeometryForPage>[0],
+  pageIndex: number,
+  registry: PaintResourceRegistry,
+  options: DocxElementContextOptions = {},
+): DocxElementContext[] {
+  const maxTextCharacters = normalizedMax(options.maxTextCharacters);
+  return elementGeometryForPage(layout, pageIndex).flatMap((geometry, index) => {
+    const bounds = mappedBounds(geometry);
+    const point = {
+      xPt: bounds.xPt + bounds.widthPt / 2,
+      yPt: bounds.yPt + bounds.heightPt / 2,
+    };
+    const context = contextForElement(
+      geometry, pageIndex, index, point, registry, maxTextCharacters, bounds,
+    );
+    return context ? [context] : [];
+  });
+}
+
+/** Select the exact layout variant used by paint, then enumerate its occurrences. */
+export function collectSelectedDocxElementContexts(
+  services: LayoutServices,
+  pageIndex: number,
+  options: SelectedDocxElementContextOptions,
+): DocxElementContext[] {
+  const selected = selectDocumentLayoutPage(services, {
+    currentDate: options.currentDate,
+    defaultCurrentDateMs: options.defaultCurrentDateMs,
+    showTrackedChanges: options.showTrackedChanges,
+  }, pageIndex);
+  return collectDocxElementContexts(selected.layout, pageIndex, paintResourceRegistryOf(services), options);
 }
 
 /** Select the exact layout variant used by paint, then hit-test its drawings. */
