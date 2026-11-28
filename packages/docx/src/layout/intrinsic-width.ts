@@ -29,7 +29,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, sliceTextShapeRequest } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, sliceTextShapeRequest, type TextShapeRequest } from './text.js';
 import { wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import type { ParagraphLayoutSource, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -145,7 +145,7 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       request.weight ?? null,
       request.style ?? null,
       request.complexScript ?? false,
-      request.complexScript ? null : request.eastAsiaLanguage ?? null,
+      request.eastAsiaLanguage ?? null,
       request.eastAsiaFontCharset ?? null,
       request.genericFamily ?? null,
       request.letterSpacingPt ?? null,
@@ -153,18 +153,12 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       // Authored §17.3.2.20 languages delimit the pieces of a text sequence
       // (text-sequence.ts language ranges), so production shapes pieces of
       // different languages apart even when neither is admitted to Canvas.
-      // This key partitions exactly as those ranges do (languageKey): w:val
-      // by its effective tag and not at all on a forced complex-script
-      // request, the other axes as written (w:eastAsia above). An untagged
-      // key is unchanged.
-      ...((request.complexScript ? undefined : canvasLanguageTag(request.language)) !== undefined
-        || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined
-        || (!request.complexScript && request.canvasEastAsiaLanguage !== undefined)
-        ? [['lang', (request.complexScript ? undefined : canvasLanguageTag(request.language)) ?? null,
-          request.complexScriptLanguage ?? null,
-          ...(request.scriptClassLanguage !== undefined ? [canvasLanguageTag(request.scriptClassLanguage) ?? ''] : []),
-          // The element-presence East Asian Canvas axis (canvasLanguageAxes).
-          ...(!request.complexScript && request.canvasEastAsiaLanguage !== undefined ? [['ea', request.canvasEastAsiaLanguage]] : [])]] : []),
+      // The key holds the effective Canvas language of each axis (as
+      // scriptSlotLanguage selects it): w:val by its effective tag and not at
+      // all on a forced complex-script request, w:bidi by its effective tag,
+      // and the East Asian Canvas axis only where it differs from the
+      // w:eastAsia tag keyed above. An untagged key is unchanged.
+      ...languageKeyPart(request),
     ] : null,
     segment.bold,
     segment.italic,
@@ -876,4 +870,21 @@ export function measureParagraphIntrinsicWidths(
     Math.max(0, minRightPt - minLeftPt + oppositeIndentPt),
   );
   return { minWidthPt, maxWidthPt };
+}
+
+/** The language component of {@link compatibleTextKey}, empty when the request
+ * names no effective Canvas language. */
+function languageKeyPart(request: TextShapeRequest): unknown[] {
+  const western = request.complexScript ? undefined : canvasLanguageTag(request.language);
+  const bidi = canvasLanguageTag(request.complexScriptLanguage);
+  const scriptClass = request.scriptClassLanguage;
+  const eastAsiaCanvas = !request.complexScript && scriptClass === undefined
+    && request.canvasEastAsiaLanguage !== undefined
+    && canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) !== canvasLanguageTag(request.eastAsiaLanguage)
+    ? canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null : undefined;
+  if (western === undefined && bidi === undefined && scriptClass === undefined
+    && eastAsiaCanvas === undefined) return [];
+  return [['lang', western ?? null, bidi ?? null,
+    ...(scriptClass !== undefined ? [canvasLanguageTag(scriptClass) ?? ''] : []),
+    ...(eastAsiaCanvas !== undefined ? [['ea', eastAsiaCanvas]] : [])]];
 }

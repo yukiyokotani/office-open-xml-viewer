@@ -1506,7 +1506,7 @@ function pushLanguagePiece(
     style,
     complexScript: cs,
     fontHint: r.fontHint,
-    eastAsiaLanguage: cs ? undefined : r.langEastAsia,
+    eastAsiaLanguage: r.langEastAsia,
     // §17.3.2.20 languages of the other slots, present only when authored so
     // runs without a language keep their requests and cache keys.
     ...(r.lang ? { language: r.lang } : {}),

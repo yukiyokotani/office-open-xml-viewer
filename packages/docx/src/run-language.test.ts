@@ -715,6 +715,36 @@ describe('Canvas lang at measure and paint', () => {
     expect(await drawn({ langEastAsiaAutomatic: true } as Partial<DocxTextRun>)).toEqual(['\u0633\u0644\u0627\u0645']);
   });
 
+  it('keeps Arabic joining across runs whose automatic w:bidi names no Canvas language', async () => {
+    const drawn = async (second: Partial<DocxTextRun>) => {
+      const { canvas, draws } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf([
+        run('\u0633\u0644', { cs: true, langBidi: 'x-none' }),
+        run('\u0627\u0645', { cs: true, langBidi: 'x-none', ...second }),
+      ]), canvas, 0, { dpr: 1, width: 600 });
+      return draws.map(draw => draw.text);
+    };
+    expect(await drawn({})).toEqual(['\u0633\u0644\u0627\u0645']);
+    expect(await drawn({ langBidiAutomatic: true } as Partial<DocxTextRun>)).toEqual(['\u0633\u0644\u0627\u0645']);
+  });
+
+  it('keeps each forced complex-script run\'s regional East Asian value for punctuation layout', async () => {
+    const lines = async (firstRegion: string, secondRegion: string) => {
+      const { canvas, draws } = recordingCanvas();
+      const document = documentOf([
+        run('\u0633 ', { cs: true, langBidi: 'ar-sa', langEastAsia: firstRegion, fontSize: 25 }),
+        run('\u0628\u062f!', { cs: true, langBidi: 'ar-sa', langEastAsia: secondRegion, fontSize: 25 }),
+      ]);
+      document.section.pageWidth = 55;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 55 });
+      return draws.map(draw => draw.text);
+    };
+    // Each run's own region decides whether its trailing '!' hangs (§17.3.1.21),
+    // so swapping the regions swaps the line structure.
+    expect(await lines('ja-jp', 'zh-cn')).toEqual(['\u0628\u062f!', '\u0633', ' ']);
+    expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f!']);
+  });
+
   it('keeps Arabic joining across script-class tags that differ only in spelling', async () => {
     const drawn = async (secondClass: string) => {
       const { canvas, draws } = recordingCanvas();
@@ -763,6 +793,16 @@ describe('Canvas lang at measure and paint', () => {
       ruby: { text: 'abcde', fontSizePt: FONT_PX / 2 },
     })]), canvas, 0, { dpr: 1, width: 600 });
     expect(draws.some(draw => draw.text.includes('a'))).toBe(true);
+    expect(langHelperCalls.count).toBe(0);
+  });
+
+  it('takes the direct path for untagged vertical text: no helper call', async () => {
+    const { canvas, draws } = recordingCanvas();
+    const document = documentOf([run('\u304b')]);
+    (document.section as unknown as Record<string, unknown>).textDirection = 'tbRl';
+    langHelperCalls.count = 0;
+    await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 600 });
+    expect(draws.length).toBeGreaterThan(0);
     expect(langHelperCalls.count).toBe(0);
   });
 

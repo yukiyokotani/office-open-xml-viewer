@@ -143,23 +143,28 @@ export interface SequenceLanguages {
  * bidi digit rule read them raw. */
 function languageKey(run: SequenceRun): string {
   // A run forced onto the complex-script slot (§17.3.2.7 w:cs, §17.3.2.30
-  // w:rtl) takes only the w:bidi language: neither the w:val nor the
-  // w:eastAsia axis (nor its automatic flag) can change how it shapes, so
-  // they never partition its sequence.
+  // w:rtl) never uses the w:val language or the East Asian Canvas axis.
   const forced = run.cs === true || run.rtl === true;
   const western = forced ? undefined : canvasLanguageTag(run.lang);
-  const eastAsia = forced ? undefined : run.langEastAsia;
-  if (western === undefined && eastAsia === undefined && run.langBidi === undefined
+  if (western === undefined && run.langEastAsia === undefined && run.langBidi === undefined
     && run.langScriptClass === undefined) return '';
-  const eastAsiaAutomatic = !forced && run.langEastAsiaAutomatic === true;
-  return JSON.stringify([western ?? null, eastAsia ?? null, run.langBidi ?? null,
+  // An automatic axis (§17.3.2.20 element presence) changes shaping only
+  // through the Canvas language its slot would select (scriptSlotLanguage):
+  // it withholds a tag that would otherwise name a language, and a script-class
+  // language outranks both axes. The flag enters the key only then.
+  const axesApply = run.langScriptClass === undefined;
+  const eastAsiaAutomatic = axesApply && !forced && run.langEastAsiaAutomatic === true
+    && canvasLanguageTag(run.langEastAsia) !== undefined;
+  const bidiAutomatic = axesApply && run.langBidiAutomatic === true
+    && canvasLanguageTag(run.langBidi) !== undefined;
+  // w:eastAsia and w:bidi stay as written: regional font selection,
+  // punctuation layout and the bidi digit rule read them raw.
+  return JSON.stringify([western ?? null, run.langEastAsia ?? null, run.langBidi ?? null,
     // The class language by its effective tag (canvasLanguageTag), so
     // equivalent spellings (ar-SA, AR-sa) are one state; an explicit empty
     // class names none and stays '' (it outranks the other axes).
     run.langScriptClass === undefined ? null : canvasLanguageTag(run.langScriptClass) ?? '',
-    // The element-presence automatic axes (ParagraphTextFacts), only when set.
-    ...(eastAsiaAutomatic || run.langBidiAutomatic
-      ? [eastAsiaAutomatic, run.langBidiAutomatic === true] : [])]);
+    ...(eastAsiaAutomatic || bidiAutomatic ? [eastAsiaAutomatic, bidiAutomatic] : [])]);
 }
 
 /** Whether a grapheme cluster boundary at `offset` of `text` can be
