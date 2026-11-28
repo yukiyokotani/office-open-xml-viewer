@@ -1425,11 +1425,17 @@ test('a locked stale registration blocks only destinations in the directory of i
     git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'old-parent/kept'), revision);
     git(candidate, 'worktree', 'lock', join(scratch, 'old-parent/kept'));
     renameSync(join(scratch, 'old-parent'), join(scratch, 'old-parent-moved'));
-    symlinkSync(join(scratch, 'missing-target'), join(scratch, 'old-parent'));
-    assert.equal(
-      createBaselineWorktree({ source: candidate, destination: join(scratch, 'elsewhere/base2'), base: revision }).worktree,
-      join(scratch, 'elsewhere/base2'),
-    );
+    symlinkSync(join(scratch, 'elsewhere/target'), join(scratch, 'old-parent'));
+    // The link could be made to resolve into a new baseline (here
+    // elsewhere/target/kept), so a locked path through a symlink blocks every
+    // destination, unrelated ones included.
+    for (const destination of [join(scratch, 'elsewhere/target/kept'), join(scratch, 'elsewhere/base2')]) {
+      assert.throws(
+        () => createBaselineWorktree({ source: candidate, destination, base: revision }),
+        /stale worktree registration/,
+      );
+    }
+    assert.equal(existsSync(join(scratch, 'elsewhere/target')), false);
     assert.throws(
       () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'old-parent/kept/x'), base: revision }),
       /dangling symlink/,

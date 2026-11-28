@@ -164,9 +164,22 @@ export function createBaselineWorktree({ source, destination: requested, base })
       }
     }
   };
+  // A symlink on the locked path's way (dangling or not) can be made to
+  // resolve anywhere, including into the destination about to be created, so
+  // such a registration blocks every run.
+  const throughSymlink = (path) => {
+    for (let current = path; dirname(current) !== current; current = dirname(current)) {
+      try {
+        if (lstatSync(current).isSymbolicLink()) return true;
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      }
+    }
+    return false;
+  };
   const stale = records()
     .filter(({ path, prunable, locked }) => (prunable || !exists(path))
-      && (!locked || anchor(path) === anchor(destination)))
+      && (!locked || throughSymlink(path) || anchor(path) === anchor(destination)))
     .map(({ path }) => path);
   if (stale.length > 0) {
     throw new Error(
