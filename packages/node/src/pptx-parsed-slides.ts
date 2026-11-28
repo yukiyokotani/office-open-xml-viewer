@@ -17,7 +17,9 @@ export function isParsedPptxSlide(slide: object): boolean {
 /** Set the row sizing of every table a slide paints (TableElement.rowHeightRule),
  * as data, so a copy of the model (structuredClone, JSON) keeps it and a
  * provider that omits the field gets it. The session applies the rule of the
- * source option that claimed the input. The renderer paints a slide's
+ * source option that claimed the input; it replaces whatever rule the
+ * provider's table carried, an explicit `contentGrows` included, as the
+ * browser renderer's source rule does (TableRowHeightRule). The renderer paints a slide's
  * elements and, in place of a failed equation branch, that element's own
  * fallback elements; it never descends into a fallback's fallback, so those
  * two levels are the ones set, without recursion. */

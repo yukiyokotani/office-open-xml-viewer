@@ -8156,7 +8156,7 @@ export function renderTableWithLayoutMemo(
   //   of its producer's model (`rowHeightRule: 'fixedUnlessSlack'` on the
   //   table, or `rc.tableRowHeightRule` for every table of a slide, set from
   //   the source option that claimed the input, so a provider need not mark
-  //   its tables). For OpenDocument presentations, row heights are
+  //   its tables; the source rule wins over a table's own `contentGrows`). For OpenDocument presentations, row heights are
   //   style:row-height (fixed, OpenDocument 1.3 Part 3 §20.348) or
   //   style:min-row-height, and LibreOffice's growth of either is not
   //   measured here;

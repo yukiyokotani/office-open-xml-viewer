@@ -286,17 +286,39 @@ pub struct TableElement {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rtl: bool,
     /// How the renderer sizes the rows (TableRowHeightRule). A producer whose
-    /// row heights are not DrawingML `a:tr@h` minima sets FixedUnlessSlack.
-    /// Skipped when ContentGrows (the default).
+    /// row heights are not DrawingML `a:tr@h` minima sets FixedUnlessSlack. A
+    /// rule set by the source option that claimed the input wins over this
+    /// field. Skipped when ContentGrows (the default).
     #[serde(default, skip_serializing_if = "TableRowHeightRule::is_content_grows")]
     pub row_height_rule: TableRowHeightRule,
 }
 
-/// Row sizing of a table, named for its behaviour. `ContentGrows`: each row
-/// is max(its authored height, its content), PowerPoint's rule for `a:tr@h`.
-/// `FixedUnlessSlack`: a positive row grows to its content only when the
-/// graphic frame is taller than the row sum, for producers whose row heights
-/// are fixed or minimum heights of their own model.
+/// Row sizing of a table.
+///
+/// `ContentGrows` (the default): each row is max(its `a:tr@h`, the height its
+/// cells' text needs), PowerPoint's rule; the graphic-frame height takes no
+/// part. A merged cell's deficit goes to the last row it spans.
+///
+/// `FixedUnlessSlack`, for producers whose row heights are fixed or minimum
+/// heights of their own model: a positive row grows to its cells' text only
+/// when the graphic frame is taller than the sum of the row heights; a
+/// zero-height row always takes its content height. A merged cell is sized
+/// when the frame has that slack or when any row it spans has zero height,
+/// and its deficit is then spread evenly over all the rows it spans,
+/// positive rows included, so a merge over a zero-height row can grow
+/// positive rows without frame slack. In a cell whose rows are all positive,
+/// a line without explicit line spacing is measured by its text size rather
+/// than its line box.
+///
+/// Cells whose text is not effectively horizontal (rotated, stacked or
+/// unknown `vert`), warped (`prstTxWarp` other than textNoShape) or set in
+/// several columns (`numCol` > 1) follow `FixedUnlessSlack` in every table,
+/// and shrink-to-fit cells never grow a row.
+///
+/// Precedence: a model source option may set a rule for every table of its
+/// slides (the `odp` option sets `FixedUnlessSlack`). That rule wins over the
+/// table's own `row_height_rule`, an explicit `ContentGrows` included; the Node
+/// session writes the winning rule into each table of the model it returns.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
