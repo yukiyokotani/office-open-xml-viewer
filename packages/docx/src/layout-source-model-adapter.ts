@@ -578,25 +578,17 @@ function buildLayoutSourceModelAdapter(
       carriesRunLanguage = paragraphFactsNameRunLanguage(paragraph);
     }
     let publicRunIndex = 0;
-    const publicAnchorBridge = (run: (typeof retained.runs)[number], authoredRunIndex: number) => {
+    // One mapping callback per paragraph. The language fact, where it is still
+    // open, is read from each public run as this one iteration reaches it (no
+    // pass of its own).
+    const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
       if (run.type === 'unavailableDrawing') return null;
       const publicRun = paragraph.runs[publicRunIndex++];
+      if (collectRunLanguage && !carriesRunLanguage) carriesRunLanguage = runNamesLanguage(publicRun);
       return publicRun
         ? privateInput.bodyModelGateway.publicAnchorBridge(publicRun, source, authoredRunIndex)
         : null;
-    };
-    // The language fact, where it is still open, is read from each public run
-    // as this one iteration reaches it (no pass of its own); otherwise the
-    // iteration is the one before languages.
-    const publicAnchorBridges = collectRunLanguage && !carriesRunLanguage
-      ? retained.runs.map((run, authoredRunIndex) => {
-        const bridge = publicAnchorBridge(run, authoredRunIndex);
-        if (!carriesRunLanguage && run.type !== 'unavailableDrawing') {
-          carriesRunLanguage = runNamesLanguage(paragraph.runs[publicRunIndex - 1]);
-        }
-        return bridge;
-      })
-      : retained.runs.map(publicAnchorBridge);
+    });
     paragraphFacts.push(Object.freeze({
       source: deepFreezePlainData({ ...source, path: [...source.path] }),
       publicAnchorBridges: Object.freeze(publicAnchorBridges),

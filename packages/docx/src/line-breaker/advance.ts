@@ -335,7 +335,7 @@ export function slicedTextMetadata(
     autoSpaceLeadingPx: start === 0 ? seg.autoSpaceLeadingPx : undefined,
     noBreakRanges: slicedNoBreakRanges(seg, start, end),
     explicitBreaks: sliceTextBreakWindow(seg.explicitBreaks, start, end),
-    optionalHyphenBreaks: slicedOptionalHyphenBreaks(seg, start, end),
+    optionalHyphenBreaks: seg.optionalHyphenBreaks ? slicedOptionalHyphenBreaks(seg, start, end) : undefined,
   };
 }
 

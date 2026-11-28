@@ -1291,7 +1291,7 @@ function scriptSlot(
   eastAsiaFontCharset: string | undefined,
 ): FontScriptSlot {
   const hintedEastAsia = hint === 'eastAsia';
-  const chinese = isChineseLanguage(eastAsiaLanguage);
+  const chinese = eastAsiaLanguage !== undefined && isChineseLanguage(eastAsiaLanguage);
   const chineseCharset = CHINESE_CHARSET.test(eastAsiaFontCharset?.trim() ?? '');
   let tableSlot: Exclude<FontScriptSlot, 'complexScript'> = 'highAnsi';
   // ECMA-376 §17.3.2.26 assigns the Hebrew/Arabic-family ranges to the ASCII
