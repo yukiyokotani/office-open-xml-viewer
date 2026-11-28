@@ -84,10 +84,11 @@ export function documentRenderCapabilities(
     // (paragraph mark, numbering level, inline object host), not by testing
     // every enumerated property name.
     if (!carriesRunLanguage) {
-      carriesRunLanguage = (isLanguageRunRecord(record) && recordNamesRunLanguage(record))
-        || factsNameRunLanguage(record.paragraphMarkFontFacts)
-        || factsNameRunLanguage(record.fontFacts)
-        || factsNameRunLanguage(record.__inlineObjectFontFacts);
+      // (Field reads first: an object without such a field makes no call.)
+      carriesRunLanguage = (record.type !== undefined && isLanguageRunRecord(record) && recordNamesRunLanguage(record))
+        || (record.paragraphMarkFontFacts !== undefined && factsNameRunLanguage(record.paragraphMarkFontFacts))
+        || (record.fontFacts !== undefined && factsNameRunLanguage(record.fontFacts))
+        || (record.__inlineObjectFontFacts !== undefined && factsNameRunLanguage(record.__inlineObjectFontFacts));
     }
     for (const key of Object.keys(record)) {
       const field = record[key];

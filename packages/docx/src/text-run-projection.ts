@@ -61,7 +61,7 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  return {
+  const run: DocxTextRunInfo = {
     source: {
       story: geometry.source.story,
       storyInstance: geometry.source.storyInstance,
@@ -97,7 +97,6 @@ function projectTextRun(
     fontSize: placement.fontSizePt * blockScale,
     font,
     ...(reference ? { referenceFont: reference } : {}),
-    ...(placement.fontRoute.lang !== undefined ? { lang: placement.fontRoute.lang } : {}),
     ...(letterSpacingPt !== 0
       ? { letterSpacingPx: letterSpacingPt * inlineScale }
       : {}),
@@ -105,6 +104,9 @@ function projectTextRun(
     ...(placement.hyperlink ? { hyperlink: placement.hyperlink } : {}),
     ...(placement.tateChuYoko ? { eastAsianVert: true } : {}),
   };
+  // (The Canvas language the run was drawn in, only where one was applied.)
+  if (placement.fontRoute.lang !== undefined) run.lang = placement.fontRoute.lang;
+  return run;
 }
 
 export function textRunsForPage(

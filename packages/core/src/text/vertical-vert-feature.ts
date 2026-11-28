@@ -7,7 +7,7 @@ interface ProbeState {
   cache: Map<string, boolean>;
   /** Results probed in a caller's Canvas language, apart from {@link cache}
    * and bounded by {@link VERT_PROBE_LANGUAGE_CACHE_LIMIT}. */
-  languageCache: Map<string, boolean>;
+  languageCache?: Map<string, boolean>;
   epoch: number;
 }
 
@@ -176,11 +176,11 @@ function probeState(doc: Document): ProbeState {
     opacity: '0',
     pointerEvents: 'none',
   });
-  const state: ProbeState = { canvas, cache: new Map(), languageCache: new Map(), epoch: 0 };
+  const state: ProbeState = { canvas, cache: new Map(), epoch: 0 };
   const invalidate = () => {
     state.epoch += 1;
     state.cache.clear();
-    state.languageCache.clear();
+    state.languageCache?.clear();
   };
   doc.fonts?.addEventListener?.('loadingdone', invalidate);
   doc.fonts?.addEventListener?.('loadingerror', invalidate);
@@ -302,7 +302,7 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
   const key = lang === undefined
     ? `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`
     : `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
-  const cache = lang === undefined ? state.cache : state.languageCache;
+  const cache = lang === undefined ? state.cache : (state.languageCache ??= new Map());
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
 

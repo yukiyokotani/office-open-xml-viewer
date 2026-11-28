@@ -182,11 +182,6 @@ function addMarkLanguageFields(
   if (facts.langScriptClass !== undefined) input.scriptClassLanguage = facts.langScriptClass;
 }
 
-/** Whether run properties name a language {@link addMarkLanguageFields} adds. */
-const markNamesLanguage = (facts: Readonly<InternalRunSlotMetadata>): boolean =>
-  facts.lang !== undefined || facts.langBidi !== undefined || facts.langEastAsiaAutomatic === true
-  || facts.langScriptClass !== undefined;
-
 function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
   return value === 'start' || value === 'end' || value === 'center';
 }
@@ -1761,7 +1756,11 @@ export function numberingMarkerShapeInput(
     // not evidence for generated numbering glyphs.
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
   };
-  if (facts && markNamesLanguage(facts)) addMarkLanguageFields(input, facts);
+  // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
+  if (facts && (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined)) {
+    addMarkLanguageFields(input, facts);
+  }
   return Object.freeze(input);
 }
 
@@ -1843,7 +1842,10 @@ function nonContentRunShapeInput(
     // Paragraph marks likewise have no measured zero-threshold evidence.
     kerning: wordKerningApplies(fontSizePt, facts.kerning, 'size-comparison'),
   };
-  if (markNamesLanguage(facts)) addMarkLanguageFields(input, facts);
+  if (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined) {
+    addMarkLanguageFields(input, facts);
+  }
   return Object.freeze(input);
 }
 

@@ -547,6 +547,100 @@ function spaceLanguageStateRequest(request: Readonly<TextShapeRequest>, text: st
   return space < 0 ? request : textShapeRequestAtStart(sliceTextShapeRequest(request, space, space + 1));
 }
 
+/** Whether `request` names a language state the width-balance metric key
+ * must separate (field reads first: text naming no language takes no tag
+ * work). */
+function widthBalanceRequestNamesLanguage(request: Readonly<TextShapeRequest>): boolean {
+  return request.canvasLanguagePin !== undefined || request.eastAsiaLanguage !== undefined
+    || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined
+    || (request.language !== undefined && canvasLanguageTag(request.language) !== undefined);
+}
+
+/** The metric-key suffix of a request naming a language. Both probes shape in
+ * the request's language state: each through the acquired route decision of
+ * its slot group when the request retains one, else by that slot's
+ * section 17.3.2.20 axis. w:val enters as its effective tag (x-none and
+ * ill-formed tags shape as untagged); w:eastAsia stays raw, as regional font
+ * resolution reads it. The ideographic-cell probe shapes in the effective
+ * Canvas East Asian axis: an automatic w:eastAsia (canvasEastAsiaLanguage
+ * null) keeps the regional tag for fonts but shapes untagged, so it is keyed
+ * apart from an explicit tag of the same value. */
+function widthBalanceLanguageKeySuffix(request: Readonly<TextShapeRequest>): string {
+  return '|' + JSON.stringify([canvasLanguageTag(request.language) ?? null, request.eastAsiaLanguage ?? null,
+    request.canvasLanguagePin?.group ?? null, request.canvasLanguagePin?.route ?? null,
+    request.canvasLanguagePin?.lang ?? null,
+    ...(request.scriptClassLanguage !== undefined ? [request.scriptClassLanguage] : []),
+    ...(request.canvasEastAsiaLanguage !== undefined
+      ? ['ea', canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null] : [])]);
+}
+
+/** Natural space of `segment` in the language state of `request`, cached by
+ * the same key as the owner's metric. Text crossing language ranges only. */
+function widthBalanceRangeNaturalSpace(
+  segment: LayoutTextSeg,
+  request: Readonly<TextShapeRequest>,
+  cache: Map<string, number>,
+): number {
+  const fontSizePt = calcEffectiveFontPx(segment, 1);
+  let key = [
+    segment.textLayoutService!.fingerprint,
+    segment.fontRoute?.fingerprint ?? 'implicit-latin',
+    segment.eaFloorRoute?.fingerprint ?? 'implicit-east-asia',
+    fontSizePt,
+    segment.bold ? 700 : 400,
+    segment.italic ? 'italic' : 'normal',
+    segment.kerning ?? 'none',
+  ].join('|');
+  if (widthBalanceRequestNamesLanguage(request)) key += widthBalanceLanguageKeySuffix(request);
+  let natural = cache.get(key);
+  if (natural === undefined) {
+    cache.set(key, natural = segment.textLayoutService!.shape({
+      ...independentTextShapeRequest(request, ' '),
+      fontSizePt,
+      measure: true,
+      clusterGeometry: false,
+    }).advancePt);
+  }
+  return natural;
+}
+
+/** Text crossing language ranges: the adjustment of each run of spaces of one
+ * range, which replaces that range's own natural space with the owner's half
+ * cell (a seam between the spaces may change the natural advance, as a colour
+ * seam there would leave each space's own). Undefined where every space takes
+ * the owner's adjustment. */
+function widthBalanceSpaceAdjustmentPartsOf(
+  segment: LayoutTextSeg,
+  ownerAdjustmentPt: number,
+  cache: Map<string, number>,
+): LayoutTextSeg['widthBalanceSpaceAdjustmentParts'] {
+  const request = segment.textShapeRequest!;
+  const ranges = request.languageRanges!;
+  const offset = request.substituteContext?.offset ?? 0;
+  const first = segment.text.indexOf(' ');
+  if (first < 0) return undefined;
+  const target = ownerAdjustmentPt
+    + widthBalanceRangeNaturalSpace(segment, spaceLanguageStateRequest(request, segment.text), cache);
+  const parts: Array<Readonly<{ end: number; adjustmentPt: number }>> = [];
+  let differs = false;
+  for (let index = first; index < segment.text.length; index += 1) {
+    if (segment.text[index] !== ' ') continue;
+    const range = languageRangeIndex(ranges, offset + index);
+    let end = index + 1;
+    // The spaces of one range share its natural advance.
+    while (end < segment.text.length && (segment.text[end] !== ' '
+      || languageRangeIndex(ranges, offset + end) === range)) end += 1;
+    const natural = widthBalanceRangeNaturalSpace(
+      segment, textShapeRequestAtStart(sliceTextShapeRequest(request, index, index + 1)), cache);
+    if (!Number.isFinite(natural) || natural < 0) return undefined;
+    const adjustmentPt = target - natural;
+    if (adjustmentPt !== ownerAdjustmentPt) differs = true;
+    parts.push(Object.freeze({ end: offset + end, adjustmentPt }));
+    index = end - 1;
+  }
+  return differs ? Object.freeze(parts) : undefined;
+}
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -723,48 +817,6 @@ export function finalizeBuiltSegments(
     // projection to two-or-more explicitly authored U+0020 spaces. One normal
     // separator remains at its natural proportional advance.
     const metricCache = new Map<string, number>();
-    // The cache key of `segment`'s probes in the language state of `request`.
-    const metricKey = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>, fontSizePt: number): string => {
-      let key = [
-        segment.textLayoutService!.fingerprint,
-        segment.fontRoute?.fingerprint ?? 'implicit-latin',
-        segment.eaFloorRoute?.fingerprint ?? 'implicit-east-asia',
-        fontSizePt,
-        segment.bold ? 700 : 400,
-        segment.italic ? 'italic' : 'normal',
-        segment.kerning ?? 'none',
-      ].join('|');
-      // Both probes shape in the request's language state: each through
-      // the acquired route decision of its slot group when the request
-      // retains one, else by that slot's §17.3.2.20 axis. Keys of requests
-      // without a language are unchanged.
-      // w:val enters as its effective tag (x-none and ill-formed tags shape
-      // as untagged); w:eastAsia stays raw, as regional font resolution
-      // reads it.
-      // The ideographic-cell probe shapes in the effective Canvas East
-      // Asian axis: an automatic w:eastAsia (canvasEastAsiaLanguage null)
-      // keeps the regional tag for fonts but shapes untagged, so it is
-      // keyed apart from an explicit tag of the same value.
-      // (Field reads first: text naming no language takes no tag work.)
-      if (request.canvasLanguagePin !== undefined || request.eastAsiaLanguage !== undefined
-        || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined
-        || (request.language !== undefined && canvasLanguageTag(request.language) !== undefined)) {
-        key += '|' + JSON.stringify([canvasLanguageTag(request.language) ?? null, request.eastAsiaLanguage ?? null,
-          request.canvasLanguagePin?.group ?? null, request.canvasLanguagePin?.route ?? null,
-          request.canvasLanguagePin?.lang ?? null,
-          ...(request.scriptClassLanguage !== undefined ? [request.scriptClassLanguage] : []),
-          ...(request.canvasEastAsiaLanguage !== undefined
-            ? ['ea', canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null] : [])]);
-      }
-      return key;
-    };
-    const naturalSpaceOf = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>, fontSizePt: number): number =>
-      segment.textLayoutService!.shape({
-        ...independentTextShapeRequest(request, ' '),
-        fontSizePt,
-        measure: true,
-        clusterGeometry: false,
-      }).advancePt;
     const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
       const service = segment.textLayoutService;
       const segmentRequest = segment.textShapeRequest;
@@ -774,14 +826,33 @@ export function finalizeBuiltSegments(
       // space (its spaces share one target cell; owner rule), not the
       // segment's first character. Without ranges, the segment's request.
       // Each space of a later range still replaces its own natural advance
-      // (widthBalanceSpaceAdjustmentParts).
+      // (widthBalanceSpaceAdjustmentPartsOf).
       const request = segmentRequest.languageRanges === undefined
         ? segmentRequest : spaceLanguageStateRequest(segmentRequest, segment.text);
       const effectiveFontSizePt = calcEffectiveFontPx(segment, 1);
-      const key = metricKey(segment, request, effectiveFontSizePt);
+      let key = [
+        service.fingerprint,
+        segment.fontRoute?.fingerprint ?? 'implicit-latin',
+        segment.eaFloorRoute?.fingerprint ?? 'implicit-east-asia',
+        effectiveFontSizePt,
+        segment.bold ? 700 : 400,
+        segment.italic ? 'italic' : 'normal',
+        segment.kerning ?? 'none',
+      ].join('|');
+      // Keys of requests without a language are unchanged.
+      if (request.canvasLanguagePin !== undefined || request.eastAsiaLanguage !== undefined
+        || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined
+        || (request.language !== undefined && canvasLanguageTag(request.language) !== undefined)) {
+        key += widthBalanceLanguageKeySuffix(request);
+      }
       const cached = metricCache.get(key);
       if (cached !== undefined) return cached;
-      const naturalSpace = naturalSpaceOf(segment, request, effectiveFontSizePt);
+      const naturalSpace = service.shape({
+        ...independentTextShapeRequest(request, ' '),
+        fontSizePt: effectiveFontSizePt,
+        measure: true,
+        clusterGeometry: false,
+      }).advancePt;
       const ideographicCell = service.shape({
         ...independentTextShapeRequest(request, '\u4e00'),
         fontSizePt: effectiveFontSizePt,
@@ -800,50 +871,9 @@ export function finalizeBuiltSegments(
       metricCache.set(key, adjustmentPt);
       return adjustmentPt;
     };
-    // Natural spaces of text crossing language ranges, by metricKey.
+    // Natural spaces of text crossing language ranges, by metric key;
+    // allocated on the first such segment.
     let naturalSpaceCache: Map<string, number> | undefined;
-    const rangeNaturalSpace = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>): number => {
-      const fontSizePt = calcEffectiveFontPx(segment, 1);
-      const key = metricKey(segment, request, fontSizePt);
-      naturalSpaceCache ??= new Map();
-      let natural = naturalSpaceCache.get(key);
-      if (natural === undefined) naturalSpaceCache.set(key, natural = naturalSpaceOf(segment, request, fontSizePt));
-      return natural;
-    };
-    // Text crossing language ranges: the adjustment of each run of spaces
-    // of one range, which replaces that range's own natural space with the
-    // owner's half cell (a seam between the spaces may change the natural
-    // advance, as a colour seam there would leave each space's own).
-    // Undefined where every space takes the owner's adjustment (always,
-    // without ranges: no call).
-    const adjustmentPartsFor = (
-      segment: LayoutTextSeg,
-      ownerAdjustmentPt: number,
-    ): LayoutTextSeg['widthBalanceSpaceAdjustmentParts'] => {
-      const request = segment.textShapeRequest!;
-      const ranges = request.languageRanges!;
-      const offset = request.substituteContext?.offset ?? 0;
-      const first = segment.text.indexOf(' ');
-      if (first < 0) return undefined;
-      const target = ownerAdjustmentPt + rangeNaturalSpace(segment, spaceLanguageStateRequest(request, segment.text));
-      const parts: Array<Readonly<{ end: number; adjustmentPt: number }>> = [];
-      let differs = false;
-      for (let index = first; index < segment.text.length; index += 1) {
-        if (segment.text[index] !== ' ') continue;
-        const range = languageRangeIndex(ranges, offset + index);
-        let end = index + 1;
-        // The spaces of one range share its natural advance.
-        while (end < segment.text.length && (segment.text[end] !== ' '
-          || languageRangeIndex(ranges, offset + end) === range)) end += 1;
-        const natural = rangeNaturalSpace(segment, textShapeRequestAtStart(sliceTextShapeRequest(request, index, index + 1)));
-        if (!Number.isFinite(natural) || natural < 0) return undefined;
-        const adjustmentPt = target - natural;
-        if (adjustmentPt !== ownerAdjustmentPt) differs = true;
-        parts.push(Object.freeze({ end: offset + end, adjustmentPt }));
-        index = end - 1;
-      }
-      return differs ? Object.freeze(parts) : undefined;
-    };
     let sequence: LayoutTextSeg[] = [];
     let sequenceCount = 0;
     const flushSequence = () => {
@@ -854,7 +884,8 @@ export function finalizeBuiltSegments(
           if (adjustmentPt !== undefined) {
             segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
             if (segment.textShapeRequest?.languageRanges !== undefined) {
-              const parts = adjustmentPartsFor(segment, adjustmentPt);
+              const parts = widthBalanceSpaceAdjustmentPartsOf(
+                segment, adjustmentPt, naturalSpaceCache ??= new Map());
               if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
             }
           }
@@ -1626,9 +1657,9 @@ function pushSegmentPiece(
   // acquired route. (A piece of several units is emitted again unit by unit,
   // each with its own decision.)
   // (Text naming no language, all text without languages, takes the
-  // request as built: one field-read predicate, no route-language helper.)
+  // request as built: inline field reads, no helper call.)
   const textShapeRequest = shaped && shaped.spans.length > 0
-    && textShapeRequestNamesLanguage(unpinnedTextShapeRequest)
+    && (unpinnedTextShapeRequest.language !== undefined || unpinnedTextShapeRequest.eastAsiaLanguage !== undefined || unpinnedTextShapeRequest.complexScriptLanguage !== undefined || unpinnedTextShapeRequest.scriptClassLanguage !== undefined || unpinnedTextShapeRequest.canvasEastAsiaLanguage !== undefined || unpinnedTextShapeRequest.languageRanges !== undefined)
     && (shaped.spans.length === 1
       || (emissionState.crossesLanguageRanges && languageSpanUnits(shaped.spans).length === 1))
     ? withPieceFace(withAcquiredRouteLanguage(unpinnedTextShapeRequest, shaped.spans)) : unpinnedTextShapeRequest;
@@ -2202,7 +2233,7 @@ function emitResolvedTextSegment(
     // (withAcquiredRouteLanguage): every fragment, fit, kashida and pair probe
     // derived from it shapes through the route the piece is painted through.
     textShapeRequest: resolvedSpan && (textShapeRequest.canvasLanguagePin !== undefined
-      || textShapeRequestNamesLanguage(textShapeRequest))
+      || (textShapeRequest.language !== undefined || textShapeRequest.eastAsiaLanguage !== undefined || textShapeRequest.complexScriptLanguage !== undefined || textShapeRequest.scriptClassLanguage !== undefined || textShapeRequest.canvasEastAsiaLanguage !== undefined || textShapeRequest.languageRanges !== undefined))
       ? withPieceFace(withAcquiredRouteLanguage(textShapeRequest, shaped!.spans)) : textShapeRequest,
     ...(resolvedSpan?.substituteScope !== undefined
       ? { substituteScope: resolvedSpan.substituteScope } : {}),

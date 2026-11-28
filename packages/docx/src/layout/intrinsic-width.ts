@@ -158,7 +158,7 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
     const language = languageKeyPart(request);
     if (language !== undefined) requestKey!.push(language);
   }
-  return JSON.stringify([
+  const key: unknown[] = [
     requestKey,
     segment.bold,
     segment.italic,
@@ -180,8 +180,6 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
     segment.widthBalanceGridDeltaFactor ?? null,
     segment.widthBalanceSpaceSequence ?? false,
     segment.widthBalanceSpaceAdjustmentPt ?? null,
-    // (Absent, and keyed as before, without languages.)
-    ...(segment.widthBalanceSpaceAdjustmentParts ? [segment.widthBalanceSpaceAdjustmentParts.map((part) => [part.end, part.adjustmentPt])] : []),
     // The snap-to-character-grid allocator consumes contiguous script blocks.
     // A shaping-compatible Latin→East-Asian seam is therefore still a semantic
     // grid boundary and must survive this intrinsic-only merge. The slot is
@@ -202,7 +200,13 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       segment.ruby.hpsRaisePt ?? null,
     ] : null,
     segment.verticalRun ?? false,
-  ]);
+  ];
+  // Per-range width-balance corrections (text crossing language ranges);
+  // absent, and keyed as before, without languages.
+  if (segment.widthBalanceSpaceAdjustmentParts) {
+    key.push(segment.widthBalanceSpaceAdjustmentParts.map((part) => [part.end, part.adjustmentPt]));
+  }
+  return JSON.stringify(key);
 }
 
 function compatibleText(left: LayoutTextSeg, right: LayoutTextSeg): boolean {
@@ -469,29 +473,28 @@ function measureTextRange(
             ...graphemeClusterOffsets(text),
             text.length,
           ])].sort((a, b) => a - b);
-      const ranges = shapedClusters?.map((cluster) => ({
-        start: cluster.range.start,
-        end: cluster.range.end,
-        naturalWidthPt: segAdvanceWidth(
-          {
-            ...candidate,
-            text: text.slice(cluster.range.start, cluster.range.end),
-            punctuationCompressions: slicedPunctuationCompressions(
-              candidate,
-              cluster.range.start,
-              cluster.range.end,
-            ),
-            // Per-range width-balance corrections (text crossing language
-            // ranges) are read at the cluster's own run-context offset.
-            ...(candidate.widthBalanceSpaceAdjustmentParts && candidate.textShapeRequest
-              ? { textShapeRequest: sliceTextShapeRequest(candidate.textShapeRequest, cluster.range.start, cluster.range.end) }
-              : {}),
-          },
-          cluster.advancePt,
-          characterGrid,
-          1,
-        ),
-      })) ?? boundaries!.slice(0, -1).map((clusterStart, index) => {
+      const ranges = shapedClusters?.map((cluster) => {
+        const piece = {
+          ...candidate,
+          text: text.slice(cluster.range.start, cluster.range.end),
+          punctuationCompressions: slicedPunctuationCompressions(
+            candidate,
+            cluster.range.start,
+            cluster.range.end,
+          ),
+        };
+        // Per-range width-balance corrections (text crossing language
+        // ranges) are read at the cluster's own run-context offset.
+        if (candidate.widthBalanceSpaceAdjustmentParts && candidate.textShapeRequest) {
+          piece.textShapeRequest = sliceTextShapeRequest(
+            candidate.textShapeRequest, cluster.range.start, cluster.range.end);
+        }
+        return {
+          start: cluster.range.start,
+          end: cluster.range.end,
+          naturalWidthPt: segAdvanceWidth(piece, cluster.advancePt, characterGrid, 1),
+        };
+      }) ?? boundaries!.slice(0, -1).map((clusterStart, index) => {
         const clusterEnd = boundaries![index + 1]!;
         const cluster = {
           ...candidate,

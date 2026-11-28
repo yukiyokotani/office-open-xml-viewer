@@ -1693,44 +1693,46 @@ export function performStrNaturalAdvance(
   const { measurement, effectiveFontPx, verticalInkExtra, scale, characterGrid } = operationState;
 
   const start = retainTrailingPunctuationCompression ? s.text.length - text.length : 0;
+  const from = Math.max(0, start);
   const measuredSegment = {
     ...s,
     text,
     punctuationCompressions: slicedPunctuationCompressions(
       s,
-      Math.max(0, start),
-      Math.max(0, start) + text.length,
+      from,
+      from + text.length,
     ),
-    // A suffix whose spaces take per-range width-balance corrections
-    // (text crossing language ranges) reads them at its own run-context
-    // offset, so its request is rebased to the slice. (Other segments, all
-    // text without languages, measure as before languages.)
-    ...(s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest
-      ? { textShapeRequest: sliceTextShapeRequest(s.textShapeRequest, start, start + text.length) } : {}),
   };
+  // A suffix whose spaces take per-range width-balance corrections (text
+  // crossing language ranges) reads them at its own run-context offset, so
+  // its request is rebased to the slice. (Other segments, all text without
+  // languages, measure as before languages.)
+  if (s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest) {
+    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, start, start + text.length);
+  }
   const leading = start <= 0 && text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0;
   if (s.textLayoutService && s.textShapeRequest) {
     const shaped = shapeNativeSourceRequest(s.textLayoutService, {
-      ...sliceTextShapeRequest(s.textShapeRequest, Math.max(0, start), Math.max(0, start) + text.length),
+      ...sliceTextShapeRequest(s.textShapeRequest, from, from + text.length),
       fontSizePt: effectiveFontPx(s),
       measure: true,
       clusterGeometry: false,
     });
     return segAdvanceWidth(
       measuredSegment,
-      shaped.advancePt + verticalInkExtra(s, text, Math.max(0, start)),
+      shaped.advancePt + verticalInkExtra(s, text, from),
       characterGrid,
       scale,
-      condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
+      condensedNaturalClusters(operationState, s, text, from),
     ) + leading;
   }
   const natural = measurement.measureRunText(s, text).width;
   return segAdvanceWidth(
     measuredSegment,
-    natural + verticalInkExtra(s, text, Math.max(0, start)),
+    natural + verticalInkExtra(s, text, from),
     characterGrid,
     scale,
-    condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
+    condensedNaturalClusters(operationState, s, text, from),
   ) + leading;
 }
 

@@ -579,7 +579,7 @@ export function independentTextShapeRequest(
   source: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
-  const request = textShapeRequestAtStart(source);
+  const request = source.languageRanges === undefined ? source : textShapeRequestAtStart(source);
   return { ...request, text, baseDirection: undefined, joinRegisteredGrapheme: undefined, joinRegisteredLatinSlots: undefined,
     registeredLatinPieceText: undefined, faceText: undefined, substituteContext: { text, offset: 0 } };
 }
@@ -619,7 +619,7 @@ export function replaceTextShapeRequest(
   source: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
-  const request = textShapeRequestAtStart(source);
+  const request = source.languageRanges === undefined ? source : textShapeRequestAtStart(source);
   const context = request.substituteContext ?? { text: request.text, offset: 0 };
   return { ...request, text, baseDirection: undefined, joinRegisteredGrapheme: undefined, joinRegisteredLatinSlots: undefined,
     registeredLatinPieceText: undefined, substituteContext: {
@@ -2215,7 +2215,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // (all text of a document without languages) takes no language work
     // below: no slot language, tag or admission call per span.
     const pin = request.canvasLanguagePin;
-    const languageAware = pin !== undefined || textShapeRequestNamesLanguage(request);
+    // (Field reads inline: text without languages calls nothing here.)
+    const languageAware = pin !== undefined || request.language !== undefined
+      || request.eastAsiaLanguage !== undefined || request.complexScriptLanguage !== undefined
+      || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined
+      || request.languageRanges !== undefined;
     // §17.3.2.20 gives the language of the slot's text; it reaches Canvas
     // only where a named face of the route draws all of it. A generic or
     // last-resort fallback face is chosen per content language (CSS Fonts 4

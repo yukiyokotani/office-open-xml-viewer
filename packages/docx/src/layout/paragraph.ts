@@ -1749,7 +1749,9 @@ export function planLine(input: PlanLineInput): LineLayout {
         .filter(([segmentIndex, plan]) => {
           const segment = segments[segmentIndex];
           return segment?.kind === 'text' && (contextualTextFloors(segment, plan.text)
-            || !elongationKeepsRouteLanguage(segment, plan.text));
+            || (segment.textShapeRequest?.canvasLanguagePin?.lang !== undefined
+              && segment.textShapeRequest.canvasLanguagePin.lang !== null
+              && !elongationKeepsRouteLanguage(segment, plan.text)));
         });
       if (floored.length === 0) break;
       for (const [segmentIndex] of floored) excluded.add(segmentIndex);
