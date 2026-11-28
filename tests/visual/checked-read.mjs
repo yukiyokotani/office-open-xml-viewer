@@ -4,6 +4,14 @@ import {
   closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, writeFileSync,
 } from 'node:fs';
 
+/** The self-VRT harness and its baseline command run on POSIX hosts (macOS,
+ * Linux), as CI does; path and symlink handling is not written for Windows. */
+export function assertPosixHost() {
+  if (process.platform === 'win32') {
+    throw new Error('the self-VRT harness supports macOS and Linux hosts only');
+  }
+}
+
 /** Read a whole regular file through one descriptor. The open is non-blocking
  * and refuses a final symlink, and the descriptor is checked with fstat before
  * any read, so a path that turned into a named pipe or device after an earlier

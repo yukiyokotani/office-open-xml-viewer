@@ -6,6 +6,9 @@ must be adjudicated. This file holds the procedures that go with them.
 
 ## Threat model
 
+The harness and its baseline command run on macOS and Linux hosts, as CI
+does; on Windows they refuse to start.
+
 The self-VRT bindings protect against stale or mismatched files and operator
 mistakes: the wrong checkout, a forgotten specimen copy, leftover images,
 gitignored files, symlinked generated directories, and non-regular files such

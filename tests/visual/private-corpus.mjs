@@ -54,7 +54,7 @@ import { createServer } from 'node:http';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { PNG } from 'pngjs';
 import {
-  assertWritableLeaf, isCorpusInput, isCorpusInputPath, readRegularFile, writeRegularFile,
+  assertPosixHost, assertWritableLeaf, isCorpusInput, isCorpusInputPath, readRegularFile, writeRegularFile,
 } from './checked-read.mjs';
 
 const SCHEMA_VERSION = 2;
@@ -690,6 +690,7 @@ function assertExactManifest(actual, expected, path) {
 export function prepareSelfVrtCorpus({
   corpus, format, files, snapshot, selectionDigest, selectedFiles,
 }) {
+  assertPosixHost();
   if (files.length === 0) {
     throw new Error(`${format} ${corpus} corpus is empty; zero-test self-VRT is not coverage`);
   }

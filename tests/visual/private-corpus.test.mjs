@@ -1323,3 +1323,22 @@ test('the checked reader refuses a symlink to a regular file without relying on 
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('a backslash is an ordinary POSIX file-name character for baseline registrations', () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'selfvrt-backslash-')));
+  const candidate = join(scratch, 'candidate');
+  try {
+    mkdirSync(candidate);
+    git(candidate, 'init', '--quiet');
+    writeFileSync(join(candidate, 'README'), 'x');
+    git(candidate, 'add', 'README');
+    git(candidate, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'x');
+    const revision = git(candidate, 'rev-parse', 'HEAD');
+    mkdirSync(join(scratch, 'slash'));
+    git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'slash\\literal'), revision);
+    const { worktree } = createBaselineWorktree({ source: candidate, destination: join(scratch, 'slash/literal'), base: revision });
+    assert.equal(worktree, join(scratch, 'slash/literal'));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

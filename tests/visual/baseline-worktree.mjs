@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isCorpusInputPath, readRegularFile, writeRegularFile } from './checked-read.mjs';
+import { assertPosixHost, isCorpusInputPath, readRegularFile, writeRegularFile } from './checked-read.mjs';
 
 function git(cwd, ...args) {
   return execFileSync('git', ['-C', cwd, ...args], {
@@ -79,12 +79,8 @@ function isInside(path, root) {
   }
 }
 
-// Git prints registrations with forward slashes on every platform.
-function slashed(path) {
-  return path.replaceAll('\\', '/');
-}
-
 export function createBaselineWorktree({ source, destination: requested, base }) {
+  assertPosixHost();
   // A `..` component is resolved lexically by path.resolve but through
   // symlinks by Git, so the two could disagree on the destination: refuse it.
   if (String(requested).split(/[\\/]/).includes('..')) {
@@ -118,9 +114,9 @@ export function createBaselineWorktree({ source, destination: requested, base })
   }
   const copies = changes.map(([, path]) => ({ path, data: readRegularFile(join(from, path)) }));
   const registered = () => git(from, 'worktree', 'list', '--porcelain', '-z').split('\0')
-    .filter((field) => field.startsWith('worktree ')).map((field) => slashed(field.slice('worktree '.length)));
+    .filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
   // Git records the canonical path; the parent may not exist yet.
-  const canonical = () => slashed(canonicalPath(destination));
+  const canonical = () => canonicalPath(destination);
   // A moved worktree keeps its registration at the old path; never create
   // (or later roll back) a destination Git already has registered.
   if (registered().includes(canonical())) {
