@@ -1420,6 +1420,20 @@ test('a locked stale registration blocks only destinations in the directory of i
       );
     }
     assert.equal(existsSync(join(scratch, 'Kept')), false);
+    // A dangling symlink where the locked path's parent used to be does not
+    // break the check for unrelated destinations.
+    git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'old-parent/kept'), revision);
+    git(candidate, 'worktree', 'lock', join(scratch, 'old-parent/kept'));
+    renameSync(join(scratch, 'old-parent'), join(scratch, 'old-parent-moved'));
+    symlinkSync(join(scratch, 'missing-target'), join(scratch, 'old-parent'));
+    assert.equal(
+      createBaselineWorktree({ source: candidate, destination: join(scratch, 'elsewhere/base2'), base: revision }).worktree,
+      join(scratch, 'elsewhere/base2'),
+    );
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'old-parent/kept/x'), base: revision }),
+      /dangling symlink/,
+    );
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /Kept\n/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

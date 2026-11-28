@@ -100,6 +100,16 @@ export function createBaselineWorktree({ source, destination: requested, base })
   if (exists(destination)) {
     throw new Error(`baseline worktree path already exists: ${destination}`);
   }
+  for (let ancestor = dirname(destination); dirname(ancestor) !== ancestor; ancestor = dirname(ancestor)) {
+    if (exists(ancestor)) {
+      try {
+        statSync(ancestor);
+      } catch {
+        throw new Error(`baseline worktree path runs through a dangling symlink: ${ancestor}`);
+      }
+      break;
+    }
+  }
   if (isInside(destination, from)) {
     throw new Error(`baseline worktree must be outside the candidate checkout: ${destination}`);
   }
@@ -141,12 +151,18 @@ export function createBaselineWorktree({ source, destination: requested, base })
   // that path as an ancestor of the destination), so refuse whenever the
   // destination would be created in the same existing directory, decided by
   // identity, as the locked path's nearest existing ancestor.
+  // The nearest ancestor that resolves to an existing directory, following
+  // symlinks as Git does; a dangling link counts as missing.
   const anchor = (path) => {
-    let ancestor = path;
-    while (!exists(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
-    // Follow a symlinked ancestor: Git creates the worktree in its target.
-    const { dev, ino } = statSync(ancestor);
-    return `${dev}:${ino}`;
+    for (let ancestor = path; ; ancestor = dirname(ancestor)) {
+      try {
+        const { dev, ino } = statSync(ancestor);
+        return `${dev}:${ino}`;
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+        if (dirname(ancestor) === ancestor) throw error;
+      }
+    }
   };
   const stale = records()
     .filter(({ path, prunable, locked }) => (prunable || !exists(path))
