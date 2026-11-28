@@ -871,6 +871,11 @@ test('the baseline worktree command creates a new worktree at the base and overw
     assert.equal(existsSync(join(scratch, 'elsewhere')), false);
     assert.equal(worktrees(), 3);
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /unrelated\n/);
+    // An empty directory recreated at the old path does not make the
+    // registration valid again (Git still reports it prunable).
+    mkdirSync(join(scratch, 'unrelated'));
+    assert.throws(() => create('elsewhere'), /stale worktree registration/);
+    rmSync(join(scratch, 'unrelated'), { recursive: true });
     // Back in place, the unrelated registration is valid and survives the
     // failed run below: rollback touches only its own path.
     renameSync(join(scratch, 'unrelated-moved'), join(scratch, 'unrelated'));

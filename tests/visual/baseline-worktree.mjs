@@ -113,8 +113,18 @@ export function createBaselineWorktree({ source, destination: requested, base })
     );
   }
   const copies = changes.map(([, path]) => ({ path, data: readRegularFile(join(from, path)) }));
-  const registered = () => git(from, 'worktree', 'list', '--porcelain', '-z').split('\0')
-    .filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
+  // `git worktree list --porcelain -z`: one record per worktree, each
+  // starting with `worktree <path>`; Git adds `prunable` when the
+  // registration no longer matches a valid worktree there.
+  const records = () => {
+    const list = [];
+    for (const field of git(from, 'worktree', 'list', '--porcelain', '-z').split('\0')) {
+      if (field.startsWith('worktree ')) list.push({ path: field.slice('worktree '.length), prunable: false });
+      else if (field === 'prunable' || field.startsWith('prunable ')) list[list.length - 1].prunable = true;
+    }
+    return list;
+  };
+  const registered = () => records().map(({ path }) => path);
   // Git records the canonical path; the parent may not exist yet.
   const canonical = () => canonicalPath(destination);
   // A moved worktree keeps its registration at the old path; never create
@@ -123,7 +133,7 @@ export function createBaselineWorktree({ source, destination: requested, base })
   // apart from an alias of the destination by any path comparison on a
   // case- or normalization-insensitive file system, so refuse while one
   // exists (fail closed); `git worktree prune` or moving it back clears it.
-  const stale = registered().filter((path) => !exists(path));
+  const stale = records().filter(({ path, prunable }) => prunable || !exists(path)).map(({ path }) => path);
   if (stale.length > 0) {
     throw new Error(
       `Git has a stale worktree registration (${stale.join(', ')}); `
