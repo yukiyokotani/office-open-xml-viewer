@@ -158,7 +158,7 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       // all on a forced complex-script request, w:bidi by its effective tag,
       // and the East Asian Canvas axis only where it differs from the
       // w:eastAsia tag keyed above. An untagged key is unchanged.
-      ...languageKeyPart(request),
+      ...(hasLanguageFields(request) ? languageKeyPart(request) : []),
     ] : null,
     segment.bold,
     segment.italic,
@@ -874,11 +874,18 @@ export function measureParagraphIntrinsicWidths(
 
 /** The language component of {@link compatibleTextKey}, empty when the request
  * names no effective Canvas language. */
+function hasLanguageFields(request: TextShapeRequest): boolean {
+  return request.language !== undefined || request.complexScriptLanguage !== undefined
+    || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined;
+}
+
 function languageKeyPart(request: TextShapeRequest): unknown[] {
   const western = request.complexScript ? undefined : canvasLanguageTag(request.language);
   const bidi = canvasLanguageTag(request.complexScriptLanguage);
   const scriptClass = request.scriptClassLanguage;
-  const eastAsiaCanvas = !request.complexScript && scriptClass === undefined
+  // A forced complex-script request keeps the East Asian slot only through
+  // w:hint="eastAsia" (§17.3.2.26).
+  const eastAsiaCanvas = (!request.complexScript || request.fontHint === 'eastAsia') && scriptClass === undefined
     && request.canvasEastAsiaLanguage !== undefined
     && canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) !== canvasLanguageTag(request.eastAsiaLanguage)
     ? canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null : undefined;

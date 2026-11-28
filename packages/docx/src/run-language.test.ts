@@ -13,7 +13,7 @@ vi.mock('@silurus/ooxml-core/internal/script-preload-accumulator', async (import
     containsHanScript: (text: string) => { scanned.units += text.length; return original.containsHanScript(text); },
   };
 });
-const langHelperCalls = vi.hoisted(() => ({ count: 0 }));
+const langHelperCalls = vi.hoisted(() => ({ count: 0, tagCalls: 0 }));
 vi.mock('@silurus/ooxml-core/internal/canvas-language', async (importOriginal) => {
   const original = await importOriginal<typeof import('@silurus/ooxml-core/internal/canvas-language')>();
   const counted = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
@@ -25,6 +25,16 @@ vi.mock('@silurus/ooxml-core/internal/canvas-language', async (importOriginal) =
     selectCanvasLanguage: counted(original.selectCanvasLanguage),
     restoreCanvasLanguage: counted(original.restoreCanvasLanguage),
     saveCanvasState: counted(original.saveCanvasState),
+  };
+});
+vi.mock('./layout/text.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./layout/text.js')>();
+  return {
+    ...original,
+    canvasLanguageTag: (...args: Parameters<typeof original.canvasLanguageTag>) => {
+      langHelperCalls.tagCalls += 1;
+      return original.canvasLanguageTag(...args);
+    },
   };
 });
 vi.mock('@silurus/ooxml-core', async (importOriginal) => {
@@ -745,6 +755,28 @@ describe('Canvas lang at measure and paint', () => {
     expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f!']);
   });
 
+  it('measures and paints a hinted East Asian forced complex-script run with its automatic axis', async () => {
+    const hinted = { cs: true, fontHint: 'eastAsia', lang: 'en-us', langEastAsia: 'ja-jp' };
+    const automatic = { ...hinted, langEastAsiaAutomatic: true };
+    const explicit = { ...hinted };
+    const kana = (extra: Record<string, unknown>) => run('\u304d', extra);
+    // Alone: the automatic axis selects no Canvas language at measure or paint.
+    const alone = recordingCanvas();
+    await renderDocumentToCanvas(documentOf([kana(automatic)]), alone.canvas, 0, { dpr: 1, width: 600 });
+    expect(alone.draws.map(draw => draw.lang)).toEqual(['inherit']);
+    expect(new Set(alone.measures.filter(m => m.text.includes('\u304d')).map(m => m.lang))).toEqual(new Set(['inherit']));
+    // Adjacent explicit and automatic runs, in both orders: each is measured
+    // and painted in its own language.
+    for (const order of [[explicit, automatic], [automatic, explicit]]) {
+      const { canvas, draws, measures } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf(order.map((extra) => kana(extra))), canvas, 0, { dpr: 1, width: 600 });
+      const expected = order.map((extra) => extra === automatic ? 'inherit' : 'ja-jp');
+      expect(draws.map(draw => draw.lang)).toEqual(expected);
+      expect(draws.map(draw => draw.text)).toEqual(['\u304d', '\u304d']);
+      expect(new Set(measures.filter(m => m.text === '\u304d').map(m => m.lang))).toEqual(new Set(expected));
+    }
+  });
+
   it('keeps Arabic joining across script-class tags that differ only in spelling', async () => {
     const drawn = async (secondClass: string) => {
       const { canvas, draws } = recordingCanvas();
@@ -794,6 +826,36 @@ describe('Canvas lang at measure and paint', () => {
     })]), canvas, 0, { dpr: 1, width: 600 });
     expect(draws.some(draw => draw.text.includes('a'))).toBe(true);
     expect(langHelperCalls.count).toBe(0);
+  });
+
+  it('builds no language key part for untagged intrinsic pieces', () => {
+    const context: ParagraphLayoutContext = {
+      lineGrid: { active: false, pitchPt: null },
+      characterGrid: { active: false, kind: null, pitchPt: null, deltaPt: 0 },
+      rightIndentGrid: { pitchPt: null, paragraphAllowsAdjustment: true },
+      physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
+      lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0, baseRtl: false,
+      isJustified: false, stretchLastLine: false, tabStops: [], hasRuby: false, hasEastAsianText: false,
+      kinsoku: { enabled: true, lineStartForbidden: new Set(), lineEndForbidden: new Set() }, defaultTabPt: 36,
+    };
+    const measure = (runs: DocxTextRun[]) => {
+      const { ctx } = recordingCanvas();
+      const document = documentOf(runs);
+      const services = createLayoutServices(document, { measureContext: ctx as unknown as CanvasRenderingContext2D });
+      langHelperCalls.tagCalls = 0;
+      measureParagraphIntrinsicWidths(
+        document.body[0] as unknown as Parameters<typeof measureParagraphIntrinsicWidths>[0], context, 1000,
+        { context: ctx as unknown as CanvasRenderingContext2D, fontFamilyClasses: {} }, {
+          pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb',
+          documentHasEastAsianText: false, compat: compatProfile({ compatibilityMode: 15 }),
+          layoutServices: services,
+        },
+      );
+      return langHelperCalls.tagCalls;
+    };
+    const untagged = measure([run('plain'), run(' text', { bold: true }), run(' more')]);
+    const tagged = measure([run('plain', { lang: 'sr-rs' }), run(' text', { lang: 'sr-rs', bold: true })]);
+    expect(tagged).toBeGreaterThan(untagged);
   });
 
   it('takes the direct path for untagged vertical text: no helper call', async () => {

@@ -1515,8 +1515,9 @@ function pushLanguagePiece(
     // Untagged pieces (no w:bidi and no automatic w:eastAsia, §17.3.2.20)
     // construct no Canvas-axes object.
     ...(r.langBidi || r.langEastAsiaAutomatic
-      // A request forced onto the complex-script slot takes no East Asian axis.
-      ? canvasLanguageAxes(cs ? { ...r, langEastAsiaAutomatic: false } : r) : {}),
+      // A request forced onto the complex-script slot takes no East Asian
+      // axis, unless w:hint="eastAsia" keeps that slot reachable (§17.3.2.26).
+      ? canvasLanguageAxes(cs && r.fontHint !== 'eastAsia' ? { ...r, langEastAsiaAutomatic: false } : r) : {}),
     ...(r.langScriptClass !== undefined ? { scriptClassLanguage: r.langScriptClass } : {}),
     kerning:
       wordKerningApplies(cs ? csFontSize : base.fontSize, effectiveKerningThreshold),

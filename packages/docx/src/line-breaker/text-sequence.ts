@@ -153,7 +153,10 @@ function languageKey(run: SequenceRun): string {
   // it withholds a tag that would otherwise name a language, and a script-class
   // language outranks both axes. The flag enters the key only then.
   const axesApply = run.langScriptClass === undefined;
-  const eastAsiaAutomatic = axesApply && !forced && run.langEastAsiaAutomatic === true
+  // The East Asian slot stays reachable on a forced run only through
+  // w:hint="eastAsia" (§17.3.2.26), so the flag matters there too.
+  const eastAsiaAutomatic = axesApply && (!forced || run.fontHint === 'eastAsia')
+    && run.langEastAsiaAutomatic === true
     && canvasLanguageTag(run.langEastAsia) !== undefined;
   const bidiAutomatic = axesApply && run.langBidiAutomatic === true
     && canvasLanguageTag(run.langBidi) !== undefined;
