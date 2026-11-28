@@ -5096,61 +5096,6 @@ function segmentBaselineShift(seg: LayoutSegment): number {
   return seg.baseline ? -(seg.baseline / 100000) * seg.sizePx : 0;
 }
 
-/** Each segment's ink (segmentInk), tabs as none, and the tallest unshifted
- * ascent paint seats an ordinary-model line by. A line's ink depends only on
- * its segments' fonts and text, so a line laid out once (a reused table
- * layout, a body laid out again with the ordinary model) is measured once. */
-const lineInkCache = new WeakMap<LayoutLine, {
-  segments: readonly ({ ascent: number; descent: number } | null)[];
-  maxAscent: number;
-}>();
-
-function lineInk(ctx: CanvasRenderingContext2D, line: LayoutLine) {
-  let ink = lineInkCache.get(line);
-  if (ink) return ink;
-  let maxAscent = 0;
-  const segments = line.segments.map((seg) => {
-    if (seg.isTab) return null;
-    let metrics: TextMetrics | null = null;
-    if (!seg.math) {
-      ctx.font = seg.font;
-      metrics = ctx.measureText(seg.text || FONT_BASELINE_SENTINEL);
-    }
-    const segInk = segmentInk(seg, metrics);
-    maxAscent = Math.max(maxAscent, segInk.ascent);
-    return segInk;
-  });
-  lineInkCache.set(line, ink = { segments, maxAscent });
-  return ink;
-}
-
-/**
- * The ink of a line where paint places it, relative to the line top: each
- * segment at the line's reference (`metricAscent` for the metric model, the
- * ordinary baseline otherwise) moved by its fontAlgn offset and its baseline
- * shift, as paint draws it; an equation at the line's first-run offset.
- */
-function placedLineInk(
-  ctx: CanvasRenderingContext2D,
-  line: LayoutLine,
-  lineHeight: number,
-  metricAscent: number | undefined,
-): { top: number; bottom: number } {
-  const ink = lineInk(ctx, line);
-  const reference = metricAscent ?? ordinaryBaselineOffset(lineHeight, ink.maxAscent);
-  const firstOffset = line.segments.find((seg) => !seg.isTab && !seg.math && !!seg.text)?.fontAlgnOffsetPx ?? 0;
-  let top = Infinity;
-  let bottom = -Infinity;
-  line.segments.forEach((seg, index) => {
-    const segInk = ink.segments[index];
-    if (!segInk) return;
-    const baseline = reference + (seg.math ? firstOffset : (seg.fontAlgnOffsetPx ?? 0) + segmentBaselineShift(seg));
-    top = Math.min(top, baseline - segInk.ascent);
-    bottom = Math.max(bottom, baseline + segInk.descent);
-  });
-  return top <= bottom ? { top, bottom } : { top: 0, bottom: 0 };
-}
-
 // Exported (like `layoutParagraph` / `paintHighlight`) so the picture-bullet
 // draw path can be unit-tested against a mock 2D context without standing up a
 // full canvas. Not re-exported from index.ts — module-internal otherwise.
@@ -5375,10 +5320,6 @@ export function renderTextBody(
     totalHeight: number;
     requiredHeight: number;
     metricOk: boolean;
-    /** Growth-rule table cells: placed ink above the block top, which the
-     * block moves down to contain, and the deepest placed ink below it. */
-    inkAbove: number;
-    inkBottom: number;
   } => {
   const bodyDefaultFontSizePx = (body.defaultFontSize ?? 18) * PT_TO_EMU * scale * fontScale;
   const lineSpacingReduction = spacingScale != null
@@ -5395,9 +5336,6 @@ export function renderTextBody(
   // powerpoint-line-metrics.ts) for the body to use it; one body never mixes
   // the two line models.
   let metricOk = metric;
-  // Placed ink bounds of a growth-rule table cell, from the block top.
-  let inkTop = 0;
-  let inkBottom = 0;
 
   // AutoNum counters per list level
   const autoNumCounters = new Map<number, number>();
@@ -5724,15 +5662,6 @@ export function renderTextBody(
       });
       const lineTop = totalHeight + topGap;
       totalHeight += linePx + topGap;
-      // A growth-rule table cell contains the ink where paint places it
-      // (placedLineInk: baseline shift, fontAlgn and, on the ordinary model,
-      // ink that pushes the baseline down), in either line model. The line
-      // advance stays the authored one; only the block's extent grows.
-      if (paintedLineBox && !(tableCell?.inkFits && !measureOnly)) {
-        const placed = placedLineInk(ctx, line, lineHeight, metricAscent);
-        inkTop = Math.min(inkTop, lineTop + placed.top);
-        inkBottom = Math.max(inkBottom, lineTop + placed.bottom);
-      }
       const requiredLineHeight = useResolvedFontMetrics && metricAscent === undefined
         ? Math.max(lineHeight, resolvedFontLine)
         : lineHeight;
@@ -5748,7 +5677,7 @@ export function renderTextBody(
 
   // Ink above the block's top (growth-rule cells): the block moves down by
   // it, and the extent covers the deepest placed ink.
-  return { allLines, totalHeight, requiredHeight, metricOk, inkAbove: Math.max(0, -inkTop), inkBottom };
+  return { allLines, totalHeight, requiredHeight, metricOk };
   }; // end buildLayout
 
   // Try PowerPoint's metric line model first; a body with any face outside
@@ -5762,7 +5691,7 @@ export function renderTextBody(
     }
     return layout;
   };
-  let { allLines, requiredHeight, inkAbove, inkBottom } = layoutAt(1.0);
+  let { allLines, requiredHeight } = layoutAt(1.0);
 
   // ── normAutoFit ──────────────────────────────────────────────────────────
   // ECMA-376 §21.1.2.1.3 gives an omitted fontScale the value 100% and an
@@ -5776,7 +5705,7 @@ export function renderTextBody(
   // Therefore our own text metrics must not manufacture a new scale here.
   if (body.autoFit === 'norm') {
     if (body.fontScale != null && body.fontScale > 0) {
-      if (body.fontScale < 1.0) ({ allLines, requiredHeight, inkAbove, inkBottom } = layoutAt(body.fontScale));
+      if (body.fontScale < 1.0) ({ allLines, requiredHeight } = layoutAt(body.fontScale));
     } else if (body.shrinkOnOverflow && !measureOnly) {
       // ODF style:shrink-to-fit (model sources): LibreOffice stores no scale
       // and derives it while formatting (editeng ImpEditEngine::
@@ -5805,7 +5734,7 @@ export function renderTextBody(
         heightOverflows(lines, height) || lines.some((entry) => lineOverflowsWidth(ctx, entry));
       if (overflows(allLines, requiredHeight)) {
         for (const [font, spacing] of LIBREOFFICE_SHRINK_LEVELS) {
-          ({ allLines, requiredHeight, inkAbove, inkBottom } = layoutAt(font, spacing));
+          ({ allLines, requiredHeight } = layoutAt(font, spacing));
           if (!overflows(allLines, requiredHeight)) break;
         }
       }
@@ -5816,12 +5745,19 @@ export function renderTextBody(
   // Used by renderTable to grow rows to fit their tallest cell (observed
   // PowerPoint behaviour; ECMA-376 §21.1.3.18 only defines the row height).
   // Returns padding + laid-out text height.
-  // A growth-rule cell also holds its placed ink (zero otherwise).
   if (measureOnly) {
-    if (tableCell?.measured) {
-      tableCell.measured.inkFits = inkAbove === 0 && inkBottom <= metricBlockAnchorHeight(allLines, requiredHeight);
-    }
-    return tPad + inkAbove + Math.max(requiredHeight, inkBottom) + bPad;
+    // A growth-rule table cell holds its line boxes, and below the last one
+    // the last line's natural descent where that reaches further: PowerPoint
+    // for Mac control6 (Arial 20pt, a:tr@h 24pt, zero margins) grows two
+    // lines at exact 16pt to 32.55pt, the two 16pt boxes less the last
+    // line's spaced descent (4pt) plus its natural one (4.555pt), the same
+    // block the vertical anchor places (metricBlockAnchorHeight). Glyph ink
+    // takes no part: ink above the first box (-2.31pt; "ÂÊ" at exact 14pt,
+    // -6.88pt) and a subscript's ink below the row (26.74pt in a 24pt row)
+    // overflow the row there.
+    return tPad + (paintedLineBox
+      ? Math.max(requiredHeight, metricBlockAnchorHeight(allLines, requiredHeight))
+      : requiredHeight) + bPad;
   }
 
   // ── anchor="b" with bh=0: auto-height growing upward from by ────────────
@@ -5867,12 +5803,7 @@ export function renderTextBody(
     }
     return tallest;
   })();
-  const lineAnchorHeight = columnedHeight ?? metricBlockAnchorHeight(allLines, requiredHeight);
-  // A growth-rule table cell anchors the block that contains its placed ink
-  // (the same extent it was sized by); the lines start below the ink above.
-  const anchorHeight = paintedLineBox
-    ? inkAbove + Math.max(lineAnchorHeight, inkBottom)
-    : lineAnchorHeight;
+  const anchorHeight = columnedHeight ?? metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
   const contentH = Math.max(0, effectiveBh - tPad - bPad);
   if (anchor === 'ctr') {
@@ -5884,7 +5815,6 @@ export function renderTextBody(
   } else {
     cursorY = effectiveBy + tPad;
   }
-  cursorY += inkAbove;
 
   // ── Pass 2: render ───────────────────────────────────────────────────────
   ctx.save();
@@ -7938,12 +7868,7 @@ interface TableCellText {
   layouts?: TableLayoutAccess;
   /** A growth-rule cell: size and paint by the painted line box. */
   paintedLineBox?: boolean;
-  /** Row sizing writes whether the cell's placed ink stayed inside its
-   * line boxes (measureOnly). */
-  measured?: { inkFits?: boolean };
-  /** Paint of a cell whose sizing found `inkFits`: the same inputs place the
-   * ink the same way, so it is not measured again. */
-  inkFits?: boolean;
+
 }
 
 /** A cell's view of the memo: `record` is true for row sizing of a cell
@@ -8236,25 +8161,11 @@ export function renderTableWithLayoutMemo(
 
   // Row sizing records the layouts of growth-rule cells for the paint below
   // (tableParagraphLayout).
-  // Cells whose sizing found their placed ink inside their line boxes: the
-  // paint, with the same inputs, need not measure the ink again.
-  const inkFits = new Set<TableCell>();
-  const sizingInput = (earlierRule: boolean, cell: TableCell): TableCellText | undefined => {
-    if (earlierRule) return undefined;
-    const input: TableCellText = { layouts: { memo, record: true }, paintedLineBox: true, measured: {} };
-    pendingInk.set(input, cell);
-    return input;
-  };
-  const pendingInk = new Map<TableCellText, TableCell>();
-  const settleInk = (input: TableCellText | undefined): void => {
-    const cell = input && pendingInk.get(input);
-    if (!cell || !input) return;
-    pendingInk.delete(input);
-    if (input.measured?.inkFits) inkFits.add(cell);
-  };
-  const paintInput = (cell: TableCell, body: TextBody): TableCellText => ({
+  const sizingInput = (earlierRule: boolean): TableCellText | undefined =>
+    earlierRule ? undefined : { layouts: { memo, record: true }, paintedLineBox: true };
+  const paintInput = (body: TextBody): TableCellText => ({
     layouts: { memo, record: false },
-    ...(keepsEarlierRule(body) ? {} : { paintedLineBox: true, inkFits: inkFits.has(cell) }),
+    ...(keepsEarlierRule(body) ? {} : { paintedLineBox: true }),
   });
   const sizingTextColor = (cell: TableCell, earlierRule: boolean): string | null =>
     !earlierRule && cell.textColor ? hexToRgba(cell.textColor) : null;
@@ -8276,14 +8187,13 @@ export function renderTableWithLayoutMemo(
       // so paint reuses these lines (tableParagraphLayout). An earlier-rule
       // cell keeps the earlier input, the black default: the colour takes
       // part in run coalescing and so in kerning and wrapping.
-      const input = sizingInput(earlierRule, cell);
+      const input = sizingInput(earlierRule);
       const needed = (renderTextBody(
         ctx, tableTextBody(cell.textBody), 0, 0, cellW, 0, scale,
         sizingTextColor(cell, earlierRule), 0, false, false,
         '#000000', slideNumber, rc, undefined, true, undefined, false,
         !earlierRule || row.height === 0, input,
       ) as number) || 0;
-      settleInk(input);
       if (needed > rowHeights[ri]) rowHeights[ri] = needed;
     }
   }
@@ -8316,14 +8226,13 @@ export function renderTableWithLayoutMemo(
       // taken once, here. A merge whose content already fits the rows after
       // the first pass never adds height (rows only grow) and is left out.
       const cellW = spannedWidth(ci, cell.gridSpan || 1);
-      const input = sizingInput(earlierRule, cell);
+      const input = sizingInput(earlierRule);
       const needed = (renderTextBody(
         ctx, tableTextBody(cell.textBody), 0, 0, cellW, 0, scale,
         sizingTextColor(cell, earlierRule), 0, false, false,
         '#000000', slideNumber, rc, undefined, true, undefined, false,
         !earlierRule || hasAutoHeightRow, input,
       ) as number) || 0;
-      settleInk(input);
       let firstPass = 0;
       for (let r = ri; r <= last; r++) firstPass += rowHeights[r];
       if (needed <= firstPass) continue;
@@ -8554,7 +8463,7 @@ export function renderTableWithLayoutMemo(
           undefined,
           false,
           false,
-          paintInput(cell, cell.textBody),
+          paintInput(cell.textBody),
         );
       } finally {
         // The cell is painted: its measured layouts are not needed again.

@@ -894,43 +894,6 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
-  it('sizes a growth-rule cell to the ink its paint places, for tall fallback glyphs', () => {
-    // A fallback face whose glyphs carry stacked marks (Chrome: 29.22 ink
-    // ascent, 4.21 descent for one 20pt line) pushes the ordinary-model
-    // baseline down to the ink top. Sizing contains that ink the same way:
-    // the row grows to 29.22 + 4.21 = 33.43pt, and every anchor seats the
-    // baseline at 29.22pt, its ink inside the row. Ordinary ink (8/2) keeps
-    // the 24pt line box. spAutoFit and plain bodies alike.
-    for (const autoFit of ['sp', 'none']) {
-      for (const anchor of ['t', 'ctr', 'b']) {
-        for (const [ink, row, baseline] of [[{ inkAscent: 8, inkDescent: 2 }, 24, 19.2], [{ inkAscent: 29.22, inkDescent: 4.21 }, 33, 29.22]] as const) {
-          const textBody = {
-            verticalAnchor: anchor,
-            paragraphs: [{
-              alignment: 'l', marL: 0, marR: 0, indent: 0,
-              spaceBefore: null, spaceAfter: null, spaceLine: null,
-              runs: [{ type: 'text', text: 'Âg', fontSize: 20, fontFamily: 'No Reference Metrics Face' }],
-              bullet: { type: 'none' }, eaLnBrk: true,
-            }],
-            defaultFontSize: null, defaultBold: null, defaultItalic: null,
-            lIns: 0, rIns: 0, tIns: 0, bIns: 0,
-            wrap: 'square', vert: 'horz', autoFit,
-          } as unknown as TextBody;
-          const t = tableOf([[cell({ textBody, borderB: ln() })]], [COL]);
-          t.rows[0].height = 10 * EMU;
-          t.height = 10 * EMU;
-          const recording = makeRecordingCtx(undefined, { ascent: 8, descent: 2, ...ink });
-          renderTable(recording.ctx, t, SCALE);
-          const label = `${autoFit} ${anchor} ${ink.inkAscent}`;
-          expect(recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.floor(st.y1)), label)
-            .toEqual([row]);
-          expect(recording.texts[0]!.y, label).toBeCloseTo(baseline, 5);
-          expect(recording.texts[0]!.y + ink.inkDescent, label).toBeLessThanOrEqual(row + 1);
-        }
-      }
-    }
-  });
-
   it('sizes rows from a:tr@h and content alone, whatever the frame extent (control5 M-Q)', () => {
     // PowerPoint for Mac control (2 columns x 3 rows, a:tr@h 24pt, zero
     // margins, exact 24pt leading, 20pt text): a middle row holding three
@@ -973,49 +936,6 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
-  it('contains the placed ink of a grown cell: baseline shift and the metric line model', () => {
-    const run = (text: string, extra: Record<string, unknown> = {}) =>
-      ({ type: 'text', text, fontSize: 20, ...extra });
-    const cellBody = (runs: unknown[], spaceLine: unknown) => ({
-      verticalAnchor: 't',
-      paragraphs: [{
-        alignment: 'l', marL: 0, marR: 0, indent: 0,
-        spaceBefore: null, spaceAfter: null, spaceLine,
-        runs, bullet: { type: 'none' }, eaLnBrk: true,
-      }],
-      defaultFontSize: null, defaultBold: null, defaultItalic: null,
-      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
-      wrap: 'square', vert: 'horz', autoFit: 'none',
-    } as unknown as TextBody);
-    const paint = (textBody: TextBody, ink: { inkAscent: number; inkDescent: number }, rc?: Parameters<typeof renderTable>[4]) => {
-      const t = tableOf([[cell({ textBody, borderB: ln() })]], [COL]);
-      t.rows[0].height = 10 * EMU;
-      t.height = 10 * EMU;
-      const recording = makeRecordingCtx(undefined, { ascent: 8, descent: 2, ...ink });
-      renderTable(recording.ctx, t, SCALE, undefined, rc);
-      // Strokes sit on half-pixel centres: the row edge to the pixel.
-      const edge = Math.floor(recording.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1);
-      return { edge, texts: recording.texts };
-    };
-    // Ordinary model: a subscript (baseline -30%) is drawn 6pt below the
-    // 19.2pt baseline, so its 4pt descent reaches 29.2pt: the row holds it.
-    const sub = paint(cellBody([run('x', { fontFamily: 'No Reference Metrics Face', baseline: -30000 })], null),
-      { inkAscent: 8, inkDescent: 4 });
-    expect(sub.texts[0]!.y).toBeCloseTo(25.2, 5);
-    expect(sub.edge).toBe(29);
-    // Metric model: 20pt Arial at exact 16pt spacing, two lines. The 18pt
-    // ink rises above the first line box; the block moves down so the ink
-    // starts at the row top, the 16pt line advance is kept, and the row ends
-    // below the last line's ink.
-    const twoLines = cellBody([run('A', { fontFamily: 'Arial' }), { type: 'break' }, run('A', { fontFamily: 'Arial' })],
-      { type: 'pts', val: 16 });
-    const metric = paint(twoLines, { inkAscent: 18, inkDescent: 4 }, presentFacesContext(twoLines));
-    const [first, second] = metric.texts.map(({ y }) => y);
-    expect(second! - first!).toBeCloseTo(16, 5);
-    expect(first! - 18).toBeCloseTo(0, 5);
-    expect(metric.edge).toBe(Math.floor(second! + 4));
-  });
-
   it('keeps only the current font scale\'s layouts while a shrink search runs', () => {
     // ODF style:shrink-to-fit tries up to eleven (font, spacing) levels; a
     // renderTextBody call keeps the layouts of the scale it is trying only.
@@ -1041,6 +961,53 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
     expect(retained.length).toBeGreaterThan(3);
     expect(Math.max(...retained)).toBe(1);
+  });
+
+  it('sizes rows by line boxes and lets ink overflow (control6 R-U)', () => {
+    // PowerPoint for Mac control6: 1 column x 3 rows, a:tr@h 24pt, zero
+    // margins, Arial; rows 1 and 3 hold 10pt text, row 2 the case:
+    // R two 20pt "AVAg" lines at exact 16pt -> 32.55pt (ink -2.31..32.28);
+    // S 20pt "H" + subscript "g" (baseline -30%) -> 24pt (ink to 26.74);
+    // T 20pt "ÂÊ" at exact 14pt -> 24pt (ink top -6.88);
+    // U one 20pt "AVAg" line at exact 16pt -> 24pt (ink top -2.31).
+    const run = (text: string, extra: Record<string, unknown> = {}) =>
+      ({ type: 'text', text, fontSize: 20, fontFamily: 'Arial', ...extra });
+    const body = (runs: unknown[], spaceLine: unknown, size = 20): TextBody => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine,
+        runs, bullet: { type: 'none' }, eaLnBrk: true, defFontSize: size,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody);
+    const exact = (pt: number) => ({ type: 'pts', val: pt });
+    const cases: [string, TextBody, number][] = [
+      ['R', body([run('AVAg'), { type: 'break', fontSize: 20, fontFamily: 'Arial' }, run('AVAg')], exact(16)), 32.55],
+      ['S', body([run('H'), run('g', { baseline: -30000 })], null), 24],
+      ['T', body([run('ÂÊ')], exact(14)), 24],
+      ['U', body([run('AVAg')], exact(16)), 24],
+    ];
+    for (const [label, middle, row2] of cases) {
+      const small = (text: string) => body([{ type: 'text', text, fontSize: 10, fontFamily: 'Arial' }], null, 10);
+      const t = tableOf([
+        [cell({ textBody: small(`${label}1`), borderB: ln() })],
+        [cell({ textBody: middle, borderB: ln() })],
+        [cell({ textBody: small(`${label}3`), borderB: ln() })],
+      ], [COL]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.height = 72 * EMU;
+      // Tall ink that would overflow the rows in every case.
+      const recording = makeRecordingCtx(undefined, { ascent: 8, descent: 2, inkAscent: 22, inkDescent: 8 });
+      // 100 px per point: the half-pixel stroke snap is below 0.01pt.
+      renderTable(recording.ctx, t, 100 * SCALE, undefined, presentFacesContext(middle));
+      const edges = recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => st.y1 / 100);
+      expect(edges[0], label).toBeCloseTo(24, 1);
+      expect(edges[1]! - edges[0]!, label).toBeCloseTo(row2, 1);
+      expect(edges[2]! - edges[1]!, label).toBeCloseTo(24, 1);
+    }
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {
