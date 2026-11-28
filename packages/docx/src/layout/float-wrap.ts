@@ -411,6 +411,19 @@ function effectiveWrapSide(
     : widthComparison > 0 ? 'left' : 'right';
 }
 
+/**
+ * The intervals of a line band that an object keeps text out of.
+ *
+ * Text that wraps on one side of an object only is also kept out of the
+ * band from the object's other edge to the band's edge there. That part
+ * holds no text, and the object's edge on the side text wraps on stays where
+ * it is, so the object bounds the gap there with its own edge.
+ *
+ * `ownExtent`: the object lies outside the paragraph's band. It keeps no
+ * text of the band out, whatever side text wraps on, and only bounds the gap
+ * at the band's edge (FloatRect.leastBoundedGapPt): its intervals are its
+ * own extent, both edges where they are.
+ */
 function floatBlockedIntervals(
   prepared: PreparedFloatRect,
   lineTopPt: number,
@@ -418,6 +431,7 @@ function floatBlockedIntervals(
   paragraphLeftPt: number,
   paragraphRightPt: number,
   reference: LineFloatReference,
+  ownExtent = false,
 ): ExactAttributedGap[] {
   const { rect: float, polygon } = prepared;
   const projected = polygon
@@ -435,7 +449,7 @@ function floatBlockedIntervals(
   const objectRight = projected.reduce((maximum, interval) =>
     compareExactRational(interval.r, maximum) > 0 ? interval.r : maximum,
   projected[0]!.r);
-  switch (effectiveWrapSide(prepared, reference)) {
+  switch (ownExtent ? 'bothSides' : effectiveWrapSide(prepared, reference)) {
     case 'left': return [{
       l: objectLeft,
       r: unreducedExactFromNumber(paragraphRightPt),
@@ -912,9 +926,9 @@ function lineWindowAtY(
     // (FloatRect.leastBoundedGapPt) is measured on that whole gap.
     if (outsideBand && !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) continue;
     const intervals = edge === null
-      ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
+      ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference, outsideBand)
       : floatBlockedIntervals(
-          float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference,
+          float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference, outsideBand,
         );
     if (intervals.length === 0) continue;
     (outsideBand ? outside : blocked).push(...intervals);
@@ -1198,6 +1212,9 @@ function objectAffineIntervals(
   reference: LineFloatReference,
   roots: number[],
   diagnostics: MutableLineFloatSweepDiagnostics | null,
+  /** The object lies outside the paragraph's band and only bounds a gap
+   * with its own extent (floatBlockedIntervals). */
+  ownExtent = false,
 ): AffineBlockedInterval[] {
   const { rect, polygon } = prepared;
   const least = rect.leastBoundedGapPt !== undefined && rect.leastBoundedGapPt > 0
@@ -1235,7 +1252,7 @@ function objectAffineIntervals(
     'max', lower, upper, roots, diagnostics,
   );
   if (polygon?.kind === 'tight') intervals = [{ left: objectLeft, right: objectRight }];
-  switch (effectiveWrapSide(prepared, reference)) {
+  switch (ownExtent ? 'bothSides' : effectiveWrapSide(prepared, reference)) {
     case 'left': return [{
       left: objectLeft,
       right: constantBoundary(paragraphRightPt),
@@ -1333,6 +1350,7 @@ function appendPhysicalLeastGapRoots(
     if (!floatOverlapsColumnX(rect as FloatRect, leftPt, rightPt)) continue;
     intervals.push(...objectAffineIntervals(
       float, probeH, lower, upper, leftPt, rightPt, reference, roots, diagnostics,
+      !floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight),
     ));
   }
   if (intervals.length === 0) return;

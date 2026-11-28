@@ -1503,7 +1503,7 @@ function measureUprightBlockTable(
       // planned with. The block extent left can only have shrunk since by
       // the notes the run's first table admitted for the whole run, with
       // which the run moved or kept its place as one block: they do not
-      // move this table (body-paginator.ts, pageStartRun).
+      // move this table (body-paginator.ts, admitPageStartNotes).
       if (slot.splitRows) {
         const bandEndPt = physical.pageHeight - physical.marginBottom;
         return rowsAt({

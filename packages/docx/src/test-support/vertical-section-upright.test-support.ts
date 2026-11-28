@@ -93,6 +93,9 @@ export type Stories = Readonly<{
   endnote?: string;
   /** The document's compatibility mode (w:compatSetting compatibilityMode). */
   compatibilityMode?: number;
+  /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
+   * through the model's reserved footnote stories. */
+  continuationNotice?: boolean;
 }>;
 /** A run referring to footnote `id` (1 to `Stories.footnoteCount`). */
 export const footnoteReference = (id: number) =>
@@ -236,6 +239,10 @@ export interface Page {
   readonly noteIds: string[];
   /** How many note paragraphs (fragments of them included) the page prints. */
   noteParagraphs: number;
+  /** How many continuation notices the page's notes carry. */
+  notices: number;
+  /** Where the page's note band ends along the block axis, like `noteStart`. */
+  noteEnd: number | null;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -261,6 +268,22 @@ export function layOutPages(
   } finally {
     archive.free();
   }
+  if (stories?.continuationNotice) {
+    const run = { text: '', bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 10.5, color: null, fontFamily: 'serif', isLink: false, background: null,
+      vertAlign: null, hyperlink: null };
+    const noticeParagraph = { alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs: [],
+      defaultFontSize: 10.5, paragraphMarkFontFacts: { fontSize: 10.5 } };
+    const rule = (mark: 'short' | 'full') => ({
+      rule: { mark, control: { run } }, paragraph: { paragraph: noticeParagraph, contentMark: { run } },
+    });
+    const settings = model as unknown as { __noteLayoutSettings?: Record<string, unknown> };
+    settings.__noteLayoutSettings = { ...settings.__noteLayoutSettings, reservedSeparators: { footnote: {
+      separator: rule('short'), continuationSeparator: rule('full'),
+      continuationNotice: { paragraph: { paragraph: noticeParagraph, contentMark: { run } } },
+    } } };
+  }
   const layout = layoutDocument(
     model,
     createLayoutServices(model, {
@@ -275,12 +298,14 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
     if (note.kind === 'note') page.noteParagraphs += note.story.blocks.filter((block) => block.kind === 'paragraph').length;
+    if (note.kind === 'note' && note.trailing) page.notices += 1;
     const start = note.flowBounds.yPt - blockOrigin;
+    page.noteEnd = Math.max(page.noteEnd ?? start, start + note.advancePt);
     page.noteStarts.push(start);
     page.noteStart = page.noteStart === null ? start : Math.min(page.noteStart, start);
   }
