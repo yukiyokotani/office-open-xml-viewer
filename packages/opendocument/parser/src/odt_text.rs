@@ -2043,19 +2043,17 @@ fn regional_language(cascade: &Cascade<'_>, class: ScriptClass, fonts: &FontFace
     };
     let language = cascade.get(ns, language).filter(|v| *v != "none")?;
     let country = cascade.get(ns, country).filter(|v| *v != "none");
-    // The western value is new model data copied into every inheriting run:
-    // a combined length the renderer would not admit as a language is
-    // dropped before any case conversion or copy (the East Asian and complex
-    // values keep their behaviour).
-    if class == ScriptClass::Latin {
-        let mut units = 0usize;
-        for part in [Some(language), country].iter().flatten() {
-            units += usize::from(units > 0);
-            for c in part.chars() {
-                units += c.len_utf16();
-                if units > MAX_CANVAS_LANGUAGE_TAG_UNITS {
-                    return None;
-                }
+    // Every value is model data copied into the runs, paragraph marks and
+    // fields that inherit it: a combined length the renderer would not admit
+    // as a language (it matches no regional font list) is dropped on the
+    // borrowed parts, before any case conversion or formatting.
+    let mut units = 0usize;
+    for part in [Some(language), country].iter().flatten() {
+        units += usize::from(units > 0);
+        for c in part.chars() {
+            units += c.len_utf16();
+            if units > MAX_CANVAS_LANGUAGE_TAG_UNITS {
+                return None;
             }
         }
     }
@@ -2114,10 +2112,8 @@ fn class_language_tag(
         ),
     };
     // The RFC tag is a style: attribute for every class.
-    let tag = cascade
-        .get(NS_STYLE, rfc)
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
+    // (Normalized once when the style is read: `normalize_language_values`.)
+    let tag = cascade.get(NS_STYLE, rfc).filter(|v| !v.is_empty());
     if let Some(tag) = tag {
         let depth = cascade.depth(NS_STYLE, rfc);
         let nearer_component = [language, script, country]
@@ -2181,8 +2177,7 @@ thread_local! {
 /// (`RunProperties::names_language`), so every class keeps an explicit fact.
 fn canvas_language_atom(fonts: &FontFaces, tag: &str) -> Atom {
     // UTF-16 units never exceed UTF-8 bytes, so short tags skip the count.
-    if !utf16_units_within(tag, MAX_CANVAS_LANGUAGE_TAG_UNITS)
-    {
+    if !utf16_units_within(tag, MAX_CANVAS_LANGUAGE_TAG_UNITS) {
         fonts.atom("")
     } else {
         fonts.atom(tag)

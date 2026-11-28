@@ -2420,3 +2420,23 @@ fn oversized_regional_languages_are_not_copied_to_paragraph_marks_and_fields() {
         .unwrap();
     assert_eq!(field.lang_east_asia.as_deref(), Some("ja-JP"));
 }
+
+#[test]
+fn padded_oversized_rfc_tag_is_normalized_once_not_per_resolution() {
+    let tag = format!("{}ja-JP{}", " ".repeat(400), " ".repeat(400));
+    let style = format!(
+        r#"<style:style style:name="P" style:family="paragraph"><style:text-properties style:rfc-language-tag-asian="{tag}"/></style:style>"#
+    );
+    let body = "<text:p text:style-name=\"P\">x</text:p>".repeat(64);
+    let before = crate::style::RFC_TAG_NORMALIZATIONS.with(|count| count.get());
+    let document = read_fixture(Fixture {
+        automatic: &style,
+        body: &body,
+        ..Fixture::default()
+    });
+    let normalized = crate::style::RFC_TAG_NORMALIZATIONS.with(|count| count.get()) - before;
+    // One style, one normalization, however many paragraphs inherit it.
+    assert!(normalized >= 1 && normalized <= 2, "{normalized}");
+    let paragraphs = paragraphs(&document.body);
+    assert_eq!(paragraphs.len(), 64);
+}

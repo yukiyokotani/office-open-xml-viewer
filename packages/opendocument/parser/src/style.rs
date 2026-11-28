@@ -374,6 +374,13 @@ thread_local! {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// RFC language tag values normalized (trimmed) on this thread: once per
+    /// style that sets one, never per resolution.
+    pub(crate) static RFC_TAG_NORMALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 fn count_language_lookup(namespace: &str, name: &str) {
     if is_language_attribute(namespace, name) {
         LANGUAGE_LOOKUPS.with(|count| count.set(count.get() + 1));
@@ -381,7 +388,20 @@ fn count_language_lookup(namespace: &str, name: &str) {
 }
 
 /// A text-properties group whose language attributes are classified once.
-fn text_properties(attributes: HashMap<Key, String>) -> Properties {
+///
+/// The RFC 5646 tags (style:rfc-language-tag and its forms) are trimmed here,
+/// once per style, so resolving a cascade never rescans a padded value.
+fn text_properties(mut attributes: HashMap<Key, String>) -> Properties {
+    for (key, value) in attributes.iter_mut() {
+        if key.0 == NS_STYLE && key.1.starts_with("rfc-language-tag") {
+            #[cfg(test)]
+            RFC_TAG_NORMALIZATIONS.with(|count| count.set(count.get() + 1));
+            let trimmed = value.trim();
+            if trimmed.len() != value.len() {
+                *value = trimmed.to_string();
+            }
+        }
+    }
     let language = attributes
         .keys()
         .filter(|key| is_language_attribute(&key.0, &key.1))
