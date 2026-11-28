@@ -2367,11 +2367,13 @@ export interface TableElement {
     cols: number[];
     rows: TableRow[];
     rtl?: boolean;
+    rowHeightRule?: TableRowHeightRule;
 }
 export interface TableRow {
     height: number;
     cells: TableCell[];
 }
+export type TableRowHeightRule = 'contentGrows' | 'fixedUnlessSlack';
 export interface TabStop {
     pos: number;
     algn: string;

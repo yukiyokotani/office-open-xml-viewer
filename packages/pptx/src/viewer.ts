@@ -7,7 +7,8 @@ import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
-import { PptxPresentation, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
+import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
 import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
 import type { DimOptions } from './types';
@@ -220,6 +221,9 @@ export class PptxViewer implements ZoomableViewer {
   private readonly opts: PptxViewerOptions;
   private currentSlide = 0;
   private _renderedSlide = -1;
+  /** Table extents of the render on screen (`_renderedSlide`), committed with
+   * it (table-hit-extents.ts). */
+  private _renderedTableExtents: TableExtents | undefined;
   private _hiddenMode: HiddenSlideMode;
   /** Whether the running find leaves hidden slides out: `'skip'` with at least
    *  one shown slide. Decided once per find, after layout completes. */
@@ -418,6 +422,7 @@ export class PptxViewer implements ZoomableViewer {
       this.currentSlide = await this._initialSlide(navigationGeneration);
       if (navigationGeneration !== this._navigationGeneration || engine !== this.engine) return;
       this._renderedSlide = -1;
+      this._renderedTableExtents = undefined;
       // A new presentation invalidates any prior find state.
       this._invalidateFind();
       await this.renderCurrentSlide();
@@ -755,11 +760,13 @@ export class PptxViewer implements ZoomableViewer {
       // `onTextRun`), so both modes populate the same `runs` array.
       const runs: PptxTextRunInfo[] = [];
       const onTextRun = (r: PptxTextRunInfo) => runs.push(r);
+      // Table extents of this render, kept only once it is committed.
+      let renderedExtents: TableExtents | undefined;
 
       if (this.opts.enableMediaPlayback) {
         // presentSlide supports both modes (worker: base off-thread, video
         // overlay composited on the main thread).
-        const handle = await engine.presentSlide(this.canvas, slide, {
+        const handle = await viewerRenders.presentSlide(engine, this.canvas, slide, {
           width: targetWidth,
           dpr,
           imageResources: this.opts.imageResources,
@@ -775,6 +782,7 @@ export class PptxViewer implements ZoomableViewer {
           return;
         }
         this.handle = handle;
+        renderedExtents = renderExtentsOf(this.canvas);
       } else if (isWorker) {
         const bmp = await renderPptxFocusedSlide(
           this.engine,
@@ -786,7 +794,10 @@ export class PptxViewer implements ZoomableViewer {
             ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
           },
         );
+        // Read before the commit, which may consume the bitmap.
+        const bitmapExtents = renderExtentsOf(bmp);
         if (!this.renderDispatcher.commitBitmap(generation, bmp)) return;
+        renderedExtents = bitmapExtents;
       } else {
         await renderPptxFocusedSlide(
           this.engine,
@@ -799,8 +810,10 @@ export class PptxViewer implements ZoomableViewer {
           },
         );
         if (!this.renderDispatcher.isCurrent(generation)) return;
+        renderedExtents = renderExtentsOf(this.canvas);
       }
       this._renderedSlide = slide;
+      this._renderedTableExtents = renderedExtents;
       this._emitSlideChange(true);
       // IX6 — identical overlay build for both modes: the run geometry the worker
       // shipped is the same shape `onTextRun` emits in main mode.
@@ -1245,10 +1258,11 @@ export class PptxViewer implements ZoomableViewer {
     };
     let context: PptxElementContext | null;
     try {
-      context = await engine.getElementContextAt(slideIndex, point, {
+      // Grown tables are hit by the render on screen.
+      context = await elementContextAtRender(engine, slideIndex, point, {
         tolerance: this.elementHitTolerance / rect.width * engine.slideWidth,
         maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
-      });
+      }, this._renderedSlide === slideIndex ? this._renderedTableExtents : undefined);
     } catch (error) {
       if (this.destroyed || generation !== this.elementHitGeneration ||
         slideIndex !== this.currentSlide || engine !== this.engine) return null;
