@@ -48,7 +48,6 @@ describe('wrapMeasuredText', () => {
     const label = () => formatCategoryLabelText('1234.5', '#,##0.0');
     expect(inLocale('fr-FR', label)).toEqual({ text: grouped, heldBreaks: [1] });
     expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, label(), 1000))).toEqual([grouped]);
-    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, label(), 30))).not.toEqual(['1', '234,5']);
     // The same characters as a plain string are authored text.
     expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, grouped, 50))).toEqual(['1', '234,5']);
     // A format literal's own space still breaks; the generated one does not.
@@ -59,16 +58,20 @@ describe('wrapMeasuredText', () => {
     expect(inLocale('en-US', () => wrapMeasuredText(ctx, label(), 1000))).toEqual(['1,234.5']);
   });
 
-  it('never splits beside a held separator when a token is split by code point', () => {
+  // Holding is for word splitting only. A token too wide for the line is
+  // split by measured code-point prefixes exactly as before #2346, a held
+  // separator included: no line is ever wider than the slot because of it.
+  it('splits an over-wide grouped number by code point like any token', () => {
     const label = () => formatCategoryLabelText('1234.5', '#,##0.0');
-    const lines = inLocale('fr-FR', () => wrapMeasuredText(ctx, label(), 20));
-    expect(lines.join('')).toBe('1\u202f234,5');
-    for (const line of lines) {
-      expect(line.startsWith('\u202f') || line.endsWith('\u202f'), JSON.stringify(lines)).toBe(false);
+    // 20px slot, 10px per code point: two code points per line.
+    expect(inLocale('en-US', () => wrapMeasuredText(ctx, label(), 20))).toEqual(['1,', '23', '4.', '5']);
+    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, label(), 20))).toEqual(['1\u202f', '23', '4,', '5']);
+    for (const width of [10, 20, 30, 40, 50, 60]) {
+      const fr = inLocale('fr-FR', () => wrapMeasuredText(ctx, label(), width));
+      const en = inLocale('en-US', () => wrapMeasuredText(ctx, label(), width));
+      expect(fr.map(line => Array.from(line).length), `width ${width}`).toEqual(en.map(line => Array.from(line).length));
+      for (const line of fr) expect(Array.from(line).length * 10, `width ${width}`).toBeLessThanOrEqual(Math.max(width, 10));
     }
-    // A `,` group splits by code point exactly as the plain text does.
-    expect(inLocale('en-US', () => wrapMeasuredText(ctx, label(), 20)))
-      .toEqual(inLocale('en-US', () => wrapMeasuredText(ctx, '1,234.5', 20)));
   });
 
   it('paints a caller-supplied string as supplied, whatever it contains', () => {

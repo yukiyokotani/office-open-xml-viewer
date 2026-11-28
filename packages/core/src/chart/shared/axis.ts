@@ -605,8 +605,8 @@ export function wrapMeasuredText(
 ): string[] {
   const held = typeof text === 'string' ? null : heldSpaces(text);
   if (held) {
-    return heldParagraphs((text as ChartLabelText).text, held).flatMap(paragraph =>
-      wrapMeasuredWords(ctx, paragraph.words, paragraph.held, maxWidth, singleTokenOverhangPx));
+    return heldParagraphs((text as ChartLabelText).text, held).flatMap(words =>
+      wrapMeasuredWords(ctx, words, maxWidth, singleTokenOverhangPx));
   }
   const source = typeof text === 'string' ? text : text.text;
   const paragraphs = source.trim().split(/\r\n|\r|\n/);
@@ -620,7 +620,9 @@ export function wrapMeasuredText(
 // are held, and their positions arrive beside the text
 // (`ChartLabelText.heldBreaks`): a plain string, whatever it contains, wraps
 // exactly as it always did, and so does a label whose generated separators
-// are not spaces (en-US `,`).
+// are not spaces (en-US `,`). Holding applies to word splitting only: a
+// token too wide for the line is split by measured code-point prefixes as
+// always, at a held separator like at any other character.
 
 /** The held positions of `label` that are spaces, or null when there are none
  * (nothing differs from wrapping the plain text). */
@@ -632,48 +634,32 @@ function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
   return spaces;
 }
 
-interface HeldParagraph {
-  words: string[];
-  /** Per word, the code-point indices of its held separators. */
-  held: (ReadonlySet<number> | null)[];
-}
-
-/** The paragraphs and words of `source` as the plain path finds them (outer
- * whitespace trimmed, authored breaks, runs of spaces), except that a held
- * position is not whitespace. */
-function heldParagraphs(source: string, held: ReadonlySet<number>): HeldParagraph[] {
+/** The words of each paragraph of `source` as the plain path finds them
+ * (outer whitespace trimmed, authored breaks, runs of spaces), except that a
+ * held position is not whitespace. */
+function heldParagraphs(source: string, held: ReadonlySet<number>): string[][] {
   const isSpace = (at: number): boolean => !held.has(at) && /\s/.test(source[at]);
   let start = 0;
   let end = source.length;
   while (start < end && isSpace(start)) start++;
   while (end > start && isSpace(end - 1)) end--;
-  const paragraphs: HeldParagraph[] = [{ words: [], held: [] }];
+  const paragraphs: string[][] = [[]];
   let word = '';
-  let wordLength = 0;
-  let wordHeld: Set<number> | null = null;
   const endWord = (): void => {
-    if (!word) return;
-    const paragraph = paragraphs[paragraphs.length - 1];
-    paragraph.words.push(word);
-    paragraph.held.push(wordHeld);
+    if (word) paragraphs[paragraphs.length - 1].push(word);
     word = '';
-    wordLength = 0;
-    wordHeld = null;
   };
-  for (let at = start; at < end;) {
-    const char = String.fromCodePoint(source.codePointAt(at) ?? 0);
-    if (isSpace(at)) {
-      endWord();
-      if (char === '\r' || char === '\n') {
-        if (char === '\r' && source[at + 1] === '\n') at++;
-        paragraphs.push({ words: [], held: [] });
-      }
-    } else {
-      if (held.has(at)) (wordHeld ??= new Set()).add(wordLength);
+  for (let at = start; at < end; at++) {
+    const char = source[at];
+    if (!isSpace(at)) {
       word += char;
-      wordLength++;
+      continue;
     }
-    at += char.length;
+    endWord();
+    if (char === '\r' || char === '\n') {
+      if (char === '\r' && source[at + 1] === '\n') at++;
+      paragraphs.push([]);
+    }
   }
   endWord();
   return paragraphs;
@@ -685,20 +671,19 @@ function wrapMeasuredLine(
   maxWidth: number,
   singleTokenOverhangPx: number,
 ): string[] {
-  return wrapMeasuredWords(ctx, text.trim().split(/\s+/).filter(Boolean), null, maxWidth, singleTokenOverhangPx);
+  return wrapMeasuredWords(ctx, text.trim().split(/\s+/).filter(Boolean), maxWidth, singleTokenOverhangPx);
 }
 
 function wrapMeasuredWords(
   ctx: CanvasRenderingContext2D,
   words: readonly string[],
-  heldByWord: readonly (ReadonlySet<number> | null)[] | null,
   maxWidth: number,
   singleTokenOverhangPx: number,
 ): string[] {
   if (words.length === 0) return [''];
   const lines: string[] = [];
   let line = '';
-  const pushToken = (token: string, held: ReadonlySet<number> | null): void => {
+  const pushToken = (token: string): void => {
     const trial = line ? `${line} ${token}` : token;
     if (ctx.measureText(trial).width <= maxWidth) {
       line = trial;
@@ -729,21 +714,13 @@ function wrapMeasuredWords(
           high = mid - 1;
         }
       }
-      if (held) {
-        // Never split beside a held separator (back off first; where that
-        // would make no progress, extend forward).
-        const forbidden = (at: number): boolean => at < chars.length
-          && (held.has(at - 1) || held.has(at));
-        while (end > start + 1 && forbidden(end)) end--;
-        while (end < chars.length && forbidden(end)) end++;
-      }
       const chunk = chars.slice(start, end).join('');
       start = end;
       if (start < chars.length) lines.push(chunk);
       else line = chunk;
     }
   };
-  for (let index = 0; index < words.length; index++) pushToken(words[index], heldByWord?.[index] ?? null);
+  for (const word of words) pushToken(word);
   if (line) lines.push(line);
   return lines.length ? lines : [''];
 }

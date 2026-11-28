@@ -432,9 +432,7 @@ describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric catego
       render(chart, { x: 0, y: 0, w, h: 200 }).labels
         .map(entry => locale === 'fr-FR' ? invariant(entry.text) : entry.text));
     const outcomes = new Set<string>();
-    // From the width at which the label is no longer split by code point
-    // (a held separator moves such splits; see wrap-measured-text.test.ts).
-    for (let w = 55; w <= 140; w++) {
+    for (let w = 40; w <= 140; w++) {
       const en = lines('en-US', w);
       expect(lines('fr-FR', w), `width ${w}`).toEqual(en);
       outcomes.add(en.includes('1,234') ? 'one line' : 'split');

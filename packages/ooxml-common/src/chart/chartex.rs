@@ -2592,13 +2592,17 @@ pub(super) fn parse_chartex_boxwhisker(
                     && attr(node, "id").as_deref() == Some(id.as_str())
             })
         });
-        let (points, numbers) = match data {
+        let samples = match data {
             Some(d) => chartex_data_cat_val_points(d, references),
-            None => Some((Vec::with_capacity(0), true)),
+            None => Some(ChartexCatValPoints {
+                points: Vec::with_capacity(0),
+                categories_are_numbers: true,
+            }),
         }?;
         // Every series that contributes a category label must be numeric.
-        categories_are_numbers &= numbers || points.iter().all(|(label, _)| label.is_none());
-        per_series_points.push(points);
+        categories_are_numbers &= samples.categories_are_numbers
+            || samples.points.iter().all(|(label, _)| label.is_none());
+        per_series_points.push(samples.points);
     }
 
     let mut series_names = Vec::with_capacity(series_nodes.len());
@@ -2736,16 +2740,22 @@ pub(super) fn parse_chartex_boxwhisker(
     ))
 }
 
+/// The aligned (category label, value) samples of a chartEx data part.
+pub(super) struct ChartexCatValPoints {
+    pub(super) points: Vec<(Option<String>, f64)>,
+    /// Provenance of the category labels
+    /// ([`chartex_string_levels_with_kind`]).
+    pub(super) categories_are_numbers: bool,
+}
+
 /// Collect a chartEx data part's aligned category/value samples. Authored
 /// `<cx:lvl>` caches win; formula-only dimensions use the package resolver.
 /// A missing category dimension is preserved as `None` because Excel uses that
 /// form for one-box-per-series charts.
-/// The flag is the provenance of the category labels
-/// ([`chartex_string_levels_with_kind`]).
 pub(super) fn chartex_data_cat_val_points(
     data: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<(Vec<(Option<String>, f64)>, bool)> {
+) -> Option<ChartexCatValPoints> {
     let (categories, categories_are_numbers) =
         match chartex_string_levels_with_kind(data, &["cat"], references) {
             Some((levels, numbers)) => (levels.into_iter().next(), numbers),
@@ -2765,7 +2775,10 @@ pub(super) fn chartex_data_cat_val_points(
         let category = category.map(ToOwned::to_owned);
         points.push((category, value));
     }
-    Some((points, categories_are_numbers))
+    Some(ChartexCatValPoints {
+        points,
+        categories_are_numbers,
+    })
 }
 
 /// Parse the structured hierarchy of a chartEx `sunburst`.
