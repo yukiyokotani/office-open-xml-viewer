@@ -5146,7 +5146,9 @@ export function renderTextBody(
   // A growth-rule table cell is sized and painted by the painted line box.
   // spAutoFit's allowance for the resolved font's design box (#1473) is
   // shape autofit: it resizes a shape, and the host font's bounding box is
-  // not the line advance, so it stays out of table cells on the growth rule,
+  // not the line advance (PowerPoint for Mac control7: table cells with and
+  // without spAutoFit, Arial and Cambria Math, keep identical rows and
+  // baselines), so it stays out of table cells on the growth rule,
   // in measurement and in paint alike (baseline and vertical anchor), so the
   // row sizing and the glyph placement use one geometry.
   const paintedLineBox = tableCell?.paintedLineBox === true;
@@ -5495,8 +5497,15 @@ export function renderTextBody(
       // font's design box.
       const naturalSingle = maxSizePx * 1.2;
       // A growth-rule cell drops spAutoFit's design-box allowance for lines of
-      // glyph runs (control6). A line holding an equation object keeps its
-      // whole previous geometry, the allowance included, in sizing and paint.
+      // glyph runs. PowerPoint for Mac control7 pairs table cells with and
+      // without <a:spAutoFit/>: two Arial 20pt lines at exact 16pt (rows
+      // 24/32.55/24, baselines 12.00 and 28.08), 20pt Cambria Math "Hg" with
+      // its tall design box and 20pt Arial "Hg" (both 24/24/24, baseline
+      // 18.96) are identical, so in a table cell spAutoFit changes neither
+      // the row height nor the baseline, and a tall design box does not move
+      // the baseline. A line holding an equation object keeps its whole
+      // previous geometry, the allowance included, in sizing and paint (no
+      // control covers equations).
       const glyphLineBox = paintedLineBox && !line.segments.some((seg) => seg.math);
       const useResolvedFontMetrics = isSpAutoFit && !glyphLineBox
         && resolvedFontLine > naturalSingle;

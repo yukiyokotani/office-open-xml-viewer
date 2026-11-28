@@ -1146,6 +1146,63 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(inTable.texts[0]!.y).toBeCloseTo(18, 5);
   });
 
+  it('ignores spAutoFit in a table cell: rows and baselines as without it (control7)', () => {
+    // PowerPoint for Mac control7: 1 column x 3 rows, a:tr@h 24pt, zero
+    // margins, rows 1 and 3 with 10pt text; row 2 holds the case, with and
+    // without <a:spAutoFit/>. A: two Arial 20pt "AVAg" lines at exact 16pt
+    // -> rows 24/32.55/24, baselines 12.00 and 28.08pt below the row top.
+    // B: 20pt Cambria Math "Hg" (a tall design box), default spacing ->
+    // 24/24/24, baseline 18.96pt, the same as 20pt Arial "Hg" (C).
+    const run = (text: string, fontFamily: string) => ({ type: 'text', text, fontSize: 20, fontFamily });
+    const body = (runs: unknown[], spaceLine: unknown, autoFit: string, size = 20): TextBody => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine,
+        runs, bullet: { type: 'none' }, eaLnBrk: true, defFontSize: size,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit,
+    } as unknown as TextBody);
+    const paint = (middle: TextBody, fontBox: { ascent: number; descent: number }) => {
+      const small = (text: string) => body([{ type: 'text', text, fontSize: 10, fontFamily: 'Arial' }], null, 'none', 10);
+      const t = tableOf([
+        [cell({ textBody: small('r1'), borderB: ln() })],
+        [cell({ textBody: middle, borderB: ln() })],
+        [cell({ textBody: small('r3'), borderB: ln() })],
+      ], [COL]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.height = 72 * EMU;
+      const recording = makeRecordingCtx(undefined, fontBox);
+      // 100 px per point: the half-pixel stroke snap is below 0.01pt.
+      renderTable(recording.ctx, t, 100 * SCALE, undefined, presentFacesContext(middle));
+      const edges = recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.round(st.y1) / 100);
+      const baselines = recording.texts.filter(({ text }) => text !== 'r1' && text !== 'r3')
+        .map(({ y }) => Math.round(y - edges[0]! * 100) / 100);
+      return { rows: [edges[0], edges[1]! - edges[0]!, edges[2]! - edges[1]!], baselines };
+    };
+    const tall = { ascent: 40, descent: 15 };
+    const ordinary = { ascent: 8, descent: 2 };
+    const caseA = (autoFit: string) => body([run('AVAg', 'Arial'), { type: 'break', fontSize: 20, fontFamily: 'Arial' }, run('AVAg', 'Arial')],
+      { type: 'pts', val: 16 }, autoFit);
+    const a = paint(caseA('none'), tall);
+    expect(paint(caseA('sp'), tall)).toEqual(a);
+    expect(a.rows[1]).toBeCloseTo(32.55, 1);
+    expect(a.baselines[0]).toBeCloseTo(12, 1);
+    // The renderer steps exactly 16pt (28.00); the export reads 28.08, a
+    // 0.08pt residual this rule does not model.
+    expect(Math.abs(a.baselines[1]! - 28.08)).toBeLessThan(0.1);
+    for (const face of ['Cambria Math', 'Arial']) {
+      const caseB = (autoFit: string) => body([run('Hg', face)], null, autoFit);
+      const b = paint(caseB('none'), ordinary);
+      // spAutoFit and a tall design box change neither the row nor the baseline.
+      expect(paint(caseB('sp'), tall), face).toEqual(b);
+      expect(paint(caseB('none'), tall), face).toEqual(b);
+      expect(b.rows, face).toEqual([24, 24, 24]);
+    }
+  });
+
   it('measures an earlier-rule cell with the earlier sizing input', () => {
     // A two-column body (numCol=2) keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's
