@@ -1381,10 +1381,15 @@ function* paginateBodyPassSteps(
       const entry = input.sequence[index]!;
       if (entry.kind === 'authored-break' && entry.break !== 'column') break;
       if (entry.kind === 'begin-section' && entry.section.startType !== 'continuous') break;
-      if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') continue;
-      if (index > startIndex && entry.block.pageBreakBefore) break;
-      entry.block.pageOwnedAnchorOccurrenceIds?.forEach((occurrenceId) => anchors.push(
-        Object.freeze({ kind: 'drawing', occurrenceId, paragraphSource: entry.block.source }),
+      // WORD_ANCHOR_HOST_NO_LINE_METRIC: a hidden paragraph mark drops its
+      // line advance, not the page-owned drawings it anchors. Its applied
+      // pageBreakBefore arrives as its own authored break.
+      const block = entry.kind === 'consume-source' ? entry.anchors
+        : entry.kind === 'body-block' && entry.block.kind === 'paragraph' ? entry.block : undefined;
+      if (!block) continue;
+      if (entry.kind === 'body-block' && index > startIndex && block.pageBreakBefore) break;
+      block.pageOwnedAnchorOccurrenceIds?.forEach((occurrenceId) => anchors.push(
+        Object.freeze({ kind: 'drawing', occurrenceId, paragraphSource: block.source }),
       ));
     }
     return Object.freeze(anchors);
@@ -5166,6 +5171,10 @@ function* paginateBodyWithAnchorConvergenceSteps(
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
   for (const entry of input.sequence) {
+    if (entry.kind === 'consume-source') {
+      pageOwnedAnchorCount += entry.anchors?.pageOwnedAnchorOccurrenceIds?.length ?? 0;
+      continue;
+    }
     if (entry.kind !== 'body-block') continue;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0

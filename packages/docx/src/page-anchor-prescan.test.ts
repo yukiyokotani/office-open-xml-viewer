@@ -1232,3 +1232,36 @@ describe('anchor-only classification over every floating payload shape', () => {
     }
   }
 });
+
+describe('a page-level picture anchored to a hidden paragraph mark (WORD_ANCHOR_HOST_NO_LINE_METRIC)', () => {
+  // A 60x45pt square picture at the top-left margin corner, anchored on the
+  // second paragraph. Earlier text wraps beside it at x 80 whether or not the
+  // anchoring paragraph's mark is hidden: hiding the mark removes only its
+  // line advance.
+  const picture = () => parserAnchor('picture', { xPt: 0, yPt: 0, widthPt: 60, heightPt: 45,
+    horizontalRelativeFrom: 'margin', verticalRelativeFrom: 'margin', wrap: 'square' });
+  const layoutWith = (markVanish: boolean) => canonicalLayout([
+    para({ text: 'AAAA AAAA AAAA AAAA AAAA' }),
+    { ...paraWith(parserAnchoredImage(picture())), ...(markVanish ? { markVanish: true } : {}) } as BodyElement,
+    para({ text: 'After' }),
+  ]);
+  const lineStarts = (layout: ReturnType<typeof canonicalLayout>) =>
+    sourceParagraphs(layout, 0).flatMap((paragraph) => paragraph.lines)
+      .map((line) => line.placements.find((placement) => placement.kind === 'text')!.bounds.xPt);
+
+  it.each([false, true])('wraps the earlier lines beside the picture (hidden mark %s)', (markVanish) => {
+    const layout = layoutWith(markVanish);
+    const drawings = sourceParagraphs(layout, 1).flatMap((paragraph) => paragraph.drawings);
+    expect(drawings.map((drawing) => drawing.inkBounds.xPt)).toEqual([20]);
+    expect(lineStarts(layout).slice(0, 3)).toEqual([80, 80, 80]);
+  });
+
+  it('gives the hidden mark no flow advance', () => {
+    const top = (layout: ReturnType<typeof canonicalLayout>) => sourceParagraphs(layout, 2)[0]!.flowBounds.yPt;
+    const visible = layoutWith(false);
+    const hidden = layoutWith(true);
+    const markAdvance = sourceParagraphs(visible, 1)[0]!.flowBounds.heightPt;
+    expect(markAdvance).toBeGreaterThan(0);
+    expect(top(hidden)).toBe(top(visible) - markAdvance);
+  });
+});
