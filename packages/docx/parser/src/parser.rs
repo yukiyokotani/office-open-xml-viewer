@@ -8006,10 +8006,10 @@ fn set_inline_object_position(run: &mut DocRun, position: Option<f64>) {
 
 /// Whether a §17.3.2.20 axis is automatic by element presence
 /// (`TextRun::lang_east_asia_automatic`): the per-attribute merge inherits a
-/// `regional` tag that the deepest present element omits (`by_element`, the
-/// element-presence value, is then none; otherwise the two agree).
-fn language_axis_automatic(regional: &Option<String>, by_element: &Option<String>) -> bool {
-    regional.is_some() && by_element.is_none()
+/// `regional` tag that the deepest present element omits (`by_element`, whether the
+/// deepest present element names the attribute, is then false).
+fn language_axis_automatic(regional: &Option<String>, by_element: bool) -> bool {
+    regional.is_some() && !by_element
 }
 
 fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
@@ -8037,9 +8037,9 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         lang_script_class: None,
         lang_east_asia_automatic: language_axis_automatic(
             &fmt.lang_east_asia,
-            &fmt.lang_east_asia_by_element,
+            fmt.lang_east_asia_by_element,
         ),
-        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, &fmt.lang_bidi_by_element),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_by_element),
         kerning: fmt.kerning,
     }
 }
@@ -8251,9 +8251,9 @@ fn make_field_run(
         lang_script_class: None,
         lang_east_asia_automatic: language_axis_automatic(
             &fmt.lang_east_asia,
-            &fmt.lang_east_asia_by_element,
+            fmt.lang_east_asia_by_element,
         ),
-        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, &fmt.lang_bidi_by_element),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_by_element),
         background: fmt.background.clone(),
         vert_align: fmt.vert_align.clone(),
         all_caps: fmt.all_caps.unwrap_or(false),
@@ -8651,8 +8651,8 @@ fn parse_run_inner(
     let lang_east_asia = fmt.lang_east_asia.clone();
     let lang = fmt.lang.clone();
     let lang_east_asia_automatic =
-        language_axis_automatic(&fmt.lang_east_asia, &fmt.lang_east_asia_by_element);
-    let lang_bidi_automatic = language_axis_automatic(&fmt.lang_bidi, &fmt.lang_bidi_by_element);
+        language_axis_automatic(&fmt.lang_east_asia, fmt.lang_east_asia_by_element);
+    let lang_bidi_automatic = language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_by_element);
     let font_hint = fmt.font_hint.clone();
     let snap_to_grid = fmt.snap_to_grid;
     // Run character metrics (ECMA-376 §17.3.2.35 spacing / §17.3.2.43 w /
