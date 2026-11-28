@@ -351,13 +351,15 @@ export function acquireTextSequences(
       fontHint: visible.fontHint, eastAsiaLanguage: visible.langEastAsia,
     }) : undefined;
     const languages = visible ? languageKey(visible) : '';
-    const nextKey = visible ? JSON.stringify([
+    // Symbol-encoded text (§17.3.3.30) is font codes, not text of a
+    // language, and its conversion reads the run's own w:eastAsia (the
+    // §17.3.2.26 slot of each code): such runs keep their languages as a
+    // sequence boundary. (A run naming no language builds the key as before
+    // languages.)
+    const nextKey = visible ? JSON.stringify(languages !== '' && namesSymbolFont(visible) ? [
+      formattingKey(visible, environment), scopeKey === 'mixed' ? runIndex : scopeKey ?? null, languages,
+    ] : [
       formattingKey(visible, environment), scopeKey === 'mixed' ? runIndex : scopeKey ?? null,
-      // Symbol-encoded text (§17.3.3.30) is font codes, not text of a
-      // language, and its conversion reads the run's own w:eastAsia (the
-      // §17.3.2.26 slot of each code): such runs keep their languages as a
-      // sequence boundary.
-      ...(languages !== '' && namesSymbolFont(visible) ? [languages] : []),
     ]) : undefined;
     if (!visible || nextKey !== key) finish();
     key = nextKey;

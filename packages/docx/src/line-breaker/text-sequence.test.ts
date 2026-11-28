@@ -30,6 +30,22 @@ const clusterBoundaries = (text: string): Set<number> => {
 describe('text sequences across §17.3.2.20 language seams', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('keys untagged runs as before languages: no language part, not even an empty one', () => {
+    // Iterations of empty arrays (a spread of `[]` is one) during acquisition.
+    const iterator = Array.prototype[Symbol.iterator];
+    let emptyIterations = 0;
+    Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+      if (this.length === 0) emptyIterations += 1;
+      return iterator.call(this);
+    } as typeof iterator;
+    try {
+      sequences([run('one '), run('two ', undefined, { bold: true }), run('three')]);
+    } finally {
+      Array.prototype[Symbol.iterator] = iterator;
+    }
+    expect(emptyIterations).toBe(0);
+  });
+
   it('displays a sequence again only from its first language seam', () => {
     const calls: string[] = [];
     const acquire = (runs: ParagraphLayoutRun[]) => {

@@ -1887,18 +1887,38 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         : undefined);
     // ECMA-376 §17.3.2.26 (and the MS-OI29500 table) selects the rFonts slot
     // per code point, including rFonts@hint. General text keeps that exactly.
-    type Scalar = { text: string; start: number; end: number; slot: FontScriptSlot; inScope: boolean; range: number };
+    // `range`: the language range holding the scalar, only for text crossing
+    // language ranges (other text builds the scalars as before languages).
+    type Scalar = { text: string; start: number; end: number; slot: FontScriptSlot; inScope: boolean; range?: number };
     // `ranged`: the request's own text where it crosses language ranges; each
     // scalar is classified in its range's w:eastAsia.
     const scalarsOf = (text: string, ranged?: NonNullable<typeof crossing>): Scalar[] => {
       const result: Scalar[] = [];
       let offset = 0;
-      let range = ranged?.first ?? 0;
+      if (!ranged) {
+        for (const character of text) {
+          const end = offset + character.length;
+          result.push({
+            text: character,
+            start: offset,
+            end,
+            slot: scriptSlot(
+              character.codePointAt(0) ?? 0,
+              request.complexScript ?? false,
+              request.fontHint,
+              request.eastAsiaLanguage,
+              eastAsiaCharset,
+            ),
+            inScope: false,
+          });
+          offset = end;
+        }
+        return result;
+      }
+      let range = ranged.first;
       for (const character of text) {
         const end = offset + character.length;
-        if (ranged) {
-          while (range < ranged.ranges.length - 1 && ranged.ranges[range]!.end <= ranged.offset + offset) range += 1;
-        }
+        while (range < ranged.ranges.length - 1 && ranged.ranges[range]!.end <= ranged.offset + offset) range += 1;
         result.push({
           text: character,
           start: offset,
@@ -1907,7 +1927,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
             character.codePointAt(0) ?? 0,
             request.complexScript ?? false,
             request.fontHint,
-            ranged ? ranged.ranges[range]!.eastAsiaLanguage : request.eastAsiaLanguage,
+            ranged.ranges[range]!.eastAsiaLanguage,
             eastAsiaCharset,
           ),
           inScope: false,
@@ -2082,7 +2102,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     if (retainedShape) return retainedShape;
     const grouped: {
       text: string; start: number; end: number; script: FontScriptSlot; breakBefore: boolean;
-      substituteScript: boolean; range: number;
+      substituteScript: boolean; range?: number;
     }[] = [];
     const graphemeBoundaries = Object.freeze(
       [...new Set([0, ...graphemeClusterOffsets(request.text), request.text.length])].sort((a, b) => a - b),
@@ -2102,7 +2122,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         && previous.range === scalar.range) {
         previous.text += scalar.text;
         previous.end = scalar.end;
-      } else {
+      } else if (crossing) {
         grouped.push({
           text: scalar.text,
           start: scalar.start,
@@ -2111,6 +2131,15 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           breakBefore: graphemeStarts.has(scalar.start),
           substituteScript: scalar.inScope,
           range: scalar.range,
+        });
+      } else {
+        grouped.push({
+          text: scalar.text,
+          start: scalar.start,
+          end: scalar.end,
+          script: scalar.slot,
+          breakBefore: graphemeStarts.has(scalar.start),
+          substituteScript: scalar.inScope,
         });
       }
     }
@@ -2131,8 +2160,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         let hasHan = containsHanScript(grouped[first]!.text);
         while (last + 1 < grouped.length && grouped[last + 1]!.script === grouped[first]!.script
           && grouped[last + 1]!.substituteScript === grouped[first]!.substituteScript
-          && crossing.ranges[grouped[last + 1]!.range]!.eastAsiaLanguage
-            === crossing.ranges[grouped[first]!.range]!.eastAsiaLanguage) {
+          && crossing.ranges[grouped[last + 1]!.range!]!.eastAsiaLanguage
+            === crossing.ranges[grouped[first]!.range!]!.eastAsiaLanguage) {
           last += 1;
           hasHan ||= containsHanScript(grouped[last]!.text);
         }
@@ -2148,7 +2177,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         slot: group.script,
         text: request.faceText ?? group.text,
         // The language fields governing a group: its range's, else the request's.
-        eastAsiaLanguage: (crossing ? crossing.ranges[group.range]! : request).eastAsiaLanguage,
+        eastAsiaLanguage: (crossing ? crossing.ranges[group.range!]! : request).eastAsiaLanguage,
         weight: request.weight,
         style: request.style,
         genericFamily: request.genericFamily,
@@ -2189,7 +2218,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         && pin.route === group.font.route.fingerprint) {
         lang = canvasLanguagePinAt(pin, context.offset + group.start) ?? undefined;
       } else {
-        const slotLang = scriptSlotLanguage(crossing ? crossing.ranges[group.range]! : request, group.script);
+        const slotLang = scriptSlotLanguage(crossing ? crossing.ranges[group.range!]! : request, group.script);
         lang = slotLang !== undefined && input.measurer.namedFamiliesDraw?.({
           text: request.verticalForms ? withVerticalForms(group.text) : group.text,
           fontRoute: group.font.route, weight: group.font.weight, style: group.font.style,
@@ -2234,7 +2263,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       if (previous && previous.substituteScript && group.substituteScript
         && sameEffectiveFace(previous.font, group.font)
         && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
-        merged[merged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
+        merged[merged.length - 1] = crossing
+          ? { ...previous, text: previous.text + group.text, end: group.end, range: group.range }
+          : { ...previous, text: previous.text + group.text, end: group.end };
       } else {
         merged.push(group);
       }

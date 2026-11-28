@@ -1563,8 +1563,9 @@ function pushLanguagePiece(
               )
             )
               continue;
+            const punctuationRequest = sliceTextShapeRequest(textShapeRequest, start, end);
             const measured = environment.layoutServices?.text.shape({
-              ...sliceTextShapeRequest(textShapeRequest, start, end),
+              ...punctuationRequest,
               measure: true,
               clusterGeometry: false,
             });
@@ -1585,8 +1586,15 @@ function pushLanguagePiece(
                       return trailingWhitespacePt;
                     }
                     const punctuationRoute = measured.spans[0]?.fontRoute.fingerprint;
+                    // The cell is probed in the punctuation's own language
+                    // state: in a piece crossing language ranges, the range
+                    // holding the mark (its slice), not the piece's first.
+                    // (Without ranges the slice's state is the piece's.)
                     const ideographicCell = environment.layoutServices?.text.shape({
-                      ...independentTextShapeRequest(textShapeRequest, '\u4e00'),
+                      ...independentTextShapeRequest(
+                        textShapeRequest.languageRanges === undefined ? textShapeRequest : punctuationRequest,
+                        '\u4e00',
+                      ),
                       // U+3000 is semantically an ideographic space, but several
                       // proportional East Asian faces expose it to Canvas with
                       // the same narrow advance as their punctuation. The grid's

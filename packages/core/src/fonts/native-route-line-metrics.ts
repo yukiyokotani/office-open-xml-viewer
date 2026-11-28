@@ -302,25 +302,10 @@ const SENTINEL_ONLY_FONTS = [
   `${PROBE_EM}px ${quoteCssFontFamily(SENTINEL_FAMILIES[1])}`,
 ] as const;
 
-/** UTF-16 units of the longest grapheme cluster an ownership cache keeps
- * (the control results here and a {@link NamedFamilyOracle}'s results): a
- * longer cluster is proved on every request and never retained. */
-const OWNERSHIP_CACHED_CLUSTER_UNITS = 16;
-
-/** Two probe contexts of one font set, the shorthand each currently holds,
- * and that set's route-independent control results. */
-interface OwnershipProbe {
-  readonly create: () => CanvasFontBoxProbeContext | null;
-  readonly contexts: (CanvasFontBoxProbeContext | null | undefined)[];
-  readonly fonts: (string | undefined)[];
-  readonly controls: Map<string, boolean>;
-}
-
-const ownershipProbe = (create: () => CanvasFontBoxProbeContext | null): OwnershipProbe =>
-  ({ create, contexts: [], fonts: [], controls: new Map() });
-
-/** The realm's own font set (no owner canvas). */
-const realmProbe = ownershipProbe(() => newProbeContext());
+const ownershipContexts: (CanvasFontBoxProbeContext | null)[] = [];
+const ownershipFonts: (string | undefined)[] = [];
+/** Route-independent control results, bounded like the per-route caches. */
+const sentinelControls = new Map<string, boolean>();
 
 /** Advance and ink extents. A sentinel glyph is an ink bar 11 em (A) or
  * 13 em (B) tall; wherever a shaper places it (a zero-advance mark over a
@@ -334,26 +319,15 @@ function geometry(context: CanvasFontBoxProbeContext, text: string): readonly nu
   ];
 }
 
-function probeContext(probe: OwnershipProbe, index: number): CanvasFontBoxProbeContext | null {
-  // A failed creation (no Canvas backend yet) is not cached: the next probe
-  // retries it, as a surface that appears later is then usable.
-  return probe.contexts[index] ??= probe.create();
-}
-
-/** Measure `cluster` under both shorthands. `slot` 0 is the route pair and
- * 1 the sentinel-only control pair: each keeps its own two contexts, so a
- * run of cold clusters judged against one route assigns no font per cluster. */
-function measurePair(
-  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe = realmProbe, slot = 0,
-): (readonly number[])[] | undefined {
+function measurePair(fonts: readonly [string, string], cluster: string): (readonly number[])[] | undefined {
   const results: (readonly number[])[] = [];
-  for (let pair = 0; pair < 2; pair += 1) {
-    const index = slot * 2 + pair;
-    const context = probeContext(probe, index);
+  for (let index = 0; index < 2; index += 1) {
+    ownershipContexts[index] ??= newProbeContext();
+    const context = ownershipContexts[index];
     if (!context) return undefined;
-    if (probe.fonts[index] !== fonts[pair]) {
-      context.font = fonts[pair]!;
-      probe.fonts[index] = fonts[pair];
+    if (ownershipFonts[index] !== fonts[index]) {
+      context.font = fonts[index]!;
+      ownershipFonts[index] = fonts[index];
     }
     results.push(geometry(context, cluster));
   }
@@ -396,16 +370,89 @@ const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
  * geometry, i.e. a sentinel demonstrably draws the cluster when no listed
  * face does. A cluster failing either is not owned (the span keeps its
  * Canvas box). Each sentinel has its own private context, so a font string
- * is parsed only when the route changes. */
+ * is parsed only when the route changes.
+ *
+ * This is the realm's native line-metric proof, which every document (tagged
+ * or not) takes; the language-admission oracle proves with its own font set,
+ * cache bounds and validity rule ({@link languageClusterOwned}). */
 export function nativeRouteClusterOwned(
-  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe = realmProbe,
+  fonts: readonly [string, string], cluster: string,
+): boolean | undefined {
+  if (PRESENTATION_SELECTED.test(cluster)) return false;
+  let routed = sentinelControls.get(cluster);
+  if (routed === undefined) {
+    const control = measurePair(SENTINEL_ONLY_FONTS, cluster);
+    if (!control) return undefined;
+    routed = !sameGeometry(control[0]!, control[1]!);
+    if (sentinelControls.size >= 4096) sentinelControls.delete(sentinelControls.keys().next().value!);
+    sentinelControls.set(cluster, routed);
+  }
+  if (!routed) return false;
+  const measured = measurePair(fonts, cluster);
+  if (!measured) return undefined;
+  // Equal geometry proves no sentinel glyph only while the cluster's own ink
+  // could not mask one: an ink box at least as tall as sentinel A's bar
+  // (stacked marks) may contain it, so such a cluster is not owned.
+  const [, , , ascent, descent] = measured[0]!;
+  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+}
+
+/** UTF-16 units of the longest grapheme cluster a language-admission cache
+ * keeps (an oracle's control results and its results): a longer cluster is
+ * proved on every request and never retained. */
+const OWNERSHIP_CACHED_CLUSTER_UNITS = 16;
+
+/** The four probe contexts of one oracle's font set (route pair, then
+ * control pair), the shorthand each currently holds, and that set's
+ * route-independent control results. */
+interface OwnershipProbe {
+  readonly create: () => CanvasFontBoxProbeContext | null;
+  readonly contexts: (CanvasFontBoxProbeContext | null | undefined)[];
+  readonly fonts: (string | undefined)[];
+  readonly controls: Map<string, boolean>;
+}
+
+const ownershipProbe = (create: () => CanvasFontBoxProbeContext | null): OwnershipProbe =>
+  ({ create, contexts: [], fonts: [], controls: new Map() });
+
+function probeContext(probe: OwnershipProbe, index: number): CanvasFontBoxProbeContext | null {
+  // A failed creation (no Canvas backend yet) is not cached: the next probe
+  // retries it, as a surface that appears later is then usable.
+  return probe.contexts[index] ??= probe.create();
+}
+
+/** Measure `cluster` under both shorthands. `slot` 0 is the route pair and
+ * 1 the sentinel-only control pair: each keeps its own two contexts, so a
+ * run of cold clusters judged against one route assigns no font per cluster. */
+function measureProbePair(
+  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe, slot: number,
+): (readonly number[])[] | undefined {
+  const results: (readonly number[])[] = [];
+  for (let pair = 0; pair < 2; pair += 1) {
+    const index = slot * 2 + pair;
+    const context = probeContext(probe, index);
+    if (!context) return undefined;
+    if (probe.fonts[index] !== fonts[pair]) {
+      context.font = fonts[pair]!;
+      probe.fonts[index] = fonts[pair];
+    }
+    results.push(geometry(context, cluster));
+  }
+  return results;
+}
+
+/** {@link nativeRouteClusterOwned}'s proof in an oracle's font set, for
+ * language admission only: an oversized cluster is never cached, and a
+ * non-finite control reading cannot judge. */
+function languageClusterOwned(
+  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe,
 ): boolean | undefined {
   if (PRESENTATION_SELECTED.test(cluster)) return false;
   // Oversized clusters are judged each time: neither cache retains their text.
   const cacheable = cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS;
   let routed = cacheable ? probe.controls.get(cluster) : undefined;
   if (routed === undefined) {
-    const control = measurePair(SENTINEL_ONLY_FONTS, cluster, probe, 1);
+    const control = measureProbePair(SENTINEL_ONLY_FONTS, cluster, probe, 1);
     // Invalid readings are no evidence: negating an equality over them would
     // pass the control, so non-finite geometry cannot judge (nor be cached).
     if (!control || !control.every((geometry) => geometry.every(Number.isFinite))) return undefined;
@@ -416,11 +463,8 @@ export function nativeRouteClusterOwned(
     }
   }
   if (!routed) return false;
-  const measured = measurePair(fonts, cluster, probe);
+  const measured = measureProbePair(fonts, cluster, probe, 0);
   if (!measured) return undefined;
-  // Equal geometry proves no sentinel glyph only while the cluster's own ink
-  // could not mask one: an ink box at least as tall as sentinel A's bar
-  // (stacked marks) may contain it, so such a cluster is not owned.
   const [, , , ascent, descent] = measured[0]!;
   return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
 }
@@ -450,7 +494,7 @@ export interface NamedFamilyOracle {
 /**
  * An oracle over the font set of `owner` (the measuring 2D context; its
  * canvas's document, else the realm), proving with the route sentinels
- * ({@link nativeRouteClusterOwned}) which family draws each cluster.
+ * ({@link languageClusterOwned}) which family draws each cluster.
  *
  * Only named families are judged: the list is cut at its first generic
  * keyword. A generic resolves to faces chosen per content language (CSS
@@ -546,7 +590,7 @@ export function createNamedFamilyOracle(
         if (LANGUAGE_PROOF_EXCLUDED.test(cluster)) return false;
         let owned = key !== undefined ? results.get(key) : undefined;
         if (owned === undefined) {
-          const judged = nativeRouteClusterOwned(fonts, cluster, probe);
+          const judged = languageClusterOwned(fonts, cluster, probe);
           if (judged === undefined) return false;
           owned = judged;
           if (key !== undefined) {

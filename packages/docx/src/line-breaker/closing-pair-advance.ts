@@ -76,8 +76,11 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
     if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
+    if (segment.languageRanges === undefined) {
+      const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
+      if (language != null && language !== 'ja-jp') continue;
     // (Every w:eastAsia language of a segment crossing language ranges.)
-    if (segmentEastAsiaLanguages(segment).some((raw) => {
+    } else if (segmentEastAsiaLanguages(segment).some((raw) => {
       const language = raw?.toLowerCase();
       return language != null && language !== 'ja-jp';
     })) continue;
@@ -206,17 +209,27 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
         && f.weight === span.font.weight && f.style === span.font.style);
       // Both proofs certify the text in the language of the route it is
       // measured and painted through (the probe family is no route).
-      const lang = span.fontRoute.lang !== undefined ? { lang: span.fontRoute.lang } : {};
-      if (!face?.coverageProbeFamily || !service.ownsGlyphs({ text: pair + '一', weight: span.font.weight,
-        style: span.font.style, coverageProbeFamily: face.coverageProbeFamily, ...lang })
+      if (!face?.coverageProbeFamily || !service.ownsGlyphs(span.fontRoute.lang === undefined
+        ? { text: pair + '一', weight: span.font.weight, style: span.font.style,
+          coverageProbeFamily: face.coverageProbeFamily }
+        : { text: pair + '一', weight: span.font.weight, style: span.font.style,
+          coverageProbeFamily: face.coverageProbeFamily, lang: span.fontRoute.lang })
         || !service.sameGlyphRaster({ text: pair + '一', route: span.fontRoute, faceFamily: face.resolvedFamily,
           weight: span.font.weight, style: span.font.style })) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
-      const a = acquire(sliceTextShapeRequest(request, range.start, range.end));
-      const c = acquire({ ...independentTextShapeRequest(request, '一'), fontHint: 'eastAsia' });
+      const first = sliceTextShapeRequest(request, range.start, range.end);
+      // Generated probes stand in for the first scalar (its cell, its pair)
+      // and the follower: each in the language state of the range holding
+      // it, not the segment's first. Without ranges that is the segment's.
+      const ranged = request.languageRanges !== undefined;
+      const owner = ranged ? first : request;
+      const follower = ranged && range.end < request.text.length
+        ? sliceTextShapeRequest(request, range.end, range.end + 1) : owner;
+      const a = acquire(first);
+      const c = acquire({ ...independentTextShapeRequest(owner, '一'), fontHint: 'eastAsia' });
       const p = acquire(range.end < request.text.length ? sliceTextShapeRequest(request, range.start, range.end + 1)
-        : independentTextShapeRequest(request, pair));
-      const b = acquire(independentTextShapeRequest(request, pair[1]!));
+        : independentTextShapeRequest(owner, pair));
+      const b = acquire(independentTextShapeRequest(follower, pair[1]!));
       // Every comparand must be shaped through the span's route, whose
       // identity includes its language.
       const same = (shape: TextShapeResult) => shape.spans.length === 1

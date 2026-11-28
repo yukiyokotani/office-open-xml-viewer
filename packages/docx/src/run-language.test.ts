@@ -656,6 +656,43 @@ describe('linear and allocation-free paths around language ranges', () => {
     expect(textFaceHanTableCount()).toBeGreaterThan(before);
   });
 
+  it('classifies untagged scalars and slot groups without language range bookkeeping', () => {
+    const text = createTextLayoutService({
+      fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
+      measurer: { fingerprint: 'untagged-scalars', namedFamiliesDraw: () => true, measure: request => ({
+        advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+    });
+    const fonts = { ascii: 'Face', highAnsi: 'Face', eastAsia: 'Face', complexScript: 'Face' };
+    // The scalar and slot-group records the shaper pushes while classifying.
+    const records = (request: Parameters<typeof text.shape>[0]) => {
+      const pushed: object[] = [];
+      const push = Array.prototype.push;
+      // A plain replacement (a spy would record its own calls by pushing).
+      Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
+        for (const item of items) {
+          if (item && typeof item === 'object' && ('slot' in item || 'breakBefore' in item)) push.call(pushed, item);
+        }
+        return push.apply(this, items);
+      };
+      try {
+        text.shape(request);
+      } finally {
+        Array.prototype.push = push;
+      }
+      return pushed;
+    };
+    const untagged = records({ text: 'ab\u6f22\u5b57 cd', fontSizePt: 10, fonts, clusterGeometry: false });
+    expect(untagged.length).toBeGreaterThan(0);
+    expect(untagged.filter(record => 'range' in record)).toEqual([]);
+    // Text crossing language ranges records the range of each.
+    const crossing = 'ab\u6f22';
+    const tagged = records({ text: crossing, fontSizePt: 10, fonts, clusterGeometry: false,
+      substituteContext: { text: crossing, offset: 0 }, language: 'en-us',
+      languageRanges: [{ end: 1, language: 'en-us' }, { end: 3, language: 'fr-fr' }] });
+    expect(tagged.length).toBeGreaterThan(0);
+    expect(tagged.every(record => 'range' in record)).toBe(true);
+  });
+
   it('scans a hinted scoped sequence once when every token lies inside one language range', () => {
     const scopeWork = (count: number, hint?: 'eastAsia') => {
       const scoped = createTextLayoutService({
