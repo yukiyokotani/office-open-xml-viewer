@@ -107,7 +107,8 @@ import {
   type PptxElementBounds,
   type PptxSlidePoint,
 } from './element-selection';
-import { TableHitExtents } from './table-hit-extents';
+import { attachRenderExtents, RecentTableExtents, renderExtentsOf, type TableExtents } from './table-hit-extents';
+import type { TablePaintedExtent } from './renderer';
 import { publishPptxLayout } from './presentation-layout-events';
 import { yieldToHostTaskQueue } from './worker-task-scheduler';
 import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
@@ -280,10 +281,10 @@ export class PptxPresentation {
   /** Slides come from LoadOptions.odp (set by the model-source loader). */
   private _odfTables = false;
   /** Painted table extensions of recently displayed slides (hit testing). */
-  private _tableHitExtentsStore?: TableHitExtents;
+  private _tableHitExtentsStore?: RecentTableExtents;
 
-  private get _tableHitExtents(): TableHitExtents {
-    return this._tableHitExtentsStore ??= new TableHitExtents(HARD_MAX_PPTX_CACHED_SLIDES);
+  private get _tableHitExtents(): RecentTableExtents {
+    return this._tableHitExtentsStore ??= new RecentTableExtents(HARD_MAX_PPTX_CACHED_SLIDES);
   }
   private _metrics: OoxmlResourceMetricsSession | null = null;
   private readonly _worker: Worker;
@@ -1271,24 +1272,29 @@ export class PptxPresentation {
       }
       this._assertSlideIndex(slideIndex);
       await this._waitForSlide(slideIndex);
-      await this._paintSlide(canvas, slideIndex, opts, true);
+      const generation = this._tableHitExtents.generation;
+      const extents = await this._paintSlide(canvas, slideIndex, opts);
+      // The painted canvas carries the extents of this completed paint, and
+      // the direct-call cache takes them (table-hit-extents.ts).
+      if (extents) {
+        attachRenderExtents(canvas, extents);
+        this._tableHitExtents.commit(slideIndex, extents, generation);
+      }
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
   }
 
-  /** Main-mode paint. A display paint (`display`) publishes its painted
-   * table extensions for hit testing once it completes; text collection
-   * does not (TableHitExtents). */
+  /** Main-mode paint. Returns the painted table extents when the paint
+   * completed, null when a newer render of the canvas superseded it. */
   private async _paintSlide(
     canvas: HTMLCanvasElement | OffscreenCanvas,
     slideIndex: number,
     opts: RenderSlideOptions,
-    display: boolean,
-  ): Promise<void> {
+  ): Promise<TableExtents | null> {
     {
       if (this._destroyed) throw new Error('Presentation destroyed');
-      const extents = display ? this._tableHitExtents.begin(slideIndex) : undefined;
+      const extents = new Map<number, TablePaintedExtent>();
       let completed = false;
       const compact = this._preflight;
       const repository = this._slides;
@@ -1320,10 +1326,8 @@ export class PptxPresentation {
           {
             width,
             dpr,
-            ...(extents ? {
-              onTableExtent: extents.record,
-              onPaintComplete: () => { completed = true; },
-            } : {}),
+            onTableExtent: (elementIndex, extent) => { extents.set(elementIndex, extent); },
+            onPaintComplete: () => { completed = true; },
             defaultTextColor: compact.defaultTextColor,
             parsedTextChain: this._parsedTextChain,
             odfTables: this._odfTables,
@@ -1353,9 +1357,7 @@ export class PptxPresentation {
           opts.onTextRun,
         );
       });
-      // Commit only a paint that completed (not one a newer render of the
-      // canvas superseded) and not after destroy (the recorder's generation).
-      if (completed && !this._destroyed) extents?.commit();
+      return completed ? extents : null;
     }
   }
 
@@ -1378,6 +1380,7 @@ export class PptxPresentation {
       await this._waitForSlide(slideIndex);
       const width = opts.width ?? 960;
       const dpr = opts.dpr ?? defaultDpr();
+      const generation = this._tableHitExtents.generation;
       if (this._mode === 'worker') {
         // WHATWG HTML: an OffscreenCanvas constructed here snapshots this
         // document's language and direction, while one constructed in the
@@ -1409,10 +1412,17 @@ export class PptxPresentation {
           releaseOwnedBitmap(rendered.bitmap);
           throw error;
         }
+        // The bitmap is handed off: it carries its table extents, and the
+        // direct-call cache takes them (table-hit-extents.ts).
+        if (rendered.tableExtents) {
+          const extents: TableExtents = new Map(rendered.tableExtents);
+          attachRenderExtents(rendered.bitmap, extents);
+          this._tableHitExtents.commit(slideIndex, extents, generation);
+        }
         return rendered.bitmap;
       }
       const off = new OffscreenCanvas(1, 1);
-      await this.renderSlide(off, slideIndex, {
+      const extents = await this._paintSlide(off, slideIndex, {
         width,
         dpr,
         imageResources: opts.imageResources,
@@ -1421,7 +1431,12 @@ export class PptxPresentation {
         onTextRun: opts.onTextRun,
         ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
       });
-      return off.transferToImageBitmap();
+      const bitmap = off.transferToImageBitmap();
+      if (extents) {
+        attachRenderExtents(bitmap, extents);
+        this._tableHitExtents.commit(slideIndex, extents, generation);
+      }
+      return bitmap;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1453,9 +1468,9 @@ export class PptxPresentation {
       }
       const runs: PptxTextRunInfo[] = [];
       const off = new OffscreenCanvas(1, 1);
-      // Text collection is not a display render: it publishes no table
-      // extents for hit testing.
-      await this._paintSlide(off, slideIndex, { width, onTextRun: (r) => runs.push(r) }, false);
+      // Text collection is not a display render: its table extents are not
+      // kept for hit testing.
+      await this._paintSlide(off, slideIndex, { width, onTextRun: (r) => runs.push(r) });
       return runs;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
@@ -1473,21 +1488,35 @@ export class PptxPresentation {
     point: PptxSlidePoint,
     options: PptxElementContextOptions = {},
   ): Promise<PptxElementContext | null> {
+    return this._elementContextAt(slideIndex, point, options, this._tableHitExtents.get(slideIndex));
+  }
+
+  /** getElementContextAt against the table extents of a given render: the
+   * viewers pass those of the render they show (elementContextAtRender). */
+  private async _elementContextAt(
+    slideIndex: number,
+    point: PptxSlidePoint,
+    options: PptxElementContextOptions,
+    tableExtents: TableExtents | undefined,
+  ): Promise<PptxElementContext | null> {
     this._assertResourceHealthy();
     this._assertSlideIndex(slideIndex);
     try {
       await this._waitForSlide(slideIndex);
       if (this._mode === 'worker') {
         const response = await this._bridge.request(
-          (id) => ({ kind: 'hitTestElement', id, slideIndex, point, options }) satisfies RenderWorkerRequest,
+          (id) => ({
+            kind: 'hitTestElement', id, slideIndex, point, options,
+            ...(tableExtents ? { tableExtents: [...tableExtents] } : {}),
+          }) satisfies RenderWorkerRequest,
         );
         return (response as Extract<RenderWorkerResponse, { kind: 'elementHit' }>).context;
       }
       if (!this._slides) throw new Error('Presentation not loaded');
-      // Grown tables are hit by what the latest display render painted; a
-      // slide not rendered (not on screen) is hit by its authored frames.
+      // Grown tables are hit by the render the caller shows; a slide not
+      // rendered (not on screen) is hit by its authored frames.
       return await this._slides.withSlide(slideIndex, (slide) =>
-        hitTestPptxSlideContext(slideIndex, slide, point, options, this._tableHitExtents.get(slideIndex)));
+        hitTestPptxSlideContext(slideIndex, slide, point, options, tableExtents));
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1683,6 +1712,8 @@ export class PptxPresentation {
                 const ctx = canvas.getContext('2d');
                 if (!ctx) throw new Error('2D context not available');
                 ctx.drawImage(bmp, 0, 0);
+                const extents = renderExtentsOf(bmp);
+                if (extents) attachRenderExtents(canvas, extents);
               } finally {
                 releaseOwnedBitmap(bmp);
               }
@@ -1782,3 +1813,24 @@ export class PptxPresentation {
   }
 }
 declare const __OOXML_MODEL_SOURCES__: boolean;
+
+/**
+ * Hit test against the table extents of the render a viewer shows (the
+ * extents attached to the bitmap or canvas it committed, renderExtentsOf).
+ * Viewers call this instead of getElementContextAt, whose cache holds the
+ * latest direct renders, not necessarily the ones on screen.
+ */
+export function elementContextAtRender(
+  presentation: PptxPresentation,
+  slideIndex: number,
+  point: PptxSlidePoint,
+  options: PptxElementContextOptions,
+  tableExtents: TableExtents | undefined,
+): Promise<PptxElementContext | null> {
+  return (presentation as unknown as {
+    _elementContextAt: (
+      slideIndex: number, point: PptxSlidePoint, options: PptxElementContextOptions,
+      tableExtents: TableExtents | undefined,
+    ) => Promise<PptxElementContext | null>;
+  })._elementContextAt(slideIndex, point, options, tableExtents);
+}

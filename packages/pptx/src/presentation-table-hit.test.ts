@@ -25,6 +25,7 @@ vi.mock('./font-requests', async (importOriginal) => ({
 }));
 
 const { PptxPresentation } = await import('./presentation');
+const { renderExtentsOf } = await import('./table-hit-extents');
 
 class SilentWorker {
   postMessage(): void {}
@@ -191,5 +192,55 @@ describe('main-mode table hit testing', () => {
     await render(9, 24);
     expect(await hits(9, 22)).toBe(true);
     presentation.destroy();
+  });
+
+  it('commits a bitmap render only once the bitmap is handed off', async () => {
+    const { presentation, render, hits } = await loadMain();
+    await render(0, 24);
+    renderer.paint = async (opts) => { opts.onTableExtent?.(0, grid(30)); opts.onPaintComplete?.(); };
+    // The OffscreenCanvas cannot hand its bitmap off: nothing is committed.
+    G.OffscreenCanvas = class { transferToImageBitmap() { throw new Error('handoff failed'); } };
+    await expect(presentation.renderSlideToBitmap(0, { width: 100, dpr: 1 })).rejects.toThrow('handoff failed');
+    expect(await hits(0, 27)).toBe(false);
+    // A handed-off bitmap carries its extents, and the direct cache takes them.
+    const bitmap = { close() {} };
+    G.OffscreenCanvas = class { transferToImageBitmap() { return bitmap; } };
+    const result = await presentation.renderSlideToBitmap(0, { width: 100, dpr: 1 });
+    expect(result).toBe(bitmap);
+    expect(renderExtentsOf(result)).toEqual(new Map([[0, grid(30)]]));
+    expect(await hits(0, 27)).toBe(true);
+    presentation.destroy();
+  });
+});
+
+describe('worker-mode bitmap extents', () => {
+  it('commits nothing when onTextRun rejects the replayed runs, and attaches them otherwise', async () => {
+    const proto = PptxPresentation.prototype as unknown as Internals;
+    vi.spyOn(proto, '_assertSlideIndex').mockReturnValue(undefined);
+    vi.spyOn(proto, '_waitForSlide').mockResolvedValue(undefined);
+    const bitmap = { close: vi.fn() };
+    const instance = Object.create(PptxPresentation.prototype) as Record<string, unknown>;
+    Object.assign(instance, {
+      _mode: 'worker', _resourceFailure: null, _destroyed: false,
+      _preflight: { slideCount: 1, slideWidth: 914400, slideHeight: 914400, slides: [] },
+      _errorPlaceholderText: () => undefined,
+      _bridge: {
+        request: async () => ({
+          kind: 'slideRendered', id: 1, bitmap, runs: [{ text: 'r' }],
+          tableExtents: [[0, grid(24)]],
+        }),
+      },
+    });
+    G.OffscreenCanvas = class {};
+    const presentation = instance as unknown as { renderSlideToBitmap: (typeof PptxPresentation.prototype)["renderSlideToBitmap"] };
+    const store = () => (instance as { _tableHitExtentsStore?: { get(i: number): unknown } })._tableHitExtentsStore;
+    await expect(presentation.renderSlideToBitmap(0, {
+      width: 100, dpr: 1, onTextRun: () => { throw new Error('runs rejected'); },
+    })).rejects.toThrow('runs rejected');
+    expect(bitmap.close).toHaveBeenCalled();
+    expect(store()?.get(0)).toBeUndefined();
+    const result = await presentation.renderSlideToBitmap(0, { width: 100, dpr: 1, onTextRun: () => undefined });
+    expect(renderExtentsOf(result)).toEqual(new Map([[0, grid(24)]]));
+    expect(store()?.get(0)).toEqual(new Map([[0, grid(24)]]));
   });
 });

@@ -1,4 +1,5 @@
 import { pptxPartFailureLog } from './part-failures.js';
+import { attachRenderExtents, type TableExtents } from './table-hit-extents';
 import { vi } from 'vitest';
 import type { PptxPresentation, PresentSlideOptions, RenderSlideOptions, RenderSlideToBitmapOptions } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
@@ -503,10 +504,14 @@ export class FakePptxEngine {
     // Emit any fed runs to the viewer's internal onTextRun so it can build the
     // per-slot overlay (mirrors the real renderer emitting run geometry).
     for (const r of this.feedTextRuns ?? []) opts?.onTextRun?.(r);
+    const attach = () => {
+      const extents = this.tableExtentsFor?.(slide);
+      if (extents && canvas) attachRenderExtents(canvas, extents);
+    };
     return new Promise<void>((resolve, reject) => {
-      const call: RenderCall = { slide, width: opts?.width, canvas, resolve: () => resolve(), reject };
+      const call: RenderCall = { slide, width: opts?.width, canvas, resolve: () => { attach(); resolve(); }, reject };
       this.renderCalls.push(call);
-      if (!this.deferred) resolve();
+      if (!this.deferred) { attach(); resolve(); }
     });
   }
   renderSlideToBitmap(slide: number, opts?: RenderSlideToBitmapOptions): Promise<ImageBitmap> {
@@ -517,6 +522,8 @@ export class FakePptxEngine {
     const h = this.slideWidth > 0 ? Math.round((w * this.slideHeight) / this.slideWidth) : 0;
     const bmp = { width: w, height: h, close: vi.fn() };
     this.createdBitmaps.push(bmp);
+    const extents = this.tableExtentsFor?.(slide);
+    if (extents) attachRenderExtents(bmp, extents);
     // IX6 — replay fed runs to the caller's collector, mirroring the real proxy
     // which invokes `onTextRun` with the runs the worker shipped beside the
     // bitmap. Lets a worker-mode test drive the selection overlay from the stub.
@@ -574,6 +581,22 @@ export class FakePptxEngine {
       await this._layoutDeferred;
     }
     if (this._layoutFailure !== undefined) throw this._layoutFailure;
+  }
+  /** Table extents a render of `slide` attaches to its result (bitmap or
+   *  canvas), as the real presentation does (table-hit-extents.ts). */
+  tableExtentsFor?: (slide: number) => TableExtents | undefined;
+  /** The extents each viewer hit test passed (elementContextAtRender). */
+  readonly elementContextExtents: (TableExtents | undefined)[] = [];
+  /** The viewers' hit-test path: records the extents, then answers like
+   *  getElementContextAt (which tests may replace). */
+  _elementContextAt(
+    slideIndex: number,
+    point: PptxSlidePoint,
+    options: PptxElementContextOptions,
+    tableExtents: TableExtents | undefined,
+  ): Promise<PptxElementContext | null> {
+    this.elementContextExtents.push(tableExtents);
+    return this.getElementContextAt(slideIndex, point, options);
   }
   getElementContextAt(
     slideIndex: number,

@@ -221,70 +221,63 @@ describe('PPTX render worker parsed text-colour chain', () => {
 });
 
 describe('PPTX render worker table hit testing', () => {
-  // A table whose rows grow paints beyond its authored frame; the worker hit
-  // tests against the extent its latest successful display render published
-  // (TableHitExtents). Runs collection and failed renders publish nothing,
-  // and an unrendered slide is hit by its authored frame. The worker handles
-  // one request at a time, so a hit never sees a render in flight; the main
-  // mode test covers that case.
+  // A table whose rows grow paints beyond its authored frame. The worker
+  // keeps no hit state: a completed paint sends its table extents with its
+  // bitmap, and a hit test uses the extents its request carries (those of
+  // the render the caller shows), else the authored frames.
   const EMU = 12700;
   const table = {
     type: 'table', x: 0, y: 0, width: 100 * EMU, height: 20 * EMU, rotation: 0, flipH: false, flipV: false,
     cols: [100 * EMU], rows: [{ height: 20 * EMU, cells: [] }],
   };
-  const reporting = (heightPt: number, after?: () => Promise<void>) =>
+  const grid = (heightPt: number) => ({ height: heightPt * EMU, width: 100 * EMU });
+  const reporting = (heightPt: number, complete = true) =>
     async (...args: unknown[]): Promise<undefined> => {
       const opts = args[4] as {
         onTableExtent?: (index: number, extent: { height: number; width: number }) => void;
         onPaintComplete?: () => void;
       };
-      opts.onTableExtent?.(0, { height: heightPt * EMU, width: 100 * EMU });
-      await after?.();
-      opts.onPaintComplete?.();
+      opts.onTableExtent?.(0, grid(heightPt));
+      if (complete) opts.onPaintComplete?.();
       return undefined;
     };
   let nextId = 100;
-  const hits = async (dispatch: (data: unknown) => Promise<void>, worker: LoopbackWorker, yPt: number) => {
+  const reply = (worker: LoopbackWorker, id: number) =>
+    worker.received.find((message) => (message as { id?: number }).id === id) as Record<string, unknown>;
+  const hits = async (
+    dispatch: (data: unknown) => Promise<void>, worker: LoopbackWorker, yPt: number,
+    tableExtents?: unknown,
+  ) => {
     const id = nextId++;
-    await dispatch({ kind: 'hitTestElement', id, slideIndex: 0, point: { x: 10 * EMU, y: yPt * EMU }, options: {} });
-    const reply = worker.received.find((message) => (message as { id?: number }).id === id) as
-      { context: { elementType: string } | null };
-    return reply.context?.elementType === 'table';
+    await dispatch({
+      kind: 'hitTestElement', id, slideIndex: 0, point: { x: 10 * EMU, y: yPt * EMU }, options: {},
+      ...(tableExtents ? { tableExtents } : {}),
+    });
+    return (reply(worker, id).context as { elementType: string } | null)?.elementType === 'table';
   };
 
-  it('publishes a display render, not runs collection or a failed render', async () => {
+  it('sends a completed paint\'s extents with its bitmap and hit tests by the request\'s', async () => {
     mocks.elements = [table];
     const { worker, dispatch } = await loadWorker();
-    expect(await hits(dispatch, worker, 22)).toBe(false);
     mocks.render.mockImplementation(reporting(24));
     await dispatch({ kind: 'renderSlide', id: 7, slideIndex: 0, width: 320, dpr: 1 });
-    expect(await hits(dispatch, worker, 22)).toBe(true);
-    expect(await hits(dispatch, worker, 25)).toBe(false);
-
-    mocks.render.mockImplementation(reporting(50));
-    await dispatch({ kind: 'collectRuns', id: 8, slideIndex: 0, width: 320 });
-    expect(await hits(dispatch, worker, 45)).toBe(false);
-
-    mocks.render.mockImplementation(reporting(40, async () => { throw new Error('paint failed'); }));
-    await dispatch({ kind: 'renderSlide', id: 9, slideIndex: 0, width: 320, dpr: 1 });
-    expect(await hits(dispatch, worker, 35)).toBe(false);
-    expect(await hits(dispatch, worker, 22)).toBe(true);
+    const extents = reply(worker, 7).tableExtents;
+    expect(extents).toEqual([[0, grid(24)]]);
+    // The worker keeps nothing: without the caller's extents the authored
+    // frame answers; with them, the painted strip.
+    expect(await hits(dispatch, worker, 22)).toBe(false);
+    expect(await hits(dispatch, worker, 22, extents)).toBe(true);
+    expect(await hits(dispatch, worker, 25, extents)).toBe(false);
   });
 
-  it('commits nothing when the bitmap handoff fails', async () => {
+  it('sends no extents for an incomplete paint or a runs collection', async () => {
     mocks.elements = [table];
     const { worker, dispatch } = await loadWorker();
-    mocks.render.mockImplementation(reporting(24));
+    mocks.render.mockImplementation(reporting(24, false));
     await dispatch({ kind: 'renderSlide', id: 7, slideIndex: 0, width: 320, dpr: 1 });
-    mocks.render.mockImplementation(reporting(30));
-    const receive = worker.receive.bind(worker);
-    worker.receive = (data: unknown) => {
-      if ((data as { kind?: string }).kind === 'slideRendered') throw new Error('post failed');
-      receive(data);
-    };
-    await dispatch({ kind: 'renderSlide', id: 8, slideIndex: 0, width: 320, dpr: 1 }).catch(() => undefined);
-    worker.receive = receive;
-    expect(await hits(dispatch, worker, 27)).toBe(false);
-    expect(await hits(dispatch, worker, 22)).toBe(true);
+    expect(reply(worker, 7).tableExtents).toBeUndefined();
+    mocks.render.mockImplementation(reporting(24));
+    await dispatch({ kind: 'collectRuns', id: 8, slideIndex: 0, width: 320 });
+    expect(reply(worker, 8).tableExtents).toBeUndefined();
   });
 });

@@ -1,53 +1,62 @@
 import type { TablePaintedExtent } from './renderer';
 
+/** Painted grids (EMU) of a slide's tables drawn taller than authored, by
+ * element index. */
+export type TableExtents = ReadonlyMap<number, TablePaintedExtent>;
+
 /**
- * Painted table extensions for hit testing. A table whose rows grow to their
- * content (renderTable) paints below its authored frame; hit testing adds
- * the painted grid's strip below the frame. Only the latest successful
- * display render of a slide counts:
+ * Table hit extents travel with the render result. A table whose rows grow
+ * to their content (renderTable) paints below its authored frame; hit testing
+ * adds the painted grid's strip below the frame, from the render the viewer
+ * actually shows:
  *
- * - a render records into its own snapshot and commits it, replacing the
- *   slide's previous one, only once its paint completed (not superseded or
- *   failed) and, in the render worker, its bitmap was handed off; a hit
- *   during the render keeps the previous snapshot;
- * - clear() (destroy, a new parse) starts a new generation: a render begun
- *   before it commits nothing;
- * - text collection and other non-display paints never record;
- * - a slide not rendered (not on screen) is hit tested by its authored frame;
- * - every committed render counts toward recency, with or without an
- *   extension, and extensions are kept only for the `limit` most recently
- *   rendered slides.
+ * - a completed paint attaches its extents to its result: the ImageBitmap
+ *   renderSlideToBitmap returns, or the canvas renderSlide painted
+ *   (`renderExtentsOf`). Whoever accepts the result keeps its extents: the
+ *   Viewer and ScrollViewer store them with the slide or slot they commit
+ *   (generation-checked, replaced and recycled with it);
+ * - direct PptxPresentation hit tests use `RecentTableExtents`, committed
+ *   only once a direct render resolved successfully (its bitmap handed off,
+ *   its runs delivered);
+ * - text collection never records; a slide not rendered (not on screen) is
+ *   hit by its authored frames.
  */
-export class TableHitExtents {
-  /** Recently rendered slides, oldest first; null for no extension. */
-  private readonly bySlide = new Map<number, ReadonlyMap<number, TablePaintedExtent> | null>();
-  private generation = 0;
+const attached = new WeakMap<object, TableExtents>();
+
+export function attachRenderExtents(result: object, extents: TableExtents): void {
+  attached.set(result, extents);
+}
+
+export function renderExtentsOf(result: object | null | undefined): TableExtents | undefined {
+  return result ? attached.get(result) : undefined;
+}
+
+/** The extents of the `limit` most recently rendered slides, for direct hit
+ * tests. Every committed render counts toward recency, with or without an
+ * extension; clear() (destroy) starts a new generation, so a render begun
+ * before it commits nothing. */
+export class RecentTableExtents {
+  private readonly bySlide = new Map<number, TableExtents | null>();
+  private current = 0;
 
   constructor(private readonly limit: number) {}
 
-  /** Recorder for one display render of `slideIndex`. */
-  begin(slideIndex: number): {
-    record: (elementIndex: number, extent: TablePaintedExtent) => void;
-    commit: () => void;
-  } {
-    const snapshot = new Map<number, TablePaintedExtent>();
-    const generation = this.generation;
-    return {
-      record: (elementIndex, extent) => { snapshot.set(elementIndex, extent); },
-      commit: () => {
-        if (generation !== this.generation) return;
-        this.bySlide.delete(slideIndex);
-        this.bySlide.set(slideIndex, snapshot.size === 0 ? null : snapshot);
-        for (const oldest of this.bySlide.keys()) {
-          if (this.bySlide.size <= this.limit) break;
-          this.bySlide.delete(oldest);
-        }
-      },
-    };
+  /** Generation a render captures when it starts. */
+  get generation(): number {
+    return this.current;
   }
 
-  /** The painted grids of the slide's extended tables, by element index. */
-  get(slideIndex: number): ReadonlyMap<number, TablePaintedExtent> | undefined {
+  commit(slideIndex: number, extents: TableExtents, generation: number): void {
+    if (generation !== this.current) return;
+    this.bySlide.delete(slideIndex);
+    this.bySlide.set(slideIndex, extents.size === 0 ? null : extents);
+    for (const oldest of this.bySlide.keys()) {
+      if (this.bySlide.size <= this.limit) break;
+      this.bySlide.delete(oldest);
+    }
+  }
+
+  get(slideIndex: number): TableExtents | undefined {
     return this.bySlide.get(slideIndex) ?? undefined;
   }
 
@@ -59,7 +68,7 @@ export class TableHitExtents {
   }
 
   clear(): void {
-    this.generation++;
+    this.current++;
     this.bySlide.clear();
   }
 }

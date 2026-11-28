@@ -162,6 +162,8 @@ export type RenderWorkerRequest =
       slideIndex: number;
       point: PptxSlidePoint;
       options: PptxElementContextOptions;
+      /** Table extents of the render the caller shows (table-hit-extents.ts). */
+      tableExtents?: [number, import('./renderer').TablePaintedExtent][];
     }
   | {
       kind: 'resolveElementBounds';
@@ -194,7 +196,12 @@ export type RenderWorkerResponse =
       partFailure?: PptxPartFailure;
       usage?: OoxmlResourceUsageSnapshot;
     }
-  | { kind: 'slideRendered'; id: number; bitmap: ImageBitmap; runs: PptxTextRunInfo[] }
+  | {
+      kind: 'slideRendered'; id: number; bitmap: ImageBitmap; runs: PptxTextRunInfo[];
+      /** Painted grids of the tables this completed paint drew taller than
+       *  authored, by element index (table-hit-extents.ts). */
+      tableExtents?: [number, import('./renderer').TablePaintedExtent][];
+    }
   | { kind: 'runsCollected'; id: number; runs: PptxTextRunInfo[] }
   | { kind: 'elementHit'; id: number; context: PptxElementContext | null }
   | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] };

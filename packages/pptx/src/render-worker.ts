@@ -1,7 +1,7 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
-import type { PptxTextRunInfo } from './renderer';
+import type { PptxTextRunInfo, TablePaintedExtent } from './renderer';
 import { pptxSlideOfficeFontRequests } from './font-requests';
 import { FontSourceSession, PptxInstalledFamilies, metafileFontDemand, pptxFontDemand } from './font-source-load.js';
 import { assertFontSourceDescriptors, WorkerFontResolverClient, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
@@ -51,7 +51,6 @@ import type {
   RenderWorkerResponse,
 } from './worker-protocol';
 import { findPptxElementBoundsByIds, hitTestPptxSlideContext } from './element-selection';
-import { TableHitExtents } from './table-hit-extents';
 import { loadEmbeddedFonts, uncoveredOfficeFontRequests } from './embedded-fonts';
 import { ProgressivePreflightGate } from './progressive-preflight-gate';
 import type { WorkerPresentationSourceOwner, WorkerCursorArchive } from './internal/worker-presentation-source';
@@ -63,9 +62,7 @@ const host = new WasmParserHost<PptxArchive>(init, {
 let source: WorkerPresentationSourceOwner<PptxArchive> | undefined;
 /** The open source is LoadOptions.odp (RenderContext.odfTables). */
 let sourceOdfTables = false;
-/** Painted table extensions of recently displayed slides (hit testing);
- * cleared when a presentation is opened. */
-const tableHitExtents = new TableHitExtents(HARD_MAX_PPTX_CACHED_SLIDES);
+
 
 function executeArchive<T>(operation: (archive: WorkerCursorArchive) => T): T {
   if (source) return source.execute(operation);
@@ -212,7 +209,6 @@ function getFontBytes(path: string): Promise<Uint8Array> {
 }
 
 async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'parse' }>) {
-  tableHitExtents.clear();
   releaseOfficeFonts();
   unregisterEmbeddedFonts(embeddedFontFaces);
   embeddedFontFaces = [];
@@ -423,10 +419,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
       const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await officeRoutesForRequests(officeRequests);
-      // A display render commits its painted table extensions for hit
-      // testing once its paint completed and its bitmap was handed off
-      // (TableHitExtents); runs collection records nothing.
-      const extents = tableHitExtents.begin(request.slideIndex);
+      // A completed paint sends its table extents with its bitmap; the
+      // window side keeps them with whatever accepts the bitmap
+      // (table-hit-extents.ts). Runs collection records nothing.
+      const extents: [number, TablePaintedExtent][] = [];
       let completed = false;
       const { bitmap, runs } = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
@@ -442,7 +438,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         await renderSlideWithEmbeddedFonts(canvas, slide, compact.slideWidth, compact.slideHeight, {
           width: request.width,
           dpr: request.dpr,
-          onTableExtent: extents.record,
+          onTableExtent: (elementIndex, extent) => { extents.push([elementIndex, extent]); },
           onPaintComplete: () => { completed = true; },
           imageResources: request.imageResources,
           defaultTextColor: compact.defaultTextColor,
@@ -474,8 +470,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         }, (run) => runs.push(run));
         return { bitmap: canvas.transferToImageBitmap(), runs };
       });
-      postOwnedImageBitmap(post, { kind: 'slideRendered', id: request.id, bitmap, runs });
-      if (completed) extents.commit();
+      postOwnedImageBitmap(post, {
+        kind: 'slideRendered', id: request.id, bitmap, runs,
+        ...(completed ? { tableExtents: extents } : {}),
+      });
       return;
     }
 
@@ -526,11 +524,11 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     }
 
     if (request.kind === 'hitTestElement') {
-      // Grown tables are hit by what the latest display render painted; a
-      // slide not rendered (not on screen) is hit by its authored frames.
+      // Grown tables are hit by the render the caller shows, whose extents
+      // the request carries; without them, by their authored frames.
       const context = await requireSlides().withSlide(request.slideIndex, (slide) =>
         hitTestPptxSlideContext(request.slideIndex, slide, request.point, request.options,
-          tableHitExtents.get(request.slideIndex)));
+          request.tableExtents ? new Map(request.tableExtents) : undefined));
       post({ kind: 'elementHit', id: request.id, context });
       return;
     }

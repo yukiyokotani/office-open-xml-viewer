@@ -17,7 +17,7 @@ import type { TableCell, TableElement, TableRow, TextBody } from './types';
 interface StrokeSeg { x1: number; y1: number; x2: number; y2: number; width: number; color: string; }
 interface FillRect { x: number; y: number; width: number; height: number; color: string; }
 
-function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; descent: number; inkAscent?: number; inkDescent?: number } = { ascent: 8, descent: 2 }): { ctx: CanvasRenderingContext2D; strokes: StrokeSeg[]; fills: FillRect[]; texts: Array<{ text: string; y: number; font: string }> } {
+function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; descent: number; inkAscent?: number; inkDescent?: number; inkFor?: (text: string) => number | undefined } = { ascent: 8, descent: 2 }): { ctx: CanvasRenderingContext2D; strokes: StrokeSeg[]; fills: FillRect[]; texts: Array<{ text: string; y: number; font: string }> } {
   const strokes: StrokeSeg[] = [];
   const fills: FillRect[] = [];
   const texts: Array<{ text: string; y: number; font: string }> = [];
@@ -60,7 +60,7 @@ function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; des
       const sizePx = Number(/(\d+(?:\.\d+)?)px/.exec(String(this.font))?.[1] ?? 10);
       // A kerned "AV" pair is a quarter of the size narrower.
       const kerned = text.split('AV').length - 1;
-      return { width: (text.length * 0.5 - kerned * 0.25) * sizePx, fontBoundingBoxAscent: fontBox.ascent, fontBoundingBoxDescent: fontBox.descent, actualBoundingBoxAscent: fontBox.inkAscent ?? 8, actualBoundingBoxDescent: fontBox.inkDescent ?? 2 } as TextMetrics;
+      return { width: (text.length * 0.5 - kerned * 0.25) * sizePx, fontBoundingBoxAscent: fontBox.ascent, fontBoundingBoxDescent: fontBox.descent, actualBoundingBoxAscent: fontBox.inkFor?.(text) ?? fontBox.inkAscent ?? 8, actualBoundingBoxDescent: fontBox.inkDescent ?? 2 } as TextMetrics;
     },
     fillText(text: string, _x: number, y: number) { texts.push({ text, y, font: String(this.font) }); }, strokeText() {},
     font: '10px sans-serif',
@@ -1008,6 +1008,40 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       expect(edges[1]! - edges[0]!, label).toBeCloseTo(row2, 1);
       expect(edges[2]! - edges[1]!, label).toBeCloseTo(24, 1);
     }
+  });
+
+  it('seats a grown cell\'s lines by their line boxes whatever their ink', () => {
+    // Ordinary line model (no reference metrics): two 20pt lines, the first
+    // with ordinary ink, the second with ink taller than its 24pt box. Both
+    // baselines sit at 0.8 of their line boxes (19.2 and 43.2pt), as sizing
+    // assumed; the tall ink crosses the row edge (control6).
+    const textBody = {
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: null,
+        runs: [
+          { type: 'text', text: 'low', fontSize: 20, fontFamily: 'No Reference Metrics Face' },
+          { type: 'break' },
+          { type: 'text', text: 'TALL', fontSize: 20, fontFamily: 'No Reference Metrics Face' },
+        ],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody;
+    const t = tableOf([[cell({ textBody, borderB: ln() })]], [COL]);
+    t.rows[0].height = 10 * EMU;
+    t.height = 10 * EMU;
+    const recording = makeRecordingCtx(undefined, {
+      ascent: 8, descent: 2, inkFor: (text) => (text === 'TALL' ? 30 : 10),
+    });
+    renderTable(recording.ctx, t, SCALE);
+    expect(recording.texts.map(({ text, y }) => [text, Math.round(y * 10) / 10]))
+      .toEqual([['low', 19.2], ['TALL', 43.2]]);
+    expect(recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.floor(st.y1)))
+      .toEqual([48]);
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {
