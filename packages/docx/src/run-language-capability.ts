@@ -87,3 +87,28 @@ export function runNamesLanguage(run: unknown): boolean {
   return typeof record.type === 'string' && LANGUAGE_RUN_TYPES.has(record.type)
     ? recordNamesRunLanguage(record) : factsName(record.__inlineObjectFontFacts);
 }
+
+/**
+ * Whether a retained paragraph's mark or numbering shape input (plain facts
+ * already projected from the parser's run properties) names a run language
+ * shaping would hand to Canvas `lang`. Retained note-separator paragraphs
+ * hold their mark facts only in this form.
+ */
+export function shapeInputsNameRunLanguage(source: object): boolean {
+  const paragraph = source as Readonly<Record<string, unknown>>;
+  return shapeInputNamesLanguage(paragraph.paragraphMarkShapeInput)
+    || shapeInputNamesLanguage(paragraph.numberingMarkerShapeInput);
+}
+
+function shapeInputNamesLanguage(input: unknown): boolean {
+  if (input === null || typeof input !== 'object') return false;
+  const request = input as Readonly<Record<string, string | null | undefined>>;
+  const named = {
+    language: request.language ?? undefined,
+    eastAsiaLanguage: request.eastAsiaLanguage ?? undefined,
+    complexScriptLanguage: request.complexScriptLanguage ?? undefined,
+    canvasEastAsiaLanguage: request.canvasEastAsiaLanguage,
+    scriptClassLanguage: request.scriptClassLanguage ?? undefined,
+  };
+  return LANGUAGE_SLOTS.some((slot) => scriptSlotLanguage(named, slot) !== undefined);
+}

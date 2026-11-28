@@ -44,7 +44,7 @@ import { sourceKey } from './layout/source-key.js';
 import type { BodyElement, DocNote } from './types.js';
 import type { SourceRef } from './layout/types.js';
 import { documentRenderCapabilities, type DocumentRenderCapabilities } from './vertical-render-capability.js';
-import { paragraphFactsNameRunLanguage, runNamesLanguage } from './run-language-capability.js';
+import { paragraphFactsNameRunLanguage, runNamesLanguage, shapeInputsNameRunLanguage } from './run-language-capability.js';
 import { defaultSectionGeometry } from './layout/context.js';
 
 /** The public compatibility model and the sealed layout source are separate
@@ -652,7 +652,7 @@ function buildLayoutSourceModelAdapter(
       if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
       paragraphInputs.set(key, retained);
       if (collectRunLanguage && !carriesRunLanguage) {
-        carriesRunLanguage = paragraphFactsNameRunLanguage(retained);
+        carriesRunLanguage = paragraphFactsNameRunLanguage(retained) || shapeInputsNameRunLanguage(retained);
       }
       paragraphFacts.push(Object.freeze({
         source: deepFreezePlainData(paragraphSource),

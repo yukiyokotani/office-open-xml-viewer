@@ -1422,7 +1422,9 @@ describe('Canvas lang at measure and paint', () => {
     const face = { fontSize: 10, kerning: 1, fontFamily: 'Fallback Face' };
     stretchListReads.joinedRequests = 0;
     const untagged = await placed([run('a ', face), run('b', face)]);
-    // Untagged pieces build the joined request directly, as before languages.
+    // Untagged pieces build the joined request directly, as before languages:
+    // one request literal per probe (the adapter spreads the first piece's
+    // request once; the helper that joins tagged pieces is never entered).
     expect(stretchListReads.joinedRequests).toBe(0);
     expect(untagged).toEqual([['a ', 0, 'inherit'], ['b', 8, 'inherit']]);
     // A withheld language on either side of the seam, the other untagged.

@@ -143,4 +143,30 @@ describe('run-language capability', () => {
     });
     expect(paragraphFactsNameRunLanguage(guarded)).toBe(false);
   });
+
+  it('takes the language of a formatted note separator mark after the early vertical exit', () => {
+    const paragraph = (extra: Record<string, unknown> = {}) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [], defaultFontSize: 10, defaultFontFamily: 'Times New Roman', widowControl: false, ...extra,
+    });
+    const document = (mark: Record<string, unknown> | undefined, vertical: boolean) => model({
+      section: { pageWidth: 600, pageHeight: 600, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [paragraph(), ...(vertical ? [{ type: 'sectionBreak', kind: 'nextPage', textDirection: 'tbRl' }] : [])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      __noteLayoutSettings: {
+        footnoteSeparator: 'short', footnoteContinuationSeparator: 'full',
+        footnoteSeparatorParagraph: paragraph(mark ? { paragraphMarkFontFacts: mark } : {}),
+      },
+    });
+    const carries = (mark: Record<string, unknown> | undefined, vertical: boolean) =>
+      layoutSourceModelAdapter(document(mark, vertical)).source.carriesRunLanguage;
+    // The horizontal control and the vertical case agree.
+    expect(carries({ fontSize: 10, lang: 'sr-rs' }, false)).toBe(true);
+    expect(carries({ fontSize: 10, lang: 'sr-rs' }, true)).toBe(true);
+    expect(carries({ fontSize: 10 }, true)).toBe(false);
+    expect(carries(undefined, true)).toBe(false);
+  });
 });

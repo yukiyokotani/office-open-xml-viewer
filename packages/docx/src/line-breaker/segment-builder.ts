@@ -801,10 +801,11 @@ export function finalizeBuiltSegments(
       return adjustmentPt;
     };
     // Natural spaces of text crossing language ranges, by metricKey.
-    const naturalSpaceCache = new Map<string, number>();
+    let naturalSpaceCache: Map<string, number> | undefined;
     const rangeNaturalSpace = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>): number => {
       const fontSizePt = calcEffectiveFontPx(segment, 1);
       const key = metricKey(segment, request, fontSizePt);
+      naturalSpaceCache ??= new Map();
       let natural = naturalSpaceCache.get(key);
       if (natural === undefined) naturalSpaceCache.set(key, natural = naturalSpaceOf(segment, request, fontSizePt));
       return natural;
