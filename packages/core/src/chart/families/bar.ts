@@ -207,11 +207,19 @@ export function renderBarChart(
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
   // A point label's category: the series' own entry, else the chart's, with
   // the provenance of whichever list supplied it.
-  const pointCategoryText = (series: ChartSeries, index: number): string => {
+  const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
     const own = series.categories?.[index];
+    // A derived list (histogram bin labels) also carries the positions of
+    // the separators its labels were generated with.
     return own != null
-      ? localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index))
-      : localizedCategoryText(cats[index] ?? '', sharedCategoriesNumeric(catNumericAt(index), series));
+      ? withDerivedHeldBreaks(series.categories!, index, {
+        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index)),
+        heldBreaks: [],
+      })
+      : withDerivedHeldBreaks(cats, index, {
+        text: localizedCategoryText(cats[index] ?? '', sharedCategoriesNumeric(catNumericAt(index), series)),
+        heldBreaks: [],
+      });
   };
   const n = cats.length;
   if (n === 0) return;

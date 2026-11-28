@@ -1692,11 +1692,13 @@ pub struct ChartSeries {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
     /// Provenance of this series' own `categories`, as
-    /// `ChartModel::categories_numeric` is for the shared list. A series
-    /// without its own list shares the labels by formula and normally follows
-    /// the shared flag; its own source can differ in kind, so `Some(false)`
-    /// opts it out (its source is a hierarchy over numeric cells) and
-    /// `Some(true)` opts it in (it is numeric, the first series a hierarchy).
+    /// `ChartModel::categories_numeric` is for the shared list; it never
+    /// applies to text taken from another list. Only a series with no
+    /// `categories` of its own (it shares the shared list by formula) uses
+    /// this field for the shared list instead: its source can differ in
+    /// kind, so `Some(false)` opts it out of the shared flag (a hierarchy
+    /// over numeric cells) and `Some(true)` opts it in (numeric, the first
+    /// series a hierarchy). The parser emits those only without `categories`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories_numeric: Option<bool>,
     /// Bubble-only source provenance. A string-backed `<c:xVal>` has distinct

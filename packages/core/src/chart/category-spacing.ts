@@ -147,18 +147,23 @@ export function chartCategories(chart: ChartModel): string[] {
   return n > 0 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [];
 }
 
-/** Provenance of a shared category list as one series paints from it:
- * `shared` (the list's own flag), unless the series states its own. A series
- * without its own list shares the labels by formula; where its source differs
- * in kind from the first series' it carries `categoriesNumeric: false` (a
+/** Provenance of a label a series paints from the SHARED category list.
+ *
+ * The flag applied to a label always belongs to the list its text came from,
+ * so this is `shared`, the shared list's own flag. One case differs: a series
+ * with no list of its own shares the shared list by formula, and its own
+ * source can be of another kind than the first series'. Only then does its
+ * `categoriesNumeric` speak about the shared list: `false` (its source is a
  * hierarchy, whose labels are text) or `true` (numeric cells after a
- * hierarchy first series). */
+ * hierarchy first series). A series that has its own list never overrides
+ * the shared flag; its `categoriesNumeric` describes that own list. */
 export function sharedCategoriesNumeric(
   shared: boolean | undefined,
-  series: { categoriesNumeric?: boolean } | null | undefined,
+  series: { categories?: readonly string[] | null; categoriesNumeric?: boolean } | null | undefined,
 ): boolean | undefined {
-  if (series?.categoriesNumeric === false) return undefined;
-  return series?.categoriesNumeric === true ? true : shared;
+  if (series == null || series.categories != null) return shared;
+  if (series.categoriesNumeric === false) return undefined;
+  return series.categoriesNumeric === true ? true : shared;
 }
 
 /** Provenance of the list {@link chartCategories} returns (the

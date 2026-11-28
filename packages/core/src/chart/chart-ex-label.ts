@@ -6,7 +6,7 @@ import type {
   ChartSeries,
 } from '../types/chart.js';
 import { effectiveDataLabelLabel } from './data-label-content.js';
-import type { ChartLabelText } from './chart-number-format.js';
+import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
   dataLabelIsDeleted,
   effectiveDataLabelTextStyle,
@@ -43,7 +43,8 @@ export function resolveChartExLabel(
   chart: ChartModel,
   series: ChartSeries | null | undefined,
   index: number,
-  category: string,
+  /** The category text; a formatted one keeps its held positions. */
+  category: ChartLabelSource,
   value: number,
   defaults: {
     visible: boolean;

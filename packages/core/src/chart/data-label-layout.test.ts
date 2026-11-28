@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { formatChartValLabel, type ChartLabelText } from './chart-number-format';
+import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format';
 import { effectiveDataLabelLabel } from './data-label-content';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout';
 
@@ -152,6 +152,37 @@ describe('fitDataLabelLines', () => {
       expect(inLocale('fr-FR', () => fit('1\u202f234\u202f567', 5))).toEqual(['1\u202f', '234\u202f', '567']);
       expect(inLocale('fr-FR', () => fit(formatChartValLabel(1234567, '#,##0'), 5)))
         .toEqual(['1\u202f234', '\u202f567']);
+    });
+
+    it('handles many paragraphs in one pass, CRLF included', () => {
+      // 500 paragraphs (within the label character bound), each a grouped
+      // number that fits its line; the two line-break forms alternate. Work
+      // is counted, not timed: the wrapper measures each paragraph once, plus
+      // the bounded elision of the last kept line.
+      const count = 500;
+      const parts: (string | ChartLabelText)[] = [];
+      inLocale('fr-FR', () => {
+        for (let index = 0; index < count; index++) {
+          if (index > 0) parts.push(index % 2 ? '\r\n' : '\n');
+          parts.push(formatChartValLabel(1000 + index, '#,##0'));
+        }
+      });
+      const label = joinLabelText(parts);
+      let measured = 0;
+      const counting = (text: string): number => { measured++; return measure(text); };
+      const lines = inLocale('fr-FR', () => fitDataLabelLines(label, 25, 1e9, 1, counting));
+      expect(lines).toHaveLength(4);
+      expect(lines[0]).toBe('1\u202f000');
+      expect(lines[1]).toBe('1\u202f001');
+      expect(lines[2]).toBe('1\u202f002');
+      expect(measured).toBeLessThanOrEqual(count + 40);
+      // A narrower line makes every paragraph wrap: still held, still linear.
+      measured = 0;
+      const narrow = inLocale('fr-FR', () => fitDataLabelLines(label, 20, 1e9, 1, counting));
+      expect(narrow[0]).toBe('1\u202f00');
+      expect(narrow[1]).toBe('0');
+      expect(narrow[2]).toBe('1\u202f00');
+      expect(measured).toBeLessThanOrEqual(count * 20);
     });
 
     it('tracks held positions across authored line breaks and the separator', () => {

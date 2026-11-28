@@ -386,6 +386,49 @@ const sites: Site[] = [
     frInvariant: false,
   },
   {
+    // A flag belongs to the list the text came from. A line chart's point
+    // labels read the shared list, so a series' own numeric list does not
+    // make the shared text numeric. (Area and stock labels take the same
+    // path: `sharedCategoriesNumeric` into the shared data-label painters.)
+    name: 'line point labels read the shared text list beside an own numeric list',
+    authored: true,
+    frInvariant: false,
+    chart: model({
+      chartType: 'line', categories: ['1.2', '2.5'], catAxisHidden: true,
+      series: [series({ seriesDataLabels: labelled, categories: ['7.5', '8.5'], categoriesNumeric: true })],
+    }),
+    en: ['1.2', '2.5'],
+    fr: ['1.2', '2.5'],
+  },
+  {
+    // A shorter own numeric list: its own entry is numeric, the entry it
+    // falls back to in the shared text list is not.
+    name: 'column point labels falling back from a shorter own numeric list',
+    frInvariant: false,
+    chart: model({
+      categories: ['7.5', '2.5'], catAxisHidden: true,
+      series: [
+        series({ values: [5, 6] }),
+        series({ name: 'S2', values: [12, 8], seriesDataLabels: labelled, categories: ['1.5'], categoriesNumeric: true }),
+      ],
+    }),
+    en: ['1.5', '2.5'],
+    fr: ['1,5', '2.5'],
+  },
+  {
+    name: '3-D column point labels falling back from a shorter own numeric list',
+    frInvariant: false,
+    chart: model({
+      chartType: 'clusteredBar', catAxisHidden: true,
+      threeD: { rotationX: 15, rotationY: 20, perspective: 30 },
+      plotGroups: [{ kind: 'bar3D', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none', varyColors: false, barDirection: 'col', grouping: 'clustered' }],
+      categories: ['7.5', '2.5'],
+      series: [series({ seriesDataLabels: labelled, categories: ['1.5'], categoriesNumeric: true })],
+    }),
+    en: ['1.5', '2.5'],
+    fr: ['1,5', '2.5'],
+  },
+  {
     // The label is looked up by its stored text and entity id; what is
     // painted follows the label list's provenance.
     name: 'ChartEx region map label',
@@ -631,6 +674,17 @@ describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('Pareto reorder
     expect(await provenance(text)).toEqual([undefined, undefined]);
   });
 
+  it('a label that falls back to the chart text list is not numeric because the own list is', async () => {
+    // Own numeric list shorter than the series; the chart's list is text.
+    const plan = planParetoLayout(
+      series({ values: [3, 5], categories: ['1.5'], categoriesNumeric: true }),
+      ['7.5', '2.5'],
+      { sortDescending: true, chartCategoriesNumeric: undefined },
+    );
+    expect(plan.categories).toEqual(['2.5', '1.5']);
+    expect(await provenance(plan)).toEqual([undefined, true]);
+  });
+
   it('paints the point label and the axis of a mixed list alike', () => {
     const chart = model({
       chartType: 'pareto', categories: ['1', '2.5'], categoriesNumeric: true, valMax: undefined,
@@ -639,5 +693,44 @@ describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('Pareto reorder
     const fr = inLocale('fr-FR', () => render(chart)).labels.map(entry => entry.text);
     expect(fr.filter(text => text === '2,5').length).toBeGreaterThanOrEqual(2);
     expect(fr).not.toContain('2.5');
+  });
+});
+
+// Histogram bin labels reach the column delegate as plain categories with
+// the positions of their generated separators recorded beside the list; a
+// point label that shows the category composes with those positions.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('histogram point labels hold their edges', () => {
+  it('wraps a narrow fr-FR bin label where en-US wraps it', () => {
+    const chart = model({
+      chartType: 'histogram', categories: [], valMax: undefined, catAxisHidden: true, valAxisHidden: true,
+      chartexHistogramBinning: { binCount: 2 },
+      series: [series({
+        values: [1234.5, 2345.5, 3456.5, 4567.5, 5678.5], valFormatCode: '#,##0.0',
+        seriesDataLabels: { ...labelled, formatCode: '0' },
+      })],
+    });
+    const lines = (locale: string) => inLocale(locale, () => render(chart, { x: 0, y: 0, w: 110, h: 200 }).labels.map(entry => entry.text));
+    const en = lines('en-US');
+    const fr = lines('fr-FR');
+    // The label is too wide for the chart and wraps between its two edges.
+    expect(en).toContain('[1,234.5, ');
+    expect(fr).toContain('[1\u202f234,5, ');
+    expect(fr.map(line => Array.from(line).length)).toEqual(en.map(line => Array.from(line).length));
+  });
+});
+
+// The flag applied to a label belongs to the list its text came from.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('shared-list provenance per series', () => {
+  it('only a series without its own list overrides the shared flag', async () => {
+    const { sharedCategoriesNumeric } = await import('./category-spacing.js');
+    // No own list: the series shares the shared list and may state its kind.
+    expect(sharedCategoriesNumeric(undefined, { categoriesNumeric: true })).toBe(true);
+    expect(sharedCategoriesNumeric(true, { categoriesNumeric: false })).toBeUndefined();
+    expect(sharedCategoriesNumeric(true, {})).toBe(true);
+    expect(sharedCategoriesNumeric(true, null)).toBe(true);
+    // An own list (distinct, shorter or empty): its flag is about that list.
+    expect(sharedCategoriesNumeric(undefined, { categories: ['7.5'], categoriesNumeric: true })).toBeUndefined();
+    expect(sharedCategoriesNumeric(true, { categories: ['a'], categoriesNumeric: false })).toBe(true);
+    expect(sharedCategoriesNumeric(undefined, { categories: [], categoriesNumeric: true })).toBeUndefined();
   });
 });

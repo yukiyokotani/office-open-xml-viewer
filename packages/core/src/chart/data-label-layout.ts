@@ -270,16 +270,6 @@ function heldWords(paragraph: string, shadow: string): string[] {
   return words;
 }
 
-/** Offset in `text` of paragraph `index` of `text.split(/\r?\n/)`. */
-function paragraphOffset(text: string, paragraphs: readonly string[], index: number): number {
-  let offset = 0;
-  for (let before = 0; before < index; before++) {
-    offset += paragraphs[before].length;
-    offset += text[offset] === '\r' ? 2 : 1;
-  }
-  return offset;
-}
-
 /** Shared bounded wrapping/elision for all automatic chart data labels. */
 export function fitDataLabelLines(
   text: ChartLabelSource,
@@ -300,7 +290,9 @@ export function fitDataLabelLines(
   const shadow = typeof text === 'string'
     ? null : wordShadowOfHeldSpaces(bounded.value, text.heldBreaks);
   const paragraphs = bounded.value.split(/\r?\n/);
-  let paragraphStart = 0;
+  // The shadow differs from the text only at held spaces, never at a line
+  // break, so it splits into the same paragraphs: one pass, no offsets.
+  const shadowParagraphs = shadow === null ? null : shadow.split(/\r?\n/);
   const lines: string[] = [];
   let truncated = bounded.truncated;
   const splitMeasuredToken = (token: string): string[] => {
@@ -319,14 +311,13 @@ export function fitDataLabelLines(
     return chunks.filter(value => measure(value) <= maxWidth);
   };
   for (const [paragraphIndex, paragraph] of paragraphs.entries()) {
-    if (shadow !== null) paragraphStart = paragraphOffset(bounded.value, paragraphs, paragraphIndex);
     if (measure(paragraph) <= maxWidth) {
       lines.push(paragraph);
       continue;
     }
-    const words = shadow === null
+    const words = shadowParagraphs === null
       ? paragraph.match(/\S+\s*|\s+/g) ?? []
-      : heldWords(paragraph, shadow.substr(paragraphStart, paragraph.length));
+      : heldWords(paragraph, shadowParagraphs[paragraphIndex]);
     if (words.length <= 1) {
       lines.push(...splitMeasuredToken(paragraph));
     } else {
