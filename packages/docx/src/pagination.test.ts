@@ -1509,11 +1509,14 @@ describe('layoutPages — paragraph anchor before explicit page break (§20.4.3.
     expect(textOf(pages[1].layers.body[0])).toBe('after');
   });
 
-  it('moves a preceding image with its pre-break callout when the pair only fits fresh', () => {
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a hidden callout mark is the same
+  // anchor paragraph without its line.
+  it.each([false, true])('moves a preceding image with its pre-break callout when the pair only fits fresh (hidden mark %s)', (markVanish) => {
     const imagePara = paraWith([inlineImageRun(80, 40)]);
-    const anchorPara = paraWith([
-      shapeRun({ widthPt: 80, heightPt: 50, wrapMode: 'none', anchorYFromPara: true }),
-    ]);
+    const anchorPara = {
+      ...paraWith([shapeRun({ widthPt: 80, heightPt: 50, wrapMode: 'none', anchorYFromPara: true })]),
+      ...(markVanish ? { markVanish: true } : {}),
+    } as BodyElement;
     const body = [
       ...Array.from({ length: 3 }, () => para()),
       imagePara,

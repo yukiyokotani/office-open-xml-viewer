@@ -1265,3 +1265,32 @@ describe('a page-level picture anchored to a hidden paragraph mark (WORD_ANCHOR_
     expect(top(hidden)).toBe(top(visible) - markAdvance);
   });
 });
+
+describe('keep with next across a drawing anchored to a hidden paragraph mark (WORD_ANCHOR_HOST_NO_LINE_METRIC)', () => {
+  // A 160pt column: A takes 100pt, B (keepNext) 20pt and C 20pt. The 40pt
+  // top-and-bottom drawing between B and C sits on a hidden mark: it takes no
+  // line advance of its own but pushes C below it, so B and C do not fit
+  // after A and move to the next page together with the drawing.
+  const exact = (text: string, heightPt: number, extra: object = {}): BodyElement => ({
+    ...para({ text }),
+    lineSpacing: { rule: 'exact', value: heightPt, explicit: true },
+    ...extra,
+  } as unknown as BodyElement);
+  const drawing = () => parserAnchor('rect', { xPt: 0, yPt: 0, widthPt: 150, heightPt: 40,
+    horizontalRelativeFrom: 'margin', verticalRelativeFrom: 'paragraph', wrap: 'topAndBottom' });
+  const pageOf = (layout: ReturnType<typeof canonicalLayout>, bodyIndex: number) =>
+    layout.pages.findIndex((page) => page.layers.body.some((node) => node.kind === 'paragraph'
+      && node.source.story === 'body' && node.source.path[0] === bodyIndex
+      && (node.lines.length > 0 || node.drawings.length > 0)));
+
+  it.each([false, true])('moves the kept heading with its successor (hidden mark %s)', (markVanish) => {
+    const layout = canonicalLayout([
+      exact('A', 100),
+      exact('B', 20, { keepNext: true }),
+      { ...paraWith(parserAnchoredImage(drawing())), ...(markVanish ? { markVanish: true } : {}) } as BodyElement,
+      exact('C', 20),
+    ]);
+    expect(pageOf(layout, 0)).toBe(0);
+    expect([pageOf(layout, 1), pageOf(layout, 2), pageOf(layout, 3)]).toEqual([1, 1, 1]);
+  });
+});

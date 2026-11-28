@@ -255,6 +255,10 @@ export interface FollowingBodyBlockMeasurementInput {
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
+  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: hidden paragraph marks between the
+   * current block and this one whose floating drawings pagination acquires
+   * (without flow) before this block; the measurement sees their wrap. */
+  readonly precedingHiddenAnchors?: readonly BodyParagraphAcquisitionInput['input'][];
 }
 
 export interface FollowingBodyBlockMeasurement {

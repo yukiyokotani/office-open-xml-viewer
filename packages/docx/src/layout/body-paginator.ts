@@ -2086,6 +2086,9 @@ function* paginateBodyPassSteps(
     // word-paragraph-footnote-continuation: cache traversed entries so the
     // bounded compatibility lookahead visits each following block once.
     const visited = [entryIndex];
+    // WORD_ANCHOR_HOST_NO_LINE_METRIC: hidden marks' drawings before the
+    // measured block, acquired as pagination acquires them.
+    const precedingHiddenAnchors: BodyParagraphSourceInput[] = [];
     const finish = (eligible: boolean): boolean => {
       visited.forEach((index) => noteContinuationEligibilityByEntry.set(index, eligible));
       return eligible;
@@ -2095,6 +2098,7 @@ function* paginateBodyPassSteps(
       if (prior !== undefined) return finish(prior);
       const next = input.sequence[index]!;
       if (wordFootnoteLookaheadBoundary(next)) return finish(true);
+      if (next.kind === 'consume-source' && next.anchors) precedingHiddenAnchors.push(next.anchors);
       const block = next.kind === 'body-block' ? next.block
         : next.kind === 'adjacent-table-group' ? next : null;
 
@@ -2104,6 +2108,8 @@ function* paginateBodyPassSteps(
           input: block,
           location,
           availableInlineExtentPt: location.availableBounds.widthPt,
+          ...(precedingHiddenAnchors.length > 0
+            ? { precedingHiddenAnchors: Object.freeze([...precedingHiddenAnchors]) } : {}),
         });
         if ((measurement.fullFootnoteReferenceIds?.length ?? 0) > 0) return finish(false);
       }
@@ -3020,9 +3026,15 @@ function* paginateBodyPassSteps(
             inkless: wordInklessMarkBlock(block, options.showTrackedChanges),
             undecoratedMark: isUndecoratedInklessMark(acquired.layout, wordMarkOnlyViewBlock(block, options.showTrackedChanges)),
           });
+          const precedingHiddenAnchors: BodyParagraphSourceInput[] = [];
           for (let nextIndex = entryIndex + 1; nextIndex < input.sequence.length; nextIndex += 1) {
             const nextEntry = input.sequence[nextIndex]!;
-            if (nextEntry.kind === 'consume-source') continue;
+            if (nextEntry.kind === 'consume-source') {
+              // WORD_ANCHOR_HOST_NO_LINE_METRIC: its drawings wrap what
+              // follows, as pagination acquires them before the next block.
+              if (nextEntry.anchors) precedingHiddenAnchors.push(nextEntry.anchors);
+              continue;
+            }
             if (nextEntry.kind === 'authored-break' || nextEntry.kind === 'begin-section') break;
             const nextBlock = nextEntry.kind === 'adjacent-table-group'
               ? nextEntry
@@ -3032,6 +3044,8 @@ function* paginateBodyPassSteps(
               input: nextBlock,
               location,
               availableInlineExtentPt: location.availableBounds.widthPt,
+              ...(precedingHiddenAnchors.length > 0
+                ? { precedingHiddenAnchors: Object.freeze([...precedingHiddenAnchors]) } : {}),
             });
             const continues = nextBlock.kind === 'paragraph'
               && (nextBlock.keepNext || bridgeSuccessor);
@@ -3096,8 +3110,12 @@ function* paginateBodyPassSteps(
         }
         const nextEntry = input.sequence[entryIndex + 1];
         const afterNext = input.sequence[entryIndex + 2];
-        const isImmediatelyPreBreakAnchor = nextEntry?.kind === 'body-block'
-          && nextEntry.block.kind === 'paragraph'
+        // WORD_ANCHOR_HOST_NO_LINE_METRIC: an anchor paragraph whose mark is
+        // hidden is the same host-owned anchor paragraph without its line.
+        const preBreakAnchorInput = nextEntry?.kind === 'consume-source' ? nextEntry.anchors
+          : nextEntry?.kind === 'body-block' && nextEntry.block.kind === 'paragraph'
+            ? nextEntry.block : undefined;
+        const isImmediatelyPreBreakAnchor = preBreakAnchorInput !== undefined
           && afterNext?.kind === 'authored-break'
           && afterNext.break === 'page'
           // A trailing hard break belongs to the anchor's own source paragraph.
@@ -3114,7 +3132,7 @@ function* paginateBodyPassSteps(
         ) {
           const anchorLocation = locationAfter(location, acquired.blockExtentPt);
           const anchor = session.measureParagraph({
-            input: nextEntry.block,
+            input: preBreakAnchorInput,
             location: anchorLocation,
             availableInlineExtentPt: anchorLocation.availableBounds.widthPt,
             suppressSpaceBefore: false,

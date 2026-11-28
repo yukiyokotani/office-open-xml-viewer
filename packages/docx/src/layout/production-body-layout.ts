@@ -2176,10 +2176,46 @@ function acquireSelectedNoteSeparatorBand(
   });
 }
 
-function measureFollowingBodyBlock(
+/** WORD_ANCHOR_HOST_NO_LINE_METRIC: a scratch session in which the floating
+ * drawings of the hidden paragraph marks before a measured block are
+ * acquired as pagination acquires them (without flow, before the block), so
+ * a look-ahead measures the block against their wrap. Committed state is
+ * untouched. */
+function withPrecedingHiddenAnchors(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
+): BodySessionDependencies {
+  const hidden = request.precedingHiddenAnchors ?? [];
+  if (hidden.length === 0) return context;
+  const scratch: BodySessionDependencies = {
+    ...context,
+    state: {
+      ...context.state,
+      floats: [...context.state.floats],
+      ...(context.state.pageAnchorPrescanned
+        ? { pageAnchorPrescanned: new Set(context.state.pageAnchorPrescanned) } : {}),
+      retainedTablesBySourceIndex: new Map(context.state.retainedTablesBySourceIndex),
+    },
+    sessionState: { ...context.sessionState },
+  };
+  for (const input of hidden) {
+    const acquired = measureBodyParagraphEntry(scratch, {
+      input,
+      location: request.location,
+      availableInlineExtentPt: request.location.availableBounds.widthPt,
+      suppressSpaceBefore: true,
+      continuation: Object.freeze({ boundary: null }),
+    });
+    if (acquired.flowRegistryDelta) commitBodyFlowRegistryDelta(scratch, acquired.flowRegistryDelta);
+  }
+  return scratch;
+}
+
+function measureFollowingBodyBlock(
+  sessionContext: BodySessionDependencies,
+  request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
 ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
+  const context = withPrecedingHiddenAnchors(sessionContext, request);
   const {
     dependencies,
     services,
