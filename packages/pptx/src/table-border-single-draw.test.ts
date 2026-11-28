@@ -1328,6 +1328,62 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(paint('sp')).toEqual(plain);
   });
 
+  it('sizes and seats a growth cell line by its text runs, not its bullet (control8)', () => {
+    // PowerPoint for Mac control8: 1 x 3, 24pt rows, zero margins, 20pt Arial
+    // "Hg", marL 342900 / indent -342900. No bullet, "•" at 100/200/300%,
+    // "1." at 200% and a Cambria Math "•" at 200% all keep rows 24/24/24 and
+    // the same text baseline; the marker's ink may overflow the row. The
+    // mock gives the bullet probe tall ink, which must not count.
+    const bullets: [string, unknown][] = [
+      ['P0', { type: 'none' }],
+      ['P1', { type: 'char', char: '•', color: null, sizePct: 100, fontFamily: 'Arial' }],
+      ['P2', { type: 'char', char: '•', color: null, sizePct: 200, fontFamily: 'Arial' }],
+      ['P3', { type: 'char', char: '•', color: null, sizePct: 300, fontFamily: 'Arial' }],
+      ['P4', { type: 'autoNum', numType: 'arabicPeriod', startAt: null, color: null, sizePct: 200 }],
+      ['P5', { type: 'char', char: '•', color: null, sizePct: 200, fontFamily: 'Cambria Math' }],
+    ];
+    const small = (text: string) => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0, spaceBefore: null, spaceAfter: null, spaceLine: null,
+        runs: [{ type: 'text', text, fontSize: 10, fontFamily: 'Arial' }], bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody);
+    const results = bullets.map(([label, bullet]) => {
+      const middle = {
+        verticalAnchor: 't',
+        paragraphs: [{
+          alignment: 'l', marL: 342900, marR: 0, indent: -342900,
+          spaceBefore: null, spaceAfter: null, spaceLine: null,
+          runs: [{ type: 'text', text: 'Hg', fontSize: 20, fontFamily: 'Arial' }],
+          bullet, eaLnBrk: true,
+        }],
+        defaultFontSize: null, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+      } as unknown as TextBody;
+      const t = tableOf([
+        [cell({ textBody: small(`${label}1`), borderB: ln() })],
+        [cell({ textBody: middle, borderB: ln() })],
+        [cell({ textBody: small(`${label}3`), borderB: ln() })],
+      ], [200 * EMU]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.height = 72 * EMU;
+      const recording = makeRecordingCtx(undefined, {
+        ascent: 8, descent: 2, inkFor: (text) => (text === 'M' ? 60 : undefined),
+      });
+      renderTable(recording.ctx, t, SCALE, undefined, presentFacesContext(middle));
+      const edges = recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.floor(st.y1));
+      const baseline = recording.texts.find(({ text }) => text === 'Hg')!.y;
+      return { label, edges, baseline };
+    });
+    for (const result of results) {
+      expect(result.edges, result.label).toEqual([24, 48, 72]);
+      expect(result.baseline, result.label).toBeCloseTo(results[0]!.baseline, 5);
+    }
+  });
+
   it('measures an earlier-rule cell with the earlier sizing input', () => {
     // A two-column body (numCol=2) keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's

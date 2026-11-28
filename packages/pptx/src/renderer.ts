@@ -5468,8 +5468,14 @@ export function renderTextBody(
       }
       if (maxSizePx === 0) maxSizePx = paraDefaultFontSizePx;
       const textMaxSizePx = maxSizePx;
-      // Bullet font size also counts
-      if (isFirst && bulletLabel) {
+      // Bullet font size also counts, except in a growth-rule table cell: a
+      // PowerPoint for Mac control (1 x 3, 24pt rows, zero margins, 20pt
+      // Arial "Hg", hanging indent) keeps rows 24/24/24 and the text
+      // baseline at 18.96pt with no bullet, "•" at 100/200/300%, "1." at
+      // 200% and a Cambria Math "•" at 200%, the marker ink overflowing
+      // above the row (-9.49pt at 300%). The line is sized and seated by its
+      // text runs only there (control8, 2026-11-29).
+      if (isFirst && bulletLabel && !paintedLineBox) {
         ctx.font = bulletFont;
         const bm = ctx.measureText(FONT_BASELINE_SENTINEL);
         const bSizeApprox = bm.actualBoundingBoxAscent + bm.actualBoundingBoxDescent;
