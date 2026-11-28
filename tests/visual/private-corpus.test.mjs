@@ -777,9 +777,12 @@ test('a specimen the candidate adds or rewrites is compared only against a copy 
       /manifest mismatch/,
     );
 
+    // The name ends in a space: creation, snapshot and comparison must all
+    // keep it.
     const { worktree, copied } = createBaselineWorktree({
-      source: candidate, destination: join(scratch, 'baseline'), base: revision,
+      source: candidate, destination: join(scratch, 'baseline '), base: revision,
     });
+    assert.equal(worktree, join(scratch, 'baseline '));
     assert.deepEqual(copied, [`${corpus}/new.pptx`, `${corpus}/old.pptx`]);
     const compareEnv = { VRT_BASELINE_CHECKOUT: worktree, VRT_BASELINE_REVISION: revision };
     await assert.rejects(specimenRun(worktree, snapshotEnv, true), /clean renderer checkout; changed paths/);
@@ -857,16 +860,20 @@ test('the baseline worktree command creates a new worktree at the base and overw
     rmSync(join(candidate, 'packages/xlsx/public/corpus/new.xlsx'));
     put('packages/xlsx/public/corpus/new.xlsx', 'new');
 
-    // An unrelated worktree whose directory was moved away keeps its (stale)
-    // registration through a failed run: rollback touches only its own path.
+    // A worktree whose directory was moved away leaves a stale registration
+    // that no path comparison can rule out as an alias: any stale
+    // registration stops the command (fail closed) and is left in place.
     git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'unrelated'), revision);
     renameSync(join(scratch, 'unrelated'), join(scratch, 'unrelated-moved'));
     assert.equal(worktrees(), 3);
-    // Its old path is still registered: the command refuses it and leaves
-    // that registration in place.
-    assert.throws(() => create('unrelated'), /already registered/);
+    assert.throws(() => create('unrelated'), /stale worktree registration/);
+    assert.throws(() => create('elsewhere'), /stale worktree registration/);
+    assert.equal(existsSync(join(scratch, 'elsewhere')), false);
     assert.equal(worktrees(), 3);
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /unrelated\n/);
+    // Back in place, the unrelated registration is valid and survives the
+    // failed run below: rollback touches only its own path.
+    renameSync(join(scratch, 'unrelated-moved'), join(scratch, 'unrelated'));
 
     // A failing checkout (here a post-checkout hook) leaves nothing registered
     // or on disk, so the command can be run again for the same path.
@@ -1302,7 +1309,7 @@ test('the baseline command refuses paths inside the candidate and registered pat
     symlinkSync(join(scratch, 'real'), join(scratch, 'alias'));
     assert.throws(
       () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'alias/nested/baseline'), base: revision }),
-      /already registered/,
+      /stale worktree registration/,
     );
     assert.equal(registrations(), 2);
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /real\/nested\/baseline\n/);
@@ -1368,7 +1375,7 @@ test('the baseline command keeps path whitespace and refuses a stale registratio
     renameSync(join(scratch, 'ÉXAMPLE'), join(scratch, 'moved'));
     assert.throws(
       () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'éxample'), base: revision }),
-      /already registered/,
+      /stale worktree registration/,
     );
     assert.equal(existsSync(join(scratch, 'éxample')), false);
   } finally {

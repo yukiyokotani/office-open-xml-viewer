@@ -144,7 +144,8 @@ function git(cwd, args, { trim = true } = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   });
-  return trim ? output.trim() : output;
+  // Strip only Git's line terminator: a path may end in whitespace.
+  return trim ? output.replace(/\n$/, '') : output;
 }
 
 function gitRevision(revision, cwd = process.cwd()) {

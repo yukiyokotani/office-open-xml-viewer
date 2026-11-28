@@ -119,11 +119,18 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const canonical = () => canonicalPath(destination);
   // A moved worktree keeps its registration at the old path; never create
   // (or later roll back) a destination Git already has registered.
-  // A stale registration (its directory moved away) cannot be compared by
-  // identity, and a case-insensitive file system may alias it under another
-  // spelling, so compare case- and normalization-folded paths (fail closed).
-  const fold = (path) => path.normalize('NFC').toLowerCase();
-  if (registered().some((path) => fold(path) === fold(canonical()))) {
+  // A registration whose directory is gone (a moved worktree) cannot be told
+  // apart from an alias of the destination by any path comparison on a
+  // case- or normalization-insensitive file system, so refuse while one
+  // exists (fail closed); `git worktree prune` or moving it back clears it.
+  const stale = registered().filter((path) => !exists(path));
+  if (stale.length > 0) {
+    throw new Error(
+      `Git has a stale worktree registration (${stale.join(', ')}); `
+      + 'restore its directory or run `git worktree prune`, then retry',
+    );
+  }
+  if (registered().includes(canonical())) {
     throw new Error(`baseline worktree path is already registered with Git: ${destination}`);
   }
   let worktree;
