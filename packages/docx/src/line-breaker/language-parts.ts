@@ -25,6 +25,13 @@ import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from 
  *   kerning pair or joining crosses a seam between two different admitted
  *   languages: untagged `office` takes its `fi` ligature, `off` + `ice` in
  *   two admitted languages is measured as the two strings.
+ * Both statements compare text whose regional (w:eastAsia) and bidi
+ * (w:bidi) inputs are held fixed. Those raw values remain inputs of the
+ * pre-existing punctuation layout rules (wordIsOverflowPunctuation in
+ * line-compatibility.ts, read per character by segmentPunctuationLanguages),
+ * which may legitimately place breaks differently from text without them,
+ * seam or no seam: RTL `ab.5-אב 3.5cd` with a raw w:bidi `ar` breaks as the
+ * same text uniformly tagged `ar` does, not as text without w:bidi.
  *
  * Every function returns at once for a segment without stretches (all text
  * of a document without languages).
@@ -63,6 +70,35 @@ export function segmentLanguageParts(segment: PartSegment): readonly SegmentLang
     if (!part) break;
   }
   return result.length > 1 ? result : undefined;
+}
+
+/** The stretches of one applied Canvas language of the segment-local
+ * range `[start, end)`, clipped to it, or undefined for a segment whose
+ * request retains one decision (always, without languages). The first
+ * intersecting retained part is found by binary search and only the parts
+ * intersecting the range are read, so per-cell probes of a segment with many
+ * stretches stay linear in the cells (not cells × stretches). */
+export function segmentLanguageStretches(
+  segment: Pick<LayoutTextSeg, 'textShapeRequest'>,
+  start: number,
+  end: number,
+): readonly SegmentLanguagePart[] | undefined {
+  const request = segment.textShapeRequest;
+  const parts = request?.canvasLanguagePin?.parts;
+  if (!parts) return undefined;
+  const offset = request!.substituteContext?.offset ?? 0;
+  const result: SegmentLanguagePart[] = [];
+  for (let index = languageRangeIndex(parts, offset + start), from = start; from < end; index += 1) {
+    const part = parts[index];
+    const partEnd = part ? Math.min(end, part.end - offset) : end;
+    const lang = part?.lang ?? undefined;
+    const previous = result.at(-1);
+    if (previous && previous.lang === lang) result[result.length - 1] = { start: previous.start, end: partEnd, lang };
+    else result.push({ start: from, end: partEnd, lang });
+    from = partEnd;
+    if (!part) break;
+  }
+  return result;
 }
 
 /** The route `segment`'s last character is measured and painted through:

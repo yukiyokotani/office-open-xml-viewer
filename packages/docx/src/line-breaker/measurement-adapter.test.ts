@@ -64,4 +64,54 @@ describe('LineMeasurementAdapter', () => {
     // Neither path takes the per-stretch branch for a segment of one language.
     expect(stretches).not.toHaveBeenCalled();
   });
+
+  it('probes vertical cells of a segment with many language stretches in linear part reads', () => {
+    const context: MeasurementTextContext = {
+      font: 'initial', fontKerning: 'auto', letterSpacing: '0px', lang: 'inherit',
+      measureText: (text) => ({ width: text.length * 10 } as TextMetrics),
+    } as MeasurementTextContext;
+    const vertical: VerticalGlyphMeasurementService = {
+      fingerprint: 'vertical-parts',
+      measureRunInkExtra: () => 1,
+      planRun: (input) => Array.from(input.text, (character, index) => ({
+        range: { start: index, end: index + 1 }, text: character, advancePt: 10,
+      })) as unknown as ReturnType<VerticalGlyphMeasurementService['planRun']>,
+    };
+    // One `漢` per stretch, alternating two applied languages; every cell
+    // is probed on its own, as character-grid layout does.
+    const work = (count: number) => {
+      let reads = 0;
+      const parts = new Proxy(Array.from({ length: count }, (_, index) => Object.freeze({
+        end: index + 1, lang: index % 2 ? 'zh-cn' : 'ja-jp',
+      })), {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/u.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const text = '\u6f22'.repeat(count);
+      const segment = {
+        text, fontFamily: 'face', fontSize: 10, verticalRun: true, charSpacing: -4,
+        textShapeRequest: { text, fontSizePt: 10, fonts: {}, substituteContext: { text, offset: 0 },
+          canvasLanguagePin: { group: 'eastAsia', route: 'route', lang: 'ja-jp', parts } },
+      } as unknown as LayoutTextSeg;
+      const adapter = new LineMeasurementAdapter(context, 1, () => 'face', vertical);
+      let extra = 0;
+      let cells = 0;
+      for (let index = 0; index < count; index += 1) {
+        extra += adapter.verticalInkExtra(segment, text.slice(index, index + 1), index);
+        const units = adapter.condensedAdvanceUnits(segment, text.slice(index, index + 1), index, undefined, () => {});
+        cells += units?.kind === 'vertical-cells' ? units.cells.length : 0;
+      }
+      expect(extra).toBe(count);
+      expect(cells).toBe(count);
+      return reads;
+    };
+    const small = work(100);
+    const large = work(400);
+    // Binary search plus the intersecting part, per probe: about
+    // log(parts) reads, never the whole list.
+    expect(large).toBeLessThan(small * 6);
+    expect(large).toBeLessThan(400 * 2 * 16);
+  });
 });

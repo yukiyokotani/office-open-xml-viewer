@@ -66,7 +66,7 @@ import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { runOverlayMeasure } from './run-overlay-measure.js';
-import { canvasLanguageTag, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textScopeScanStats, type GlyphMeasureRequest } from './layout/text.js';
+import { canvasLanguageTag, contextualPrefixReader, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textFaceHanTableCount, textScopeScanStats, type GlyphMeasureRequest, type TextShapeSpan } from './layout/text.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { buildSegments } from './line-layout.js';
 import { stretchSeaBreaks } from './line-breaker/language-parts.js';
@@ -583,6 +583,104 @@ describe('text service: language ranges of one text sequence', () => {
     expect(langHelperCalls.tagCalls).toBe(0);
     service.shape({ text: 'tagged', fontSizePt: 12, fonts, clusterGeometry: false, language: 'en-us' });
     expect(langHelperCalls.tagCalls).toBeGreaterThan(0);
+  });
+});
+
+describe('linear and allocation-free paths around language ranges', () => {
+  const layoutRun = (text: string, extra: Record<string, unknown> = {}) => ({
+    type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+    fontSize: 10, color: null, fontFamily: 'Face', isLink: false,
+    background: null, vertAlign: null, hyperlink: null, ...extra,
+  });
+  const environment = (text: ReturnType<typeof createTextLayoutService>) => ({
+    pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), layoutServices: { text } as never,
+  });
+  type Runs = Parameters<typeof buildSegments>[0];
+
+  it('reads cluster prefixes over many spans in one forward pass', () => {
+    // One span per `漢`, as a snapToChars line alternating admitted ja and
+    // zh stretches shapes; every cluster asks for its start and end prefix.
+    const work = (count: number, spanCount: number) => {
+      let visits = 0;
+      const per = count / spanCount;
+      const spans = new Proxy(Array.from({ length: spanCount }, (_, index) => ({
+        text: '\u6f22'.repeat(per), start: index * per, end: (index + 1) * per, advancePt: 10 * per,
+        fontRoute: {}, font: { weight: 400, style: 'normal' },
+      }) as unknown as TextShapeSpan), {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/u.test(key)) visits += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const prefix = contextualPrefixReader({ text: '\u6f22'.repeat(count), fontSizePt: 10, fonts: {} },
+        spans, 10 * count, request => ({ advancePt: 10 * request.text.length, ascentPt: 8, descentPt: 2 }));
+      for (let index = 0; index < count; index += 1) {
+        expect(prefix(index)).toBe(10 * index);
+        expect(prefix(index + 1) - prefix(index)).toBe(10);
+      }
+      // A boundary behind the cursor is still exact.
+      expect(prefix(count >> 1)).toBe(10 * (count >> 1));
+      return visits;
+    };
+    const tagged = [work(100, 100), work(400, 400)];
+    const untagged = [work(100, 1), work(400, 1)];
+    expect(untagged[1]).toBeLessThan(untagged[0]! * 5);
+    expect(tagged[1]).toBeLessThan(tagged[0]! * 5);
+    // Close to the untagged work: a constant number of visits per cluster
+    // (about 5, against about 80,000 in all for a scan restarted per cluster).
+    expect(tagged[1]).toBeLessThan(400 * 6);
+  });
+
+  it('builds untagged requests without language keys and shapes them without a Han table', () => {
+    const text = createTextLayoutService({
+      fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
+      measurer: { fingerprint: 'untagged-keys', namedFamiliesDraw: () => true, measure: request => ({
+        advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+    });
+    const before = textFaceHanTableCount();
+    const segments = buildSegments([
+      layoutRun('plain \u6f22\u5b57 text'), layoutRun(' more', { bold: true }), layoutRun(' \u304b\u306a'),
+    ] as unknown as Runs, environment(text));
+    const requests = segments.flatMap(segment => ('textShapeRequest' in segment && segment.textShapeRequest
+      ? [segment.textShapeRequest] : []));
+    expect(requests.length).toBeGreaterThan(2);
+    const languageKeys = ['language', 'complexScriptLanguage', 'canvasEastAsiaLanguage', 'scriptClassLanguage',
+      'languageRanges', 'scopeLanguageRanges', 'canvasLanguagePin', 'faceText', 'verticalForms'];
+    for (const request of requests) {
+      expect(Object.keys(request).filter(key => languageKeys.includes(key))).toEqual([]);
+    }
+    expect(textFaceHanTableCount()).toBe(before);
+    // Text crossing language ranges does build one.
+    buildSegments([layoutRun('a\u6f22', { lang: 'en-us' }), layoutRun('\u5b57b', { lang: 'fr-fr' })] as unknown as Runs,
+      environment(text));
+    expect(textFaceHanTableCount()).toBeGreaterThan(before);
+  });
+
+  it('scans a hinted scoped sequence once when every token lies inside one language range', () => {
+    const scopeWork = (count: number, hint?: 'eastAsia') => {
+      const scoped = createTextLayoutService({
+        fonts: createFontResolver([
+          { requestedFamily: 'Scoped Face', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        ], { scriptScopedFamilies: { 'scoped face': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
+        measurer: { fingerprint: 'scoped-sequence', namedFamiliesDraw: () => false, measure: request => ({
+          advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+      });
+      // Alternating Chinese and other w:eastAsia values, one per token.
+      buildSegments(Array.from({ length: count }, (_, index) => layoutRun('\u0628\u0627 ', {
+        fontFamily: 'Scoped Face', fontFamilyEastAsia: 'Scoped Face', lang: 'ar-sa',
+        langEastAsia: index % 2 === 0 ? 'en-us' : 'zh-cn', ...(hint ? { fontHint: hint } : {}),
+      })) as unknown as Runs, environment(scoped));
+      return textScopeScanStats(scoped);
+    };
+    // The sequence's context (300 or 1,200 units) is scanned once; the rest
+    // is the sequence acquisition's scope key of the one distinct source run
+    // text (3 units), once per classification, whatever the token count.
+    expect(scopeWork(100)).toEqual({ scans: 2, utf16Units: 303 });
+    expect(scopeWork(400)).toEqual({ scans: 2, utf16Units: 1203 });
+    // Hinted tokens classify the context in each range's own w:eastAsia:
+    // still one scan of it (two before, one per Chinese-or-not value).
+    expect(scopeWork(100, 'eastAsia')).toEqual({ scans: 3, utf16Units: 306 });
+    expect(scopeWork(400, 'eastAsia')).toEqual({ scans: 3, utf16Units: 1206 });
   });
 });
 

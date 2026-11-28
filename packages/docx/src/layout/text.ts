@@ -415,6 +415,13 @@ export interface TextShapeRequest {
    * seam that changes nothing shaped is no shaping seam. Absent on every
    * request of text whose runs agree (always, without languages). */
   readonly languageRanges?: readonly TextShapeLanguageRange[];
+  /** The {@link languageRanges} of the run context for hinted text
+   * (fontHint eastAsia) that lies inside one of them. Read only to classify
+   * the context for scoped substitution (each scalar in its own range's
+   * w:eastAsia), as text crossing the ranges classifies it, so every piece of
+   * the sequence shares one classification and one scan of the context. It
+   * changes no language field of the request. */
+  readonly scopeLanguageRanges?: readonly TextShapeLanguageRange[];
   /** The source piece's whole text when this request shapes a fragment of
    * it: faces are resolved for that text (regional fallback looks at its Han,
    * for instance), so a fragment measures through the route paint draws the
@@ -1364,12 +1371,26 @@ export function textScopeScanStats(service: TextLayoutService): Readonly<{ scans
   return scopeScanStats.get(service)?.();
 }
 
+let faceHanTables = 0;
+
+/** Internal resource diagnostic: per-group Han tables built, by all text
+ * services, for text crossing language ranges (none for any other text). */
+export function textFaceHanTableCount(): number {
+  return faceHanTables;
+}
+
 /** Internal diagnostic: live route-ordinal entries held by a text service. */
 export function textRouteOrdinalTableSize(service: TextLayoutService): number | undefined {
   return routeOrdinalTableSizes.get(service)?.();
 }
 
-function contextualPrefixReader(
+/** @internal Exported for the linear-work test only. Boundaries are read
+ * in ascending order (each cluster's start, then its end), so the whole
+ * spans before a boundary are summed once through a cursor that only moves
+ * forward: a line of many spans (one per admitted-language stretch) costs
+ * one visit per span, not one per span per cluster. A boundary behind the
+ * cursor restarts it, with the same left-to-right summation. */
+export function contextualPrefixReader(
   request: Readonly<TextShapeRequest>, spans: readonly TextShapeSpan[], totalAdvancePt: number,
   measureContextualPrefix: (request: Readonly<GlyphMeasureRequest>) => GlyphMeasurement,
   onMeasured?: (boundary: number, span: TextShapeSpan, request: Readonly<GlyphMeasureRequest>, measured: GlyphMeasurement) => void,
@@ -1378,17 +1399,25 @@ function contextualPrefixReader(
     [0, 0],
     [request.text.length, totalAdvancePt],
   ]);
+  // spans[0, wholeCount) end at or before the last boundary read; their
+  // advances sum to wholeAdvancePt.
+  let wholeCount = 0;
+  let wholeAdvancePt = 0;
   const prefixAdvance = (boundary: number): number => {
     if (request.measure === false || boundary <= 0) return 0;
     const retained = prefixAdvances.get(boundary);
     if (retained !== undefined) return retained;
-    let advancePt = 0;
-    for (const span of spans) {
-      if (boundary >= span.end) {
-        advancePt += span.advancePt;
-        continue;
-      }
-      if (boundary <= span.start) break;
+    if (wholeCount > 0 && spans[wholeCount - 1]!.end > boundary) {
+      wholeCount = 0;
+      wholeAdvancePt = 0;
+    }
+    while (wholeCount < spans.length && boundary >= spans[wholeCount]!.end) {
+      wholeAdvancePt += spans[wholeCount]!.advancePt;
+      wholeCount += 1;
+    }
+    let advancePt = wholeAdvancePt;
+    const span = spans[wholeCount];
+    if (span && boundary > span.start) {
       const prefixRequest: Readonly<GlyphMeasureRequest> = {
         text: span.text.slice(0, boundary - span.start),
         fontRoute: span.fontRoute,
@@ -1402,7 +1431,6 @@ function contextualPrefixReader(
       const measuredPrefix = measureContextualPrefix(prefixRequest);
       advancePt += measuredPrefix.advancePt;
       onMeasured?.(boundary, span, prefixRequest, measuredPrefix);
-      break;
     }
     // One boundary is the trailing edge of one cluster and the leading
     // edge of the next. Keep one contextual fact for this shape call.
@@ -1903,7 +1931,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // the context in its own range's w:eastAsia, in one scan whatever
       // piece asks first; the ranges are one array per sequence.
       const hinted = request.fontHint === 'eastAsia';
-      const contextRanges = hinted ? source.languageRanges : undefined;
+      const contextRanges = hinted ? source.languageRanges ?? source.scopeLanguageRanges : undefined;
       const key = JSON.stringify([
         [...scopedBySlot], [...configuredBySlot], request.complexScript ?? false, request.fontHint ?? null,
         !hinted ? null : contextRanges ? chineseRangesKey(contextRanges) : isChineseLanguage(request.eastAsiaLanguage),
@@ -2086,10 +2114,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         });
       }
     }
-    // The language fields governing a group: its range's, else the request's.
-    const fieldsOf = (group: { range: number }): Readonly<TextShapeLanguageFields> =>
-      crossing ? crossing.ranges[group.range]! : request;
-
     // Text crossing language ranges resolves each group's faces for the
     // contiguous text of its slot whose face-selection inputs agree (the
     // same scope and the same regional w:eastAsia, §17.3.2.20): that is the
@@ -2097,9 +2121,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // never changes a face (its Han fact, for instance). Only then do the
     // ranges' Canvas languages apply.
     // The Han fact is the only fact of that text a resolution reads (see
-    // pieceHasHan); it is taken once per contiguous text.
-    const faceHanOf: (boolean | undefined)[] = [];
-    if (crossing && request.faceText === undefined) {
+    // pieceHasHan); it is taken once per contiguous text. Other text (all
+    // text of a document without languages) allocates no table.
+    const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined ? [] : undefined;
+    if (crossing && faceHanOf) {
+      faceHanTables += 1;
       for (let first = 0; first < grouped.length;) {
         let last = first;
         let hasHan = containsHanScript(grouped[first]!.text);
@@ -2121,7 +2147,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         themeFontPresence: request.themeFontPresence,
         slot: group.script,
         text: request.faceText ?? group.text,
-        eastAsiaLanguage: fieldsOf(group).eastAsiaLanguage,
+        // The language fields governing a group: its range's, else the request's.
+        eastAsiaLanguage: (crossing ? crossing.ranges[group.range]! : request).eastAsiaLanguage,
         weight: request.weight,
         style: request.style,
         genericFamily: request.genericFamily,
@@ -2134,7 +2161,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // request resolves its own text directly.
         font: request.faceText !== undefined
           ? resolveFace(resolveRequest, pieceHasHan(request.faceText))
-          : faceHanOf[index] !== undefined
+          : faceHanOf?.[index] !== undefined
             ? resolveFace(resolveRequest, faceHanOf[index]!)
             : resolve(resolveRequest),
       };
@@ -2153,15 +2180,16 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // its slot group on its route.
     type ResolvedGroup = (typeof resolvedGroups)[number]
       & Pick<TextShapeSpan, 'semanticSlotSpans'> & { applied?: Readonly<{ lang: string | undefined }> };
-    const appliedLanguage = (group: ResolvedGroup): string | undefined => {
-      if (!languageAware) return undefined;
+    // Created only for such text: without it every applied language is
+    // undefined (`appliedLanguage?.()`), and no closure is allocated.
+    const appliedLanguage = !languageAware ? undefined : (group: ResolvedGroup): string | undefined => {
       if (group.applied) return group.applied.lang;
       let lang: string | undefined;
       if (pin !== undefined && pin.group === languageSlotGroup(group.script)
         && pin.route === group.font.route.fingerprint) {
         lang = canvasLanguagePinAt(pin, context.offset + group.start) ?? undefined;
       } else {
-        const slotLang = scriptSlotLanguage(fieldsOf(group), group.script);
+        const slotLang = scriptSlotLanguage(crossing ? crossing.ranges[group.range]! : request, group.script);
         lang = slotLang !== undefined && input.measurer.namedFamiliesDraw?.({
           text: request.verticalForms ? withVerticalForms(group.text) : group.text,
           fontRoute: group.font.route, weight: group.font.weight, style: group.font.style,
@@ -2183,7 +2211,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         if (previous && previous.range !== group.range && previous.script === group.script
           && previous.substituteScript === group.substituteScript
           && previous.font.route.fingerprint === group.font.route.fingerprint
-          && appliedLanguage(previous) === appliedLanguage(group)) {
+          && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
           ranged[ranged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
         } else {
           ranged.push(group);
@@ -2205,7 +2233,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const previous = merged.at(-1);
       if (previous && previous.substituteScript && group.substituteScript
         && sameEffectiveFace(previous.font, group.font)
-        && appliedLanguage(previous) === appliedLanguage(group)) {
+        && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
         merged[merged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
       } else {
         merged.push(group);
@@ -2283,7 +2311,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           && group.font.route.fingerprint === face.route.fingerprint)
         // Slots of text crossing language ranges join only in one applied
         // language.
-        && (!crossing || merged.every(group => appliedLanguage(group) === appliedLanguage(first)))) {
+        && (!crossing || merged.every(group => appliedLanguage?.(group) === appliedLanguage?.(first)))) {
         const semanticSlotSpans = Object.freeze(merged.map(group => Object.freeze({
           start: group.start, end: group.end, script: group.script, font: group.font,
         })));
@@ -2298,7 +2326,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // An admitted language becomes part of the span's route: the route
       // measures the span here, and every later consumer compares, caches and
       // paints by that route.
-      const lang = appliedLanguage(resolved);
+      const lang = appliedLanguage?.(resolved);
       const { substituteScript, font, applied: _applied, range: _range, ...group } = resolved;
       const fontRoute = canvasFontRouteWithLanguage(font.route, lang);
       const measurement = request.measure === false ? {

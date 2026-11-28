@@ -1665,40 +1665,69 @@ function unpinnedPieceShapeRequest(
   const italic = cs ? csItalic : base.italic;
   const weight = bold ? 700 : 400;
   const style = italic ? ('italic' as const) : ('normal' as const);
-  const request: TextShapeRequest = Object.freeze({
-    text,
-    ...(retainedContext ? { substituteContext: retainedContext } : {}),
-    fontSizePt: cs ? csFontSize : base.fontSize,
-    // A successfully decoded Symbol/Wingdings code point is Unicode text,
-    // not a request for the legacy font encoding. Clear every authored
-    // slot so the text service resolves a Unicode-capable generic route;
-    // otherwise its §17.3.2.26 slot resolver selects Symbol again and the
-    // mapped character can still be drawn with the wrong cmap.
-    fonts: mappedSymbolUnicode
-      ? { ascii: null, highAnsi: null, eastAsia: null, complexScript: null }
-      : (r.fontSlots?.direct ?? {
-          ascii: base.fontFamily,
-          highAnsi: highAnsiFontFamily,
-          eastAsia: eaFontFamily,
-          complexScript: csFontFamily,
-        }),
-    themeFonts: mappedSymbolUnicode ? undefined : r.fontSlots?.theme,
-    themeFontPresence: mappedSymbolUnicode ? undefined : r.fontSlots?.themePresent,
-    weight,
-    style,
-    complexScript: cs,
-    fontHint: r.fontHint,
-    // §17.3.2.20 languages (w:eastAsia is also the regional font input).
-    ...runLanguageFields(r, cs),
-    // A piece crossing language ranges is shaped range by range.
-    ...(emissionState.crossesLanguageRanges
-      ? { languageRanges: shapeLanguageRanges(emissionState, cs) } : {}),
-    // Vertical presentation forms join the language proof (TextShapeRequest).
-    ...(environment.verticalCJK && r.eastAsianVert !== true ? { verticalForms: true as const } : {}),
-    kerning:
-      wordKerningApplies(cs ? csFontSize : base.fontSize, effectiveKerningThreshold),
-    measure: false,
-  });
+  const fontSizePt = cs ? csFontSize : base.fontSize;
+  // A successfully decoded Symbol/Wingdings code point is Unicode text,
+  // not a request for the legacy font encoding. Clear every authored
+  // slot so the text service resolves a Unicode-capable generic route;
+  // otherwise its §17.3.2.26 slot resolver selects Symbol again and the
+  // mapped character can still be drawn with the wrong cmap.
+  const fonts = mappedSymbolUnicode
+    ? { ascii: null, highAnsi: null, eastAsia: null, complexScript: null }
+    : (r.fontSlots?.direct ?? {
+        ascii: base.fontFamily,
+        highAnsi: highAnsiFontFamily,
+        eastAsia: eaFontFamily,
+        complexScript: csFontFamily,
+      });
+  // Vertical presentation forms join the language proof (TextShapeRequest).
+  const verticalForms = environment.verticalCJK && r.eastAsianVert !== true;
+  // A piece of a sequence without language ranges and without a
+  // §17.3.2.20 language field beyond the regional w:eastAsia (all text of a
+  // document without languages) builds its request as before languages: no
+  // language-fields object, no spread.
+  const request: TextShapeRequest = !emissionState.languageRanges && !r.lang && !r.langBidi
+    && !r.langEastAsiaAutomatic && r.langScriptClass === undefined
+    ? Object.freeze({
+        text,
+        ...(retainedContext ? { substituteContext: retainedContext } : {}),
+        fontSizePt,
+        fonts,
+        themeFonts: mappedSymbolUnicode ? undefined : r.fontSlots?.theme,
+        themeFontPresence: mappedSymbolUnicode ? undefined : r.fontSlots?.themePresent,
+        weight,
+        style,
+        complexScript: cs,
+        fontHint: r.fontHint,
+        eastAsiaLanguage: r.langEastAsia,
+        ...(verticalForms && r.langEastAsia !== undefined ? { verticalForms: true as const } : {}),
+        kerning: wordKerningApplies(fontSizePt, effectiveKerningThreshold),
+        measure: false,
+      })
+    : Object.freeze({
+        text,
+        ...(retainedContext ? { substituteContext: retainedContext } : {}),
+        fontSizePt,
+        fonts,
+        themeFonts: mappedSymbolUnicode ? undefined : r.fontSlots?.theme,
+        themeFontPresence: mappedSymbolUnicode ? undefined : r.fontSlots?.themePresent,
+        weight,
+        style,
+        complexScript: cs,
+        fontHint: r.fontHint,
+        // §17.3.2.20 languages (w:eastAsia is also the regional font input).
+        ...runLanguageFields(r, cs),
+        // A piece crossing language ranges is shaped range by range. Hinted
+        // text inside one range names the ranges for scoped classification
+        // of its context alone (TextShapeRequest.scopeLanguageRanges), so
+        // every piece of the sequence shares one scan of it.
+        ...(emissionState.crossesLanguageRanges
+          ? { languageRanges: shapeLanguageRanges(emissionState, cs) }
+          : r.fontHint === 'eastAsia' && emissionState.languageRanges
+            ? { scopeLanguageRanges: shapeLanguageRanges(emissionState, cs) } : {}),
+        ...(verticalForms ? { verticalForms: true as const } : {}),
+        kerning: wordKerningApplies(fontSizePt, effectiveKerningThreshold),
+        measure: false,
+      });
   return { bold, italic, weight, style, request };
 }
 

@@ -19,7 +19,7 @@ import {
 import type { DocGridCtx } from './model.js';
 import { verticalRunInkExtra } from './vertical-text.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { segmentEndRoute, segmentLanguageParts, type SegmentLanguagePart } from './language-parts.js';
+import { segmentEndRoute, segmentLanguageStretches, type SegmentLanguagePart } from './language-parts.js';
 
 /** Measured UTF-16 units per text unit charged for one vertical cell plan:
  * routing probes (natural, vertical-form and ink probes) plus one
@@ -358,10 +358,9 @@ export class LineMeasurementAdapter {
       reserveWork(VERTICAL_PLAN_WORK_PER_UNIT * text.length);
       const gridPx = segmentCharacterGridDeltaPx(segment, grid, this.scale);
       const measurement = this.verticalGlyphMeasurement;
-      const parts = segmentLanguageParts(segment);
-      // A segment of one applied language (always, without languages) is
-      // planned in it directly, as before languages.
-      if (!parts) {
+      // A segment retaining one language decision (always, without
+      // languages) is planned in it directly, as before languages.
+      if (!segment.textShapeRequest?.canvasLanguagePin?.parts) {
         const lang = segment.fontRoute?.lang;
         const cells = measurement.planRun({
           text,
@@ -401,7 +400,7 @@ export class LineMeasurementAdapter {
       // Each stretch of one applied language is planned in it, as the closed
       // line's segments are (language-parts.ts).
       const cells: NaturalClusterAdvance[] = [];
-      for (const part of this.languageStretches(parts, start, start + text.length)) {
+      for (const part of this.languageStretches(segment, start, start + text.length)) {
         const from = part.start - start;
         for (const cell of plan(from, part.end - start, part.lang)) {
           cells.push({
@@ -482,15 +481,14 @@ export class LineMeasurementAdapter {
     }
   }
 
-  /** `[start, end)` of a segment holding several applied Canvas languages
-   * (`parts`, language-parts.ts) as its stretches of one language (segment
-   * offsets). Only such segments come here: every other one is measured
-   * directly. */
+  /** `[start, end)` of a segment whose request retains several Canvas
+   * language decisions as its stretches of one applied language (segment
+   * offsets), read range-limited (language-parts.ts). Only such segments come
+   * here: every other one is measured directly. */
   private languageStretches(
-    parts: readonly SegmentLanguagePart[], start: number, end: number,
-  ): readonly Readonly<{ start: number; end: number; lang: string | undefined }>[] {
-    return parts.filter((part) => part.end > start && part.start < end)
-      .map((part) => ({ start: Math.max(start, part.start), end: Math.min(end, part.end), lang: part.lang }));
+    segment: LayoutTextSeg, start: number, end: number,
+  ): readonly SegmentLanguagePart[] {
+    return segmentLanguageStretches(segment, start, end)!;
   }
 
   /** `text` is `segment.text` from `start` (a prefix, unless given). */
@@ -501,10 +499,9 @@ export class LineMeasurementAdapter {
     }
     this.selectSegmentFont(segment);
     const previous = this.selectSegmentKerning(segment);
-    const parts = segmentLanguageParts(segment);
-    // A segment of one applied language (always, without languages) is
-    // measured in it directly, as before languages.
-    if (!parts) {
+    // A segment retaining one language decision (always, without
+    // languages) is measured in it directly, as before languages.
+    if (!segment.textShapeRequest?.canvasLanguagePin?.parts) {
       const previousLang = this.selectSegmentLanguage(segment);
       try {
         return verticalRunInkExtra(text, true, this.verticalGlyphMeasurement, segment.fontRoute?.lang);
@@ -515,7 +512,7 @@ export class LineMeasurementAdapter {
     }
     try {
       let extra = 0;
-      for (const part of this.languageStretches(parts, start, start + text.length)) {
+      for (const part of this.languageStretches(segment, start, start + text.length)) {
         // An untagged stretch takes the direct path: no language helper.
         const previousLang = part.lang === undefined ? undefined : selectCanvasLanguage(this.context, part.lang);
         try {
