@@ -248,6 +248,8 @@ const contextMenuSnippet = `const viewer = new XlsxViewer(container, {
           <code>presentSlide</code> call on the same <code>PptxPresentation</code> instance for that
           slide. The instance keeps it for a bounded number of recently rendered slides; for other
           slides the authored frames are used. Viewer selection uses the render each viewer shows.
+          This applies to tables with a source element index; a table drawn in place of a failed
+          equation branch (an equation recovery preview) is hit by its authored frame.
         </li>
         <li>
           PPTX element context reports its <code>origin</code> as <code>master</code>,

@@ -5150,13 +5150,10 @@ export function renderTextBody(
   // without spAutoFit, Arial and Cambria Math, keep identical rows and
   // baselines), so it stays out of table cells on the growth rule,
   // in measurement and in paint alike (baseline and vertical anchor), so the
-  // row sizing and the glyph placement use one geometry. No control covers
-  // equation objects: a cell whose body holds one keeps its whole previous
-  // layout geometry (design-box allowance, wrap policy, baselines, anchor
-  // height) in sizing and paint, every line of it, so a line beside an
-  // equation cannot move it through the block height.
-  const paintedLineBox = tableCell?.paintedLineBox === true
-    && !body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
+  // row sizing and the glyph placement use one geometry. A cell whose body
+  // holds an equation object keeps the earlier rule (renderTable) and never
+  // takes this flag.
+  const paintedLineBox = tableCell?.paintedLineBox === true;
   // Stacked vertical text (wordArtVert / wordArtVertRtl): upright glyphs one
   // above another in columns; see stacked-text.ts and core layoutStackedText.
   if (body.vert === 'wordArtVert' || body.vert === 'wordArtVertRtl') {
@@ -8185,14 +8182,18 @@ export function renderTableWithLayoutMemo(
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
   //   warp envelope, so the flat measure is not its extent either. How
-  //   PowerPoint sizes a row for warped cell text is not measured.
+  //   PowerPoint sizes a row for warped cell text is not measured;
+  // - a body holding an equation object (any a14:m run): no PowerPoint
+  //   control covers equations, so such a cell keeps the earlier rule's
+  //   sizing inputs and paint entirely.
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
     el.rowHeightRule === 'fixedUnlessSlack' || rc.tableRowHeightRule === 'fixedUnlessSlack'
     || !isHorizontalCellVert(body.vert)
     || (body.numCol ?? 1) > 1
-    || (body.textWarp != null && hasTextWarp(body.textWarp.preset));
+    || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
+    || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
 
   // Row sizing records the layouts of growth-rule cells for the paint below
   // (tableParagraphLayout).

@@ -1547,7 +1547,9 @@ export class PptxPresentation {
    * comes from this presentation instance's latest successful `renderSlide`,
    * `renderSlideToBitmap` or `presentSlide` of that slide. The instance keeps
    * it for a bounded number of recently rendered slides; other slides are hit
-   * tested by their authored frames.
+   * tested by their authored frames. This applies to tables with a source
+   * element index; a table drawn in place of a failed equation branch (an
+   * equation recovery preview) is hit by its authored frame.
    */
   async getElementContextAt(
     slideIndex: number,

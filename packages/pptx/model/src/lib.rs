@@ -314,9 +314,9 @@ pub struct TableElement {
 /// line keeps its line box and may take the resolved font's design box.
 ///
 /// Cells whose text is not effectively horizontal (rotated, stacked or
-/// unknown `vert`), warped (`prstTxWarp` other than textNoShape) or set in
-/// several columns (`numCol` > 1) follow `FixedUnlessSlack` in every table,
-/// and shrink-to-fit cells never grow a row.
+/// unknown `vert`), warped (`prstTxWarp` other than textNoShape), set in
+/// several columns (`numCol` > 1) or holding an equation object follow
+/// `FixedUnlessSlack` in every table, and shrink-to-fit cells never grow a row.
 ///
 /// Precedence: a model source option may set a rule for every table of its
 /// slides (the `odp` option sets `FixedUnlessSlack`). That rule wins over the

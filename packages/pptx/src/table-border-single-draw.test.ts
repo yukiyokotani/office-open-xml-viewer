@@ -1165,6 +1165,49 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
+  it('keeps a table cell with an equation on the earlier rule (rows and placement as before)', async () => {
+    // No PowerPoint control covers equations: such a cell keeps the earlier
+    // rule's sizing and paint. Two 20pt lines (an equation, then text) with
+    // omitted spacing, no autofit, a 40pt row in a 60pt frame: the earlier
+    // rule measures each line by its text size, so the row stays 40pt
+    // (the growth rule would make it 48pt and move the equation).
+    const nodes: never[] = [];
+    const paragraph = (runs: unknown[]) => ({
+      alignment: 'l', marL: 0, marR: 0, indent: 0,
+      spaceBefore: null, spaceAfter: null, spaceLine: null,
+      runs, bullet: { type: 'none' }, eaLnBrk: true,
+    });
+    const textBody = {
+      verticalAnchor: 'ctr',
+      paragraphs: [
+        paragraph([{ type: 'math', nodes, display: false, fontSize: 20, fallbackText: 'eq' }]),
+        paragraph([{ type: 'text', text: 'after', fontSize: 20, fontFamily: 'No Reference Metrics Face' }]),
+      ],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody;
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
+      loadMathJax: async () => { throw new Error('no engine'); },
+    } as never);
+    const found: Record<string, unknown> = {};
+    for (const anchor of ['ctr', 'b']) {
+      const body = { ...textBody, verticalAnchor: anchor } as TextBody;
+      const t = tableOf([[cell({ textBody: body, borderB: ln() })], [cell()]], [COL]);
+      t.rows[0].height = 40 * EMU;
+      t.rows[1].height = 0;
+      t.height = 60 * EMU;
+      const recording = makeRecordingCtx();
+      renderTable(recording.ctx, t, SCALE);
+      found[anchor] = {
+        edge: Math.floor(recording.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1),
+        equation: recording.texts.find(({ text }) => text === 'eq')!.y,
+      };
+    }
+    // origin/main's values: the row edge and the equation's box top.
+    expect(found).toEqual({ ctr: { edge: 40, equation: -4 }, b: { edge: 40, equation: -8 } });
+  });
+
   it('keeps a shrink-to-fit cell on its own paint geometry under the default rule', () => {
     // Row sizing skips shrink-to-fit cells, so their paint keeps the
     // ordinary placement too: 20pt text at exact 16pt with 18pt glyph ink
