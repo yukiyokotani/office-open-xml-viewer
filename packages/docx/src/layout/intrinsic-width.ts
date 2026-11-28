@@ -180,6 +180,8 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
     segment.widthBalanceGridDeltaFactor ?? null,
     segment.widthBalanceSpaceSequence ?? false,
     segment.widthBalanceSpaceAdjustmentPt ?? null,
+    // (Absent, and keyed as before, without languages.)
+    ...(segment.widthBalanceSpaceAdjustmentParts ? [segment.widthBalanceSpaceAdjustmentParts.map((part) => [part.end, part.adjustmentPt])] : []),
     // The snap-to-character-grid allocator consumes contiguous script blocks.
     // A shaping-compatible Latin→East-Asian seam is therefore still a semantic
     // grid boundary and must survive this intrinsic-only merge. The slot is

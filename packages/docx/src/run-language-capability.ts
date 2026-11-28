@@ -32,7 +32,8 @@ const LANGUAGE_SLOTS: readonly FontScriptSlot[] = ['ascii', 'eastAsia', 'complex
  * it and keeps the worker whatever the engine supports. The document-wide
  * fact is collected by the one capability walk in vertical-render-capability.ts
  * (documentRenderCapabilities), which calls this only for run objects and
- * run-property facts.
+ * run-property facts, or, where that walk stopped at a vertical section,
+ * from the acquired paragraphs ({@link paragraphNamesRunLanguage}).
  */
 export function recordNamesRunLanguage(record: Record<string, unknown>): boolean {
   const language = unwrap(record.lang);
@@ -51,4 +52,34 @@ export function recordNamesRunLanguage(record: Record<string, unknown>): boolean
     }),
   };
   return LANGUAGE_SLOTS.some((slot) => scriptSlotLanguage(request, slot) !== undefined);
+}
+
+const factsName = (facts: unknown): boolean => facts !== null && typeof facts === 'object'
+  && !Array.isArray(facts) && recordNamesRunLanguage(facts as Record<string, unknown>);
+
+/**
+ * Whether one paragraph names a run language shaping would hand to Canvas
+ * `lang`: its runs (text and field), the facts of its paragraph mark, of its
+ * numbering level and of each inline object host, the records the capability
+ * walk reads (vertical-render-capability.ts). Main-thread source acquisition
+ * calls it per acquired paragraph (text-box stories are paragraphs of their
+ * own) only where that walk stopped at a vertical section, as the
+ * vertical-only walk did before languages, so the walk does not continue
+ * through the text for the language fact alone.
+ */
+export function paragraphNamesRunLanguage(source: object): boolean {
+  const paragraph = source as Readonly<Record<string, unknown>>;
+  if (factsName(paragraph.paragraphMarkFontFacts)) return true;
+  const numbering = paragraph.numbering;
+  if (numbering !== null && typeof numbering === 'object'
+    && factsName((numbering as Record<string, unknown>).fontFacts)) return true;
+  const runs = paragraph.runs;
+  if (!Array.isArray(runs)) return false;
+  for (const run of runs as readonly unknown[]) {
+    if (run === null || typeof run !== 'object') continue;
+    const record = run as Record<string, unknown>;
+    if (typeof record.type === 'string' && LANGUAGE_RUN_TYPES.has(record.type)
+      ? recordNamesRunLanguage(record) : factsName(record.__inlineObjectFontFacts)) return true;
+  }
+  return false;
 }

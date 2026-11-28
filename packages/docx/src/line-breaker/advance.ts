@@ -9,7 +9,7 @@ export { CONDENSED_CONTEXT_GRAPHEMES, condensedClusterFloorPx };
 import { sliceTextBreakWindow } from './text-break-window.js';
 import { slicedLanguageRoute } from './language-parts.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { EAST_ASIAN_RE, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
+import { EAST_ASIAN_RE, languageRangeIndex, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
 import { wordBalancedSpaceCellAdjustmentApplies } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutSeg, type LayoutTextSeg } from './model.js';
 
@@ -160,6 +160,8 @@ export function widthBalanceSpaceAdjustmentForTextPt(
   seg: LayoutTextSeg,
   text: string,
   characterGrid?: DocGridCtx,
+  /** Offset of `text` in `seg.text`. */
+  start = 0,
 ): number {
   // Both properties replace the ordinary inline advance with their own
   // specification-defined region/cell width. Their interaction with Word's
@@ -169,6 +171,17 @@ export function widthBalanceSpaceAdjustmentForTextPt(
   if (!wordBalancedSpaceCellAdjustmentApplies(characterGrid?.type)) return 0;
   if (!seg.widthBalanceSpaceSequence || seg.widthBalanceSpaceAdjustmentPt === undefined) {
     return 0;
+  }
+  const parts = seg.widthBalanceSpaceAdjustmentParts;
+  if (parts) {
+    // Each space takes the adjustment of its own range (text crossing
+    // language ranges whose spaces differ in natural advance).
+    const offset = (seg.textShapeRequest?.substituteContext?.offset ?? 0) + start;
+    let total = 0;
+    for (let index = 0; index < text.length; index += 1) {
+      if (text.charCodeAt(index) === 0x20) total += parts[languageRangeIndex(parts, offset + index)]!.adjustmentPt;
+    }
+    return total;
   }
   let count = 0;
   for (const character of text) if (character === ' ') count += 1;
@@ -595,7 +608,7 @@ export function condensedCharacterAdjustments(
   const charScale = charScaleFactor(seg);
   const adjustmentPx = (start: number, end: number): number =>
     (compressionBefore[end + 1]! - compressionBefore[start + 1]!) * scale
-    + widthBalanceSpaceAdjustmentForTextPt(seg, seg.text.slice(start, end), grid) * scale * charScale;
+    + widthBalanceSpaceAdjustmentForTextPt(seg, seg.text.slice(start, end), grid, start) * scale * charScale;
   condensedAdjustmentCache.set(seg, {
     text: seg.text,
     compressions: seg.punctuationCompressions,

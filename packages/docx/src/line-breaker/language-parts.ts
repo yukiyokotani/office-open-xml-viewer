@@ -1,5 +1,5 @@
 import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
-import { canvasLanguagePinAt, languageRangeIndex, type TextShapeRequest } from '../layout/text.js';
+import { canvasLanguagePinAt, languageRangeIndex, type CanvasLanguagePin, type TextShapeRequest } from '../layout/text.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
 import type { SequenceLanguageRange } from './text-sequence.js';
 
@@ -140,6 +140,51 @@ export function slicedLanguageRoute(
     },
     ...(route && (lang ?? undefined) !== route.lang
       ? { fontRoute: canvasFontRouteWithLanguage(canvasFontRouteFaces(route), lang ?? undefined) } : {}),
+  };
+}
+
+/** The retained decisions of `pin` for the context range `[start, end)`,
+ * ending exactly at `end` (binary search, then only the range's own parts). */
+function pinPartsIn(pin: CanvasLanguagePin, start: number, end: number): Readonly<{ end: number; lang: string | null }>[] {
+  const parts = pin.parts;
+  if (!parts) return [{ end, lang: pin.lang }];
+  const last = languageRangeIndex(parts, end - 1);
+  const result: Readonly<{ end: number; lang: string | null }>[] = [];
+  for (let index = languageRangeIndex(parts, start); index < last; index += 1) result.push(parts[index]!);
+  result.push({ end, lang: parts[last]!.lang });
+  return result;
+}
+
+/** The request of a probe joining two adjacent pieces of one run context
+ * (`left`'s text, then `right`'s: `text`), in the states both pieces were
+ * measured in: `left`'s fields with each piece's own retained language
+ * decisions, so the probe and the pieces it is compared with shape every
+ * unit alike. A probe built from `left` alone would shape `right`'s later
+ * stretches in `left`'s language and charge the difference as a pair.
+ * Where neither piece holds several decisions and both retain the same one
+ * (always, without languages) this is `left` with the joined text, as
+ * before languages. Undefined where the pieces retain decisions of
+ * different slot groups or routes, which one probe cannot carry: the caller
+ * declines the pair. */
+export function joinedPieceRequest(
+  left: Readonly<TextShapeRequest>,
+  right: Readonly<TextShapeRequest>,
+  text: string,
+): TextShapeRequest | undefined {
+  const lp = left.canvasLanguagePin;
+  const rp = right.canvasLanguagePin;
+  if (lp === rp || (!lp?.parts && !rp?.parts && lp?.lang === rp?.lang
+    && lp?.group === rp?.group && lp?.route === rp?.route)) return { ...left, text };
+  if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route) return undefined;
+  const start = left.substituteContext?.offset ?? 0;
+  const seam = start + left.text.length;
+  const end = seam + right.text.length;
+  return {
+    ...left,
+    text,
+    languageRanges: left.languageRanges ?? right.languageRanges,
+    canvasLanguagePin: { group: lp.group, route: lp.route, lang: canvasLanguagePinAt(lp, start),
+      parts: [...pinPartsIn(lp, start, seam), ...pinPartsIn(rp, seam, end)] },
   };
 }
 

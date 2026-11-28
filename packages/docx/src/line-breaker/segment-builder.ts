@@ -723,22 +723,13 @@ export function finalizeBuiltSegments(
     // projection to two-or-more explicitly authored U+0020 spaces. One normal
     // separator remains at its natural proportional advance.
     const metricCache = new Map<string, number>();
-    const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
-      const service = segment.textLayoutService;
-      const segmentRequest = segment.textShapeRequest;
-      if (!service || !segmentRequest) return undefined;
-      // The spaces' cell is probed in their own language state: for text
-      // crossing language ranges, the range holding the segment's first
-      // space (its spaces share one adjustment; owner rule), not the
-      // segment's first character. Without ranges, the segment's request.
-      const request = segmentRequest.languageRanges === undefined
-        ? segmentRequest : spaceLanguageStateRequest(segmentRequest, segment.text);
-      const effectiveFontSizePt = calcEffectiveFontPx(segment, 1);
+    // The cache key of `segment`'s probes in the language state of `request`.
+    const metricKey = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>, fontSizePt: number): string => {
       let key = [
-        service.fingerprint,
+        segment.textLayoutService!.fingerprint,
         segment.fontRoute?.fingerprint ?? 'implicit-latin',
         segment.eaFloorRoute?.fingerprint ?? 'implicit-east-asia',
-        effectiveFontSizePt,
+        fontSizePt,
         segment.bold ? 700 : 400,
         segment.italic ? 'italic' : 'normal',
         segment.kerning ?? 'none',
@@ -765,14 +756,32 @@ export function finalizeBuiltSegments(
           ...(request.canvasEastAsiaLanguage !== undefined
             ? ['ea', canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null] : [])]);
       }
-      const cached = metricCache.get(key);
-      if (cached !== undefined) return cached;
-      const naturalSpace = service.shape({
+      return key;
+    };
+    const naturalSpaceOf = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>, fontSizePt: number): number =>
+      segment.textLayoutService!.shape({
         ...independentTextShapeRequest(request, ' '),
-        fontSizePt: effectiveFontSizePt,
+        fontSizePt,
         measure: true,
         clusterGeometry: false,
       }).advancePt;
+    const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
+      const service = segment.textLayoutService;
+      const segmentRequest = segment.textShapeRequest;
+      if (!service || !segmentRequest) return undefined;
+      // The spaces' cell is probed in their own language state: for text
+      // crossing language ranges, the range holding the segment's first
+      // space (its spaces share one target cell; owner rule), not the
+      // segment's first character. Without ranges, the segment's request.
+      // Each space of a later range still replaces its own natural advance
+      // (widthBalanceSpaceAdjustmentParts).
+      const request = segmentRequest.languageRanges === undefined
+        ? segmentRequest : spaceLanguageStateRequest(segmentRequest, segment.text);
+      const effectiveFontSizePt = calcEffectiveFontPx(segment, 1);
+      const key = metricKey(segment, request, effectiveFontSizePt);
+      const cached = metricCache.get(key);
+      if (cached !== undefined) return cached;
+      const naturalSpace = naturalSpaceOf(segment, request, effectiveFontSizePt);
       const ideographicCell = service.shape({
         ...independentTextShapeRequest(request, '\u4e00'),
         fontSizePt: effectiveFontSizePt,
@@ -791,6 +800,49 @@ export function finalizeBuiltSegments(
       metricCache.set(key, adjustmentPt);
       return adjustmentPt;
     };
+    // Natural spaces of text crossing language ranges, by metricKey.
+    const naturalSpaceCache = new Map<string, number>();
+    const rangeNaturalSpace = (segment: LayoutTextSeg, request: Readonly<TextShapeRequest>): number => {
+      const fontSizePt = calcEffectiveFontPx(segment, 1);
+      const key = metricKey(segment, request, fontSizePt);
+      let natural = naturalSpaceCache.get(key);
+      if (natural === undefined) naturalSpaceCache.set(key, natural = naturalSpaceOf(segment, request, fontSizePt));
+      return natural;
+    };
+    // Text crossing language ranges: the adjustment of each run of spaces
+    // of one range, which replaces that range's own natural space with the
+    // owner's half cell (a seam between the spaces may change the natural
+    // advance, as a colour seam there would leave each space's own).
+    // Undefined where every space takes the owner's adjustment (always,
+    // without ranges: no call).
+    const adjustmentPartsFor = (
+      segment: LayoutTextSeg,
+      ownerAdjustmentPt: number,
+    ): LayoutTextSeg['widthBalanceSpaceAdjustmentParts'] => {
+      const request = segment.textShapeRequest!;
+      const ranges = request.languageRanges!;
+      const offset = request.substituteContext?.offset ?? 0;
+      const first = segment.text.indexOf(' ');
+      if (first < 0) return undefined;
+      const target = ownerAdjustmentPt + rangeNaturalSpace(segment, spaceLanguageStateRequest(request, segment.text));
+      const parts: Array<Readonly<{ end: number; adjustmentPt: number }>> = [];
+      let differs = false;
+      for (let index = first; index < segment.text.length; index += 1) {
+        if (segment.text[index] !== ' ') continue;
+        const range = languageRangeIndex(ranges, offset + index);
+        let end = index + 1;
+        // The spaces of one range share its natural advance.
+        while (end < segment.text.length && (segment.text[end] !== ' '
+          || languageRangeIndex(ranges, offset + end) === range)) end += 1;
+        const natural = rangeNaturalSpace(segment, textShapeRequestAtStart(sliceTextShapeRequest(request, index, index + 1)));
+        if (!Number.isFinite(natural) || natural < 0) return undefined;
+        const adjustmentPt = target - natural;
+        if (adjustmentPt !== ownerAdjustmentPt) differs = true;
+        parts.push(Object.freeze({ end: offset + end, adjustmentPt }));
+        index = end - 1;
+      }
+      return differs ? Object.freeze(parts) : undefined;
+    };
     let sequence: LayoutTextSeg[] = [];
     let sequenceCount = 0;
     const flushSequence = () => {
@@ -800,6 +852,10 @@ export function finalizeBuiltSegments(
           const adjustmentPt = adjustmentFor(segment);
           if (adjustmentPt !== undefined) {
             segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
+            if (segment.textShapeRequest?.languageRanges !== undefined) {
+              const parts = adjustmentPartsFor(segment, adjustmentPt);
+              if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
+            }
           }
         }
       }

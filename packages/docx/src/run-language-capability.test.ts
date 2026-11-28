@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Text records the capability walk visits (it classifies every record it
+// visits with this predicate).
+const walkedTextRecords = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./run-language-capability.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./run-language-capability.js')>();
+  return {
+    ...original,
+    isLanguageRunRecord: (record: Record<string, unknown>) => {
+      if (record.type === 'text') walkedTextRecords.count += 1;
+      return original.isLanguageRunRecord(record);
+    },
+  };
+});
 import { documentRenderCapabilities } from './vertical-render-capability.js';
+import { layoutSourceModelAdapter } from './layout-source-model-adapter.js';
 import type { DocxDocumentModel } from './types.js';
 
 const model = (value: unknown) => value as DocxDocumentModel;
@@ -58,5 +72,40 @@ describe('run-language capability', () => {
     expect(documentCarriesRunLanguage(model({ body, fontFamilyClasses: { lang: 'roman' } }))).toBe(false);
     // Only the walk's own enumeration touches the value, never the predicate's keyed reads.
     expect(reads).toBe(100);
+  });
+
+  it('keeps the early vertical exit of main-thread acquisition and takes the language from acquired paragraphs', () => {
+    const paragraph = (runs: unknown[]) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs, defaultFontSize: 10, defaultFontFamily: 'Times New Roman', widowControl: false,
+    });
+    const text = (extra: Record<string, unknown> = {}) => ({
+      type: 'text', text: 'a', bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 10, color: null, fontFamily: 'Times New Roman', isLink: false,
+      background: null, vertAlign: null, hyperlink: null, ...extra,
+    });
+    // The depth-first walk pops the last body block (the vertical section
+    // transition) first, as the vertical-only walk did before languages.
+    const document = (last: Record<string, unknown>) => model({
+      section: { pageWidth: 600, pageHeight: 600, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [
+        ...Array.from({ length: 10_000 }, () => paragraph([text()])),
+        paragraph([last]),
+        { type: 'sectionBreak', kind: 'nextPage', textDirection: 'tbRl' },
+      ],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    });
+    walkedTextRecords.count = 0;
+    const untagged = layoutSourceModelAdapter(document(text())).source;
+    expect(untagged.requiresDomVerticalGlyphLayout).toBe(true);
+    expect(untagged.carriesRunLanguage).toBe(false);
+    expect(walkedTextRecords.count).toBe(0);
+    const tagged = layoutSourceModelAdapter(document(text({ lang: 'sr-rs' }))).source;
+    expect(tagged.requiresDomVerticalGlyphLayout).toBe(true);
+    expect(tagged.carriesRunLanguage).toBe(true);
+    expect(walkedTextRecords.count).toBe(0);
   });
 });

@@ -1329,6 +1329,27 @@ describe('Canvas lang at measure and paint', () => {
     ]);
   });
 
+  it('charges a word-boundary kerning pair only where the joined probe shapes in both pieces\' states', async () => {
+    // The recording face's advances are additive in every language, so
+    // kerning (w:kern) moves no word: a seam inside the next word must not
+    // turn the language difference of its later stretch into a pair.
+    const size = { fontSize: 10, kerning: 1 };
+    const placed = async (runs: DocxTextRun[]) =>
+      (await laidOut(runs, 600)).draws.map(([text, x, , lang]) => [text, x, lang]);
+    expect(await placed([run('a b', { ...size, lang: 'ru-ru' }), run('c', { ...size, lang: 'sr-rs' })])).toEqual([
+      ['a ', 0, 'ru-ru'], ['b', 10, 'ru-ru'], ['c', 15, 'sr-rs'],
+    ]);
+    // The reverse order: the Serbian first piece, the Russian later stretch.
+    expect(await placed([run('a b', { ...size, lang: 'sr-rs' }), run('c', { ...size, lang: 'ru-ru' })])).toEqual([
+      ['a ', 0, 'sr-rs'], ['b', 8, 'sr-rs'], ['c', 12, 'ru-ru'],
+    ]);
+    // A withheld later stretch ('ж', which only a fallback draws) shapes
+    // untagged in the joined probe too, not in the first piece's Serbian.
+    expect(await placed([run('a b', { ...size, lang: 'sr-rs' }), run('ж', { ...size, lang: 'ru-ru' })])).toEqual([
+      ['a ', 0, 'sr-rs'], ['b', 8, 'sr-rs'], ['ж', 12, 'inherit'],
+    ]);
+  });
+
   it('breaks lines across admitted language seams as untagged text in every layout mode', async () => {
     // Justified, right-to-left, vertical, character-grid and condensed
     // paragraphs each place and measure a line's text their own way; the
@@ -1951,5 +1972,18 @@ describe('Canvas lang at measure and paint', () => {
     expect(gap(russianSpaces.draws, 'c', 'd')).toBeCloseTo(gap(alone.draws, 'c', 'd'), 6);
     const serbianSpaces = await rendered([run('c', { langEastAsia: 'ru-ru' }), run('  d', { langEastAsia: 'sr-rs' })]);
     expect(gap(serbianSpaces.draws, 'c', 'd')).toBeCloseTo(gap(serbianAlone.draws, 'c', 'd'), 6);
+    // A seam between the spaces: the first space's range supplies the
+    // target half cell, but each space replaces its own natural advance
+    // (Serbian spaces are narrower), as a colour seam between the same runs
+    // makes each space do in its own segment.
+    const fixedCell = { langEastAsia: 'ru-ru' };
+    const position = (draws: Array<{ text: string; x: number }>, text: string) =>
+      draws.find(draw => draw.text.startsWith(text))!.x;
+    const seamed = await rendered([run('c ', { ...fixedCell, lang: 'sr-rs' }), run(' d', { ...fixedCell, lang: 'ru-ru' })]);
+    const coloured = await rendered([run('c ', { ...fixedCell, lang: 'sr-rs' }),
+      run(' d', { ...fixedCell, lang: 'ru-ru', color: '#ff0000' })]);
+    expect(position(seamed.draws, 'd')).toBeCloseTo(position(coloured.draws, 'd'), 6);
+    // 'c' (8) and two half cells (5 each).
+    expect(position(coloured.draws, 'd')).toBeCloseTo(18, 6);
   });
 });

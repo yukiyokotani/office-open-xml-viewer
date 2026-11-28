@@ -3486,7 +3486,7 @@ function textPlanSegment(
     const precedingWidthBalanceAdjustment =
       widthBalanceSpaceAdjustmentForTextPt(segment, prefix, characterGrid) * scaleX;
     const clusterWidthBalanceAdjustment =
-      widthBalanceSpaceAdjustmentForTextPt(segment, text, characterGrid) * scaleX;
+      widthBalanceSpaceAdjustmentForTextPt(segment, text, characterGrid, cluster.range.start) * scaleX;
     return {
       range: {
         start: sourceOffset + cluster.range.start,

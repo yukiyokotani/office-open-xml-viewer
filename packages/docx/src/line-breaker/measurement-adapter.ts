@@ -19,7 +19,7 @@ import {
 import type { DocGridCtx } from './model.js';
 import { verticalRunInkExtra } from './vertical-text.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { segmentEndRoute, segmentLanguageStretches, type SegmentLanguagePart } from './language-parts.js';
+import { joinedPieceRequest, segmentEndRoute, segmentLanguageStretches, type SegmentLanguagePart } from './language-parts.js';
 
 /** Measured UTF-16 units per text unit charged for one vertical cell plan:
  * routing probes (natural, vertical-form and ink probes) plus one
@@ -254,7 +254,11 @@ export class LineMeasurementAdapter {
     if (!lc || !rc || lc.text !== rc.text || lc.offset + left.text.length !== rc.offset) return 0;
     const measure = (request: typeof r) => shapeNativeSourceRequest(service, { ...request,
       fontSizePt: calcEffectiveFontPx(right, this.scale), measure: true, clusterGeometry: false });
-    const joined = measure({ ...l, text: left.text + right.text,
+    // The joined probe shapes each piece's text in that piece's retained
+    // language state, as the two isolated measurements below do.
+    const pair = joinedPieceRequest(l, r, left.text + right.text);
+    if (!pair) return 0;
+    const joined = measure({ ...pair,
       registeredLatinPieceText: undefined,
       ...(physicalUnit ? { joinRegisteredLatinSlots: true } : {}),
     });

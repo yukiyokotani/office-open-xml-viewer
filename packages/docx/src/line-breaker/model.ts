@@ -97,6 +97,14 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * its East-Asian ideographic cell. */
   widthBalanceSpaceSequence?: true;
   widthBalanceSpaceAdjustmentPt?: number;
+  /** A segment crossing language ranges ({@link languageRanges}) whose
+   * spaces differ in natural advance: the adjustment of each run of spaces
+   * of one range (ascending `end`, UTF-16 offsets of the request's run
+   * context, substituteContext, so every slice reads it unchanged), each
+   * replacing that range's own natural space with the owner's half cell.
+   * {@link widthBalanceSpaceAdjustmentPt} is the first space's. Absent
+   * otherwise (always, without languages). */
+  widthBalanceSpaceAdjustmentParts?: readonly Readonly<{ end: number; adjustmentPt: number }>[];
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;

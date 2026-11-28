@@ -44,6 +44,7 @@ import { sourceKey } from './layout/source-key.js';
 import type { BodyElement, DocNote } from './types.js';
 import type { SourceRef } from './layout/types.js';
 import { documentRenderCapabilities, type DocumentRenderCapabilities } from './vertical-render-capability.js';
+import { paragraphNamesRunLanguage } from './run-language-capability.js';
 import { defaultSectionGeometry } from './layout/context.js';
 
 /** The public compatibility model and the sealed layout source are separate
@@ -528,9 +529,16 @@ function buildLayoutSourceModelAdapter(
     footnotes,
     [...storyBodies(privateDocument), ...endnotes.map((note) => note.content)],
   );
-  // One model walk yields both facts (vertical-render-capability.ts).
-  const { requiresDomVerticalGlyphLayout, carriesRunLanguage } = capabilities
-    ?? documentRenderCapabilities(privateDocument);
+  // One model walk yields both facts (vertical-render-capability.ts). It
+  // stops at a vertical section, as the vertical-only walk did before
+  // languages; the language fact of such a document is then collected from
+  // the paragraphs acquired below (paragraphNamesRunLanguage), which this
+  // adapter visits anyway, rather than by walking on through its text.
+  const walked = capabilities ?? documentRenderCapabilities(privateDocument, { stopOnVerticalLayout: true });
+  const { requiresDomVerticalGlyphLayout } = walked;
+  let carriesRunLanguage: boolean | undefined = walked.carriesRunLanguage;
+  const collectRunLanguage = carriesRunLanguage === undefined;
+  if (collectRunLanguage) carriesRunLanguage = false;
   const fatalParse = privateDocument.parseError === undefined ? null : {
     message: privateDocument.parseError,
     pageSize: {
@@ -565,6 +573,9 @@ function buildLayoutSourceModelAdapter(
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
+    if (collectRunLanguage && !carriesRunLanguage) {
+      carriesRunLanguage = paragraphNamesRunLanguage(paragraph);
+    }
     let publicRunIndex = 0;
     const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
       if (run.type === 'unavailableDrawing') return null;
@@ -627,6 +638,9 @@ function buildLayoutSourceModelAdapter(
       const key = sourceKey(paragraphSource);
       if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
       paragraphInputs.set(key, retained);
+      if (collectRunLanguage && !carriesRunLanguage) {
+        carriesRunLanguage = paragraphNamesRunLanguage(retained);
+      }
       paragraphFacts.push(Object.freeze({
         source: deepFreezePlainData(paragraphSource),
         publicAnchorBridges: Object.freeze(retained.runs.map(() => null)),

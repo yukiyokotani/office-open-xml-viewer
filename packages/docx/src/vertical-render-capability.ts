@@ -41,8 +41,10 @@ function factsNameRunLanguage(facts: unknown): boolean {
  *
  * With `stopOnVerticalLayout` (render-worker admission) the walk returns as
  * soon as it finds a DOM-only vertical section, as the vertical-only walk did
- * before languages: such a document is laid out on the main thread, where the
- * layout source adapter walks the model for both facts itself.
+ * before languages: such a document is laid out on the main thread. The
+ * main-thread layout source adapter takes the same early answer and collects
+ * the language fact from the paragraphs it acquires
+ * (run-language-capability.ts paragraphNamesRunLanguage).
  *
  * Each object is visited once (identity set): a subtree shared by several
  * parents in a caller-owned compatibility model costs one visit, and a cyclic
