@@ -1,10 +1,10 @@
-import { advanceLineBoundary, remapSourceBoundary } from './source-cursor.js';
+import { remapSourceBoundary } from './source-cursor.js';
 import { createMixedSpaceState } from './mixed-space-fit.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
 import { containsSeaScript, seaMixedBreakOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutLine, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg, type LineBoundary, type WrapLayoutCtx } from './model.js';
-import { protectedNoBreakOffsets, RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
+import { protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
 import { rebaseSeaBreaks } from './text-runs.js';
 import { resolveFitTextSegments } from './segment-builder.js';
 import type { LineGapModel } from './line-gaps.js';
@@ -19,11 +19,15 @@ export function prepareBreakQueue(
   kinsoku: KinsokuRules,
   scale: number,
   measurement: LineMeasurementAdapter,
+  /** Receives whether a segment crosses §17.3.2.20 language ranges
+   * (LayoutTextSeg.languageRanges), recorded in this one pass over them. */
+  facts?: { languageRanges: boolean },
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
+    if (facts && 'text' in seg && seg.languageRanges !== undefined) facts.languageRanges = true;
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments
     // keep `seaBreaks` absent so their wrap path is byte-identical. The set now
@@ -41,7 +45,6 @@ export function prepareBreakQueue(
     }
     return seg;
   });
-  const languageSeams = projectLanguageSeamBreaks(sourcedSegs, kinsoku);
   let queue: LayoutSeg[];
   if (!startBoundary) {
     queue = sourcedSegs;
@@ -79,8 +82,6 @@ export function prepareBreakQueue(
       queue = sourcedSegs.slice(startBoundary.segIndex);
     }
   }
-
-  if (languageSeams) queue = queue.flatMap((seg) => languageSeamQueueItems(seg, languageSeams));
 
   // Mark the paragraph-final U+3000 suffix once. A backwards pass avoids the
   // O(N²) suffix rescans that would result from queue.every/reduce per segment.
@@ -160,123 +161,6 @@ export function prepareBreakQueue(
   return queue;
 }
 
-
-/** How the break queue treats one segment of a language-seam chain: whether
- * its leading language seam is glued (no break opportunity of the contiguous
- * text), and the segment-local offsets it is cut at (see
- * {@link projectLanguageSeamBreaks}). */
-interface LanguageSeamSegment {
-  readonly glued: boolean;
-  readonly cuts: readonly number[];
-}
-
-/**
- * Dictionary (UAX #14 SA: Thai, Lao, Khmer, Myanmar) break opportunities
- * across §17.3.2.20 language seams.
- *
- * The builder cuts a piece of contiguous text where its languages change
- * (LayoutTextSeg.languageSeamPrev), but a language is no line-break fact: the
- * text must break exactly where the same text without the seam breaks. A
- * chain of segments joined by such seams that holds SEA text therefore takes
- * its offsets ({@link seaMixedBreakOffsets}, with the CJK and kinsoku
- * handling of a single segment) from the joined text, never segment by
- * segment, and each member's `seaBreaks` is that set projected onto it. A
- * seam that is not in the set is glued. Because the breaker fits a SEA
- * segment by its own offsets alone, a member glued to a neighbour is also cut
- * at its interior offset nearest each glued seam, so the glued unit holds
- * exactly the text between two opportunities of the joined text and moves as
- * one word.
- *
- * Mutates only `seaBreaks` (recomputed every pass, as for every SEA segment);
- * glue and cuts are returned for the queue items, as `kinsoku` differs
- * between passes. Undefined when no chain holds SEA text (always, in a
- * document without languages).
- */
-function projectLanguageSeamBreaks(
-  segs: readonly LayoutSeg[],
-  kinsoku: KinsokuRules,
-): ReadonlyMap<number, LanguageSeamSegment> | undefined {
-  let decisions: Map<number, LanguageSeamSegment> | undefined;
-  const continues = (index: number) => {
-    const seg = segs[index];
-    return seg !== undefined && 'text' in seg && seg.languageSeamPrev === true && 'text' in segs[index - 1]!;
-  };
-  for (let start = 0; start < segs.length; start += 1) {
-    // A segment that no language seam continues is no chain: untagged text
-    // stops here, segment by segment.
-    if (!continues(start + 1)) continue;
-    let end = start + 2;
-    while (continues(end)) end += 1;
-    const chain = segs.slice(start, end) as LayoutTextSeg[];
-    const first = start;
-    start = end - 1;
-    const text = chain.map((segment) => segment.text).join('');
-    if (!containsSeaScript(text)) continue;
-    const protectedOffsets = new Set<number>();
-    const starts: number[] = [];
-    let origin = 0;
-    for (const segment of chain) {
-      starts.push(origin);
-      for (const offset of protectedNoBreakOffsets(segment)) protectedOffsets.add(origin + offset);
-      if (segment.hardJoinPrev === true) protectedOffsets.add(origin);
-      origin += segment.text.length;
-    }
-    const offsets = seaMixedBreakOffsets(text, { cjk: true, kinsoku })
-      .filter((offset) => !protectedOffsets.has(offset));
-    const opportunities = new Set(offsets);
-    const glued = starts.map((offset, index) => index > 0 && !opportunities.has(offset));
-    origin = 0;
-    for (const [index, segment] of chain.entries()) {
-      const length = segment.text.length;
-      const local = offsets.filter((offset) => offset > origin && offset < origin + length)
-        .map((offset) => offset - origin);
-      segment.seaBreaks = local;
-      const cuts = new Set<number>();
-      if (glued[index] && local.length > 0) cuts.add(local[0]!);
-      if (glued[index + 1] && local.length > 0) cuts.add(local.at(-1)!);
-      (decisions ??= new Map()).set(first + index, Object.freeze({
-        glued: glued[index]!, cuts: Object.freeze([...cuts].sort((a, b) => a - b)),
-      }));
-      origin += length;
-    }
-  }
-  return decisions;
-}
-
-/** Queue items of `seg` under its {@link LanguageSeamSegment}: glued at its
- * leading seam unless it resumes inside the segment, and cut into slices at
- * the decision's offsets (as the breaker slices a wrapped segment). */
-function languageSeamQueueItems(
-  seg: LayoutSeg,
-  decisions: ReadonlyMap<number, LanguageSeamSegment>,
-): LayoutSeg[] {
-  const decision = seg.src ? decisions.get(seg.src.segIndex) : undefined;
-  if (!decision || !('text' in seg) || !seg.src) return [seg];
-  const resumed = seg.src.charOffset;
-  const head: LayoutTextSeg = decision.glued && resumed === 0 && seg.joinPrev !== true
-    ? { ...seg, joinPrev: true } : seg;
-  const cuts = decision.cuts.filter((cut) => cut > resumed && cut - resumed < seg.text.length)
-    .map((cut) => cut - resumed);
-  if (cuts.length === 0) return [head];
-  const bounds = [0, ...cuts, seg.text.length];
-  return bounds.slice(0, -1).map((from, index) => {
-    const to = bounds[index + 1]!;
-    return {
-      ...head,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: seg.text.slice(from, to),
-      measuredWidth: 0,
-      ...slicedTextMetadata(seg, from, to),
-      seaBreaks: seg.seaBreaks?.filter((offset) => offset > from && offset < to).map((offset) => offset - from),
-      ...(from > 0 ? {
-        src: advanceLineBoundary(seg.src!, from),
-        // A cut is an opportunity of the joined text: nothing joins it.
-        joinPrev: undefined, hardJoinPrev: undefined, explicitBreakBefore: undefined,
-        languageSeamPrev: undefined,
-      } : {}),
-    };
-  });
-}
 
 export type SnapBlockState = {
     kind: 'latin' | 'complexScript';
@@ -360,6 +244,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Some segment of the paragraph carries the rule's eligibility; when
      * false the projection does no work at all. */
     mixedSpaceEnabled: false,
+    /** Some segment of the paragraph crosses §17.3.2.20 language ranges
+     * (LayoutTextSeg.languageRanges); when false a closed line is never
+     * examined for language stretches (language-parts.ts). */
+    languageRanges: false,
     latinUniformGapCapacity: undefined as number | undefined,
     latinAppliedGapCount: 0,
     latinAppliedPerGap: 0,

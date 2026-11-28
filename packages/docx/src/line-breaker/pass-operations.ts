@@ -1,5 +1,7 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { advanceLineBoundary } from './source-cursor.js';
+import { segmentPunctuationLanguages, splitLineLanguageParts } from './language-parts.js';
+import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged } from './atomic-units.js';
@@ -121,7 +123,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly measurement: LineMeasurementAdapter;
   readonly effectiveFontPx: (s: LayoutTextSeg) => number;
   readonly measureText: (s: LayoutTextSeg, clusterGeometry?: boolean) => TextMetrics;
-  readonly verticalInkExtra: (s: LayoutTextSeg, text: string) => number;
+  readonly verticalInkExtra: (s: LayoutTextSeg, text: string, start?: number) => number;
   readonly setMeasureFont: (font: string) => void;
   readonly endBoundary: LineBoundary;
   readonly segNaturalAdvance: (s: LayoutTextSeg) => number;
@@ -343,13 +345,15 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   const characters = [...prefix.replace(/ +$/u, '')];
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
-  if ((count < 2 && !precededByItem) || last === undefined || !wordIsOverflowPunctuation(
+  if ((count < 2 && !precededByItem) || last === undefined) return head;
+  const languages = segmentPunctuationLanguages(segment, () => characters.slice(0, -1).join('').length);
+  if (!wordIsOverflowPunctuation(
     last,
-    segment.eastAsiaLanguage,
+    languages.eastAsia,
     segment.overflowPunctuationEastAsianRun === true,
     segment.script === 'ascii' || segment.script === 'highAnsi',
     segment.script === 'complexScript',
-    segment.overflowPunctuationBidiLanguage,
+    languages.bidi,
   )) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
@@ -1058,6 +1062,27 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
+  // The line's content and widths are decided. A segment holding several
+  // applied §17.3.2.20 languages (a language seam is never a segment
+  // boundary while lines are broken) becomes one segment per language here,
+  // before the visual order and the retained gap plan are taken. A paragraph
+  // without such a segment (always, without languages) skips this.
+  if (breakerState.languageRanges && operationState.widthPolicy !== 'intrinsic') {
+    breakerState.currentLine = splitLineLanguageParts(
+      breakerState.currentLine,
+      (stretch) => operationState.strNaturalAdvance(stretch, stretch.text),
+      (segment, start, end) => ({
+        ...segment,
+        ...RESET_SLICED_TEXT_MEASUREMENT,
+        text: segment.text.slice(start, end),
+        ...slicedTextMetadata(segment, start, end),
+        seaBreaks: segment.seaBreaks?.filter((offset) => offset > start && offset < end)
+          .map((offset) => offset - start),
+        ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
+      }),
+      uax14SeamJoins,
+    );
+  }
   breakerState.currentWidth += applyBidiTabPostPass({
     baseRtl,
     bidiOrdering: operationState.bidiOrdering,
@@ -1683,7 +1708,7 @@ export function performStrNaturalAdvance(
     });
     return segAdvanceWidth(
       measuredSegment,
-      shaped.advancePt + verticalInkExtra(s, text),
+      shaped.advancePt + verticalInkExtra(s, text, Math.max(0, start)),
       characterGrid,
       scale,
       condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
@@ -1692,7 +1717,7 @@ export function performStrNaturalAdvance(
   const natural = measurement.measureRunText(s, text).width;
   return segAdvanceWidth(
     measuredSegment,
-    natural + verticalInkExtra(s, text),
+    natural + verticalInkExtra(s, text, Math.max(0, start)),
     characterGrid,
     scale,
     condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
@@ -1743,7 +1768,7 @@ export function performEastAsianSnapCellCount(
     if (range.advancePx != null) {
       naturalAdvancePx = segAdvanceWidth(
         measuredSegment,
-        range.advancePx + verticalInkExtra(s, text),
+        range.advancePx + verticalInkExtra(s, text, start),
         characterGrid,
         scale,
       );
@@ -1751,7 +1776,7 @@ export function performEastAsianSnapCellCount(
       const naturalWidthPx = measurement.measureRunText(s, text).width;
       naturalAdvancePx = segAdvanceWidth(
         measuredSegment,
-        naturalWidthPx + verticalInkExtra(s, text),
+        naturalWidthPx + verticalInkExtra(s, text, start),
         characterGrid,
         scale,
       );

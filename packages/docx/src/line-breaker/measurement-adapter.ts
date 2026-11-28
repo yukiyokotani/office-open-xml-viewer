@@ -19,6 +19,7 @@ import {
 import type { DocGridCtx } from './model.js';
 import { verticalRunInkExtra } from './vertical-text.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
+import { segmentEndRoute, segmentLanguageParts } from './language-parts.js';
 
 /** Measured UTF-16 units per text unit charged for one vertical cell plan:
  * routing probes (natural, vertical-form and ink probes) plus one
@@ -60,7 +61,8 @@ export function kernedSpaceSeamIdentity(left: LayoutTextSeg, right: LayoutTextSe
     && !l.complexScript && !r.complexScript
     && (left.script === 'ascii' || left.script === 'highAnsi')
     && (right.script === 'ascii' || right.script === 'highAnsi')
-    && !!left.fontRoute && left.fontRoute.fingerprint === right.fontRoute?.fingerprint
+    // (The route at the seam: `left`'s last character's.)
+    && !!left.fontRoute && segmentEndRoute(left)!.fingerprint === right.fontRoute?.fingerprint
     && calcEffectiveFontPx(left, scale) === calcEffectiveFontPx(right, scale)
     && left.bold === right.bold && left.italic === right.italic
     && l.weight === r.weight && l.style === r.style
@@ -244,7 +246,7 @@ export class LineMeasurementAdapter {
       || l.complexScript || r.complexScript
       || (left.script !== 'ascii' && left.script !== 'highAnsi')
       || (right.script !== 'ascii' && right.script !== 'highAnsi')
-      || left.fontRoute?.fingerprint !== right.fontRoute?.fingerprint
+      || segmentEndRoute(left)?.fingerprint !== right.fontRoute?.fingerprint
       || calcEffectiveFontPx(left, this.scale) !== calcEffectiveFontPx(right, this.scale)
       || l.weight !== r.weight || l.style !== r.style || l.kerning !== r.kerning
       || charScaleFactor(left) !== charScaleFactor(right)
@@ -300,7 +302,7 @@ export class LineMeasurementAdapter {
     // here, so the pair of a face and two clusters is measured once per pass.
     // The route's language can change the pair (a shorthand cannot carry
     // it); keys of routes without one are unchanged.
-    const lang = left.fontRoute?.lang;
+    const lang = segmentEndRoute(left)?.lang;
     const key = lang === undefined
       ? `${font}\u0000${before}\u0000${after}`
       : `${font}\u0000${before}\u0000${after}\u0000${lang}`;
@@ -310,7 +312,7 @@ export class LineMeasurementAdapter {
     const previousKerning = this.context.fontKerning;
     this.setFont(font);
     this.context.fontKerning = 'normal';
-    const previousLang = this.selectSegmentLanguage(left);
+    const previousLang = lang === undefined ? undefined : selectCanvasLanguage(this.context, lang);
     try {
       const width = (text: string) => this.context.measureText(text).width;
       const pair = width(before + after) - width(before) - width(after);
@@ -355,9 +357,12 @@ export class LineMeasurementAdapter {
       // routing probes plus bounded-context sideways graphemes.
       reserveWork(VERTICAL_PLAN_WORK_PER_UNIT * text.length);
       const gridPx = segmentCharacterGridDeltaPx(segment, grid, this.scale);
-      const cells = this.verticalGlyphMeasurement.planRun({
-        text,
-        ...(segment.fontRoute?.lang !== undefined ? { lang: segment.fontRoute.lang } : {}),
+      const measurement = this.verticalGlyphMeasurement;
+      // Each stretch of one applied language is planned in it, as the closed
+      // line's segments are (language-parts.ts); one stretch without them.
+      const plan = (from: number, to: number, lang: string | undefined) => measurement.planRun({
+        text: text.slice(from, to),
+        ...(lang !== undefined ? { lang } : {}),
         font: this.fontForSegment(segment),
         fontKerning: this.segmentKerning(segment),
         fontSizePt: calcEffectiveFontPx(segment, this.scale),
@@ -366,15 +371,16 @@ export class LineMeasurementAdapter {
         charScale: charScaleFactor(segment),
         growTrRotateInk: true,
         writingMode: 'vertical-rl',
-        characterAdjustmentPt: (from: number, to: number) => adjustmentPx(start + from, start + to),
-      });
+        characterAdjustmentPt: (a: number, b: number) => adjustmentPx(start + from + a, start + from + b),
+      }).map((cell) => ({
+        text: text.slice(from + cell.range.start, from + cell.range.end),
+        advancePx: cell.advancePt,
+        ...(cell.floored ? { floored: true } : {}),
+      }));
       return {
         kind: 'vertical-cells',
-        cells: cells.map((cell) => ({
-          text: text.slice(cell.range.start, cell.range.end),
-          advancePx: cell.advancePt,
-          ...(cell.floored ? { floored: true } : {}),
-        })),
+        cells: this.languageStretches(segment, start, start + text.length)
+          .flatMap((part) => plan(part.start - start, part.end - start, part.lang)),
       };
     }
     if (start === 0) {
@@ -446,18 +452,42 @@ export class LineMeasurementAdapter {
     }
   }
 
-  verticalInkExtra(segment: LayoutTextSeg, text: string): number {
+  /** `segment.text[start, end)` as its stretches of one applied Canvas
+   * language (segment offsets): one stretch in the route's language, unless
+   * the segment holds several (language-parts.ts). */
+  private languageStretches(
+    segment: LayoutTextSeg, start: number, end: number,
+  ): readonly Readonly<{ start: number; end: number; lang: string | undefined }>[] {
+    const parts = segmentLanguageParts(segment);
+    if (!parts) return [{ start, end, lang: segment.fontRoute?.lang }];
+    return parts.filter((part) => part.end > start && part.start < end)
+      .map((part) => ({ start: Math.max(start, part.start), end: Math.min(end, part.end), lang: part.lang }));
+  }
+
+  /** `text` is `segment.text` from `start` (a prefix, unless given). */
+  verticalInkExtra(segment: LayoutTextSeg, text: string, start = 0): number {
     if (!segment.verticalRun) return 0;
     if (!this.verticalGlyphMeasurement) {
       throw new Error('Vertical glyph measurement capability is required for vertical text');
     }
     this.selectSegmentFont(segment);
     const previous = this.selectSegmentKerning(segment);
-    const previousLang = this.selectSegmentLanguage(segment);
     try {
-      return verticalRunInkExtra(text, true, this.verticalGlyphMeasurement, segment.fontRoute?.lang);
+      let extra = 0;
+      for (const part of this.languageStretches(segment, start, start + text.length)) {
+        // An untagged stretch takes the direct path: no language helper.
+        const previousLang = part.lang === undefined ? undefined : selectCanvasLanguage(this.context, part.lang);
+        try {
+          extra += verticalRunInkExtra(
+            part.start === start && part.end === start + text.length ? text : text.slice(part.start - start, part.end - start),
+            true, this.verticalGlyphMeasurement, part.lang,
+          );
+        } finally {
+          if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
+        }
+      }
+      return extra;
     } finally {
-      if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
       this.restoreKerning(previous);
     }
   }

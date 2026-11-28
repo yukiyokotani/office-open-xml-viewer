@@ -7,6 +7,7 @@ import {
 } from '../character-spacing.js';
 export { CONDENSED_CONTEXT_GRAPHEMES, condensedClusterFloorPx };
 import { sliceTextBreakWindow } from './text-break-window.js';
+import { slicedLanguageRoute } from './language-parts.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { EAST_ASIAN_RE, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
 import { wordBalancedSpaceCellAdjustmentApplies } from '../layout/line-compatibility.js';
@@ -244,12 +245,14 @@ export function slicedTextMetadata(
   start: number,
   end: number,
 ): Pick<LayoutTextSeg,
-  'punctuationCompressions' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
+  'punctuationCompressions' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'fontRoute' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
   | 'autoSpaceBeforePt' | 'autoSpaceLeadingPx' | 'nativeLevelUnit' | 'nativeVisiblePrefix'
 > {
   const slots = seg.semanticSlotSpans;
   const slotStart = (seg.semanticSlotRange?.start ?? 0) + start;
   const slotEnd = (seg.semanticSlotRange?.start ?? 0) + end;
+  const textShapeRequest = seg.textShapeRequest
+    ? sliceTextShapeRequest(seg.textShapeRequest, start, end) : undefined;
   return {
     // A source slice retains the original unit interval, never a generated
     // text receipt. Its directed request is independently reacquired below.
@@ -263,9 +266,11 @@ export function slicedTextMetadata(
       script: slots[semanticSlotStartIndex(slots, slotStart)]?.script ?? seg.script,
     } : {}),
     ...(seg.sourceTextOffset === undefined ? {} : { sourceTextOffset: seg.sourceTextOffset + start }),
-    ...(seg.textShapeRequest
-      ? { textShapeRequest: sliceTextShapeRequest(seg.textShapeRequest, start, end) }
-      : {}),
+    ...(textShapeRequest ? { textShapeRequest } : {}),
+    // A segment holding several applied languages (language-parts.ts): the
+    // slice's route is that of its first character.
+    ...(seg.textShapeRequest?.canvasLanguagePin?.parts
+      ? slicedLanguageRoute(seg, textShapeRequest, start, end) : {}),
     punctuationCompressions: slicedPunctuationCompressions(seg, start, end),
     // WORD_EAST_ASIAN_AUTO_SPACE: the gap precedes the first character only.
     autoSpaceBeforePt: start === 0 ? seg.autoSpaceBeforePt : undefined,

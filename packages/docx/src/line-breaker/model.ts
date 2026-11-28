@@ -296,12 +296,17 @@ export interface LayoutTextSeg extends LayoutSegSource {
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
   /** This source seam follows a legal ordinary-hyphen or URL break. */
   explicitBreakBefore?: true;
-  /** This segment continues the previous one's text across a seam of
-   * §17.3.2.20 languages alone, inside one piece the builder would otherwise
-   * emit whole (segment-builder.ts pushSegmentPiece). The seam is no break
-   * opportunity of its own: the break queue judges dictionary (SEA) text
-   * across it on the contiguous text (break-queue.ts). */
-  languageSeamPrev?: true;
+  /** The §17.3.2.20 language ranges of the text sequence this segment's
+   * piece belongs to (text-sequence.ts SequenceLanguages), present only where
+   * the piece crosses ranges. A language seam is never a segment boundary:
+   * such a segment holds the contiguous text, its shape request carries the
+   * ranges (TextShapeRequest.languageRanges) and retains one Canvas language
+   * decision per stretch (CanvasLanguagePin.parts), and {@link fontRoute},
+   * {@link eastAsiaLanguage} and {@link overflowPunctuationBidiLanguage} are
+   * those of its first character. Offsets are in the request's run context
+   * (language-parts.ts reads both). A closed line holds each stretch as its
+   * own segment (splitLineLanguageParts). */
+  languageRanges?: readonly import('./text-sequence.js').SequenceLanguageRange[];
   /** ECMA-376 §17.3.2.34 `<w:snapToGrid>` — false opts this run out of the
    *  section character grid without changing paragraph line-grid policy. */
   snapToCharacterGrid?: boolean;

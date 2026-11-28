@@ -1,5 +1,6 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
 import { advanceLineBoundary } from './source-cursor.js';
+import { segmentPunctuationLanguages } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -516,11 +517,12 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
-      s.eastAsiaLanguage,
+      // (The mark's own languages where the segment crosses language ranges.)
+      segmentPunctuationLanguages(s, () => textBeforeTrailingOverflow.length).eastAsia,
       s.overflowPunctuationEastAsianRun === true,
       s.script === 'ascii' || s.script === 'highAnsi',
       s.script === 'complexScript',
-      s.overflowPunctuationBidiLanguage,
+      segmentPunctuationLanguages(s, () => textBeforeTrailingOverflow.length).bidi,
     ) &&
     // word-justification-punctuation-hang, the following character taken
     // across queued segments.
@@ -1823,11 +1825,11 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       ) &&
       wordIsOverflowPunctuation(
         allChars[split],
-        s.eastAsiaLanguage,
+        segmentPunctuationLanguages(s, () => allChars.slice(0, split).join('').length).eastAsia,
         s.overflowPunctuationEastAsianRun === true,
         s.script === 'ascii' || s.script === 'highAnsi',
         s.script === 'complexScript',
-        s.overflowPunctuationBidiLanguage,
+        segmentPunctuationLanguages(s, () => allChars.slice(0, split).join('').length).bidi,
       )
         ? split + 1
         : null;

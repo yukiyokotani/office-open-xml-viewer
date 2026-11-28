@@ -27,8 +27,10 @@ vi.mock('@silurus/ooxml-core/internal/canvas-language', async (importOriginal) =
     saveCanvasState: counted(original.saveCanvasState),
   };
 });
-vi.mock('./layout/text.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('./layout/text.js')>();
+// The tag function lives in its own module so that every call is counted,
+// those made inside layout/text.ts included.
+vi.mock('./layout/language-tag.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./layout/language-tag.js')>();
   return {
     ...original,
     canvasLanguageTag: (...args: Parameters<typeof original.canvasLanguageTag>) => {
@@ -411,6 +413,107 @@ describe('text service: §17.3.2.20 language per font slot', () => {
   });
 });
 
+describe('text service: language ranges of one text sequence', () => {
+  const measured: GlyphMeasureRequest[] = [];
+  let admits = true;
+  const service = createTextLayoutService({
+    fonts: createFontResolver([
+      { requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' },
+    ]),
+    measurer: {
+      fingerprint: 'language-ranges',
+      namedFamiliesDraw: () => admits,
+      measure: (request) => {
+        measured.push(request);
+        return { advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 };
+      },
+    },
+  });
+  const fonts = { ascii: 'Face', highAnsi: 'Face', eastAsia: 'Face', complexScript: 'Face' };
+  const text = 'abcdefgh';
+  const ranged = (first: string | undefined, second: string | undefined, third: string | undefined = second) => ({
+    text, fontSizePt: 10, fonts, clusterGeometry: false as const,
+    substituteContext: { text, offset: 0 }, ...(first ? { language: first } : {}),
+    languageRanges: [
+      { end: 3, ...(first ? { language: first } : {}) }, { end: 6, ...(second ? { language: second } : {}) },
+      { end: 8, ...(third ? { language: third } : {}) },
+    ],
+  });
+
+  it('shapes each stretch in its own language, and one span where the applied language is the same', () => {
+    admits = true;
+    expect(service.shape(ranged('sr-rs', 'en-us', 'en-us')).spans.map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([['abc', 'sr-rs'], ['defgh', 'en-us']]);
+    // Tags Canvas is given as one language, and tags that name none.
+    expect(service.shape(ranged('sr-RS', 'SR-rs')).spans.map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([[text, 'sr-rs']]);
+    expect(service.shape(ranged(undefined, 'x-none')).spans.map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([[text, undefined]]);
+    // Withheld alike: the measured string is the contiguous text.
+    admits = false;
+    measured.length = 0;
+    const withheld = service.shape({ ...ranged('sr-rs', 'en-us', 'th-th'), fontSizePt: 11 });
+    expect(withheld.spans.map(span => [span.text, span.fontRoute.lang])).toEqual([[text, undefined]]);
+    expect(measured.map(request => request.text)).toEqual([text]);
+  });
+
+  it('shapes a slice inside one range exactly as a request naming that range\'s languages', () => {
+    admits = true;
+    const slice = service.shape(sliceTextShapeRequest(ranged('sr-rs', 'en-us', 'th-th'), 3, 6));
+    const direct = service.shape({
+      text: 'def', fontSizePt: 10, fonts, clusterGeometry: false, language: 'en-us', substituteContext: { text, offset: 3 },
+    });
+    expect(slice).toBe(direct);
+  });
+
+  it('shapes every fragment through the decisions retained for its piece', () => {
+    admits = true;
+    const piece = ranged('sr-rs', 'en-us', 'th-th');
+    const route = service.shape(piece).spans[0]!.font.route.fingerprint;
+    const pinned = { ...piece, canvasLanguagePin: { group: 'latin' as const, route, lang: 'sr-rs',
+      parts: [{ end: 3, lang: 'sr-rs' }, { end: 6, lang: null }, { end: 8, lang: 'th-th' }] } };
+    // The oracle is not asked again: the retained decisions stand.
+    admits = false;
+    expect(service.shape(sliceTextShapeRequest(pinned, 1, 7)).spans.map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([['bc', 'sr-rs'], ['def', undefined], ['g', 'th-th']]);
+    expect(service.shape(sliceTextShapeRequest(pinned, 6, 8)).spans.map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([['gh', 'th-th']]);
+  });
+
+  it('joins scoped Arabic across font slots whose languages are withheld alike', () => {
+    const scoped = (draws: boolean) => createTextLayoutService({
+      fonts: createFontResolver([
+        { requestedFamily: 'Scoped Face', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+      ], { scriptScopedFamilies: { 'scoped face': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
+      measurer: { fingerprint: `scoped-withheld-${draws}`, namedFamiliesDraw: () => draws, measure: request => ({
+        advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2,
+      }) },
+    });
+    // U+10EC3 is dual-joining and takes the East Asian slot (§17.3.2.26).
+    const request = {
+      text: 'ب\u{10EC3}ب', fontSizePt: 10, clusterGeometry: false as const,
+      fonts: { ascii: 'Scoped Face', eastAsia: 'Scoped Face' },
+    };
+    const untagged = scoped(false).shape(request).spans.map(span => span.text);
+    expect(untagged).toEqual([request.text]);
+    expect(scoped(false).shape({ ...request, language: 'ar', eastAsiaLanguage: 'ur' }).spans
+      .map(span => [span.text, span.fontRoute.lang])).toEqual([[request.text, undefined]]);
+    // Admitted, the two languages still shape apart.
+    expect(scoped(true).shape({ ...request, language: 'ar', eastAsiaLanguage: 'ur' }).spans
+      .map(span => [span.text, span.fontRoute.lang]))
+      .toEqual([['ب', 'ar'], ['\u{10EC3}', 'ur'], ['ب', 'ar']]);
+  });
+
+  it('takes no language tag call for a request naming no language', () => {
+    langHelperCalls.tagCalls = 0;
+    const plain = service.shape({ text: 'plain 日本 text', fontSizePt: 12, fonts, clusterGeometry: false });
+    expect(plain.spans.length).toBeGreaterThan(1);
+    expect(langHelperCalls.tagCalls).toBe(0);
+    service.shape({ text: 'tagged', fontSizePt: 12, fonts, clusterGeometry: false, language: 'en-us' });
+    expect(langHelperCalls.tagCalls).toBeGreaterThan(0);
+  });
+});
+
 describe('Canvas lang at measure and paint', () => {
   const FONT_PX = 20;
   function recordingCanvas() {
@@ -755,6 +858,27 @@ describe('Canvas lang at measure and paint', () => {
     expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f!']);
   });
 
+  it('reads a punctuation mark\'s own regional value inside a piece crossing a language seam', async () => {
+    const lines = async (runs: DocxTextRun[]) => {
+      const { canvas, draws } = recordingCanvas();
+      const document = documentOf(runs);
+      document.section.pageWidth = 55;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 55 });
+      return draws.map(draw => draw.text);
+    };
+    const facts = { cs: true, langBidi: 'ar-sa', fontSize: 25 };
+    // The seam falls inside the word: the word is still one piece, and its
+    // trailing '!' hangs by the w:eastAsia of the run that holds the mark.
+    for (const [first, second] of [['ja-jp', 'zh-cn'], ['zh-cn', 'ja-jp']] as const) {
+      const whole = await lines([
+        run('\u0633 ', { ...facts, langEastAsia: first }), run('\u0628\u062f!', { ...facts, langEastAsia: second }),
+      ]);
+      expect(await lines([
+        run('\u0633 \u0628', { ...facts, langEastAsia: first }), run('\u062f!', { ...facts, langEastAsia: second }),
+      ])).toEqual(whole);
+    }
+  });
+
   it('measures and paints a hinted East Asian forced complex-script run with its automatic axis', async () => {
     const hinted = { cs: true, fontHint: 'eastAsia', lang: 'en-us', langEastAsia: 'ja-jp' };
     const automatic = { ...hinted, langEastAsiaAutomatic: true };
@@ -852,6 +976,263 @@ describe('Canvas lang at measure and paint', () => {
       run('\u0e17\u0e22', { ...thaiFontSize, lang: 'en-us' }),
     ])).toEqual(untagged);
   });
+
+  /** The page's draw calls at `width`, and its line contents in order. */
+  async function laidOut(runs: DocxTextRun[], width: number) {
+    const { canvas, ctx, draws } = recordingCanvas();
+    const ys: number[] = [];
+    const fill = ctx.fillText;
+    ctx.fillText = function (this: typeof ctx, text: string, x: number, y?: number) {
+      ys.push(y ?? 0);
+      return fill.call(this, text, x);
+    };
+    const document = documentOf(runs);
+    document.section.pageWidth = width;
+    await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width });
+    const byLine = new Map<number, string>();
+    draws.forEach((draw, index) => byLine.set(ys[index]!, (byLine.get(ys[index]!) ?? '') + draw.text));
+    return {
+      lines: [...byLine.entries()].sort(([a], [b]) => a - b).map(([, text]) => text),
+      draws: draws.map((draw, index) => [draw.text, draw.x, ys[index]!, draw.lang]),
+    };
+  }
+
+  it('wraps an unbreakable word across a language seam exactly as the same text without one', async () => {
+    // Ten digits fill the 50pt line. The seam must not become a place the
+    // emergency wrap treats differently: the follower is fitted with the
+    // contiguous text, not retained whole behind a full first piece.
+    const size = { fontSize: 10 };
+    const digits = ['1234567890', '12345678901234567890'] as const;
+    const untagged = (await laidOut([run(digits[0], size), run(digits[1], size)], 50)).lines;
+    expect(untagged).toEqual(['1234567890', '1234567890', '1234567890']);
+    expect((await laidOut([
+      run(digits[0], { ...size, lang: 'th-th' }), run(digits[1], { ...size, lang: 'en-us' }),
+    ], 50)).lines).toEqual(untagged);
+    // The same on a route whose languages are withheld: identical draws too.
+    const face = { ...size, fontFamily: 'Fallback Face' };
+    const plain = await laidOut([run(digits[0], face), run(digits[1], face)], 50);
+    expect(await laidOut([
+      run(digits[0], { ...face, lang: 'th-th' }), run(digits[1], { ...face, lang: 'en-us' }),
+    ], 50)).toEqual(plain);
+  });
+
+  it('splits a dictionary word wider than the line across a language seam as without one', async () => {
+    const size = { fontSize: 10 };
+    const untagged = (await laidOut([run('xx ภาษาไทย', size)], 17)).lines;
+    expect(untagged).toEqual(['xx ', 'ภาษ', 'า', 'ไทย']);
+    expect((await laidOut([
+      run('xx ภา', { ...size, lang: 'th-th' }), run('ษาไทย', { ...size, lang: 'en-us' }),
+    ], 17)).lines).toEqual(untagged);
+    // A seam of w:eastAsia or w:bidi alone is no line-break fact either.
+    expect((await laidOut([
+      run('xx ภา', { ...size, langEastAsia: 'ja-jp' }), run('ษาไทย', { ...size, langEastAsia: 'zh-cn' }),
+    ], 17)).lines).toEqual(untagged);
+    expect((await laidOut([
+      run('xx ภา', { ...size, langBidi: 'ar-sa' }), run('ษาไทย', { ...size, langBidi: 'he-il' }),
+    ], 17)).lines).toEqual(untagged);
+  });
+
+  it('draws each applied language of one wrapped piece through its own route', async () => {
+    // One Thai phrase, three applied languages: lines break as untagged, and
+    // every stretch is drawn in the language it was measured in.
+    const size = { fontSize: 10 };
+    const text = 'ภาษาไทย';
+    const untagged = await laidOut([run(text, size)], 22);
+    const tagged = await laidOut([
+      run(text.slice(0, 2), { ...size, lang: 'th-th' }), run(text.slice(2, 5), { ...size, lang: 'en-us' }),
+      run(text.slice(5), { ...size, lang: 'lo-la' }),
+    ], 22);
+    expect(tagged.lines).toEqual(untagged.lines);
+    expect(tagged.draws.map(([drawn, , , lang]) => [drawn, lang])).toEqual([
+      ['ภา', 'th-th'], ['ษา', 'en-us'], ['ไ', 'en-us'], ['ทย', 'lo-la'],
+    ]);
+    // The stretches of a line abut: each starts where the previous ends.
+    expect(tagged.draws.map(([, x]) => x)).toEqual([0, 10, 0, 5]);
+  });
+
+  it('fits and places a word by the advances of each applied language', async () => {
+    // Serbian forms are narrower in the recording face (4pt against 5pt).
+    const size = { fontSize: 10 };
+    const runs = [run('xx abc', { ...size, lang: 'sr-rs' }), run('def', { ...size, lang: 'en-us' })];
+    // 'xx ' 12 + 'abc' 12 + 'def' 15 = 39: the word fits a 40pt line whole,
+    // each stretch drawn where the previous one's measured advance ends.
+    expect((await laidOut(runs, 40)).draws.map(([text, x, , lang]) => [text, x, lang])).toEqual([
+      ['xx ', 0, 'sr-rs'], ['abc', 12, 'sr-rs'], ['def', 24, 'en-us'],
+    ]);
+    // At 38pt it does not, and moves down as one word.
+    const wrapped = await laidOut(runs, 38);
+    expect(wrapped.lines).toEqual(['xx ', 'abcdef']);
+    expect(wrapped.draws.map(([text, x, , lang]) => [text, x, lang])).toEqual([
+      ['xx ', 0, 'sr-rs'], ['abc', 0, 'sr-rs'], ['def', 12, 'en-us'],
+    ]);
+  });
+
+  it('breaks lines across admitted language seams as untagged text in every layout mode', async () => {
+    // Justified, right-to-left, vertical, character-grid and condensed
+    // paragraphs each place and measure a line's text their own way; the
+    // seam stays outside all of it until the line is closed.
+    const modes: ReadonlyArray<Readonly<{
+      name: string; paragraph?: Record<string, unknown>; section?: Record<string, unknown>; facts?: Record<string, unknown>;
+    }>> = [
+      { name: 'justified', paragraph: { alignment: 'both' } },
+      { name: 'rtl paragraph', paragraph: { bidi: true } },
+      { name: 'vertical', section: { textDirection: 'tbRl' } },
+      { name: 'snapToChars', section: { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 0 } },
+      { name: 'linesAndChars', section: { docGridType: 'linesAndChars', docGridLinePitch: 18, docGridCharSpace: 1024 } },
+      { name: 'condensed', facts: { charSpacing: -2 } },
+      { name: 'expanded', facts: { charSpacing: 1.5 } },
+      { name: 'scaled', facts: { charScale: 0.8 } },
+    ];
+    const western = { axis: 'lang', tags: ['th-th', 'en-us', 'lo-la'] };
+    const samples: ReadonlyArray<Readonly<{ text: string; axis: string; tags: string[]; facts?: Record<string, unknown> }>> = [
+      { text: 'ocean tides 1234567890123456789012345 wrap-around words', ...western },
+      { text: 'xx ภาษาไทยภาษาไทย yy', ...western },
+      { text: 'ab日本語の文字cd あいう', ...western },
+      // Forced complex-script Arabic, by w:bidi (one digit class throughout).
+      { text: 'سلام عليكم ورحمة الله وبركاته',
+        axis: 'langBidi', tags: ['ar-sa', 'ar-eg', 'fa-ir'], facts: { cs: true, rtl: true } },
+    ];
+    const content = async (mode: (typeof modes)[number], runs: DocxTextRun[], width: number) => {
+      const { canvas, draws } = recordingCanvas();
+      const document = documentOf(runs);
+      Object.assign(document.body[0] as unknown as Record<string, unknown>, mode.paragraph);
+      const vertical = mode.section?.textDirection !== undefined;
+      Object.assign(document.section, vertical
+        ? { pageWidth: 600, pageHeight: width } : { pageWidth: width, pageHeight: 600 }, mode.section);
+      const positions: string[] = [];
+      const ctx = canvas.getContext('2d') as unknown as { fillText: (text: string, x: number, y: number) => void };
+      const fill = ctx.fillText;
+      ctx.fillText = function (this: unknown, text: string, x: number, y: number) {
+        // (The recording context applies no transform: `y` is the line's
+        // baseline, of a column too.)
+        positions.push(y.toFixed(3));
+        return fill.call(this, text, x, y);
+      };
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: vertical ? 600 : width });
+      // The characters of each line.
+      const byLine = new Map<string, string>();
+      draws.forEach((draw, index) => byLine.set(positions[index]!, (byLine.get(positions[index]!) ?? '') + draw.text));
+      return [...byLine.entries()].map(([place, text]) => `${place}:${[...text].sort().join('')}`);
+    };
+    for (const mode of modes) {
+      for (const { text, axis, tags, facts } of samples) {
+        for (const cut of [2, 5, 9, 14]) {
+          const size = { fontSize: 10, ...facts, ...mode.facts };
+          const pieces = [text.slice(0, cut), text.slice(cut, cut + 3), text.slice(cut + 3)];
+          const untagged = await content(mode, pieces.map((piece) => run(piece, size)), 40);
+          const tagged = await content(mode, pieces.map((piece, index) => run(piece, { ...size, [axis]: tags[index] })), 40);
+          // (A scaled run is drawn under a transform, which the recording
+          // context does not apply: its lines share one baseline here.)
+          if (mode.facts?.charScale === undefined) expect(untagged.length, mode.name).toBeGreaterThan(1);
+          expect(tagged, `${mode.name}: ${JSON.stringify(pieces)}`).toEqual(untagged);
+        }
+      }
+    }
+  }, 30000);
+
+  it('lays out a paragraph with a language seam inside every word in linear language work', async () => {
+    // Every word crosses one seam, so every piece carries the sequence's
+    // language ranges. The work per piece must follow the ranges it crosses,
+    // never all ranges of the paragraph: tag calls and measured text grow
+    // with the paragraph, not with its square.
+    const work = async (words: number) => {
+      const { canvas, measures } = recordingCanvas();
+      const document = documentOf(Array.from({ length: words }, (_, index) => run(
+        index % 2 ? 'ไทย ' : 'ภาษา',
+        { fontSize: 10, lang: ['th-th', 'lo-la', 'en-us'][index % 3] },
+      )));
+      Object.assign(document.section, { pageWidth: 200, pageHeight: 100000 });
+      langHelperCalls.tagCalls = 0;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 200 });
+      return { tags: langHelperCalls.tagCalls, measured: measures.reduce((sum, call) => sum + call.text.length, 0) };
+    };
+    const small = await work(200);
+    const large = await work(800);
+    expect(small.tags).toBeGreaterThan(0);
+    expect(large.tags).toBeLessThan(small.tags * 5);
+    expect(large.measured).toBeLessThan(Math.max(small.measured, 1) * 5);
+  }, 30000);
+
+  it('keeps a forced complex-script word whole across a seam that changes no digit class', async () => {
+    // w:bidi classes this run's digits AN on one side of the seam only; the
+    // word holds no digit, so nothing is cut and the joining survives.
+    const face = { cs: true, fontFamily: 'Fallback Face', fontFamilyCs: 'Fallback Face' };
+    const untagged = await laidOut([run('سل', face), run('ام', face)], 600);
+    expect(untagged.draws.map(([text]) => text)).toEqual(['سلام']);
+    expect(await laidOut([
+      run('سل', { ...face, langBidi: 'ar-sa' }), run('ام', { ...face, langBidi: 'en-us' }),
+    ], 600)).toEqual(untagged);
+  });
+
+  it('lays out text with language-only seams on a withholding route exactly as untagged text', async () => {
+    // Property: on a route whose named families draw nothing (every language
+    // is withheld), seams of §17.3.2.20 languages alone change no line and
+    // no draw call, wherever they fall and whatever they name.
+    let seed = 0x2121;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const western = [undefined, 'th-th', 'en-us', 'sr-rs', 'ar-sa', 'x-none'] as const;
+    const samples: ReadonlyArray<Readonly<{
+      text: string; facts?: Record<string, unknown>; axes: ReadonlyArray<'lang' | 'langEastAsia' | 'langBidi'>;
+      tags?: readonly (string | undefined)[];
+    }>> = [
+      { text: 'office files 1234567890123456789012345 wrap-around words', axes: ['lang'] },
+      { text: 'xx ภาษาไทยภาษาไทย yy', axes: ['lang', 'langEastAsia', 'langBidi'] },
+      { text: 'ab日本語の文字cd あいう', axes: ['lang'] },
+      { text: 'سلام عليكم سلام', facts: { cs: true, fontFamilyCs: 'Fallback Face' },
+        axes: ['lang', 'langEastAsia', 'langBidi'], tags: [undefined, 'ar-sa', 'ar-eg', 'fa-ir'] },
+    ];
+    for (const sample of samples) {
+      const base = { fontSize: 10, fontFamily: 'Fallback Face', ...sample.facts };
+      for (let round = 0; round < 6; round += 1) {
+        const cuts = new Set<number>();
+        const count = 1 + Math.floor(random() * 4);
+        while (cuts.size < count) cuts.add(1 + Math.floor(random() * (sample.text.length - 1)));
+        const bounds = [0, ...[...cuts].sort((a, b) => a - b), sample.text.length];
+        const pieces = bounds.slice(0, -1).map((from, index) => sample.text.slice(from, bounds[index + 1]!));
+        const tagged = pieces.map((piece) => run(piece, {
+          ...base,
+          ...Object.fromEntries(sample.axes.map((axis) => [axis, pick(sample.tags ?? western)])
+            .filter(([, tag]) => tag !== undefined)),
+        }));
+        for (const width of [17, 33, 50, 120]) {
+          const untagged = await laidOut(pieces.map((piece) => run(piece, base)), width);
+          expect(await laidOut(tagged, width), `${JSON.stringify(pieces)} at ${width}`).toEqual(untagged);
+        }
+      }
+    }
+  }, 30000);
+
+  it('breaks text with seams of admitted languages exactly as untagged text', async () => {
+    // The applied languages differ here, so the draw calls do; the lines do
+    // not: break opportunities and emergency fits are those of the
+    // contiguous text. (The recording face is as wide in each language used,
+    // and the samples hold no 'fi' ligature for a seam to shape apart.)
+    const size = { fontSize: 10 };
+    const samples = [
+      'ocean tides 1234567890123456789012345 wrap-around words',
+      'xx ภาษาไทยภาษาไทย yy',
+    ];
+    const tags = ['th-th', 'en-us', 'lo-la', undefined];
+    for (const text of samples) {
+      // (Every second seam of the long sample keeps the test quick.)
+      for (let cut = 1; cut < text.length; cut += text.length > 30 ? 2 : 1) {
+        const pieces = [text.slice(0, cut), text.slice(cut)];
+        for (const width of [17, 50]) {
+          const untagged = (await laidOut(pieces.map((piece) => run(piece, size)), width)).lines;
+          const tagged = await laidOut(pieces.map((piece, index) => run(piece, {
+            ...size, ...(tags[(cut + index) % tags.length] ? { lang: tags[(cut + index) % tags.length] } : {}),
+          })), width);
+          expect(tagged.lines, `${JSON.stringify(pieces)} at ${width}`).toEqual(untagged);
+        }
+      }
+    }
+  }, 30000);
 
   it('takes the direct path for untagged text: no language access, no helper call', async () => {
     const { canvas, ctx, draws } = recordingCanvas();

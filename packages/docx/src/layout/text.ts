@@ -1,6 +1,7 @@
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from '../line-breaker/prefix-work-budget.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
 import { wordArabicTextKerned } from './line-compatibility.js';
+import { canvasLanguageTag } from './language-tag.js';
 import type { LayoutDiagnostic } from './types.js';
 import {
   classifyFontGeneric,
@@ -404,6 +405,16 @@ export interface TextShapeRequest {
    * probes) retain the decision: text of that group shapes through the same
    * route, language included, that the piece is painted through. */
   readonly canvasLanguagePin?: CanvasLanguagePin;
+  /** The language fields of each stretch of the run context
+   * (substituteContext) where the runs of one text sequence name different
+   * §17.3.2.20 languages (ascending `end`, the last closing the context).
+   * Text of this request in a stretch shapes in that stretch's fields, which
+   * replace the request's own five language fields; adjacent stretches shape
+   * as one span wherever they select the same faces and the same Canvas
+   * language is applied to both (admitted or withheld alike), so a language
+   * seam that changes nothing shaped is no shaping seam. Absent on every
+   * request of text whose runs agree (always, without languages). */
+  readonly languageRanges?: readonly TextShapeLanguageRange[];
   /** The source piece's whole text when this request shapes a fragment of
    * it: faces are resolved for that text (regional fallback looks at its Han,
    * for instance), so a fragment measures through the route paint draws the
@@ -558,9 +569,10 @@ export function sliceTextShapeRequest(
  * Generated text that is painted on its own (a ruby guide, an emphasis mark)
  * clears it, so its language is proved for its own text. */
 export function independentTextShapeRequest(
-  request: Readonly<TextShapeRequest>,
+  source: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
+  const request = textShapeRequestAtStart(source);
   return { ...request, text, baseDirection: undefined, joinRegisteredGrapheme: undefined, joinRegisteredLatinSlots: undefined,
     registeredLatinPieceText: undefined, faceText: undefined, substituteContext: { text, offset: 0 } };
 }
@@ -593,9 +605,10 @@ export function rubyGuideShapeRequest(
  * string has no borrowed native-direction receipt/base; directed transformed
  * acquisition requires the caller to establish that authority again. */
 export function replaceTextShapeRequest(
-  request: Readonly<TextShapeRequest>,
+  source: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
+  const request = textShapeRequestAtStart(source);
   const context = request.substituteContext ?? { text: request.text, offset: 0 };
   return { ...request, text, baseDirection: undefined, joinRegisteredGrapheme: undefined, joinRegisteredLatinSlots: undefined,
     registeredLatinPieceText: undefined, substituteContext: {
@@ -646,55 +659,73 @@ export const languageSlotGroup = (slot: FontScriptSlot): LanguageSlotGroup =>
 /** A piece's Canvas language decision: for one slot group and the font route
  * (fingerprint) it was proved on. A derived request that resolves another
  * route proves its own language. */
-export type CanvasLanguagePin = Readonly<{ group: LanguageSlotGroup; route: string; lang: string | null }>;
+export type CanvasLanguagePin = Readonly<{
+  group: LanguageSlotGroup; route: string; lang: string | null;
+  /** The decisions of a piece that holds several ({@link TextShapeRequest.languageRanges}):
+   * ascending `end` offsets in the request's run context
+   * (substituteContext), each closing the stretch decided as `lang`; `lang`
+   * above is the first stretch's. Absent when the piece has one decision. */
+  parts?: readonly Readonly<{ end: number; lang: string | null }>[];
+}>;
 
-/** A well-formed BCP 47 language tag (RFC 5646 §2.1 shape: an alphabetic
- * primary subtag, then alphanumeric subtags of at most eight characters),
- * bounded in length. Canvas `lang` takes such a tag; anything else names no
- * language and never enters a route identity or cache key. */
-/** Longest tag admitted: bounds what enters route fingerprints and keys. */
-const MAX_LANGUAGE_TAG_UNITS = 64;
-const canonicalTags = new Map<string, string | null>();
-/** RFC 5646 §2.2.8 grandfathered tags (irregular and regular): well-formed
- * BCP 47 outside the ECMA-402 locale grammar, kept as written. */
-const GRANDFATHERED_TAGS = new Set([
-  'en-gb-oed', 'i-ami', 'i-bnn', 'i-default', 'i-enochian', 'i-hak', 'i-klingon', 'i-lux', 'i-mingo',
-  'i-navajo', 'i-pwn', 'i-tao', 'i-tay', 'i-tsu', 'sgn-be-fr', 'sgn-be-nl', 'sgn-ch-de',
-  'art-lojban', 'cel-gaulish', 'no-bok', 'no-nyn', 'zh-guoyu', 'zh-hakka', 'zh-min', 'zh-min-nan', 'zh-xiang',
-]);
-/** RFC 5646 §2.1 privateuse: "x" 1*("-" (1*8alphanum)). */
-const PRIVATE_USE_TAG = /^x(?:-[a-z0-9]{1,8})+$/u;
+/** The §17.3.2.20 language fields of a shape request. */
+export type TextShapeLanguageFields = Pick<TextShapeRequest, 'language' | 'eastAsiaLanguage'
+  | 'complexScriptLanguage' | 'canvasEastAsiaLanguage' | 'scriptClassLanguage'>;
 
+/** The language fields of one stretch of a request's run context
+ * ({@link TextShapeRequest.languageRanges}), ending at UTF-16 offset `end`
+ * of that context. */
+export type TextShapeLanguageRange = Readonly<{ end: number }> & Readonly<TextShapeLanguageFields>;
 
-/** `tag` as a lower-case BCP 47 tag, or undefined when it names no language:
- * Word's `x-none`, the Canvas keyword `inherit`, or an ill-formed (RFC 5646
- * §2.1) or oversized value. Language tags are canonicalized by ECMA-402
- * Intl.getCanonicalLocales; grandfathered (§2.2.8) and private-use tags,
- * which its locale grammar does not cover, are kept as written. */
-export function canvasLanguageTag(tag: string | undefined): string | undefined {
-  if (!tag || tag.length > MAX_LANGUAGE_TAG_UNITS) return undefined;
-  const lower = tag.toLowerCase();
-  if (lower === 'x-none' || lower === 'inherit') return undefined;
-  if (GRANDFATHERED_TAGS.has(lower) || PRIVATE_USE_TAG.test(lower)) return lower;
-  let canonical = canonicalTags.get(lower);
-  if (canonical === undefined) {
-    const canonicalize = (candidate: string): string | null => {
-      try {
-        return typeof Intl !== 'undefined' && typeof Intl.getCanonicalLocales === 'function'
-          ? Intl.getCanonicalLocales(candidate)[0]?.toLowerCase() ?? null : null;
-      } catch {
-        return null;
-      }
-    };
-    canonical = canonicalize(lower);
-    // ECMA-402's grammar has no extlang (RFC 5646 §2.2.2): confirming one
-    // needs the IANA registry's prefix pairs, so such a tag names no language
-    // here and shapes as untagged text.
-    if (canonicalTags.size >= 256) canonicalTags.clear();
-    canonicalTags.set(lower, canonical);
-  }
-  return canonical ?? undefined;
+/** Whether `request` names any §17.3.2.20 language: field reads only, so
+ * text without languages is told apart without any tag work. */
+export function textShapeRequestNamesLanguage(request: Readonly<TextShapeRequest>): boolean {
+  return request.language !== undefined || request.eastAsiaLanguage !== undefined
+    || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined
+    || request.canvasEastAsiaLanguage !== undefined || request.languageRanges !== undefined;
 }
+
+/** Index of the entry of `ranges` (ascending `end`) holding `offset`; the
+ * last entry at or past the final end. */
+export function languageRangeIndex(ranges: readonly Readonly<{ end: number }>[], offset: number): number {
+  let index = 0;
+  let high = ranges.length - 1;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (ranges[middle]!.end <= offset) index = middle + 1;
+    else high = middle;
+  }
+  return index;
+}
+
+/** The language decision `pin` retains for the unit at `offset` of the run
+ * context. */
+export function canvasLanguagePinAt(pin: CanvasLanguagePin, offset: number): string | null {
+  return pin.parts ? pin.parts[languageRangeIndex(pin.parts, offset)]!.lang : pin.lang;
+}
+
+/** `request` in the one language state of its first unit: the language
+ * fields of the range holding that unit and the route decision retained for
+ * it, without {@link TextShapeRequest.languageRanges}. A request without
+ * ranges is returned as is. Text that is no longer a slice of the run
+ * context (a generated probe, replaced text) shapes in this state. */
+export function textShapeRequestAtStart(request: Readonly<TextShapeRequest>): Readonly<TextShapeRequest> {
+  const ranges = request.languageRanges;
+  if (!ranges) return request;
+  const offset = request.substituteContext?.offset ?? 0;
+  const { end: _end, ...fields } = ranges[languageRangeIndex(ranges, offset)]!;
+  const pin = request.canvasLanguagePin;
+  return {
+    ...request,
+    language: undefined, complexScriptLanguage: undefined, canvasEastAsiaLanguage: undefined,
+    scriptClassLanguage: undefined, ...fields,
+    eastAsiaLanguage: fields.eastAsiaLanguage,
+    languageRanges: undefined,
+    ...(pin?.parts ? { canvasLanguagePin: { group: pin.group, route: pin.route, lang: canvasLanguagePinAt(pin, offset) } } : {}),
+  };
+}
+
+export { canvasLanguageTag };
 
 /** The §17.3.2.20 w:lang attribute that governs text of one §17.3.2.26 font
  * slot: the same classification that selects the slot's face selects its
@@ -1769,7 +1800,17 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       return 'shape' in entry ? entry.shape : entry;
     },
   });
-  function acquireShapeEntry(request: Readonly<TextShapeRequest>): ShapeEntry {
+  function acquireShapeEntry(source: Readonly<TextShapeRequest>): ShapeEntry {
+    // Text of one language range shapes as a request in that range's fields;
+    // only text crossing ranges is shaped range by range below.
+    let request = source;
+    let crossing: Readonly<{ ranges: readonly TextShapeLanguageRange[]; first: number; offset: number }> | undefined;
+    if (source.languageRanges) {
+      const offset = source.substituteContext?.offset ?? 0;
+      const first = languageRangeIndex(source.languageRanges, offset);
+      if (source.languageRanges[first]!.end >= offset + source.text.length) request = textShapeRequestAtStart(source);
+      else crossing = { ranges: source.languageRanges, first, offset };
+    }
     if (request.baseDirection !== undefined && !directedCapable) {
       throw new TypeError('Directed text acquisition is unsupported');
     }
@@ -1797,12 +1838,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         : undefined);
     // ECMA-376 §17.3.2.26 (and the MS-OI29500 table) selects the rFonts slot
     // per code point, including rFonts@hint. General text keeps that exactly.
-    type Scalar = { text: string; start: number; end: number; slot: FontScriptSlot; inScope: boolean };
-    const scalarsOf = (text: string): Scalar[] => {
+    type Scalar = { text: string; start: number; end: number; slot: FontScriptSlot; inScope: boolean; range: number };
+    // `ranged`: the request's own text where it crosses language ranges; each
+    // scalar is classified in its range's w:eastAsia.
+    const scalarsOf = (text: string, ranged?: NonNullable<typeof crossing>): Scalar[] => {
       const result: Scalar[] = [];
       let offset = 0;
+      let range = ranged?.first ?? 0;
       for (const character of text) {
         const end = offset + character.length;
+        if (ranged) {
+          while (range < ranged.ranges.length - 1 && ranged.ranges[range]!.end <= ranged.offset + offset) range += 1;
+        }
         result.push({
           text: character,
           start: offset,
@@ -1811,10 +1858,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
             character.codePointAt(0) ?? 0,
             request.complexScript ?? false,
             request.fontHint,
-            request.eastAsiaLanguage,
+            ranged ? ranged.ranges[range]!.eastAsiaLanguage : request.eastAsiaLanguage,
             eastAsiaCharset,
           ),
           inScope: false,
+          range,
         });
         offset = end;
       }
@@ -1936,7 +1984,30 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           ? [canvasLanguageTag(request.scriptClassLanguage) ?? ''] : [])]);
     }
     // Vertical forms join the language proof only for text that has a language.
-    if (request.verticalForms && (request.language !== undefined || request.eastAsiaLanguage !== undefined
+    if (crossing) {
+      // The ranges the text crosses, by their extent in it and the Canvas
+      // language each slot would take, and the decisions retained for them.
+      const end = crossing.offset + request.text.length;
+      const ranges: unknown[] = [];
+      for (let index = crossing.first; index < crossing.ranges.length; index += 1) {
+        const range = crossing.ranges[index]!;
+        ranges.push([Math.min(range.end, end) - crossing.offset, canvasLanguageTag(range.language) ?? null,
+          range.eastAsiaLanguage ?? null, canvasLanguageTag(range.complexScriptLanguage) ?? null,
+          range.canvasEastAsiaLanguage === undefined ? 'base' : canvasLanguageTag(range.canvasEastAsiaLanguage ?? undefined) ?? null,
+          range.scriptClassLanguage === undefined ? null : canvasLanguageTag(range.scriptClassLanguage) ?? '']);
+        if (range.end >= end) break;
+      }
+      const decisions: unknown[] = [];
+      const parts = request.canvasLanguagePin?.parts;
+      if (parts) {
+        for (let index = languageRangeIndex(parts, crossing.offset); index < parts.length; index += 1) {
+          decisions.push([Math.min(parts[index]!.end, end) - crossing.offset, parts[index]!.lang]);
+          if (parts[index]!.end >= end) break;
+        }
+      }
+      shapeParts.push(['ranges', ranges, decisions]);
+    }
+    if (request.verticalForms && (crossing !== undefined || request.language !== undefined || request.eastAsiaLanguage !== undefined
       || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined)) {
       shapeParts.push('verticalForms');
     }
@@ -1952,13 +2023,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     if (retainedShape) return retainedShape;
     const grouped: {
       text: string; start: number; end: number; script: FontScriptSlot; breakBefore: boolean;
-      substituteScript: boolean;
+      substituteScript: boolean; range: number;
     }[] = [];
     const graphemeBoundaries = Object.freeze(
       [...new Set([0, ...graphemeClusterOffsets(request.text), request.text.length])].sort((a, b) => a - b),
     );
     const graphemeStarts = new Set(graphemeBoundaries);
-    const scalars = scalarsOf(request.text);
+    const scalars = scalarsOf(request.text, crossing);
     scalars.forEach((scalar) => {
       const scopedSlot = Number(scopeDescriptor?.[scalar.start] ?? 0);
       if (scopedSlot > 0) {
@@ -1968,7 +2039,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     });
     for (const scalar of scalars) {
       const previous = grouped.at(-1);
-      if (previous?.script === scalar.slot && previous.substituteScript === scalar.inScope) {
+      if (previous?.script === scalar.slot && previous.substituteScript === scalar.inScope
+        && previous.range === scalar.range) {
         previous.text += scalar.text;
         previous.end = scalar.end;
       } else {
@@ -1979,9 +2051,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           script: scalar.slot,
           breakBefore: graphemeStarts.has(scalar.start),
           substituteScript: scalar.inScope,
+          range: scalar.range,
         });
       }
     }
+    // The language fields governing a group: its range's, else the request's.
+    const fieldsOf = (group: { range: number }): Readonly<TextShapeLanguageFields> =>
+      crossing ? crossing.ranges[group.range]! : request;
 
     const resolvedGroups = grouped.map((group) => {
       const resolveRequest: TextFontResolveRequest = {
@@ -1990,7 +2066,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         themeFontPresence: request.themeFontPresence,
         slot: group.script,
         text: request.faceText ?? group.text,
-        eastAsiaLanguage: request.eastAsiaLanguage,
+        eastAsiaLanguage: fieldsOf(group).eastAsiaLanguage,
         weight: request.weight,
         style: request.style,
         genericFamily: request.genericFamily,
@@ -2006,21 +2082,74 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           : resolve(resolveRequest),
       };
     });
+    // Whether any §17.3.2.20 language can reach this text. Text without one
+    // (all text of a document without languages) takes no language work
+    // below: no slot language, tag or admission call per span.
+    const pin = request.canvasLanguagePin;
+    const languageAware = pin !== undefined || textShapeRequestNamesLanguage(request);
+    // §17.3.2.20 gives the language of the slot's text; it reaches Canvas
+    // only where a named face of the route draws all of it. A generic or
+    // last-resort fallback face is chosen per content language (CSS Fonts 4
+    // §5.1/§5.4), so a language there would change the face, its advances
+    // and weights rather than select forms (locl) within the face. A
+    // decision retained for the piece (canvasLanguagePin) stands for text of
+    // its slot group on its route.
+    type ResolvedGroup = (typeof resolvedGroups)[number]
+      & Pick<TextShapeSpan, 'semanticSlotSpans'> & { applied?: Readonly<{ lang: string | undefined }> };
+    const appliedLanguage = (group: ResolvedGroup): string | undefined => {
+      if (!languageAware) return undefined;
+      if (group.applied) return group.applied.lang;
+      let lang: string | undefined;
+      if (pin !== undefined && pin.group === languageSlotGroup(group.script)
+        && pin.route === group.font.route.fingerprint) {
+        lang = canvasLanguagePinAt(pin, context.offset + group.start) ?? undefined;
+      } else {
+        const slotLang = scriptSlotLanguage(fieldsOf(group), group.script);
+        lang = slotLang !== undefined && input.measurer.namedFamiliesDraw?.({
+          text: request.verticalForms ? withVerticalForms(group.text) : group.text,
+          fontRoute: group.font.route, weight: group.font.weight, style: group.font.style,
+        }) === true ? slotLang : undefined;
+      }
+      group.applied = { lang };
+      return lang;
+    };
+    // Text crossing language ranges was grouped range by range. Ranges of
+    // one slot that select the same faces and apply the same Canvas language
+    // (admitted or withheld alike) are one span again: the seam between them
+    // changes nothing Canvas shapes, so joining, kerning and ligatures cross
+    // it exactly as in text without the seam.
+    let ranged: ResolvedGroup[] = resolvedGroups;
+    if (crossing) {
+      ranged = [];
+      for (const group of resolvedGroups as ResolvedGroup[]) {
+        const previous = ranged.at(-1);
+        if (previous && previous.range !== group.range && previous.script === group.script
+          && previous.substituteScript === group.substituteScript
+          && previous.font.route.fingerprint === group.font.route.fingerprint
+          && appliedLanguage(previous) === appliedLanguage(group)) {
+          ranged[ranged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
+        } else {
+          ranged.push(group);
+        }
+      }
+    }
     // Scoped text that resolves to the same effective face (same registered
     // resource, weight, style and source) is one string for Canvas, whichever
     // family name or slot requested it and whatever CSS fallback list follows.
     // Shaping it apart would break Arabic joining. Only in-scope spans
-    // merge when their slot languages also agree: a shared face does not
-    // erase independent §17.3.2.20 language axes or their OpenType forms.
+    // merge when the Canvas languages applied to them also agree: a shared
+    // face does not erase independent §17.3.2.20 language axes or their
+    // OpenType forms, but slot languages that are withheld alike (or that
+    // Canvas is given as one tag) mark no shaping seam.
     // Ordinary spans start with per-slot runs, independently of the
     // registered physical-unit admission below.
-    const merged: Array<(typeof resolvedGroups)[number] & Pick<TextShapeSpan, 'semanticSlotSpans'>> = [];
-    for (const group of resolvedGroups) {
+    const merged: ResolvedGroup[] = [];
+    for (const group of ranged) {
       const previous = merged.at(-1);
       if (previous && previous.substituteScript && group.substituteScript
-        && scriptSlotLanguage(request, previous.script) === scriptSlotLanguage(request, group.script)
-        && sameEffectiveFace(previous.font, group.font)) {
-        merged[merged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end };
+        && sameEffectiveFace(previous.font, group.font)
+        && appliedLanguage(previous) === appliedLanguage(group)) {
+        merged[merged.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
       } else {
         merged.push(group);
       }
@@ -2094,33 +2223,26 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           && group.font.source === face.source && group.font.resourceIdentity === face.resourceIdentity
           && group.font.resolvedFamily === face.resolvedFamily
           && group.font.weight === face.weight && group.font.style === face.style
-          && group.font.route.fingerprint === face.route.fingerprint)) {
+          && group.font.route.fingerprint === face.route.fingerprint)
+        // Slots of text crossing language ranges join only in one applied
+        // language.
+        && (!crossing || merged.every(group => appliedLanguage(group) === appliedLanguage(first)))) {
         const semanticSlotSpans = Object.freeze(merged.map(group => Object.freeze({
           start: group.start, end: group.end, script: group.script, font: group.font,
         })));
+        // The joined unit is one piece of text: its language is decided on
+        // the whole of it (range by range where it crosses ranges).
         merged.splice(0, merged.length, { ...first, text: request.text, end: request.text.length,
-          semanticSlotSpans });
+          applied: crossing ? first.applied : undefined, semanticSlotSpans });
       }
     }
 
-    const spans = merged.map(({ substituteScript, font, ...group }): TextShapeSpan => {
-      // §17.3.2.20 gives the language of the slot's text; it reaches Canvas
-      // only where a named face of the route draws all of it. A generic or
-      // last-resort fallback face is chosen per content language (CSS Fonts 4
-      // §5.1/§5.4), so a language there would change the face, its advances
-      // and weights rather than select forms (locl) within the face.
+    const spans = merged.map((resolved): TextShapeSpan => {
       // An admitted language becomes part of the span's route: the route
       // measures the span here, and every later consumer compares, caches and
       // paints by that route.
-      const slotLang = scriptSlotLanguage(request, group.script);
-      const pin = request.canvasLanguagePin;
-      const lang = slotLang === undefined ? undefined
-        : pin !== undefined && pin.group === languageSlotGroup(group.script)
-          && pin.route === font.route.fingerprint ? pin.lang ?? undefined
-          : input.measurer.namedFamiliesDraw?.({
-            text: request.verticalForms ? withVerticalForms(group.text) : group.text,
-            fontRoute: font.route, weight: font.weight, style: font.style,
-          }) === true ? slotLang : undefined;
+      const lang = appliedLanguage(resolved);
+      const { substituteScript, font, applied: _applied, range: _range, ...group } = resolved;
       const fontRoute = canvasFontRouteWithLanguage(font.route, lang);
       const measurement = request.measure === false ? {
         advancePt: 0,

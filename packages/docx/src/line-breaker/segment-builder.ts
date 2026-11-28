@@ -31,7 +31,7 @@ import type {
   TextShapeRequest,
   TextShapeSpan,
 } from '../layout/text.js';
-import { calcEffectiveFontPx, EAST_ASIAN_RE, assertTextShapeRunContext, independentTextShapeRequest, sliceTextShapeRequest, registeredLatinMarkGraphemeCandidate, registeredLatinSlotRunCandidate, registeredLatinSingleSeamCandidate, scriptSlotLanguage, languageSlotGroup, canvasLanguageTag, canvasLanguageAxes } from '../layout/text.js';
+import { calcEffectiveFontPx, EAST_ASIAN_RE, assertTextShapeRunContext, independentTextShapeRequest, sliceTextShapeRequest, registeredLatinMarkGraphemeCandidate, registeredLatinSlotRunCandidate, registeredLatinSingleSeamCandidate, scriptSlotLanguage, languageSlotGroup, canvasLanguageTag, canvasLanguageAxes, languageRangeIndex, textShapeRequestNamesLanguage, type TextShapeLanguageFields, type TextShapeLanguageRange } from '../layout/text.js';
 import {
   referenceFontAverageWidthRatio,
   referenceFontLineMetrics,
@@ -48,7 +48,6 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
-  RTL_PRIMARY_SUBTAGS,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -362,6 +361,8 @@ export function appendTextPiece(
     sequenceRun: r,
     languageRanges: (r as ParagraphTextBearingRun & SequenceLanguages).languageRanges,
     languageRangeRuns: undefined,
+    shapeLanguageRanges: undefined,
+    crossesLanguageRanges: false,
     bidiDigitRun: forceCs || Boolean(r.rtl),
     effectiveVertAlign,
     effectivePosition,
@@ -389,7 +390,6 @@ export function appendTextPiece(
     reduced: false,
     firstSeg: true,
     gluePending: false,
-    languageSeamPending: false,
     scopeContext: {
       text: fullRunContext.text,
       cursor: fullRunContext.offset,
@@ -501,13 +501,7 @@ export function appendTextPiece(
           }
           continue;
         }
-        for (const part of bidiDigitParts(emissionState, word)) {
-          if (part.digitsAsAN) {
-            for (const slice of splitDigitGroups(part.text)) emit(slice, 'cs');
-          } else {
-            emit(part.text, 'cs');
-          }
-        }
+        for (const slice of bidiDigitSlices(emissionState, word)) emit(slice, 'cs');
       } else {
         // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
         // so each side gets its own (cs vs Latin) size and typeface; the non-cs
@@ -529,7 +523,7 @@ export function appendTextPiece(
  * whitespace on both sides of the seam first (source runs may start with
  * whitespace even though ASCII spaces normally remain attached to the
  * preceding splitTextForLayout token). */
-function uax14SeamJoins(previous: string, current: string, beforeCp: number | undefined): boolean {
+export function uax14SeamJoins(previous: string, current: string, beforeCp: number | undefined): boolean {
   // Callers have already rejected whitespace on either side of the seam (an
   // actual wrap boundary), so it is checked once, before scalar extraction.
   const afterCp = current.codePointAt(0);
@@ -745,9 +739,10 @@ export function finalizeBuiltSegments(
         // Asian axis: an automatic w:eastAsia (canvasEastAsiaLanguage null)
         // keeps the regional tag for fonts but shapes untagged, so it is
         // keyed apart from an explicit tag of the same value.
-        ...(canvasLanguageTag(request.language) !== undefined || request.eastAsiaLanguage !== undefined
-          || request.canvasLanguagePin !== undefined || request.scriptClassLanguage !== undefined
-          || request.canvasEastAsiaLanguage !== undefined
+        // (Field reads first: text naming no language takes no tag work.)
+        ...(request.canvasLanguagePin !== undefined || (textShapeRequestNamesLanguage(request)
+          && (canvasLanguageTag(request.language) !== undefined || request.eastAsiaLanguage !== undefined
+            || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined))
           ? [JSON.stringify([canvasLanguageTag(request.language) ?? null, request.eastAsiaLanguage ?? null,
             request.canvasLanguagePin?.group ?? null, request.canvasLanguagePin?.route ?? null,
             request.canvasLanguagePin?.lang ?? null,
@@ -1223,9 +1218,16 @@ interface SegmentEmissionState {
   /** The §17.3.2.20 language ranges of a sequence whose runs name different
    * languages (text-sequence.ts SequenceLanguages), over its display text. */
   readonly languageRanges: readonly SequenceLanguageRange[] | undefined;
-  /** {@link sequenceRun} in each range's languages, made on first use. */
-  /** Allocated on the first language range emitted (none for untagged text). */
+  /** {@link sequenceRun} in each range's languages, made on first use.
+   * Allocated on the first language range emitted (none for untagged text). */
   languageRangeRuns: (ParagraphTextBearingRun | undefined)[] | undefined;
+  /** {@link languageRanges} as shape-request language fields
+   * (TextShapeRequest.languageRanges), for an ordinary and for a forced
+   * complex-script piece; made on first use. */
+  shapeLanguageRanges: [(readonly TextShapeLanguageRange[]) | undefined, (readonly TextShapeLanguageRange[]) | undefined] | undefined;
+  /** The piece being emitted crosses language ranges: its shape request
+   * carries them, and the text service shapes it range by range. */
+  crossesLanguageRanges: boolean;
   /** Whether the run's digits may take the AN class (forced complex-script
    * or rtl): its w:bidi language then decides {@link digitsAsAN}. */
   readonly bidiDigitRun: boolean;
@@ -1263,73 +1265,74 @@ interface SegmentEmissionState {
   reduced: boolean;
   firstSeg: boolean;
   gluePending: boolean;
-  /** The next emitted segment starts at a language seam inside one piece
-   * (LayoutTextSeg.languageSeamPrev). */
-  languageSeamPending: boolean;
   /** The run's display text around the emitted pieces, with a cursor. The
    * text service decides a script-scoped substitute's scope over this whole
    * contiguous context, not over one word (core fontSubstituteScriptScope). */
   readonly scopeContext: { readonly text: string; cursor: number };
 }
 
-/** Index of the language range holding the display unit at `offset` (the
- * last range at the text's end). Binary search over the ascending ends keeps
- * a sequence of many pieces and ranges linearithmic. */
-function languageRangeIndex(ranges: readonly SequenceLanguageRange[], offset: number): number {
-  let index = 0;
-  let high = ranges.length - 1;
-  while (index < high) {
-    const middle = (index + high) >>> 1;
-    if (ranges[middle]!.end <= offset) index = middle + 1;
-    else high = middle;
-  }
-  return index;
-}
-
 /** Whether digits of a run that may class them AN do so under `langBidi`. */
 const bidiDigitsAsAN = (emissionState: SegmentEmissionState, langBidi: string | undefined): boolean =>
   emissionState.bidiDigitRun && isRtlBidiLang(langBidi, Boolean(emissionState.sequenceRun.rtl));
 
-/** `word`, the next text the run emits, cut where the digit class set by
- * w:bidi changes between its language ranges (cluster boundaries). One part
- * for a run without ranges. */
-function bidiDigitParts(
-  emissionState: SegmentEmissionState,
-  word: string,
-): readonly Readonly<{ text: string; digitsAsAN: boolean }>[] {
-  const ranges = emissionState.languageRanges;
+/** `word`, the next text a forced complex-script run of a sequence with
+ * language ranges emits, as the slices to emit apart. Only a maximal digit
+ * group whose range classes its digits AN (w:bidi of that range) is a
+ * segment of its own, for the per-line bidi pass; everything between such
+ * groups is contiguous text, across range seams too, so a seam that changes
+ * no digit's class cuts nothing. */
+function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly string[] {
+  const ranges = emissionState.languageRanges!;
   const start = emissionState.scopeContext.cursor;
   // The word is located by the run's cursor; text that is not the display
   // text at the cursor keeps the sequence run's class.
-  if (!ranges || !emissionState.scopeContext.text.startsWith(word, start)) {
-    return [{ text: word, digitsAsAN: emissionState.digitsAsAN }];
+  if (!emissionState.scopeContext.text.startsWith(word, start)) {
+    return emissionState.digitsAsAN ? splitDigitGroups(word) : [word];
   }
-  const parts: { text: string; digitsAsAN: boolean }[] = [];
+  // Consecutive ranges of one digit class are one stretch of the word.
+  const stretches: { text: string; digitsAsAN: boolean }[] = [];
   const end = start + word.length;
-  let index = languageRangeIndex(ranges, start);
-  for (let partStart = start; partStart < end || parts.length === 0; index += 1) {
+  for (let partStart = start, index = languageRangeIndex(ranges, start); partStart < end; index += 1) {
     const partEnd = Math.min(end, ranges[index]?.end ?? end);
     const digitsAsAN = bidiDigitsAsAN(emissionState, ranges[index]?.langBidi);
     const part = word.slice(partStart - start, partEnd - start);
-    const previous = parts.at(-1);
+    const previous = stretches.at(-1);
     if (previous && previous.digitsAsAN === digitsAsAN) previous.text += part;
-    else parts.push({ text: part, digitsAsAN });
+    else stretches.push({ text: part, digitsAsAN });
     partStart = partEnd;
-    if (partStart >= end) break;
   }
-  return parts;
+  const slices: string[] = [];
+  // Whether the last slice is text that following non-group text continues.
+  let open = false;
+  for (const stretch of stretches) {
+    const tokens = stretch.digitsAsAN
+      ? splitDigitGroups(stretch.text).map((text) => ({ text, group: /^[0-9]/u.test(text) }))
+      : [{ text: stretch.text, group: false }];
+    for (const token of tokens) {
+      if (!token.text) continue;
+      if (!token.group && open) slices[slices.length - 1] += token.text;
+      else slices.push(token.text);
+      open = !token.group;
+    }
+  }
+  return slices.length > 0 ? slices : [word];
 }
 
 /**
  * Emit one piece of the run's display text.
  *
  * In a sequence whose runs name different §17.3.2.20 languages
- * (text-sequence.ts SequenceLanguages) a piece is emitted through the run
- * facts of its language ranges: a range's whole language tuple reaches the
- * shape request (w:val, w:eastAsia, w:bidi and the script-class language),
- * the segment and the bidi digit class. Adjacent ranges are emitted apart
- * only where the state applied to them differs (below), and then always at a
- * grapheme cluster boundary, so every cluster shapes whole in one language.
+ * (text-sequence.ts SequenceLanguages) a piece inside one language range is
+ * emitted through that range's run facts. A piece crossing ranges is still
+ * one piece: a language seam is never a segment boundary. It is emitted in
+ * the first range's run facts with the ranges on its shape request
+ * (TextShapeRequest.languageRanges), so the text service shapes each stretch
+ * in its own languages and returns separate spans only where the faces or
+ * the applied Canvas language differ; spans that differ in the applied
+ * language alone stay one segment (emitResolvedTextSegment). The line
+ * breaker therefore sees the segments, break opportunities and emergency
+ * splits of the same text without the seam, and widths differ only by what
+ * the applied languages shape differently.
  */
 function pushSegmentPiece(
   emissionState: SegmentEmissionState,
@@ -1353,61 +1356,26 @@ function pushSegmentPiece(
     ?? Object.freeze({ text: scopeContext.text, offset: scopeContext.cursor });
   assertTextShapeRunContext({ text, substituteContext: context }, scopeContext.text);
   if (!substituteContext) scopeContext.cursor += text.length;
-  const pieceStart = context.offset;
-  const pieceEnd = pieceStart + text.length;
-  const index = languageRangeIndex(ranges, pieceStart);
-  if (ranges[index]!.end >= pieceEnd) {
-    pushRangePiece(emissionState, index, text, cs, fontFamily, authoritativeSpan,
-      compressCharacterWhitespace, mappedSymbolUnicode, context);
-    return;
+  const index = languageRangeIndex(ranges, context.offset);
+  const pieceEnd = context.offset + text.length;
+  const range = ranges[index]!;
+  const outerRun = emissionState.r;
+  const outerDigitsAsAN = emissionState.digitsAsAN;
+  const outerCrossing = emissionState.crossesLanguageRanges;
+  emissionState.r = languageRangeRun(emissionState, index);
+  emissionState.crossesLanguageRanges = range.end < pieceEnd;
+  // Digits of a piece take the AN class only where every range it lies in
+  // gives it (bidiDigitSlices keeps an AN digit group inside such ranges).
+  let digitsAsAN = bidiDigitsAsAN(emissionState, range.langBidi);
+  for (let next = index + 1; digitsAsAN && next < ranges.length && ranges[next - 1]!.end < pieceEnd; next += 1) {
+    digitsAsAN = bidiDigitsAsAN(emissionState, ranges[next]!.langBidi);
   }
-  // The piece crosses language ranges. It is shaped apart only where the
-  // state the layout applies changes between them: the Canvas language the
-  // route admits (named-family admission, canonical tag and slot selection
-  // decided on the shaped span, withAcquiredRouteLanguage), the route itself,
-  // and the language facts read beside shaping (the raw w:eastAsia tag of
-  // regional fonts and punctuation layout, the bidi punctuation class and
-  // the digit class). Ranges equal in all of these (both withheld, say) are
-  // one contiguous piece in the first one's languages, so Arabic joining,
-  // kerning and ligatures cross a seam no applied state marks.
-  const parts: { start: number; end: number; index: number; state: string | undefined }[] = [];
-  for (let partStart = pieceStart, partIndex = index; partStart < pieceEnd; partIndex += 1) {
-    const partEnd = Math.min(pieceEnd, ranges[partIndex]?.end ?? pieceEnd);
-    parts.push({ start: partStart, end: partEnd, index: partIndex,
-      state: appliedLanguageState(emissionState, partIndex,
-        text.slice(partStart - pieceStart, partEnd - pieceStart), cs, mappedSymbolUnicode,
-        { text: context.text, offset: partStart }) });
-    partStart = partEnd;
-  }
-  let previousPart = '';
-  for (let first = 0; first < parts.length;) {
-    let last = first;
-    while (parts[first]!.state !== undefined && parts[last + 1]?.state === parts[first]!.state) last += 1;
-    const partStart = parts[first]!.start;
-    const partEnd = parts[last]!.end;
-    const part = text.slice(partStart - pieceStart, partEnd - pieceStart);
-    if (previousPart) {
-      // The language seam is a rendering seam inside one piece, not a line
-      // break opportunity of its own. The UAX #14 seam pass sees only the
-      // last scalar before a seam; a range ends with a whole cluster, so
-      // its base classifies the left side here (LB9). Dictionary (SEA) text
-      // is judged on the contiguous text by the break queue
-      // (LayoutTextSeg.languageSeamPrev).
-      if (!/\s$/u.test(previousPart) && !/^\s/u.test(part) &&
-        uax14SeamJoins(previousPart, part,
-          previousPart.codePointAt(graphemeClusterOffsets(previousPart).at(-1) ?? 0))) {
-        emissionState.gluePending = true;
-      }
-      emissionState.languageSeamPending = true;
-    }
-    // The emitted piece may cross ranges again only where their applied
-    // state is equal, so it goes out in the first range's languages.
-    pushRangePiece(emissionState, parts[first]!.index, part, cs, fontFamily, undefined,
-      compressCharacterWhitespace, mappedSymbolUnicode, { text: context.text, offset: partStart });
-    emissionState.languageSeamPending = false;
-    previousPart = part;
-    first = last + 1;
-  }
+  emissionState.digitsAsAN = digitsAsAN;
+  pushLanguagePiece(emissionState, text, cs, fontFamily, authoritativeSpan,
+    compressCharacterWhitespace, mappedSymbolUnicode, context);
+  emissionState.r = outerRun;
+  emissionState.digitsAsAN = outerDigitsAsAN;
+  emissionState.crossesLanguageRanges = outerCrossing;
 }
 
 /** The language run facts of range `index` of the run: the sequence run with
@@ -1422,64 +1390,63 @@ function languageRangeRun(emissionState: SegmentEmissionState, index: number): P
   }) as ParagraphTextBearingRun;
 }
 
-/** Identity of the state the layout applies to `text` in the languages of
- * range `index` (see pushSegmentPiece), or undefined when it is not one
- * state (the text shapes as several spans, or no text service shapes it):
- * such text never joins a neighbouring range. */
-function appliedLanguageState(
-  emissionState: SegmentEmissionState,
-  index: number,
-  text: string,
+/** The shape-request language fields of run facts `r` for a piece on the
+ * complex-script slot (`cs`) or not: present only when authored, so runs
+ * without a language keep their requests and cache keys. */
+function runLanguageFields(
+  r: Pick<ParagraphTextBearingRun, 'lang' | 'langEastAsia' | 'langBidi' | 'langScriptClass'
+    | 'langEastAsiaAutomatic' | 'langBidiAutomatic' | 'fontHint'>,
   cs: boolean,
-  mappedSymbolUnicode: boolean,
-  context: NonNullable<TextShapeRequest['substituteContext']>,
-): string | undefined {
-  const outerRun = emissionState.r;
-  emissionState.r = languageRangeRun(emissionState, index);
-  try {
-    const { request } = unpinnedPieceShapeRequest(emissionState, text, cs, mappedSymbolUnicode, context);
-    const shaped = emissionState.environment.layoutServices?.text.shape(request);
-    const span = shaped?.spans.length === 1 ? shaped.spans[0]! : undefined;
-    if (!span) return undefined;
-    const range = emissionState.languageRanges![index]!;
-    const bidiPrimary = range.langBidi?.split('-')[0]!.toLowerCase();
-    return JSON.stringify([
-      span.script, canvasFontRouteFaces(span.fontRoute).fingerprint, span.fontRoute.lang ?? null,
-      range.langEastAsia ?? null,
-      bidiPrimary !== undefined && RTL_PRIMARY_SUBTAGS.has(bidiPrimary),
-      bidiDigitsAsAN(emissionState, range.langBidi),
-    ]);
-  } finally {
-    emissionState.r = outerRun;
+): TextShapeLanguageFields {
+  return {
+    eastAsiaLanguage: r.langEastAsia,
+    ...(r.lang ? { language: r.lang } : {}),
+    // Untagged pieces (no w:bidi and no automatic w:eastAsia, §17.3.2.20)
+    // construct no Canvas-axes object.
+    ...(r.langBidi || r.langEastAsiaAutomatic
+      // A request forced onto the complex-script slot takes no East Asian
+      // axis, unless w:hint="eastAsia" keeps that slot reachable (§17.3.2.26).
+      ? canvasLanguageAxes(cs && r.fontHint !== 'eastAsia' ? { ...r, langEastAsiaAutomatic: false } : r) : {}),
+    ...(r.langScriptClass !== undefined ? { scriptClassLanguage: r.langScriptClass } : {}),
+  };
+}
+
+/** The run's language ranges as shape-request ranges
+ * (TextShapeRequest.languageRanges) for a piece on the complex-script slot
+ * (`cs`) or not: one array per run and slot kind, shared by every request. */
+function shapeLanguageRanges(emissionState: SegmentEmissionState, cs: boolean): readonly TextShapeLanguageRange[] {
+  const cache = emissionState.shapeLanguageRanges ??= [undefined, undefined];
+  return cache[cs ? 1 : 0] ??= Object.freeze(emissionState.languageRanges!.map((range) => Object.freeze({
+    end: range.end,
+    ...runLanguageFields({ ...range, fontHint: emissionState.sequenceRun.fontHint }, cs),
+  })));
+}
+
+/** The spans of a shaped piece that crosses language ranges, grouped into
+ * the units it is emitted as: consecutive spans which differ in the applied
+ * Canvas language alone (one font slot, one scope decision, the same faces)
+ * are one unit. Each entry is the index past the unit's last span. (A piece
+ * inside one range, like all text without languages, is emitted span by
+ * span and never comes here.) */
+function languageSpanUnits(spans: readonly TextShapeSpan[]): readonly number[] {
+  const ends: number[] = [];
+  for (let index = 0; index < spans.length; index += 1) {
+    const previous = spans[index - 1];
+    const span = spans[index]!;
+    if (previous && previous.script === span.script
+      && previous.substituteScope === span.substituteScope && span.breakBefore !== false
+      && !previous.semanticSlotSpans && !span.semanticSlotSpans
+      && canvasFontRouteFaces(previous.fontRoute).fingerprint === canvasFontRouteFaces(span.fontRoute).fingerprint) {
+      ends[ends.length - 1] = index + 1;
+    } else {
+      ends.push(index + 1);
+    }
   }
+  return ends;
 }
 
-/** {@link pushSegmentPiece} for a piece shaped in the languages of range
- * `index`. */
-function pushRangePiece(
-  emissionState: SegmentEmissionState,
-  index: number,
-  text: string,
-  cs: boolean,
-  fontFamily: string | null,
-  authoritativeSpan: TextShapeSpan | undefined,
-  compressCharacterWhitespace: boolean,
-  mappedSymbolUnicode: boolean,
-  context: NonNullable<TextShapeRequest['substituteContext']>,
-): void {
-  const range = emissionState.languageRanges![index]!;
-  const outerRun = emissionState.r;
-  const outerDigitsAsAN = emissionState.digitsAsAN;
-  emissionState.r = languageRangeRun(emissionState, index);
-  emissionState.digitsAsAN = bidiDigitsAsAN(emissionState, range.langBidi);
-  pushLanguagePiece(emissionState, text, cs, fontFamily, authoritativeSpan,
-    compressCharacterWhitespace, mappedSymbolUnicode, context);
-  emissionState.r = outerRun;
-  emissionState.digitsAsAN = outerDigitsAsAN;
-}
-
-/** {@link pushSegmentPiece} for a piece in one language state
- * (`emissionState.r`). */
+/** {@link pushSegmentPiece} for a piece in the run facts `emissionState.r`
+ * (the first language range's, for a piece crossing ranges). */
 function pushLanguagePiece(
   emissionState: SegmentEmissionState,
   text: string,
@@ -1571,12 +1538,15 @@ function pushLanguagePiece(
   const shaped = authoritativeSpan
     ? { spans: [authoritativeSpan] }
     : environment.layoutServices?.text.shape(unpinnedTextShapeRequest);
-  // A piece that is one span has its route language decided here: every
-  // probe below, and everything derived from the segment later, shapes
-  // through that acquired route. (A multi-span piece is emitted again span by
-  // span, each with its own decision.)
-  const textShapeRequest = shaped?.spans.length === 1
-    ? withPieceFace(withAcquiredRouteLanguage(unpinnedTextShapeRequest, shaped.spans[0]!)) : unpinnedTextShapeRequest;
+  // A piece that is one unit (one span, or spans differing in the applied
+  // language alone) has its route language decided here: every probe below,
+  // and everything derived from the segment later, shapes through that
+  // acquired route. (A piece of several units is emitted again unit by unit,
+  // each with its own decision.)
+  const textShapeRequest = shaped && shaped.spans.length > 0
+    && (shaped.spans.length === 1
+      || (emissionState.crossesLanguageRanges && languageSpanUnits(shaped.spans).length === 1))
+    ? withPieceFace(withAcquiredRouteLanguage(unpinnedTextShapeRequest, shaped.spans)) : unpinnedTextShapeRequest;
   const punctuationCompressions =
     compressCharacterWhitespace && documentCharacterCompressionApplies
       ? (() => {
@@ -1718,19 +1688,13 @@ function unpinnedPieceShapeRequest(
     style,
     complexScript: cs,
     fontHint: r.fontHint,
-    eastAsiaLanguage: r.langEastAsia,
-    // §17.3.2.20 languages of the other slots, present only when authored so
-    // runs without a language keep their requests and cache keys.
-    ...(r.lang ? { language: r.lang } : {}),
+    // §17.3.2.20 languages (w:eastAsia is also the regional font input).
+    ...runLanguageFields(r, cs),
+    // A piece crossing language ranges is shaped range by range.
+    ...(emissionState.crossesLanguageRanges
+      ? { languageRanges: shapeLanguageRanges(emissionState, cs) } : {}),
     // Vertical presentation forms join the language proof (TextShapeRequest).
     ...(environment.verticalCJK && r.eastAsianVert !== true ? { verticalForms: true as const } : {}),
-    // Untagged pieces (no w:bidi and no automatic w:eastAsia, §17.3.2.20)
-    // construct no Canvas-axes object.
-    ...(r.langBidi || r.langEastAsiaAutomatic
-      // A request forced onto the complex-script slot takes no East Asian
-      // axis, unless w:hint="eastAsia" keeps that slot reachable (§17.3.2.26).
-      ? canvasLanguageAxes(cs && r.fontHint !== 'eastAsia' ? { ...r, langEastAsiaAutomatic: false } : r) : {}),
-    ...(r.langScriptClass !== undefined ? { scriptClassLanguage: r.langScriptClass } : {}),
     kerning:
       wordKerningApplies(cs ? csFontSize : base.fontSize, effectiveKerningThreshold),
     measure: false,
@@ -1749,22 +1713,31 @@ function withPieceFace(request: TextShapeRequest): TextShapeRequest {
     ? request : Object.freeze({ ...request, faceText: request.text });
 }
 
-/** `request` retaining the route language acquired for its piece (`span`,
- * the piece's one shaped span): TextShapeRequest.canvasLanguagePin. A request
- * without a §17.3.2.20 language for that slot, or one already retaining a
- * decision, is returned as is. */
+/** `request` retaining the route language acquired for its piece (`spans`,
+ * the piece's shaped spans: one, or several that differ in the applied
+ * language alone): TextShapeRequest.canvasLanguagePin. A request without a
+ * §17.3.2.20 language for that slot, or one already retaining a decision, is
+ * returned as is. A piece crossing language ranges always retains its
+ * decisions, one per span, including a withheld one. */
 function withAcquiredRouteLanguage(
   request: TextShapeRequest,
-  span: Pick<TextShapeSpan, 'script' | 'fontRoute'>,
+  spans: readonly Pick<TextShapeSpan, 'script' | 'fontRoute' | 'end'>[],
 ): TextShapeRequest {
-  if (request.canvasLanguagePin !== undefined || scriptSlotLanguage(request, span.script) === undefined) {
+  const span = spans[0]!;
+  // Text naming no language takes no slot-language or tag work.
+  if (request.canvasLanguagePin !== undefined || !textShapeRequestNamesLanguage(request)
+    || (request.languageRanges === undefined && scriptSlotLanguage(request, span.script) === undefined)) {
     return request;
   }
+  const offset = request.substituteContext?.offset ?? 0;
   return Object.freeze({ ...request, canvasLanguagePin: Object.freeze({
     group: languageSlotGroup(span.script),
     // The route the decision was proved on, without its language.
     route: canvasFontRouteFaces(span.fontRoute).fingerprint,
     lang: span.fontRoute.lang ?? null,
+    ...(spans.length > 1 ? { parts: Object.freeze(spans.map((part) => Object.freeze({
+      end: offset + part.end, lang: part.fontRoute.lang ?? null,
+    }))) } : {}),
   }) });
 }
 
@@ -1837,7 +1810,14 @@ function emitResolvedTextSegment(
   // Both ordinary slots use the same allocation policy only in the explicit
   // absence of character grid, spacing/scaling and atomic/transformed units.
   // The text service separately proves exact registered face and cmap cover.
-  const hasSlotSeam = !authoritativeSpan && shaped !== undefined && shaped.spans.length > 1;
+  // The units the piece is emitted as; spans of a piece crossing language
+  // ranges that differ in the applied language alone are one unit, never a
+  // slot seam.
+  const spanUnits = emissionState.crossesLanguageRanges && shaped && shaped.spans.length > 1
+    ? languageSpanUnits(shaped.spans) : undefined;
+  const severalUnits = shaped !== undefined && shaped.spans.length > 1
+    && (spanUnits === undefined || spanUnits.length > 1);
+  const hasSlotSeam = !authoritativeSpan && severalUnits;
   const joinGrapheme = hasSlotSeam && registeredLatinMarkGraphemeCandidate(text);
   const joinLatin = hasSlotSeam && registeredLatinSingleSeamCandidate(shaped!.spans)
     && textShapeRequest.kerning === true && registeredLatinSlotRunCandidate(text);
@@ -1849,7 +1829,7 @@ function emitResolvedTextSegment(
     && (effectiveCharacterScale == null || effectiveCharacterScale === 1)
     && !mappedSymbolUnicode && !compressCharacterWhitespace
     && (r.fontHint == null || r.fontHint === 'default');
-  if (!authoritativeSpan && shaped && shaped.spans.length > 1 && (joinGrapheme || joinLatin)
+  if (!authoritativeSpan && shaped && severalUnits && (joinGrapheme || joinLatin)
     && uniformAllocation) {
     // `text` is one splitTextForLayout piece, including its pure trailing
     // U+0020 sequence. That separator is not a second WORD slot seam; the full
@@ -1875,7 +1855,7 @@ function emitResolvedTextSegment(
   // as the multi-span loop below would push it (context given, no cursor move).
   // Cross-word pair probes still require their own whole face/cmap proof.
   // Any decline falls through to that unchanged loop with the original shape.
-  const markBody = !authoritativeSpan && uniformAllocation && !cs && shaped && shaped.spans.length > 1
+  const markBody = !authoritativeSpan && uniformAllocation && !cs && shaped && severalUnits
     ? /^([A-Za-z]\p{M}+)( +)$/u.exec(text) : null;
   const tailSpan = markBody ? shaped!.spans[shaped!.spans.length - 1] : undefined;
   if (markBody && tailSpan && registeredLatinMarkGraphemeCandidate(markBody[1]!)
@@ -1904,9 +1884,14 @@ function emitResolvedTextSegment(
   }
   const resolvedAxisDiffers =
     shaped?.spans.some((span) => (span.script === 'complexScript') !== cs) ?? false;
-  if (shaped && (shaped.spans.length > 1 || resolvedAxisDiffers)) {
-    for (let spanIndex = 0; spanIndex < shaped.spans.length; spanIndex += 1) {
+  // (A compound adoption above replaced `shaped` by its one span.)
+  const units = shaped && shaped.spans.length > 1 ? spanUnits : undefined;
+  if (shaped && ((shaped.spans.length > 1 && (units === undefined || units.length > 1)) || resolvedAxisDiffers)) {
+    for (let unitIndex = 0, spanIndex = 0; spanIndex < shaped.spans.length; unitIndex += 1) {
       const span = shaped.spans[spanIndex]!;
+      const unitEnd = units?.[unitIndex] ?? spanIndex + 1;
+      const last = shaped.spans[unitEnd - 1]!;
+      spanIndex = unitEnd;
       const spanCs = span.script === 'complexScript';
       const spanFamily = spanCs
         ? csFontFamily
@@ -1915,15 +1900,19 @@ function emitResolvedTextSegment(
           : span.script === 'highAnsi'
             ? highAnsiFontFamily
             : base.fontFamily;
+      const unitText = last === span ? span.text : text.slice(span.start, last.end);
       const compressedSpan =
         documentCharacterCompressionApplies &&
         compressCharacterWhitespace &&
-        [...span.text].some((grapheme) =>
+        [...unitText].some((grapheme) =>
           characterSpacingControlCompresses(grapheme, environment.characterSpacingControl),
         );
+      // A unit of several spans (applied languages alone differ) is shaped
+      // again as its own piece, which is then that one unit.
       pushSegmentPiece(
-        emissionState, span.text, spanCs, spanFamily, span, compressedSpan, mappedSymbolUnicode,
-        sliceTextShapeRequest(textShapeRequest, span.start, span.end).substituteContext,
+        emissionState, unitText, spanCs, spanFamily, last === span ? span : undefined,
+        compressedSpan, mappedSymbolUnicode,
+        sliceTextShapeRequest(textShapeRequest, span.start, last.end).substituteContext,
       );
     }
     return;
@@ -2089,7 +2078,7 @@ function emitResolvedTextSegment(
     // (withAcquiredRouteLanguage): every fragment, fit, kashida and pair probe
     // derived from it shapes through the route the piece is painted through.
     textShapeRequest: resolvedSpan
-      ? withPieceFace(withAcquiredRouteLanguage(textShapeRequest, resolvedSpan)) : textShapeRequest,
+      ? withPieceFace(withAcquiredRouteLanguage(textShapeRequest, shaped!.spans)) : textShapeRequest,
     ...(resolvedSpan?.substituteScope !== undefined
       ? { substituteScope: resolvedSpan.substituteScope } : {}),
     breakBefore: resolvedSpan?.breakBefore ?? authoritativeSpan?.breakBefore ?? true,
@@ -2102,7 +2091,6 @@ function emitResolvedTextSegment(
         : undefined,
     hardJoinPrev:
       emissionState.firstSeg && (r.noBreakBefore === true || joinPreviousRun) ? true : undefined,
-    ...(emissionState.languageSeamPending ? { languageSeamPrev: true as const } : {}),
     doubleStrikethrough: base.doubleStrikethrough ?? false,
     highlight: base.highlight ?? null,
     // §17.3.2.12 w:em — carried on both DocxTextRun and FieldRun (a field's
@@ -2146,6 +2134,10 @@ function emitResolvedTextSegment(
     eastAsiaLanguage: r.langEastAsia,
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,
+    // A piece crossing language ranges keeps them: the two facts above are
+    // then read per character (segmentPunctuationLanguages).
+    ...(emissionState.crossesLanguageRanges && textShapeRequest.substituteContext
+      ? { languageRanges: emissionState.languageRanges } : {}),
     charScale: effectiveCharacterScale,
     fitTextVal: fitTextRegionIndex === undefined ? undefined : r.fitTextVal,
     fitTextId: fitTextRegionIndex === undefined ? undefined : r.fitTextId,
@@ -2171,7 +2163,6 @@ function emitResolvedTextSegment(
   });
   emissionState.firstSeg = false;
   emissionState.gluePending = false;
-  emissionState.languageSeamPending = false;
 }
 
 /** ECMA-376 §20.4.2.6: an inline object's line box is its extent widened by

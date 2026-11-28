@@ -1,0 +1,214 @@
+import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
+import { canvasLanguagePinAt, languageRangeIndex, type TextShapeRequest } from '../layout/text.js';
+import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+
+/**
+ * A §17.3.2.20 language seam is never a segment boundary: the piece of text
+ * around it is one segment, so the line breaker sees the segments, break
+ * opportunities and emergency splits of the same text without the seam. Such
+ * a segment (LayoutTextSeg.languageRanges) retains one Canvas language
+ * decision per stretch on its shape request (CanvasLanguagePin.parts). This
+ * module is the one reader of those stretches for everything that is not the
+ * text service: the facts of one character, the route at a segment edge, and
+ * the split of a closed line's segments into one segment per applied
+ * language, which is what retained geometry and paint consume.
+ *
+ * Every function returns at once for a segment without stretches (all text
+ * of a document without languages).
+ */
+
+/** One stretch of a segment's text in one applied Canvas language
+ * (segment-local UTF-16 offsets). */
+export interface SegmentLanguagePart {
+  readonly start: number;
+  readonly end: number;
+  readonly lang: string | undefined;
+}
+
+type PartSegment = Pick<LayoutTextSeg, 'text' | 'textShapeRequest'>;
+type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
+
+/** The stretches of `segment`'s text that differ in the applied Canvas
+ * language, or undefined when it has one (always, without languages). */
+export function segmentLanguageParts(segment: PartSegment): readonly SegmentLanguagePart[] | undefined {
+  const request = segment.textShapeRequest;
+  const parts = request?.canvasLanguagePin?.parts;
+  if (!parts) return undefined;
+  const offset = request!.substituteContext?.offset ?? 0;
+  const end = offset + segment.text.length;
+  let index = languageRangeIndex(parts, offset);
+  if (parts[index]!.end >= end) return undefined;
+  const result: SegmentLanguagePart[] = [];
+  for (let start = offset; start < end; index += 1) {
+    const part = parts[index];
+    const partEnd = Math.min(end, part?.end ?? end);
+    const lang = part?.lang ?? undefined;
+    const previous = result.at(-1);
+    if (previous && previous.lang === lang) result[result.length - 1] = { ...previous, end: partEnd - offset };
+    else result.push({ start: start - offset, end: partEnd - offset, lang });
+    start = partEnd;
+    if (!part) break;
+  }
+  return result.length > 1 ? result : undefined;
+}
+
+/** The route `segment`'s last character is measured and painted through:
+ * its {@link LayoutTextSeg.fontRoute} (that of its first character) in the
+ * language of its last stretch. */
+export function segmentEndRoute(segment: Pick<LayoutTextSeg, 'text' | 'textShapeRequest' | 'fontRoute'>): CanvasFontRoute | undefined {
+  const route = segment.fontRoute;
+  const pin = segment.textShapeRequest?.canvasLanguagePin;
+  if (!route || !pin?.parts || segment.text.length === 0) return route;
+  const offset = segment.textShapeRequest!.substituteContext?.offset ?? 0;
+  const lang = canvasLanguagePinAt(pin, offset + segment.text.length - 1) ?? undefined;
+  return lang === route.lang ? route : canvasFontRouteWithLanguage(canvasFontRouteFaces(route), lang);
+}
+
+/** The shape request and route of the slice `[start, end)` of a segment
+ * whose request retains several language decisions: the route is that of the
+ * slice's first character, and a slice inside one stretch retains that one
+ * decision. `sliced` is the request already sliced to the range. Empty for a
+ * segment with one decision. */
+export function slicedLanguageRoute(
+  segment: Pick<LayoutTextSeg, 'textShapeRequest' | 'fontRoute'>,
+  sliced: TextShapeRequest | undefined,
+  start: number,
+  end: number,
+): Pick<LayoutTextSeg, 'textShapeRequest' | 'fontRoute'> | Record<string, never> {
+  const pin = segment.textShapeRequest?.canvasLanguagePin;
+  const parts = pin?.parts;
+  if (!sliced || !pin || !parts) return {};
+  const offset = (segment.textShapeRequest!.substituteContext?.offset ?? 0) + start;
+  const index = languageRangeIndex(parts, offset);
+  const lang = parts[index]!.lang;
+  const single = parts[index]!.end >= offset + (end - start);
+  const route = segment.fontRoute;
+  return {
+    textShapeRequest: {
+      ...sliced,
+      canvasLanguagePin: single ? { group: pin.group, route: pin.route, lang } : { ...pin, lang },
+    },
+    ...(route && (lang ?? undefined) !== route.lang
+      ? { fontRoute: canvasFontRouteWithLanguage(canvasFontRouteFaces(route), lang ?? undefined) } : {}),
+  };
+}
+
+/** The raw w:eastAsia and w:bidi languages of the character at segment-local
+ * UTF-16 `offset` (read only for a segment crossing language ranges): the
+ * inputs of the punctuation layout rules, which a language seam inside the
+ * segment must not move to a neighbouring character. */
+export function segmentPunctuationLanguages(
+  segment: Pick<LayoutTextSeg, 'languageRanges' | 'textShapeRequest' | 'eastAsiaLanguage' | 'overflowPunctuationBidiLanguage'>,
+  offset: () => number,
+): Readonly<{ eastAsia: string | undefined; bidi: string | undefined }> {
+  const ranges = segment.languageRanges;
+  const context = segment.textShapeRequest?.substituteContext;
+  if (!ranges || !context) {
+    return { eastAsia: segment.eastAsiaLanguage, bidi: segment.overflowPunctuationBidiLanguage };
+  }
+  const range = ranges[languageRangeIndex(ranges, context.offset + offset())]!;
+  return { eastAsia: range.langEastAsia, bidi: range.langBidi };
+}
+
+/** Every raw w:eastAsia language of `segment`'s text (one, without ranges). */
+export function segmentEastAsiaLanguages(
+  segment: Pick<LayoutTextSeg, 'text' | 'languageRanges' | 'textShapeRequest' | 'eastAsiaLanguage'>,
+): readonly (string | undefined)[] {
+  const ranges = segment.languageRanges;
+  const context = segment.textShapeRequest?.substituteContext;
+  if (!ranges || !context) return [segment.textShapeRequest?.eastAsiaLanguage ?? segment.eastAsiaLanguage];
+  const languages: (string | undefined)[] = [];
+  const end = context.offset + segment.text.length;
+  for (let index = languageRangeIndex(ranges, context.offset); index < ranges.length; index += 1) {
+    languages.push(ranges[index]!.langEastAsia);
+    if (ranges[index]!.end >= end) break;
+  }
+  return languages;
+}
+
+/** Whether the seam before `current` (after `previous`, both text of one
+ * piece) is a UAX #14 no-break pair of ordinary text. A stretch ends with a
+ * whole grapheme cluster, whose base classifies the left side (LB9).
+ * Dictionary (SEA) and CJK text keep their own opportunities. */
+export type LanguagePartSeamJoins = (previous: string, current: string, beforeCp: number | undefined) => boolean;
+
+/**
+ * The segments of a closed line with every segment that holds several
+ * applied Canvas languages replaced by one segment per stretch, in logical
+ * order: retained geometry and paint draw each stretch through its own
+ * route, the state it was measured in.
+ *
+ * The line's breaks, its width and each segment's place are already
+ * decided on the contiguous text. A stretch takes its own advance
+ * (`advance`, the breaker's measurement of the stretch as a segment: the
+ * text service measured the segment span by span, so these are its parts,
+ * and each is measured once, linear in the text); the leading allocations
+ * stay with the first stretch and the trailing ones, with any residual,
+ * with the last, so the stretch widths sum to the segment's committed width
+ * exactly. Returns `line` itself when no segment needs it (always, without
+ * languages).
+ */
+export function splitLineLanguageParts(
+  line: LineItem[],
+  advance: (stretch: LayoutTextSeg) => number,
+  slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
+  seamJoins: LanguagePartSeamJoins,
+): LineItem[] {
+  let result: LineItem[] | undefined;
+  for (let index = 0; index < line.length; index += 1) {
+    const item = line[index]!;
+    const segment = 'text' in item ? item : undefined;
+    const parts = segment ? segmentLanguageParts(segment) : undefined;
+    if (!segment || !parts) {
+      result?.push(item);
+      continue;
+    }
+    result ??= line.slice(0, index);
+    const leading = (segment.leadingWordBoundaryPx ?? 0) + (segment.snapGridLeadingPadPx ?? 0);
+    let consumed = 0;
+    for (const [partIndex, part] of parts.entries()) {
+      const first = partIndex === 0;
+      const last = partIndex === parts.length - 1;
+      const stretch = slice(segment, part.start, part.end);
+      const width = last ? segment.measuredWidth - consumed : advance(stretch) + (first ? leading : 0);
+      consumed += width;
+      const text = stretch.text;
+      const before = first ? '' : segment.text.slice(parts[partIndex - 1]!.start, part.start);
+      const piece: LayoutTextSeg = {
+        ...stretch,
+        measuredWidth: width,
+        leadingWordBoundaryPx: first ? segment.leadingWordBoundaryPx : undefined,
+        ...(first ? {} : {
+          // The seam is inside one piece of text: no break opportunity of
+          // its own, and a justification gap only where the text has one.
+          joinPrev: !/\s$/u.test(before) && !/^\s/u.test(text) && seamJoins(before, text,
+            before.codePointAt(graphemeClusterOffsets(before).at(-1) ?? 0)) ? true : undefined,
+          hardJoinPrev: undefined,
+          explicitBreakBefore: undefined,
+          breakBefore: true,
+          ruby: undefined,
+          paragraphFinalIdeographicSpaceTailStart: undefined,
+        }),
+        ...(segment.snapGridClass !== undefined ? {
+          snapGridClass: segment.snapGridClass,
+          snapGridCellPitchPx: segment.snapGridCellPitchPx,
+          snapGridLeadingPadPx: first ? segment.snapGridLeadingPadPx : 0,
+          snapGridTrailingPadPx: last ? segment.snapGridTrailingPadPx : 0,
+          snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)
+            - (last ? segment.snapGridTrailingPadPx ?? 0 : 0),
+        } : {}),
+        ...(last ? {} : {
+          latinNaturalTrailingSpacePx: undefined,
+          latinSpaceCompressionPx: undefined,
+          mixedNaturalTrailingSpacePx: undefined,
+          mixedNaturalTrailingSpaceCount: undefined,
+          paragraphFinalIdeographicSpaceTail: undefined,
+          paragraphFinalIdeographicSpaceLocalCount: undefined,
+          paragraphFinalIdeographicSpaceCount: undefined,
+        }),
+      };
+      result.push(piece);
+    }
+  }
+  return result ?? line;
+}

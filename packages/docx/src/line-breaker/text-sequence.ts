@@ -125,10 +125,11 @@ export interface SequenceLanguageRange {
  * boundary (UAX #29) of the whole displayed text: a cluster that spans runs
  * (a base and its combining mark, variation selector or ZWJ continuation, an
  * Indic conjunct) belongs to the run of its first unit, so it is shaped whole
- * in one language. The segment builder shapes ranges apart, each in its own
- * languages, where the state the layout applies to them differs
- * (segment-builder.ts pushSegmentPiece); line breaks across those seams are
- * judged on the contiguous text (break-queue.ts projectLanguageSeamBreaks).
+ * in one language. A range boundary is never a segment boundary: a piece of
+ * text crossing ranges is one segment whose shape request carries them, and
+ * the text service shapes its stretches apart only where the faces or the
+ * applied Canvas language differ (segment-builder.ts pushSegmentPiece), so
+ * lines break exactly as in the same text without the seam.
  *
  * Absent when every run names the same languages (always, in a document
  * without languages): the sequence run's own fields then hold for all of it.

@@ -5,6 +5,7 @@ import type { ParagraphLayoutContext } from '../layout-context.js';
 import { independentTextShapeRequest, sliceTextShapeRequest, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
 import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
 import { fitsLineWidth } from './fit-search.js';
+import { segmentEastAsiaLanguages } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
@@ -75,8 +76,11 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
     if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
-    const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
-    if (language != null && language !== 'ja-jp') continue;
+    // (Every w:eastAsia language of a segment crossing language ranges.)
+    if (segmentEastAsiaLanguages(segment).some((raw) => {
+      const language = raw?.toLowerCase();
+      return language != null && language !== 'ja-jp';
+    })) continue;
     const ranges: Array<{ start: number; end: number }> = [], pairs: string[] = [];
     let compressionIndex = 0;
     for (let start = 0; start < segment.text.length; start++) {

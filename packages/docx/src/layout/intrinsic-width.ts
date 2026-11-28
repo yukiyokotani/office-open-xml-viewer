@@ -240,6 +240,10 @@ function mergeCompatibleTextSegments(
       // A compound grapheme owns one shape/paint unit; extending it here
       // would lose that proof when the shaper rejects a multi-grapheme probe.
       && !previous.semanticSlotSpans && !segment.semanticSlotSpans
+      // A piece crossing §17.3.2.20 language ranges keeps its own request:
+      // the ranges and retained decisions are offsets in its run context
+      // (TextShapeRequest.languageRanges), which a merged probe replaces.
+      && !previous.textShapeRequest?.languageRanges && !segment.textShapeRequest?.languageRanges
       // A WORD_EAST_ASIAN_AUTO_SPACE seam owns its gap.
       && segment.autoSpaceBeforePt === undefined
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
@@ -875,12 +879,11 @@ export function measureParagraphIntrinsicWidths(
 /** The language component of {@link compatibleTextKey}, undefined when the
  * request names no effective Canvas language.
  *
- * Production shapes the pieces of a text sequence apart only where the
- * Canvas language actually applied, or a language fact the layout reads
- * (the raw w:eastAsia tag, the bidi punctuation and digit classes), differs
- * (segment-builder.ts pushSegmentPiece); pieces of one applied state are
- * one segment and never reach this key as neighbours. The applied language
- * enters through the route (CanvasFontRoute.lang) and the raw w:eastAsia tag
+ * A language seam inside a piece of text is no segment boundary
+ * (segment-builder.ts pushSegmentPiece): such a piece is one segment, which
+ * keeps its own request and never merges here. For neighbouring pieces the
+ * applied language enters through the route (CanvasFontRoute.lang) and the
+ * raw w:eastAsia tag
  * beside this component, which holds the effective Canvas language of each
  * axis (as scriptSlotLanguage selects it): w:val by its effective tag and not
  * at all on a forced complex-script request, w:bidi by its effective tag, and
