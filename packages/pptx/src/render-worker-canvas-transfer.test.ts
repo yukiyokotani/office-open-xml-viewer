@@ -112,7 +112,7 @@ async function loadWorker(variant: 'parser' | 'model-source' | 'odp-source' = 'p
       source: { protocol: 'ooxml-model-source-module/v2', target: 'pptx', moduleUrl: 'x', config: {} },
       sourceOwnerUrl: new URL('./test-support/worker-source-owner.ts', import.meta.url).href,
     } : {}),
-    ...(variant === 'odp-source' ? { odfTables: true } : {}),
+    ...(variant === 'odp-source' ? { tableRowHeightRule: 'fixedUnlessSlack' } : {}),
   });
   expect(worker.received).toContainEqual(expect.objectContaining({ kind: 'presentationReady', id: 100 }));
   const bridge = new WorkerBridge<RenderWorkerResponse>(worker, {
@@ -183,12 +183,12 @@ describe('PPTX render worker bitmap surface', () => {
   });
 });
 
-describe('PPTX render worker ODP table sizing', () => {
-  // The model-source loader marks an LoadOptions.odp parse; the render
-  // worker carries that to every render so the source's tables keep the ODF
-  // row-height rule without a parser-emitted field.
+describe('PPTX render worker table row sizing', () => {
+  // The model-source loader sets the row sizing of a LoadOptions.odp parse;
+  // the render worker carries it to every render, so the source's tables are
+  // sized fixedUnlessSlack without a model field.
   it.each([['parser', false], ['model-source', false], ['odp-source', true]] as const)(
-    'passes odfTables for %s slides when painting and collecting runs', async (variant, expected) => {
+    'passes tableRowHeightRule for %s slides when painting and collecting runs', async (variant, expected) => {
       const { presentation } = await loadWorker(variant);
 
       await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
@@ -196,7 +196,7 @@ describe('PPTX render worker ODP table sizing', () => {
 
       expect(mocks.render).toHaveBeenCalledTimes(2);
       for (const call of mocks.render.mock.calls) {
-        expect((call[4] as { odfTables?: boolean }).odfTables === true).toBe(expected);
+        expect((call[4] as { tableRowHeightRule?: string }).tableRowHeightRule === 'fixedUnlessSlack').toBe(expected);
       }
     },
   );

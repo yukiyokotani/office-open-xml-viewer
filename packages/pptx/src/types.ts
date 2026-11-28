@@ -562,11 +562,19 @@ export interface TableElement {
   rows: TableRow[];
   /** `<a:tblPr rtl="1">` (ECMA-376 §21.1.3.13): right-to-left table — column 0 at the right edge. */
   rtl?: boolean;
-  /** Row heights come from ODF `style:row-height` / `style:min-row-height`
-   *  (OpenDocument 1.3 Part 3 §20.348) rather than DrawingML `a:tr@h`; the
-   *  renderer keeps its earlier row-growth rule for such a table. */
-  odfRowHeights?: boolean;
+  /** How the rows are sized (TableRowHeightRule); omitted means
+   *  `contentGrows`. */
+  rowHeightRule?: TableRowHeightRule;
 }
+
+/**
+ * Row sizing of a table. `contentGrows`: each row is max(its authored height,
+ * its content), PowerPoint's rule for `a:tr@h`. `fixedUnlessSlack`: a
+ * positive row grows to its content only when the graphic frame is taller
+ * than the row sum, for producers whose row heights are fixed or minimum
+ * heights of their own model.
+ */
+export type TableRowHeightRule = 'contentGrows' | 'fixedUnlessSlack';
 
 export interface TableRow {
   /** Row height in EMU */

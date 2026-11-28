@@ -678,25 +678,25 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(horizontalAt(render(t), 20)).toHaveLength(0);
   });
 
-  it('keeps the earlier rule for an ODF table', () => {
-    // ODF row heights (OpenDocument 1.3 Part 3 §20.348) are not covered by
+  it('keeps the earlier rule for a fixedUnlessSlack table', () => {
+    // OpenDocument row heights (OpenDocument 1.3 Part 3 §20.348) are not covered by
     // the PowerPoint controls: with the minima filling the frame the row
     // keeps its height, and with frame slack it grows as before.
     const t = tableOf([
       [cell({ textBody: threeLines(), borderB: ln() })],
       [cell({ borderT: ln() })],
     ], [COL]);
-    t.odfRowHeights = true;
+    t.rowHeightRule = 'fixedUnlessSlack';
     expect(horizontalAt(render(t), 20)).toHaveLength(1);
-    // A table from an ODP source keeps the rule whether or not the source
-    // marked it (RenderContext.odfTables, set by the ODP source admission).
+    // Every table of a slide keeps the rule when source admission set it for
+    // the slide (RenderContext.tableRowHeightRule), marked or not.
     const unmarked = tableOf([
       [cell({ textBody: threeLines(), borderB: ln() })],
       [cell({ borderT: ln() })],
     ], [COL]);
-    const { ctx: odpCtx, strokes: odpStrokes } = makeRecordingCtx();
-    renderTable(odpCtx, unmarked, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1, odfTables: true });
-    expect(horizontalAt(odpStrokes, 20)).toHaveLength(1);
+    const { ctx: sourceCtx, strokes: sourceStrokes } = makeRecordingCtx();
+    renderTable(sourceCtx, unmarked, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableRowHeightRule: 'fixedUnlessSlack' });
+    expect(horizontalAt(sourceStrokes, 20)).toHaveLength(1);
     t.height = 100 * EMU;
     const grown = render(t);
     expect(horizontalAt(grown, 20)).toHaveLength(0);
@@ -1220,7 +1220,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
   });
 
   it('keeps row-major order for interacting merges on the earlier rule', () => {
-    // An ODF table with frame slack: a six-line merge over rows 1-3, then a
+    // A fixedUnlessSlack table with frame slack: a six-line merge over rows 1-3, then a
     // five-line merge over rows 1-2 beside it. The earlier rule resolves
     // them in reading order, as before.
     const t = tableOf([
@@ -1229,7 +1229,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       [cell({ vMerge: true }), cell(), cell({ borderB: ln() })],
     ], [COL, COL, COL]);
     t.height = 70 * EMU;
-    t.odfRowHeights = true;
+    t.rowHeightRule = 'fixedUnlessSlack';
     const strokes = render(t);
     // Row edges in the right-hand column (main and this renderer agree).
     expect(strokes.filter((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.x1 >= 120).map((s) => s.y1))

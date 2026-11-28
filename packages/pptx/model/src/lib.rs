@@ -285,13 +285,31 @@ pub struct TableElement {
     /// column 0 renders at the right edge. Skipped when false/absent.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rtl: bool,
-    /// The rows come from ODF `style:row-height` (OpenDocument 1.3 Part 3
-    /// §20.348, a fixed height) or `style:min-row-height` (a minimum) rather
-    /// than DrawingML `a:tr@h`. The renderer's PowerPoint row-growth rule is
-    /// measured against PowerPoint only, so such a table keeps the earlier
-    /// rule. Skipped when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub odf_row_heights: bool,
+    /// How the renderer sizes the rows (TableRowHeightRule). A producer whose
+    /// row heights are not DrawingML `a:tr@h` minima sets FixedUnlessSlack.
+    /// Skipped when ContentGrows (the default).
+    #[serde(default, skip_serializing_if = "TableRowHeightRule::is_content_grows")]
+    pub row_height_rule: TableRowHeightRule,
+}
+
+/// Row sizing of a table, named for its behaviour. `ContentGrows`: each row
+/// is max(its authored height, its content), PowerPoint's rule for `a:tr@h`.
+/// `FixedUnlessSlack`: a positive row grows to its content only when the
+/// graphic frame is taller than the row sum, for producers whose row heights
+/// are fixed or minimum heights of their own model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum TableRowHeightRule {
+    #[default]
+    ContentGrows,
+    FixedUnlessSlack,
+}
+
+impl TableRowHeightRule {
+    pub fn is_content_grows(&self) -> bool {
+        *self == TableRowHeightRule::ContentGrows
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

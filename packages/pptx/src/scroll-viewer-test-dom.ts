@@ -1,5 +1,5 @@
 import { pptxPartFailureLog } from './part-failures.js';
-import { attachRenderExtents, type TableExtents } from './table-hit-extents';
+import type { TableExtents } from './table-hit-extents';
 import { vi } from 'vitest';
 import type { PptxPresentation, PresentSlideOptions, RenderSlideOptions, RenderSlideToBitmapOptions } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
@@ -504,14 +504,10 @@ export class FakePptxEngine {
     // Emit any fed runs to the viewer's internal onTextRun so it can build the
     // per-slot overlay (mirrors the real renderer emitting run geometry).
     for (const r of this.feedTextRuns ?? []) opts?.onTextRun?.(r);
-    const attach = () => {
-      const extents = this.tableExtentsFor?.(slide);
-      if (extents && canvas) attachRenderExtents(canvas, extents);
-    };
     return new Promise<void>((resolve, reject) => {
-      const call: RenderCall = { slide, width: opts?.width, canvas, resolve: () => { attach(); resolve(); }, reject };
+      const call: RenderCall = { slide, width: opts?.width, canvas, resolve: () => resolve(), reject };
       this.renderCalls.push(call);
-      if (!this.deferred) { attach(); resolve(); }
+      if (!this.deferred) resolve();
     });
   }
   renderSlideToBitmap(slide: number, opts?: RenderSlideToBitmapOptions): Promise<ImageBitmap> {
@@ -522,8 +518,6 @@ export class FakePptxEngine {
     const h = this.slideWidth > 0 ? Math.round((w * this.slideHeight) / this.slideWidth) : 0;
     const bmp = { width: w, height: h, close: vi.fn() };
     this.createdBitmaps.push(bmp);
-    const extents = this.tableExtentsFor?.(slide);
-    if (extents) attachRenderExtents(bmp, extents);
     // IX6 — replay fed runs to the caller's collector, mirroring the real proxy
     // which invokes `onTextRun` with the runs the worker shipped beside the
     // bitmap. Lets a worker-mode test drive the selection overlay from the stub.
@@ -582,12 +576,23 @@ export class FakePptxEngine {
     }
     if (this._layoutFailure !== undefined) throw this._layoutFailure;
   }
-  /** The viewers' render path (viewerRenders): the public methods here. */
-  _renderSlide(canvas: unknown, slide: number, opts: RenderSlideOptions, _publish: boolean): Promise<void> {
-    return this.renderSlide(canvas, slide, opts);
+  /** The viewers' render path (viewerRenders): the public methods here; a
+   *  render hands `onExtents` the extents `tableExtentsFor` gives. */
+  _renderSlide(
+    canvas: unknown, slide: number, opts: RenderSlideOptions,
+    onExtents?: (extents: TableExtents) => void,
+  ): Promise<void> {
+    const render = this.renderSlide(canvas, slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then(() => onExtents(extents)) : render;
   }
-  _renderSlideToBitmap(slide: number, opts: RenderSlideToBitmapOptions, _publish: boolean): Promise<ImageBitmap> {
-    return this.renderSlideToBitmap(slide, opts);
+  _renderSlideToBitmap(
+    slide: number, opts: RenderSlideToBitmapOptions,
+    onExtents?: (bitmap: ImageBitmap, extents: TableExtents) => void,
+  ): Promise<ImageBitmap> {
+    const render = this.renderSlideToBitmap(slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then((bitmap) => { onExtents(bitmap, extents); return bitmap; }) : render;
   }
   _presentSlide(canvas: unknown, slide: number, opts: PresentSlideOptions, _publish: boolean): Promise<PresentationHandle> {
     return this.presentSlide(canvas, slide, opts);

@@ -6,11 +6,11 @@ import type { ModelSource } from '@silurus/ooxml-core';
 // parser have that proven chain; a caller-supplied model source keeps the
 // 0.89.7 theme or `defaultTextColor` fallback, so white default text on a dark
 // slide does not turn invisible.
-const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; odfTables?: boolean }> }));
+const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; tableRowHeightRule?: string }> }));
 vi.mock('./renderer', async (importOriginal) => ({
   ...await importOriginal<typeof import('./renderer')>(),
   renderSlideWithEmbeddedFonts: async (...args: unknown[]) => {
-    rendered.opts.push(args[4] as { parsedTextChain?: boolean; odfTables?: boolean });
+    rendered.opts.push(args[4] as { parsedTextChain?: boolean; tableRowHeightRule?: string });
   },
 }));
 const posted = vi.hoisted(() => ({ messages: [] as Array<Record<string, unknown>> }));
@@ -63,7 +63,7 @@ const sourceOptions = (variant: Variant, source: ModelSource<'pptx'>) =>
     : variant === 'odp' ? { odp: source }
       : variant === 'both' ? { legacyPpt: source, odp: source } : {};
 
-async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; odfTables?: boolean } | undefined> {
+async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; tableRowHeightRule?: string } | undefined> {
   G.Worker = SilentWorker;
   G.location = { href: 'http://localhost/' };
   const proto = PptxPresentation.prototype as unknown as Internals;
@@ -92,22 +92,22 @@ async function parsedTextChainFor(variant: 'parser' | 'model-source'): Promise<b
   return (await renderOptionsFor(variant))?.parsedTextChain;
 }
 
-describe('ODP table sizing provenance', () => {
-  // Tables of an LoadOptions.odp source keep the ODF row-height rule even
-  // when the provider's model omits TableElement.odfRowHeights; the policy
+describe('table row sizing provenance', () => {
+  // Tables of a LoadOptions.odp source are sized fixedUnlessSlack even when
+  // the provider's model omits TableElement.rowHeightRule; the policy
   // follows the source the application selected.
-  it('marks slides from an ODP source, whatever their tables carry', async () => {
-    expect((await renderOptionsFor('odp'))?.odfTables).toBe(true);
+  it('sizes the tables of slides from the odp option fixedUnlessSlack, whatever they carry', async () => {
+    expect((await renderOptionsFor('odp'))?.tableRowHeightRule).toBe('fixedUnlessSlack');
   });
 
   it('leaves slides from the parser and from other sources unmarked', async () => {
-    expect((await renderOptionsFor('parser'))?.odfTables).not.toBe(true);
-    expect((await renderOptionsFor('model-source'))?.odfTables).not.toBe(true);
+    expect((await renderOptionsFor('parser'))?.tableRowHeightRule).toBeUndefined();
+    expect((await renderOptionsFor('model-source'))?.tableRowHeightRule).toBeUndefined();
   });
 
   it('follows the claiming option when one provider fills both', async () => {
     // legacyPpt claims first, so the load is a legacy one.
-    expect((await renderOptionsFor('both'))?.odfTables).not.toBe(true);
+    expect((await renderOptionsFor('both'))?.tableRowHeightRule).toBeUndefined();
   });
 
   it.each([['odp', true], ['both', false], ['model-source', false]] as const)(
@@ -129,7 +129,7 @@ describe('ODP table sizing provenance', () => {
       presentation.destroy();
       const parse = posted.messages.find((message) => message.kind === 'parse');
       expect(parse?.source).toBeDefined();
-      expect(parse?.odfTables === true).toBe(expected);
+      expect(parse?.tableRowHeightRule === 'fixedUnlessSlack').toBe(expected);
     },
   );
 });

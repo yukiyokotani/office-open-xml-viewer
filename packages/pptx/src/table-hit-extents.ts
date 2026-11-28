@@ -1,23 +1,23 @@
 import type { TablePaintedExtent } from './renderer';
 
-/** Painted grids (EMU) of a slide's tables drawn taller than authored, by
- * element index. */
+/** Painted grids (EMU) of a slide's tables whose grid extends below their
+ * authored frame, by element index. */
 export type TableExtents = ReadonlyMap<number, TablePaintedExtent>;
 
 /**
- * Table hit extents travel with the render result. A table whose rows grow
- * to their content (renderTable) paints below its authored frame; hit testing
- * adds the painted grid's strip below the frame, from the render the viewer
- * actually shows:
+ * Table hit extents. A table's painted grid (renderTable) can extend below
+ * its authored frame: rows grown to their content, or authored row heights
+ * summing to more than the frame. Hit testing adds the grid's strip below
+ * the frame, from the render the caller shows:
  *
- * - a completed paint attaches its extents to its result: the ImageBitmap
- *   renderSlideToBitmap returns, or the canvas renderSlide painted
- *   (`renderExtentsOf`). Whoever accepts the result keeps its extents: the
- *   Viewer and ScrollViewer store them with the slide or slot they commit
+ * - a viewer render (viewerRenders) attaches its completed paint's extents
+ *   to its result: the ImageBitmap or the canvas (`renderExtentsOf`). The
+ *   Viewer and ScrollViewer keep them with the slide or slot they commit
  *   (generation-checked, replaced and recycled with it);
- * - direct PptxPresentation hit tests use `RecentTableExtents`, committed
- *   only once a direct render resolved successfully (its bitmap handed off,
- *   its runs delivered);
+ * - a direct public render attaches nothing: its extents go only to the
+ *   presentation instance's bounded `RecentTableExtents`, committed once the
+ *   render resolved successfully (its bitmap handed off, its runs delivered,
+ *   a presentSlide's handle created);
  * - text collection never records; a slide not rendered (not on screen) is
  *   hit by its authored frames.
  */

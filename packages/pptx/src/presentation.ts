@@ -1,7 +1,7 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { fontDemandCollectorUrl } from './font-demand-collector-url.js';
 import { resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
-import type { DimOptions, PptxComment, Slide } from './types';
+import type { DimOptions, PptxComment, Slide, TableRowHeightRule } from './types';
 import {
   renderSlideWithEmbeddedFonts,
   dropImageBitmapCache,
@@ -107,7 +107,7 @@ import {
   type PptxElementBounds,
   type PptxSlidePoint,
 } from './element-selection';
-import { attachRenderExtents, RecentTableExtents, renderExtentsOf, type TableExtents } from './table-hit-extents';
+import { attachRenderExtents, RecentTableExtents, type TableExtents } from './table-hit-extents';
 import type { TablePaintedExtent } from './renderer';
 import { publishPptxLayout } from './presentation-layout-events';
 import { yieldToHostTaskQueue } from './worker-task-scheduler';
@@ -269,7 +269,47 @@ export interface PresentSlideOptions extends Omit<RenderSlideOptions, 'skipMedia
  * const pres = await PptxPresentation.load(buffer);
  * await pres.renderSlide(canvas, 0, { width: 960 });
  */
+/** The class's non-publishing render and hit-test paths, registered by the
+ * class itself (its static block) for the viewer functions below. */
+interface PresentationViewerBridge {
+  renderSlide(
+    presentation: PptxPresentation, canvas: HTMLCanvasElement | OffscreenCanvas,
+    slideIndex: number, opts: RenderSlideOptions,
+  ): Promise<void>;
+  renderSlideToBitmap(
+    presentation: PptxPresentation, slideIndex: number, opts: RenderSlideToBitmapOptions,
+  ): Promise<ImageBitmap>;
+  presentSlide(
+    presentation: PptxPresentation, canvas: HTMLCanvasElement, slideIndex: number, opts: PresentSlideOptions,
+  ): Promise<PresentationHandle>;
+  elementContextAt(
+    presentation: PptxPresentation, slideIndex: number, point: PptxSlidePoint,
+    options: PptxElementContextOptions, tableExtents: TableExtents | undefined,
+  ): Promise<PptxElementContext | null>;
+}
+
+let registeredViewerBridge: PresentationViewerBridge | undefined;
+
+function viewerBridge(): PresentationViewerBridge {
+  if (!registeredViewerBridge) throw new Error('PptxPresentation viewer bridge is not registered');
+  return registeredViewerBridge;
+}
+
 export class PptxPresentation {
+  static {
+    registeredViewerBridge = {
+      // A viewer render attaches its extents to the result it returns.
+      renderSlide: (presentation, canvas, slideIndex, opts) =>
+        presentation._renderSlide(canvas, slideIndex, opts, (extents) => attachRenderExtents(canvas, extents)),
+      renderSlideToBitmap: (presentation, slideIndex, opts) =>
+        presentation._renderSlideToBitmap(slideIndex, opts, (bitmap, extents) => attachRenderExtents(bitmap, extents)),
+      presentSlide: (presentation, canvas, slideIndex, opts) =>
+        presentation._presentSlide(canvas, slideIndex, opts, false),
+      elementContextAt: (presentation, slideIndex, point, options, tableExtents) =>
+        presentation._elementContextAt(slideIndex, point, options, tableExtents),
+    };
+  }
+
   private _cjkFallback: CjkLang = 'jp';
   /** Validated `LoadOptions.fonts` (normalised from the deprecated
    *  `useGoogleFonts`); undefined without sources. */
@@ -278,8 +318,9 @@ export class PptxPresentation {
    * are fully resolved (issue #1989). A caller-supplied model source sets this
    * false and keeps the 0.89.7 theme or `defaultTextColor` fallback. */
   private _parsedTextChain = true;
-  /** Slides come from LoadOptions.odp (set by the model-source loader). */
-  private _odfTables = false;
+  /** Row sizing for every table, set by the model-source loader from the
+   *  option that claimed the input (RenderContext.tableRowHeightRule). */
+  private _tableRowHeightRule: TableRowHeightRule | undefined;
   /** Painted table extensions of recently displayed slides (hit testing). */
   private _tableHitExtentsStore?: RecentTableExtents;
 
@@ -1263,18 +1304,23 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideOptions = {},
   ): Promise<void> {
-    await this._renderSlide(canvas, slideIndex, opts, true);
+    const generation = this._tableHitExtents.generation;
+    // A direct render's table extents go to the bounded direct hit-test
+    // cache only (table-hit-extents.ts).
+    await this._renderSlide(canvas, slideIndex, opts,
+      (extents) => this._tableHitExtents.commit(slideIndex, extents, generation));
   }
 
-  /** renderSlide; `publish` puts the paint's table extents in the direct
-   * hit-test cache. Viewer renders pass false (viewerRenders): they keep the
-   * extents with the render they commit instead. */
+  /** renderSlide without publishing: `onExtents` receives the table extents
+   * of a completed paint (not one a newer render of the canvas superseded)
+   * before the call resolves. The public call publishes them; viewer renders
+   * (viewerRenders) attach them to the canvas they commit instead. */
   private async _renderSlide(
     canvas: HTMLCanvasElement | OffscreenCanvas,
     slideIndex: number,
     opts: RenderSlideOptions,
-    publish: boolean,
-  ): Promise<TableExtents | null> {
+    onExtents?: (extents: TableExtents) => void,
+  ): Promise<void> {
     this._assertResourceHealthy();
     try {
       if (this._mode === 'worker') {
@@ -1284,15 +1330,8 @@ export class PptxPresentation {
       }
       this._assertSlideIndex(slideIndex);
       await this._waitForSlide(slideIndex);
-      const generation = this._tableHitExtents.generation;
       const extents = await this._paintSlide(canvas, slideIndex, opts);
-      // The painted canvas carries the extents of this completed paint, and
-      // a direct call's cache takes them (table-hit-extents.ts).
-      if (extents) {
-        attachRenderExtents(canvas, extents);
-        if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
-      }
-      return extents;
+      if (extents) onExtents?.(extents);
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1343,7 +1382,7 @@ export class PptxPresentation {
             onPaintComplete: () => { completed = true; },
             defaultTextColor: compact.defaultTextColor,
             parsedTextChain: this._parsedTextChain,
-            odfTables: this._odfTables,
+            tableRowHeightRule: this._tableRowHeightRule,
             cjkFallback: this._cjkFallback,
             majorFont: compact.majorFont,
             minorFont: compact.minorFont,
@@ -1387,14 +1426,19 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideToBitmapOptions = {},
   ): Promise<ImageBitmap> {
-    return this._renderSlideToBitmap(slideIndex, opts, true);
+    const generation = this._tableHitExtents.generation;
+    // Handed off: the direct render's extents go to the direct cache only.
+    return this._renderSlideToBitmap(slideIndex, opts,
+      (_bitmap, extents) => this._tableHitExtents.commit(slideIndex, extents, generation));
   }
 
-  /** renderSlideToBitmap; `publish` as in _renderSlide. */
+  /** renderSlideToBitmap without publishing: `onExtents` receives the bitmap
+   * and the table extents of its completed paint once the bitmap is handed
+   * off (and, in worker mode, its runs delivered), before the call resolves. */
   private async _renderSlideToBitmap(
     slideIndex: number,
     opts: RenderSlideToBitmapOptions,
-    publish: boolean,
+    onExtents?: (bitmap: ImageBitmap, extents: TableExtents) => void,
   ): Promise<ImageBitmap> {
     this._assertResourceHealthy();
     try {
@@ -1402,7 +1446,6 @@ export class PptxPresentation {
       await this._waitForSlide(slideIndex);
       const width = opts.width ?? 960;
       const dpr = opts.dpr ?? defaultDpr();
-      const generation = this._tableHitExtents.generation;
       if (this._mode === 'worker') {
         // WHATWG HTML: an OffscreenCanvas constructed here snapshots this
         // document's language and direction, while one constructed in the
@@ -1434,13 +1477,7 @@ export class PptxPresentation {
           releaseOwnedBitmap(rendered.bitmap);
           throw error;
         }
-        // The bitmap is handed off: it carries its table extents, and the
-        // direct-call cache takes them (table-hit-extents.ts).
-        if (rendered.tableExtents) {
-          const extents: TableExtents = new Map(rendered.tableExtents);
-          attachRenderExtents(rendered.bitmap, extents);
-          if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
-        }
+        if (rendered.tableExtents) onExtents?.(rendered.bitmap, new Map(rendered.tableExtents));
         return rendered.bitmap;
       }
       const off = new OffscreenCanvas(1, 1);
@@ -1454,10 +1491,7 @@ export class PptxPresentation {
         ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
       });
       const bitmap = off.transferToImageBitmap();
-      if (extents) {
-        attachRenderExtents(bitmap, extents);
-        if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
-      }
+      if (extents) onExtents?.(bitmap, extents);
       return bitmap;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
@@ -1505,13 +1539,15 @@ export class PptxPresentation {
    * explicit tolerance. Works in both render modes and exposes no archive paths,
    * mutable element model, or editor tree position.
    *
-   * A table whose rows grew to fit their text paints below its authored frame.
-   * A point in that painted area, below the frame and within the painted
-   * column grid, hits the table; the returned `bounds` stay the authored frame.
-   * The painted area comes from the latest successful direct `renderSlide`,
-   * `renderSlideToBitmap` or `presentSlide` of that slide by this caller. The
-   * presentation keeps it for a bounded number of recently rendered slides;
-   * other slides are hit tested by their authored frames.
+   * A table's painted grid (its row heights after content growth, and its
+   * column widths) can extend below its authored frame, for example when rows
+   * grew to fit their text or the authored row heights sum to more than the
+   * frame. A point below the frame and within the painted grid hits the
+   * table; the returned `bounds` stay the authored frame. The painted grid
+   * comes from this presentation instance's latest successful `renderSlide`,
+   * `renderSlideToBitmap` or `presentSlide` of that slide. The instance keeps
+   * it for a bounded number of recently rendered slides; other slides are hit
+   * tested by their authored frames.
    */
   async getElementContextAt(
     slideIndex: number,
@@ -1703,7 +1739,9 @@ export class PptxPresentation {
     return this._presentSlide(canvas, slideIndex, opts, true);
   }
 
-  /** presentSlide; `publish` as in _renderSlide. */
+  /** presentSlide. A direct call (`publish`) puts the base render's table
+   * extents in the direct cache once the handle exists; a viewer's
+   * (viewerRenders) attaches them to the canvas instead. */
   private async _presentSlide(
     canvas: HTMLCanvasElement,
     slideIndex: number,
@@ -1750,21 +1788,19 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              }, false);
+              }, (_bitmap, extents) => { baseExtents = extents; });
               try {
                 canvas.width = bmp.width;
                 canvas.height = bmp.height;
                 const ctx = canvas.getContext('2d');
                 if (!ctx) throw new Error('2D context not available');
                 ctx.drawImage(bmp, 0, 0);
-                baseExtents = renderExtentsOf(bmp);
-                if (baseExtents) attachRenderExtents(canvas, baseExtents);
               } finally {
                 releaseOwnedBitmap(bmp);
               }
             }
           : async () => {
-              baseExtents = await this._renderSlide(canvas, slideIndex, {
+              await this._renderSlide(canvas, slideIndex, {
                 width,
                 dpr,
                 imageResources: opts.imageResources,
@@ -1772,7 +1808,7 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              }, false) ?? undefined;
+              }, (extents) => { baseExtents = extents; });
             };
 
       const mediaElements = this._preflight.slides[slideIndex]?.mediaElements ?? [];
@@ -1786,7 +1822,10 @@ export class PptxPresentation {
         drawBase,
         onError: opts.onError,
       });
-      if (publish && baseExtents) this._tableHitExtents.commit(slideIndex, baseExtents, generation);
+      if (baseExtents) {
+        if (publish) this._tableHitExtents.commit(slideIndex, baseExtents, generation);
+        else attachRenderExtents(canvas, baseExtents);
+      }
       return handle;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
@@ -1865,8 +1904,8 @@ declare const __OOXML_MODEL_SOURCES__: boolean;
 /**
  * Hit test against the table extents of the render a viewer shows (the
  * extents attached to the bitmap or canvas it committed, renderExtentsOf).
- * Viewers call this instead of getElementContextAt, whose cache holds the
- * latest direct renders, not necessarily the ones on screen.
+ * Viewers call this instead of getElementContextAt, whose cache holds this
+ * presentation's latest direct renders, not necessarily the ones on screen.
  */
 export function elementContextAtRender(
   presentation: PptxPresentation,
@@ -1875,20 +1914,16 @@ export function elementContextAtRender(
   options: PptxElementContextOptions,
   tableExtents: TableExtents | undefined,
 ): Promise<PptxElementContext | null> {
-  return (presentation as unknown as {
-    _elementContextAt: (
-      slideIndex: number, point: PptxSlidePoint, options: PptxElementContextOptions,
-      tableExtents: TableExtents | undefined,
-    ) => Promise<PptxElementContext | null>;
-  })._elementContextAt(slideIndex, point, options, tableExtents);
+  return viewerBridge().elementContextAt(presentation, slideIndex, point, options, tableExtents);
 }
 
 /**
  * The renders PptxViewer and PptxScrollViewer issue. They do not publish to
- * the direct hit-test cache, which belongs to direct callers: a viewer keeps
- * the extents attached to the render it commits (renderExtentsOf), so a
- * viewer render that is later superseded cannot replace a direct caller's
- * geometry on a shared presentation.
+ * the direct hit-test cache, which belongs to direct callers: each attaches
+ * its table extents to the result it returns (renderExtentsOf), which the
+ * viewer keeps with the render it commits, so a viewer render that is later
+ * superseded cannot replace a direct caller's geometry on a shared
+ * presentation. Direct public renders attach nothing.
  */
 export const viewerRenders = {
   renderSlide(
@@ -1897,15 +1932,14 @@ export const viewerRenders = {
     slideIndex: number,
     opts: RenderSlideOptions,
   ): Promise<void> {
-    return (presentation as unknown as ViewerRenderInternals)._renderSlide(canvas, slideIndex, opts, false)
-      .then(() => undefined);
+    return viewerBridge().renderSlide(presentation, canvas, slideIndex, opts);
   },
   renderSlideToBitmap(
     presentation: PptxPresentation,
     slideIndex: number,
     opts: RenderSlideToBitmapOptions,
   ): Promise<ImageBitmap> {
-    return (presentation as unknown as ViewerRenderInternals)._renderSlideToBitmap(slideIndex, opts, false);
+    return viewerBridge().renderSlideToBitmap(presentation, slideIndex, opts);
   },
   presentSlide(
     presentation: PptxPresentation,
@@ -1913,12 +1947,6 @@ export const viewerRenders = {
     slideIndex: number,
     opts: PresentSlideOptions,
   ): Promise<PresentationHandle> {
-    return (presentation as unknown as ViewerRenderInternals)._presentSlide(canvas, slideIndex, opts, false);
+    return viewerBridge().presentSlide(presentation, canvas, slideIndex, opts);
   },
 };
-
-interface ViewerRenderInternals {
-  _renderSlide(canvas: HTMLCanvasElement | OffscreenCanvas, slideIndex: number, opts: RenderSlideOptions, publish: boolean): Promise<unknown>;
-  _renderSlideToBitmap(slideIndex: number, opts: RenderSlideToBitmapOptions, publish: boolean): Promise<ImageBitmap>;
-  _presentSlide(canvas: HTMLCanvasElement, slideIndex: number, opts: PresentSlideOptions, publish: boolean): Promise<PresentationHandle>;
-}

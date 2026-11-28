@@ -92,10 +92,12 @@ async function loadMain() {
 
 describe('main-mode table hit testing', () => {
   it('uses the authored frame until a display render publishes the painted extent', async () => {
-    const { presentation, render, hits } = await loadMain();
+    const { presentation, canvas, render, hits } = await loadMain();
     expect(await hits(0, 22)).toBe(false);
     await render(0, 24);
     expect(await hits(0, 22)).toBe(true);
+    // A direct render attaches nothing to the canvas it painted.
+    expect(renderExtentsOf(canvas)).toBeUndefined();
     // The authored frame is still reported, with its authored pivot.
     expect((await presentation.getElementContextAt(0, { x: 10 * EMU, y: 22 * EMU }))?.bounds.height).toBe(20 * EMU);
     expect(await hits(0, 25)).toBe(false);
@@ -202,12 +204,13 @@ describe('main-mode table hit testing', () => {
     G.OffscreenCanvas = class { transferToImageBitmap() { throw new Error('handoff failed'); } };
     await expect(presentation.renderSlideToBitmap(0, { width: 100, dpr: 1 })).rejects.toThrow('handoff failed');
     expect(await hits(0, 27)).toBe(false);
-    // A handed-off bitmap carries its extents, and the direct cache takes them.
+    // A handed-off direct bitmap publishes to the direct cache only: the
+    // bitmap itself carries nothing (nothing outlives the bounded cache).
     const bitmap = { close() {} };
     G.OffscreenCanvas = class { transferToImageBitmap() { return bitmap; } };
     const result = await presentation.renderSlideToBitmap(0, { width: 100, dpr: 1 });
     expect(result).toBe(bitmap);
-    expect(renderExtentsOf(result)).toEqual(new Map([[0, grid(30)]]));
+    expect(renderExtentsOf(result)).toBeUndefined();
     expect(await hits(0, 27)).toBe(true);
     presentation.destroy();
   });
@@ -258,7 +261,7 @@ describe('main-mode table hit testing', () => {
 });
 
 describe('worker-mode bitmap extents', () => {
-  it('commits nothing when onTextRun rejects the replayed runs, and attaches them otherwise', async () => {
+  it('commits nothing when onTextRun rejects the replayed runs, and commits them otherwise', async () => {
     const proto = PptxPresentation.prototype as unknown as Internals;
     vi.spyOn(proto, '_assertSlideIndex').mockReturnValue(undefined);
     vi.spyOn(proto, '_waitForSlide').mockResolvedValue(undefined);
@@ -284,7 +287,7 @@ describe('worker-mode bitmap extents', () => {
     expect(bitmap.close).toHaveBeenCalled();
     expect(store()?.get(0)).toBeUndefined();
     const result = await presentation.renderSlideToBitmap(0, { width: 100, dpr: 1, onTextRun: () => undefined });
-    expect(renderExtentsOf(result)).toEqual(new Map([[0, grid(24)]]));
+    expect(renderExtentsOf(result)).toBeUndefined();
     expect(store()?.get(0)).toEqual(new Map([[0, grid(24)]]));
   });
 });

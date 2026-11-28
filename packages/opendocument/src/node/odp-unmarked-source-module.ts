@@ -1,4 +1,4 @@
-// Test-only source module: the ODP source with `odfRowHeights` removed from
+// Test-only source module: the ODP source with `rowHeightRule` removed from
 // every pulled slide, standing in for an application-supplied provider whose
 // model omits the field.
 import type { ModelSourceOpenContext } from '@silurus/ooxml-core';
@@ -7,8 +7,8 @@ import { openModelSource as openOdp } from '../odp-source-module.js';
 function stripRowHeightMarkers(bytes: Uint8Array): Uint8Array {
   const slide = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   JSON.stringify(slide, (_key, value: unknown) => {
-    if (value && typeof value === 'object' && 'odfRowHeights' in value) {
-      delete (value as { odfRowHeights?: boolean }).odfRowHeights;
+    if (value && typeof value === 'object' && 'rowHeightRule' in value) {
+      delete (value as { rowHeightRule?: string }).rowHeightRule;
     }
     return value;
   });

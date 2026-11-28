@@ -34,6 +34,7 @@ import type {
   PictureElement,
   MediaElement,
   TableElement,
+  TableRowHeightRule,
   ChartElement,
   TableCell,
   Fill,
@@ -237,9 +238,10 @@ import {
 /** Theme font context threaded through the render call chain. */
 export interface RenderContext {
   cjkFallback?: CjkLang;
-  /** Tables come from an OpenDocument source (see renderTable's earlier
-   *  rule). Set by this package's ODP source admission, not by the model. */
-  odfTables?: boolean;
+  /** Row sizing for every table of the slide, whatever the table carries
+   *  (renderTable). Set by source admission from the option that claimed
+   *  the input, not by the model. */
+  tableRowHeightRule?: TableRowHeightRule;
   officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
   /** Normalized authored families with any installed face (presence probes). */
   officeInstalledFamilies?: readonly string[];
@@ -8150,9 +8152,11 @@ export function renderTableWithLayoutMemo(
   //   bodies measure by their box width, which is not their laid-out extent,
   //   and the PowerPoint controls cover horizontal text only, so
   //   mongolianVert, padded vertical tokens and unknown values stay too;
-  // - every cell of an ODF table (`odfRowHeights` from the parser, or any
-  //   table of a slide from an ODP source, `rc.odfTables`, so an
-  //   application-supplied source need not mark it): ODF row heights are
+  // - every cell of a table whose row heights are fixed or minimum heights
+  //   of its producer's model (`rowHeightRule: 'fixedUnlessSlack'` on the
+  //   table, or `rc.tableRowHeightRule` for every table of a slide, set from
+  //   the source option that claimed the input, so a provider need not mark
+  //   its tables). For OpenDocument presentations, row heights are
   //   style:row-height (fixed, OpenDocument 1.3 Part 3 §20.348) or
   //   style:min-row-height, and LibreOffice's growth of either is not
   //   measured here;
@@ -8167,7 +8171,8 @@ export function renderTableWithLayoutMemo(
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
-    el.odfRowHeights === true || rc.odfTables === true || !isHorizontalCellVert(body.vert)
+    el.rowHeightRule === 'fixedUnlessSlack' || rc.tableRowHeightRule === 'fixedUnlessSlack'
+    || !isHorizontalCellVert(body.vert)
     || (body.numCol ?? 1) > 1
     || (body.textWarp != null && hasTextWarp(body.textWarp.preset));
 
@@ -8756,13 +8761,14 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
    *  paths), whose colour chain is resolved even when it carries no slide
    *  theme (an unreadable theme part). */
   parsedTextChain?: boolean;
-  /** The slide comes from an OpenDocument presentation source
-   *  (LoadOptions.odp): every table keeps the ODF row-height rule
-   *  (RenderContext.odfTables), whether or not the source marks it. */
-  odfTables?: boolean;
-  /** Receives the painted grid (EMU) of each source table element painted
-   *  taller than its authored frame, by its index in the slide model, for
-   *  hit testing (TableHitExtents). */
+  /** Row sizing for every table of the slide (RenderContext), whether or
+   *  not the tables carry it: source admission sets it from the option that
+   *  claimed the input. */
+  tableRowHeightRule?: TableRowHeightRule;
+  /** Receives the painted grid (EMU) of each source table element whose
+   *  painted grid extends below its authored frame (grown rows, or row
+   *  heights summing to more than the frame), by its index in the slide
+   *  model, for hit testing (table-hit-extents.ts). */
   onTableExtent?: (elementIndex: number, extent: TablePaintedExtent) => void;
   /** Called once the slide's paint has finished: not when a newer render
    *  superseded it or it failed. */
@@ -9047,7 +9053,7 @@ async function renderSlideLeased(
     themeMajorFont: slide.theme ? slide.theme.majorFont : opts.majorFont ?? null,
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
-    ...(opts.odfTables ? { odfTables: true } : {}),
+    ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
     embeddedFontAliases: opts.embeddedFontAliases,
     embeddedFontAuthoredFamilies: opts.embeddedFontAuthoredFamilies,
     embeddedFontTuples: opts.embeddedFontTuples,

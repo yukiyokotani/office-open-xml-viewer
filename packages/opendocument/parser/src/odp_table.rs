@@ -300,7 +300,7 @@ pub fn table<'a>(
         cols,
         rows,
         rtl: false,
-        odf_row_heights: true,
+        row_height_rule: pptx_model::TableRowHeightRule::FixedUnlessSlack,
     };
     out.push(SlideElement::Table(table));
     Ok(())

@@ -102,8 +102,10 @@ function distanceToSegment(point: PptxSlidePoint, start: PptxSlidePoint, end: Pp
 }
 
 /**
- * `painted` (EMU) is the grid a table paints after its rows grow to their
- * content (renderTable): its row and column sums from the frame's top-left.
+ * `painted` (EMU) is the grid a table paints (renderTable): its row heights
+ * after content growth and its column widths, summed from the frame's
+ * top-left. It can extend below the frame through grown rows or authored
+ * row heights that already sum to more than the frame.
  * The hit region is the authored frame plus the painted grid's strip below
  * it, at the grid's width; the frame transform keeps its authored pivot, as
  * in paint.

@@ -17,6 +17,7 @@ import { selectNamedModelSource, beginModelSourceLoad, modelSourceWorker } from 
 import { optionFontSources, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
 import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
+import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
 
 type MutablePresentation = {
@@ -29,7 +30,7 @@ type MutablePresentation = {
   _tiff: LoadOptions['tiff'];
   _fonts: readonly FontSourceDescriptor[] | undefined;
   _parsedTextChain: boolean;
-  _odfTables: boolean;
+  _tableRowHeightRule: TableRowHeightRule | undefined;
   _preflight: {
     fontPreloadNames: readonly (string | null)[];
     fontPreloadFacts?: PptxFontDemandFacts;
@@ -83,17 +84,18 @@ export async function loadPptxModelSource(
     const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
     if (!choice) return PptxPresentation.load(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
     const load = beginModelSourceLoad(choice.source, 'pptx');
-    // The ODP sizing policy follows the option that claimed the input (slot
-    // 1, `odp`), so a provider whose tables omit `odfRowHeights` still gets
-    // it; a provider filling both options is selected as `legacyPpt`.
-    const odfTables = choice.slot === 1;
+    // Row sizing follows the option that claimed the input: the `odp`
+    // option (slot 1) sizes every table fixedUnlessSlack, so a provider whose
+    // tables omit rowHeightRule still gets it; a provider filling both
+    // options is selected as `legacyPpt`.
+    const tableRowHeightRule: TableRowHeightRule | undefined = choice.slot === 1 ? 'fixedUnlessSlack' : undefined;
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
       const worker = mode === 'worker'
         ? (await import('../render-worker-host.js')).createRenderWorker()
         : new (await import('../worker-source.ts?worker&inline')).default();
-      const wiredWorker = sourceWorker(worker, load, odfTables);
+      const wiredWorker = sourceWorker(worker, load, tableRowHeightRule);
       const renderers = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
       let presentation: PptxPresentation | undefined;
       try {
@@ -114,7 +116,7 @@ export async function loadPptxModelSource(
         state._fonts = optionFontSources(opts.fonts);
         // A model source's slides have no proven parsed colour chain.
         state._parsedTextChain = false;
-        state._odfTables = odfTables;
+        state._tableRowHeightRule = tableRowHeightRule;
         warnUnserializableRenderers(opts, mode, renderers);
         const progressive = opts.progressiveLayout ? {
           onProgress: opts.onLayoutProgress,
@@ -153,7 +155,11 @@ export async function loadPptxModelSource(
   }
 }
 
-function sourceWorker(worker: Worker, load: AdmittedModelSourceLoad, odfTables: boolean): Worker {
+function sourceWorker(
+  worker: Worker,
+  load: AdmittedModelSourceLoad,
+  tableRowHeightRule: TableRowHeightRule | undefined,
+): Worker {
   const sourceOwnerUrl = resolveBundledAssetUrl(new URL(
     import.meta.env.DEV ? './worker-presentation-source.ts' : './pptx-source-worker.mjs',
     import.meta.url,
@@ -162,7 +168,7 @@ function sourceWorker(worker: Worker, load: AdmittedModelSourceLoad, odfTables: 
     discriminator: 'kind',
     load,
     parseMessage: (wire) => ({ ...wire, source: load.module, sourceOwnerUrl,
-      ...(odfTables ? { odfTables: true } : {}),
+      ...(tableRowHeightRule ? { tableRowHeightRule } : {}),
       ...(load.transfer.length ? { sourceTransfer: load.transfer } : {}) }),
   });
 }

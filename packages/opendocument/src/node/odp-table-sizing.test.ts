@@ -1,6 +1,6 @@
 // Tables of an `odp` source keep the ODF row-height rule in the Node session
 // renderer by the option that claimed the input: a provider whose tables omit
-// `odfRowHeights` gets the field set on the model it is given, as data, so a
+// `rowHeightRule` gets the field set on the model it is given, as data, so a
 // copy of the model (structuredClone) keeps it.
 import { describe, expect, it, vi } from 'vitest';
 import { buildOdpFixture } from '../odp-fixture.js';
@@ -21,7 +21,7 @@ const deck = () => buildOdpFixture({
     + '</table:table></draw:frame></draw:page>',
 });
 
-type TableModel = { type: string; odfRowHeights?: boolean };
+type TableModel = { type: string; rowHeightRule?: string };
 type SlideModel = { elements: TableModel[] };
 
 /** A canvas recording the y of every horizontal stroke, in slide points. */
@@ -63,7 +63,7 @@ function fakeFactory(): NodeCanvasFactory {
   return { createCanvas: vi.fn(() => fake()), loadImage: vi.fn(async () => ({ width: 1, height: 1 })) };
 }
 
-/** The ODP source with `odfRowHeights` stripped from every pulled slide, as
+/** The ODP source with `rowHeightRule` stripped from every pulled slide, as
  * an application provider might supply it. */
 const unmarkedOdpSource = () => createOdp({
   wasmUrl: new URL('../wasm-odp/opendocument_odp_bg.wasm', import.meta.url).href,
@@ -81,7 +81,7 @@ describe('ODP table sizing in the Node session renderer', () => {
     const session = await openPptxPresentation(deck(), { odp: unmarkedOdpSource() });
     try {
       for await (const slide of session) {
-        expect(tables(slide).map((table) => table.odfRowHeights)).toEqual([true]);
+        expect(tables(slide).map((table) => table.rowHeightRule)).toEqual(['fixedUnlessSlack']);
         const { canvas, rows } = strokeCanvas(PX_PER_PT);
         await session.renderSlide(canvas, slide, { width: WIDTH, dpr: 1, factory: fakeFactory() });
         expect(rows()).toEqual([0, 10, 20]);
@@ -104,7 +104,7 @@ describe('ODP table sizing in the Node session renderer', () => {
     // legacyPpt claims first: its unmarked table takes PowerPoint growth.
     const source = unmarkedOdpSource();
     const presentation = await materializePptxPresentation(deck(), { legacyPpt: source as never, odp: source });
-    expect(tables(presentation.slides[0]).map((table) => table.odfRowHeights)).toEqual([undefined]);
+    expect(tables(presentation.slides[0]).map((table) => table.rowHeightRule)).toEqual([undefined]);
     const { canvas, rows } = strokeCanvas(PX_PER_PT);
     await renderSlideNode(canvas, presentation, 0, { width: WIDTH, dpr: 1, factory: fakeFactory() });
     expect(rows()[1]).toBeGreaterThan(10);

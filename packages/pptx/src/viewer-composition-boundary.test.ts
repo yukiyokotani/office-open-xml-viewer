@@ -27,7 +27,12 @@ describe('PPTX focused-view composition boundary', () => {
 
     await expect(renderPptxFocusedSlide(pres, canvas, 2, 'main', options)).resolves.toBeUndefined();
     await expect(renderPptxFocusedSlide(pres, canvas, 3, 'worker', options)).resolves.toBe(bitmap);
-    expect(presentation._renderSlide).toHaveBeenCalledWith(canvas, 2, options, false);
-    expect(presentation._renderSlideToBitmap).toHaveBeenCalledWith(3, options, false);
+    // The fourth argument receives the paint's extents (attached to the result).
+    const [mainCall] = presentation._renderSlide.mock.calls as unknown[][];
+    const [workerCall] = presentation._renderSlideToBitmap.mock.calls as unknown[][];
+    expect(mainCall.slice(0, 3)).toEqual([canvas, 2, options]);
+    expect(typeof mainCall[3]).toBe('function');
+    expect(workerCall.slice(0, 2)).toEqual([3, options]);
+    expect(typeof workerCall[2]).toBe('function');
   });
 });
