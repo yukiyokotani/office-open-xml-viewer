@@ -230,6 +230,10 @@ export interface Page {
   /** Where the page's footnote band starts along the block axis, as a
    * distance from the first strip like `strips[].block`; null without notes. */
   noteStart: number | null;
+  /** Where each note fragment of the page starts, like `noteStart`. */
+  readonly noteStarts: number[];
+  /** How many note paragraphs (fragments of them included) the page prints. */
+  noteParagraphs: number;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -268,9 +272,13 @@ export function layOutPages(
   const blockOrigin = direction === 'tbRl' ? MARGIN.right : MARGIN.left;
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
-  const page: Page = { tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, order: [] };
+  const page: Page = {
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteParagraphs: 0, order: [],
+  };
   for (const note of laidOut.layers.notes) {
+    if (note.kind === 'note') page.noteParagraphs += note.story.blocks.filter((block) => block.kind === 'paragraph').length;
     const start = note.flowBounds.yPt - blockOrigin;
+    page.noteStarts.push(start);
     page.noteStart = page.noteStart === null ? start : Math.min(page.noteStart, start);
   }
   for (const node of laidOut.layers.body) {

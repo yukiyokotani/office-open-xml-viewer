@@ -505,6 +505,31 @@ describe('upright block table of a vertical section', () => {
       expect(pages[1]!.noteStart).not.toBeNull();
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run with a narrow first table and the whole note of its second (%s)', (direction) => {
+      // Continuation off, mode 15: a 180 pt-wide table first on its page and
+      // a 420 pt-wide one run on below it that refers to a five-paragraph
+      // note. The run stays on its page and the note prints there once.
+      const first = table(2, 40);
+      const second = noted(table(2, 41).replace(/w:w="1440"/g, 'w:w="4200"').replace(/w:w="2160"/g, 'w:w="4200"'));
+      const pages = layOutNoted(direction, [first, second, P], 1,
+        { footnote: paragraph('note').repeat(5), compatibilityMode: 15 });
+      expect(pages[0]!.tables).toHaveLength(2);
+      expect(pages.map((page) => page.noteParagraphs)).toEqual([5, ...pages.slice(1).map(() => 0)]);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps the first row of a run table with its continued note (%s)', (direction) => {
+      // A 420 pt-wide table of one 640 pt row first on its page, then a
+      // 180 pt-wide table of four 40 pt rows whose first row refers to a
+      // five-paragraph note: that row stays with the run on page 1 and its
+      // note starts there and continues.
+      const second = table(4, 40).replace('A1</w:t></w:r></w:p>', `A1</w:t></w:r>${FOOTNOTE_REFERENCE}</w:p>`);
+      const pages = layOutNoted(direction, [wide(420, 640), second, P], 1,
+        { footnote: paragraph('note').repeat(5), continueFootnotes: true });
+      expect(pages[0]!.tables).toHaveLength(2);
+      expect(pages[0]!.noteStart).not.toBeNull();
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBeGreaterThanOrEqual(5);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run with the whole note that cannot continue (%s)', (direction) => {
       // As above with continuation off: the run stays on its page and the
       // note its second table refers to is admitted whole there.
@@ -524,6 +549,20 @@ describe('upright block table of a vertical section', () => {
       expect(pages).toHaveLength(1);
       expect(pages[0]!.noteStart).not.toBeNull();
       expect(tablesEnd(direction, pages[0]!)).toBeLessThanOrEqual(pages[0]!.noteStart! + 1e-6);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps every column of document-end notes past a final table (%s)', (direction) => {
+      // Two columns, mode 14: a 430 pt-wide table of one 450 pt row and a
+      // ten-paragraph endnote that fills column 1 beside it and continues in
+      // column 2. Every fragment on the page starts past the table's box.
+      const endnoted = table(1, 450).replace(/w:w="1440"/g, 'w:w="4300"').replace(/w:w="2160"/g, 'w:w="4300"')
+        .replace('</w:p>', `${ENDNOTE_REFERENCE}</w:p>`);
+      const pages = layOutPages(direction, [endnoted, '<w:p/>'], 2, 360, undefined, undefined,
+        { endnote: paragraph('note').repeat(10), compatibilityMode: 14 });
+      const page = pages[0]!;
+      expect(page.tables).toHaveLength(1);
+      expect(page.noteParagraphs).toBeGreaterThan(0);
+      for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(tablesEnd(direction, page) - 1e-6);
     });
 
     it.each([

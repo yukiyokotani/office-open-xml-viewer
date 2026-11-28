@@ -1489,9 +1489,11 @@ function measureUprightBlockTable(
   if (!request.cursor) {
     const slot = index.slots.get(sourceIndex);
     if (slot && (slot.anyColumn || slot.flowDomainId === flowDomainId)) {
-      // A table that runs on from an earlier one still starts a fresh region
-      // when the block extent left has shrunk below its box since.
-      if (!slot.reserved && uprightBlockTooWide(request, leader.boxBlockExtentPt)) return freshRegion(false);
+      // A table that runs on from an earlier one keeps the slot its run was
+      // planned with. The block extent left can only have shrunk since by
+      // the notes the run's first table admitted for the whole run, with
+      // which the run moved or kept its place as one block: they do not
+      // move this table (body-paginator.ts, pageStartRun).
       if (slot.splitRows) {
         const bandEndPt = physical.pageHeight - physical.marginBottom;
         return rowsAt({

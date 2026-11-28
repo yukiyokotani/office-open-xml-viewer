@@ -2182,6 +2182,11 @@ function* paginateBodyPassSteps(
   // moves a table and lets a table's box and its note share the page (both
   // in the rule): there the boxes do not count.
   let candidateUprightEnd: Readonly<{ pageIndex: number; endPt: number }> | null = null;
+  // The run of tables placed with a table first on its page: none of them
+  // can move, so the run's first table is all the content the page holds
+  // before them (body indices up to `lastSourceIndex`, rows a later table
+  // keeps on the page included).
+  let pageStartRun: Readonly<{ pageIndex: number; firstSourceIndex: number; lastSourceIndex: number }> | null = null;
   const uprightOccupiedEndPt = (): number => {
     if (activeRegion(state).section.columns.length !== 1) return Number.NEGATIVE_INFINITY;
     return Math.max(
@@ -3850,6 +3855,20 @@ function* paginateBodyPassSteps(
         candidateUprightEnd = acquired.uprightBlockEndPt === undefined || acquired.requiresFreshFlowRegion
           ? null : Object.freeze({ pageIndex: state.flow.pageIndex, endPt: acquired.uprightBlockEndPt });
         const placedWithReferenceIds = acquired.uprightBlocks?.footnoteReferenceIds;
+        const tableSourceIndex = block.source.path[0]!;
+        const runSlots = acquired.uprightBlocks?.slots ?? [];
+        if (candidateUprightEnd && !state.flow.pageHasContent && runSlots.length > 0) {
+          pageStartRun = Object.freeze({
+            pageIndex: state.flow.pageIndex,
+            firstSourceIndex: tableSourceIndex,
+            lastSourceIndex: Math.max(...runSlots.map((slot) => slot.lastSourceIndex)),
+          });
+        }
+        // A table of that run keeps its place as the first does.
+        const cannotMove = !state.flow.pageHasContent || (pageStartRun !== null
+          && pageStartRun.pageIndex === state.flow.pageIndex
+          && tableSourceIndex > pageStartRun.firstSourceIndex
+          && tableSourceIndex <= pageStartRun.lastSourceIndex);
         const uprightReservePt = (): number => !placedWithReferenceIds
           || placedWithReferenceIds.every((id) => notes.ids.includes(id)) ? notes.reservePt
           : Math.max(notes.reservePt, footnoteAdmissionForIds(
@@ -3861,7 +3880,7 @@ function* paginateBodyPassSteps(
         // next page; they are admitted with the run's first table, before
         // it gives the page content. Notes that cannot continue
         // (continuation off) are admitted whole there, over the box.
-        if (candidateUprightEnd && !state.flow.pageHasContent
+        if (candidateUprightEnd && cannotMove
           && footnoteReserveInvadesCommittedPageContent(uprightReservePt())) {
           notes = footnoteAdmissionForIds(
             [...new Set([...notes.ids, ...(placedWithReferenceIds ?? [])])],
@@ -3982,7 +4001,7 @@ function* paginateBodyPassSteps(
         }
         if (
           footnoteReserveInvadesCommittedPageContent(candidateUprightEnd ? uprightReservePt() : notes.reservePt)
-          && state.flow.pageHasContent
+          && !cannotMove
         ) {
           // The acquired table is already a coherent row fragment. A fresh
           // physical page preserves it; another same-page column cannot create
@@ -4144,16 +4163,22 @@ function* paginateBodyPassSteps(
   // The boxes count in every column count here: a multi-column section lets
   // a footnote share the page with a table (uprightOccupiedEndPt), but the
   // document-end notes are flow that must not be laid over one.
-  const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
-  if (endnoteIds.length > 0 && registeredUprightEndPt > state.flow.cursorBlockPt) {
-    state = Object.freeze({ ...state, flow: Object.freeze({ ...state.flow,
-      cursorBlockPt: Math.min(registeredUprightEndPt, activeBlockEndPt(state)),
-    }) });
-  }
+  // This holds at every column and page the notes start, not only the
+  // first: a column starts at the region's block start, which can lie
+  // inside a table's box.
+  const clearUprightBoxesForEndnotes = (): void => {
+    const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
+    if (registeredUprightEndPt > state.flow.cursorBlockPt) {
+      state = Object.freeze({ ...state, flow: Object.freeze({ ...state.flow,
+        cursorBlockPt: Math.min(registeredUprightEndPt, activeBlockEndPt(state)),
+      }) });
+    }
+  };
   const modernEndnotes = compat.pageWideEndnoteArea && activeRegion(state).columns.length > 1;
   if (modernEndnotes) {
     let pending: readonly PageNoteSource[] = endnoteIds.map(id => Object.freeze({ id, cursor: null }));
     while (pending.length > 0) {
+      clearUprightBoxesForEndnotes();
       const region = activeRegion(state);
       const section = region.section;
       const columns = region.columnFlowDirection === 'rtl' ? [...section.columns].reverse() : section.columns;
@@ -4219,6 +4244,7 @@ function* paginateBodyPassSteps(
     let cursor: FootnoteCursor | null = null;
     let complete = false;
     while (!complete) {
+      clearUprightBoxesForEndnotes();
       const location = acquisitionLocation(state);
       const band = `endnotes:page:${state.flow.pageIndex}`
         + (activeRegion(state).columns.length > 1 ? `:band:${activeRegion(state).id}:${state.flow.columnIndex}` : '');
