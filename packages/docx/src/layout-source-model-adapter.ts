@@ -615,7 +615,9 @@ function buildLayoutSourceModelAdapter(
         // Classify only a run that carries a language field at all.
         const fields = publicRun as Readonly<Record<string, unknown>>;
         if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
-          || fields.langScriptClass !== undefined || hostFactsCarryLanguageField(fields.__inlineObjectFontFacts)) {
+          || fields.langScriptClass !== undefined
+          // A run without an inline host makes no host call.
+          || (fields.__inlineObjectFontFacts != null && hostFactsCarryLanguageField(fields.__inlineObjectFontFacts))) {
           carriesRunLanguage = runNamesLanguage(publicRun);
         }
       }
@@ -717,7 +719,9 @@ function buildLayoutSourceModelAdapter(
                 carriesRunLanguage = shapeInputNamesLanguage(input);
               }
               if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
-                || fields.langScriptClass !== undefined || hostFactsCarryLanguageField(fields.__inlineObjectFontFacts)) {
+                || fields.langScriptClass !== undefined
+          // A run without an inline host makes no host call.
+          || (fields.__inlineObjectFontFacts != null && hostFactsCarryLanguageField(fields.__inlineObjectFontFacts))) {
                 carriesRunLanguage = runNamesLanguage(run);
               }
             }

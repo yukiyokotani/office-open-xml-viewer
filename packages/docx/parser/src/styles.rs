@@ -609,8 +609,17 @@ pub struct StyleMap {
 /// resolution. A longer chain fails closed with a typed resource error.
 pub(crate) const MAX_STYLE_INHERITANCE_DEPTH: usize = 64;
 /// Longest w:lang@w:val retained as a Canvas language, in UTF-16 units: the
-/// renderer bound (packages/docx/src/layout/text.ts MAX_LANGUAGE_TAG_UNITS).
+/// renderer bound (packages/docx/src/layout/language-tag.ts MAX_LANGUAGE_TAG_UNITS).
 pub(crate) const MAX_CANVAS_LANGUAGE_TAG_UNITS: usize = 64;
+
+/// Whether a w:lang@w:val spelling can be a Canvas language: non-empty, at
+/// most MAX_CANVAS_LANGUAGE_TAG_UNITS long and written in the RFC 5646 §2.1
+/// alphabet (ASCII letters, digits and "-"), judged before any case folding.
+fn canvas_language_tag_spelling(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_CANVAS_LANGUAGE_TAG_UNITS
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
 
 /// The largest number of distinct styles any one `basedOn` chain applies,
 /// counted exactly as [`StyleMap::apply_style_chain`] and
@@ -2345,12 +2354,12 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
         fmt.lang_element_set_here = true;
         if let Some(bidi) = attr_w(lang, "bidi") {
             if !bidi.is_empty() {
-                fmt.lang_bidi = Some(bidi.to_lowercase());
+                fmt.lang_bidi = Some(bidi.to_ascii_lowercase());
             }
         }
         if let Some(east_asia) = attr_w(lang, "eastAsia") {
             if !east_asia.is_empty() {
-                fmt.lang_east_asia = Some(east_asia.to_lowercase());
+                fmt.lang_east_asia = Some(east_asia.to_ascii_lowercase());
             }
         }
         // `lang` is the Canvas-only w:val fact. ECMA-376 §17.3.2.20 types
@@ -2359,9 +2368,16 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
         // value as naming no language, so it is not retained here and is not
         // cloned into every inheriting run. Element presence
         // (`lang_element_set_here`) still clears the inherited value.
+        // A value outside the RFC 5646 §2.1 alphabet (ASCII letters, digits,
+        // hyphen) names no language either; the written spelling is checked
+        // before folding, since Unicode lowering maps non-ASCII letters
+        // (U+212A KELVIN SIGN → "k") onto ASCII ones. w:eastAsia and w:bidi
+        // keep their value for the other consumers; ASCII-only folding leaves
+        // any non-ASCII letter in place, so the renderer's tag function
+        // rejects it as a Canvas language.
         if let Some(val) = attr_w(lang, "val") {
-            if !val.is_empty() && val.encode_utf16().count() <= MAX_CANVAS_LANGUAGE_TAG_UNITS {
-                fmt.lang = Some(val.to_lowercase());
+            if canvas_language_tag_spelling(&val) {
+                fmt.lang = Some(val.to_ascii_lowercase());
             }
         }
         fmt.lang_east_asia_by_element = fmt.lang_east_asia.is_some();
@@ -3475,6 +3491,27 @@ mod tests {
         apply_run(&mut dst, &src);
         assert_eq!(dst.font_hint.as_deref(), Some("eastAsia"));
         assert_eq!(dst.lang_east_asia.as_deref(), Some("zh-cn"));
+    }
+
+    #[test]
+    fn run_language_spelling_is_validated_before_ascii_folding() {
+        // RFC 5646 §2.1 tags are ASCII; U+212A KELVIN SIGN lowers to "k" under
+        // Unicode folding, so the written spelling is judged first.
+        for val in ["\u{212A}o-KR", "x-\u{212A}", "en_US", "en US"] {
+            let fmt = run_fmt_from(&format!(r#"<w:lang w:val="{val}"/>"#));
+            assert!(fmt.lang_element_set_here);
+            assert_eq!(fmt.lang, None, "{val:?}");
+        }
+        let fmt = run_fmt_from("<w:lang w:val=\"KO-kr\" w:eastAsia=\"\u{212A}o-KR\" w:bidi=\"AR-sa\"/>");
+        assert_eq!(fmt.lang.as_deref(), Some("ko-kr"));
+        // The other attributes fold ASCII only: the non-ASCII letter stays
+        // for the renderer's tag function to reject.
+        assert_eq!(fmt.lang_east_asia.as_deref(), Some("\u{212A}o-kr"));
+        assert_eq!(fmt.lang_bidi.as_deref(), Some("ar-sa"));
+        // A present but malformed value still clears the inherited language.
+        let mut dst = run_fmt_from(r#"<w:lang w:val="fr-FR"/>"#);
+        apply_run(&mut dst, &run_fmt_from("<w:lang w:val=\"x-\u{212A}\"/>"));
+        assert_eq!(dst.lang, None);
     }
 
     #[test]

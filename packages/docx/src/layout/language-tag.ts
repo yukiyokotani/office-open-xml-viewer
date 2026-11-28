@@ -23,6 +23,8 @@ const GRANDFATHERED_TAGS = new Set([
 ]);
 /** RFC 5646 §2.1 privateuse: "x" 1*("-" (1*8alphanum)). */
 const PRIVATE_USE_TAG = /^x(?:-[a-z0-9]{1,8})+$/u;
+/** The RFC 5646 §2.1 alphabet: ASCII ALPHA, DIGIT and "-". */
+const ASCII_TAG_CHARS = /^[A-Za-z0-9-]+$/u;
 
 
 /** `tag` as a lower-case BCP 47 tag, or undefined when it names no language:
@@ -32,6 +34,11 @@ const PRIVATE_USE_TAG = /^x(?:-[a-z0-9]{1,8})+$/u;
  * which its locale grammar does not cover, are kept as written. */
 export function canvasLanguageTag(tag: string | undefined): string | undefined {
   if (!tag || tag.length > MAX_LANGUAGE_TAG_UNITS) return undefined;
+  // RFC 5646 §2.1 tags are ASCII letters, digits and hyphens. The written
+  // spelling is checked before case folding: Unicode lowering maps
+  // non-ASCII letters (U+212A KELVIN SIGN → "k") onto ASCII ones and would
+  // admit a malformed tag.
+  if (!ASCII_TAG_CHARS.test(tag)) return undefined;
   const lower = tag.toLowerCase();
   if (lower === 'x-none' || lower === 'inherit') return undefined;
   if (GRANDFATHERED_TAGS.has(lower) || PRIVATE_USE_TAG.test(lower)) return lower;

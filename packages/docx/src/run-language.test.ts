@@ -551,6 +551,74 @@ describe('text service: language ranges of one text sequence', () => {
       .toEqual([['ب', 'ar'], ['\u{10EC3}', 'ur'], ['ب', 'ar']]);
   });
 
+  it('carries an admitted language across a scoped merge only where the kept route draws the joined text', () => {
+    // Two authored families resolve to one registered substitute but keep
+    // different named fallback lists, so the spans lie on different routes.
+    const oracleCalls: [string, string][] = [];
+    const scoped = (namedB: string) => createTextLayoutService({
+      fonts: createFontResolver([
+        { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        { requestedFamily: 'Scoped B', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+      ], {
+        scriptScopedFamilies: {
+          'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+          'scoped b': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+        },
+        nativeFamilyLists: { 'Scoped A': '"Named A", serif', 'Scoped B': `"${namedB}", serif` },
+      }),
+      measurer: {
+        fingerprint: `scoped-routes-${namedB}`,
+        // Ownership double: "Named A" draws only ب; the other lists draw
+        // both letters.
+        namedFamiliesDraw: ({ text, fontRoute }) => {
+          oracleCalls.push([text, fontRoute.familyList]);
+          return fontRoute.familyList.includes('"Named A"') ? /^\u0628+$/u.test(text) : true;
+        },
+        measure: request => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }),
+      },
+    });
+    // U+10EC3 is dual-joining and takes the East Asian slot (§17.3.2.26).
+    const request = {
+      text: '\u0628\u{10EC3}', fontSizePt: 10, clusterGeometry: false as const,
+      fonts: { ascii: 'Scoped A', eastAsia: 'Scoped B' }, language: 'ar', eastAsiaLanguage: 'ar',
+    };
+    const split = scoped('Named B').shape(request).spans;
+    expect(split.map(span => [span.text, span.fontRoute.lang])).toEqual([['\u0628', 'ar'], ['\u{10EC3}', 'ar']]);
+    expect(split[0]!.fontRoute.fingerprint).not.toBe(split[1]!.fontRoute.fingerprint);
+    // The joined text was put to the kept (first) route's oracle.
+    expect(oracleCalls.some(([text, list]) => text === request.text && list.includes('"Named A"'))).toBe(true);
+    // Untagged, the same text keeps the existing joining-safe merge.
+    expect(scoped('Named B').shape({ ...request, language: undefined, eastAsiaLanguage: undefined }).spans
+      .map(span => [span.text, span.fontRoute.lang])).toEqual([[request.text, undefined]]);
+    // Admitted on one route only, the languages differ and stay apart.
+    expect(scoped('Named B').shape({ ...request, fonts: { ascii: 'Scoped B', eastAsia: 'Scoped A' } }).spans
+      .map(span => [span.text, span.fontRoute.lang])).toEqual([['\u0628', 'ar'], ['\u{10EC3}', undefined]]);
+  });
+
+  it('merges scoped spans on different routes when the kept route draws the joined text', () => {
+    const scoped = createTextLayoutService({
+      fonts: createFontResolver([
+        { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        { requestedFamily: 'Scoped B', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+      ], {
+        scriptScopedFamilies: {
+          'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+          'scoped b': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+        },
+        nativeFamilyLists: { 'Scoped A': '"Named A", serif', 'Scoped B': '"Named B", serif' },
+      }),
+      measurer: { fingerprint: 'scoped-routes-owned', namedFamiliesDraw: () => true,
+        measure: request => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+    });
+    const request = {
+      text: '\u0628\u{10EC3}', fontSizePt: 10, clusterGeometry: false as const,
+      fonts: { ascii: 'Scoped A', eastAsia: 'Scoped B' }, language: 'ar', eastAsiaLanguage: 'ar',
+    };
+    const spans = scoped.shape(request).spans;
+    expect(spans.map(span => [span.text, span.fontRoute.lang])).toEqual([[request.text, 'ar']]);
+    expect(spans[0]!.fontRoute.familyList).toContain('"Named A"');
+  });
+
   it('resolves faces over the contiguous text whose regional inputs agree, whatever w:val seams it crosses', () => {
     // Regional fallback is chosen for text containing Han. A w:val seam
     // between か and 漢 (one w:eastAsia) must not resolve か without the Han
@@ -1010,6 +1078,11 @@ describe('Canvas lang at measure and paint', () => {
     expect(['zh-cmn-Hans-CN', 'en-cmn-Hans-CN', 'en-eng'].map(canvasLanguageTag)).toEqual([undefined, undefined, undefined]);
     expect(['en-a', 'en-us-gb', 'x-none', 'inherit', '', `en-${'a'.repeat(70)}`].map(canvasLanguageTag))
       .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+    // The written spelling must be ASCII: Unicode lowering would fold
+    // U+212A KELVIN SIGN to "k" and U+0130 to "i" + U+0307.
+    expect(['\u212Ao-KR', 'x-\u212A', 'en-\u212A', 'en_US', 'en-US '].map(canvasLanguageTag))
+      .toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(['KO-KR', 'X-Private'].map(canvasLanguageTag)).toEqual(['ko-kr', 'x-private']);
   });
 
   it('shapes x-none and ill-formed tags exactly as untagged text', async () => {

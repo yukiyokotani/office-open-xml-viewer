@@ -2281,12 +2281,24 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // Canvas is given as one tag) mark no shaping seam.
     // Ordinary spans start with per-slot runs, independently of the
     // registered physical-unit admission below.
+    // An admitted language was proven per route: the merged span keeps the
+    // previous span's route, so spans proven on different routes (the same
+    // face, different named fallback lists) carry the language as one span
+    // only where that route's named families draw the joined text too.
+    // Withheld languages (and text without languages) merge as before.
+    const joinedLanguageDraws = (previous: ResolvedGroup, group: ResolvedGroup, lang: string | undefined) =>
+      lang === undefined || previous.font.route.fingerprint === group.font.route.fingerprint
+      || input.measurer.namedFamiliesDraw?.({
+        text: request.verticalForms ? withVerticalForms(previous.text + group.text) : previous.text + group.text,
+        fontRoute: previous.font.route, weight: previous.font.weight, style: previous.font.style,
+      }) === true;
     const merged: ResolvedGroup[] = [];
     for (const group of ranged) {
       const previous = merged.at(-1);
       if (previous && previous.substituteScript && group.substituteScript
         && sameEffectiveFace(previous.font, group.font)
-        && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
+        && appliedLanguage?.(previous) === appliedLanguage?.(group)
+        && (appliedLanguage === undefined || joinedLanguageDraws(previous, group, appliedLanguage(previous)))) {
         merged[merged.length - 1] = crossing
           ? { ...previous, text: previous.text + group.text, end: group.end, range: group.range }
           : { ...previous, text: previous.text + group.text, end: group.end };
