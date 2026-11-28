@@ -5491,7 +5491,11 @@ export function renderTextBody(
       // 3.6pt marT/marB on top (31.2pt). Neither path uses a substituted
       // font's design box.
       const naturalSingle = maxSizePx * 1.2;
-      const useResolvedFontMetrics = isSpAutoFit && !paintedLineBox
+      // A growth-rule cell drops spAutoFit's design-box allowance for lines of
+      // glyph runs (control6). A line holding an equation object keeps its
+      // whole previous geometry, the allowance included, in sizing and paint.
+      const glyphLineBox = paintedLineBox && !line.segments.some((seg) => seg.math);
+      const useResolvedFontMetrics = isSpAutoFit && !glyphLineBox
         && resolvedFontLine > naturalSingle;
       // A live resolved font box describes containment, not baseline advance.
       // Keeping the two values separate prevents a tall Meiryo design box from

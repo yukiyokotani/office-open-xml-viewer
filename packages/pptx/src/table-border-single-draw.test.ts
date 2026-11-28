@@ -1077,6 +1077,46 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(equation!.y).toBeCloseTo(0, 5);
   });
 
+  it('keeps a mixed text and equation line of a spAutoFit cell on its previous placement', async () => {
+    // spAutoFit, a fallback face whose resolved design box (30 + 10) is
+    // taller than the 24pt line, and an equation beside 20pt text. The
+    // growth rule drops the design-box allowance for glyph-only lines only:
+    // this line paints exactly as the same body does outside a table.
+    const nodes: never[] = [];
+    const textBody = {
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: null,
+        runs: [
+          { type: 'text', text: 'x', fontSize: 20, fontFamily: 'No Reference Metrics Face' },
+          { type: 'math', nodes, display: false, fontSize: 20, fallbackText: 'eq' },
+        ],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'sp',
+    } as unknown as TextBody;
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
+      loadMathJax: async () => { throw new Error('no engine'); },
+    } as never);
+    const box = { ascent: 30, descent: 10 };
+    for (const anchor of ['t', 'ctr', 'b']) {
+      const body = { ...textBody, verticalAnchor: anchor } as TextBody;
+      const t = tableOf([[cell({ textBody: body })]], [COL]);
+      t.rows[0].height = 60 * EMU;
+      t.height = 60 * EMU;
+      const inTable = makeRecordingCtx(undefined, box);
+      renderTable(inTable.ctx, t, SCALE);
+      const inShape = makeRecordingCtx(undefined, box);
+      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, 60, SCALE);
+      const place = (texts: { text: string; y: number }[]) => texts.map(({ text, y }) => [text, y]);
+      expect(place(inTable.texts), anchor).toEqual(place(inShape.texts));
+      expect(inTable.texts.map(({ text }) => text), anchor).toEqual(['x', 'eq']);
+    }
+  });
+
   it('measures an earlier-rule cell with the earlier sizing input', () => {
     // A two-column body (numCol=2) keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's
