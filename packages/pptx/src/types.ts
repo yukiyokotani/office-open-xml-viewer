@@ -583,8 +583,11 @@ export interface TableElement {
  * and its deficit is then spread evenly over all the rows it spans,
  * positive rows included, so a merge over a zero-height row can grow
  * positive rows without frame slack. In a cell whose rows are all positive,
- * a line without explicit line spacing is measured by its text size rather
- * than its line box.
+ * when its text is measured as flat text (rotated and stacked text are
+ * measured by their box width instead) and shape autofit (spAutoFit) is
+ * off, a line without explicit line spacing is measured by its text size
+ * rather than its line box; with spAutoFit the line keeps its line box and
+ * may take the resolved font's design box.
  *
  * Cells whose text is not effectively horizontal (rotated, stacked or
  * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or set in

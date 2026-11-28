@@ -5681,8 +5681,6 @@ export function renderTextBody(
     }
   }
 
-  // Ink above the block's top (growth-rule cells): the block moves down by
-  // it, and the extent covers the deepest placed ink.
   return { allLines, totalHeight, requiredHeight, metricOk };
   }; // end buildLayout
 
