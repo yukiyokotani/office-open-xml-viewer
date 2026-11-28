@@ -37,7 +37,7 @@ import {
 } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { formatCategoryLabel, localizedCategoryText } from '../chart-number-format.js';
+import { formatCategoryLabel, formatCategoryLabelMarked, localizedCategoryText, paintGeneratedGroups } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import {
   categoryLabelAnchorFraction,
@@ -85,7 +85,7 @@ import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
-import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
+import { chartCategories, chartCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -197,7 +197,7 @@ export function renderBarChart(
     : chart.categories;
   const secondaryCategoriesNumeric = secondaryBarSeries[0]?.categories?.length
     ? secondaryBarSeries[0].categoriesNumeric
-    : chart.categoriesNumeric;
+    : sharedCategoriesNumeric(chart.categoriesNumeric, secondaryBarSeries[0]);
 
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
@@ -207,7 +207,7 @@ export function renderBarChart(
     const own = series.categories?.[index];
     return own != null
       ? localizedCategoryText(own, series.categoriesNumeric)
-      : localizedCategoryText(cats[index] ?? '', catsNumeric);
+      : localizedCategoryText(cats[index] ?? '', sharedCategoriesNumeric(catsNumeric, series));
   };
   const n = cats.length;
   if (n === 0) return;
@@ -999,16 +999,18 @@ export function renderBarChart(
       chart.catAxisFontItalic ?? false,
     );
     for (const category of cats) {
-      const formattedCategory = formatCategoryLabel(
+      // Wrapping gets the label with its generated group separators marked.
+      const markedCategory = formatCategoryLabelMarked(
         category,
         chart.catAxisFormatCode,
         chart.date1904,
         chart.catAxisFormatDivisors,
         catsNumeric,
       );
+      const formattedCategory = paintGeneratedGroups(markedCategory);
       wrappedColumnCategories.push(wrapMeasuredText(
         ctx,
-        formattedCategory,
+        markedCategory,
         Math.max(1, slotW),
         numericCategoryMetricTolerance(formattedCategory, wrapFontPx),
       ));

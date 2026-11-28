@@ -2,7 +2,7 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
-import { formatCategoryLabel, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { formatCategoryLabelMarked, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { axisLineWidthPx } from '../axis-style.js';
@@ -151,7 +151,7 @@ export function measureChartDataTable(
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     const label = categoryBuiltinId === 14 && Number.isFinite(numeric)
       ? formatLocalizedExcelShortDate(numeric, chart.date1904)
-      : formatCategoryLabel(category, categoryFormat, chart.date1904, categoryDivisors, categoriesNumeric);
+      : formatCategoryLabelMarked(category, categoryFormat, chart.date1904, categoryDivisors, categoriesNumeric);
     return wrapMeasuredText(ctx, label, Math.max(1, categoryWidth - 4 * ptToPx));
   });
   ctx.restore();

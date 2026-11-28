@@ -464,11 +464,15 @@ pub struct ChartModel {
     /// Provenance of `categories`, which projects numbers and text alike
     /// into strings: `Some(true)` when every non-empty label is the
     /// invariant text of a number (a `<c:numCache>` / `<c:numLit>` point, or
-    /// a numeric worksheet cell of a live reference) and at least one carries
-    /// a decimal point. Its only use is painting that `.` as the host
-    /// locale's decimal separator where the label is drawn without a number
-    /// format; it selects neither text nor format. Absent: text, a mixed
-    /// range, multi-level categories, or nothing to repaint.
+    /// a numeric worksheet cell of a live `<c:*Ref>` / formula-only
+    /// `<cx:strDim type="cat">` reference) and at least one carries a decimal
+    /// point. Its only use is painting that `.` as the host locale's decimal
+    /// separator where the label is drawn without a number format; it
+    /// selects neither text nor format. Absent: text (authored strings
+    /// included), a range mixing text and number cells, a hierarchy
+    /// (`multiLvlStrRef`, several `<cx:lvl>`), or nothing to repaint. For a
+    /// box-and-whisker chart it also describes `chartex_box.categories`,
+    /// which this list mirrors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories_numeric: Option<bool>,
     pub series: Vec<ChartSeries>,
@@ -1687,7 +1691,9 @@ pub struct ChartSeries {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
     /// Provenance of this series' own `categories`, as
-    /// `ChartModel::categories_numeric` is for the shared list.
+    /// `ChartModel::categories_numeric` is for the shared list. On a series
+    /// without its own list, `Some(false)` opts it out of the shared flag: it
+    /// shares the labels by formula, but its own source is a hierarchy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories_numeric: Option<bool>,
     /// Bubble-only source provenance. A string-backed `<c:xVal>` has distinct

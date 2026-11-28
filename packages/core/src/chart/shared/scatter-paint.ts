@@ -20,6 +20,7 @@ import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from './data-labels.
 import { chartFontFamily } from './fonts.js';
 import { drawSeriesTrendlines } from './trendline.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
+import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 
 /** Whether {@link drawScatterSeriesLayer} draws a series' connecting line as
@@ -90,7 +91,9 @@ export function makeScatterSeriesLayer(
     seriesIndex: index,
     fallbackColor: chartColor(index, series),
     cats: series.categories ?? chart.categories,
-    catsNumeric: series.categories != null ? series.categoriesNumeric : chart.categoriesNumeric,
+    catsNumeric: series.categories != null
+      ? series.categoriesNumeric
+      : sharedCategoriesNumeric(chart.categoriesNumeric, series),
     pointOverrides: new Map((series.dataPointOverrides ?? []).map(point => [point.idx, point])),
   };
 }

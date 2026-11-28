@@ -139,7 +139,9 @@ export interface ChartSeries {
    */
   categories?: string[] | null;
   /** Provenance of this series' own `categories`, as
-   *  `ChartModel.categoriesNumeric` is for the shared list. */
+   *  `ChartModel.categoriesNumeric` is for the shared list. On a series
+   *  without its own list, `false` opts it out of the shared flag: it shares
+   *  the labels by formula, but its own source is a hierarchy (text). */
   categoriesNumeric?: boolean;
   /** Bubble-only provenance for a string-backed `<c:xVal>` source. Excel
    * exposes such a lone bubble series as one legend entry per point while a
@@ -858,11 +860,15 @@ export interface ChartModel {
   /**
    * Provenance of `categories`, which holds numbers and text alike as
    * strings: `true` when every non-empty label is the invariant text of a
-   * number (a `c:numCache` / `c:numLit` point, or a numeric worksheet cell)
-   * and at least one carries a decimal point. Its only use is painting that
-   * `.` as the host locale's decimal separator where the label is drawn
-   * without a number format (`localizedCategoryText`); it selects neither
-   * text nor format. Absent: text, a mixed range, or nothing to repaint.
+   * number (a `c:numCache` / `c:numLit` point, or a numeric worksheet cell
+   * of a live `c:*Ref` / formula-only `cx:strDim type="cat"` reference) and
+   * at least one carries a decimal point. Its only use is painting that `.`
+   * as the host locale's decimal separator where the label is drawn without
+   * a number format (`localizedCategoryText`); it selects neither text nor
+   * format. Absent: text (authored strings included), a range mixing text
+   * and number cells, a hierarchy, or nothing to repaint. For a
+   * box-and-whisker chart it also describes `chartexBox.categories`, which
+   * this list mirrors.
    */
   categoriesNumeric?: boolean;
   series: ChartSeries[];

@@ -4,6 +4,7 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart';
+import { sharedCategoriesNumeric } from './category-spacing.js';
 
 interface VisibilityPlan {
   keep: number[];
@@ -200,7 +201,7 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
       ...chart,
       series: chart.series.flatMap((series, seriesIndex) => {
         const effective = series.categories == null
-          ? { ...series, categories: chart.categories, categoriesNumeric: chart.categoriesNumeric }
+          ? { ...series, categories: chart.categories, categoriesNumeric: sharedCategoriesNumeric(chart.categoriesNumeric, series) }
           : series;
         const hidden = effective.sourceHidden;
         const plan = hidden && makeVisibilityPlan(hidden, pointCount(effective));

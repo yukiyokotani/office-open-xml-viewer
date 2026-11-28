@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { wrapMeasuredText } from './axis.js';
+import { formatCategoryLabelMarked } from '../chart-number-format.js';
 
 // One unit per code point keeps widths deterministic.
 const ctx = {
@@ -25,35 +26,41 @@ describe('wrapMeasuredText', () => {
     expect(wrapMeasuredText(ctx, 'aa bb\ncc', 30)).toEqual(['aa', 'bb', 'cc']);
   });
 
-  // Authored no-break spaces wrap like any space (and rejoin as U+0020), in
-  // every locale; this is the behaviour before #2346.
+  // Authored spaces wrap as before #2346 in every locale: a no-break space
+  // is a break opportunity and rejoins as U+0020, between digits too (fr-FR
+  // groups with U+202F, but an authored `1 234` is text, not a grouped
+  // number).
   it('breaks at an authored no-break space as at any other space', () => {
     for (const locale of ['en-US', 'fr-FR']) {
       for (const space of ['\u202f', '\u00a0', '\u2007']) {
         expect(inLocale(locale, () => wrapMeasuredText(ctx, `A${space}B`, 1000)), locale).toEqual(['A B']);
         expect(inLocale(locale, () => wrapMeasuredText(ctx, `aa${space}bb`, 30)), locale).toEqual(['aa', 'bb']);
+        expect(inLocale(locale, () => wrapMeasuredText(ctx, `1${space}234`, 30)), locale).toEqual(['1', '234']);
+        expect(inLocale(locale, () => wrapMeasuredText(ctx, `1${space}234`, 1000)), locale).toEqual(['1 234']);
       }
     }
-    // en-US holds nothing, digits or not.
-    expect(inLocale('en-US', () => wrapMeasuredText(ctx, '1\u202f234', 30))).toEqual(['1', '234']);
   });
 
-  // fr-FR groups with U+202F: the separator a formatter wrote between digits
-  // is neither a break opportunity nor rewritten.
-  it('holds the host locale group separator between digits', () => {
+  // Only a separator the number formatter generated is held, wherever the
+  // label came from; fr-FR paints it as U+202F.
+  it('holds a generated group separator and paints the host symbol', () => {
+    const marked = formatCategoryLabelMarked('1234.5', '#,##0.0');
     const grouped = '1\u202f234,5';
-    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, grouped, 1000))).toEqual([grouped]);
-    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, `ab ${grouped}`, 70))).toEqual(['ab', grouped]);
-    // Another space code point is not fr-FR's separator.
-    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, '1\u00a0234', 30))).toEqual(['1', '234']);
+    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, formatCategoryLabelMarked('1234.5', '#,##0.0'), 1000))).toEqual([grouped]);
+    expect(inLocale('fr-FR', () => wrapMeasuredText(ctx, `ab ${formatCategoryLabelMarked('1234.5', '#,##0.0')}`, 70))).toEqual(['ab', grouped]);
+    // en-US: the mark paints as `,`, which was never a break opportunity.
+    expect(inLocale('en-US', () => wrapMeasuredText(ctx, marked, 1000))).toEqual(['1,234.5']);
   });
 
   it('never splits beside a held separator when a token is split by code point', () => {
-    const lines = inLocale('fr-FR', () => wrapMeasuredText(ctx, '1\u202f234,5', 20));
+    const lines = inLocale('fr-FR', () => wrapMeasuredText(ctx, formatCategoryLabelMarked('1234.5', '#,##0.0'), 20));
     expect(lines.join('')).toBe('1\u202f234,5');
     for (const line of lines) {
       expect(line.startsWith('\u202f') || line.endsWith('\u202f'), JSON.stringify(lines)).toBe(false);
     }
+    // A `,` group splits by code point exactly as an unmarked label does.
+    expect(inLocale('en-US', () => wrapMeasuredText(ctx, formatCategoryLabelMarked('1234.5', '#,##0.0'), 20)))
+      .toEqual(inLocale('en-US', () => wrapMeasuredText(ctx, '1,234.5', 20)));
   });
 
   it('keeps unbroken text unchanged', () => {

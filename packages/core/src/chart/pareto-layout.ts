@@ -18,9 +18,14 @@ export interface ParetoLayout {
   /** Reordered series whose values are the cumulative 0..1 fractions. */
   series: ChartSeries;
   categories: string[];
+  /** Provenance of `categories` (`ChartModel.categoriesNumeric`): `true`
+   * only when every list that supplied a label is numeric. */
+  categoriesNumeric: boolean | undefined;
 }
 
 export interface ParetoLayoutOptions {
+  /** `categoriesNumeric` of the `chartCategories` argument. */
+  chartCategoriesNumeric?: boolean;
   /** Owner-backed Pareto bars sort frequencies; a standalone paretoLine does not. */
   sortDescending?: boolean;
   /** ChartEx aggregation preserves named categories lacking a numeric point. */
@@ -113,8 +118,21 @@ export function planParetoLayout(
   const newIndexBySource = new Map(
     sourceIndices.map((sourceIndex, newIndex) => [sourceIndex, newIndex]),
   );
-  const categories = sourceIndices.map(index => series.categories?.[index]
-    ?? chartCategories[index] ?? String(index + 1));
+  // The labels come per point from the series' own list, else the chart's
+  // (else the generated index); their provenance is that of the lists used.
+  let fromSeries = false;
+  let fromChart = false;
+  const categories = sourceIndices.map(index => {
+    const own = series.categories?.[index];
+    if (own != null) { fromSeries = true; return own; }
+    const shared = chartCategories[index];
+    if (shared != null) { fromChart = true; return shared; }
+    return String(index + 1);
+  });
+  const categoriesNumeric = (fromSeries || fromChart)
+    && (!fromSeries || series.categoriesNumeric === true)
+    && (!fromChart || options.chartCategoriesNumeric === true)
+    ? true : undefined;
   const values = sourceIndices.map(index => {
     const value = series.values[index];
     return value != null && Number.isFinite(value) && value >= 0 ? value : null;
@@ -132,6 +150,7 @@ export function planParetoLayout(
   const reordered = {
     ...series,
     categories,
+    categoriesNumeric,
     catFormatCodes: reorderNullable(series.catFormatCodes, sourceIndices),
     dataPointColors: reorderNullable(series.dataPointColors, sourceIndices),
     dataLabelColors: reorderNullable(series.dataLabelColors, sourceIndices),
@@ -148,6 +167,7 @@ export function planParetoLayout(
   return {
     points,
     categories,
+    categoriesNumeric,
     orderedSeries: {
       ...reordered,
       values,

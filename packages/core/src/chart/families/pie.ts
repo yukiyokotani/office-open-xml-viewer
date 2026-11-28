@@ -40,6 +40,7 @@ import { chartStyleLineDecision } from '../style-paint.js';
 
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { localizedCategoryText } from '../chart-number-format.js';
+import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 import { resolveDataLabelPlacement, type DataLabelRect } from '../data-label-layout.js';
 
@@ -81,7 +82,7 @@ const LEGACY_PIE_INSIDE_END_RADIUS_FRAC = 0.88;
 function pieCategoriesNumeric(chart: ChartModel, series: ChartSeries): boolean | undefined {
   return series.categories && series.categories.length > 0
     ? series.categoriesNumeric
-    : chart.categoriesNumeric;
+    : sharedCategoriesNumeric(chart.categoriesNumeric, series);
 }
 
 function pieInsideLabelRadius(position: string, innerR: number, outerR: number): number {

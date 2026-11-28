@@ -737,6 +737,29 @@ mod tests {
         assert_eq!(chart.categories_numeric, None);
         assert_eq!(chart.series[1].categories_numeric, Some(true));
 
+        // The same formula: the hierarchy series reuses the shared labels
+        // (no second resolution) but opts out of their numeric provenance.
+        let same_hierarchy = r#"<c:multiLvlStrRef><c:f>S!$A$1:$A$3</c:f></c:multiLvlStrRef>"#;
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(reference, same_hierarchy, Some(&mut numbers));
+        assert_eq!(chart.categories, labels);
+        assert_eq!(chart.categories_numeric, Some(true));
+        assert_eq!(chart.series[0].categories_numeric, None);
+        assert_eq!(chart.series[1].categories, None);
+        assert_eq!(chart.series[1].categories_numeric, Some(false));
+        assert_eq!(numbers.resolutions, 1);
+        // Two numeric sources over one formula simply share.
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(reference, reference, Some(&mut numbers));
+        assert_eq!(chart.series[1].categories, None);
+        assert_eq!(chart.series[1].categories_numeric, None);
+
         let mut mixed = WorksheetColumn {
             second_is_number: false,
             resolutions: 0,

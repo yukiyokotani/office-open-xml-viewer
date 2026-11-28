@@ -147,6 +147,17 @@ export function chartCategories(chart: ChartModel): string[] {
   return n > 0 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [];
 }
 
+/** Provenance of a shared category list as one series paints from it:
+ * `shared` (the list's own flag), unless the series opted out. A series
+ * without its own list carries `categoriesNumeric: false` when it shares the
+ * labels by formula but its own source is a hierarchy, whose labels are text. */
+export function sharedCategoriesNumeric(
+  shared: boolean | undefined,
+  series: { categoriesNumeric?: boolean } | null | undefined,
+): boolean | undefined {
+  return series?.categoriesNumeric === false ? undefined : shared;
+}
+
 /** Provenance of the list {@link chartCategories} returns (the
  * `categoriesNumeric` of that same list), for `localizedCategoryText`. */
 export function chartCategoriesNumeric(chart: ChartModel): boolean | undefined {

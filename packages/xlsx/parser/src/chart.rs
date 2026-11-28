@@ -597,10 +597,12 @@ impl ooxml_common::chart::ChartReferenceResolver for XlsxChartReferenceResolver<
     fn resolve_strings_with_kind(&mut self, formula: &str) -> Option<(Vec<String>, bool)> {
         self.resolve_cells(formula).map(|(formula, resolved)| {
             self.visibility_cache.insert(formula, resolved.hidden);
+            // A cell that projects to "" (blank, an empty string, a formula
+            // cached as "") labels nothing: neither text nor a number.
             let numbers = !resolved
                 .values
                 .iter()
-                .any(|value| matches!(value, ReferencedCellValue::Text(_)));
+                .any(|value| matches!(value, ReferencedCellValue::Text(text) if !text.is_empty()));
             let values = resolved
                 .values
                 .into_iter()
@@ -2372,10 +2374,10 @@ mod worksheet_reference_tests {
     // integer one does, down to the last admitted cell.
     #[test]
     fn category_provenance_charges_the_reference_budget_once() {
-        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:numRef><c:f>'التقرير'!$A$2:$A$4</c:f></c:numRef></c:cat><c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="10"/><c:axId val="100"/></c:barChart><c:catAx><c:axId val="10"/><c:axPos val="b"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:numRef><c:f>'التقرير'!$A$2:$A$6</c:f></c:numRef></c:cat><c:val><c:numLit><c:ptCount val="5"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="10"/><c:axId val="100"/></c:barChart><c:catAx><c:axId val="10"/><c:axPos val="b"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
         let data = |last: &str| {
             format!(
-                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="A2"><v>1</v></c></row><row r="3"><c r="A3"><v>3</v></c></row><row r="4"><c r="A4"><v>{last}</v></c></row></sheetData></worksheet>"#
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="A2"><v>1</v></c></row><row r="3"><c r="A3"><v>3</v></c></row><row r="4"><c r="A4"><v>{last}</v></c></row><row r="5"><c r="A5" t="str"><f>""</f><v></v></c></row><row r="6"><c r="A6" t="inlineStr"><is><t></t></is></c></row></sheetData></worksheet>"#
             )
         };
 
@@ -2383,7 +2385,7 @@ mod worksheet_reference_tests {
         // what they charge is the cost of resolving the labels alone.
         let mut whole = WorksheetReferenceSession::default();
         let chart = load_model_in_session(chart_xml, &data("4"), &mut whole);
-        assert_eq!(chart.categories, vec!["1", "3", "4"]);
+        assert_eq!(chart.categories, vec!["1", "3", "4", "", ""]);
         assert_eq!(chart.categories_numeric, None);
         let charged =
             crate::worksheet_reference::MAX_TOTAL_REFERENCE_CELLS - whole.remaining_cells();
@@ -2392,7 +2394,9 @@ mod worksheet_reference_tests {
         // Exactly that budget admits the same range with a decimal value.
         let mut exact = WorksheetReferenceSession::with_remaining_cells(charged);
         let chart = load_model_in_session(chart_xml, &data("4.5"), &mut exact);
-        assert_eq!(chart.categories, vec!["1", "3", "4.5"]);
+        // A5 (a formula cached as "") and A6 (an empty inline string) project
+        // to "": they label nothing and do not make the list textual.
+        assert_eq!(chart.categories, vec!["1", "3", "4.5", "", ""]);
         assert_eq!(chart.categories_numeric, Some(true));
         assert_eq!(exact.remaining_cells(), 0);
     }

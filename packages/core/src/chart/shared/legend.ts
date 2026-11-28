@@ -8,6 +8,7 @@ import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { localizedCategoryText } from '../chart-number-format.js';
+import { sharedCategoriesNumeric } from '../category-spacing.js';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
@@ -586,7 +587,8 @@ export function buildLegendEntries(
     // list, which is what every caller that names a chart passes.
     const catsNumeric = first?.categories != null
       ? first.categoriesNumeric
-      : chart && chartCategories === chart.categories ? chart.categoriesNumeric : undefined;
+      : chart && chartCategories === chart.categories
+        ? sharedCategoriesNumeric(chart.categoriesNumeric, first) : undefined;
     const sourceSeriesIndex = chart && first
       ? Math.max(0, chartSeriesSourceIndex(chart, first))
       : 0;

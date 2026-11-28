@@ -20,7 +20,15 @@ import { groupDigits, hostLocale, hostNumberSymbols } from '../number-symbols';
 const localizedShortDateFormatters = new Map<string, Intl.DateTimeFormat>();
 
 /** Excel built-in number format 14 is locale-sensitive rather than the
- * invariant `m/d/yy` pattern stored in a chart cache. */
+ * invariant `m/d/yy` pattern stored in a chart cache.
+ *
+ * The default locale is `hostLocale()`: the main thread's, which a worker
+ * adopts from its requests. This is deliberate, and the one place where
+ * worker-mode output differs from what it was before #2346: worker mode must
+ * paint what main mode paints for the same page. Reading the worker realm's
+ * own `navigator.language` instead painted `1/2/2025` in worker mode for a
+ * page whose main mode painted `02/01/2025` (fr-FR). Main-mode output is
+ * unchanged. */
 export function formatLocalizedExcelShortDate(
   serial: number,
   date1904 = false,
@@ -124,6 +132,35 @@ export function formatChartValWithCode(
    *  Part 3 §19.346), exactly as worksheet cells apply it. */
   divisors?: readonly number[] | null,
 ): string {
+  return paintGeneratedGroups(formatChartValWithCodeMarked(v, code, date1904, divisors));
+}
+
+/**
+ * Stands in for a group separator the formatter generated, until the label is
+ * painted or wrapped. U+0000 cannot occur in authored text (XML forbids it),
+ * so a marked label tells its generated separators from every authored
+ * character, a space of the same code point included. Label wrapping
+ * (`wrapMeasuredText`) holds a grouped number together at exactly these
+ * positions and nowhere else; everything else replaces the mark with the host
+ * group symbol at once.
+ */
+export const GENERATED_GROUP_MARK = String.fromCharCode(0);
+
+/** `marked` with each generated group separator painted as the host symbol. */
+export function paintGeneratedGroups(marked: string): string {
+  return marked.includes(GENERATED_GROUP_MARK)
+    ? marked.split(GENERATED_GROUP_MARK).join(hostNumberSymbols().group)
+    : marked;
+}
+
+/** {@link formatChartValWithCode} with generated group separators left as
+ * {@link GENERATED_GROUP_MARK}. */
+function formatChartValWithCodeMarked(
+  v: number,
+  code: string | null | undefined,
+  date1904: boolean,
+  divisors: readonly number[] | null | undefined,
+): string {
   // Absent `code`, or the reserved "General" keyword (ECMA-376 §18.8.30), both
   // mean the General number format. LibreOffice charts emit
   // `<c:numFmt formatCode="General">`; tokenizing it as a literal pattern would
@@ -174,7 +211,8 @@ export function formatChartValWithCode(
  * the one difference is that the invariant text of a number (`"1.2"`) paints
  * its `.` as the host locale's decimal separator. Raw number text carries no
  * group separator. Text categories, unknown provenance (hand-built models,
- * ChartEx, multi-level categories) and every en-US label are returned as is.
+ * authored ChartEx strings, hierarchies) and every en-US label are returned
+ * as is.
  * A label formatted through a code needs none of this: the formatter paints
  * the host separators itself.
  */
@@ -208,6 +246,19 @@ export function formatCategoryLabel(
    *  used only where no code applies ({@link localizedCategoryText}). */
   numeric?: boolean | null,
 ): string {
+  return paintGeneratedGroups(formatCategoryLabelMarked(raw, code, date1904, divisors, numeric));
+}
+
+/** {@link formatCategoryLabel} for a label handed to `wrapMeasuredText`:
+ * the same text, with the group separators the number format generated left
+ * as {@link GENERATED_GROUP_MARK} so wrapping can hold them. */
+export function formatCategoryLabelMarked(
+  raw: string,
+  code: string | null | undefined,
+  date1904 = false,
+  divisors?: readonly number[] | null,
+  numeric?: boolean | null,
+): string {
   if (!code) return localizedCategoryText(raw, numeric);
   // Only numeric-looking categories are formatted. `Number('')` and
   // `Number('  ')` are 0 (falsely finite), so reject blank / whitespace text
@@ -215,7 +266,7 @@ export function formatCategoryLabel(
   if (raw.trim() === '') return raw;
   const num = Number(raw);
   if (!Number.isFinite(num)) return raw;
-  return formatChartValWithCode(num, code, date1904, divisors);
+  return formatChartValWithCodeMarked(num, code, date1904, divisors);
 }
 
 /** The divisor of numeric section `index`: a finite positive factor, else 1. */
@@ -438,7 +489,8 @@ function formatNumericPattern(value: number, pattern: string): string {
   // `,` and `.` in the code stand for the host locale's group and decimal
   // separators (ECMA-376 §18.8.30; number-symbols.ts), as for worksheet cells.
   const symbols = hostNumberSymbols();
-  const withSeparators = thousands ? groupDigits(paddedInts, symbols.group) : paddedInts;
+  // The group separator stays a mark until the label is painted or wrapped.
+  const withSeparators = thousands ? groupDigits(paddedInts, GENERATED_GROUP_MARK) : paddedInts;
   if (fracDigits === 0) return withSeparators;
   return `${withSeparators}${symbols.decimal}${fracs.padEnd(fracDigits, '0')}`;
 }
@@ -446,5 +498,5 @@ function formatNumericPattern(value: number, pattern: string): string {
 /** The value of a mantissa {@link formatNumericPattern} painted. */
 function mantissaValue(text: string): number {
   const symbols = hostNumberSymbols();
-  return Number(text.split(symbols.group).join('').replace(symbols.decimal, '.'));
+  return Number(text.split(GENERATED_GROUP_MARK).join('').replace(symbols.decimal, '.'));
 }

@@ -1575,7 +1575,14 @@ pub(super) fn parse_classic_impl(
                         || (own_formula.is_some()
                             && own_formula.as_deref() == shared_category_formula.as_deref()));
                 if shares_chart_categories {
-                    (None, None)
+                    // Formula dedup reuses the shared labels without another
+                    // resolution, but not their provenance: a hierarchy
+                    // source stays text (`Some(false)` opts this series out
+                    // of the shared flag).
+                    let hierarchy_over_numbers = series_position > 0
+                        && categories_numeric == Some(true)
+                        && source_is_multi_level(*ser, own_category_tag);
+                    (None, hierarchy_over_numbers.then_some(false))
                 } else {
                     let has_own_source = ser.children().any(|node| {
                         node.is_element() && node.tag_name().name() == own_category_tag

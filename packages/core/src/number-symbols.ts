@@ -22,6 +22,13 @@
 // `localizedCategoryText` (chart-number-format.ts), keyed by the provenance
 // the parser records for that list (`categoriesNumeric`).
 //
+// One intended difference from earlier worker-mode output: built-in short
+// dates (format 14) follow the adopted main-thread locale too. Worker mode
+// must paint what main mode paints for the same page; before, a fr-FR page
+// painted `02/01/2025` in main mode and `1/2/2025` in worker mode, because
+// the worker read its own realm's `navigator.language`. Main-mode output is
+// unchanged.
+//
 // Library policy and its limits:
 // - Only the two symbols are localized. Digits stay ASCII and groups stay
 //   three digits wide: the symbols come from the locale's Latin-digit

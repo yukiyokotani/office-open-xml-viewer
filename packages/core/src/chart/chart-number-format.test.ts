@@ -303,8 +303,11 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
   });
 });
 
-describe('built-in short dates follow the adopted host locale', () => {
-  it('defaults to the locale a worker adopted, not its own navigator', async () => {
+// Intentional difference from pre-#2346 worker output: main-mode parity. A
+// worker realm's own navigator (en-US here) is not the page's locale; the
+// worker paints what the main thread (fr-FR) paints for the same page.
+describe('built-in short dates: worker mode paints what main mode paints', () => {
+  it('uses the main-thread locale a worker adopted, not the worker realm\'s navigator (main-mode parity)', async () => {
     vi.resetModules();
     vi.stubGlobal('navigator', { language: 'en-US' });
     try {

@@ -15,6 +15,8 @@ import originMain from './category-separators.origin-main.json';
 //   category-separators.origin-main.json;
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
+// - authored text (no numbers, no formats) paints under fr-FR exactly what
+//   origin/main painted under fr-FR, wrapping included;
 // - a text category that merely looks like a number is not repainted;
 // - font demand (`chartPaintTexts`) covers every character painted.
 
@@ -150,8 +152,15 @@ interface Site {
   fr: string[];
   /** The labels go through a number format, so provenance plays no part. */
   formatted?: boolean;
+  /** Authored text only: fr-FR must paint exactly what origin/main painted
+   * under fr-FR (frozen as `frSites`). */
+  authored?: boolean;
+  /** `false`: fr-FR keeps some raw `.` on purpose, so it is checked against
+   * `fr` alone and not by mapping its separators back. */
+  frInvariant?: boolean;
 }
 
+const AUTHORED_DIGITS = ['1 234 567 890', '123 456', '2 345 678 901', '234 567', 'C', 'D', 'E', 'F'];
 const WRAPPED = ['North America', 'Region', 'South Asia', 'Pacific', 'East', 'West', 'Mid', 'Up'];
 
 const sites: Site[] = [
@@ -238,8 +247,89 @@ const sites: Site[] = [
       categories: ['North\u00a0America\u00a0Region', 'South\u202fAsia\u2007Pacific', 'East', 'West', 'Mid', 'Up'],
       series: [series({ values: [1, 2, 3, 4, 5, 6] })],
     }),
+    authored: true,
     en: WRAPPED,
     fr: WRAPPED,
+  },
+  {
+    // fr-FR groups with U+202F, but authored text is not a grouped number:
+    // a space between digits wraps as in every other locale.
+    name: 'column axis wrapping authored digit-space-digit text',
+    authored: true,
+    chart: model({
+      categories: ['1\u202f234\u202f567\u202f890\u202f123\u202f456', '2\u00a0345\u00a0678\u00a0901\u00a0234\u00a0567', 'C', 'D', 'E', 'F'],
+      series: [series({ values: [1, 2, 3, 4, 5, 6] })],
+    }),
+    en: AUTHORED_DIGITS,
+    fr: AUTHORED_DIGITS,
+  },
+  {
+    // The group separators a number format generates stay with their
+    // digits; the format's own literal space is a break opportunity.
+    name: 'column axis wrapping a grouped number',
+    formatted: true,
+    chart: model({
+      categories: ['1234567', '2345678', '3', '4', '5', '6'], categoriesNumeric: true,
+      catAxisFormatCode: '#,##0" units sold today"',
+      series: [series({ values: [1, 2, 3, 4, 5, 6] })],
+    }),
+    en: ['1,234,567', '2,345,678'],
+    fr: ['1\u202f234\u202f567', '2\u202f345\u202f678'],
+  },
+  {
+    // A series that shares the chart's labels but opted out of their numeric
+    // provenance (a hierarchy source over the same formula) paints them raw.
+    name: 'column point labels of a series opted out of the shared provenance',
+    chart: model({
+      categories: ['1.2', '2.5'], categoriesNumeric: true, catAxisHidden: true,
+      series: [
+        series({ seriesDataLabels: labelled }),
+        series({ name: 'S2', seriesDataLabels: labelled, categoriesNumeric: false }),
+      ],
+    }),
+    en: ['1.2', '1.2', '2.5', '2.5'],
+    fr: ['1,2', '1.2', '2,5', '2.5'],
+    frInvariant: false,
+  },
+  {
+    name: 'ChartEx waterfall axis',
+    chart: model({ chartType: 'waterfall', categories: ['1.2', '2.5'], categoriesNumeric: true }),
+    en: ['1.2', '2.5'],
+    fr: ['1,2', '2,5'],
+  },
+  {
+    name: 'ChartEx funnel labels',
+    chart: model({ chartType: 'funnel', categories: ['1.2', '2.5'], categoriesNumeric: true }),
+    en: ['1.2', '2.5'],
+    fr: ['1,2', '2,5'],
+  },
+  {
+    name: 'ChartEx box-and-whisker axis',
+    chart: model({
+      chartType: 'boxWhisker', categories: ['1.25'], categoriesNumeric: true,
+      series: [series({ values: [] })],
+      chartexBox: {
+        categories: ['1.25'],
+        series: [{
+          name: 'S1', color: '4472C4', valuesByCategory: [[1, 2, 3, 4, 5]],
+          meanMarker: false, meanLine: false, showOutliers: false, showNonoutliers: false,
+          quartileMethod: 'inclusive',
+        }],
+      },
+    }),
+    en: ['1.25'],
+    fr: ['1,25'],
+  },
+  {
+    // Sorted Pareto bars: the reordered labels keep the provenance of the
+    // list they came from.
+    name: 'ChartEx Pareto axis',
+    chart: model({
+      chartType: 'pareto', categories: ['1.25', '2.75'], categoriesNumeric: true, valMax: undefined,
+      series: [series({ values: [3, 5] })],
+    }),
+    en: ['2.75', '1.25'],
+    fr: ['2,75', '1,25'],
   },
 ];
 
@@ -257,6 +347,8 @@ describe('chart category text: separators only (#2346)', () => {
       writeFileSync(captureTo, `${JSON.stringify({
         capturedFrom: process.env.CHART_CATEGORY_FIXTURE_REVISION,
         sites: Object.fromEntries(sites.map(site => [site.name, records(inLocale('en-US', () => render(site.chart)).labels)])),
+        frSites: Object.fromEntries(sites.filter(site => site.authored)
+          .map(site => [site.name, records(inLocale('fr-FR', () => render(site.chart)).labels)])),
       })}\n`);
     });
     return;
@@ -271,7 +363,13 @@ describe('chart category text: separators only (#2346)', () => {
       const categoryLabels = new Set(site.en);
       expect(en.map(entry => entry.text).filter(text => categoryLabels.has(text))).toEqual(site.en);
       // fr-FR: the same labels in the same places; only separators differ.
-      expect(fr.map(entry => ({ ...entry, text: invariant(entry.text) }))).toEqual(en);
+      if (site.frInvariant !== false) {
+        expect(fr.map(entry => ({ ...entry, text: invariant(entry.text) }))).toEqual(en);
+      }
+      // Authored text: fr-FR is origin/main's fr-FR output, unchanged.
+      if (site.authored) {
+        expect(records(fr)).toEqual((originMain.frSites as Record<string, unknown>)[site.name]);
+      }
       const localized = new Set(site.fr);
       expect(fr.map(entry => entry.text).filter(text => localized.has(text))).toEqual(site.fr);
     });

@@ -79,6 +79,7 @@ import {
   categoryMinorGridlineFractions,
   categoryLabelOffsetPx,
   categoryPositionFraction,
+  sharedCategoriesNumeric,
 } from './category-spacing.js';
 import {
   buildThreeDAreaStripMeshes,
@@ -1463,7 +1464,9 @@ function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: numb
   const own = series.categories?.[index];
   if (own != null) return localizedCategoryText(own, series.categoriesNumeric);
   const shared = chart.categories[index];
-  return shared != null ? localizedCategoryText(shared, chart.categoriesNumeric) : `${index + 1}`;
+  return shared != null
+    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series))
+    : `${index + 1}`;
 }
 
 /** The category list a 3-D pie legend paints (the first series' own
@@ -1472,7 +1475,9 @@ function threeDPieLegendCategories(chart: ChartModel): readonly string[] {
   const first = chart.series[0];
   const own = first?.categories?.length ? first.categories : null;
   const list = own ?? chart.categories;
-  const numeric = own ? first?.categoriesNumeric : chart.categoriesNumeric;
+  const numeric = own
+    ? first?.categoriesNumeric
+    : sharedCategoriesNumeric(chart.categoriesNumeric, first);
   return numeric === true ? list.map(label => localizedCategoryText(label, true)) : list;
 }
 
@@ -4953,7 +4958,7 @@ function renderPie(
   });
   const categoriesNumeric = series.categories?.length
     ? series.categoriesNumeric
-    : chart.categoriesNumeric;
+    : sharedCategoriesNumeric(chart.categoriesNumeric, series);
   simpleLegend(ctx, {
     ...chart,
     categories,
