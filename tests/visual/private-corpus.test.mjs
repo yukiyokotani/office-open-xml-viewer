@@ -1436,6 +1436,17 @@ test('a locked stale registration blocks only destinations in the directory of i
       );
     }
     assert.equal(existsSync(join(scratch, 'elsewhere/target')), false);
+    // A dangling link at a locked registration's own path counts as missing
+    // and, being a symlink, blocks every destination too.
+    git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'leaf'), revision);
+    git(candidate, 'worktree', 'lock', join(scratch, 'leaf'));
+    renameSync(join(scratch, 'leaf'), join(scratch, 'leaf-moved'));
+    symlinkSync(join(scratch, 'elsewhere/new-parent/target'), join(scratch, 'leaf'));
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'elsewhere/new-parent/target'), base: revision }),
+      /stale worktree registration/,
+    );
+    assert.equal(existsSync(join(scratch, 'elsewhere/new-parent')), false);
     assert.throws(
       () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'old-parent/kept/x'), base: revision }),
       /dangling symlink/,

@@ -177,8 +177,16 @@ export function createBaselineWorktree({ source, destination: requested, base })
     }
     return false;
   };
+  // Following stat: a dangling link at the registered path is missing.
+  const resolvesToDirectory = (path) => {
+    try {
+      return statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   const stale = records()
-    .filter(({ path, prunable, locked }) => (prunable || !exists(path))
+    .filter(({ path, prunable, locked }) => (prunable || !resolvesToDirectory(path))
       && (!locked || throughSymlink(path) || anchor(path) === anchor(destination)))
     .map(({ path }) => path);
   if (stale.length > 0) {
