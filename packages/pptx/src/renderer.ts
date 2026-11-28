@@ -5126,10 +5126,11 @@ export function renderTextBody(
   // `vert`/`vert270` (whose spec meaning IS to rotate every glyph), keeping those
   // paths byte-identical.
   eaVertUpright = false,
-  // Table rows measure with the painted line box (1.2 × size per line when
-  // lnSpc is omitted). Only cells that keep renderTable's earlier rule
-  // (rotated text measured by its box, ODF tables) pass false for a positive
-  // row and measure an omitted-lnSpc line by its glyph size.
+  // Table rows measure with the painted line box (when lnSpc is omitted,
+  // 1.2 × size per line, or the natural box of an explicit
+  // compatLnSpc="0"). Only cells that keep renderTable's earlier rule pass
+  // false for a positive row and, without spAutoFit, measure an
+  // omitted-lnSpc line by its glyph size.
   measureNaturalLineSpacing = measureOnly,
   // renderTable's per-cell inputs (TableCellText). Only the cell's own flat
   // layout uses them: rotated, stacked and warped re-entries, and any other
@@ -5750,8 +5751,10 @@ export function renderTextBody(
   // PowerPoint behaviour; ECMA-376 §21.1.3.18 only defines the row height).
   // Returns padding + laid-out text height.
   if (measureOnly) {
-    // A growth-rule table cell holds its line boxes, and below the last one
-    // the last line's natural descent where that reaches further: PowerPoint
+    // A growth-rule table cell holds its line boxes. On the reference-metric
+    // line model it also holds, below the last box, the last line's natural
+    // descent where that reaches further (on the ordinary model
+    // metricBlockAnchorHeight is requiredHeight, so only the boxes count): PowerPoint
     // for Mac control6 (Arial 20pt, a:tr@h 24pt, zero margins) grows two
     // lines at exact 16pt to 32.55pt, the two 16pt boxes less the last
     // line's spaced descent (4pt) plus its natural one (4.555pt), the same
@@ -8146,10 +8149,12 @@ export function renderTableWithLayoutMemo(
   // line of a positive row by its glyph size, and spread a merged cell's
   // deficit evenly over its rows:
   // - a cell that is not effectively horizontal (isHorizontalCellVert, the
-  //   same admission as the horizontal clip below): rotated and stacked
-  //   bodies measure by their box width, which is not their laid-out extent,
-  //   and the PowerPoint controls cover horizontal text only, so
-  //   mongolianVert, padded vertical tokens and unknown values stay too;
+  //   same admission as the horizontal clip below). The supported rotated
+  //   and stacked tokens (vert, eaVert, vert270, wordArtVert,
+  //   wordArtVertRtl) measure by their box width, which is not their
+  //   laid-out extent; mongolianVert, padded tokens and unknown values are
+  //   laid out and measured as flat text, but the PowerPoint controls cover
+  //   horizontal text only, so they keep the earlier rule too;
   // - every cell of a table whose row heights are fixed or minimum heights
   //   of its producer's model (`rowHeightRule: 'fixedUnlessSlack'` on the
   //   table, or `rc.tableRowHeightRule` for every table of a slide, set from
@@ -8178,9 +8183,11 @@ export function renderTableWithLayoutMemo(
   // (tableParagraphLayout).
   const sizingInput = (earlierRule: boolean): TableCellText | undefined =>
     earlierRule ? undefined : { layouts: { memo, record: true }, paintedLineBox: true };
+  // Shrink-to-fit cells are not sized by rows (they shrink instead), so they
+  // keep their own paint geometry too.
   const paintInput = (body: TextBody): TableCellText => ({
     layouts: { memo, record: false },
-    ...(keepsEarlierRule(body) ? {} : { paintedLineBox: true }),
+    ...(keepsEarlierRule(body) || body.shrinkOnOverflow ? {} : { paintedLineBox: true }),
   });
   const sizingTextColor = (cell: TableCell, earlierRule: boolean): string | null =>
     !earlierRule && cell.textColor ? hexToRgba(cell.textColor) : null;

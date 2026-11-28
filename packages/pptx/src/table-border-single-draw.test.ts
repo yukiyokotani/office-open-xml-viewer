@@ -1117,6 +1117,35 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
+  it('keeps a shrink-to-fit cell on its own paint geometry under the default rule', () => {
+    // Row sizing skips shrink-to-fit cells, so their paint keeps the
+    // ordinary placement too: 20pt text at exact 16pt with 18pt glyph ink
+    // seats its baseline at the ink top (18pt), as outside a table, not at
+    // the 12.8pt line-box baseline with the ink 5.2pt above the row.
+    const textBody = {
+      verticalAnchor: 't', shrinkOnOverflow: true,
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: { type: 'pts', val: 16 },
+        runs: [{ type: 'text', text: 'x', fontSize: 20, fontFamily: 'No Reference Metrics Face' }],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'norm',
+    } as unknown as TextBody;
+    const t = tableOf([[cell({ textBody })]], [COL]);
+    t.rows[0].height = 24 * EMU;
+    t.height = 24 * EMU;
+    const ink = { ascent: 8, descent: 2, inkAscent: 18, inkDescent: 2 };
+    const inTable = makeRecordingCtx(undefined, ink);
+    renderTable(inTable.ctx, t, SCALE);
+    const inShape = makeRecordingCtx(undefined, ink);
+    renderTextBody(inShape.ctx, textBody, 0, 0, COL * SCALE, 24, SCALE);
+    expect(inTable.texts.map(({ text, y }) => [text, y])).toEqual(inShape.texts.map(({ text, y }) => [text, y]));
+    expect(inTable.texts[0]!.y).toBeCloseTo(18, 5);
+  });
+
   it('measures an earlier-rule cell with the earlier sizing input', () => {
     // A two-column body (numCol=2) keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's
