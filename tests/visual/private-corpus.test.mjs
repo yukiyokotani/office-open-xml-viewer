@@ -852,7 +852,7 @@ test('the baseline worktree command creates a new worktree at the base and overw
     // A specimen the candidate cannot read leaves no worktree behind.
     rmSync(join(candidate, 'packages/xlsx/public/corpus/new.xlsx'));
     symlinkSync(join(candidate, corpus, 'old.pptx'), join(candidate, 'packages/xlsx/public/corpus/new.xlsx'));
-    assert.throws(() => create('unreadable'), /ELOOP/);
+    assert.throws(() => create('unreadable'), /not a regular file/);
     assert.equal(existsSync(join(scratch, 'unreadable')), false);
     rmSync(join(candidate, 'packages/xlsx/public/corpus/new.xlsx'));
     put('packages/xlsx/public/corpus/new.xlsx', 'new');
@@ -1063,7 +1063,7 @@ test('a named pipe or symlink in place of an input or an output is refused witho
     });
     assert.equal(child.error, undefined, `must not block on a pipe: ${child.stderr}`);
     assert.match(child.stdout, /input pipe: .*not a regular file/, child.stderr);
-    assert.match(child.stdout, /input symlink: ELOOP/, child.stderr);
+    assert.match(child.stdout, /input symlink: self-VRT input is not a regular file/, child.stderr);
     assert.match(child.stdout, /manifest pipe: .*non-regular file/, child.stderr);
     assert.match(child.stdout, /image pipe: .*non-regular file/, child.stderr);
   } finally {
@@ -1306,6 +1306,19 @@ test('the baseline command refuses paths inside the candidate and registered pat
     );
     assert.equal(registrations(), 2);
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /real\/nested\/baseline\n/);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('the checked reader refuses a symlink to a regular file without relying on O_NOFOLLOW', async () => {
+  const { readRegularFile } = await import('./checked-read.mjs');
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'selfvrt-link-')));
+  try {
+    writeFileSync(join(scratch, 'target.pptx'), 'bytes');
+    symlinkSync(join(scratch, 'target.pptx'), join(scratch, 'link.pptx'));
+    assert.throws(() => readRegularFile(join(scratch, 'link.pptx')), /not a regular file/);
+    assert.equal(readRegularFile(join(scratch, 'target.pptx')).toString(), 'bytes');
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -79,6 +79,11 @@ function isInside(path, root) {
   }
 }
 
+// Git prints registrations with forward slashes on every platform.
+function slashed(path) {
+  return path.replaceAll('\\', '/');
+}
+
 export function createBaselineWorktree({ source, destination: requested, base }) {
   // A `..` component is resolved lexically by path.resolve but through
   // symlinks by Git, so the two could disagree on the destination: refuse it.
@@ -113,9 +118,9 @@ export function createBaselineWorktree({ source, destination: requested, base })
   }
   const copies = changes.map(([, path]) => ({ path, data: readRegularFile(join(from, path)) }));
   const registered = () => git(from, 'worktree', 'list', '--porcelain', '-z').split('\0')
-    .filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
+    .filter((field) => field.startsWith('worktree ')).map((field) => slashed(field.slice('worktree '.length)));
   // Git records the canonical path; the parent may not exist yet.
-  const canonical = () => canonicalPath(destination);
+  const canonical = () => slashed(canonicalPath(destination));
   // A moved worktree keeps its registration at the old path; never create
   // (or later roll back) a destination Git already has registered.
   if (registered().includes(canonical())) {

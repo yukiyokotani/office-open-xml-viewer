@@ -9,6 +9,8 @@ import {
  * any read, so a path that turned into a named pipe or device after an earlier
  * check cannot block the worker or be read. */
 export function readRegularFile(path) {
+  // O_NOFOLLOW does not exist on Windows; refuse a symlink leaf up front.
+  if (lstatSync(path).isSymbolicLink()) throw new Error(`self-VRT input is not a regular file: ${path}`);
   const fd = openSync(
     path,
     constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0),
