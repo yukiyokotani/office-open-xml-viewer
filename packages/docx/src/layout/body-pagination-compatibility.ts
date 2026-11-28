@@ -637,6 +637,8 @@ export function wordContinuousSectionRole(
   return continuousRoleMark(entry.block)
     && next?.kind === 'body-block'
     && next.block.kind === 'paragraph'
+    // A vanished mark joins what follows it; it is no last mark of a section.
+    && next.block.vanishedMark === undefined
     && continuousRoleMark(next.block)
     && next.block.spaceBeforePt === 0
     && afterNext?.kind === 'begin-section'
@@ -706,7 +708,13 @@ export function wordHiddenParagraphPageBreakEntries(
   return wordHiddenParagraphRetainedBreaks(sequence, (entry): WordHiddenParagraphRunFact => (
     entry.kind === 'consume-source'
       ? { hidden: true, framed: entry.framed !== undefined, pageBreakBefore: entry.pageBreakBefore === true }
-      : {
+      : entry.kind === 'body-block' && entry.block.kind === 'paragraph' && entry.block.vanishedMark
+        ? {
+          hidden: true,
+          framed: entry.block.framed !== undefined,
+          pageBreakBefore: entry.block.vanishedMark.pageBreakBefore === true,
+        }
+        : {
           hidden: false,
           blocksJoin: entry.kind === 'adjacent-table-group'
             || (entry.kind === 'body-block'

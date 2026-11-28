@@ -1258,16 +1258,32 @@ function bodyLayoutSequenceInput(
       // Facts only: whether the hidden paragraph's pageBreakBefore
       // (§17.3.1.23) still applies is decided by
       // wordHiddenParagraphPageBreakEntries in projectBodyLayoutInput.
+      if (element.runs && anchorsFloatingDrawing(element)) {
+        // WORD_ANCHOR_HOST_NO_LINE_METRIC: it joins the next paragraph as
+        // its empty counterpart does, so none of its own paragraph
+        // properties apply; its floating drawings are acquired on the
+        // ordinary paragraph path, with no flow (isFlowlessMark).
+        const { visibleNumbering: _marker, ...block } = acquiredBodyParagraph(element, source);
+        return Object.freeze({
+          kind: 'body-block' as const,
+          block: Object.freeze({
+            ...block,
+            pageBreakBefore: false,
+            keepLines: false,
+            keepNext: false,
+            spaceBeforePt: 0,
+            spaceAfterPt: 0,
+            contextualSpacing: false,
+            vanishedMark: Object.freeze(element.pageBreakBefore === true ? { pageBreakBefore: true as const } : {}),
+          }),
+        });
+      }
       return Object.freeze({
         kind: 'consume-source' as const,
         source,
         reason: 'hidden-paragraph' as const,
         ...(element.pageBreakBefore === true ? { pageBreakBefore: true as const } : {}),
         ...paragraphFrameFact(element),
-        // WORD_ANCHOR_HOST_NO_LINE_METRIC: the floating drawings it anchors
-        // are still acquired, without flow (body-paginator).
-        ...(element.runs && anchorsFloatingDrawing(element)
-          ? { anchors: acquiredBodyParagraph(element, source) } : {}),
       });
     }
     if (element.type === 'table') {

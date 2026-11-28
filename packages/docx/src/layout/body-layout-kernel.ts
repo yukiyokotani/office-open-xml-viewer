@@ -57,7 +57,8 @@ export interface BodyLayoutSessionInput {
 }
 
 export interface BodyParagraphAcquisitionInput {
-  readonly input: Pick<BodyParagraphSourceInput, 'kind' | 'source' | 'textFrameMember'>;
+  readonly input: Pick<BodyParagraphSourceInput,
+    'kind' | 'source' | 'textFrameMember' | 'vanishedMark' | 'continuousSectionRole'>;
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
   readonly suppressSpaceBefore: boolean;
@@ -251,14 +252,19 @@ export interface NoteLayoutAcquisitionInput {
 }
 
 export interface FollowingBodyBlockMeasurementInput {
-  readonly input: Readonly<{ kind: 'paragraph'; source: SourceRef }>
+  readonly input: Readonly<{ kind: 'paragraph'; source: SourceRef }
+    & Pick<BodyParagraphSourceInput, 'vanishedMark' | 'continuousSectionRole'>>
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
-  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: hidden paragraph marks between the
-   * current block and this one whose floating drawings pagination acquires
-   * (without flow) before this block; the measurement sees their wrap. */
-  readonly precedingHiddenAnchors?: readonly BodyParagraphAcquisitionInput['input'][];
+  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: flowless marks (isFlowlessMark)
+   * between the current block and this one, at their flow positions.
+   * Pagination acquires their drawings before this block, so the
+   * measurement sees their wrap. */
+  readonly precedingFlowlessMarks?: readonly Readonly<{
+    input: BodyParagraphAcquisitionInput['input'];
+    location: BodyAcquisitionLocation;
+  }>[];
 }
 
 export interface FollowingBodyBlockMeasurement {

@@ -1293,4 +1293,34 @@ describe('keep with next across a drawing anchored to a hidden paragraph mark (W
     expect(pageOf(layout, 0)).toBe(0);
     expect([pageOf(layout, 1), pageOf(layout, 2), pageOf(layout, 3)]).toEqual([1, 1, 1]);
   });
+
+  // The same 40pt top-and-bottom picture, positioned from the top margin.
+  const marginPicture = (yPt: number) => parserAnchor('picture', { xPt: 0, yPt, widthPt: 150, heightPt: 40,
+    horizontalRelativeFrom: 'margin', verticalRelativeFrom: 'margin', wrap: 'topAndBottom' });
+  const withMarginPicture = (yPt: number, keepNext: boolean, markVanish: boolean) => canonicalLayout([
+    exact('A', 100),
+    exact('B', 20, keepNext ? { keepNext: true } : {}),
+    { ...paraWith(parserAnchoredImage(marginPicture(yPt))), ...(markVanish ? { markVanish: true } : {}) } as BodyElement,
+    exact('C', 20),
+  ]);
+
+  it.each([false, true])('settles a margin picture whose wrap reaches the preceding line (hidden mark %s)', (markVanish) => {
+    // 119pt below the top margin the picture's band starts 1pt above B's
+    // line end: wherever the picture lands, B's placement changes the page
+    // its anchor lands on. Layout settles like an ordinary anchor paragraph.
+    const layout = withMarginPicture(119, false, markVanish);
+    const drawings = layout.pages.flatMap((page) => page.layers.body)
+      .filter((node): node is ParagraphLayout => node.kind === 'paragraph' && node.source.path[0] === 2)
+      .flatMap((paragraph) => paragraph.drawings);
+    expect(drawings).toHaveLength(1);
+    expect(pageOf(layout, 3)).toBeGreaterThanOrEqual(pageOf(layout, 2));
+  });
+
+  it.each([false, true])('moves the kept heading with a successor the margin picture displaces (hidden mark %s)', (markVanish) => {
+    // At 120pt the picture's band starts where C would: kept on page 1, B
+    // would leave C to the next page.
+    const layout = withMarginPicture(120, true, markVanish);
+    expect(pageOf(layout, 0)).toBe(0);
+    expect([pageOf(layout, 1), pageOf(layout, 2), pageOf(layout, 3)]).toEqual([1, 1, 1]);
+  });
 });

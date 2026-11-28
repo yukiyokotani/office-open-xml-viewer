@@ -1,4 +1,3 @@
-import { withoutParagraphDecoration } from './paragraph-visibility.js';
 import {
   NoteOverflowPolicy, NoteOverflowRecoveryRequired, attachNoteOverflowPolicy,
   noteOverflowPolicyOf, noteOverflowAllowed,
@@ -7,6 +6,7 @@ import { NoteRecoveryProgress, noteSourceAdvanced } from './note-recovery-progre
 import { MAX_BODY_LAYOUT_PAGES } from './resource-budgets.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './compat-profile.js';
 import type { SectionLayoutContext } from '../layout-context.js';
+import { isFlowlessMark } from './body-layout-input.js';
 import type {
   BodyLayoutInput,
   BodyParagraphSourceInput,
@@ -1381,15 +1381,10 @@ function* paginateBodyPassSteps(
       const entry = input.sequence[index]!;
       if (entry.kind === 'authored-break' && entry.break !== 'column') break;
       if (entry.kind === 'begin-section' && entry.section.startType !== 'continuous') break;
-      // WORD_ANCHOR_HOST_NO_LINE_METRIC: a hidden paragraph mark drops its
-      // line advance, not the page-owned drawings it anchors. Its applied
-      // pageBreakBefore arrives as its own authored break.
-      const block = entry.kind === 'consume-source' ? entry.anchors
-        : entry.kind === 'body-block' && entry.block.kind === 'paragraph' ? entry.block : undefined;
-      if (!block) continue;
-      if (entry.kind === 'body-block' && index > startIndex && block.pageBreakBefore) break;
-      block.pageOwnedAnchorOccurrenceIds?.forEach((occurrenceId) => anchors.push(
-        Object.freeze({ kind: 'drawing', occurrenceId, paragraphSource: block.source }),
+      if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') continue;
+      if (index > startIndex && entry.block.pageBreakBefore) break;
+      entry.block.pageOwnedAnchorOccurrenceIds?.forEach((occurrenceId) => anchors.push(
+        Object.freeze({ kind: 'drawing', occurrenceId, paragraphSource: entry.block.source }),
       ));
     }
     return Object.freeze(anchors);
@@ -2086,9 +2081,6 @@ function* paginateBodyPassSteps(
     // word-paragraph-footnote-continuation: cache traversed entries so the
     // bounded compatibility lookahead visits each following block once.
     const visited = [entryIndex];
-    // WORD_ANCHOR_HOST_NO_LINE_METRIC: hidden marks' drawings before the
-    // measured block, acquired as pagination acquires them.
-    const precedingHiddenAnchors: BodyParagraphSourceInput[] = [];
     const finish = (eligible: boolean): boolean => {
       visited.forEach((index) => noteContinuationEligibilityByEntry.set(index, eligible));
       return eligible;
@@ -2098,7 +2090,6 @@ function* paginateBodyPassSteps(
       if (prior !== undefined) return finish(prior);
       const next = input.sequence[index]!;
       if (wordFootnoteLookaheadBoundary(next)) return finish(true);
-      if (next.kind === 'consume-source' && next.anchors) precedingHiddenAnchors.push(next.anchors);
       const block = next.kind === 'body-block' ? next.block
         : next.kind === 'adjacent-table-group' ? next : null;
 
@@ -2108,8 +2099,6 @@ function* paginateBodyPassSteps(
           input: block,
           location,
           availableInlineExtentPt: location.availableBounds.widthPt,
-          ...(precedingHiddenAnchors.length > 0
-            ? { precedingHiddenAnchors: Object.freeze([...precedingHiddenAnchors]) } : {}),
         });
         if ((measurement.fullFootnoteReferenceIds?.length ?? 0) > 0) return finish(false);
       }
@@ -2459,37 +2448,6 @@ function* paginateBodyPassSteps(
     noteProgress.retain(args[1]);
     return accepted;
   };
-  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: acquire the floating drawings of a
-   * paragraph that takes no flow (a collapsed or hidden mark holding only
-   * them): no flow extent, spacing or page content, and nothing painted of
-   * its own (no list marker, border, shading or line number), as its empty
-   * counterpart. */
-  const acquireAnchorsWithoutFlow = (block: BodyParagraphSourceInput): void => {
-    const location = acquisitionLocation(state);
-    const acquired = session.measureParagraph({
-      input: block,
-      location,
-      availableInlineExtentPt: location.availableBounds.widthPt,
-      suppressSpaceBefore: true,
-      continuation: Object.freeze({ boundary: null }),
-    });
-    const pageHadContent = state.flow.pageHasContent;
-    // Its mark takes no flow and paints nothing of its own (no list marker,
-    // border, shading or line number, as its empty counterpart): the node
-    // holds only the drawings, and its lines only where they are anchored.
-    const accepted = acceptPageNode(
-      state,
-      Object.freeze({ ...withoutParagraphDecoration(acquired.layout), ordinaryFlow: false }),
-      block.source,
-      0,
-      paragraphFragmentStartKey(Object.freeze({ boundary: null })),
-      acceptedOccurrenceIds,
-      allocations,
-    );
-    state = Object.freeze({ ...accepted, flow: Object.freeze({ ...accepted.flow, pageHasContent: pageHadContent }) });
-    if (acquired.flowRegistryDelta) session.commitFlowRegistryDelta(acquired.flowRegistryDelta);
-    session.moveAcquisitionCursor(acquisitionLocation(state));
-  };
   capturePageCheckpoint = (nextEntryIndex) => {
     if (!canRecoverOnPage) return;
     const current = currentEntryResume();
@@ -2737,12 +2695,7 @@ function* paginateBodyPassSteps(
       ), entryIndex, notePublicationPageLimit);
     }
     const entry = input.sequence[entryIndex]!;
-    if (entry.kind === 'consume-source') {
-      // WORD_ANCHOR_HOST_NO_LINE_METRIC: a hidden paragraph that anchors
-      // floating drawings joins the next as its empty counterpart does.
-      if (entry.anchors) acquireAnchorsWithoutFlow(entry.anchors);
-      continue;
-    }
+    if (entry.kind === 'consume-source') continue;
     if (entry.kind === 'authored-break') {
       previousParagraph = null;
       const pageIndexBeforeBreak = state.flow.pageIndex;
@@ -2841,13 +2794,15 @@ function* paginateBodyPassSteps(
     }
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
     if (block.kind === 'paragraph') {
-      if (block.continuousSectionRole === 'collapse-mark') {
-        // WORD_ANCHOR_HOST_NO_LINE_METRIC: a collapsed mark that anchors
-        // floating drawings collapses as its empty counterpart does.
-        if (block.inkless !== true && resumed?.kind !== 'paragraph') acquireAnchorsWithoutFlow(block);
-        continue;
-      }
-      if (block.pageBreakBefore && resumed?.kind !== 'paragraph') {
+      // An empty collapsed mark lays out nothing.
+      if (block.continuousSectionRole === 'collapse-mark' && block.inkless === true) continue;
+      // WORD_ANCHOR_HOST_NO_LINE_METRIC: a mark that takes no flow but anchors
+      // floating drawings stays on this path, so its drawings are prescanned,
+      // deferred and floored as any paragraph's. Its measurement takes no
+      // flow; none of its paragraph properties (break, spacing, keeps) apply,
+      // and the paragraph before it stays the previous paragraph.
+      const flowless = isFlowlessMark(block);
+      if (!flowless && block.pageBreakBefore && resumed?.kind !== 'paragraph') {
         yield* commitTransition(
           applyAuthoredBreak(state.flow, 'pageBreakBefore'),
           entryIndex,
@@ -2856,10 +2811,11 @@ function* paginateBodyPassSteps(
       const previousAfterPt = previousParagraph?.spaceAfterPt ?? 0;
       const spacing = resumed?.kind === 'paragraph'
         ? { suppressBefore: resumed.suppressBefore, overlap: 0 }
+        : flowless ? { suppressBefore: true, overlap: 0 }
         : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
           block.continuousSectionRole === 'suppress-before' ? 0 : block.spaceBeforePt,
           paragraphGapFoldOf(compat));
-      const spacingOverlap = block.continuousSectionRole === 'drop-previous-after'
+      const spacingOverlap = block.continuousSectionRole === 'drop-previous-after' && !flowless
         ? previousAfterPt
         : spacing.overlap;
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: the preceding in-flow cursor,
@@ -2886,14 +2842,18 @@ function* paginateBodyPassSteps(
       // Space after left inside the last fragment's flow charge, when the
       // region bottom cut part of it (LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
       let cutSpaceAfterPt = 0;
+      // Whether the flow region held content before a flowless mark.
+      let regionHadContent = state.flow.pageHasContent;
       while (cursor) {
         const fragmentStartKey = paragraphFragmentStartKey(cursor);
         let location = acquisitionLocation(state);
+        regionHadContent = state.flow.pageHasContent;
         const acquired = session.measureParagraph({
           input: block,
           location,
           availableInlineExtentPt: location.availableBounds.widthPt,
-          suppressSpaceBefore: cursor.boundary !== null
+          suppressSpaceBefore: flowless
+            || cursor.boundary !== null
             || block.continuousSectionRole === 'suppress-before'
             || spacing.suppressBefore
             || (
@@ -3013,7 +2973,7 @@ function* paginateBodyPassSteps(
           && (reserves[state.flow.pageIndex]?.bottom ?? 0) === 0
           && state.footnoteReservePt === 0
           ? physicalBodyBottomPt : undefined;
-        if (cursor.boundary === null && block.keepNext && state.flow.pageHasContent) {
+        if (cursor.boundary === null && block.keepNext && !flowless && state.flow.pageHasContent) {
           let keepSetExtentPt = acquired.blockExtentPt;
           const keepSetReferenceIds = new Set(footnoteIdsInRetainedSlice(acquired.layout));
           let terminalGridParagraph: ParagraphLayout | undefined;
@@ -3026,30 +2986,38 @@ function* paginateBodyPassSteps(
             inkless: wordInklessMarkBlock(block, options.showTrackedChanges),
             undecoratedMark: isUndecoratedInklessMark(acquired.layout, wordMarkOnlyViewBlock(block, options.showTrackedChanges)),
           });
-          const precedingHiddenAnchors: BodyParagraphSourceInput[] = [];
+          // Flowless marks of the keep set so far, at their flow positions:
+          // pagination acquires their drawings before the blocks after them.
+          const precedingFlowlessMarks: Readonly<{
+            input: BodyParagraphSourceInput; location: BodyAcquisitionLocation;
+          }>[] = [];
           for (let nextIndex = entryIndex + 1; nextIndex < input.sequence.length; nextIndex += 1) {
             const nextEntry = input.sequence[nextIndex]!;
-            if (nextEntry.kind === 'consume-source') {
-              // WORD_ANCHOR_HOST_NO_LINE_METRIC: its drawings wrap what
-              // follows, as pagination acquires them before the next block.
-              if (nextEntry.anchors) precedingHiddenAnchors.push(nextEntry.anchors);
-              continue;
-            }
+            if (nextEntry.kind === 'consume-source') continue;
             if (nextEntry.kind === 'authored-break' || nextEntry.kind === 'begin-section') break;
             const nextBlock = nextEntry.kind === 'adjacent-table-group'
               ? nextEntry
               : nextEntry.block;
             if (nextBlock.kind === 'paragraph' && nextBlock.pageBreakBefore) break;
+            // Each member is measured where the keep set places it, after
+            // the members before it.
+            const followingLocation = locationAfter(location, keepSetExtentPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
-              location,
-              availableInlineExtentPt: location.availableBounds.widthPt,
-              ...(precedingHiddenAnchors.length > 0
-                ? { precedingHiddenAnchors: Object.freeze([...precedingHiddenAnchors]) } : {}),
+              location: followingLocation,
+              availableInlineExtentPt: followingLocation.availableBounds.widthPt,
+              ...(precedingFlowlessMarks.length > 0
+                ? { precedingFlowlessMarks: Object.freeze([...precedingFlowlessMarks]) } : {}),
             });
+            // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark joins what
+            // follows it, so the keep set continues through it.
+            const flowlessMember = nextBlock.kind === 'paragraph' && isFlowlessMark(nextBlock);
+            if (flowlessMember) {
+              precedingFlowlessMarks.push(Object.freeze({ input: nextBlock, location: followingLocation }));
+            }
             const continues = nextBlock.kind === 'paragraph'
-              && (nextBlock.keepNext || bridgeSuccessor);
-            bridgeSuccessor = false;
+              && (flowlessMember || nextBlock.keepNext || bridgeSuccessor);
+            if (!flowlessMember) bridgeSuccessor = false;
             // A proven anchor-line deferral on a line this keep set must hold
             // ends the page above it, like an overflow
             // (word-page-anchor-line-deferral).
@@ -3110,12 +3078,8 @@ function* paginateBodyPassSteps(
         }
         const nextEntry = input.sequence[entryIndex + 1];
         const afterNext = input.sequence[entryIndex + 2];
-        // WORD_ANCHOR_HOST_NO_LINE_METRIC: an anchor paragraph whose mark is
-        // hidden is the same host-owned anchor paragraph without its line.
-        const preBreakAnchorInput = nextEntry?.kind === 'consume-source' ? nextEntry.anchors
-          : nextEntry?.kind === 'body-block' && nextEntry.block.kind === 'paragraph'
-            ? nextEntry.block : undefined;
-        const isImmediatelyPreBreakAnchor = preBreakAnchorInput !== undefined
+        const isImmediatelyPreBreakAnchor = nextEntry?.kind === 'body-block'
+          && nextEntry.block.kind === 'paragraph'
           && afterNext?.kind === 'authored-break'
           && afterNext.break === 'page'
           // A trailing hard break belongs to the anchor's own source paragraph.
@@ -3132,7 +3096,7 @@ function* paginateBodyPassSteps(
         ) {
           const anchorLocation = locationAfter(location, acquired.blockExtentPt);
           const anchor = session.measureParagraph({
-            input: preBreakAnchorInput,
+            input: nextEntry.block,
             location: anchorLocation,
             availableInlineExtentPt: anchorLocation.availableBounds.widthPt,
             suppressSpaceBefore: false,
@@ -3316,7 +3280,15 @@ function* paginateBodyPassSteps(
         location = acquisitionLocation(state);
         session.moveAcquisitionCursor(location);
       }
-      if (!block.textFrameMember) {
+      if (flowless) {
+        // It joins what follows: page content, the page-start position and
+        // the previous paragraph are those before it.
+        if (state.flow.pageHasContent !== regionHadContent) {
+          state = Object.freeze({ ...state, flow: Object.freeze({ ...state.flow, pageHasContent: regionHadContent }) });
+        }
+        if (standaloneHardPageStartEntryIndex === entryIndex) standaloneHardPageStartEntryIndex = entryIndex + 1;
+        if (automaticPageStartEntryIndex === entryIndex) automaticPageStartEntryIndex = entryIndex + 1;
+      } else if (!block.textFrameMember) {
         previousParagraph = cutSpaceAfterPt > 0
           ? Object.freeze({ ...block, spaceAfterPt: Math.max(0, block.spaceAfterPt - cutSpaceAfterPt) })
           : block;
@@ -5189,10 +5161,6 @@ function* paginateBodyWithAnchorConvergenceSteps(
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
   for (const entry of input.sequence) {
-    if (entry.kind === 'consume-source') {
-      pageOwnedAnchorCount += entry.anchors?.pageOwnedAnchorOccurrenceIds?.length ?? 0;
-      continue;
-    }
     if (entry.kind !== 'body-block') continue;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0

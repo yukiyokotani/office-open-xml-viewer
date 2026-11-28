@@ -92,7 +92,8 @@ import type {
   ReservedNoteSeparatorDefinitionInput,
   SelectedNoteSeparatorDefinitionInput,
 } from './body-layout-input.js';
-import { isPageObjectSource } from './body-layout-input.js';
+import { isFlowlessMark, isPageObjectSource } from './body-layout-input.js';
+import { withoutParagraphDecoration } from './paragraph-visibility.js';
 import {
   sectionBodyInsetPt as bodyMarginInsetPt,
   physicalSectionGeometry,
@@ -1814,27 +1815,31 @@ function measureBodyParagraphEntry(
     request.continuation,
     sessionState.drawingCollisionRegistry.entries,
   );
-  const { measured, layout } = acquired;
+  const { measured } = acquired;
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark (isFlowlessMark) is
+  // acquired as any paragraph, its drawings included; its line takes no flow.
+  const flowless = isFlowlessMark(request.input);
+  const layout = flowless ? flowlessMarkLayout(acquired.layout) : acquired.layout;
   const markOnLineGrid =
     measured.markOnly && resolveBodyParagraphLayoutContext(candidate, paragraph).lineGrid.active;
   const allBoundaries = paragraphSourceBoundaries(measured);
-  const retainedFloats = retainedBodyParagraphFloatEntries(sessionState, layout);
+  const retainedFloats = retainedBodyParagraphFloatEntries(sessionState, acquired.layout);
   const floatEntries = Object.freeze([...publicFloats, ...retainedFloats]);
   // This accepted-collision path is intentionally parser-owned. Hand-built
   // public-model anchors still use the compatibility float bridge (and a
   // public wrapNone run therefore has no collision entry) until the Series
   // B/C bridge removal migrates those runs to the retained OOXML contract.
-  const collisionEntries = ownedParagraphAnchorCollisions(layout);
+  const collisionEntries = ownedParagraphAnchorCollisions(acquired.layout);
   return Object.freeze({
     layout,
     blockExtentPt: layout.advancePt,
-    fragmentation: measured.markOnly
+    fragmentation: measured.markOnly || flowless
       ? Object.freeze({ kind: 'indivisible' as const })
       : Object.freeze({
           kind: 'splittable' as const,
           lineEndBoundaries: Object.freeze(allBoundaries),
         }),
-    ...(measured.markOnly
+    ...(measured.markOnly && !flowless
       ? {
           markOnLineGrid,
           // A wrapped mark keeps its complete cell, as plain text does
@@ -2176,17 +2181,38 @@ function acquireSelectedNoteSeparatorBand(
   });
 }
 
-/** WORD_ANCHOR_HOST_NO_LINE_METRIC: a scratch session in which the floating
- * drawings of the hidden paragraph marks before a measured block are
- * acquired as pagination acquires them (without flow, before the block), so
- * a look-ahead measures the block against their wrap. Committed state is
- * untouched. */
-function withPrecedingHiddenAnchors(
+/** WORD_ANCHOR_HOST_NO_LINE_METRIC (isFlowlessMark): the layout of a mark
+ * that takes no flow, as it is retained: no flow extent or spacing, and
+ * nothing painted of its own (withoutParagraphDecoration). Its lines keep
+ * the positions its drawings are anchored at; the drawings stay. */
+function flowlessMarkLayout(layout: ParagraphLayout): ParagraphLayout {
+  const markless = withoutParagraphDecoration(layout);
+  return Object.freeze({
+    ...markless,
+    // Its floating drawings' line placements stay: they own the drawings'
+    // page anchoring (anchor-line deferral) as on any paragraph line.
+    lines: Object.freeze(markless.lines.map((line, index) => Object.freeze({
+      ...line,
+      placements: Object.freeze(layout.lines[index]!.placements.filter((placement) =>
+        placement.kind === 'anchor-host' || placement.kind === 'drawing')),
+    }))),
+    ordinaryFlow: false,
+    advancePt: 0,
+    flowBounds: Object.freeze({ ...markless.flowBounds, heightPt: 0 }),
+    spacing: Object.freeze({ beforePt: 0, afterPt: 0 }),
+  });
+}
+
+/** WORD_ANCHOR_HOST_NO_LINE_METRIC: a scratch session in which the drawings of
+ * the flowless marks before a measured block are acquired as pagination
+ * acquires them (at their flow positions, before the block), so a look-ahead
+ * measures the block against their wrap. Committed state is untouched. */
+function withPrecedingFlowlessMarks(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
 ): BodySessionDependencies {
-  const hidden = request.precedingHiddenAnchors ?? [];
-  if (hidden.length === 0) return context;
+  const marks = request.precedingFlowlessMarks ?? [];
+  if (marks.length === 0) return context;
   const scratch: BodySessionDependencies = {
     ...context,
     state: {
@@ -2198,11 +2224,11 @@ function withPrecedingHiddenAnchors(
     },
     sessionState: { ...context.sessionState },
   };
-  for (const input of hidden) {
+  for (const mark of marks) {
     const acquired = measureBodyParagraphEntry(scratch, {
-      input,
-      location: request.location,
-      availableInlineExtentPt: request.location.availableBounds.widthPt,
+      input: mark.input,
+      location: mark.location,
+      availableInlineExtentPt: mark.location.availableBounds.widthPt,
       suppressSpaceBefore: true,
       continuation: Object.freeze({ boundary: null }),
     });
@@ -2215,7 +2241,7 @@ function measureFollowingBodyBlock(
   sessionContext: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
 ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
-  const context = withPrecedingHiddenAnchors(sessionContext, request);
+  const context = withPrecedingFlowlessMarks(sessionContext, request);
   const {
     dependencies,
     services,
@@ -2280,16 +2306,25 @@ function measureFollowingBodyBlock(
   const element = sourceElement(dependencies.source, request.input.source);
   if (request.input.kind === 'paragraph') {
     if (element.type !== 'paragraph') throw new Error('Following paragraph source kind mismatch');
+    const flowless = isFlowlessMark(request.input);
     const { layout } = acquireBodyParagraphAtLocation(
       candidate,
       element,
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      false,
+      flowless,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
+    if (flowless) {
+      // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark takes no flow.
+      return Object.freeze({
+        fullExtentPt: 0,
+        leadContentExtentPt: 0,
+        pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(flowlessMarkLayout(layout)),
+      });
+    }
     const firstLine = layout.lines[0];
     // Use the same retained first-line slice as fragment selection. Acquisition
     // keeps decorated paragraphs ineligible even if slicing removes an edge.

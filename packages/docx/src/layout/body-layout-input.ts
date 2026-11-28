@@ -170,6 +170,22 @@ export interface BodyParagraphSourceInput {
     | 'collapse-mark'
     | 'drop-previous-after';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
+  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: a vanished mark (§17.3.2.41 on the
+   * paragraph mark) that displays nothing but floating drawings. It joins
+   * the next paragraph as its empty counterpart does: its paragraph
+   * properties are not applied and its line takes no flow (isFlowlessMark),
+   * while its drawings are acquired as any paragraph's. `pageBreakBefore` is
+   * the source fact WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK decides. */
+  readonly vanishedMark?: Readonly<{ pageBreakBefore?: true }>;
+}
+
+/** WORD_ANCHOR_HOST_NO_LINE_METRIC: a paragraph laid out on the ordinary
+ * paragraph path whose line takes no flow: a vanished mark that displays
+ * only floating drawings, or a mark collapsed by its continuous-section role.
+ * Its drawings are acquired, prescanned, deferred and floored as any
+ * paragraph's; only its own flow advance is zero. */
+export function isFlowlessMark(block: Readonly<Pick<BodyParagraphSourceInput, 'vanishedMark' | 'continuousSectionRole'>>): boolean {
+  return block.vanishedMark !== undefined || block.continuousSectionRole === 'collapse-mark';
 }
 
 export interface BodyTableSourceInput {
@@ -227,9 +243,6 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       /** Parse facts of the hidden paragraph (§17.3.1.23, §17.3.1.11). */
       pageBreakBefore?: true;
       framed?: 'frame' | 'drop-cap';
-      /** The hidden paragraph, when it anchors floating drawings: they are
-       * acquired without flow (WORD_ANCHOR_HOST_NO_LINE_METRIC). */
-      anchors?: BodyParagraphSourceInput;
     }>;
 
 export type BodyLayoutSequenceEntry = BodyLayoutSequenceEntryFor<BodySectionLayoutInput>;
@@ -469,25 +482,25 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       if (!section) throw new Error(`Missing body section owner: ${entry.section.sectionOccurrenceId}`);
       return Object.freeze({ ...entry, section });
     }
-    if (entry.kind === 'consume-source') {
-      if (!hiddenPageBreaks.has(index)) return entry;
-      const pageBreak = Object.freeze({ kind: 'authored-break' as const, source: entry.source, break: 'pageBreakBefore' as const });
-      // Its floating drawings stay acquired, after the break it applies.
-      return entry.anchors
-        ? [pageBreak, Object.freeze({ kind: 'consume-source' as const, source: entry.source, reason: entry.reason,
-          anchors: entry.anchors })]
-        : pageBreak;
-    }
+    const hiddenPageBreak = hiddenPageBreaks.has(index)
+      ? Object.freeze({
+        kind: 'authored-break' as const,
+        source: entry.kind === 'body-block' ? entry.block.source : entry.source,
+        break: 'pageBreakBefore' as const,
+      })
+      : undefined;
+    if (entry.kind === 'consume-source') return hiddenPageBreak ?? entry;
     if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
     const continuousSectionRole = wordContinuousSectionRole(acquired.sequence, index);
-    if (continuousSectionRole === undefined) return entry;
-    return Object.freeze({
+    const projected = continuousSectionRole === undefined ? entry : Object.freeze({
       ...entry,
       block: Object.freeze({
         ...entry.block,
         continuousSectionRole,
       }),
     });
+    // A vanished mark's drawings stay acquired, after the break it applies.
+    return hiddenPageBreak ? [hiddenPageBreak, projected] : projected;
   });
   // Immutability boundary for this engine-acquired body input, not a trust
   // boundary: snapshotPlainData returns a frozen copy and reuses roots and
