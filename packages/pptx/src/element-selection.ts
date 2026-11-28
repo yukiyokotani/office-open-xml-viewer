@@ -102,15 +102,17 @@ function distanceToSegment(point: PptxSlidePoint, start: PptxSlidePoint, end: Pp
 }
 
 /**
- * `paintedHeight` (EMU) is the height a table paints after its rows grow to
- * their content (renderTable). The hit region extends the authored frame to
- * it downwards; the frame transform keeps its authored pivot, as in paint.
+ * `painted` (EMU) is the grid a table paints after its rows grow to their
+ * content (renderTable): its row and column sums from the frame's top-left.
+ * The hit region is the authored frame plus the painted grid's strip below
+ * it, at the grid's width; the frame transform keeps its authored pivot, as
+ * in paint.
  */
 export function hitTestPptxElement(
   element: SlideElement,
   point: PptxSlidePoint,
   tolerance = 0,
-  paintedHeight?: number,
+  painted?: Readonly<{ height: number; width: number }>,
 ): boolean {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   const local = inverseFramePoint(element, point);
@@ -125,12 +127,14 @@ export function hitTestPptxElement(
   }
   const minX = Math.min(element.x, element.x + element.width);
   const maxX = Math.max(element.x, element.x + element.width);
-  const height = element.type === 'table' && paintedHeight !== undefined
-    && Number.isFinite(paintedHeight) && paintedHeight > element.height
-    ? paintedHeight : element.height;
-  const minY = Math.min(element.y, element.y + height);
-  const maxY = Math.max(element.y, element.y + height);
-  return local.x >= minX && local.x <= maxX && local.y >= minY && local.y <= maxY;
+  const minY = Math.min(element.y, element.y + element.height);
+  const maxY = Math.max(element.y, element.y + element.height);
+  if (local.x >= minX && local.x <= maxX && local.y >= minY && local.y <= maxY) return true;
+  if (element.type !== 'table' || !painted || !Number.isFinite(painted.height) || !Number.isFinite(painted.width)
+    || painted.height <= element.height || painted.width <= 0) return false;
+  // The grown strip below the authored frame, at the painted grid's width.
+  return local.x >= element.x && local.x <= element.x + painted.width
+    && local.y >= maxY && local.y <= element.y + painted.height;
 }
 
 interface ElementTextPiece {
@@ -217,14 +221,14 @@ function boundedJoinedText(parts: Iterable<ElementTextPiece>, maxCharacters: num
     : { truncated: false, textCharacters: 0 };
 }
 
-/** `tableExtents`: painted table heights (EMU) by element index, as the
+/** `tableExtents`: painted table grids (EMU) by element index, as the
  * renderer reported them (SlideRenderOptions.onTableExtent). */
 export function hitTestPptxSlideContext(
   slideIndex: number,
   slide: Slide,
   point: PptxSlidePoint,
   options: PptxElementContextOptions = {},
-  tableExtents?: ReadonlyMap<number, number>,
+  tableExtents?: ReadonlyMap<number, Readonly<{ height: number; width: number }>>,
 ): PptxElementContext | null {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new RangeError('PPTX hit-test point must contain finite coordinates.');

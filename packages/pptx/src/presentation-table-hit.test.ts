@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // by text collection, bounded, and cleared on destroy. An unrendered slide
 // is hit by its authored frame.
 const EMU = 12700;
-type Opts = { onTableExtent?: (index: number, height: number) => void; onTextRun?: unknown };
+type Opts = {
+  onTableExtent?: (index: number, extent: { height: number; width: number }) => void;
+  onPaintComplete?: () => void;
+  onTextRun?: unknown;
+};
+const grid = (heightPt: number) => ({ height: heightPt * EMU, width: 100 * EMU });
 const renderer = vi.hoisted(() => ({
   paint: async (_opts: Opts): Promise<void> => undefined,
 }));
@@ -73,7 +78,10 @@ async function loadMain() {
   const presentation = await PptxPresentation.load(new ArrayBuffer(0), {});
   const canvas = { width: 0, height: 0 } as unknown as OffscreenCanvas;
   const render = (slide: number, heightPt: number | null) => {
-    renderer.paint = async (opts) => { if (heightPt !== null) opts.onTableExtent?.(0, heightPt * EMU); };
+    renderer.paint = async (opts) => {
+      if (heightPt !== null) opts.onTableExtent?.(0, grid(heightPt));
+      opts.onPaintComplete?.();
+    };
     return presentation.renderSlide(canvas, slide, { width: 100, dpr: 1 });
   };
   const hits = async (slide: number, yPt: number) =>
@@ -101,8 +109,9 @@ describe('main-mode table hit testing', () => {
     await render(0, 24);
     let finish!: () => void;
     renderer.paint = async (opts) => {
-      opts.onTableExtent?.(0, 30 * EMU);
+      opts.onTableExtent?.(0, grid(30));
       await new Promise<void>((resolve) => { finish = resolve; });
+      opts.onPaintComplete?.();
     };
     const inFlight = presentation.renderSlide(canvas, 0, { width: 100, dpr: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -113,7 +122,7 @@ describe('main-mode table hit testing', () => {
     expect(await hits(0, 27)).toBe(true);
 
     renderer.paint = async (opts) => {
-      opts.onTableExtent?.(0, 40 * EMU);
+      opts.onTableExtent?.(0, grid(40));
       throw new Error('paint failed');
     };
     await expect(presentation.renderSlide(canvas, 0, { width: 100, dpr: 1 })).rejects.toThrow('paint failed');
@@ -125,7 +134,7 @@ describe('main-mode table hit testing', () => {
   it('does not publish from text collection', async () => {
     const { presentation, render, hits } = await loadMain();
     await render(0, 24);
-    renderer.paint = async (opts) => { opts.onTableExtent?.(0, 50 * EMU); };
+    renderer.paint = async (opts) => { opts.onTableExtent?.(0, grid(50)); opts.onPaintComplete?.(); };
     await presentation.collectSlideRuns(0, 100);
     expect(await hits(0, 45)).toBe(false);
     expect(await hits(0, 22)).toBe(true);
@@ -143,5 +152,44 @@ describe('main-mode table hit testing', () => {
     expect(await hits(2, 22)).toBe(true);
     presentation.destroy();
     expect(store.size).toBe(0);
+  });
+
+  it('does not commit a paint a newer render superseded', async () => {
+    const { presentation, canvas, render, hits } = await loadMain();
+    await render(0, 24);
+    // The renderer returns early without completing its paint.
+    renderer.paint = async (opts) => { opts.onTableExtent?.(0, grid(30)); };
+    await presentation.renderSlide(canvas, 0, { width: 100, dpr: 1 });
+    expect(await hits(0, 27)).toBe(false);
+    expect(await hits(0, 22)).toBe(true);
+    presentation.destroy();
+  });
+
+  it('commits nothing from a paint still in flight when the presentation is destroyed', async () => {
+    const { presentation, canvas, render } = await loadMain();
+    await render(0, 24);
+    let finish!: () => void;
+    renderer.paint = async (opts) => {
+      opts.onTableExtent?.(0, grid(30));
+      await new Promise<void>((resolve) => { finish = resolve; });
+      opts.onPaintComplete?.();
+    };
+    const inFlight = presentation.renderSlide(canvas, 0, { width: 100, dpr: 1 }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const store = (presentation as unknown as { _tableHitExtentsStore: { size: number } })._tableHitExtentsStore;
+    presentation.destroy();
+    finish();
+    await inFlight;
+    expect(store.size).toBe(0);
+  });
+
+  it('counts renders without extensions toward recency', async () => {
+    const { presentation, render, hits } = await loadMain();
+    await render(0, 24);
+    for (let slide = 1; slide <= 8; slide++) await render(slide, null);
+    expect(await hits(0, 22)).toBe(false);
+    await render(9, 24);
+    expect(await hits(9, 22)).toBe(true);
+    presentation.destroy();
   });
 });

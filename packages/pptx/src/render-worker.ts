@@ -423,9 +423,11 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
       const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await officeRoutesForRequests(officeRequests);
-      // A display render publishes its painted table extensions for hit
-      // testing once it completes (TableHitExtents); runs collection does not.
+      // A display render commits its painted table extensions for hit
+      // testing once its paint completed and its bitmap was handed off
+      // (TableHitExtents); runs collection records nothing.
       const extents = tableHitExtents.begin(request.slideIndex);
+      let completed = false;
       const { bitmap, runs } = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
         const { renderSlideWithEmbeddedFonts } = await rendererModule;
@@ -441,6 +443,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           width: request.width,
           dpr: request.dpr,
           onTableExtent: extents.record,
+          onPaintComplete: () => { completed = true; },
           imageResources: request.imageResources,
           defaultTextColor: compact.defaultTextColor,
           // A model source's slides have no proven parsed colour chain.
@@ -471,8 +474,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         }, (run) => runs.push(run));
         return { bitmap: canvas.transferToImageBitmap(), runs };
       });
-      extents.publish();
       postOwnedImageBitmap(post, { kind: 'slideRendered', id: request.id, bitmap, runs });
+      if (completed) extents.commit();
       return;
     }
 

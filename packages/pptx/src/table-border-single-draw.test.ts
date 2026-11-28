@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Stroke } from '@silurus/ooxml-core';
-import { orderTableMerges, renderTable, renderTableWithLayoutMemo, renderTextBody, type TableLayoutMemo } from './renderer.js';
+import { orderTableMerges, probeCallLayoutsForTest, renderTable, renderTableWithLayoutMemo, renderTextBody, type TableLayoutMemo } from './renderer.js';
 import { presentFacesContext } from './test-support/present-faces.js';
 import type { TableCell, TableElement, TableRow, TextBody } from './types';
 
@@ -971,6 +971,76 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
         .map((st) => Math.floor(st.y1));
       expect(found, label).toEqual(edges);
     }
+  });
+
+  it('contains the placed ink of a grown cell: baseline shift and the metric line model', () => {
+    const run = (text: string, extra: Record<string, unknown> = {}) =>
+      ({ type: 'text', text, fontSize: 20, ...extra });
+    const cellBody = (runs: unknown[], spaceLine: unknown) => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine,
+        runs, bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody);
+    const paint = (textBody: TextBody, ink: { inkAscent: number; inkDescent: number }, rc?: Parameters<typeof renderTable>[4]) => {
+      const t = tableOf([[cell({ textBody, borderB: ln() })]], [COL]);
+      t.rows[0].height = 10 * EMU;
+      t.height = 10 * EMU;
+      const recording = makeRecordingCtx(undefined, { ascent: 8, descent: 2, ...ink });
+      renderTable(recording.ctx, t, SCALE, undefined, rc);
+      // Strokes sit on half-pixel centres: the row edge to the pixel.
+      const edge = Math.floor(recording.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1);
+      return { edge, texts: recording.texts };
+    };
+    // Ordinary model: a subscript (baseline -30%) is drawn 6pt below the
+    // 19.2pt baseline, so its 4pt descent reaches 29.2pt: the row holds it.
+    const sub = paint(cellBody([run('x', { fontFamily: 'No Reference Metrics Face', baseline: -30000 })], null),
+      { inkAscent: 8, inkDescent: 4 });
+    expect(sub.texts[0]!.y).toBeCloseTo(25.2, 5);
+    expect(sub.edge).toBe(29);
+    // Metric model: 20pt Arial at exact 16pt spacing, two lines. The 18pt
+    // ink rises above the first line box; the block moves down so the ink
+    // starts at the row top, the 16pt line advance is kept, and the row ends
+    // below the last line's ink.
+    const twoLines = cellBody([run('A', { fontFamily: 'Arial' }), { type: 'break' }, run('A', { fontFamily: 'Arial' })],
+      { type: 'pts', val: 16 });
+    const metric = paint(twoLines, { inkAscent: 18, inkDescent: 4 }, presentFacesContext(twoLines));
+    const [first, second] = metric.texts.map(({ y }) => y);
+    expect(second! - first!).toBeCloseTo(16, 5);
+    expect(first! - 18).toBeCloseTo(0, 5);
+    expect(metric.edge).toBe(Math.floor(second! + 4));
+  });
+
+  it('keeps only the current font scale\'s layouts while a shrink search runs', () => {
+    // ODF style:shrink-to-fit tries up to eleven (font, spacing) levels; a
+    // renderTextBody call keeps the layouts of the scale it is trying only.
+    const textBody = {
+      verticalAnchor: 't', shrinkOnOverflow: true,
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: null,
+        runs: [{ type: 'text', text: 'aaaa bbbb cccc dddd eeee ffff gggg hhhh', fontSize: 24, fontFamily: 'Arial' }],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'norm',
+    } as unknown as TextBody;
+    const retained: number[] = [];
+    probeCallLayoutsForTest((count) => retained.push(count));
+    try {
+      const { ctx } = makeRecordingCtx();
+      renderTextBody(ctx, textBody, 0, 0, COL * SCALE, 10, SCALE);
+    } finally {
+      probeCallLayoutsForTest(undefined);
+    }
+    expect(retained.length).toBeGreaterThan(3);
+    expect(Math.max(...retained)).toBe(1);
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {

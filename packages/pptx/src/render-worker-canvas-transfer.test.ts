@@ -234,8 +234,13 @@ describe('PPTX render worker table hit testing', () => {
   };
   const reporting = (heightPt: number, after?: () => Promise<void>) =>
     async (...args: unknown[]): Promise<undefined> => {
-      (args[4] as { onTableExtent?: (index: number, height: number) => void }).onTableExtent?.(0, heightPt * EMU);
+      const opts = args[4] as {
+        onTableExtent?: (index: number, extent: { height: number; width: number }) => void;
+        onPaintComplete?: () => void;
+      };
+      opts.onTableExtent?.(0, { height: heightPt * EMU, width: 100 * EMU });
       await after?.();
+      opts.onPaintComplete?.();
       return undefined;
     };
   let nextId = 100;
@@ -263,6 +268,23 @@ describe('PPTX render worker table hit testing', () => {
     mocks.render.mockImplementation(reporting(40, async () => { throw new Error('paint failed'); }));
     await dispatch({ kind: 'renderSlide', id: 9, slideIndex: 0, width: 320, dpr: 1 });
     expect(await hits(dispatch, worker, 35)).toBe(false);
+    expect(await hits(dispatch, worker, 22)).toBe(true);
+  });
+
+  it('commits nothing when the bitmap handoff fails', async () => {
+    mocks.elements = [table];
+    const { worker, dispatch } = await loadWorker();
+    mocks.render.mockImplementation(reporting(24));
+    await dispatch({ kind: 'renderSlide', id: 7, slideIndex: 0, width: 320, dpr: 1 });
+    mocks.render.mockImplementation(reporting(30));
+    const receive = worker.receive.bind(worker);
+    worker.receive = (data: unknown) => {
+      if ((data as { kind?: string }).kind === 'slideRendered') throw new Error('post failed');
+      receive(data);
+    };
+    await dispatch({ kind: 'renderSlide', id: 8, slideIndex: 0, width: 320, dpr: 1 }).catch(() => undefined);
+    worker.receive = receive;
+    expect(await hits(dispatch, worker, 27)).toBe(false);
     expect(await hits(dispatch, worker, 22)).toBe(true);
   });
 });

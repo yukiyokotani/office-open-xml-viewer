@@ -1289,6 +1289,7 @@ export class PptxPresentation {
     {
       if (this._destroyed) throw new Error('Presentation destroyed');
       const extents = display ? this._tableHitExtents.begin(slideIndex) : undefined;
+      let completed = false;
       const compact = this._preflight;
       const repository = this._slides;
       if (!compact || !repository) throw new Error('Presentation not loaded');
@@ -1319,7 +1320,10 @@ export class PptxPresentation {
           {
             width,
             dpr,
-            ...(extents ? { onTableExtent: extents.record } : {}),
+            ...(extents ? {
+              onTableExtent: extents.record,
+              onPaintComplete: () => { completed = true; },
+            } : {}),
             defaultTextColor: compact.defaultTextColor,
             parsedTextChain: this._parsedTextChain,
             odfTables: this._odfTables,
@@ -1349,7 +1353,9 @@ export class PptxPresentation {
           opts.onTextRun,
         );
       });
-      extents?.publish();
+      // Commit only a paint that completed (not one a newer render of the
+      // canvas superseded) and not after destroy (the recorder's generation).
+      if (completed && !this._destroyed) extents?.commit();
     }
   }
 
