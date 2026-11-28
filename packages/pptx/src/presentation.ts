@@ -1548,8 +1548,10 @@ export class PptxPresentation {
    * `renderSlideToBitmap` or `presentSlide` of that slide. The instance keeps
    * it for a bounded number of recently rendered slides; other slides are hit
    * tested by their authored frames. This applies to tables with a source
-   * element index; a table drawn in place of a failed equation branch (an
-   * equation recovery preview) is hit by its authored frame.
+   * element index. While an equation recovery preview is shown, hit testing
+   * keeps using the original slide's authored elements, so the preview's own
+   * shapes (for example a table drawn in place of a failed equation branch)
+   * are not hit targets.
    */
   async getElementContextAt(
     slideIndex: number,
