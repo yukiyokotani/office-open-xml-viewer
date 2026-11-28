@@ -72,6 +72,7 @@ the screenshots in the candidate) still holds images of a document that is no
 longer in the corpus, the run fails and names the directories to delete.
 
 ```bash
+set -e   # stop at the first failing step, e.g. a refused baseline worktree
 candidate=$PWD
 git fetch origin main
 base=$(git rev-parse origin/main)   # the base branch's current head (origin/v0.x for a backport), not a merge-base

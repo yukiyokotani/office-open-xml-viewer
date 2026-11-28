@@ -126,6 +126,7 @@ exactly with a baseline captured from the previous renderer. It needs no
 private data, so anyone can run it:
 
 ```bash
+set -e         # stop at the first failing step, e.g. a refused baseline worktree
 target=main    # the branch the PR targets; it must already have `pnpm vrt:corpus`
 git fetch origin "$target"
 base=$(git rev-parse "origin/$target")                               # the target's current head
