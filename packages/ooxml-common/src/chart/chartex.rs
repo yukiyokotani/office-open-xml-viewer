@@ -1429,14 +1429,20 @@ fn parse_chartex_impl(
 
     // ── chartEx sunburst structured parse ────────────────────────────────────
     let chartex_sunburst = if chart_type == "sunburst" {
-        parse_chartex_sunburst(primary_data, references)
+        parse_chartex_sunburst(primary_data, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
     } else {
         None
     };
 
     // ── chartEx treemap structured parse ────────────────────────────────────
     let chartex_treemap = if chart_type == "treemap" {
-        parse_chartex_treemap(primary_data, series_node, references)
+        parse_chartex_treemap(primary_data, series_node, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
     } else {
         None
     };
@@ -3048,6 +3054,7 @@ pub(super) fn chartex_string_levels_with_kind(
     Some((levels, numbers))
 }
 
+#[cfg(test)]
 pub(super) fn chartex_string_levels(
     root: Node,
     references: &mut dyn ChartReferenceResolver,
@@ -3176,11 +3183,15 @@ pub(super) fn chartex_number_format(
     references.resolve_number_format(formula)
 }
 
+/// The rows, and the provenance of their labels
+/// ([`chartex_string_levels_with_kind`]): `true` only for a formula-only
+/// dimension resolved to one level of numeric cells, where each row's path is
+/// that single label.
 pub(super) fn parse_chartex_hierarchy_rows(
     root: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<Vec<ChartexSunburstRow>> {
-    let levels = chartex_string_levels(root, references)?;
+) -> Option<(Vec<ChartexSunburstRow>, bool)> {
+    let (levels, labels_are_numbers) = chartex_string_levels_with_kind(root, &["cat"], references)?;
     let sizes = chartex_number_values(root, &["size", "val"], references)?;
     let n = sizes
         .len()
@@ -3208,7 +3219,7 @@ pub(super) fn parse_chartex_hierarchy_rows(
     if rows.is_empty() {
         return None;
     }
-    Some(rows)
+    Some((rows, labels_are_numbers))
 }
 
 pub(super) fn parse_chartex_value_color_stop(
@@ -3342,8 +3353,9 @@ pub(super) fn parse_chartex_region_map(
 pub(super) fn parse_chartex_sunburst(
     data: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexSunburst> {
-    parse_chartex_hierarchy_rows(data, references).map(|rows| ChartexSunburst { rows })
+) -> Option<(ChartexSunburst, bool)> {
+    parse_chartex_hierarchy_rows(data, references)
+        .map(|(rows, numbers)| (ChartexSunburst { rows }, numbers))
 }
 
 /// Parse a chartEx treemap. Its category and size dimensions use the same
@@ -3353,14 +3365,17 @@ pub(super) fn parse_chartex_treemap(
     data: Node,
     series: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexTreemap> {
-    let rows = parse_chartex_hierarchy_rows(data, references)?;
+) -> Option<(ChartexTreemap, bool)> {
+    let (rows, labels_are_numbers) = parse_chartex_hierarchy_rows(data, references)?;
     let parent_label_layout = series
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "parentLabelLayout")
         .and_then(|layout| attr(&layout, "val"));
-    Some(ChartexTreemap {
-        rows,
-        parent_label_layout,
-    })
+    Some((
+        ChartexTreemap {
+            rows,
+            parent_label_layout,
+        },
+        labels_are_numbers,
+    ))
 }

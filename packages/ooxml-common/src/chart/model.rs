@@ -470,9 +470,10 @@ pub struct ChartModel {
     /// separator where the label is drawn without a number format; it
     /// selects neither text nor format. Absent: text (authored strings
     /// included), a range mixing text and number cells, a hierarchy
-    /// (`multiLvlStrRef`, several `<cx:lvl>`), or nothing to repaint. For a
-    /// box-and-whisker chart it also describes `chartex_box.categories`,
-    /// which this list mirrors.
+    /// (`multiLvlStrRef`, several `<cx:lvl>`), or nothing to repaint. It also
+    /// describes the structured ChartEx labels this list mirrors:
+    /// `chartex_box.categories`, and the single-label row paths of a
+    /// one-level sunburst or treemap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories_numeric: Option<bool>,
     pub series: Vec<ChartSeries>,

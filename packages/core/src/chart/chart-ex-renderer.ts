@@ -1891,7 +1891,7 @@ function renderSunburstChart(
     rejectOversizedCanvasChart(ctx, r, MAX_CANVAS_CHART_POINTS + 1);
     return;
   }
-  const root = buildSunburstTree(sb.rows);
+  const root = buildSunburstTree(sb.rows, false, chart.categoriesNumeric);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const labelOverrides = indexPointOverrides(series?.dataLabelOverrides);
@@ -2227,7 +2227,7 @@ function renderTreemapChart(
   }
   // A treemap data point remains a distinct tile even when its terminal label
   // repeats. Only parent path components are grouping keys.
-  const root = buildSunburstTree(treemap.rows, true);
+  const root = buildSunburstTree(treemap.rows, true, chart.categoriesNumeric);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const legendPaints = root.children.map(node =>

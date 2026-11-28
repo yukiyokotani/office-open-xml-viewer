@@ -346,6 +346,41 @@ const sites: Site[] = [
     fr: ['1,25'],
   },
   {
+    // One level of numeric cells: each row is its single label.
+    name: 'ChartEx treemap single-level labels',
+    chart: model({
+      chartType: 'treemap', categories: ['1.25', '2.75'], categoriesNumeric: true, showLegend: true, legendPos: 'r',
+      series: [series({ values: [3, 5] })],
+      chartexTreemap: { rows: [{ path: ['1.25'], size: 3 }, { path: ['2.75'], size: 5 }] },
+    }),
+    en: ['1.25', '2.75'],
+    fr: ['1,25', '2,75'],
+  },
+  {
+    name: 'ChartEx sunburst single-level labels',
+    chart: model({
+      chartType: 'sunburst', categories: ['1.25', '2.75'], categoriesNumeric: true, showLegend: true, legendPos: 'r',
+      series: [series({ values: [3, 5] })],
+      chartexSunburst: { rows: [{ path: ['1.25'], size: 3 }, { path: ['2.75'], size: 5 }] },
+    }),
+    en: ['1.25', '2.75'],
+    fr: ['1,25', '2,75'],
+  },
+  {
+    // A hierarchy is authored text at every level, whatever the list flag
+    // of a hand-built model says.
+    name: 'ChartEx treemap multi-level labels',
+    authored: true,
+    chart: model({
+      chartType: 'treemap', categories: ['1.25', '2.75'], categoriesNumeric: true, showLegend: true, legendPos: 'r',
+      series: [series({ values: [3, 5] })],
+      chartexTreemap: { rows: [{ path: ['0.5', '1.25'], size: 3 }, { path: ['0.5', '2.75'], size: 5 }] },
+    }),
+    en: ['0.5', '0.5'],
+    fr: ['0.5', '0.5'],
+    frInvariant: false,
+  },
+  {
     // Sorted Pareto bars: the reordered labels keep the provenance of the
     // list they came from.
     name: 'ChartEx Pareto axis',

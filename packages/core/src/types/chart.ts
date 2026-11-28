@@ -866,9 +866,9 @@ export interface ChartModel {
    * as the host locale's decimal separator where the label is drawn without
    * a number format (`localizedCategoryText`); it selects neither text nor
    * format. Absent: text (authored strings included), a range mixing text
-   * and number cells, a hierarchy, or nothing to repaint. For a
-   * box-and-whisker chart it also describes `chartexBox.categories`, which
-   * this list mirrors.
+   * and number cells, a hierarchy, or nothing to repaint. It also describes
+   * the structured ChartEx labels this list mirrors: `chartexBox.categories`,
+   * and the single-label row paths of a one-level sunburst or treemap.
    */
   categoriesNumeric?: boolean;
   series: ChartSeries[];

@@ -2403,7 +2403,14 @@ mod tests {
         let formula = "<cx:f>categories</cx:f>";
         let labels = ["1.5", "2", "3.25"];
 
-        for layout in ["waterfall", "funnel", "clusteredColumn", "boxWhisker"] {
+        for layout in [
+            "waterfall",
+            "funnel",
+            "clusteredColumn",
+            "boxWhisker",
+            "treemap",
+            "sunburst",
+        ] {
             let mut numbers = Column {
                 numbers: true,
                 levels: 1,
@@ -2426,14 +2433,31 @@ mod tests {
         }
 
         // A hierarchy over numeric cells is text.
-        let mut hierarchy = Column {
+        for layout in ["waterfall", "treemap", "sunburst"] {
+            let mut hierarchy = Column {
+                numbers: true,
+                levels: 2,
+                resolutions: 0,
+            };
+            let model = parse(layout, formula, &mut hierarchy);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, None, "{layout}");
+        }
+        // A one-level treemap / sunburst row is its single label.
+        let mut numbers = Column {
             numbers: true,
-            levels: 2,
+            levels: 1,
             resolutions: 0,
         };
-        let model = parse("waterfall", formula, &mut hierarchy);
-        assert_eq!(model.categories, labels);
-        assert_eq!(model.categories_numeric, None);
+        let treemap = parse("treemap", formula, &mut numbers);
+        let paths: Vec<_> = treemap
+            .chartex_treemap
+            .expect("treemap rows")
+            .rows
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        assert_eq!(paths, [["1.5"], ["2"], ["3.25"]]);
 
         // Authored strings are text whatever they read like.
         let mut unused = Column {
@@ -2442,9 +2466,11 @@ mod tests {
             resolutions: 0,
         };
         let authored = r#"<cx:f>categories</cx:f><cx:lvl ptCount="3"><cx:pt idx="0">1.5</cx:pt><cx:pt idx="1">2</cx:pt><cx:pt idx="2">3.25</cx:pt></cx:lvl>"#;
-        let model = parse("waterfall", authored, &mut unused);
-        assert_eq!(model.categories, labels);
-        assert_eq!(model.categories_numeric, None);
+        for layout in ["waterfall", "treemap", "sunburst"] {
+            let model = parse(layout, authored, &mut unused);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, None, "{layout}");
+        }
         assert_eq!(unused.resolutions, 0);
     }
 
