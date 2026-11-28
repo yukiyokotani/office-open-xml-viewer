@@ -6,6 +6,7 @@ import {
   COLUMN_END,
   ENDNOTE_REFERENCE,
   FOOTNOTE_REFERENCE,
+  footnoteReference,
   MARGIN,
   PAGE_H,
   P,
@@ -368,6 +369,18 @@ describe('upright block table of a vertical section', () => {
     },
   );
 
+  it('measures the least room below a table on the whole gap, not inside an indent', () => {
+    // tbRl: a table of one 80 pt row and a 210 x 100 pt rectangle 17 pt
+    // below it across its block range, then a paragraph with an 82 pt start
+    // indent. Its band starts inside the 17 pt gap, which the table bounds:
+    // there is no text there, and the strip starts below the rectangle.
+    const rectangle = anchoredRectangle(300, 158, 210, 100);
+    const indented = P.replace('<w:pPr>', '<w:pPr><w:ind w:left="1640"/>');
+    const [page] = layOutPages('tbRl', [table(1, 80), anchoring(1, rectangle), indented]);
+    expect(page!.drawings[0]!.top - page!.tables[0]!.bottom).toBeCloseTo(17, 6);
+    for (const line of page!.strips[1]!) expect(line.inlineStart).toBeGreaterThanOrEqual(158 + 100 - 1e-6);
+  });
+
   it('starts text below a table where the room before a sloping through-wrapped contour reaches the least room', () => {
     // tbLrV without a line grid (20 pt least room): below a table of one
     // 600 pt row lies a through-wrapped drawing whose near contour slopes
@@ -549,6 +562,51 @@ describe('upright block table of a vertical section', () => {
       expect(pages).toHaveLength(1);
       expect(pages[0]!.noteStart).not.toBeNull();
       expect(tablesEnd(direction, pages[0]!)).toBeLessThanOrEqual(pages[0]!.noteStart! + 1e-6);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('starts every note of a page-start run in the room past it (%s)', (direction) => {
+      // A 400 pt-wide and a 180 pt-wide table first on their page, each
+      // referring to its own five-paragraph note. The run cannot move: both
+      // notes start in the room past its box, in order, and continue.
+      const first = table(2, 40).replace(/w:w="1440"/g, 'w:w="4000"').replace(/w:w="2160"/g, 'w:w="4000"')
+        .replace('</w:p>', `${footnoteReference(1)}</w:p>`);
+      const second = table(2, 40).replace('</w:p>', `${footnoteReference(2)}</w:p>`);
+      const pages = layOutNoted(direction, [first, second, P], 1,
+        { footnote: paragraph('note').repeat(5), footnoteCount: 2, continueFootnotes: true });
+      expect(pages[0]!.tables).toHaveLength(2);
+      expect(pages[0]!.noteIds).toEqual(['1', '2']);
+      expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBeGreaterThanOrEqual(10);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a table with the continued rows that start its page and its note (%s)', (direction) => {
+      // A 420 pt-wide table of twenty 40 pt rows continues on page 2, where
+      // a 180 pt-wide one-row table referring to a five-paragraph note runs
+      // on below its last rows: the rows start the page's run, so the table
+      // stays there and its note starts there.
+      const first = table(20, 40).replace(/w:w="1440"/g, 'w:w="4200"').replace(/w:w="2160"/g, 'w:w="4200"');
+      const second = noted(table(1, 40));
+      const pages = layOutNoted(direction, [first, second, P], 1,
+        { footnote: paragraph('note').repeat(5), continueFootnotes: true });
+      const narrow = (page: Page) => page.tables.some((placed) => placed.paintedRight - placed.paintedLeft < 200);
+      const at = pages.findIndex(narrow);
+      expect(at).toBe(1);
+      expect(pages[1]!.tables).toHaveLength(2);
+      expect(pages[1]!.noteIds).toEqual(['1']);
+    });
+
+    it('moves an ordinary row of a table with a framed row, and its note, past the band', () => {
+      // tbRl: two strips, then a 370 pt-wide two-row table whose first cell
+      // holds a page-positioned frame; the ordinary second row refers to a
+      // four-paragraph note. Its box would reach the note band: the row and
+      // its note start the next page.
+      const framePr = '<w:framePr w:w="2000" w:hSpace="141" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>';
+      const framed = table(2, 40).replace(/w:w="1440"/g, 'w:w="3700"').replace(/w:w="2160"/g, 'w:w="3700"')
+        .replace('<w:p><w:pPr>', `<w:p><w:pPr>${framePr}`)
+        .replace('A2</w:t></w:r></w:p>', `A2</w:t></w:r>${FOOTNOTE_REFERENCE}</w:p>`);
+      const pages = layOutNoted('tbRl', [P, P, framed, P]);
+      expect(pages[0]!.noteStart).toBeNull();
+      expect(pages.some((page) => page.noteStart !== null)).toBe(true);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('keeps every column of document-end notes past a final table (%s)', (direction) => {

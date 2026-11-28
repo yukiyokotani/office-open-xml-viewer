@@ -2951,6 +2951,9 @@ function measureUprightOwnerSegment(
       blockExtentPt: 0,
       nextCursor,
       ...segmentRegistration,
+      // The far block edge of the segment's box, which the notes admitted
+      // with it may not reach, as for any upright block.
+      uprightBlockEndPt: bounds.yPt + bounds.heightPt,
       placement: Object.freeze({
         coordinateSpace: 'upright-physical' as const,
         xPt: origin.xPt,

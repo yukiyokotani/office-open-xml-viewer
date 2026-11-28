@@ -595,6 +595,11 @@ function firstUsableFreeGap(
   squareRequiredWidth: number,
   readingDirection: 'ltr' | 'rtl',
   admitsGap?: (gap: Readonly<{ l: ExactRational; r: ExactRational }>) => boolean,
+  /** The column edges: a least width (FloatRect.leastBoundedGapPt) is
+   * measured on the whole gap between the objects (or the column's edge)
+   * that bound it, not on its part inside the paragraph's indents. */
+  physicalLeft: number = left,
+  physicalRight: number = right,
 ): Readonly<{
   l: ExactRational;
   r: ExactRational;
@@ -608,31 +613,46 @@ function firstUsableFreeGap(
     r: ExactRational;
     squareConstrained: boolean;
     leastGapPt: number;
+    physicalWidth: ExactRational;
   }> = [];
   const consider = (
     l: ExactRational,
     r: ExactRational,
     squareConstrained: boolean,
     leastGapPt: number,
+    physicalL: ExactRational,
+    physicalR: ExactRational,
   ): void => {
     const clippedLeft = compareExactRational(exactLeft, l) >= 0 ? exactLeft : l;
     const clippedRight = compareExactRational(exactRight, r) <= 0 ? exactRight : r;
     if (compareExactRational(clippedRight, clippedLeft) > 0) {
-      gaps.push({ l: clippedLeft, r: clippedRight, squareConstrained, leastGapPt });
+      gaps.push({
+        l: clippedLeft, r: clippedRight, squareConstrained, leastGapPt,
+        physicalWidth: subtractUnreducedExact(physicalR, physicalL),
+      });
     }
   };
+  // An unbounded column edge leaves the paragraph band as the gap's edge.
+  const exactPhysicalLeft = unreducedExactFromNumber(
+    Number.isFinite(physicalLeft) ? Math.min(physicalLeft, left) : left);
+  const exactPhysicalRight = unreducedExactFromNumber(
+    Number.isFinite(physicalRight) ? Math.max(physicalRight, right) : right);
   let cursor = exactLeft;
   let cursorSquareBoundary = false;
-  // The least width an object bounding the gap at the cursor asks for.
+  // The least width an object bounding the gap at the cursor asks for, and
+  // where that gap starts outside the paragraph band (an object before it).
   let cursorLeastGapPt = 0;
+  let cursorPhysical = exactPhysicalLeft;
   for (const interval of merged) {
     if (compareExactRational(interval.r, exactLeft) <= 0) {
       cursorSquareBoundary = interval.rightSquareBoundary;
       cursorLeastGapPt = interval.rightLeastGapPt;
+      if (compareExactRational(interval.r, cursorPhysical) > 0) cursorPhysical = interval.r;
       continue;
     }
     if (compareExactRational(interval.l, exactRight) >= 0) {
-      consider(cursor, exactRight, cursorSquareBoundary, cursorLeastGapPt);
+      consider(cursor, exactRight, cursorSquareBoundary,
+        Math.max(cursorLeastGapPt, interval.leftLeastGapPt), cursorPhysical, interval.l);
       cursor = exactRight;
       break;
     }
@@ -642,6 +662,8 @@ function firstUsableFreeGap(
         interval.l,
         cursorSquareBoundary || interval.leftSquareBoundary,
         Math.max(cursorLeastGapPt, interval.leftLeastGapPt),
+        cursorPhysical,
+        interval.l,
       );
     }
     const rightComparison = compareExactRational(interval.r, cursor);
@@ -649,6 +671,7 @@ function firstUsableFreeGap(
       cursor = interval.r;
       cursorSquareBoundary = interval.rightSquareBoundary;
       cursorLeastGapPt = interval.rightLeastGapPt;
+      cursorPhysical = interval.r;
     } else if (rightComparison === 0) {
       cursorSquareBoundary = cursorSquareBoundary && interval.rightSquareBoundary;
       cursorLeastGapPt = Math.max(cursorLeastGapPt, interval.rightLeastGapPt);
@@ -656,7 +679,7 @@ function firstUsableFreeGap(
     if (compareExactRational(cursor, exactRight) >= 0) break;
   }
   if (compareExactRational(cursor, exactRight) < 0) {
-    consider(cursor, exactRight, cursorSquareBoundary, cursorLeastGapPt);
+    consider(cursor, exactRight, cursorSquareBoundary, cursorLeastGapPt, cursorPhysical, exactPhysicalRight);
   }
   // WORD_FLOAT_GAP_FLOW selects physical gaps in reading order;
   // width admission belongs to the next
@@ -668,9 +691,9 @@ function firstUsableFreeGap(
     const requirement = Math.max(
       MIN_LINE_GAP,
       gap.squareConstrained ? squareRequiredWidth : polygonRequiredWidth,
-      gap.leastGapPt,
     );
     if (compareExactRational(width, unreducedExactFromNumber(requirement)) >= 0
+      && compareExactRational(gap.physicalWidth, unreducedExactFromNumber(gap.leastGapPt)) >= 0
       && (admitsGap === undefined || admitsGap(gap))) {
       return {
         l: gap.l,
@@ -861,7 +884,11 @@ function lineWindowAtY(
     if (rect.exemptLineTopPt === topY) continue;
     const edge = tightEdgeTouch(float, exactTop, exactBottom);
     if (edge === null && !bandMeetsRectY(rect, exactTop, exactBottom)) continue;
-    if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) continue;
+    // An object outside the paragraph's indented band that asks a least
+    // width of the gaps it bounds still bounds the gap the band lies in.
+    if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
+      && !((rect.leastBoundedGapPt ?? 0) > 0
+        && floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt))) continue;
     const intervals = edge === null
       ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
       : floatBlockedIntervals(
@@ -881,6 +908,8 @@ function lineWindowAtY(
     admitsWindow === undefined
       ? undefined
       : (gap) => admitsWindow(gapLineWindow(gap, topY, paraXLeft, paraXRight)),
+    columnXLeftPt,
+    columnXRightPt,
   );
   if (!best) return null;
   return gapLineWindow(best, topY, paraXLeft, paraXRight);

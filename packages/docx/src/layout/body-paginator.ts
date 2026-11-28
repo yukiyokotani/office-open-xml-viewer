@@ -2019,6 +2019,11 @@ function* paginateBodyPassSteps(
     availableReservePt?: number,
     pending: PendingFootnotes = NO_PENDING_FOOTNOTES,
     extent: FootnotePartitionExtent = 'largest',
+    /** `word-vertical-section-upright-block-table`: the notes of a page-start
+     * run of tables, which cannot move. Every note may be cut, in order, so
+     * that each starts on this page, where its reference is, and the notes
+     * cut continue in that order on the next page. */
+    cutEveryNote = false,
   ): FootnoteAdmission => {
     const committed = footnoteIdsByPage.get(state.flow.pageIndex) ?? new Set<string>();
     const pendingIds = pending.ids;
@@ -2061,6 +2066,36 @@ function* paginateBodyPassSteps(
       firstOnPage: !bandHasFootnotes(band) && pendingIds.size === 0,
     });
     const continuations: Array<Readonly<{ id: string; cursor: FootnoteCursor }>> = [];
+    if (cutEveryNote && services.allowFootnoteContinuation === true && availableReservePt !== undefined
+      && layouts.reduce((sum, note) => sum + note.advancePt, 0) > availableReservePt) {
+      // The least each later note takes to start here: its first unit.
+      const leastPt = layouts.map((note) =>
+        partitionFootnote(note, null, availableReservePt, undefined, 'minimum')?.fragment.advancePt ?? note.advancePt);
+      let usedPt = 0;
+      let notice = continuationNoticeFor(location, inlineExtentPt, pending.carriesNotice);
+      const cut = layouts.map((note, index) => {
+        const capacityPt = Math.max(0, availableReservePt - usedPt
+          - leastPt.slice(index + 1).reduce((sum, least) => sum + least, 0));
+        let admitted = note;
+        if (note.advancePt > capacityPt) {
+          const partition = partitionFootnote(note, null, capacityPt, notice, extent);
+          if (partition?.nextCursor) {
+            continuations.push(Object.freeze({ id: note.source.storyInstance, cursor: partition.nextCursor }));
+            admitted = partition.fragment;
+            // One continuation notice per page band.
+            if (admitted.trailing) notice = undefined;
+          }
+        }
+        usedPt += admitted.advancePt;
+        return admitted;
+      });
+      return Object.freeze({
+        ids: Object.freeze(ids),
+        layouts: Object.freeze(cut),
+        reservePt: cut.reduce((sum, note) => sum + note.advancePt, 0),
+        continuations: Object.freeze(continuations),
+      });
+    }
     const admittedLayouts = layouts.map((note, index) => {
       if (services.allowFootnoteContinuation !== true
         || availableReservePt === undefined || index !== layouts.length - 1) return note;
@@ -2182,11 +2217,10 @@ function* paginateBodyPassSteps(
   // moves a table and lets a table's box and its note share the page (both
   // in the rule): there the boxes do not count.
   let candidateUprightEnd: Readonly<{ pageIndex: number; endPt: number }> | null = null;
-  // The run of tables placed with a table first on its page: none of them
-  // can move, so the run's first table is all the content the page holds
-  // before them (body indices up to `lastSourceIndex`, rows a later table
-  // keeps on the page included).
-  let pageStartRun: Readonly<{ pageIndex: number; firstSourceIndex: number; lastSourceIndex: number }> | null = null;
+  // `word-vertical-section-upright-block-table`: the run of upright tables
+  // that starts the page (body indices up to `lastSourceIndex`), which none
+  // of its tables can leave.
+  let pageStartRun: Readonly<{ pageIndex: number; lastSourceIndex: number }> | null = null;
   const uprightOccupiedEndPt = (): number => {
     if (activeRegion(state).section.columns.length !== 1) return Number.NEGATIVE_INFINITY;
     return Math.max(
@@ -3855,20 +3889,28 @@ function* paginateBodyPassSteps(
         candidateUprightEnd = acquired.uprightBlockEndPt === undefined || acquired.requiresFreshFlowRegion
           ? null : Object.freeze({ pageIndex: state.flow.pageIndex, endPt: acquired.uprightBlockEndPt });
         const placedWithReferenceIds = acquired.uprightBlocks?.footnoteReferenceIds;
+        // The page-start run: the upright tables that directly follow one
+        // another from the page's first block, a table's rows continued from
+        // the page before included. None of them can move, so their notes
+        // are admitted with the first fragment of each that the page holds,
+        // never against the run as competing content.
         const tableSourceIndex = block.source.path[0]!;
-        const runSlots = acquired.uprightBlocks?.slots ?? [];
-        if (candidateUprightEnd && !state.flow.pageHasContent && runSlots.length > 0) {
+        const lastRunIndex = Math.max(
+          acquired.uprightBlocks?.tail?.sourceIndex ?? tableSourceIndex,
+          ...(acquired.uprightBlocks?.slots ?? []).map((slot) => slot.lastSourceIndex),
+          tableSourceIndex,
+        );
+        const inPageStartRun = candidateUprightEnd !== null && (!state.flow.pageHasContent || (pageStartRun !== null
+          && pageStartRun.pageIndex === state.flow.pageIndex
+          && tableSourceIndex <= pageStartRun.lastSourceIndex + 1));
+        if (inPageStartRun) {
           pageStartRun = Object.freeze({
             pageIndex: state.flow.pageIndex,
-            firstSourceIndex: tableSourceIndex,
-            lastSourceIndex: Math.max(...runSlots.map((slot) => slot.lastSourceIndex)),
+            lastSourceIndex: state.flow.pageHasContent
+              ? Math.max(lastRunIndex, pageStartRun!.lastSourceIndex) : lastRunIndex,
           });
         }
-        // A table of that run keeps its place as the first does.
-        const cannotMove = !state.flow.pageHasContent || (pageStartRun !== null
-          && pageStartRun.pageIndex === state.flow.pageIndex
-          && tableSourceIndex > pageStartRun.firstSourceIndex
-          && tableSourceIndex <= pageStartRun.lastSourceIndex);
+        const cannotMove = !state.flow.pageHasContent || inPageStartRun;
         const uprightReservePt = (): number => !placedWithReferenceIds
           || placedWithReferenceIds.every((id) => notes.ids.includes(id)) ? notes.reservePt
           : Math.max(notes.reservePt, footnoteAdmissionForIds(
@@ -3886,6 +3928,7 @@ function* paginateBodyPassSteps(
             [...new Set([...notes.ids, ...(placedWithReferenceIds ?? [])])],
             location.availableBounds.widthPt,
             services.allowFootnoteContinuation === true ? additionalFootnoteReserveCapacityPt() : undefined,
+            undefined, undefined, true,
           );
         }
         // A zero-advance cell-owner host still occupies the host flow below the

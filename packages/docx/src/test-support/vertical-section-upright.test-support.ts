@@ -232,6 +232,8 @@ export interface Page {
   noteStart: number | null;
   /** Where each note fragment of the page starts, like `noteStart`. */
   readonly noteStarts: number[];
+  /** The ids of the notes the page prints (a part of one included). */
+  readonly noteIds: string[];
   /** How many note paragraphs (fragments of them included) the page prints. */
   noteParagraphs: number;
   /** The page's body nodes in order. */
@@ -273,9 +275,10 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteParagraphs: 0, order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, order: [],
   };
   for (const note of laidOut.layers.notes) {
+    if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
     if (note.kind === 'note') page.noteParagraphs += note.story.blocks.filter((block) => block.kind === 'paragraph').length;
     const start = note.flowBounds.yPt - blockOrigin;
     page.noteStarts.push(start);
