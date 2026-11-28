@@ -51,7 +51,7 @@ import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { chartCategories, chartCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
@@ -459,7 +459,7 @@ export function renderLineChart(
   const categoryLabelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.majorTicks.map(tick =>
-      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
+      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC))
     : Array.from({ length: Math.ceil(n / categoryLabelInterval) }, (_, index) =>
       formatCategoryLabel((cats[index * categoryLabelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, categoryNumericAt(cats, catsNumeric, index * categoryLabelInterval)));
   // Authored breaks in a category label stack extra lines below the first;
@@ -746,7 +746,7 @@ export function renderLineChart(
             isSecondarySeries(s) && secScale ? secScale.max : plan.max,
           ),
           shapeRotationDeg,
-          sharedCategoriesNumeric(catsNumeric, s),
+          selectedCategoriesNumeric(chart, cats, catsNumeric, s),
         );
       });
     }
@@ -865,7 +865,7 @@ export function renderLineChart(
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC),
         x: px0 + tick.fraction * pw,
         categoryIndex: -1,
       }))

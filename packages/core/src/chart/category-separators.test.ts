@@ -429,6 +429,77 @@ const sites: Site[] = [
     fr: ['1,5', '2.5'],
   },
   {
+    // A generated date-axis tick is a serial number by construction; with a
+    // half-day major unit and no axis format it carries a decimal point.
+    name: 'line date axis with fractional serial ticks',
+    formatted: true,
+    chart: model({
+      chartType: 'line', categories: ['45658', '45659'], catAxisIsDate: true,
+      catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
+    }),
+    en: ['45658.5'],
+    fr: ['45658,5'],
+  },
+  {
+    // A generated date-axis tick is a serial number by construction; with a
+    // half-day major unit and no axis format it carries a decimal point.
+    name: 'column date axis with fractional serial ticks',
+    formatted: true,
+    chart: model({
+      chartType: 'clusteredColumn', categories: ['45658', '45659'], catAxisIsDate: true,
+      catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
+    }),
+    en: ['45658.5'],
+    fr: ['45658,5'],
+  },
+  {
+    // A generated date-axis tick is a serial number by construction; with a
+    // half-day major unit and no axis format it carries a decimal point.
+    name: 'area date axis with fractional serial ticks',
+    formatted: true,
+    chart: model({
+      chartType: 'area', categories: ['45658', '45659'], catAxisIsDate: true,
+      catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
+    }),
+    en: ['45658.5'],
+    fr: ['45658,5'],
+  },
+  {
+    name: 'stock date axis with fractional serial ticks',
+    formatted: true,
+    chart: model({
+      chartType: 'stock', categories: ['45658', '45659'], catAxisIsDate: true,
+      catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
+      series: [
+        series({ name: 'High', values: [18, 19] }),
+        series({ name: 'Low', values: [5, 6] }),
+        series({ name: 'Close', values: [10, 12] }),
+      ],
+    }),
+    en: ['45658.5'],
+    fr: ['45658,5'],
+  },
+  {
+    // plotVisOnly leaves no shared list (its only label is hidden) and
+    // removes the first series, so the renderer falls back to the surviving
+    // series' own text list. A series that stated the provenance of the
+    // former shared list must not apply it to that text.
+    name: 'line point labels after visibility filtering replaced the shared list',
+    authored: true,
+    frInvariant: false,
+    chart: model({
+      chartType: 'line', plotVisibleOnly: true,
+      categories: ['1.5'], categoriesNumeric: true, categorySourceHidden: [true, false],
+      series: [
+        series({ values: [1, 2], sourceHidden: [true, true] }),
+        series({ name: 'S2', values: [3, 4], categories: ['x', '2.3'], seriesDataLabels: labelled }),
+        series({ name: 'S3', values: [5, 6], categoriesNumeric: true, seriesDataLabels: labelled }),
+      ],
+    }),
+    en: ['2.3', '2.3', '2.3'],
+    fr: ['2.3', '2.3', '2.3'],
+  },
+  {
     // The label is looked up by its stored text and entity id; what is
     // painted follows the label list's provenance.
     name: 'ChartEx region map label',
@@ -732,5 +803,39 @@ describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('shared-list pr
     expect(sharedCategoriesNumeric(undefined, { categories: ['7.5'], categoriesNumeric: true })).toBeUndefined();
     expect(sharedCategoriesNumeric(true, { categories: ['a'], categoriesNumeric: false })).toBe(true);
     expect(sharedCategoriesNumeric(undefined, { categories: [], categoriesNumeric: true })).toBeUndefined();
+  });
+});
+
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('visibility projection and shared-list overrides', () => {
+  it('drops a series override when filtering leaves no shared list', async () => {
+    const { applyPlotVisibleOnly } = await import('./source-visibility.js');
+    const { selectedCategoriesNumeric, chartCategories, chartCategoriesNumeric } = await import('./category-spacing.js');
+    const projected = applyPlotVisibleOnly(model({
+      chartType: 'line', plotVisibleOnly: true,
+      categories: ['1.5'], categoriesNumeric: true, categorySourceHidden: [true, false],
+      series: [
+        series({ values: [1, 2], sourceHidden: [true, true] }),
+        series({ name: 'S2', values: [3, 4], categories: ['x', '2.3'] }),
+        series({ name: 'S3', values: [5, 6], categoriesNumeric: true }),
+      ],
+    }));
+    expect(projected.categories).toEqual([]);
+    expect(projected.series.map(entry => entry.name)).toEqual(['S2', 'S3']);
+    expect(projected.series[1].categoriesNumeric).toBeUndefined();
+    // And the override is selection-based: it never attaches to a list other
+    // than the chart's shared one, whatever the series still carries.
+    const cats = chartCategories(projected);
+    expect(cats).toEqual(['2.3']);
+    expect(selectedCategoriesNumeric(projected, cats, chartCategoriesNumeric(projected), { categoriesNumeric: true }))
+      .toBeUndefined();
+    // A filtered but surviving shared list keeps the override.
+    const kept = applyPlotVisibleOnly(model({
+      chartType: 'line', plotVisibleOnly: true,
+      categories: ['1.5', '2.5'], categorySourceHidden: [true, false],
+      series: [series({ values: [1, 2] }), series({ name: 'S2', values: [5, 6], categoriesNumeric: true })],
+    }));
+    expect(kept.categories).toEqual(['2.5']);
+    expect(kept.series[1].categoriesNumeric).toBe(true);
+    expect(selectedCategoriesNumeric(kept, chartCategories(kept), chartCategoriesNumeric(kept), kept.series[1])).toBe(true);
   });
 });

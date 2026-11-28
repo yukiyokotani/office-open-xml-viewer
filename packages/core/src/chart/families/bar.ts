@@ -86,7 +86,7 @@ import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
-import { chartCategories, chartCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -217,7 +217,7 @@ export function renderBarChart(
         heldBreaks: [],
       })
       : withDerivedHeldBreaks(cats, index, {
-        text: localizedCategoryText(cats[index] ?? '', sharedCategoriesNumeric(catNumericAt(index), series)),
+        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(chart, cats, catNumericAt(index), series)),
         heldBreaks: [],
       });
   };
@@ -1042,7 +1042,7 @@ export function renderBarChart(
       : Math.max(8, Math.min(11, (pw / n) * 0.5));
     const labels = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick =>
-        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
+        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC))
       : cats.map((category, categoryIndex) =>
         formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catNumericAt(categoryIndex)));
     innerCategoryExtraH = authoredExtraLinesHeight(
@@ -2064,7 +2064,7 @@ export function renderBarChart(
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC),
         fraction: tick.fraction,
         categoryIndex: -1,
       }))

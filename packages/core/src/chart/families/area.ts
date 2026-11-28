@@ -57,7 +57,7 @@ import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { chartCategories, chartCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
@@ -461,7 +461,7 @@ export function renderAreaChart(
   // ticks formatted by the axis numFmt).
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.majorTicks.map(tick =>
-      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
+      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC))
     : Array.from({ length: Math.ceil(n / categoryLabelSkip) }, (_, index) =>
       formatCategoryLabel((cats[index * categoryLabelSkip] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catsNumeric));
   // Authored breaks in a category label stack extra lines below the first;
@@ -792,7 +792,7 @@ export function renderAreaChart(
           isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
         ),
         shapeRotationDeg,
-        sharedCategoriesNumeric(catsNumeric, s),
+        selectedCategoriesNumeric(chart, cats, catsNumeric, s),
       );
     }
   }
@@ -882,7 +882,7 @@ export function renderAreaChart(
         isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
       ),
       shapeRotationDeg,
-      sharedCategoriesNumeric(catsNumeric, s),
+      selectedCategoriesNumeric(chart, cats, catsNumeric, s),
     );
     drawSeriesTrendlines(
       ctx, s, stroke, toX, yOf, ptToPx, undefined,
@@ -1003,7 +1003,7 @@ export function renderAreaChart(
     const authoredSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC),
         x: px0 + tick.fraction * pw,
         categoryIndex: -1,
       }))

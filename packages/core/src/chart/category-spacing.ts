@@ -166,6 +166,26 @@ export function sharedCategoriesNumeric(
   return series.categoriesNumeric === true ? true : shared;
 }
 
+/** Provenance of a label a series paints from `selected`, the list the
+ * renderer actually chose for the text ({@link chartCategories}). The series
+ * override ({@link sharedCategoriesNumeric}) speaks about `chart.categories`
+ * and nothing else: when the renderer fell back to another list (the first
+ * series' own, after visibility filtering emptied the shared one), the label
+ * has that list's flag. */
+export function selectedCategoriesNumeric(
+  chart: ChartModel,
+  selected: readonly string[],
+  selectedNumeric: boolean | undefined,
+  series: { categories?: readonly string[] | null; categoriesNumeric?: boolean } | null | undefined,
+): boolean | undefined {
+  return selected === chart.categories ? sharedCategoriesNumeric(selectedNumeric, series) : selectedNumeric;
+}
+
+/** A generated date-axis tick is a serial number by construction: where no
+ * number format applies to it, its decimal point (a half-day major unit
+ * gives `45658.5`) is the host decimal separator, like any numeric category. */
+export const DATE_TICK_IS_NUMERIC = true;
+
 /** Provenance of the list {@link chartCategories} returns (the
  * `categoriesNumeric` of that same list), for `localizedCategoryText`. */
 export function chartCategoriesNumeric(chart: ChartModel): boolean | undefined {
