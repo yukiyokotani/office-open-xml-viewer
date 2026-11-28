@@ -83,7 +83,7 @@ export function createBaselineWorktree({ source, destination: requested, base })
   assertPosixHost();
   // A `..` component is resolved lexically by path.resolve but through
   // symlinks by Git, so the two could disagree on the destination: refuse it.
-  if (String(requested).split(/[\\/]/).includes('..')) {
+  if (String(requested).split('/').includes('..')) {
     throw new Error(`baseline worktree path must not contain '..': ${requested}`);
   }
   // One absolute path for the preflight, `git worktree add` and rollback.

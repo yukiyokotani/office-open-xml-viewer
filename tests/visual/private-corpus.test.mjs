@@ -1338,6 +1338,13 @@ test('a backslash is an ordinary POSIX file-name character for baseline registra
     git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'slash\\literal'), revision);
     const { worktree } = createBaselineWorktree({ source: candidate, destination: join(scratch, 'slash/literal'), base: revision });
     assert.equal(worktree, join(scratch, 'slash/literal'));
+    // On POSIX `\..\` inside a name is not a parent component; `/../` still is.
+    const odd = join(scratch, 'base\\..\\name');
+    assert.equal(createBaselineWorktree({ source: candidate, destination: odd, base: revision }).worktree, odd);
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: `${scratch}/x/../other`, base: revision }),
+      /must not contain '\.\.'/,
+    );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
