@@ -257,6 +257,25 @@ describe('vertical OpenType vert feature', () => {
     expect(accesses).toEqual([]);
   });
 
+  it('bounds only language-bearing results, keeping every result without a language', () => {
+    const fixture = fakeHtmlCanvasProbe();
+    fixture.variants.set(0x30fc, 'wide-to-tall');
+    expect(verticalVertGlyphReachable(fixture.ctx, 0x30fc)).toBe(true);
+    expect(verticalVertGlyphReachable(fixture.ctx, 0x30fc, 'ja-jp')).toBe(true);
+    expect(fixture.paints()).toBe(8);
+    // 4096 further language-bearing results evict the oldest one of them...
+    for (let cp = 0x4e00; cp < 0x4e00 + 4096; cp += 1) verticalVertGlyphReachable(fixture.ctx, cp, 'ja-jp');
+    // ...and so do 4096 results without a language: none is evicted.
+    for (let cp = 0x5e00; cp < 0x5e00 + 4096; cp += 1) verticalVertGlyphReachable(fixture.ctx, cp);
+    const warmed = fixture.paints();
+    expect(verticalVertGlyphReachable(fixture.ctx, 0x30fc)).toBe(true);
+    expect(verticalVertGlyphReachable(fixture.ctx, 0x5e00)).toBe(false);
+    expect(fixture.paints()).toBe(warmed);
+    expect(verticalVertGlyphReachable(fixture.ctx, 0x30fc, 'ja-jp')).toBe(true);
+    expect(fixture.paints()).toBe(warmed + 4);
+    // Eight thousand raster probes take seconds under a loaded runner.
+  }, 60_000);
+
   it('invalidates each glyph result after the FontFace epoch changes', () => {
     const fixture = fakeHtmlCanvasProbe();
 

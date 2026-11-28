@@ -125,8 +125,10 @@ export interface SequenceLanguageRange {
  * boundary (UAX #29) of the whole displayed text: a cluster that spans runs
  * (a base and its combining mark, variation selector or ZWJ continuation, an
  * Indic conjunct) belongs to the run of its first unit, so it is shaped whole
- * in one language. The segment builder shapes each range apart, in its own
- * languages.
+ * in one language. The segment builder shapes ranges apart, each in its own
+ * languages, where the state the layout applies to them differs
+ * (segment-builder.ts pushSegmentPiece); line breaks across those seams are
+ * judged on the contiguous text (break-queue.ts projectLanguageSeamBreaks).
  *
  * Absent when every run names the same languages (always, in a document
  * without languages): the sequence run's own fields then hold for all of it.
@@ -142,6 +144,10 @@ export interface SequenceLanguages {
  * it. w:eastAsia and w:bidi stay as written: regional font selection and the
  * bidi digit rule read them raw. */
 function languageKey(run: SequenceRun): string {
+  // A run naming no language (every run of a document without languages)
+  // takes no tag work at all.
+  if (run.lang === undefined && run.langEastAsia === undefined && run.langBidi === undefined
+    && run.langScriptClass === undefined) return '';
   // A run forced onto the complex-script slot (§17.3.2.7 w:cs, §17.3.2.30
   // w:rtl) never uses the w:val language or the East Asian Canvas axis.
   const forced = run.cs === true || run.rtl === true;

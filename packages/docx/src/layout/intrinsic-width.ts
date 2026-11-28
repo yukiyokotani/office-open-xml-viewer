@@ -130,8 +130,10 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
         value.complexScript ?? null,
       ]
     : null;
-  return JSON.stringify([
-    request ? [
+  // The request part of an untagged key is exactly the request part it had
+  // before languages; a request naming a language appends its language
+  // component (languageKeyPart), tested by direct field reads.
+  const requestKey: unknown[] | null = request ? [
       slots(request.fonts),
       slots(request.themeFonts),
       request.themeFontPresence ? [
@@ -150,16 +152,14 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       request.genericFamily ?? null,
       request.letterSpacingPt ?? null,
       request.kerning ?? null,
-      // Authored §17.3.2.20 languages delimit the pieces of a text sequence
-      // (text-sequence.ts language ranges), so production shapes pieces of
-      // different languages apart even when neither is admitted to Canvas.
-      // The key holds the effective Canvas language of each axis (as
-      // scriptSlotLanguage selects it): w:val by its effective tag and not at
-      // all on a forced complex-script request, w:bidi by its effective tag,
-      // and the East Asian Canvas axis only where it differs from the
-      // w:eastAsia tag keyed above. An untagged key is unchanged.
-      ...(hasLanguageFields(request) ? languageKeyPart(request) : []),
-    ] : null,
+    ] : null;
+  if (request && (request.language !== undefined || request.complexScriptLanguage !== undefined
+    || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined)) {
+    const language = languageKeyPart(request);
+    if (language !== undefined) requestKey!.push(language);
+  }
+  return JSON.stringify([
+    requestKey,
     segment.bold,
     segment.italic,
     calcEffectiveFontPx(segment, 1),
@@ -872,14 +872,20 @@ export function measureParagraphIntrinsicWidths(
   return { minWidthPt, maxWidthPt };
 }
 
-/** The language component of {@link compatibleTextKey}, empty when the request
- * names no effective Canvas language. */
-function hasLanguageFields(request: TextShapeRequest): boolean {
-  return request.language !== undefined || request.complexScriptLanguage !== undefined
-    || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined;
-}
-
-function languageKeyPart(request: TextShapeRequest): unknown[] {
+/** The language component of {@link compatibleTextKey}, undefined when the
+ * request names no effective Canvas language.
+ *
+ * Production shapes the pieces of a text sequence apart only where the
+ * Canvas language actually applied, or a language fact the layout reads
+ * (the raw w:eastAsia tag, the bidi punctuation and digit classes), differs
+ * (segment-builder.ts pushSegmentPiece); pieces of one applied state are
+ * one segment and never reach this key as neighbours. The applied language
+ * enters through the route (CanvasFontRoute.lang) and the raw w:eastAsia tag
+ * beside this component, which holds the effective Canvas language of each
+ * axis (as scriptSlotLanguage selects it): w:val by its effective tag and not
+ * at all on a forced complex-script request, w:bidi by its effective tag, and
+ * the East Asian Canvas axis only where it differs from the w:eastAsia tag. */
+function languageKeyPart(request: TextShapeRequest): unknown[] | undefined {
   const western = request.complexScript ? undefined : canvasLanguageTag(request.language);
   const bidi = canvasLanguageTag(request.complexScriptLanguage);
   const scriptClass = request.scriptClassLanguage;
@@ -890,8 +896,8 @@ function languageKeyPart(request: TextShapeRequest): unknown[] {
     && canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) !== canvasLanguageTag(request.eastAsiaLanguage)
     ? canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null : undefined;
   if (western === undefined && bidi === undefined && scriptClass === undefined
-    && eastAsiaCanvas === undefined) return [];
-  return [['lang', western ?? null, bidi ?? null,
+    && eastAsiaCanvas === undefined) return undefined;
+  return ['lang', western ?? null, bidi ?? null,
     ...(scriptClass !== undefined ? [canvasLanguageTag(scriptClass) ?? ''] : []),
-    ...(eastAsiaCanvas !== undefined ? [['ea', eastAsiaCanvas]] : [])]];
+    ...(eastAsiaCanvas !== undefined ? [['ea', eastAsiaCanvas]] : [])];
 }

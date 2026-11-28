@@ -296,6 +296,12 @@ export interface LayoutTextSeg extends LayoutSegSource {
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
   /** This source seam follows a legal ordinary-hyphen or URL break. */
   explicitBreakBefore?: true;
+  /** This segment continues the previous one's text across a seam of
+   * §17.3.2.20 languages alone, inside one piece the builder would otherwise
+   * emit whole (segment-builder.ts pushSegmentPiece). The seam is no break
+   * opportunity of its own: the break queue judges dictionary (SEA) text
+   * across it on the contiguous text (break-queue.ts). */
+  languageSeamPrev?: true;
   /** ECMA-376 §17.3.2.34 `<w:snapToGrid>` — false opts this run out of the
    *  section character grid without changing paragraph line-grid policy. */
   snapToCharacterGrid?: boolean;

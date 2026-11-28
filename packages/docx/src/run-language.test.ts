@@ -790,6 +790,69 @@ describe('Canvas lang at measure and paint', () => {
     expect(await drawn('AR-sa')).toEqual(['\u0633\u0644\u0627\u0645']);
   });
 
+  it('shapes ranges whose applied Canvas language is withheld alike as one piece', async () => {
+    // Forced complex-script runs on a route no named family draws: neither
+    // w:bidi tag reaches Canvas, so the seam marks no applied state and the
+    // word keeps its joining.
+    const drawn = async (firstBidi: string | undefined, secondBidi: string | undefined) => {
+      const { canvas, draws } = recordingCanvas();
+      const face = { fontFamily: 'Fallback Face', fontFamilyCs: 'Fallback Face' };
+      await renderDocumentToCanvas(documentOf([
+        run('\u0633\u0644', { cs: true, ...face, ...(firstBidi ? { langBidi: firstBidi } : {}) }),
+        run('\u0627\u0645', { cs: true, ...face, ...(secondBidi ? { langBidi: secondBidi } : {}) }),
+      ]), canvas, 0, { dpr: 1, width: 600 });
+      return draws.map(draw => [draw.text, draw.lang]);
+    };
+    const untagged = await drawn(undefined, undefined);
+    expect(untagged).toEqual([['\u0633\u0644\u0627\u0645', 'inherit']]);
+    expect(await drawn('ar-sa', 'ar-eg')).toEqual(untagged);
+  });
+
+  it('still shapes ranges whose applied Canvas languages differ apart', async () => {
+    const { canvas, draws } = recordingCanvas();
+    await renderDocumentToCanvas(documentOf([
+      run('\u0633\u0644', { cs: true, langBidi: 'ar-sa' }),
+      run('\u0627\u0645', { cs: true, langBidi: 'ar-eg' }),
+    ]), canvas, 0, { dpr: 1, width: 600 });
+    // Right-to-left: drawn in visual order.
+    expect(draws.map(draw => [draw.text, draw.lang])).toEqual([
+      ['\u0627\u0645', 'ar-eg'], ['\u0633\u0644', 'ar-sa'],
+    ]);
+  });
+
+  it('breaks Thai across a language seam exactly as the same text without one', async () => {
+    const lines = async (runs: DocxTextRun[]) => {
+      const { canvas, ctx, draws } = recordingCanvas();
+      const ys: number[] = [];
+      const fill = ctx.fillText;
+      ctx.fillText = function (this: typeof ctx, text: string, x: number, y?: number) {
+        ys.push(y ?? 0);
+        return fill.call(this, text, x);
+      };
+      const document = documentOf(runs);
+      document.section.pageWidth = 30;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 30 });
+      const byLine = new Map<number, string>();
+      draws.forEach((draw, index) => byLine.set(ys[index]!, (byLine.get(ys[index]!) ?? '') + draw.text));
+      return [...byLine.entries()].sort(([a], [b]) => a - b).map(([, text]) => text);
+    };
+    const thaiFontSize = { fontSize: 10 };
+    const untagged = await lines([run('xx \u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22', thaiFontSize)]);
+    expect(untagged).toEqual(['xx ', '\u0e20\u0e32\u0e29\u0e32', '\u0e44\u0e17\u0e22']);
+    expect(await lines([
+      run('xx \u0e20\u0e32', thaiFontSize), run('\u0e29\u0e32\u0e44\u0e17\u0e22', thaiFontSize),
+    ])).toEqual(untagged);
+    // A seam inside the first dictionary word, and one inside the second.
+    expect(await lines([
+      run('xx \u0e20\u0e32', { ...thaiFontSize, lang: 'th-th' }),
+      run('\u0e29\u0e32\u0e44\u0e17\u0e22', { ...thaiFontSize, lang: 'en-us' }),
+    ])).toEqual(untagged);
+    expect(await lines([
+      run('xx \u0e20\u0e32\u0e29\u0e32\u0e44', { ...thaiFontSize, lang: 'th-th' }),
+      run('\u0e17\u0e22', { ...thaiFontSize, lang: 'en-us' }),
+    ])).toEqual(untagged);
+  });
+
   it('takes the direct path for untagged text: no language access, no helper call', async () => {
     const { canvas, ctx, draws } = recordingCanvas();
     // The recording double reads `lang` inside measureText and fillText; any
@@ -809,10 +872,15 @@ describe('Canvas lang at measure and paint', () => {
       };
     }
     langHelperCalls.count = 0;
-    await renderDocumentToCanvas(documentOf([run('plain text'), run(' more', { bold: true })]), canvas, 0, { dpr: 1, width: 600 });
+    langHelperCalls.tagCalls = 0;
+    // Several runs of one sequence, the case that keys each run's languages.
+    await renderDocumentToCanvas(documentOf([
+      run('plain text'), run(' more', { bold: true }), run(' and'), run(' more'),
+    ]), canvas, 0, { dpr: 1, width: 600 });
     expect(draws.length).toBeGreaterThan(0);
     expect(accesses).toBe(0);
     expect(langHelperCalls.count).toBe(0);
+    expect(langHelperCalls.tagCalls).toBe(0);
     // A tagged run does use them.
     await renderDocumentToCanvas(documentOf([run('tagged', { lang: 'sr-rs' })]), canvas, 0, { dpr: 1, width: 600 });
     expect(langHelperCalls.count).toBeGreaterThan(0);
@@ -855,6 +923,7 @@ describe('Canvas lang at measure and paint', () => {
     };
     const untagged = measure([run('plain'), run(' text', { bold: true }), run(' more')]);
     const tagged = measure([run('plain', { lang: 'sr-rs' }), run(' text', { lang: 'sr-rs', bold: true })]);
+    expect(untagged).toBe(0);
     expect(tagged).toBeGreaterThan(untagged);
   });
 
@@ -1076,11 +1145,11 @@ describe('Canvas lang at measure and paint', () => {
     // One language: one sequence, one 'fi' span with its ligature.
     expect(maxContent([run('жf', { lang: 'sr-rs' }), run('iж', { lang: 'sr-rs' })]))
       .toBeCloseTo(other + 1.5 * serbian + other, 6);
-    // Both languages withheld (no named family draws the route): the two
-    // sequences are still shaped apart, as paint draws them.
+    // Both languages withheld (no named family draws the route): one applied
+    // state, so one piece with its ligature, as paint draws it.
     const fallback = { fontFamily: 'Fallback Face' };
     expect(maxContent([run('f', { lang: 'sr-rs', ...fallback }), run('i', { lang: 'ru-ru', ...fallback })]))
-      .toBeCloseTo(2 * other, 6);
+      .toBeCloseTo(1.5 * other, 6);
     expect(maxContent([run('f', { lang: 'sr-rs', ...fallback }), run('i', { lang: 'sr-rs', ...fallback })]))
       .toBeCloseTo(1.5 * other, 6);
   });

@@ -5,6 +5,9 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 interface ProbeState {
   canvas: HTMLCanvasElement;
   cache: Map<string, boolean>;
+  /** Results probed in a caller's Canvas language, apart from {@link cache}
+   * and bounded by {@link VERT_PROBE_LANGUAGE_CACHE_LIMIT}. */
+  languageCache: Map<string, boolean>;
   epoch: number;
 }
 
@@ -173,10 +176,11 @@ function probeState(doc: Document): ProbeState {
     opacity: '0',
     pointerEvents: 'none',
   });
-  const state: ProbeState = { canvas, cache: new Map(), epoch: 0 };
+  const state: ProbeState = { canvas, cache: new Map(), languageCache: new Map(), epoch: 0 };
   const invalidate = () => {
     state.epoch += 1;
     state.cache.clear();
+    state.languageCache.clear();
   };
   doc.fonts?.addEventListener?.('loadingdone', invalidate);
   doc.fonts?.addEventListener?.('loadingerror', invalidate);
@@ -276,7 +280,7 @@ function rasterChanged(
     || changed(offFirst.metrics, offSecond.metrics, onFirst.metrics, onSecond.metrics);
 }
 
-const VERT_PROBE_CACHE_LIMIT = 4096;
+const VERT_PROBE_LANGUAGE_CACHE_LIMIT = 4096;
 
 /**
  * Whether this main-thread canvas/font demonstrably paints a different glyph or
@@ -298,7 +302,8 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
   const key = lang === undefined
     ? `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`
     : `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
-  const cached = state.cache.get(key);
+  const cache = lang === undefined ? state.cache : state.languageCache;
+  const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
   let supported = false;
@@ -337,10 +342,13 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
       if (!wasAttached) state.canvas.remove();
     }
   }
-  // Bounded: keys include the font shorthand and the language in effect,
-  // both authored per document, and the cache outlives a viewer session.
-  if (state.cache.size >= VERT_PROBE_CACHE_LIMIT) state.cache.delete(state.cache.keys().next().value!);
-  state.cache.set(key, supported);
+  // Language-bearing results are bounded: their keys add the authored
+  // language to the font shorthand, and the cache outlives a viewer session.
+  // Results without a language keep the cache they always had.
+  if (lang !== undefined && cache.size >= VERT_PROBE_LANGUAGE_CACHE_LIMIT) {
+    cache.delete(cache.keys().next().value!);
+  }
+  cache.set(key, supported);
   return supported;
 }
 
