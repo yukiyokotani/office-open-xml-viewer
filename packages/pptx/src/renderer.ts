@@ -5150,8 +5150,13 @@ export function renderTextBody(
   // without spAutoFit, Arial and Cambria Math, keep identical rows and
   // baselines), so it stays out of table cells on the growth rule,
   // in measurement and in paint alike (baseline and vertical anchor), so the
-  // row sizing and the glyph placement use one geometry.
-  const paintedLineBox = tableCell?.paintedLineBox === true;
+  // row sizing and the glyph placement use one geometry. No control covers
+  // equation objects: a cell whose body holds one keeps its whole previous
+  // layout geometry (design-box allowance, wrap policy, baselines, anchor
+  // height) in sizing and paint, every line of it, so a line beside an
+  // equation cannot move it through the block height.
+  const paintedLineBox = tableCell?.paintedLineBox === true
+    && !body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
   // Stacked vertical text (wordArtVert / wordArtVertRtl): upright glyphs one
   // above another in columns; see stacked-text.ts and core layoutStackedText.
   if (body.vert === 'wordArtVert' || body.vert === 'wordArtVertRtl') {
@@ -5271,14 +5276,11 @@ export function renderTextBody(
   // doesn't run off the side of the shape.
   const baseDoWrap = body.wrap !== 'none';
   const isSpAutoFit = body.autoFit === 'sp';
-  // A growth-rule table cell of glyph runs keeps its authored wrap policy:
-  // spAutoFit cells lay out like plain cells in PowerPoint table cells
-  // (PowerPoint for Mac control7, see glyphLineBox below), so the shape
-  // autofit no-wrap shortcut is not applied there, in sizing or paint. A
-  // body holding an equation keeps its previous layout.
-  const growthCellWrap = paintedLineBox
-    && !body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
-  const doWrap = isSpAutoFit && !growthCellWrap
+  // A growth-rule table cell keeps its authored wrap policy: spAutoFit cells
+  // lay out like plain cells in PowerPoint table cells (PowerPoint for Mac
+  // control7, see useResolvedFontMetrics below), so the shape autofit
+  // no-wrap shortcut is not applied there, in sizing or paint.
+  const doWrap = isSpAutoFit && !paintedLineBox
     ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber))
     : baseDoWrap;
   // ECMA-376 §20.1.10.34 numCol — distribute paragraphs across N text columns.
@@ -5510,11 +5512,8 @@ export function renderTextBody(
       // its tall design box and 20pt Arial "Hg" (both 24/24/24, baseline
       // 18.96) are identical, so in a table cell spAutoFit changes neither
       // the row height nor the baseline, and a tall design box does not move
-      // the baseline. A line holding an equation object keeps its whole
-      // previous geometry, the allowance included, in sizing and paint (no
-      // control covers equations).
-      const glyphLineBox = paintedLineBox && !line.segments.some((seg) => seg.math);
-      const useResolvedFontMetrics = isSpAutoFit && !glyphLineBox
+      // the baseline. (A cell holding an equation is not paintedLineBox.)
+      const useResolvedFontMetrics = isSpAutoFit && !paintedLineBox
         && resolvedFontLine > naturalSingle;
       // A live resolved font box describes containment, not baseline advance.
       // Keeping the two values separate prevents a tall Meiryo design box from
@@ -6028,10 +6027,10 @@ export function renderTextBody(
       // A growth-rule table cell seats a line of glyph runs by its line box,
       // as it was sized: glyph ink may cross the row edges (PowerPoint for
       // Mac control6, see the measureOnly return), so tall ink does not push
-      // the baseline. control6 covers glyph ink only: a line holding an
-      // equation object keeps the ordinary placement, which seats the
-      // object's box below the line top.
-      : paintedLineBox && !line.segments.some((seg) => seg.math)
+      // the baseline. control6 covers glyph ink only: a cell holding an
+      // equation object is not paintedLineBox and keeps the ordinary
+      // placement, which seats the object's box below the line top.
+      : paintedLineBox
         ? lineHeight * 0.8
         : ordinaryBaselineOffset(lineHeight, maxAscent);
     // Under pPr@fontAlgn t / ctr / b, metricAscent is the line's alignment

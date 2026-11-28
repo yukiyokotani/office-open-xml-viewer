@@ -1117,6 +1117,54 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
+  it('keeps a whole multiline spAutoFit cell with an equation on its previous layout', async () => {
+    // An equation line followed by a glyph-only line, in a 60pt row
+    // centred and bottom-aligned. The whole cell keeps its previous layout
+    // (design-box allowance, baselines, block height), so the glyph line
+    // cannot shrink the anchored block and move the equation: every piece
+    // paints exactly as the same body outside a table.
+    const nodes: never[] = [];
+    const textBody = {
+      verticalAnchor: 'ctr',
+      paragraphs: [
+        {
+          alignment: 'l', marL: 0, marR: 0, indent: 0,
+          spaceBefore: null, spaceAfter: null, spaceLine: null,
+          runs: [{ type: 'math', nodes, display: false, fontSize: 20, fallbackText: 'eq' }],
+          bullet: { type: 'none' }, eaLnBrk: true,
+        },
+        {
+          alignment: 'l', marL: 0, marR: 0, indent: 0,
+          spaceBefore: null, spaceAfter: null, spaceLine: null,
+          runs: [{ type: 'text', text: 'after', fontSize: 20, fontFamily: 'No Reference Metrics Face' }],
+          bullet: { type: 'none' }, eaLnBrk: true,
+        },
+      ],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'sp',
+    } as unknown as TextBody;
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
+      loadMathJax: async () => { throw new Error('no engine'); },
+    } as never);
+    const box = { ascent: 30, descent: 10 };
+    for (const anchor of ['ctr', 'b']) {
+      const body = { ...textBody, verticalAnchor: anchor } as TextBody;
+      const t = tableOf([[cell({ textBody: body, borderB: ln() })]], [COL]);
+      t.rows[0].height = 60 * EMU;
+      t.height = 60 * EMU;
+      const inTable = makeRecordingCtx(undefined, box);
+      renderTable(inTable.ctx, t, SCALE);
+      // The cell's row (grown if its previous sizing asks for it) is the box.
+      const rowHeight = Math.floor(inTable.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1);
+      const inShape = makeRecordingCtx(undefined, box);
+      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, rowHeight, SCALE);
+      const place = (texts: { text: string; y: number }[]) => texts.map(({ text, y }) => [text, y]);
+      expect(place(inTable.texts), anchor).toEqual(place(inShape.texts));
+      expect(inTable.texts.map(({ text }) => text), anchor).toEqual(['eq', 'after']);
+    }
+  });
+
   it('keeps a shrink-to-fit cell on its own paint geometry under the default rule', () => {
     // Row sizing skips shrink-to-fit cells, so their paint keeps the
     // ordinary placement too: 20pt text at exact 16pt with 18pt glyph ink
