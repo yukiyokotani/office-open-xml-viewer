@@ -2245,6 +2245,26 @@ pub trait ChartReferenceResolver {
     fn resolve_string_levels(&mut self, formula: &str) -> Option<Vec<Vec<String>>> {
         self.resolve_strings(formula).map(|values| vec![values])
     }
+
+    /// [`Self::resolve_strings`] together with whether every non-empty value
+    /// it projected is a number rather than text
+    /// (`ChartModel::categories_numeric`). The strings are exactly
+    /// `resolve_strings`'s, and a host answers both from the one resolution:
+    /// provenance must not read (or charge a budget for) the range again. A
+    /// host that cannot tell the kinds apart reports `false`.
+    fn resolve_strings_with_kind(&mut self, formula: &str) -> Option<(Vec<String>, bool)> {
+        self.resolve_strings(formula).map(|values| (values, false))
+    }
+
+    /// [`Self::resolve_string_levels`] with the same kind flag over all of
+    /// its values, again from one resolution.
+    fn resolve_string_levels_with_kind(
+        &mut self,
+        formula: &str,
+    ) -> Option<(Vec<Vec<String>>, bool)> {
+        self.resolve_string_levels(formula)
+            .map(|levels| (levels, false))
+    }
 }
 
 pub(super) struct EmptyChartReferenceResolver;
@@ -2284,32 +2304,14 @@ pub(super) fn collect_string_source(
     child_tag: &str,
     references: &mut dyn ChartReferenceResolver,
 ) -> Option<Vec<String>> {
-    let container = ser_node
-        .children()
-        .find(|node| node.is_element() && node.tag_name().name() == child_tag)?;
-    if has_authored_reference_data(container) {
-        let authored = collect_str_cache_positional(ser_node, child_tag);
-        if !authored.is_empty() {
-            return Some(authored);
-        }
-        // A zero-point cache carries no usable snapshot. When the host can
-        // resolve the accompanying formula (notably XLSX worksheet cells),
-        // use that live source just as Office does. Keep an unresolved empty
-        // cache explicit so non-XLSX hosts never inherit unrelated data.
-        return reference_formula(container)
-            .and_then(|formula| references.resolve_strings(&formula))
-            .or(Some(authored));
-    }
-    reference_formula(container).and_then(|formula| references.resolve_strings(&formula))
+    collect_string_source_with_kind(ser_node, child_tag, references).map(|(labels, _)| labels)
 }
 
-/// [`collect_string_source`] with the provenance of the labels it returns
-/// (`ChartModel::categories_numeric`). The labels are exactly
-/// `collect_string_source`'s; the flag describes the branch that supplied
-/// them: an authored snapshot is numeric when its source element is
-/// `numRef` / `numLit` (ECMA-376 §21.2.2.24 CT_AxDataSource), live worksheet
-/// labels when every non-empty one is a numeric cell.
-pub(super) fn collect_string_source_with_provenance(
+/// The labels of a series' string-projected source, and whether the branch
+/// that supplied them holds numbers: an authored snapshot by its source
+/// element (`numRef` / `numLit`, ECMA-376 §21.2.2.24 CT_AxDataSource), live
+/// worksheet labels by their cells. One decode and one resolution serve both.
+fn collect_string_source_with_kind(
     ser_node: Node<'_, '_>,
     child_tag: &str,
     references: &mut dyn ChartReferenceResolver,
@@ -2317,47 +2319,53 @@ pub(super) fn collect_string_source_with_provenance(
     let container = ser_node
         .children()
         .find(|node| node.is_element() && node.tag_name().name() == child_tag)?;
-    let labels = collect_string_source(ser_node, child_tag, references)?;
-    if !labels_carry_decimal_point(&labels) {
-        return Some((labels, false));
+    if has_authored_reference_data(container) {
+        let authored = collect_str_cache_positional(ser_node, child_tag);
+        if !authored.is_empty() {
+            let numeric = container
+                .children()
+                .find(|node| node.is_element())
+                .is_some_and(|source| matches!(source.tag_name().name(), "numRef" | "numLit"));
+            return Some((authored, numeric));
+        }
+        // A zero-point cache carries no usable snapshot. When the host can
+        // resolve the accompanying formula (notably XLSX worksheet cells),
+        // use that live source just as Office does. Keep an unresolved empty
+        // cache explicit so non-XLSX hosts never inherit unrelated data.
+        return reference_formula(container)
+            .and_then(|formula| references.resolve_strings_with_kind(&formula))
+            .or(Some((authored, false)));
     }
-    let authored = has_authored_reference_data(container)
-        && !collect_str_cache_positional(ser_node, child_tag).is_empty();
-    let numeric = if authored {
-        container
-            .children()
-            .find(|node| node.is_element())
-            .is_some_and(|source| matches!(source.tag_name().name(), "numRef" | "numLit"))
-    } else {
-        reference_formula(container)
-            .is_some_and(|formula| resolved_labels_are_numbers(&labels, &formula, references))
-    };
+    reference_formula(container).and_then(|formula| references.resolve_strings_with_kind(&formula))
+}
+
+/// [`collect_string_source`] with the provenance of the labels it returns
+/// (`ChartModel::categories_numeric`): numbers, from a source that is not a
+/// hierarchy (`multiLvlStrRef` labels are painted as authored text), with a
+/// decimal point to repaint.
+pub(super) fn collect_string_source_with_provenance(
+    ser_node: Node<'_, '_>,
+    child_tag: &str,
+    references: &mut dyn ChartReferenceResolver,
+) -> Option<(Vec<String>, bool)> {
+    let (labels, numeric) = collect_string_source_with_kind(ser_node, child_tag, references)?;
+    let numeric = numeric
+        && !source_is_multi_level(ser_node, child_tag)
+        && labels_carry_decimal_point(&labels);
     Some((labels, numeric))
 }
 
-/// Provenance changes paint only where a label has a `.` to repaint, so it is
-/// not worked out (no second worksheet resolution) for any other list.
-pub(super) fn labels_carry_decimal_point(labels: &[String]) -> bool {
-    labels.iter().any(|label| label.contains('.'))
+/// Whether a series' category source is a `<c:multiLvlStrRef>` hierarchy.
+pub(super) fn source_is_multi_level(ser_node: Node<'_, '_>, child_tag: &str) -> bool {
+    ser_node
+        .children()
+        .find(|node| node.is_element() && node.tag_name().name() == child_tag)
+        .is_some_and(|container| child(container, "multiLvlStrRef").is_some())
 }
 
-/// Whether `labels`, resolved from the worksheet range `formula`, are all
-/// numeric cells (blank cells aside). The string resolver projects text and
-/// number cells alike; the typed resolver over the same range tells them
-/// apart. A text cell reading "1.2" keeps the list textual.
-pub(super) fn resolved_labels_are_numbers(
-    labels: &[String],
-    formula: &str,
-    references: &mut dyn ChartReferenceResolver,
-) -> bool {
-    let Some(numbers) = references.resolve_numbers(formula) else {
-        return false;
-    };
-    labels.len() == numbers.len()
-        && labels
-            .iter()
-            .zip(&numbers)
-            .all(|(label, number)| number.is_some() || label.is_empty())
+/// Provenance changes paint only where a label has a `.` to repaint.
+pub(super) fn labels_carry_decimal_point(labels: &[String]) -> bool {
+    labels.iter().any(|label| label.contains('.'))
 }
 
 pub(super) fn collect_number_source(

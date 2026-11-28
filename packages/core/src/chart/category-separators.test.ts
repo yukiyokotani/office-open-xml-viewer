@@ -1,16 +1,18 @@
+import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChartModel, ChartRect, ChartSeries, ChartSeriesDataLabels } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { chartPaintTexts } from '../fonts/chart-paint-texts.js';
+import originMain from './category-separators.origin-main.json';
 
 // Scope guard for #2346 on chart category text (chart-number-format.ts
 // `localizedCategoryText`): separators only. For one representative chart per
 // paint-site class,
-// - en-US paints exactly the labels listed here, which are what the renderer
-//   painted before `categoriesNumeric` existed (the model without the flag
-//   paints the same list, in the same places);
+// - en-US paints exactly what origin/main painted before this change: every
+//   label, position and font equals the frozen capture in
+//   category-separators.origin-main.json;
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
 // - a text category that merely looks like a number is not repainted;
@@ -150,6 +152,8 @@ interface Site {
   formatted?: boolean;
 }
 
+const WRAPPED = ['North America', 'Region', 'South Asia', 'Pacific', 'East', 'West', 'Mid', 'Up'];
+
 const sites: Site[] = [
   {
     name: 'column axis',
@@ -226,16 +230,44 @@ const sites: Site[] = [
     en: ['1.2', '2.5'],
     fr: ['1,2', '2,5'],
   },
+  {
+    // Authored no-break spaces are ordinary break opportunities and rejoin
+    // as U+0020, in every locale.
+    name: 'column axis wrapping authored no-break spaces',
+    chart: model({
+      categories: ['North\u00a0America\u00a0Region', 'South\u202fAsia\u2007Pacific', 'East', 'West', 'Mid', 'Up'],
+      series: [series({ values: [1, 2, 3, 4, 5, 6] })],
+    }),
+    en: WRAPPED,
+    fr: WRAPPED,
+  },
 ];
 
+/** `tests/fixtures`-style frozen output: what origin/main painted for every
+ * site above under en-US, before this change existed. See the file's
+ * `capturedFrom`. To capture again, copy this test file into a checkout of
+ * the revision to freeze and run it with `CHART_CATEGORY_FIXTURE_OUT=<path>`
+ * (that revision ignores `categoriesNumeric`). */
+const records = (labels: Label[]) => labels.map(entry => [entry.text, entry.x, entry.y, entry.align, entry.baseline, entry.font]);
+
 describe('chart category text: separators only (#2346)', () => {
+  const captureTo = process.env.CHART_CATEGORY_FIXTURE_OUT;
+  if (captureTo) {
+    it('captures the en-US fixture', () => {
+      writeFileSync(captureTo, `${JSON.stringify({
+        capturedFrom: process.env.CHART_CATEGORY_FIXTURE_REVISION,
+        sites: Object.fromEntries(sites.map(site => [site.name, records(inLocale('en-US', () => render(site.chart)).labels)])),
+      })}\n`);
+    });
+    return;
+  }
+
   for (const site of sites) {
     it(site.name, () => {
       const en = inLocale('en-US', () => render(site.chart)).labels;
-      const before = inLocale('en-US', () => render(withoutProvenance(site.chart))).labels;
       const fr = inLocale('fr-FR', () => render(site.chart)).labels;
-      // en-US: the provenance flag changes nothing, text or placement.
-      expect(en).toEqual(before);
+      // en-US: every label, its position and its font are origin/main's.
+      expect(records(en)).toEqual((originMain.sites as Record<string, unknown>)[site.name]);
       const categoryLabels = new Set(site.en);
       expect(en.map(entry => entry.text).filter(text => categoryLabels.has(text))).toEqual(site.en);
       // fr-FR: the same labels in the same places; only separators differ.

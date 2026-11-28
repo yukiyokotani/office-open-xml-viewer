@@ -58,10 +58,9 @@ the exact page/sheet/slide set and the browser locale every package
 Playwright config pins (`VRT_LOCALE`, default `en-US`; number separators and
 built-in date formats follow it). The candidate run verifies that manifest and
 reads the images from the baseline worktree named by `VRT_BASELINE_CHECKOUT`.
-A baseline revision whose own harness predates the locale field writes none:
-it is an `en-US` capture (leave `VRT_LOCALE` unset for it) and compares with
-an `en-US` candidate run only, with no bootstrap. The field may be missing for
-no other reason.
+A manifest without the locale, written by a harness that predates the field,
+is rejected: its capture locale is unknown. Regenerate that baseline through
+the [harness bootstrap](#harness-bootstrap).
 Use distinct ports so a candidate server can never satisfy the baseline run:
 
 ```bash
@@ -128,7 +127,9 @@ For the one-time bootstrap of a harness change against a baseline revision that
 predates it, copy only the allowlisted VRT harness files listed in
 `tests/visual/private-corpus.mjs` into the baseline worktree and set
 `VRT_ALLOW_HARNESS_CHANGES=1` for both the snapshot and the comparison run.
-Renderer and parser changes remain forbidden.
+Renderer and parser changes remain forbidden. A baseline revision older than
+the manifest's `locale` field needs this bootstrap: the copied harness and
+package Playwright configs pin and record the capture locale.
 
 ## Fidelity scores
 

@@ -239,7 +239,7 @@ function png(value) {
   return PNG.sync.write(image);
 }
 
-function selfVrtFixture(committedFiles = {}) {
+function selfVrtFixture() {
   const scratch = mkdtempSync(join(realpathSync(tmpdir()), 'ooxml-vrt-e2e-'));
   const base = join(scratch, 'base');
   mkdirSync(join(base, 'packages/pptx/public/demo'), { recursive: true });
@@ -252,10 +252,6 @@ function selfVrtFixture(committedFiles = {}) {
   );
   writeFileSync(join(base, 'packages/pptx/public/demo/deck.pptx'), 'deck');
   writeFileSync(join(base, 'renderer.js'), 'export const version = 1;\n');
-  for (const [path, content] of Object.entries(committedFiles)) {
-    mkdirSync(join(base, path, '..'), { recursive: true });
-    writeFileSync(join(base, path), content);
-  }
   git(base, 'add', '.');
   git(base, 'commit', '-q', '-m', 'renderer');
   const revision = git(base, 'rev-parse', 'HEAD');
@@ -328,31 +324,16 @@ function dropManifestLocale(base) {
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-test('a baseline from a harness that predates the locale field is an en-US capture', () => {
-  // The fixture's baseline revision commits no harness: it predates the field.
+test('a baseline whose manifest records no locale must be regenerated', () => {
   const fixture = selfVrtFixture();
   try {
     snapshot(fixture.base, fixture.revision);
-    dropManifestLocale(fixture.base);
-    assert.equal(compare(fixture), null);
-    assert.match(compare(fixture, 8), /differs from the previous renderer/);
-    withEnv({ VRT_LOCALE: 'fr-FR' }, () => {
-      assert.throws(() => compare(fixture), /previous-renderer manifest mismatch/);
-    });
-  } finally {
-    rmSync(fixture.scratch, { recursive: true, force: true });
-  }
-});
-
-test('a missing locale is rejected when the baseline revision records one', () => {
-  const fixture = selfVrtFixture({
-    'tests/visual/private-corpus.mjs': 'export function vrtLocale() { return \'en-US\'; }\n',
-  });
-  try {
-    snapshot(fixture.base, fixture.revision);
     assert.equal(compare(fixture), null);
     dropManifestLocale(fixture.base);
-    assert.throws(() => compare(fixture), /previous-renderer manifest mismatch/);
+    assert.throws(
+      () => compare(fixture),
+      /records no capture locale[\s\S]*VRT_ALLOW_HARNESS_CHANGES=1/,
+    );
   } finally {
     rmSync(fixture.scratch, { recursive: true, force: true });
   }

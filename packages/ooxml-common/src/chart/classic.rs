@@ -1383,16 +1383,20 @@ pub(super) fn parse_classic_impl(
     let authored_category_levels =
         first_series.and_then(|series| collect_multi_level_str_cache(series, category_tag));
     let category_levels_are_authored = authored_category_levels.is_some();
+    let mut resolved_levels_are_numbers = false;
     let resolved_category_levels = authored_category_levels.or_else(|| {
-        shared_category_formula
+        let (levels, numbers) = shared_category_formula
             .as_deref()
-            .and_then(|formula| references.resolve_string_levels(formula))
+            .and_then(|formula| references.resolve_string_levels_with_kind(formula))?;
+        resolved_levels_are_numbers = numbers;
+        Some(levels)
     });
     // The labels and the branch that supplies them are unchanged; each branch
     // also states the provenance of the labels it returned
-    // (`ChartModel::categories_numeric`): an authored hierarchy is text, a
-    // single resolved level is the worksheet range itself, and anything else
-    // is the first series' own source.
+    // (`ChartModel::categories_numeric`): a hierarchy (authored, resolved to
+    // several levels, or declared `multiLvlStrRef`) is text, a single
+    // resolved level is the worksheet range itself, and anything else is the
+    // first series' own source.
     let (categories, categories_are_numeric): (Vec<String>, bool) = match resolved_category_levels
         .as_ref()
         .and_then(|levels| levels.first().cloned())
@@ -1403,10 +1407,9 @@ pub(super) fn parse_classic_impl(
                     .as_ref()
                     .is_some_and(|levels| levels.len() == 1);
             let numeric = single_resolved_level
-                && labels_carry_decimal_point(&labels)
-                && shared_category_formula.as_deref().is_some_and(|formula| {
-                    resolved_labels_are_numbers(&labels, formula, references)
-                });
+                && resolved_levels_are_numbers
+                && !first_series.is_some_and(|series| source_is_multi_level(series, category_tag))
+                && labels_carry_decimal_point(&labels);
             (labels, numeric)
         }
         None => first_series

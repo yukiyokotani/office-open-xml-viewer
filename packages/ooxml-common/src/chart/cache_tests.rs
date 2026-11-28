@@ -671,15 +671,29 @@ mod tests {
 
     /// Worksheet A1:A3 = 3, `second`, 1.5 for every formula.
     struct WorksheetColumn {
-        second: Option<f64>,
+        second_is_number: bool,
+        resolutions: usize,
     }
 
     impl ChartReferenceResolver for WorksheetColumn {
         fn resolve_strings(&mut self, _formula: &str) -> Option<Vec<String>> {
             Some(vec!["3".into(), "1.2".into(), "1.5".into()])
         }
-        fn resolve_numbers(&mut self, _formula: &str) -> Option<Vec<Option<f64>>> {
-            Some(vec![Some(3.0), self.second, Some(1.5)])
+        // Provenance never asks for the range a second time, as numbers.
+        fn resolve_numbers(&mut self, formula: &str) -> Option<Vec<Option<f64>>> {
+            panic!("category range {formula} resolved again as numbers");
+        }
+        fn resolve_strings_with_kind(&mut self, formula: &str) -> Option<(Vec<String>, bool)> {
+            self.resolutions += 1;
+            self.resolve_strings(formula)
+                .map(|labels| (labels, self.second_is_number))
+        }
+        fn resolve_string_levels_with_kind(
+            &mut self,
+            formula: &str,
+        ) -> Option<(Vec<Vec<String>>, bool)> {
+            self.resolve_strings_with_kind(formula)
+                .map(|(labels, numbers)| (vec![labels], numbers))
         }
     }
 
@@ -689,7 +703,10 @@ mod tests {
         let other = r#"<c:numRef><c:f>S!$B$1:$B$3</c:f></c:numRef>"#;
         let labels = vec!["3".to_string(), "1.2".to_string(), "1.5".to_string()];
 
-        let mut numbers = WorksheetColumn { second: Some(1.2) };
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
         let chart = parse_two_category_series(reference, other, Some(&mut numbers));
         assert_eq!(chart.categories, labels);
         assert_eq!(chart.categories_numeric, Some(true));
@@ -698,7 +715,32 @@ mod tests {
 
         // A text cell reading "1.2" keeps the list textual; the labels are
         // the same either way.
-        let mut mixed = WorksheetColumn { second: None };
+        // One resolution per distinct category range.
+        assert_eq!(numbers.resolutions, 2);
+
+        // A cacheless hierarchy source over the same numeric cells is text.
+        let hierarchy = r#"<c:multiLvlStrRef><c:f>S!$B$1:$B$3</c:f></c:multiLvlStrRef>"#;
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(reference, hierarchy, Some(&mut numbers));
+        assert_eq!(chart.categories_numeric, Some(true));
+        assert_eq!(chart.series[1].categories, Some(labels.clone()));
+        assert_eq!(chart.series[1].categories_numeric, None);
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(hierarchy, reference, Some(&mut numbers));
+        assert_eq!(chart.categories, labels);
+        assert_eq!(chart.categories_numeric, None);
+        assert_eq!(chart.series[1].categories_numeric, Some(true));
+
+        let mut mixed = WorksheetColumn {
+            second_is_number: false,
+            resolutions: 0,
+        };
         let chart = parse_two_category_series(reference, other, Some(&mut mixed));
         assert_eq!(chart.categories, labels);
         assert_eq!(chart.categories_numeric, None);

@@ -13,6 +13,7 @@ import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.j
 import { dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
+import { hostNumberSymbols } from '../../number-symbols.js';
 
 
 export function drawAxisTick(
@@ -607,10 +608,22 @@ export function wrapMeasuredText(
   return paragraphs.flatMap(paragraph => wrapMeasuredLine(ctx, paragraph, maxWidth, singleTokenOverhangPx));
 }
 
-// NBSP, NARROW NBSP and FIGURE SPACE, built from code points (not literals) so
-// the painter-literal font-demand guard does not read them as painted text.
-const NO_BREAK_SPACES = String.fromCharCode(0xa0, 0x202f, 0x2007);
-const BREAKABLE_SPACE = new RegExp(`[^\\S${NO_BREAK_SPACES}]+`);
+// A grouped number must not wrap inside itself. Some locales group with a
+// space (fr-FR U+202F, others U+00A0), which the whitespace split below would
+// break at and rewrite as U+0020. Only that generated separator is held: the
+// host group symbol when it is a space, between two ASCII digits, which is
+// where a formatter writes it (an authored space of the same code point
+// between digits cannot be told apart and is held too). Every other space,
+// authored no-break spaces included, wraps as before, and a locale whose
+// group symbol is not a space (en-US) takes no part in this.
+function hostGroupSpace(): string | null {
+  const { group } = hostNumberSymbols();
+  return /^\s$/.test(group) ? group : null;
+}
+
+/** Stands in for a held group separator while the line is split (U+0000,
+ * which XML text cannot carry). */
+const HELD_SEPARATOR = String.fromCharCode(0);
 
 function wrapMeasuredLine(
   ctx: CanvasRenderingContext2D,
@@ -618,10 +631,14 @@ function wrapMeasuredLine(
   maxWidth: number,
   singleTokenOverhangPx: number,
 ): string[] {
-  // Break only at breakable whitespace: a no-break space (U+00A0), a narrow
-  // no-break space (U+202F, fr-FR's group separator) and a figure space
-  // (U+2007) stay inside their token, so a grouped number never splits there.
-  const words = text.trim().split(BREAKABLE_SPACE).filter(Boolean);
+  const group = hostGroupSpace();
+  const words = group === null
+    ? text.trim().split(/\s+/).filter(Boolean)
+    : text
+      .replace(/([0-9])(\s)(?=[0-9])/g, (match, digit: string, space: string) =>
+        space === group ? digit + HELD_SEPARATOR : match)
+      .trim().split(/\s+/).filter(Boolean)
+      .map(word => word.split(HELD_SEPARATOR).join(group));
   if (words.length === 0) return [''];
   const lines: string[] = [];
   let line = '';
@@ -656,12 +673,15 @@ function wrapMeasuredLine(
           high = mid - 1;
         }
       }
-      // Never break beside a no-break space: keep it with both neighbours
-      // (back off first; where that would make no progress, extend forward).
-      const forbidden = (at: number): boolean => at < chars.length
-        && (NO_BREAK_SPACES.includes(chars[at - 1]) || NO_BREAK_SPACES.includes(chars[at]));
-      while (end > start + 1 && forbidden(end)) end--;
-      while (end < chars.length && forbidden(end)) end++;
+      if (group !== null) {
+        // The only space left inside a token is a held group separator:
+        // keep it with both neighbours (back off first; where that would
+        // make no progress, extend forward).
+        const forbidden = (at: number): boolean => at < chars.length
+          && (chars[at - 1] === group || chars[at] === group);
+        while (end > start + 1 && forbidden(end)) end--;
+        while (end < chars.length && forbidden(end)) end++;
+      }
       const chunk = chars.slice(start, end).join('');
       start = end;
       if (start < chars.length) lines.push(chunk);
