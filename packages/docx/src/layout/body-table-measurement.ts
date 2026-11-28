@@ -1137,13 +1137,23 @@ function planUprightRun(
       xPt: inlineStartPt, yPt: blockStartPt, widthPt: inlineEndPt - inlineStartPt, heightPt: boxBlockExtentPt,
     });
     if (at + wholeCount < members.length) slots.push(slotOf(members[at + wholeCount]!, true));
-    // The notes of the tables placed whole: a table cut by rows here keeps
-    // only the rows the band holds, which its own row pagination admits the
-    // notes of.
+    // The notes of the tables placed whole, and of the rows the band holds
+    // of a table cut by rows here: the rows its own row pagination will
+    // take from the same place (rowsAt for its slot), not the rows that
+    // continue on the next page.
     const footnoteReferenceIds: string[] = [];
     for (let offset = 0; offset < wholeCount; offset += 1) {
       const ids = uprightTableFootnoteIds(members[at + offset]!.retained);
       for (let id = 0; id < ids.length; id += 1) footnoteReferenceIds.push(ids[id]!);
+    }
+    if (at + wholeCount < members.length) {
+      const bandEndPt = physical.pageHeight - physical.marginBottom;
+      const kept = takeUprightTableRows(
+        context, request, operations, wholeRowAcquisition(members[at + wholeCount]!.retained),
+        Object.freeze({ xPt: 0, yPt: 0 }), context.state, startTableFragmentCursor(),
+        bandEndPt - inlineEndPt, bandEndPt - request.location.cursorPt.xPt,
+      ).fragment;
+      if (kept) for (const id of footnoteIdsInRetainedSlice(kept)) footnoteReferenceIds.push(id);
     }
     return Object.freeze({
       kind: 'placed' as const, slots, box, lastSourceIndex: members[at + wholeCount - 1]!.lastSourceIndex,

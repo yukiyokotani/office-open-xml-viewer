@@ -381,12 +381,10 @@ describe('upright block table of a vertical section', () => {
     for (const line of page!.strips[1]!) expect(line.inlineStart).toBeGreaterThanOrEqual(158 + 100 - 1e-6);
   });
 
-  it('starts text below a table where the room before a sloping through-wrapped contour reaches the least room', () => {
-    // tbLrV without a line grid (20 pt least room): below a table of one
-    // 600 pt row lies a through-wrapped drawing whose near contour slopes
-    // from 12 pt below the table at block 0 to 51.5 pt below it 170 pt
-    // further, reaching the column end. The first strip whose room reaches
-    // 20 pt (block 170 * 8 / 39.5) holds text below the table.
+  /** tbLrV: a through-wrapped drawing below a table of one 600 pt row whose
+   * near contour slopes from 12 pt below the table at block 0 to 51.5 pt
+   * below it 170 pt further, reaching the column end. */
+  const slopedThroughDrawing = () => {
     const top = MARGIN.top + 600 + 2 * RULE + 12;
     const height = COLUMN_END - top;
     const emu = (pt: number) => Math.round(pt * 12700);
@@ -405,6 +403,42 @@ describe('upright block table of a vertical section', () => {
       + `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(170)}" cy="${emu(height)}"/></a:xfrm>`
       + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>'
       + '</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
+    return drawing;
+  };
+
+  it('measures the least room up to a drawing past a paragraph\'s end indent', () => {
+    // tbRl, 18 pt grid: a table ending at y 141, a 210 x 100 pt rectangle at
+    // y 158 across its block range, then a paragraph whose end indent ends
+    // its band at y 155. The rectangle, outside that band, still bounds the
+    // 17 pt gap below the table: the text resumes past the table at the
+    // column top.
+    const indented = P.replace('<w:pPr>', '<w:pPr><w:ind w:right="12138"/>');
+    const [page] = layOutPages('tbRl', [table(1, 80), anchoring(1, anchoredRectangle(300, 158, 210, 100)), indented]);
+    expect(page!.tables[0]!.bottom).toBeCloseTo(141, 6);
+    const [first] = page!.strips[1]!;
+    expect(first!.inlineStart).toBe(MARGIN.top);
+    expect(first!.block).toBeGreaterThanOrEqual(TABLE_W + RULE + 7.14 - 1e-6);
+  });
+
+  it('starts an indented strip where the whole gap below a table reaches the least room', () => {
+    // As the sloping-contour case, with the first paragraph's start indent
+    // putting its band start 1 pt below the table: the sweep has to find
+    // the strip where the whole gap reaches 20 pt, as the gap check does.
+    const indented = paragraph('あ').replace('<w:pPr>', '<w:pPr><w:ind w:left="12040"/>');
+    const pages = layOutPages('tbLrV', [table(1, 600), indented, anchoring(5, slopedThroughDrawing()), P], 1, 0);
+    const [first] = pages[0]!.strips[0]!;
+    expect(first!.inlineStart).toBeGreaterThanOrEqual(pages[0]!.tables[0]!.bottom - 1e-6);
+    expect(first!.block).toBeGreaterThan(170 * 8 / 39.5 - 1);
+    expect(first!.block).toBeLessThan(40);
+  });
+
+  it('starts text below a table where the room before a sloping through-wrapped contour reaches the least room', () => {
+    // tbLrV without a line grid (20 pt least room): below a table of one
+    // 600 pt row lies a through-wrapped drawing whose near contour slopes
+    // from 12 pt below the table at block 0 to 51.5 pt below it 170 pt
+    // further, reaching the column end. The first strip whose room reaches
+    // 20 pt (block 170 * 8 / 39.5) holds text below the table.
+    const drawing = slopedThroughDrawing();
     const pages = layOutPages('tbLrV', [table(1, 600), anchoring(5, drawing), P, P], 1, 0);
     const page = pages[0]!;
     const firstLine = page.strips[0]![0]!;
@@ -577,6 +611,39 @@ describe('upright block table of a vertical section', () => {
       expect(pages[0]!.noteIds).toEqual(['1', '2']);
       expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBeGreaterThanOrEqual(10);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('starts every note of a page-start run on its page within the page (%s)', (direction) => {
+      // A 430 pt-wide and a 180 pt-wide table first on their page, each
+      // referring to its own 28-paragraph note. The room past the run holds
+      // the start of only one: both start on page 1 over the run, which
+      // cannot move, and their tails continue on later pages.
+      const first = table(2, 40).replace(/w:w="1440"/g, 'w:w="4300"').replace(/w:w="2160"/g, 'w:w="4300"')
+        .replace('</w:p>', `${footnoteReference(1)}</w:p>`);
+      const second = table(2, 40).replace('</w:p>', `${footnoteReference(2)}</w:p>`);
+      const pages = layOutNoted(direction, [first, second, P], 1,
+        { footnote: paragraph('note').repeat(28), footnoteCount: 2, continueFootnotes: true });
+      expect(pages[0]!.tables).toHaveLength(2);
+      expect(pages[0]!.noteIds).toEqual(['1', '2']);
+      const blockExtent = PAGE_W - MARGIN.left - MARGIN.right;
+      for (const start of pages[0]!.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
+      expect(pages[0]!.noteParagraphs).toBeLessThan(56);
+      expect(pages[0]!.noteParagraphs * PITCH).toBeLessThanOrEqual(blockExtent);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBeGreaterThanOrEqual(56);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('budgets the note of a kept run row with the run (%s)', (direction) => {
+      // A 400 pt-wide table of one 650 pt row and a 180 pt-wide table of
+      // four 40 pt rows, the first row of each referring to a five-paragraph
+      // note. Page 1 keeps the second table's first row: both notes start in
+      // the room past the run and continue.
+      const first = wide(400, 650).replace('</w:p>', `${footnoteReference(1)}</w:p>`);
+      const second = table(4, 40).replace('A1</w:t></w:r></w:p>', `A1</w:t></w:r>${footnoteReference(2)}</w:p>`);
+      const pages = layOutNoted(direction, [first, second, P], 1,
+        { footnote: paragraph('note').repeat(5), footnoteCount: 2, continueFootnotes: true });
+      expect(pages[0]!.tables).toHaveLength(2);
+      expect(pages[0]!.noteIds).toEqual(['1', '2']);
+      expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('keeps a table with the continued rows that start its page and its note (%s)', (direction) => {

@@ -2068,17 +2068,27 @@ function* paginateBodyPassSteps(
     const continuations: Array<Readonly<{ id: string; cursor: FootnoteCursor }>> = [];
     if (cutEveryNote && services.allowFootnoteContinuation === true && availableReservePt !== undefined
       && layouts.reduce((sum, note) => sum + note.advancePt, 0) > availableReservePt) {
-      // The least each later note takes to start here: its first unit.
-      const leastPt = layouts.map((note) =>
-        partitionFootnote(note, null, availableReservePt, undefined, 'minimum')?.fragment.advancePt ?? note.advancePt);
-      let usedPt = 0;
       let notice = continuationNoticeFor(location, inlineExtentPt, pending.carriesNotice);
+      // The least each note takes to start here: its first unit (with the
+      // page's continuation notice, which one of them may carry).
+      const leastPt = layouts.map((note) =>
+        partitionFootnote(note, null, Number.MAX_VALUE, notice, 'minimum')?.fragment.advancePt ?? note.advancePt);
+      // The room the notes share: the room past the run's box, or, where
+      // that cannot hold the start of every note, as much more of the page
+      // (over the run, which cannot move) as their starts need, never more
+      // than the page's note area holds beside its committed flow.
+      const pageRoomPt = Math.max(0, activeBlockEndPt(state) - state.footnoteReservePt
+        - (perColumnFootnoteBands() ? state.flow.cursorBlockPt : state.flow.deepestColumnBlockPt));
+      const sharedPt = Math.min(pageRoomPt,
+        Math.max(availableReservePt, leastPt.reduce((sum, least) => sum + least, 0)));
+      let usedPt = 0;
       const cut = layouts.map((note, index) => {
-        const capacityPt = Math.max(0, availableReservePt - usedPt
+        const capacityPt = Math.max(0, sharedPt - usedPt
           - leastPt.slice(index + 1).reduce((sum, least) => sum + least, 0));
         let admitted = note;
         if (note.advancePt > capacityPt) {
-          const partition = partitionFootnote(note, null, capacityPt, notice, extent);
+          const partition = partitionFootnote(note, null, capacityPt, notice, extent)
+            ?? partitionFootnote(note, null, Number.MAX_VALUE, notice, 'minimum');
           if (partition?.nextCursor) {
             continuations.push(Object.freeze({ id: note.source.storyInstance, cursor: partition.nextCursor }));
             admitted = partition.fragment;

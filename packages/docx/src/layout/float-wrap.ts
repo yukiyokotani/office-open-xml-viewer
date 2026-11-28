@@ -600,6 +600,9 @@ function firstUsableFreeGap(
    * that bound it, not on its part inside the paragraph's indents. */
   physicalLeft: number = left,
   physicalRight: number = right,
+  /** Intervals of the column's objects outside [left, right]: they only say
+   * where the gaps at the band's edges end, and with what least width. */
+  outside: readonly ExactAttributedGap[] = [],
 ): Readonly<{
   l: ExactRational;
   r: ExactRational;
@@ -643,16 +646,33 @@ function firstUsableFreeGap(
   // where that gap starts outside the paragraph band (an object before it).
   let cursorLeastGapPt = 0;
   let cursorPhysical = exactPhysicalLeft;
+  // Where the gap at the band's far edge ends, and what bounds it there.
+  let endPhysical = exactPhysicalRight;
+  let endLeastGapPt = 0;
+  for (const interval of outside) {
+    if (compareExactRational(interval.r, exactLeft) <= 0) {
+      const comparison = compareExactRational(interval.r, cursorPhysical);
+      if (comparison > 0) { cursorPhysical = interval.r; cursorLeastGapPt = interval.rightLeastGapPt; }
+      else if (comparison === 0) cursorLeastGapPt = Math.max(cursorLeastGapPt, interval.rightLeastGapPt);
+    } else if (compareExactRational(interval.l, exactRight) >= 0) {
+      const comparison = compareExactRational(interval.l, endPhysical);
+      if (comparison < 0) { endPhysical = interval.l; endLeastGapPt = interval.leftLeastGapPt; }
+      else if (comparison === 0) endLeastGapPt = Math.max(endLeastGapPt, interval.leftLeastGapPt);
+    }
+  }
   for (const interval of merged) {
     if (compareExactRational(interval.r, exactLeft) <= 0) {
       cursorSquareBoundary = interval.rightSquareBoundary;
-      cursorLeastGapPt = interval.rightLeastGapPt;
-      if (compareExactRational(interval.r, cursorPhysical) > 0) cursorPhysical = interval.r;
+      const comparison = compareExactRational(interval.r, cursorPhysical);
+      if (comparison > 0) { cursorPhysical = interval.r; cursorLeastGapPt = interval.rightLeastGapPt; }
+      else if (comparison === 0) cursorLeastGapPt = Math.max(cursorLeastGapPt, interval.rightLeastGapPt);
       continue;
     }
     if (compareExactRational(interval.l, exactRight) >= 0) {
+      const nearer = compareExactRational(endPhysical, interval.l) < 0;
       consider(cursor, exactRight, cursorSquareBoundary,
-        Math.max(cursorLeastGapPt, interval.leftLeastGapPt), cursorPhysical, interval.l);
+        Math.max(cursorLeastGapPt, nearer ? endLeastGapPt : interval.leftLeastGapPt),
+        cursorPhysical, nearer ? endPhysical : interval.l);
       cursor = exactRight;
       break;
     }
@@ -679,7 +699,8 @@ function firstUsableFreeGap(
     if (compareExactRational(cursor, exactRight) >= 0) break;
   }
   if (compareExactRational(cursor, exactRight) < 0) {
-    consider(cursor, exactRight, cursorSquareBoundary, cursorLeastGapPt, cursorPhysical, exactPhysicalRight);
+    consider(cursor, exactRight, cursorSquareBoundary, Math.max(cursorLeastGapPt, endLeastGapPt),
+      cursorPhysical, endPhysical);
   }
   // WORD_FLOAT_GAP_FLOW selects physical gaps in reading order;
   // width admission belongs to the next
@@ -878,26 +899,28 @@ function lineWindowAtY(
     && compareExactRational(exactBottom, exactRectY(rect.yTop)) > 0
     && compareExactRational(exactTop, exactRectY(rect.yBottom)) < 0)) return null;
   const blocked: ExactAttributedGap[] = [];
+  const outside: ExactAttributedGap[] = [];
   for (const float of prepared.floats) {
     const { rect } = float;
     if (rect.mode !== 'square') continue;
     if (rect.exemptLineTopPt === topY) continue;
     const edge = tightEdgeTouch(float, exactTop, exactBottom);
     if (edge === null && !bandMeetsRectY(rect, exactTop, exactBottom)) continue;
-    // An object outside the paragraph's indented band that asks a least
-    // width of the gaps it bounds still bounds the gap the band lies in.
-    if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
-      && !((rect.leastBoundedGapPt ?? 0) > 0
-        && floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt))) continue;
+    const outsideBand = !floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight);
+    // An object of the column outside the paragraph's indented band still
+    // bounds the gap the band lies in: it counts where a least width
+    // (FloatRect.leastBoundedGapPt) is measured on that whole gap.
+    if (outsideBand && !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) continue;
     const intervals = edge === null
       ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
       : floatBlockedIntervals(
           float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference,
         );
     if (intervals.length === 0) continue;
-    blocked.push(...intervals);
+    (outsideBand ? outside : blocked).push(...intervals);
   }
-  if (blocked.length === 0) return { topY, xOffset: 0, maxWidth };
+  if (blocked.length === 0 && !outside.some((interval) =>
+    interval.leftLeastGapPt > 0 || interval.rightLeastGapPt > 0)) return { topY, xOffset: 0, maxWidth };
   const best = firstUsableFreeGap(
     blocked,
     paraXLeft,
@@ -910,6 +933,7 @@ function lineWindowAtY(
       : (gap) => admitsWindow(gapLineWindow(gap, topY, paraXLeft, paraXRight)),
     columnXLeftPt,
     columnXRightPt,
+    outside,
   );
   if (!best) return null;
   return gapLineWindow(best, topY, paraXLeft, paraXRight);
@@ -1283,6 +1307,56 @@ function mergeAffineIntervalsAtRight(
   return merged;
 }
 
+/** The line tops in (lower, upper) at which a gap of the column that an
+ * object with a least width bounds reaches that width, measured between the
+ * objects (or column edges) that bound it. */
+function appendPhysicalLeastGapRoots(
+  lower: number,
+  upper: number,
+  probeH: number,
+  prepared: PreparedFloatWrap,
+  paraXLeft: number,
+  paraXRight: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+  reference: LineFloatReference,
+  roots: number[],
+  diagnostics: MutableLineFloatSweepDiagnostics | null,
+): void {
+  if (!prepared.floats.some(({ rect }) => rect.mode === 'square' && (rect.leastBoundedGapPt ?? 0) > 0)) return;
+  const leftPt = Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft;
+  const rightPt = Number.isFinite(columnXRightPt) ? Math.max(columnXRightPt, paraXRight) : paraXRight;
+  const intervals: AffineBlockedInterval[] = [];
+  for (const float of prepared.floats) {
+    const { rect } = float;
+    if (rect.mode !== 'square') continue;
+    if (!floatOverlapsColumnX(rect as FloatRect, leftPt, rightPt)) continue;
+    intervals.push(...objectAffineIntervals(
+      float, probeH, lower, upper, leftPt, rightPt, reference, roots, diagnostics,
+    ));
+  }
+  if (intervals.length === 0) return;
+  const merged = mergeAffineIntervalsAtRight(intervals, lower, upper, roots, diagnostics);
+  let gapLeft = constantBoundary(leftPt);
+  const gapRoot = (left: AffineBoundary, right: AffineBoundary): void => {
+    const leastGapPt = Math.max(left.leastGapPt ?? 0, right.leastGapPt ?? 0);
+    if (leastGapPt <= 0) return;
+    const slope = subtractUnreducedExact(right.exact.slope, left.exact.slope);
+    const widthAtLower = addUnreducedExact(
+      multiplyUnreducedExact(slope, unreducedExactFromNumber(lower)),
+      subtractUnreducedExact(right.exact.intercept, left.exact.intercept),
+    );
+    if (compareExactRational(widthAtLower, unreducedExactFromNumber(leastGapPt)) < 0 && slope.numerator > 0n) {
+      appendLocalRoot(roots, exactAffineRoot(right.exact, left.exact, leastGapPt), lower, upper, diagnostics);
+    }
+  };
+  for (const interval of merged) {
+    gapRoot(gapLeft, interval.left);
+    gapLeft = interval.right;
+  }
+  gapRoot(gapLeft, constantBoundary(rightPt));
+}
+
 function nextLocalSweepEvent(
   lower: number,
   upper: number,
@@ -1314,6 +1388,14 @@ function nextLocalSweepEvent(
       unreducedExactFromNumber(rect.yBottom),
     ) < 0)) return null;
   const roots: number[] = [];
+  // A least width (FloatRect.leastBoundedGapPt) is measured on the whole gap
+  // between the objects of the column that bound it, as lineWindowAtY
+  // measures it: the same obstacles, also those outside the paragraph's
+  // indented band, give the candidates where such a gap reaches it.
+  appendPhysicalLeastGapRoots(
+    lower, upper, probeH, prepared, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt,
+    reference, roots, diagnostics,
+  );
   const intervals: AffineBlockedInterval[] = [];
   for (const float of prepared.floats) {
     const { rect } = float;
@@ -1324,7 +1406,7 @@ function nextLocalSweepEvent(
       reference, roots, diagnostics,
     ));
   }
-  if (intervals.length === 0) return null;
+  if (intervals.length === 0) return roots.length === 0 ? null : Math.min(...roots);
   const merged = mergeAffineIntervalsAtRight(
     intervals, lower, upper, roots, diagnostics,
   );
