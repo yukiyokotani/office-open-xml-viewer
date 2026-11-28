@@ -100,7 +100,7 @@ export function shapeInputsNameRunLanguage(source: object): boolean {
     || shapeInputNamesLanguage(paragraph.numberingMarkerShapeInput);
 }
 
-function shapeInputNamesLanguage(input: unknown): boolean {
+export function shapeInputNamesLanguage(input: unknown): boolean {
   if (input === null || typeof input !== 'object') return false;
   const request = input as Readonly<Record<string, string | null | undefined>>;
   const named = {

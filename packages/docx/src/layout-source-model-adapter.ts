@@ -44,7 +44,12 @@ import { sourceKey } from './layout/source-key.js';
 import type { BodyElement, DocNote } from './types.js';
 import type { SourceRef } from './layout/types.js';
 import { documentRenderCapabilities, type DocumentRenderCapabilities } from './vertical-render-capability.js';
-import { paragraphFactsNameRunLanguage, runNamesLanguage, shapeInputsNameRunLanguage } from './run-language-capability.js';
+import {
+  paragraphFactsNameRunLanguage,
+  runNamesLanguage,
+  shapeInputNamesLanguage,
+  shapeInputsNameRunLanguage,
+} from './run-language-capability.js';
 import { defaultSectionGeometry } from './layout/context.js';
 
 /** The public compatibility model and the sealed layout source are separate
@@ -575,14 +580,36 @@ function buildLayoutSourceModelAdapter(
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
     if (collectRunLanguage && !carriesRunLanguage) {
-      carriesRunLanguage = paragraphFactsNameRunLanguage(paragraph);
+      // (Classified only where the mark or numbering level holds language fields.)
+      const markFacts = (paragraph as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
+        .paragraphMarkFontFacts;
+      const levelFacts = (paragraph.numbering as { fontFacts?: Readonly<Record<string, unknown>> | null } | null)
+        ?.fontFacts;
+      if ((markFacts != null && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined
+          || markFacts.langBidi !== undefined || markFacts.langScriptClass !== undefined))
+        || (levelFacts != null && (levelFacts.lang !== undefined || levelFacts.langEastAsia !== undefined
+          || levelFacts.langBidi !== undefined || levelFacts.langScriptClass !== undefined))) {
+        carriesRunLanguage = paragraphFactsNameRunLanguage(paragraph);
+      }
     }
     let publicRunIndex = 0;
     // One mapping callback per paragraph. The language fact, where it is still
     // open, is read from each public run as this one iteration reaches it (no
     // pass of its own).
     const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
-      if (run.type === 'unavailableDrawing') return null;
+      if (run.type === 'unavailableDrawing') {
+        // The placeholder is not a public run (the model walk does not reach
+        // its sidecar); its hosting run's language rides its retained shape
+        // input. Read here, in this same pass, so every realm agrees.
+        const input = run.inlineObjectShapeInput;
+        if (!carriesRunLanguage && input !== undefined
+          && (input.language !== undefined || input.eastAsiaLanguage != null
+            || input.complexScriptLanguage !== undefined || input.canvasEastAsiaLanguage !== undefined
+            || input.scriptClassLanguage !== undefined)) {
+          carriesRunLanguage = shapeInputNamesLanguage(input);
+        }
+        return null;
+      }
       const publicRun = paragraph.runs[publicRunIndex++];
       if (collectRunLanguage && !carriesRunLanguage && publicRun !== undefined) {
         // Classify only a run that carries a language field at all.
@@ -651,15 +678,44 @@ function buildLayoutSourceModelAdapter(
       if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
       paragraphInputs.set(key, retained);
       if (collectRunLanguage && !carriesRunLanguage) {
-        carriesRunLanguage = paragraphFactsNameRunLanguage(retained) || shapeInputsNameRunLanguage(retained);
+        // (Each classifier is entered only where its facts hold language fields.)
+        const mark = retained.paragraphMarkShapeInput as Readonly<Record<string, unknown>> | undefined;
+        const marker = retained.numberingMarkerShapeInput as Readonly<Record<string, unknown>> | undefined;
+        const markFacts = (retained as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
+          .paragraphMarkFontFacts;
+        const levelFacts = (retained.numbering as { fontFacts?: Readonly<Record<string, unknown>> | null } | null)
+          ?.fontFacts;
+        if ((markFacts != null && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined
+            || markFacts.langBidi !== undefined || markFacts.langScriptClass !== undefined))
+          || (levelFacts != null && (levelFacts.lang !== undefined || levelFacts.langEastAsia !== undefined
+            || levelFacts.langBidi !== undefined || levelFacts.langScriptClass !== undefined))) {
+          carriesRunLanguage = paragraphFactsNameRunLanguage(retained);
+        }
+        if (!carriesRunLanguage
+          && ((mark != null && (mark.language !== undefined || mark.eastAsiaLanguage != null
+              || mark.complexScriptLanguage !== undefined || mark.canvasEastAsiaLanguage !== undefined
+              || mark.scriptClassLanguage !== undefined))
+            || (marker != null && (marker.language !== undefined || marker.eastAsiaLanguage != null
+              || marker.complexScriptLanguage !== undefined || marker.canvasEastAsiaLanguage !== undefined
+              || marker.scriptClassLanguage !== undefined)))) {
+          carriesRunLanguage = shapeInputsNameRunLanguage(retained);
+        }
       }
       paragraphFacts.push(Object.freeze({
         source: deepFreezePlainData(paragraphSource),
         // (The language fact, where still open, read as each run is reached.)
-        publicAnchorBridges: Object.freeze(collectRunLanguage && !carriesRunLanguage
+        publicAnchorBridges: Object.freeze(!carriesRunLanguage
           ? retained.runs.map((run) => {
             if (!carriesRunLanguage) {
               const fields = run as Readonly<Record<string, unknown>>;
+              const input = (run as { inlineObjectShapeInput?: Readonly<Record<string, unknown>> })
+                .inlineObjectShapeInput;
+              if (run.type === 'unavailableDrawing' && input !== undefined
+                && (input.language !== undefined || input.eastAsiaLanguage != null
+                  || input.complexScriptLanguage !== undefined || input.canvasEastAsiaLanguage !== undefined
+                  || input.scriptClassLanguage !== undefined)) {
+                carriesRunLanguage = shapeInputNamesLanguage(input);
+              }
               if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
                 || fields.langScriptClass !== undefined || fields.__inlineObjectFontFacts !== undefined) {
                 carriesRunLanguage = runNamesLanguage(run);

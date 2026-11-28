@@ -581,7 +581,10 @@ export function independentTextShapeRequest(
 ): TextShapeRequest {
   const request = source.languageRanges === undefined ? source : textShapeRequestAtStart(source);
   return { ...request, text, baseDirection: undefined, joinRegisteredGrapheme: undefined, joinRegisteredLatinSlots: undefined,
-    registeredLatinPieceText: undefined, faceText: undefined, substituteContext: { text, offset: 0 } };
+    registeredLatinPieceText: undefined,
+    // (Only a tagged request carries face text to clear.)
+    ...(request.faceText !== undefined ? { faceText: undefined } : {}),
+    substituteContext: { text, offset: 0 } };
 }
 
 /** The shape request of a ruby guide over `base`: independent text, shaped

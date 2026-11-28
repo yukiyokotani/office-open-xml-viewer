@@ -118,7 +118,7 @@ describe('run-language capability', () => {
     // The walker visits no text after the vertical exit, and acquisition
     // classifies each run once, as its iteration over the runs reaches it:
     // no pass over the runs beyond those made before languages.
-    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 0, paragraphFacts: 10_001 });
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 0, paragraphFacts: 0 });
     reset();
     const tagged = layoutSourceModelAdapter(document(text({ lang: 'sr-rs' }))).source;
     expect(tagged.requiresDomVerticalGlyphLayout).toBe(true);
@@ -130,7 +130,7 @@ describe('run-language capability', () => {
     const first = document(text());
     (first.body[0] as unknown as { runs: unknown[] }).runs = [text({ langBidi: 'ar-sa' }), text()];
     expect(layoutSourceModelAdapter(first).source.carriesRunLanguage).toBe(true);
-    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 1, paragraphFacts: 1 });
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 1, paragraphFacts: 0 });
     // A caller that already holds both facts (the render worker) makes no
     // classification at all: the acquisition iteration is the one before languages.
     reset();
@@ -168,5 +168,43 @@ describe('run-language capability', () => {
     expect(carries({ fontSize: 10, lang: 'sr-rs' }, true)).toBe(true);
     expect(carries({ fontSize: 10 }, true)).toBe(false);
     expect(carries(undefined, true)).toBe(false);
+  });
+
+  it('agrees across main horizontal, main vertical exit and worker when an inline picture placeholder holds the only language', () => {
+    const paragraph = (runs: unknown[]) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs, defaultFontSize: 10, defaultFontFamily: 'Times New Roman', widowControl: false,
+    });
+    const placeholder = (facts: Record<string, unknown>) => ({
+      type: 'unavailableDrawing', resourceKind: 'image', widthPt: 24, heightPt: 12,
+      __inlineObjectFontFacts: { fontSize: 10, ...facts },
+    });
+    const document = (facts: Record<string, unknown>, vertical: boolean) => model({
+      section: { pageWidth: 600, pageHeight: 600, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [paragraph([placeholder(facts)]),
+        ...(vertical ? [{ type: 'sectionBreak', kind: 'nextPage', textDirection: 'tbRl' }] : [])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    });
+    for (const [facts, expected] of [[{ lang: 'sr-rs' }, true], [{}, false]] as const) {
+      // Worker: the wire model walk, then the adapter given that answer.
+      const worker = documentRenderCapabilities(document(facts, false), { stopOnVerticalLayout: true });
+      expect(worker.carriesRunLanguage).toBe(expected);
+      expect(layoutSourceModelAdapterFromOwnedModel(document(facts, false), document(facts, false),
+        worker as { requiresDomVerticalGlyphLayout: boolean; carriesRunLanguage: boolean }).source.carriesRunLanguage)
+        .toBe(expected);
+      // Main horizontal: the normalized model walk misses the sidecar; acquisition reads it.
+      expect(layoutSourceModelAdapter(document(facts, false)).source.carriesRunLanguage).toBe(expected);
+      // Main after the vertical early exit.
+      const vertical = layoutSourceModelAdapter(document(facts, true)).source;
+      expect(vertical.requiresDomVerticalGlyphLayout).toBe(true);
+      expect(vertical.carriesRunLanguage).toBe(expected);
+    }
+    // An untagged placeholder enters no classifier.
+    Object.assign(walkedTextRecords, { count: 0, classifiedRuns: 0, paragraphFacts: 0 });
+    layoutSourceModelAdapter(document({}, true));
+    expect(walkedTextRecords.classifiedRuns).toBe(0);
   });
 });

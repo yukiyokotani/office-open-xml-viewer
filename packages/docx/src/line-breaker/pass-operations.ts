@@ -1136,7 +1136,8 @@ export function performFlush(
       && segment.position === first.position
       && segment.fontFamily === first.fontFamily
       && (segment.fontRoute?.fingerprint === first.fontRoute?.fingerprint
-        || sameRouteFaces(segment.fontRoute, first.fontRoute))
+        || ((segment.fontRoute?.lang !== undefined || first.fontRoute?.lang !== undefined)
+          && sameRouteFaces(segment.fontRoute, first.fontRoute)))
       && segment.bold === first.bold && segment.italic === first.italic
       && segment.fontSize === first.fontSize
       && segment.resolvedDesignDescentRatio === first.resolvedDesignDescentRatio

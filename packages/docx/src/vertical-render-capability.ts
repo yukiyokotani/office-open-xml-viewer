@@ -88,13 +88,26 @@ export function documentRenderCapabilities(
     if (!carriesRunLanguage) {
       // (Field reads first: an object without such a field makes no call.)
       // A run is classified only when it carries a language field at all.
+      // Each fact object is classified only when it carries a language field.
+      const markFacts = record.paragraphMarkFontFacts as Record<string, unknown> | null | undefined;
+      const levelFacts = record.fontFacts as Record<string, unknown> | null | undefined;
+      const hostFacts = record.__inlineObjectFontFacts as Record<string, unknown> | null | undefined;
       carriesRunLanguage = ((record.type === 'text' || record.type === 'field')
           && (record.lang !== undefined || record.langEastAsia !== undefined || record.langBidi !== undefined
             || record.langScriptClass !== undefined)
           && recordNamesRunLanguage(record))
-        || (record.paragraphMarkFontFacts !== undefined && factsNameRunLanguage(record.paragraphMarkFontFacts))
-        || (record.fontFacts !== undefined && factsNameRunLanguage(record.fontFacts))
-        || (record.__inlineObjectFontFacts !== undefined && factsNameRunLanguage(record.__inlineObjectFontFacts));
+        || (markFacts != null && typeof markFacts === 'object'
+          && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined || markFacts.langBidi !== undefined
+            || markFacts.langScriptClass !== undefined)
+          && factsNameRunLanguage(markFacts))
+        || (levelFacts != null && typeof levelFacts === 'object'
+          && (levelFacts.lang !== undefined || levelFacts.langEastAsia !== undefined || levelFacts.langBidi !== undefined
+            || levelFacts.langScriptClass !== undefined)
+          && factsNameRunLanguage(levelFacts))
+        || (hostFacts != null && typeof hostFacts === 'object'
+          && (hostFacts.lang !== undefined || hostFacts.langEastAsia !== undefined || hostFacts.langBidi !== undefined
+            || hostFacts.langScriptClass !== undefined)
+          && factsNameRunLanguage(hostFacts));
     }
     for (const key of Object.keys(record)) {
       const field = record[key];
