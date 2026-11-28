@@ -15,7 +15,7 @@ import {
   textSectionIndex,
 } from '../excel-number-format';
 import { roundDecimalHalfUp } from '../text/round-decimal';
-import { groupDigits, hostLocale, hostNumberSymbols } from '../number-symbols';
+import { hostLocale, hostNumberSymbols } from '../number-symbols';
 
 const localizedShortDateFormatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -132,53 +132,66 @@ export function formatChartValWithCode(
    *  Part 3 §19.346), exactly as worksheet cells apply it. */
   divisors?: readonly number[] | null,
 ): string {
-  return paintGeneratedGroups(formatChartValWithCodeMarked(v, code, date1904, divisors));
+  return formatChartValLabel(v, code, date1904, divisors).text;
 }
 
 /**
- * Stands in for a group separator the formatter generated, until the label is
- * painted or wrapped. U+0000 cannot occur in authored text (XML forbids it),
- * so a marked label tells its generated separators from every authored
- * character, a space of the same code point included. Label wrapping
- * (`wrapMeasuredText`) holds a grouped number together at exactly these
- * positions and nowhere else; everything else replaces the mark with the host
- * group symbol at once.
+ * A formatted label together with where the number format generated its
+ * group separators: `heldBreaks` are the UTF-16 offsets in `text` of those
+ * separators. The positions travel beside the text, never inside it, so a
+ * string from the model (a category, a format literal) is painted exactly as
+ * supplied whatever characters it carries. Label wrapping (`wrapMeasuredText`)
+ * keeps a grouped number together at these positions and nowhere else.
  */
-export const GENERATED_GROUP_MARK = String.fromCharCode(0);
-
-/** `marked` with each generated group separator painted as the host symbol. */
-export function paintGeneratedGroups(marked: string): string {
-  return marked.includes(GENERATED_GROUP_MARK)
-    ? marked.split(GENERATED_GROUP_MARK).join(hostNumberSymbols().group)
-    : marked;
+export interface ChartLabelText {
+  readonly text: string;
+  readonly heldBreaks: readonly number[];
 }
 
-/** {@link formatChartValWithCode} with generated group separators left as
- * {@link GENERATED_GROUP_MARK}. */
-function formatChartValWithCodeMarked(
+const NO_HELD_BREAKS: readonly number[] = Object.freeze([]);
+
+function plainLabel(text: string): ChartLabelText {
+  return { text, heldBreaks: NO_HELD_BREAKS };
+}
+
+/** Concatenate label parts, shifting each part's held positions. */
+export function joinLabelText(parts: readonly (string | ChartLabelText)[]): ChartLabelText {
+  let text = '';
+  let heldBreaks: number[] | null = null;
+  for (const part of parts) {
+    if (typeof part === 'string') { text += part; continue; }
+    for (const at of part.heldBreaks) (heldBreaks ??= []).push(text.length + at);
+    text += part.text;
+  }
+  return { text, heldBreaks: heldBreaks ?? NO_HELD_BREAKS };
+}
+
+/** {@link formatChartValWithCode} with the positions of the group separators
+ * it generated. */
+export function formatChartValLabel(
   v: number,
   code: string | null | undefined,
-  date1904: boolean,
-  divisors: readonly number[] | null | undefined,
-): string {
+  date1904 = false,
+  divisors?: readonly number[] | null,
+): ChartLabelText {
   // Absent `code`, or the reserved "General" keyword (ECMA-376 §18.8.30), both
   // mean the General number format. LibreOffice charts emit
   // `<c:numFmt formatCode="General">`; tokenizing it as a literal pattern would
   // render the word "General" instead of the value (issue #358).
-  if (!code || isGeneralSection(code)) return formatChartVal(v / sectionDivisor(divisors, 0));
+  if (!code || isGeneralSection(code)) return plainLabel(formatChartVal(v / sectionDivisor(divisors, 0)));
   // Section selection per §18.8.30, shared with worksheet cells: explicit
   // conditions (`[>=1000]`) when any section has one, else
   // positive;negative;zero, with the text section left out (it never formats
   // a number). When the negative section is omitted, a negative number is
   // formatted with the positive section and a leading minus.
   const selected = selectFormatSection(v, code);
-  if (selected === null) return formatChartVal(v);
+  if (selected === null) return plainLabel(formatChartVal(v));
   // No condition met and no unconditional section: Excel shows `#`.
-  if (selected === 'none') return '#';
+  if (selected === 'none') return plainLabel('#');
   const sections = splitFormatSections(code);
   const textIndex = textSectionIndex(sections);
   const section = sections.filter((_, i) => i !== textIndex)[selected.index];
-  if (section === '') return '';
+  if (section === '') return plainLabel('');
   // The section formats the magnitude: its literals carry the sign.
   const explicitNegative = selected.useMagnitude;
   v /= sectionDivisor(divisors, selected.index);
@@ -189,16 +202,16 @@ function formatChartValWithCodeMarked(
   if (general) {
     const scaled = general.percent ? v * 100 : v;
     const shown = explicitNegative ? Math.abs(scaled) : scaled;
-    return (shown < 0 ? '-' : '') + general.prefix + formatChartVal(Math.abs(shown)) + general.suffix;
+    return plainLabel((shown < 0 ? '-' : '') + general.prefix + formatChartVal(Math.abs(shown)) + general.suffix);
   }
   // Date/time is a property of the selected section: the value is a serial
   // date (scatter / time-series axes), rendered by the same formatter as
   // worksheet cells.
   if (isDateFormatSection(section)) {
-    return formatExcelDateTime(explicitNegative ? -v : v, section, date1904);
+    return plainLabel(formatExcelDateTime(explicitNegative ? -v : v, section, date1904));
   }
   const needsLeadingMinus = v < 0 && !explicitNegative;
-  return (needsLeadingMinus ? '-' : '') + applyChartNumberSection(Math.abs(v), section);
+  return joinLabelText([needsLeadingMinus ? '-' : '', applyChartNumberSection(Math.abs(v), section)]);
 }
 
 /**
@@ -246,27 +259,27 @@ export function formatCategoryLabel(
    *  used only where no code applies ({@link localizedCategoryText}). */
   numeric?: boolean | null,
 ): string {
-  return paintGeneratedGroups(formatCategoryLabelMarked(raw, code, date1904, divisors, numeric));
+  return formatCategoryLabelText(raw, code, date1904, divisors, numeric).text;
 }
 
 /** {@link formatCategoryLabel} for a label handed to `wrapMeasuredText`:
- * the same text, with the group separators the number format generated left
- * as {@link GENERATED_GROUP_MARK} so wrapping can hold them. */
-export function formatCategoryLabelMarked(
+ * the same text, with the positions of the group separators the number
+ * format generated ({@link ChartLabelText}). */
+export function formatCategoryLabelText(
   raw: string,
   code: string | null | undefined,
   date1904 = false,
   divisors?: readonly number[] | null,
   numeric?: boolean | null,
-): string {
-  if (!code) return localizedCategoryText(raw, numeric);
+): ChartLabelText {
+  if (!code) return plainLabel(localizedCategoryText(raw, numeric));
   // Only numeric-looking categories are formatted. `Number('')` and
   // `Number('  ')` are 0 (falsely finite), so reject blank / whitespace text
   // explicitly; keep genuine string categories (e.g. "Q1", "North") verbatim.
-  if (raw.trim() === '') return raw;
+  if (raw.trim() === '') return plainLabel(raw);
   const num = Number(raw);
-  if (!Number.isFinite(num)) return raw;
-  return formatChartValWithCodeMarked(num, code, date1904, divisors);
+  if (!Number.isFinite(num)) return plainLabel(raw);
+  return formatChartValLabel(num, code, date1904, divisors);
 }
 
 /** The divisor of numeric section `index`: a finite positive factor, else 1. */
@@ -280,7 +293,7 @@ function isGeneralSection(section: string): boolean {
   return section.trim().toLowerCase() === 'general';
 }
 
-function applyChartNumberSection(abs: number, section: string): string {
+function applyChartNumberSection(abs: number, section: string): ChartLabelText {
   // Tokenize the section, separating numeric-pattern runs (`#`, `0`, `.`,
   // `,`, `?`) from literal runs so percent / decimal handling runs once.
   // A scientific section (§18.8.30 `E+` / `E-` after the digit pattern) has
@@ -365,7 +378,7 @@ function applyChartNumberSection(abs: number, section: string): string {
   }
   if (!pushedNum) {
     // No numeric pattern at all — section is purely literal (e.g. `"N/A"`).
-    return toks.map(t => t.text).join('');
+    return plainLabel(toks.map(t => t.text).join(''));
   }
   const value = percent ? abs * 100 : abs;
   if (fraction) return formatFractionSection(value, toks);
@@ -386,13 +399,13 @@ function applyChartNumberSection(abs: number, section: string): string {
     const sign = exp < 0 ? '-' : exponent.plus ? '+' : '';
     const exponentText = `E${sign}${String(Math.abs(exp)).padStart(exponent.digits, '0')}`;
     let seen = false;
-    return toks.map(t => {
+    return joinLabelText(toks.map(t => {
       if (t.kind === 'lit') return t.text;
       if (t.kind === 'exp') return exponentText;
       if (seen) return '';
       seen = true;
       return mantissa;
-    }).join('');
+    }));
   }
   // Merge numeric tokens into one pattern — Excel treats `#,##0.00` as a
   // single pattern even when flanked by literals. We keep the literal tokens
@@ -402,12 +415,12 @@ function applyChartNumberSection(abs: number, section: string): string {
   for (const t of toks) if (t.kind === 'num') pattern += t.text;
   const formatted = formatNumericPattern(value, pattern);
   let seenNum = false;
-  return toks.map(t => {
+  return joinLabelText(toks.map(t => {
     if (t.kind === 'lit') return t.text;
     if (seenNum) return '';
     seenNum = true;
     return formatted;
-  }).join('');
+  }));
 }
 
 /** The fraction `numerator / denominator` nearest to the non-negative
@@ -441,7 +454,7 @@ function nearestFraction(value: number, maxDenominator: number): [number, number
 function formatFractionSection(
   value: number,
   toks: { kind: 'lit' | 'num' | 'exp' | 'den' | 'slash'; text: string }[],
-): string {
+): ChartLabelText {
   const slash = toks.findIndex(t => t.kind === 'slash');
   const numerator = slash - 1;
   const denominatorSpec = toks[slash + 1].text;
@@ -455,23 +468,23 @@ function formatFractionSection(
     : nearestFraction(rest, 10 ** Math.min(denominatorSpec.length, 7) - 1);
   let shownWhole = whole;
   if (mixed && n >= d) { shownWhole += 1; n -= d; }
-  const wholeText = mixed ? formatNumericPattern(shownWhole, wholeToks.map(t => t.text).join('')) : '';
+  const wholeText = mixed ? formatNumericPattern(shownWhole, wholeToks.map(t => t.text).join('')) : plainLabel('');
   const first = toks.findIndex(t => t.kind === 'num');
   const showWhole = mixed && (shownWhole !== 0 || n === 0);
   const showFraction = !mixed || n !== 0;
-  return toks.map((t, index) => {
+  return joinLabelText(toks.map((t, index) => {
     // Literals between the whole part and the fraction (the space of
     // `# ?/?`) belong to showing both.
     if (mixed && index > first && index < numerator) return showWhole && showFraction && t.kind === 'lit' ? t.text : '';
-    if (index === first && mixed) return showWhole ? (wholeText || '0') : '';
+    if (index === first && mixed) return showWhole ? (wholeText.text ? wholeText : '0') : '';
     if (index === numerator) return showFraction ? String(n) : '';
     if (t.kind === 'slash') return showFraction ? '/' : '';
     if (t.kind === 'den') return showFraction ? String(d) : '';
     return t.kind === 'lit' ? t.text : '';
-  }).join('');
+  }));
 }
 
-function formatNumericPattern(value: number, pattern: string): string {
+function formatNumericPattern(value: number, pattern: string): ChartLabelText {
   // Detect thousands separator (a `,` between digit placeholders) and the
   // number of decimal places (digit chars after `.`).
   const dotIdx = pattern.indexOf('.');
@@ -489,14 +502,38 @@ function formatNumericPattern(value: number, pattern: string): string {
   // `,` and `.` in the code stand for the host locale's group and decimal
   // separators (ECMA-376 §18.8.30; number-symbols.ts), as for worksheet cells.
   const symbols = hostNumberSymbols();
-  // The group separator stays a mark until the label is painted or wrapped.
-  const withSeparators = thousands ? groupDigits(paddedInts, GENERATED_GROUP_MARK) : paddedInts;
-  if (fracDigits === 0) return withSeparators;
-  return `${withSeparators}${symbols.decimal}${fracs.padEnd(fracDigits, '0')}`;
+  let grouped = paddedInts;
+  let heldBreaks = NO_HELD_BREAKS;
+  if (thousands) {
+    // Group in threes (the same boundaries as `groupDigits`), recording
+    // where each generated separator lands.
+    const boundary = /\B(?=(\d{3})+(?!\d))/g;
+    const positions: number[] = [];
+    let from = 0;
+    grouped = '';
+    for (let match = boundary.exec(paddedInts); match; match = boundary.exec(paddedInts)) {
+      grouped += paddedInts.slice(from, match.index);
+      positions.push(grouped.length);
+      grouped += symbols.group;
+      from = match.index;
+      boundary.lastIndex = match.index + 1;
+    }
+    grouped += paddedInts.slice(from);
+    if (positions.length > 0) heldBreaks = positions;
+  }
+  if (fracDigits === 0) return { text: grouped, heldBreaks };
+  return { text: `${grouped}${symbols.decimal}${fracs.padEnd(fracDigits, '0')}`, heldBreaks };
 }
 
 /** The value of a mantissa {@link formatNumericPattern} painted. */
-function mantissaValue(text: string): number {
+function mantissaValue(mantissa: ChartLabelText): number {
   const symbols = hostNumberSymbols();
-  return Number(text.split(GENERATED_GROUP_MARK).join('').replace(symbols.decimal, '.'));
+  let digits = '';
+  let from = 0;
+  for (const at of mantissa.heldBreaks) {
+    digits += mantissa.text.slice(from, at);
+    from = at + symbols.group.length;
+  }
+  digits += mantissa.text.slice(from);
+  return Number(digits.replace(symbols.decimal, '.'));
 }

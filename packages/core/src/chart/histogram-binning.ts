@@ -1,5 +1,6 @@
 import type { ChartexHistogramBinning } from '../types/chart';
-import { formatChartValWithCode } from './chart-number-format.js';
+import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format.js';
+import { recordDerivedCategoryFacts } from './derived-category-labels.js';
 import { hostNumberSymbols } from '../number-symbols.js';
 
 /** Matches the shared parser's maximum retained ChartEx cache width. */
@@ -50,7 +51,7 @@ function makeEdgeCleaner(grid: number): (value: number) => number {
 function makeBoundaryLabel(
   formatCode: string | null | undefined,
   date1904: boolean,
-): (value: number) => string {
+): (value: number) => ChartLabelText {
   const general = !formatCode || formatCode.trim().toLowerCase() === 'general';
   return (value) => {
     const v = value === 0 ? 0 : value;
@@ -60,7 +61,9 @@ function makeBoundaryLabel(
     // separator stays ", ". Excel for Windows under fr-FR draws General
     // edges with bin width 0.5 as `[0,1, 0,6]`, `(0,6, 1,1]` (synthetic
     // control, 2026-11-28).
-    return general ? String(v).replace('.', hostNumberSymbols().decimal) : formatChartValWithCode(v, formatCode, date1904);
+    return general
+      ? { text: String(v).replace('.', hostNumberSymbols().decimal), heldBreaks: [] }
+      : formatChartValLabel(v, formatCode, date1904);
   };
 }
 
@@ -152,8 +155,20 @@ export function planHistogramBins(
 
   const categories: string[] = [];
   const counts: number[] = [];
+  // A bin label is generated text around formatted edges; the positions of
+  // the edges' generated group separators are kept beside the list
+  // (derived-category-labels.ts) so the column renderer wraps the label
+  // without splitting a grouped edge.
+  const heldBreaks: (readonly number[])[] = [];
+  let anyHeld = false;
+  const pushLabel = (parts: readonly (string | ChartLabelText)[]): void => {
+    const label = joinLabelText(parts);
+    categories.push(label.text);
+    heldBreaks.push(label.heldBreaks);
+    anyHeld ||= label.heldBreaks.length > 0;
+  };
   if (underflow != null) {
-    categories.push(`${intervalClosed === 'r' ? '≤' : '<'} ${boundaryLabel(underflow)}`);
+    pushLabel([`${intervalClosed === 'r' ? '≤' : '<'} `, boundaryLabel(underflow)]);
     counts.push(underflowCount);
   }
 
@@ -162,7 +177,7 @@ export function planHistogramBins(
     const upper = overflow ?? regularMax;
     const range = upper - lower;
     if (!Number.isFinite(range)) {
-      categories.push(`[${boundaryLabel(lower)}, ${boundaryLabel(upper)}]`);
+      pushLabel(['[', boundaryLabel(lower), ', ', boundaryLabel(upper), ']']);
       counts.push(regularCount);
     } else {
       const authoredSize = finiteOrNull(options.binSize);
@@ -248,15 +263,16 @@ export function planHistogramBins(
         const last = index === binCount - 1;
         const leftOpen = intervalClosed === 'r' && (underflow != null || index > 0);
         const rightOpen = intervalClosed === 'l' && !(last && overflow == null);
-        categories.push(`${leftOpen ? '(' : '['}${start}, ${end}${rightOpen ? ')' : ']'}`);
+        pushLabel([leftOpen ? '(' : '[', start, ', ', end, rightOpen ? ')' : ']']);
         counts.push(regularCounts[index]);
       }
     }
   }
 
   if (overflow != null) {
-    categories.push(`${intervalClosed === 'r' ? '>' : '≥'} ${boundaryLabel(overflow)}`);
+    pushLabel([`${intervalClosed === 'r' ? '>' : '≥'} `, boundaryLabel(overflow)]);
     counts.push(overflowCount);
   }
+  if (anyHeld) recordDerivedCategoryFacts(categories, { heldBreaks });
   return { kind: 'bins', categories, counts };
 }

@@ -1,7 +1,8 @@
 // Classic chart axis helpers.
 import type { ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
-import { GENERATED_GROUP_MARK, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -13,7 +14,6 @@ import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.j
 import { dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
-import { hostNumberSymbols } from '../../number-symbols.js';
 
 
 export function drawAxisTick(
@@ -599,23 +599,85 @@ export function axisLabelPx(sizeHpt: number | null | undefined, h: number, ptToP
  * input to plot layout. */
 export function wrapMeasuredText(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  text: string | ChartLabelText,
   maxWidth: number,
   singleTokenOverhangPx = 0,
 ): string[] {
-  const paragraphs = text.trim().split(/\r\n|\r|\n/);
+  const held = typeof text === 'string' ? null : heldSpaces(text);
+  if (held) {
+    return heldParagraphs((text as ChartLabelText).text, held).flatMap(paragraph =>
+      wrapMeasuredWords(ctx, paragraph.words, paragraph.held, maxWidth, singleTokenOverhangPx));
+  }
+  const source = typeof text === 'string' ? text : text.text;
+  const paragraphs = source.trim().split(/\r\n|\r|\n/);
   if (paragraphs.length === 1) return wrapMeasuredLine(ctx, paragraphs[0], maxWidth, singleTokenOverhangPx);
   return paragraphs.flatMap(paragraph => wrapMeasuredLine(ctx, paragraph, maxWidth, singleTokenOverhangPx));
 }
 
 // A grouped number must not wrap inside itself. Some locales group with a
-// space (fr-FR U+202F, others U+00A0), which the whitespace split below would
-// break at and rewrite as U+0020. Only separators the number formatter
-// generated are held: a label formatted for wrapping
-// (`formatCategoryLabelMarked`) carries them as GENERATED_GROUP_MARK, which
-// is not whitespace and cannot occur in authored text. Every authored space,
-// a no-break space between digits included, wraps as it always did, and so
-// does a label without marks.
+// space (fr-FR U+202F, others U+00A0), which the whitespace split would break
+// at and rewrite as U+0020. Only separators the number formatter generated
+// are held, and their positions arrive beside the text
+// (`ChartLabelText.heldBreaks`): a plain string, whatever it contains, wraps
+// exactly as it always did, and so does a label whose generated separators
+// are not spaces (en-US `,`).
+
+/** The held positions of `label` that are spaces, or null when there are none
+ * (nothing differs from wrapping the plain text). */
+function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
+  let spaces: Set<number> | null = null;
+  for (const at of label.heldBreaks) {
+    if (/\s/.test(label.text[at] ?? '')) (spaces ??= new Set()).add(at);
+  }
+  return spaces;
+}
+
+interface HeldParagraph {
+  words: string[];
+  /** Per word, the code-point indices of its held separators. */
+  held: (ReadonlySet<number> | null)[];
+}
+
+/** The paragraphs and words of `source` as the plain path finds them (outer
+ * whitespace trimmed, authored breaks, runs of spaces), except that a held
+ * position is not whitespace. */
+function heldParagraphs(source: string, held: ReadonlySet<number>): HeldParagraph[] {
+  const isSpace = (at: number): boolean => !held.has(at) && /\s/.test(source[at]);
+  let start = 0;
+  let end = source.length;
+  while (start < end && isSpace(start)) start++;
+  while (end > start && isSpace(end - 1)) end--;
+  const paragraphs: HeldParagraph[] = [{ words: [], held: [] }];
+  let word = '';
+  let wordLength = 0;
+  let wordHeld: Set<number> | null = null;
+  const endWord = (): void => {
+    if (!word) return;
+    const paragraph = paragraphs[paragraphs.length - 1];
+    paragraph.words.push(word);
+    paragraph.held.push(wordHeld);
+    word = '';
+    wordLength = 0;
+    wordHeld = null;
+  };
+  for (let at = start; at < end;) {
+    const char = String.fromCodePoint(source.codePointAt(at) ?? 0);
+    if (isSpace(at)) {
+      endWord();
+      if (char === '\r' || char === '\n') {
+        if (char === '\r' && source[at + 1] === '\n') at++;
+        paragraphs.push({ words: [], held: [] });
+      }
+    } else {
+      if (held.has(at)) (wordHeld ??= new Set()).add(wordLength);
+      word += char;
+      wordLength++;
+    }
+    at += char.length;
+  }
+  endWord();
+  return paragraphs;
+}
 
 function wrapMeasuredLine(
   ctx: CanvasRenderingContext2D,
@@ -623,18 +685,20 @@ function wrapMeasuredLine(
   maxWidth: number,
   singleTokenOverhangPx: number,
 ): string[] {
-  const marked = text.includes(GENERATED_GROUP_MARK);
-  // The token split leaves marks in place; `shown` is what is measured and
-  // painted. A generated separator is kept with both neighbours only when it
-  // is a space: any other group symbol splits by code point as it always did.
-  const group = marked ? hostNumberSymbols().group : '';
-  const holds = marked && /^\s$/.test(group);
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  return wrapMeasuredWords(ctx, text.trim().split(/\s+/).filter(Boolean), null, maxWidth, singleTokenOverhangPx);
+}
+
+function wrapMeasuredWords(
+  ctx: CanvasRenderingContext2D,
+  words: readonly string[],
+  heldByWord: readonly (ReadonlySet<number> | null)[] | null,
+  maxWidth: number,
+  singleTokenOverhangPx: number,
+): string[] {
   if (words.length === 0) return [''];
   const lines: string[] = [];
   let line = '';
-  const pushToken = (word: string): void => {
-    const token = marked ? word.split(GENERATED_GROUP_MARK).join(group) : word;
+  const pushToken = (token: string, held: ReadonlySet<number> | null): void => {
     const trial = line ? `${line} ${token}` : token;
     if (ctx.measureText(trial).width <= maxWidth) {
       line = trial;
@@ -651,9 +715,6 @@ function wrapMeasuredLine(
     // Find each largest fitting code-point prefix by binary search. Measuring
     // every growing prefix makes a single long unbroken label quadratic.
     const chars = Array.from(token);
-    // A mark and the symbol that replaces it are one code point each, so the
-    // marked word indexes the same positions.
-    const source = holds ? Array.from(word) : null;
     let start = 0;
     while (start < chars.length) {
       let low = start + 1;
@@ -668,11 +729,11 @@ function wrapMeasuredLine(
           high = mid - 1;
         }
       }
-      if (source) {
+      if (held) {
         // Never split beside a held separator (back off first; where that
         // would make no progress, extend forward).
-        const forbidden = (at: number): boolean => at < source.length
-          && (source[at - 1] === GENERATED_GROUP_MARK || source[at] === GENERATED_GROUP_MARK);
+        const forbidden = (at: number): boolean => at < chars.length
+          && (held.has(at - 1) || held.has(at));
         while (end > start + 1 && forbidden(end)) end--;
         while (end < chars.length && forbidden(end)) end++;
       }
@@ -682,7 +743,7 @@ function wrapMeasuredLine(
       else line = chunk;
     }
   };
-  for (const word of words) pushToken(word);
+  for (let index = 0; index < words.length; index++) pushToken(words[index], heldByWord?.[index] ?? null);
   if (line) lines.push(line);
   return lines.length ? lines : [''];
 }

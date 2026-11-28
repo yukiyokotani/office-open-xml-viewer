@@ -5,6 +5,7 @@ import { renderChart } from './renderer.js';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { chartPaintTexts } from '../fonts/chart-paint-texts.js';
+import { planParetoLayout } from './pareto-layout.js';
 import originMain from './category-separators.origin-main.json';
 
 // Scope guard for #2346 on chart category text (chart-number-format.ts
@@ -109,10 +110,10 @@ function model(over: Partial<ChartModel>): ChartModel {
 
 const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
 
-function render(chart: ChartModel): ReturnType<typeof recordingContext> {
+function render(chart: ChartModel, rect: ChartRect = RECT): ReturnType<typeof recordingContext> {
   const rec = recordingContext();
   renderChart(
-    rec.ctx, chart, RECT, 1, 0,
+    rec.ctx, chart, rect, 1, 0,
     { render: renderSimpleThreeDChart }, undefined, undefined,
     { render: renderChartExChart },
   );
@@ -252,6 +253,30 @@ const sites: Site[] = [
     fr: WRAPPED,
   },
   {
+    // A caller-supplied string is painted as supplied, whatever it carries,
+    // with or without an axis format code.
+    name: 'column axis with a caller-supplied U+0000',
+    authored: true,
+    chart: model({ categories: ['A\u0000B', 'C\u0000D'], catAxisFormatCode: '#,##0' }),
+    en: ['A\u0000B', 'C\u0000D'],
+    fr: ['A\u0000B', 'C\u0000D'],
+  },
+  {
+    // ChartEx histogram: bin labels are generated around formatted edges and
+    // reach the column renderer as plain categories; the edges' generated
+    // group separators are still held when the label wraps.
+    name: 'ChartEx histogram bin labels',
+    formatted: true,
+    frInvariant: false,
+    chart: model({
+      chartType: 'histogram', categories: [], valMax: undefined,
+      chartexHistogramBinning: { binCount: 8 },
+      series: [series({ values: [1234.5, 2345.5, 3456.5, 4567.5, 5678.5], valFormatCode: '#,##0.0' })],
+    }),
+    en: ['[1,234.5,', '1,790.0)'],
+    fr: ['[1\u202f234,5,', '1\u202f790,0)'],
+  },
+  {
     // fr-FR groups with U+202F, but authored text is not a grouped number:
     // a space between digits wraps as in every other locale.
     name: 'column axis wrapping authored digit-space-digit text',
@@ -363,6 +388,7 @@ describe('chart category text: separators only (#2346)', () => {
       const categoryLabels = new Set(site.en);
       expect(en.map(entry => entry.text).filter(text => categoryLabels.has(text))).toEqual(site.en);
       // fr-FR: the same labels in the same places; only separators differ.
+      expect(fr.map(({ text: _text, ...placed }) => placed)).toEqual(en.map(({ text: _text, ...placed }) => placed));
       if (site.frInvariant !== false) {
         expect(fr.map(entry => ({ ...entry, text: invariant(entry.text) }))).toEqual(en);
       }
@@ -393,5 +419,72 @@ describe('chart category text: separators only (#2346)', () => {
       const categoryLabels = new Set(site.en);
       expect(fr.filter(label => categoryLabels.has(label)), site.name).toEqual(site.en);
     }
+  });
+});
+
+// The column renderer lets a numeric label overhang its slot by a small
+// metric tolerance. Whether a label is such a number is decided on the label
+// as en-US writes it, so the same number wraps the same way in every locale.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric category overhang is locale independent', () => {
+  it('wraps a grouped number at the same chart widths under fr-FR as under en-US', () => {
+    const chart = model({ categories: ['1234'], categoriesNumeric: true, catAxisFormatCode: '#,##0', series: [series({ values: [10] })] });
+    const lines = (locale: string, w: number) => inLocale(locale, () =>
+      render(chart, { x: 0, y: 0, w, h: 200 }).labels
+        .map(entry => locale === 'fr-FR' ? invariant(entry.text) : entry.text));
+    const outcomes = new Set<string>();
+    // From the width at which the label is no longer split by code point
+    // (a held separator moves such splits; see wrap-measured-text.test.ts).
+    for (let w = 55; w <= 140; w++) {
+      const en = lines('en-US', w);
+      expect(lines('fr-FR', w), `width ${w}`).toEqual(en);
+      outcomes.add(en.includes('1,234') ? 'one line' : 'split');
+    }
+    // The sweep crosses the width at which the label stops fitting.
+    expect([...outcomes].sort()).toEqual(['one line', 'split']);
+  });
+});
+
+// A Pareto layout reorders labels taken per point from the series' own list
+// or the chart's; each keeps the provenance of the list it came from.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('Pareto reordering keeps per-label provenance', () => {
+  const layout = (own: string[], ownNumeric: boolean | undefined) => planParetoLayout(
+    series({ values: [3, 5], categories: own, categoriesNumeric: ownNumeric }),
+    ['1', '2.5'],
+    { sortDescending: true, chartCategoriesNumeric: true },
+  );
+  // Imported here, not at the top: the frozen-fixture capture runs this file
+  // on a revision that predates the module.
+  const provenance = async (plan: ReturnType<typeof layout>) => {
+    const { categoryNumericAt } = await import('./derived-category-labels.js');
+    return plan.categories.map((_, index) => categoryNumericAt(plan.categories, plan.categoriesNumeric, index));
+  };
+
+  it('a shared numeric label stays numeric beside an unflagged own label', async () => {
+    const plan = layout(['1'], undefined);
+    expect(plan.categories).toEqual(['2.5', '1']);
+    expect(await provenance(plan)).toEqual([true, undefined]);
+    // The reordered series paints from the same list with the same record.
+    expect(plan.orderedSeries.categories).toBe(plan.categories);
+  });
+
+  it('a uniform list keeps a plain list flag', async () => {
+    const numeric = layout(['1'], true);
+    expect(numeric.categoriesNumeric).toBe(true);
+    expect(await provenance(numeric)).toEqual([true, true]);
+    const text = planParetoLayout(series({ values: [3, 5], categories: ['1.5', '2.5'] }), ['1', '2.5'], {
+      sortDescending: true, chartCategoriesNumeric: true,
+    });
+    expect(text.categoriesNumeric).toBeUndefined();
+    expect(await provenance(text)).toEqual([undefined, undefined]);
+  });
+
+  it('paints the point label and the axis of a mixed list alike', () => {
+    const chart = model({
+      chartType: 'pareto', categories: ['1', '2.5'], categoriesNumeric: true, valMax: undefined,
+      series: [series({ values: [3, 5], categories: ['1'], seriesDataLabels: labelled })],
+    });
+    const fr = inLocale('fr-FR', () => render(chart)).labels.map(entry => entry.text);
+    expect(fr.filter(text => text === '2,5').length).toBeGreaterThanOrEqual(2);
+    expect(fr).not.toContain('2.5');
   });
 });

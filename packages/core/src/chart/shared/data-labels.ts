@@ -8,6 +8,7 @@ import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, data
 import type { DataLabelTextStyle } from '../data-label-style.js';
 import { effectiveDataLabelText } from '../data-label-content.js';
 import { formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from '../chart-number-format.js';
+import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartTextFontSizePx } from '../layout.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from '../label-box.js';
 import { chartImageFillPaintWorkUpperBound } from '../image-fill.js';
@@ -104,7 +105,7 @@ export function drawSeriesDataLabels(
           s.catFormatCodes?.[i] ?? s.catFormatCode ?? null,
           date1904,
           null,
-          cats[i] != null ? catsNumeric : undefined,
+          cats[i] != null ? categoryNumericAt(cats, catsNumeric, i) : undefined,
         )
         : formatChartValWithCode(
           xv, s.catFormatCodes?.[i] ?? s.catFormatCode ?? null, date1904,
@@ -610,7 +611,7 @@ export function drawCategoryDataLabels(
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText(cats[ci] ?? '', catsNumeric),
+      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci)),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),

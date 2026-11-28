@@ -24,7 +24,8 @@ import {
 import { niceStep, planLinearValueAxis } from './axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from './axis-style.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
-import { formatCategoryLabelMarked, localizedCategoryText } from './chart-number-format.js';
+import { formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
+import { extendDerivedCategories } from './derived-category-labels.js';
 import { resolveCategoryGapWidthPercent } from './category-spacing.js';
 import { planHistogramBins } from './histogram-binning.js';
 import {
@@ -484,7 +485,7 @@ function renderWaterfallChart(
   const wrappedCategories = cats.slice(0, n).map(category =>
     wrapMeasuredText(
       ctx,
-      formatCategoryLabelMarked(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, chart.categoriesNumeric),
+      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, chart.categoriesNumeric),
       Math.max(1, estimatedSlotW - 8),
     )
   );
@@ -1046,7 +1047,7 @@ function renderParetoLineChart(
   renderLineChart(ctx, chartExDelegateModel(chart, {
     chartType: 'line',
     categories: chart.chartexParetoFlatEndpoint
-      ? [...layout.categories, ''] : layout.categories,
+      ? extendDerivedCategories(layout.categories, '') : layout.categories,
     categoriesNumeric: layout.categoriesNumeric,
     series: [{
       ...layout.series,
@@ -1163,7 +1164,7 @@ function renderParetoChart(
   renderBarChart(ctx, chartExDelegateModel(chart, {
     chartType: 'clusteredBar',
     categories: appendFlatEndpoint
-      ? [...firstLayout.categories, ''] : firstLayout.categories,
+      ? extendDerivedCategories(firstLayout.categories, '') : firstLayout.categories,
     categoriesNumeric: firstLayout.categoriesNumeric,
     series: [
       ...layouts.map(layout => ({

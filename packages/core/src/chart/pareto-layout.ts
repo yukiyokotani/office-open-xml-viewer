@@ -1,3 +1,5 @@
+import { sharedCategoriesNumeric } from './category-spacing.js';
+import { recordDerivedCategoryFacts } from './derived-category-labels.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -18,8 +20,9 @@ export interface ParetoLayout {
   /** Reordered series whose values are the cumulative 0..1 fractions. */
   series: ChartSeries;
   categories: string[];
-  /** Provenance of `categories` (`ChartModel.categoriesNumeric`): `true`
-   * only when every list that supplied a label is numeric. */
+  /** Provenance of `categories` (`ChartModel.categoriesNumeric`) when every
+   * label has the same; a list mixing sources records it per label instead
+   * (`categoryNumericAt`). */
   categoriesNumeric: boolean | undefined;
 }
 
@@ -118,21 +121,23 @@ export function planParetoLayout(
   const newIndexBySource = new Map(
     sourceIndices.map((sourceIndex, newIndex) => [sourceIndex, newIndex]),
   );
-  // The labels come per point from the series' own list, else the chart's
-  // (else the generated index); their provenance is that of the lists used.
-  let fromSeries = false;
-  let fromChart = false;
+  // Each label comes from the series' own list, else the chart's (else the
+  // generated index) and keeps the provenance of the list it came from. A
+  // uniform result is the list flag; a mixed one is recorded per label
+  // beside the list (derived-category-labels.ts).
+  const chartNumeric = sharedCategoriesNumeric(options.chartCategoriesNumeric, series);
+  const labelNumeric: (boolean | undefined)[] = [];
   const categories = sourceIndices.map(index => {
     const own = series.categories?.[index];
-    if (own != null) { fromSeries = true; return own; }
+    if (own != null) { labelNumeric.push(series.categoriesNumeric === true ? true : undefined); return own; }
     const shared = chartCategories[index];
-    if (shared != null) { fromChart = true; return shared; }
+    if (shared != null) { labelNumeric.push(chartNumeric === true ? true : undefined); return shared; }
+    labelNumeric.push(undefined);
     return String(index + 1);
   });
-  const categoriesNumeric = (fromSeries || fromChart)
-    && (!fromSeries || series.categoriesNumeric === true)
-    && (!fromChart || options.chartCategoriesNumeric === true)
-    ? true : undefined;
+  const uniform = labelNumeric.every(flag => flag === labelNumeric[0]);
+  const categoriesNumeric = uniform ? labelNumeric[0] : undefined;
+  if (!uniform) recordDerivedCategoryFacts(categories, { numeric: labelNumeric });
   const values = sourceIndices.map(index => {
     const value = series.values[index];
     return value != null && Number.isFinite(value) && value >= 0 ? value : null;
