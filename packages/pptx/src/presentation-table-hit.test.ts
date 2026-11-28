@@ -24,7 +24,7 @@ vi.mock('./font-requests', async (importOriginal) => ({
   pptxSlideOfficeFontRequests: () => [],
 }));
 
-const { PptxPresentation } = await import('./presentation');
+const { PptxPresentation, viewerRenders } = await import('./presentation');
 const { renderExtentsOf } = await import('./table-hit-extents');
 
 class SilentWorker {
@@ -209,6 +209,22 @@ describe('main-mode table hit testing', () => {
     expect(result).toBe(bitmap);
     expect(renderExtentsOf(result)).toEqual(new Map([[0, grid(30)]]));
     expect(await hits(0, 27)).toBe(true);
+    presentation.destroy();
+  });
+  it('keeps a direct caller\'s extents when a viewer renders the same slide', async () => {
+    const { presentation, canvas, render, hits } = await loadMain();
+    await render(0, 24);
+    // Viewer renders (which a viewer may later discard as superseded) keep
+    // their extents with their result and leave the direct cache alone.
+    renderer.paint = async (opts) => { opts.onTableExtent?.(0, grid(30)); opts.onPaintComplete?.(); };
+    await viewerRenders.renderSlide(presentation, canvas, 0, { width: 100, dpr: 1 });
+    expect(renderExtentsOf(canvas)).toEqual(new Map([[0, grid(30)]]));
+    const bitmap = { close() {} };
+    G.OffscreenCanvas = class { transferToImageBitmap() { return bitmap; } };
+    const viewerBitmap = await viewerRenders.renderSlideToBitmap(presentation, 0, { width: 100, dpr: 1 });
+    expect(renderExtentsOf(viewerBitmap)).toEqual(new Map([[0, grid(30)]]));
+    expect(await hits(0, 27)).toBe(false);
+    expect(await hits(0, 22)).toBe(true);
     presentation.destroy();
   });
 });

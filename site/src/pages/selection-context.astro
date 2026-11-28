@@ -240,6 +240,15 @@ const contextMenuSnippet = `const viewer = new XlsxViewer(container, {
           containment.
         </li>
         <li>
+          A PPTX table whose rows grew to fit their text paints below its authored frame. A point
+          in that painted area, below the frame and within the painted column grid, hits the table.
+          The returned <code>bounds</code> stay the authored frame. The painted area comes from the
+          latest successful <code>renderSlide</code>, <code>renderSlideToBitmap</code> or
+          <code>presentSlide</code> call for that slide. The presentation keeps it for a bounded
+          number of recently rendered slides; for other slides the authored frames are used.
+          Viewer selection uses the render each viewer shows.
+        </li>
+        <li>
           PPTX element context reports its <code>origin</code> as <code>master</code>,
           <code>layout</code>, or <code>slide</code>, or as <code>unknown</code> when the parsed slide
           carries no source record for that element. <code>elementIndex</code> is the paint-order index

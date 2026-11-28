@@ -582,6 +582,16 @@ export class FakePptxEngine {
     }
     if (this._layoutFailure !== undefined) throw this._layoutFailure;
   }
+  /** The viewers' render path (viewerRenders): the public methods here. */
+  _renderSlide(canvas: unknown, slide: number, opts: RenderSlideOptions, _publish: boolean): Promise<void> {
+    return this.renderSlide(canvas, slide, opts);
+  }
+  _renderSlideToBitmap(slide: number, opts: RenderSlideToBitmapOptions, _publish: boolean): Promise<ImageBitmap> {
+    return this.renderSlideToBitmap(slide, opts);
+  }
+  _presentSlide(canvas: unknown, slide: number, opts: PresentSlideOptions, _publish: boolean): Promise<PresentationHandle> {
+    return this.presentSlide(canvas, slide, opts);
+  }
   /** Table extents a render of `slide` attaches to its result (bitmap or
    *  canvas), as the real presentation does (table-hit-extents.ts). */
   tableExtentsFor?: (slide: number) => TableExtents | undefined;

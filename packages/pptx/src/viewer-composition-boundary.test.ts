@@ -13,18 +13,21 @@ describe('PPTX focused-view composition boundary', () => {
     }
   });
 
-  it('routes main and worker paint through the canonical presentation operations', async () => {
+  it('routes main and worker paint through the viewer render operations', async () => {
+    // Viewer renders keep their table extents with the render they commit,
+    // so they use the non-publishing paths (viewerRenders).
     const bitmap = {} as ImageBitmap;
     const presentation = {
-      renderSlide: vi.fn(() => Promise.resolve()),
-      renderSlideToBitmap: vi.fn(() => Promise.resolve(bitmap)),
-    } as unknown as PptxPresentation;
+      _renderSlide: vi.fn(() => Promise.resolve()),
+      _renderSlideToBitmap: vi.fn(() => Promise.resolve(bitmap)),
+    };
     const canvas = {} as HTMLCanvasElement;
     const options = { width: 960, dpr: 2 };
+    const pres = presentation as unknown as PptxPresentation;
 
-    await expect(renderPptxFocusedSlide(presentation, canvas, 2, 'main', options)).resolves.toBeUndefined();
-    await expect(renderPptxFocusedSlide(presentation, canvas, 3, 'worker', options)).resolves.toBe(bitmap);
-    expect(presentation.renderSlide).toHaveBeenCalledWith(canvas, 2, options);
-    expect(presentation.renderSlideToBitmap).toHaveBeenCalledWith(3, options);
+    await expect(renderPptxFocusedSlide(pres, canvas, 2, 'main', options)).resolves.toBeUndefined();
+    await expect(renderPptxFocusedSlide(pres, canvas, 3, 'worker', options)).resolves.toBe(bitmap);
+    expect(presentation._renderSlide).toHaveBeenCalledWith(canvas, 2, options, false);
+    expect(presentation._renderSlideToBitmap).toHaveBeenCalledWith(3, options, false);
   });
 });

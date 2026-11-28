@@ -7,7 +7,7 @@ import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
-import { elementContextAtRender, PptxPresentation, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
 import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
 import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
@@ -766,7 +766,7 @@ export class PptxViewer implements ZoomableViewer {
       if (this.opts.enableMediaPlayback) {
         // presentSlide supports both modes (worker: base off-thread, video
         // overlay composited on the main thread).
-        const handle = await engine.presentSlide(this.canvas, slide, {
+        const handle = await viewerRenders.presentSlide(engine, this.canvas, slide, {
           width: targetWidth,
           dpr,
           imageResources: this.opts.imageResources,

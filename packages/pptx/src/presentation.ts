@@ -1263,6 +1263,18 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideOptions = {},
   ): Promise<void> {
+    return this._renderSlide(canvas, slideIndex, opts, true);
+  }
+
+  /** renderSlide; `publish` puts the paint's table extents in the direct
+   * hit-test cache. Viewer renders pass false (viewerRenders): they keep the
+   * extents with the render they commit instead. */
+  private async _renderSlide(
+    canvas: HTMLCanvasElement | OffscreenCanvas,
+    slideIndex: number,
+    opts: RenderSlideOptions,
+    publish: boolean,
+  ): Promise<void> {
     this._assertResourceHealthy();
     try {
       if (this._mode === 'worker') {
@@ -1275,10 +1287,10 @@ export class PptxPresentation {
       const generation = this._tableHitExtents.generation;
       const extents = await this._paintSlide(canvas, slideIndex, opts);
       // The painted canvas carries the extents of this completed paint, and
-      // the direct-call cache takes them (table-hit-extents.ts).
+      // a direct call's cache takes them (table-hit-extents.ts).
       if (extents) {
         attachRenderExtents(canvas, extents);
-        this._tableHitExtents.commit(slideIndex, extents, generation);
+        if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
       }
     } catch (error) {
       this._rethrowWithResourceFailure(error);
@@ -1374,6 +1386,15 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideToBitmapOptions = {},
   ): Promise<ImageBitmap> {
+    return this._renderSlideToBitmap(slideIndex, opts, true);
+  }
+
+  /** renderSlideToBitmap; `publish` as in _renderSlide. */
+  private async _renderSlideToBitmap(
+    slideIndex: number,
+    opts: RenderSlideToBitmapOptions,
+    publish: boolean,
+  ): Promise<ImageBitmap> {
     this._assertResourceHealthy();
     try {
       this._assertSlideIndex(slideIndex);
@@ -1417,7 +1438,7 @@ export class PptxPresentation {
         if (rendered.tableExtents) {
           const extents: TableExtents = new Map(rendered.tableExtents);
           attachRenderExtents(rendered.bitmap, extents);
-          this._tableHitExtents.commit(slideIndex, extents, generation);
+          if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
         }
         return rendered.bitmap;
       }
@@ -1434,7 +1455,7 @@ export class PptxPresentation {
       const bitmap = off.transferToImageBitmap();
       if (extents) {
         attachRenderExtents(bitmap, extents);
-        this._tableHitExtents.commit(slideIndex, extents, generation);
+        if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
       }
       return bitmap;
     } catch (error) {
@@ -1482,6 +1503,14 @@ export class PptxPresentation {
    * frame contains a point in slide EMU coordinates. Straight lines use the
    * explicit tolerance. Works in both render modes and exposes no archive paths,
    * mutable element model, or editor tree position.
+   *
+   * A table whose rows grew to fit their text paints below its authored frame.
+   * A point in that painted area, below the frame and within the painted
+   * column grid, hits the table; the returned `bounds` stay the authored frame.
+   * The painted area comes from the latest successful direct `renderSlide`,
+   * `renderSlideToBitmap` or `presentSlide` of that slide by this caller. The
+   * presentation keeps it for a bounded number of recently rendered slides;
+   * other slides are hit tested by their authored frames.
    */
   async getElementContextAt(
     slideIndex: number,
@@ -1670,6 +1699,16 @@ export class PptxPresentation {
     slideIndex: number,
     opts: PresentSlideOptions = {},
   ): Promise<PresentationHandle> {
+    return this._presentSlide(canvas, slideIndex, opts, true);
+  }
+
+  /** presentSlide; `publish` as in _renderSlide. */
+  private async _presentSlide(
+    canvas: HTMLCanvasElement,
+    slideIndex: number,
+    opts: PresentSlideOptions,
+    publish: boolean,
+  ): Promise<PresentationHandle> {
     this._assertResourceHealthy();
     try {
       this._assertSlideIndex(slideIndex);
@@ -1697,7 +1736,7 @@ export class PptxPresentation {
               // into its own base copy, so the bitmap can be closed right after.
               // IX6 — the run geometry rides back beside the bitmap, so a media
               // slide is as selectable/searchable in worker mode as in main mode.
-              const bmp = await this.renderSlideToBitmap(slideIndex, {
+              const bmp = await this._renderSlideToBitmap(slideIndex, {
                 width,
                 dpr,
                 imageResources: opts.imageResources,
@@ -1705,7 +1744,7 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              });
+              }, publish);
               try {
                 canvas.width = bmp.width;
                 canvas.height = bmp.height;
@@ -1719,7 +1758,7 @@ export class PptxPresentation {
               }
             }
           : () =>
-              this.renderSlide(canvas, slideIndex, {
+              this._renderSlide(canvas, slideIndex, {
                 width,
                 dpr,
                 imageResources: opts.imageResources,
@@ -1727,7 +1766,7 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              });
+              }, publish);
 
       const mediaElements = this._preflight.slides[slideIndex]?.mediaElements ?? [];
 
@@ -1833,4 +1872,43 @@ export function elementContextAtRender(
       tableExtents: TableExtents | undefined,
     ) => Promise<PptxElementContext | null>;
   })._elementContextAt(slideIndex, point, options, tableExtents);
+}
+
+/**
+ * The renders PptxViewer and PptxScrollViewer issue. They do not publish to
+ * the direct hit-test cache, which belongs to direct callers: a viewer keeps
+ * the extents attached to the render it commits (renderExtentsOf), so a
+ * viewer render that is later superseded cannot replace a direct caller's
+ * geometry on a shared presentation.
+ */
+export const viewerRenders = {
+  renderSlide(
+    presentation: PptxPresentation,
+    canvas: HTMLCanvasElement | OffscreenCanvas,
+    slideIndex: number,
+    opts: RenderSlideOptions,
+  ): Promise<void> {
+    return (presentation as unknown as ViewerRenderInternals)._renderSlide(canvas, slideIndex, opts, false);
+  },
+  renderSlideToBitmap(
+    presentation: PptxPresentation,
+    slideIndex: number,
+    opts: RenderSlideToBitmapOptions,
+  ): Promise<ImageBitmap> {
+    return (presentation as unknown as ViewerRenderInternals)._renderSlideToBitmap(slideIndex, opts, false);
+  },
+  presentSlide(
+    presentation: PptxPresentation,
+    canvas: HTMLCanvasElement,
+    slideIndex: number,
+    opts: PresentSlideOptions,
+  ): Promise<PresentationHandle> {
+    return (presentation as unknown as ViewerRenderInternals)._presentSlide(canvas, slideIndex, opts, false);
+  },
+};
+
+interface ViewerRenderInternals {
+  _renderSlide(canvas: HTMLCanvasElement | OffscreenCanvas, slideIndex: number, opts: RenderSlideOptions, publish: boolean): Promise<void>;
+  _renderSlideToBitmap(slideIndex: number, opts: RenderSlideToBitmapOptions, publish: boolean): Promise<ImageBitmap>;
+  _presentSlide(canvas: HTMLCanvasElement, slideIndex: number, opts: PresentSlideOptions, publish: boolean): Promise<PresentationHandle>;
 }

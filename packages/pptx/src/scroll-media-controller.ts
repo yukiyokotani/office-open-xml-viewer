@@ -1,7 +1,7 @@
 import { StaticCanvasRenderDispatcher } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import type { VisibleWindow } from '@silurus/ooxml-core/internal/virtual-scroll';
 import type { HyperlinkTarget } from '@silurus/ooxml-core';
-import type { PptxPresentation } from './presentation';
+import { viewerRenders, type PptxPresentation } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
 import type { PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
@@ -63,7 +63,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    return presentation.presentSlide(slot.canvas, i, {
+    return viewerRenders.presentSlide(presentation, slot.canvas, i, {
       width, dpr, imageResources: this.hooks.imageResources(),
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
@@ -123,7 +123,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    void presentation.presentSlide(spare, i, {
+    void viewerRenders.presentSlide(presentation, spare, i, {
       width, dpr,
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
