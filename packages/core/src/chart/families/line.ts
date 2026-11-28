@@ -30,7 +30,7 @@ import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, meas
 
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
-import { effectiveDataLabelText } from '../data-label-content.js';
+import { effectiveDataLabelLabel } from '../data-label-content.js';
 
 import { chartSeriesVariesByPoint } from '../effective-style.js';
 
@@ -786,7 +786,7 @@ export function renderLineChart(
           // §21.2.2.48 `<c:dLblPos>`: the family-level value dump honors the
           // chart-level position (else the line default `'r'`). The marker gap
           // stays directional while the whole label layer is painted last.
-          const labelText = effectiveDataLabelText({
+          const labelText = effectiveDataLabelLabel({
             showValue: true,
             sourceValue: s.values[ci] ?? 0,
             valueDivisor: displayUnitDivisor(

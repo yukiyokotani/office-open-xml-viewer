@@ -4,6 +4,7 @@ import type { ChartModel, ChartRect, ChartSeries, ChartSeriesDataLabels } from '
 import { renderChart } from './renderer.js';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
+import { renderRegionMapChart } from './region-map-renderer.js';
 import { chartPaintTexts } from '../fonts/chart-paint-texts.js';
 import { planParetoLayout } from './pareto-layout.js';
 import originMain from './category-separators.origin-main.json';
@@ -114,7 +115,7 @@ function render(chart: ChartModel, rect: ChartRect = RECT): ReturnType<typeof re
   const rec = recordingContext();
   renderChart(
     rec.ctx, chart, rect, 1, 0,
-    { render: renderSimpleThreeDChart }, undefined, undefined,
+    { render: renderSimpleThreeDChart }, { render: renderRegionMapChart }, undefined,
     { render: renderChartExChart },
   );
   return rec;
@@ -159,9 +160,13 @@ interface Site {
   /** `false`: fr-FR keeps some raw `.` on purpose, so it is checked against
    * `fr` alone and not by mapping its separators back. */
   frInvariant?: boolean;
+  /** A region map demands every font subset (its labels come from geodata). */
+  fontDemandAll?: boolean;
 }
 
 const AUTHORED_DIGITS = ['1 234 567 890', '123 456', '2 345 678 901', '234 567', 'C', 'D', 'E', 'F'];
+const TRENDLINE_EN = ['y = 1,234,567.5x + 1,000,000.0'];
+const TRENDLINE_FR = ['y = 1\u202f234\u202f567,5x + 1\u202f000\u202f000,0'];
 const WRAPPED = ['North America', 'Region', 'South Asia', 'Pacific', 'East', 'West', 'Mid', 'Up'];
 
 const sites: Site[] = [
@@ -381,6 +386,117 @@ const sites: Site[] = [
     frInvariant: false,
   },
   {
+    // The label is looked up by its stored text and entity id; what is
+    // painted follows the label list's provenance.
+    name: 'ChartEx region map label',
+    fontDemandAll: true,
+    chart: model({
+      chartType: 'regionMap', categories: ['1.25'], categoriesNumeric: true,
+      series: [series({ values: [850] })],
+      chartexRegionMap: {
+        rows: [{ label: '1.25', entityId: 'USA', value: 850 }],
+        regionLabelLayout: 'showAll',
+        geography: { projectionType: 'robinson', cachePresent: false },
+      },
+    }),
+    en: ['1.25'],
+    fr: ['1,25'],
+  },
+  {
+    // Data labels: the value's generated group separators are not word
+    // boundaries for the bounded wrapper.
+    name: 'column value labels under a grouping code',
+    formatted: true,
+    chart: model({
+      categories: ['A', 'B'], valMax: 3000000, catAxisHidden: true, valAxisHidden: true,
+      series: [series({
+        name: 'Net sales volume', values: [1234567, 2345678],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: true, showPercent: false, formatCode: '#,##0', separator: ' ' },
+      })],
+    }),
+    en: ['Net sales volume 1,234,567', 'Net sales volume 2,345,678'],
+    fr: ['Net sales volume 1\u202f234\u202f567', 'Net sales volume 2\u202f345\u202f678'],
+  },
+  {
+    name: 'pie value labels under a grouping code',
+    formatted: true,
+    chart: model({
+      chartType: 'pie', categories: ['A', 'B'],
+      series: [series({
+        name: 'Net sales volume', values: [1234567, 2345678],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: true, showPercent: false, formatCode: '#,##0', separator: ' ' },
+      })],
+    }),
+    en: ['Net sales volume 1,234,567', 'Net sales volume 2,345,678'],
+    fr: ['Net sales volume 1\u202f234\u202f567', 'Net sales volume 2\u202f345\u202f678'],
+  },
+  {
+    name: '3-D column value labels under a grouping code',
+    formatted: true,
+    chart: model({
+      chartType: 'clusteredBar', valMax: 3000000,
+      threeD: { rotationX: 15, rotationY: 20, perspective: 30 },
+      plotGroups: [{ kind: 'bar3D', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none', varyColors: false, barDirection: 'col', grouping: 'clustered' }],
+      categories: ['A', 'B'],
+      series: [series({
+        name: 'Net sales volume', values: [1234567, 2345678],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: true, showPercent: false, formatCode: '#,##0', separator: ' ' },
+      })],
+    }),
+    en: ['Net sales volume 1,234,567', 'Net sales volume 2,345,678'],
+    fr: ['Net sales volume 1\u202f234\u202f567', 'Net sales volume 2\u202f345\u202f678'],
+  },
+  {
+    name: 'trendline equation under a grouping code',
+    formatted: true,
+    chart: model({
+      chartType: 'line', categories: ['A', 'B', 'C'], valMax: 4000000,
+      series: [series({
+        values: [1000000, 2234567.5, 3469135],
+        trendLines: [{ trendlineType: 'linear', dispEq: true, dispRSqr: true, labelFormatCode: '#,##0.0' }],
+      })],
+    }),
+    en: TRENDLINE_EN,
+    fr: TRENDLINE_FR,
+  },
+  {
+    // The first series' source is a hierarchy (the shared flag is absent); a
+    // later numeric series over the same cells opts in.
+    name: 'column point labels of a series opted in to numeric provenance',
+    chart: model({
+      categories: ['1.2', '2.5'], catAxisHidden: true,
+      series: [
+        series({ seriesDataLabels: labelled }),
+        series({ name: 'S2', seriesDataLabels: labelled, categoriesNumeric: true }),
+      ],
+    }),
+    en: ['1.2', '1.2', '2.5', '2.5'],
+    fr: ['1.2', '1,2', '2.5', '2,5'],
+    frInvariant: false,
+  },
+  {
+    name: 'ChartEx waterfall axis wrapping a grouped number',
+    formatted: true,
+    chart: model({
+      chartType: 'waterfall', categories: ['1234567', '2345678', '3', '4', '5', '6'], categoriesNumeric: true,
+      catAxisFormatCode: '#,##0" units sold today"',
+      series: [series({ values: [1, 2, 3, 4, 5, 6] })],
+    }),
+    en: ['1,234,567', '2,345,678'],
+    fr: ['1\u202f234\u202f567', '2\u202f345\u202f678'],
+  },
+  {
+    name: 'data table header wrapping a grouped number',
+    formatted: true,
+    chart: model({
+      dataTable: table, categories: ['1234567', '2345678', '3', '4', '5', '6'], categoriesNumeric: true,
+      catAxisFormatCode: '#,##0" units sold today"',
+      series: [series({ values: [1, 2, 3, 4, 5, 6] })],
+    }),
+    en: ['1,234,567', '2,345,678'],
+    fr: ['1\u202f234\u202f567', '2\u202f345\u202f678'],
+  },
+  {
     // Sorted Pareto bars: the reordered labels keep the provenance of the
     // list they came from.
     name: 'ChartEx Pareto axis',
@@ -439,6 +555,10 @@ describe('chart category text: separators only (#2346)', () => {
   it('font demand covers every character the sites paint under fr-FR', () => {
     for (const site of sites) {
       const demanded = inLocale('fr-FR', () => chartPaintTexts(site.chart));
+      if (site.fontDemandAll) {
+        expect(demanded, site.name).toBe('all');
+        continue;
+      }
       expect(demanded, site.name).not.toBe('all');
       const covered = new Set(Array.from((demanded as readonly string[]).join('')));
       const painted = inLocale('fr-FR', () => render(site.chart)).labels.flatMap(entry => Array.from(entry.text));

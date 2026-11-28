@@ -2410,6 +2410,7 @@ mod tests {
             "boxWhisker",
             "treemap",
             "sunburst",
+            "regionMap",
         ] {
             let mut numbers = Column {
                 numbers: true,

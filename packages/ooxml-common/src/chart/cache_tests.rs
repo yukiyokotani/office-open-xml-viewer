@@ -751,6 +751,27 @@ mod tests {
         assert_eq!(chart.series[1].categories, None);
         assert_eq!(chart.series[1].categories_numeric, Some(false));
         assert_eq!(numbers.resolutions, 1);
+        // The other order: the hierarchy comes first, so the shared flag is
+        // absent, and the later numeric series claims the cells' provenance
+        // from that same single resolution.
+        let mut numbers = WorksheetColumn {
+            second_is_number: true,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(same_hierarchy, reference, Some(&mut numbers));
+        assert_eq!(chart.categories, labels);
+        assert_eq!(chart.categories_numeric, None);
+        assert_eq!(chart.series[0].categories_numeric, None);
+        assert_eq!(chart.series[1].categories, None);
+        assert_eq!(chart.series[1].categories_numeric, Some(true));
+        assert_eq!(numbers.resolutions, 1);
+        // Text cells give it nothing to claim.
+        let mut text_cells = WorksheetColumn {
+            second_is_number: false,
+            resolutions: 0,
+        };
+        let chart = parse_two_category_series(same_hierarchy, reference, Some(&mut text_cells));
+        assert_eq!(chart.series[1].categories_numeric, None);
         // Two numeric sources over one formula simply share.
         let mut numbers = WorksheetColumn {
             second_is_number: true,

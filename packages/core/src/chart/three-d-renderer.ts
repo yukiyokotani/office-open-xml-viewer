@@ -50,7 +50,7 @@ import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLab
 import { chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
-import { effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
 import {
   anchoredDataLabelPoint,
@@ -1517,7 +1517,7 @@ function drawThreeDDataLabel(
   const showSeries = override?.showSerName ?? defaults?.showSerName ?? false;
   const showPercent = override?.showPercent ?? defaults?.showPercent ?? false;
   const explicitText = override?.text;
-  const text = effectiveDataLabelText({
+  const label = effectiveDataLabelLabel({
     customText: explicitText,
     showCategory: showCat,
     showSeries,
@@ -1537,6 +1537,7 @@ function drawThreeDDataLabel(
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
   });
+  const text = label.text;
   if (!text) return;
   const fontPx = chartTextFontSizePx(
     override?.fontSizeHpt ?? defaults?.fontSizeHpt ?? chart.dataLabelFontSizeHpt,
@@ -1564,7 +1565,7 @@ function drawThreeDDataLabel(
     }, fontPx, fallbackColor)
     : null;
   const lines = rich ? [] : fitStyledDataLabelLines(
-    text,
+    label,
     Math.max(fontPx, bounds.w * 0.45),
     Math.max(fontPx * 1.2, bounds.h * 0.35),
     fontPx * 1.2,

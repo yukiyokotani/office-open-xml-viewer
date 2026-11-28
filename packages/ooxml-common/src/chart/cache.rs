@@ -2339,20 +2339,32 @@ fn collect_string_source_with_kind(
     reference_formula(container).and_then(|formula| references.resolve_strings_with_kind(&formula))
 }
 
-/// [`collect_string_source`] with the provenance of the labels it returns
-/// (`ChartModel::categories_numeric`): numbers, from a source that is not a
-/// hierarchy (`multiLvlStrRef` labels are painted as authored text), with a
-/// decimal point to repaint.
+/// The labels of a category source with their provenance
+/// (`ChartModel::categories_numeric`).
+#[derive(Default)]
+pub(super) struct CategorySourceLabels {
+    pub(super) labels: Vec<String>,
+    /// Numbers, from a source that is not a hierarchy (`multiLvlStrRef`
+    /// labels are painted as authored text), with a decimal point to repaint.
+    pub(super) numeric: bool,
+    /// The same, leaving out whether this source is a hierarchy: what a
+    /// later numeric series sharing these labels by formula may claim.
+    pub(super) numeric_cells: bool,
+}
+
+/// [`collect_string_source`] with the provenance of the labels it returns.
 pub(super) fn collect_string_source_with_provenance(
     ser_node: Node<'_, '_>,
     child_tag: &str,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<(Vec<String>, bool)> {
-    let (labels, numeric) = collect_string_source_with_kind(ser_node, child_tag, references)?;
-    let numeric = numeric
-        && !source_is_multi_level(ser_node, child_tag)
-        && labels_carry_decimal_point(&labels);
-    Some((labels, numeric))
+) -> Option<CategorySourceLabels> {
+    let (labels, numbers) = collect_string_source_with_kind(ser_node, child_tag, references)?;
+    let numeric_cells = numbers && labels_carry_decimal_point(&labels);
+    Some(CategorySourceLabels {
+        numeric: numeric_cells && !source_is_multi_level(ser_node, child_tag),
+        numeric_cells,
+        labels,
+    })
 }
 
 /// Whether a series' category source is a `<c:multiLvlStrRef>` hierarchy.

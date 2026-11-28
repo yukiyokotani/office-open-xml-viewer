@@ -148,6 +148,27 @@ export interface ChartLabelText {
   readonly heldBreaks: readonly number[];
 }
 
+/** Label text as a painter receives it: a plain string (from the model, or
+ * with nothing to hold) or a formatted label with its held positions. */
+export type ChartLabelSource = string | ChartLabelText;
+
+/** The text of a label source. */
+export function labelSourceText(source: ChartLabelSource): string {
+  return typeof source === 'string' ? source : source.text;
+}
+
+/** `text` with the held positions that are spaces replaced by a non-space
+ * stand-in, for word tokenizing only (same length, so token offsets apply to
+ * `text`); null when no held position is a space and plain tokenizing is
+ * already right. Text is always measured and painted from `text` itself. */
+export function wordShadowOfHeldSpaces(text: string, heldBreaks: readonly number[]): string | null {
+  let shadow: string[] | null = null;
+  for (const at of heldBreaks) {
+    if (at < text.length && /\s/.test(text[at])) (shadow ??= text.split(''))[at] = '0';
+  }
+  return shadow ? shadow.join('') : null;
+}
+
 const NO_HELD_BREAKS: readonly number[] = Object.freeze([]);
 
 function plainLabel(text: string): ChartLabelText {

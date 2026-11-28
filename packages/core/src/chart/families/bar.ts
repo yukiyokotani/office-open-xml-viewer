@@ -37,7 +37,7 @@ import {
 } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelText } from '../chart-number-format.js';
+import { formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import {
@@ -1767,7 +1767,7 @@ export function renderBarChart(
           // inside the helper) use the bar's HEIGHT instead of its width,
           // pushing data labels far to the right of the bar.
           drawBarDataLabel(
-            ctx, label.text,
+            ctx, label.source,
             bx, by, barH, barW,
             'vertical',
             label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
@@ -1859,7 +1859,7 @@ export function renderBarChart(
           );
           ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
           drawBarDataLabel(
-            ctx, label.text,
+            ctx, label.source,
             bx, by, barL, barW,
             'horizontal',
             label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
@@ -2552,7 +2552,7 @@ export function renderBarChart(
  */
 export function drawBarDataLabel(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  text: ChartLabelSource,
   bx: number, by: number, barL: number, barW: number,
   orient: 'vertical' | 'horizontal',
   position: string | null,

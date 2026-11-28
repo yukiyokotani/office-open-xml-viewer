@@ -33,7 +33,7 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelText } from '../data-label-content.js';
+import { effectiveDataLabelLabel } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
@@ -600,7 +600,7 @@ function drawPieRichLabels(
     // override text) wins outright; otherwise compose from the resolved flags.
     // Positioning is handled below (§21.2.2.48 `dLblPos`). Percent is the
     // slice's share of the total.
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
@@ -618,6 +618,7 @@ function drawPieRichLabels(
       separator: ov?.separator ?? def.separator,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const pos = ov?.position ?? def.position ?? 'bestFit';
     const outside = pos === 'outEnd';
@@ -639,7 +640,7 @@ function drawPieRichLabels(
       ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        text,
+        label,
         {
           kind: 'point',
           x: cx2 + Math.cos(midAngle) * automaticLabelR,
@@ -667,7 +668,7 @@ function drawPieRichLabels(
         : null;
       const lineHeight = sizePx * 1.15;
       const fittedLines = richBlock ? [] : fitStyledDataLabelLines(
-        text, Math.max(0, chartW - sizePx), Math.max(0, chartH - sizePx),
+        label, Math.max(0, chartW - sizePx), Math.max(0, chartH - sizePx),
         lineHeight, value => ctx.measureText(value).width, textStyle,
       );
       if (rich && !richBlock) continue;
@@ -722,7 +723,7 @@ function drawPieRichLabels(
     if (!sliceBounds) continue;
     drawBoundedDataLabelText(
       ctx,
-      text,
+      label,
       { kind: 'point', x: lx2, y: ly2, position: 'ctr' },
       sliceBounds,
       sizePx,
@@ -1074,7 +1075,7 @@ function drawPieCalloutLabels(
     const box = mergeChartLabelBoxes(ov?.labelBox, seriesBox);
     const position = ov?.position ?? def.position ?? 'bestFit';
 
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
@@ -1093,6 +1094,7 @@ function drawPieCalloutLabels(
       defaultSeparator: '\n',
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const textStyle = effectiveDataLabelTextStyle(ov, def);
     const richOptions = customRichDataLabelOptions(
@@ -1115,7 +1117,7 @@ function drawPieCalloutLabels(
       : null;
     if (richOptions && !rich) continue;
     let lines = rich ? [] : fitStyledDataLabelLines(
-      text,
+      label,
       Math.max(0, boundsW - padLeft - padRight),
       Math.max(0, boundsH - padTop - padBottom),
       lineH,
@@ -1168,7 +1170,7 @@ function drawPieCalloutLabels(
       unrotatedH = boxH;
       if (!rich) {
         lines = fitStyledDataLabelLines(
-          text,
+          label,
           Math.max(0, boxW - padLeft - padRight - keyW - keyGap),
           Math.max(0, boxH - padTop - padBottom),
           lineH,
@@ -1205,7 +1207,7 @@ function drawPieCalloutLabels(
       if (!sliceBounds) continue;
       if (!rich) {
         lines = fitStyledDataLabelLines(
-          text,
+          label,
           Math.max(0, sliceBounds.w - padLeft - padRight - keyW - keyGap),
           Math.max(0, sliceBounds.h - padTop - padBottom),
           lineH,

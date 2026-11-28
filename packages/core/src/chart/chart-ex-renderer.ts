@@ -763,7 +763,7 @@ function renderWaterfallChart(
       ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${dataLabelBold ? 'bold ' : ''}${dataLabelFontPx}px ${dataLabelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        label.text,
+        label.source,
         {
           kind: 'bar',
           rect: { x: bx, y: yTop, w: barW, h: bh },
@@ -973,7 +973,7 @@ function renderFunnelChart(
       ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${label.fontBold ? 'bold ' : ''}${fontPx}px ${labelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        label.text,
+        label.source,
         {
           kind: 'bar',
           rect: { x: bx, y: by, w: barW, h: barH },
@@ -2027,7 +2027,7 @@ function renderSunburstChart(
         labelOverrides,
       );
       if (!label) continue;
-      const labelText = label.text;
+      const labelText = label.source;
       const nodeLabelPx = chartTextFontSizePx(label.fontSizeHpt, ptToPx) ?? labelPx;
       const nodeLabelColor = label.fontColor ? `#${label.fontColor}` : labelColor;
       const nodeLabelFont = label.fontFace
@@ -2366,7 +2366,7 @@ function renderTreemapChart(
         const parentPosition = labelOverride?.position ?? 'inBase';
         drawBoundedDataLabelText(
           ctx,
-          parentLabel.text,
+          parentLabel.source,
           parentLabel.manualLayout
             ? { kind: 'point', x: tile.x + tile.w / 2, y: tile.y + tile.h / 2, position: parentPosition }
             : { kind: 'box', rect: automaticBounds, position: parentPosition },
@@ -2439,7 +2439,7 @@ function renderTreemapChart(
       : (leafLabel.position ?? 'ctr');
     drawBoundedDataLabelText(
       ctx,
-      leafLabel.text,
+      leafLabel.source,
       leafLabel.manualLayout
         ? { kind: 'point', x: tile.x + tile.w / 2, y: tile.y + tile.h / 2, position: leafPosition }
         : { kind: 'box', rect: automaticBounds, position: leafPosition },

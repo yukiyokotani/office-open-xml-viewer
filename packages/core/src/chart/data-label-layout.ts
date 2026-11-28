@@ -1,3 +1,5 @@
+import { labelSourceText, wordShadowOfHeldSpaces } from './chart-number-format.js';
+import type { ChartLabelSource } from './chart-number-format.js';
 import type { ChartManualLayout } from '../types/chart';
 import { resolveManualLayoutRect } from './layout.js';
 
@@ -259,9 +261,28 @@ export function boundDataLabelText(text: string): { value: string; truncated: bo
   return { value, truncated: false };
 }
 
+/** The words of `paragraph` at the token boundaries of its `shadow`. */
+function heldWords(paragraph: string, shadow: string): string[] {
+  const words: string[] = [];
+  for (const match of shadow.matchAll(/\S+\s*|\s+/g)) {
+    words.push(paragraph.substr(match.index, match[0].length));
+  }
+  return words;
+}
+
+/** Offset in `text` of paragraph `index` of `text.split(/\r?\n/)`. */
+function paragraphOffset(text: string, paragraphs: readonly string[], index: number): number {
+  let offset = 0;
+  for (let before = 0; before < index; before++) {
+    offset += paragraphs[before].length;
+    offset += text[offset] === '\r' ? 2 : 1;
+  }
+  return offset;
+}
+
 /** Shared bounded wrapping/elision for all automatic chart data labels. */
 export function fitDataLabelLines(
-  text: string,
+  text: ChartLabelSource,
   maxWidth: number,
   maxHeight: number,
   lineHeight: number,
@@ -270,8 +291,16 @@ export function fitDataLabelLines(
   if (![maxWidth, maxHeight, lineHeight].every(Number.isFinite) ||
       maxWidth <= 0 || maxHeight < lineHeight || lineHeight <= 0) return [];
   const lineLimit = Math.max(1, Math.min(MAX_LABEL_LINES, Math.floor(maxHeight / lineHeight)));
-  const bounded = boundDataLabelText(text);
+  const bounded = boundDataLabelText(labelSourceText(text));
+  // A group separator the number format generated is not a word boundary,
+  // even when it is a space (fr-FR U+202F): words are found on a shadow of
+  // the text in which those positions are not spaces. Everything is measured
+  // and painted from the text itself, and a token too wide for the line is
+  // split by code point as always. A plain string has no such position.
+  const shadow = typeof text === 'string'
+    ? null : wordShadowOfHeldSpaces(bounded.value, text.heldBreaks);
   const paragraphs = bounded.value.split(/\r?\n/);
+  let paragraphStart = 0;
   const lines: string[] = [];
   let truncated = bounded.truncated;
   const splitMeasuredToken = (token: string): string[] => {
@@ -289,12 +318,15 @@ export function fitDataLabelLines(
     if (chunk) chunks.push(chunk);
     return chunks.filter(value => measure(value) <= maxWidth);
   };
-  for (const paragraph of paragraphs) {
+  for (const [paragraphIndex, paragraph] of paragraphs.entries()) {
+    if (shadow !== null) paragraphStart = paragraphOffset(bounded.value, paragraphs, paragraphIndex);
     if (measure(paragraph) <= maxWidth) {
       lines.push(paragraph);
       continue;
     }
-    const words = paragraph.match(/\S+\s*|\s+/g) ?? [];
+    const words = shadow === null
+      ? paragraph.match(/\S+\s*|\s+/g) ?? []
+      : heldWords(paragraph, shadow.substr(paragraphStart, paragraph.length));
     if (words.length <= 1) {
       lines.push(...splitMeasuredToken(paragraph));
     } else {

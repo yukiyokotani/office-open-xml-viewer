@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { formatChartValLabel, type ChartLabelText } from './chart-number-format';
+import { effectiveDataLabelLabel } from './data-label-content';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout';
 
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
@@ -122,6 +124,44 @@ describe('fitDataLabelLines', () => {
   it('uses one bounded wrapping/elision policy for wide and tall labels', () => {
     expect(fitDataLabelLines('alpha beta gamma', 45, 30, 10, measure)).toEqual(['alpha ', 'beta ', 'gamma']);
     expect(fitDataLabelLines('abcdefghijk', 30, 10, 10, measure)).toEqual(['abcde…']);
+  });
+
+  // A group separator the number format generated is not a word boundary.
+  // Its position arrives beside the text; a plain string is wrapped as ever.
+  describe('held group separators', () => {
+    const inLocale = <T>(locale: string, run: () => T): T => {
+      vi.stubGlobal('navigator', { language: locale });
+      try { return run(); } finally { vi.unstubAllGlobals(); }
+    };
+    const fit = (text: string | ChartLabelText, chars: number): string[] =>
+      fitDataLabelLines(text, chars * 5, 100, 10, measure);
+
+    it('splits an over-wide grouped number by code point, like en-US', () => {
+      // `#,##0` at three characters per line.
+      expect(inLocale('en-US', () => fit(formatChartValLabel(1234, '#,##0'), 3))).toEqual(['1,2', '34']);
+      expect(inLocale('fr-FR', () => fit(formatChartValLabel(1234, '#,##0'), 3))).toEqual(['1\u202f2', '34']);
+    });
+
+    it('keeps the number whole when words wrap, and breaks at authored spaces', () => {
+      const label = (): ChartLabelText => effectiveDataLabelLabel({
+        showSeries: true, seriesName: 'Net sales', showValue: true, sourceValue: 1234567, formatCode: '#,##0',
+      });
+      expect(inLocale('fr-FR', () => fit(label(), 10))).toEqual(['Net sales ', '1\u202f234\u202f567']);
+      expect(inLocale('en-US', () => fit(label(), 10))).toEqual(['Net sales ', '1,234,567']);
+      // The same characters as a plain string are authored text.
+      expect(inLocale('fr-FR', () => fit('1\u202f234\u202f567', 5))).toEqual(['1\u202f', '234\u202f', '567']);
+      expect(inLocale('fr-FR', () => fit(formatChartValLabel(1234567, '#,##0'), 5)))
+        .toEqual(['1\u202f234', '\u202f567']);
+    });
+
+    it('tracks held positions across authored line breaks and the separator', () => {
+      const label = (): ChartLabelText => effectiveDataLabelLabel({
+        showCategory: true, category: formatChartValLabel(2345678, '#,##0'),
+        showValue: true, sourceValue: 1234567, formatCode: '#,##0', separator: '\n',
+      });
+      expect(inLocale('fr-FR', label)).toEqual({ text: '2\u202f345\u202f678\n1\u202f234\u202f567', heldBreaks: [1, 5, 11, 15] });
+      expect(inLocale('fr-FR', () => fit(label(), 9))).toEqual(['2\u202f345\u202f678', '1\u202f234\u202f567']);
+    });
   });
 
   it('bounds line count and safely omits an unpaintable label', () => {

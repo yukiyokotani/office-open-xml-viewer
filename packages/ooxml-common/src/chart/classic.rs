@@ -1397,7 +1397,14 @@ pub(super) fn parse_classic_impl(
     // several levels, or declared `multiLvlStrRef`) is text, a single
     // resolved level is the worksheet range itself, and anything else is the
     // first series' own source.
-    let (categories, categories_are_numeric): (Vec<String>, bool) = match resolved_category_levels
+    let CategorySourceLabels {
+        labels: categories,
+        numeric: categories_are_numeric,
+        // What the shared labels are apart from the first series' source
+        // being a hierarchy: a later numeric series over the same formula
+        // reuses these labels and may claim this provenance.
+        numeric_cells: shared_cells_are_numeric,
+    } = match resolved_category_levels
         .as_ref()
         .and_then(|levels| levels.first().cloned())
     {
@@ -1406,11 +1413,16 @@ pub(super) fn parse_classic_impl(
                 && resolved_category_levels
                     .as_ref()
                     .is_some_and(|levels| levels.len() == 1);
-            let numeric = single_resolved_level
+            let numeric_cells = single_resolved_level
                 && resolved_levels_are_numbers
-                && !first_series.is_some_and(|series| source_is_multi_level(series, category_tag))
                 && labels_carry_decimal_point(&labels);
-            (labels, numeric)
+            CategorySourceLabels {
+                numeric: numeric_cells
+                    && !first_series
+                        .is_some_and(|series| source_is_multi_level(series, category_tag)),
+                numeric_cells,
+                labels,
+            }
         }
         None => first_series
             .and_then(|series| {
@@ -1579,18 +1591,26 @@ pub(super) fn parse_classic_impl(
                     // resolution, but not their provenance: a hierarchy
                     // source stays text (`Some(false)` opts this series out
                     // of the shared flag).
-                    let hierarchy_over_numbers = series_position > 0
-                        && categories_numeric == Some(true)
-                        && source_is_multi_level(*ser, own_category_tag);
-                    (None, hierarchy_over_numbers.then_some(false))
+                    // Likewise a numeric series after a hierarchy first
+                    // series claims the cells' numeric provenance the shared
+                    // flag left out (`Some(true)` opts it in).
+                    let own_is_hierarchy = source_is_multi_level(*ser, own_category_tag);
+                    let own_flag = if series_position == 0 {
+                        None
+                    } else if categories_numeric == Some(true) {
+                        own_is_hierarchy.then_some(false)
+                    } else {
+                        (shared_cells_are_numeric && !own_is_hierarchy).then_some(true)
+                    };
+                    (None, own_flag)
                 } else {
                     let has_own_source = ser.children().any(|node| {
                         node.is_element() && node.tag_name().name() == own_category_tag
                     });
                     match collect_string_source_with_provenance(*ser, own_category_tag, references)
                     {
-                        Some((own, numeric)) if series_is_scatter_like || !own.is_empty() => {
-                            (Some(own), numeric.then_some(true))
+                        Some(own) if series_is_scatter_like || !own.labels.is_empty() => {
+                            (Some(own.labels), own.numeric.then_some(true))
                         }
                         // A distinct scatter/bubble X source that cannot be
                         // resolved must not inherit the first series' X values.

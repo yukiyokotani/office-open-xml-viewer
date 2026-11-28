@@ -139,9 +139,10 @@ export interface ChartSeries {
    */
   categories?: string[] | null;
   /** Provenance of this series' own `categories`, as
-   *  `ChartModel.categoriesNumeric` is for the shared list. On a series
-   *  without its own list, `false` opts it out of the shared flag: it shares
-   *  the labels by formula, but its own source is a hierarchy (text). */
+   *  `ChartModel.categoriesNumeric` is for the shared list. A series without
+   *  its own list shares the labels by formula and normally follows the
+   *  shared flag; `false` opts it out (its own source is a hierarchy) and
+   *  `true` opts it in (it is numeric, the first series a hierarchy). */
   categoriesNumeric?: boolean;
   /** Bubble-only provenance for a string-backed `<c:xVal>` source. Excel
    * exposes such a lone bubble series as one legend entry per point while a

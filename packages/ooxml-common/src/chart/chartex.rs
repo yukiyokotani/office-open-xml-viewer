@@ -1451,7 +1451,12 @@ fn parse_chartex_impl(
     // MS-ODRAWXML §2.24.3.77/79: source identities and color values are data;
     // provider/geocoding/geometry remain a renderer/host responsibility.
     let chartex_region_map = if chart_type == "regionMap" {
-        parse_chartex_region_map(primary_data, series_node, resolver, references)
+        parse_chartex_region_map(primary_data, series_node, resolver, references).map(
+            |(data, numbers)| {
+                categories_are_numbers = numbers;
+                data
+            },
+        )
     } else {
         None
     };
@@ -3247,10 +3252,14 @@ pub(super) fn parse_chartex_region_map(
     series: Node,
     resolver: &dyn ColorResolver,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexRegionMap> {
-    let labels = chartex_string_levels_for_types(data, &["cat"], references)
-        .and_then(|levels| levels.into_iter().next())
-        .unwrap_or_default();
+) -> Option<(ChartexRegionMap, bool)> {
+    // The flag is the provenance of the row labels
+    // ([`chartex_string_levels_with_kind`]).
+    let (labels, labels_are_numbers) =
+        match chartex_string_levels_with_kind(data, &["cat"], references) {
+            Some((levels, numbers)) => (levels.into_iter().next().unwrap_or_default(), numbers),
+            None => (Vec::new(), false),
+        };
     let entity_ids = chartex_string_levels_for_types(data, &["entityId"], references)
         .and_then(|levels| levels.into_iter().next())
         .unwrap_or_default();
@@ -3342,12 +3351,15 @@ pub(super) fn parse_chartex_region_map(
         None
     };
 
-    Some(ChartexRegionMap {
-        rows,
-        region_label_layout,
-        geography,
-        colors,
-    })
+    Some((
+        ChartexRegionMap {
+            rows,
+            region_label_layout,
+            geography,
+            colors,
+        },
+        labels_are_numbers,
+    ))
 }
 
 pub(super) fn parse_chartex_sunburst(
