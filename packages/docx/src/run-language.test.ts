@@ -60,6 +60,34 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
     }),
   };
 });
+// Counts the punctuation-adjustment entries read while a closed line's
+// segments are split into their applied-language stretches.
+const stretchListReads = vi.hoisted(() => ({ count: 0, splits: 0, punctuationRanges: 0 }));
+vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./line-breaker/language-parts.js')>();
+  return {
+    ...original,
+    // (Range lookups of the punctuation rules: segments crossing ranges only.)
+    segmentPunctuationRange: (...args: Parameters<typeof original.segmentPunctuationRange>) => {
+      stretchListReads.punctuationRanges += 1;
+      return original.segmentPunctuationRange(...args);
+    },
+    splitLineLanguageParts: (...args: Parameters<typeof original.splitLineLanguageParts>) => {
+      const [line] = args;
+      for (const item of line) {
+        if (!('text' in item) || !item.punctuationCompressions) continue;
+        stretchListReads.splits += 1;
+        item.punctuationCompressions = new Proxy(item.punctuationCompressions, {
+          get(target, key, receiver) {
+            if (typeof key === 'string' && /^\d+$/u.test(key)) stretchListReads.count += 1;
+            return Reflect.get(target, key, receiver);
+          },
+        });
+      }
+      return original.splitLineLanguageParts(...args);
+    },
+  };
+});
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import { createFontResolver } from './layout/font-service.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
@@ -1387,6 +1415,56 @@ describe('Canvas lang at measure and paint', () => {
     expect(large.measured).toBeLessThan(Math.max(small.measured, 1) * 5);
   }, 30000);
 
+  it('admits overflow punctuation of untagged text from the segment\'s own facts, with no range lookup', async () => {
+    const lookups = async (runs: DocxTextRun[]) => {
+      const { canvas } = recordingCanvas();
+      const document = documentOf(runs);
+      Object.assign(document.section, { pageWidth: 100, pageHeight: 10000 });
+      stretchListReads.punctuationRanges = 0;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 100 });
+      return stretchListReads.punctuationRanges;
+    };
+    const text = '\u6f22\u5b57\u3001\u6f22\u5b57\u3002'.repeat(8);
+    expect(await lookups([run(text)])).toBe(0);
+    expect(await lookups([run(text, { langEastAsia: 'ja-jp' })])).toBe(0);
+    // A segment crossing ranges resolves the mark's own range.
+    expect(await lookups([run(text, { langEastAsia: 'ja-jp' }),
+      run(text, { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toBeGreaterThan(0);
+  });
+
+  it('slices a line\'s punctuation adjustments per language stretch in linear work', async () => {
+    // One wide line of `漢、` runs alternating an explicit and an automatic
+    // w:eastAsia of one value: one segment, one adjustment and one applied
+    // language stretch per run. Each stretch reads only its own adjustments.
+    const work = async (count: number) => {
+      const { canvas, ctx } = recordingCanvas();
+      // Tight ink: the comma's trailing half cell is removable whitespace.
+      const measure = ctx.measureText;
+      ctx.measureText = function (this: typeof ctx, text: string) {
+        const metrics = measure.call(this, text);
+        return { ...metrics, actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: text === '\u3001' ? metrics.width / 2 : metrics.width } as TextMetrics;
+      };
+      const document = documentOf(Array.from({ length: count }, (_, index) => run('\u6f22\u3001', {
+        langEastAsia: 'ja-jp', ...(index % 2 ? { langEastAsiaAutomatic: true } : {}),
+      })));
+      (document as unknown as { settings: unknown }).settings = { characterSpacingControl: 'compressPunctuation' };
+      Object.assign(document.section, { pageWidth: 100000, pageHeight: 1000 });
+      stretchListReads.count = 0;
+      stretchListReads.splits = 0;
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 100000 });
+      return { reads: stretchListReads.count, splits: stretchListReads.splits };
+    };
+    const small = await work(100);
+    const large = await work(400);
+    expect(small.splits).toBe(1);
+    expect(small.reads).toBeGreaterThan(100);
+    // About a constant number of reads per adjustment (against 10,000 and
+    // 160,000 for the whole list filtered per stretch).
+    expect(large.reads).toBeLessThan(small.reads * 6);
+    expect(large.reads).toBeLessThan(400 * 16);
+  }, 30000);
+
   it('keeps a forced complex-script word whole across a seam that changes no digit class', async () => {
     // w:bidi classes this run's digits AN on one side of the seam only; the
     // word holds no digit, so nothing is cut and the joining survives.
@@ -1866,5 +1944,12 @@ describe('Canvas lang at measure and paint', () => {
     const automaticFirst = await rendered([run('c  d ', automatic), run('a  b', explicit)]);
     expect(gap(automaticFirst.draws, 'c', 'd')).toBeCloseTo(automaticAlone, 6);
     expect(gap(automaticFirst.draws, 'a', 'b')).toBeCloseTo(explicitAlone, 6);
+    // A seam before the spaces: they take the cell of their own range, not
+    // that of the segment's first character (whose Latin glyph shapes alike).
+    const serbianAlone = await rendered([run('c  d', { langEastAsia: 'sr-rs' })]);
+    const russianSpaces = await rendered([run('c', { langEastAsia: 'sr-rs' }), run('  d', { langEastAsia: 'ru-ru' })]);
+    expect(gap(russianSpaces.draws, 'c', 'd')).toBeCloseTo(gap(alone.draws, 'c', 'd'), 6);
+    const serbianSpaces = await rendered([run('c', { langEastAsia: 'ru-ru' }), run('  d', { langEastAsia: 'sr-rs' })]);
+    expect(gap(serbianSpaces.draws, 'c', 'd')).toBeCloseTo(gap(serbianAlone.draws, 'c', 'd'), 6);
   });
 });

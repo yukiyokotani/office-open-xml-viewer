@@ -166,17 +166,26 @@ export interface InternalRunSlotMetadata {
   langBidiAutomatic?: boolean;
 }
 
-/** layout/text.ts canvasLanguageAxes for numbering and paragraph-mark run
- * properties (kept local: this module imports only types from there). */
-function markCanvasLanguageAxes(
+/** Adds the §17.3.2.20 language fields of numbering and paragraph-mark run
+ * properties to a shape input being built (layout/text.ts
+ * canvasLanguageAxes for the automatic axes; kept local: this module imports
+ * only types from there). Properties naming no language beyond the regional
+ * w:eastAsia add nothing, and the caller then makes no call. */
+function addMarkLanguageFields(
+  input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] },
   facts: Readonly<InternalRunSlotMetadata>,
-): Pick<NumberingMarkerShapeInput, 'complexScriptLanguage' | 'canvasEastAsiaLanguage'> {
+): void {
+  if (facts.lang !== undefined) input.language = facts.lang;
   const bidi = facts.langBidiAutomatic ? undefined : facts.langBidi;
-  return {
-    ...(bidi !== undefined ? { complexScriptLanguage: bidi } : {}),
-    ...(facts.langEastAsiaAutomatic ? { canvasEastAsiaLanguage: null } : {}),
-  };
+  if (bidi !== undefined) input.complexScriptLanguage = bidi;
+  if (facts.langEastAsiaAutomatic) input.canvasEastAsiaLanguage = null;
+  if (facts.langScriptClass !== undefined) input.scriptClassLanguage = facts.langScriptClass;
 }
+
+/** Whether run properties name a language {@link addMarkLanguageFields} adds. */
+const markNamesLanguage = (facts: Readonly<InternalRunSlotMetadata>): boolean =>
+  facts.lang !== undefined || facts.langBidi !== undefined || facts.langEastAsiaAutomatic === true
+  || facts.langScriptClass !== undefined;
 
 function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
   return value === 'start' || value === 'end' || value === 'center';
@@ -1733,7 +1742,7 @@ export function numberingMarkerShapeInput(
     complexScript: facts?.fontFamilyCs ?? ascii,
   };
   const slots = facts?.fontSlots;
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(slots?.direct ?? fallbackFonts) }),
     themeFonts: slots?.theme ? Object.freeze({ ...slots.theme }) : undefined,
@@ -1747,14 +1756,13 @@ export function numberingMarkerShapeInput(
     complexScript,
     fontHint: facts?.fontHint,
     eastAsiaLanguage: facts?.langEastAsia,
-    ...(facts?.lang !== undefined ? { language: facts.lang } : {}),
-    ...(facts ? markCanvasLanguageAxes(facts) : {}),
-    ...(facts?.langScriptClass !== undefined ? { scriptClassLanguage: facts.langScriptClass } : {}),
     // Marker-specific zero-threshold observations are absent. Preserve its
     // previous size comparison; the content-run zero-disables extension is
     // not evidence for generated numbering glyphs.
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
-  });
+  };
+  if (facts && markNamesLanguage(facts)) addMarkLanguageFields(input, facts);
+  return Object.freeze(input);
 }
 
 /** Project effective numbering-level run properties before a shape crosses the
@@ -1821,7 +1829,7 @@ function nonContentRunShapeInput(
     eastAsia: facts.fontFamilyEastAsia ?? paragraph?.defaultFontFamilyEastAsia ?? ascii,
     complexScript: facts.fontFamilyCs ?? ascii,
   };
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(facts.fontSlots?.direct ?? fallbackFonts) }),
     themeFonts: facts.fontSlots?.theme ? Object.freeze({ ...facts.fontSlots.theme }) : undefined,
@@ -1832,12 +1840,11 @@ function nonContentRunShapeInput(
     complexScript,
     fontHint: facts.fontHint,
     eastAsiaLanguage: facts.langEastAsia,
-    ...(facts.lang !== undefined ? { language: facts.lang } : {}),
-    ...markCanvasLanguageAxes(facts),
-    ...(facts.langScriptClass !== undefined ? { scriptClassLanguage: facts.langScriptClass } : {}),
     // Paragraph marks likewise have no measured zero-threshold evidence.
     kerning: wordKerningApplies(fontSizePt, facts.kerning, 'size-comparison'),
-  });
+  };
+  if (markNamesLanguage(facts)) addMarkLanguageFields(input, facts);
+  return Object.freeze(input);
 }
 
 /** Immutable all-run snapshot for the retained paragraph acquisition kernel. */

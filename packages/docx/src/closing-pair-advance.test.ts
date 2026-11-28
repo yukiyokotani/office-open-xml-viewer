@@ -219,6 +219,13 @@ describe('first-owner closing-pair allocation', () => {
     expect(clusters([run('あ', { langEastAsia: 'ja-jp' }),
       run('。」い', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toEqual(expected);
     expect(rangeLanguageReads.count).toBeGreaterThan(0);
+    // The seam between the marks: the pair and follower probes stand in for
+    // the first mark and take its language state (first owner); the
+    // contextual advance is still checked against the actual first mark.
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp' }),
+      run('」い', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toEqual(expected);
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }),
+      run('」い', { langEastAsia: 'ja-jp' })])).toEqual(expected);
   });
 
   it('keeps AutoFit cell intrinsic width natural inside a body-owned table', () => {

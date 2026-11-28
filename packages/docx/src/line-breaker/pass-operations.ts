@@ -1,6 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationLanguages, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
+import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -184,7 +184,8 @@ export function performSameLatinSpaceFace(
     !candidate.tateChuYoko &&
     !reference.tateChuYoko &&
     candidate.latinSpaceAverageWidthRatio === reference.latinSpaceAverageWidthRatio &&
-    sameRouteFaces(candidate.fontRoute, reference.fontRoute) &&
+    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
+      || sameRouteFaces(candidate.fontRoute, reference.fontRoute)) &&
     candidate.fontFamily === reference.fontFamily &&
     candidate.fontSize === reference.fontSize &&
     candidate.bold === reference.bold &&
@@ -346,14 +347,17 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
   if ((count < 2 && !precededByItem) || last === undefined) return head;
-  const languages = segmentPunctuationLanguages(segment, () => characters.slice(0, -1).join('').length);
+  // The mark's own language range where the segment crosses language ranges;
+  // text without ranges reads the segment's facts, as before languages.
+  const markRange = segment.languageRanges === undefined
+    ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
   if (!wordIsOverflowPunctuation(
     last,
-    languages.eastAsia,
+    markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,
     segment.overflowPunctuationEastAsianRun === true,
     segment.script === 'ascii' || segment.script === 'highAnsi',
     segment.script === 'complexScript',
-    languages.bidi,
+    markRange ? markRange.langBidi : segment.overflowPunctuationBidiLanguage,
   )) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
@@ -1130,7 +1134,8 @@ export function performFlush(
       && segment.positionExtendsLineBox !== false
       && segment.position === first.position
       && segment.fontFamily === first.fontFamily
-      && sameRouteFaces(segment.fontRoute, first.fontRoute)
+      && (segment.fontRoute?.fingerprint === first.fontRoute?.fingerprint
+        || sameRouteFaces(segment.fontRoute, first.fontRoute))
       && segment.bold === first.bold && segment.italic === first.italic
       && segment.fontSize === first.fontSize
       && segment.resolvedDesignDescentRatio === first.resolvedDesignDescentRatio

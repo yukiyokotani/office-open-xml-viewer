@@ -594,8 +594,12 @@ export function rubyGuideShapeRequest(
   base: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
+  const guide = independentTextShapeRequest(base, text);
+  // A base naming no language (all text without languages) keys and shapes
+  // its guide exactly as before languages: no further copy.
+  if (base.canvasLanguagePin === undefined && !textShapeRequestNamesLanguage(base)) return guide;
   return {
-    ...independentTextShapeRequest(base, text),
+    ...guide,
     canvasLanguagePin: undefined,
     language: undefined,
     complexScriptLanguage: undefined,
@@ -715,7 +719,17 @@ export function canvasLanguagePinAt(pin: CanvasLanguagePin, offset: number): str
  * fields of the range holding that unit and the route decision retained for
  * it, without {@link TextShapeRequest.languageRanges}. A request without
  * ranges is returned as is. Text that is no longer a slice of the run
- * context (a generated probe, replaced text) shapes in this state. */
+ * context (a generated probe, replaced text) shapes in this state.
+ *
+ * Owner rule: a caller probing for a sub-slice slices the request to that
+ * slice first (sliceTextShapeRequest), so the probe takes the slice's own
+ * state. A probe standing in for a whole segment (line-metric, decoration,
+ * emphasis-mark and kashida probes after the line split,
+ * language-parts.ts) takes its first unit's: every unit of such a segment
+ * shapes through the same faces and the same applied Canvas language; the
+ * raw regional inputs of its later ranges (which select a face only for Han
+ * text, and a slot only for hinted text where w:eastAsia is Chinese or not)
+ * are not read for the generated text, which stands for the segment as one. */
 export function textShapeRequestAtStart(request: Readonly<TextShapeRequest>): Readonly<TextShapeRequest> {
   const ranges = request.languageRanges;
   if (!ranges) return request;
@@ -1536,7 +1550,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     pieceHanFacts.set(text, hasHan);
     return hasHan;
   };
-  const resolveFace = (request: Readonly<TextFontResolveRequest>, hasHan: boolean): FontResolution => {
+  // `knownHan`: the Han presence a caller already holds (a tagged piece's
+  // whole text); otherwise that of the request's own text, as before
+  // languages.
+  const resolve = (request: Readonly<TextFontResolveRequest>, knownHan?: boolean): FontResolution => {
+    const hasHan = knownHan ?? containsHanScript(request.text ?? '');
     const authoredFamily = requestedFamily(request, request.slot);
     const genericFamily = authoredFamily
       ? ownValue(genericFamilies, authoredFamily.trim().toLowerCase())
@@ -1571,8 +1589,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       style: request.style,
     });
   };
-  const resolve = (request: Readonly<TextFontResolveRequest>): FontResolution =>
-    resolveFace(request, containsHanScript(request.text ?? ''));
   // Pagination convergence and later view variants revisit text under the same
   // service fingerprint. Keep recent pure results for those passes, but cap
   // document lifetime retention after long documents finish paginating.
@@ -2189,9 +2205,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // A tagged piece's fragments share its whole-text Han fact; any other
         // request resolves its own text directly.
         font: request.faceText !== undefined
-          ? resolveFace(resolveRequest, pieceHasHan(request.faceText))
+          ? resolve(resolveRequest, pieceHasHan(request.faceText))
           : faceHanOf?.[index] !== undefined
-            ? resolveFace(resolveRequest, faceHanOf[index]!)
+            ? resolve(resolveRequest, faceHanOf[index]!)
             : resolve(resolveRequest),
       };
     });
@@ -2359,7 +2375,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // paints by that route.
       const lang = appliedLanguage?.(resolved);
       const { substituteScript, font, applied: _applied, range: _range, ...group } = resolved;
-      const fontRoute = canvasFontRouteWithLanguage(font.route, lang);
+      const fontRoute = lang === undefined ? font.route : canvasFontRouteWithLanguage(font.route, lang);
       const measurement = request.measure === false ? {
         advancePt: 0,
         ascentPt: 0,

@@ -116,7 +116,8 @@ export function specifiedTextLineMetrics(
       || segment.fontSize !== first.fontSize
       // One face, whatever language each piece shapes in: the rule reads
       // the face's line geometry.
-      || !sameRouteFaces(segment.fontRoute, first.fontRoute)) return null;
+      || (segment.fontRoute?.fingerprint !== first.fontRoute?.fingerprint
+        && !sameRouteFaces(segment.fontRoute, first.fontRoute))) return null;
   }
   // Body acquisition retains the full mark axes on the source paragraph;
   // shape-text callers may also supply an explicit acquisition input. The

@@ -256,9 +256,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const sourceEnd = sourceCursorEnd(segs);
   const endBoundary: LineBoundary = { segIndex: segs.length, charOffset: 0,
     ...(sourceEnd !== undefined ? { sourceTextStart: sourceEnd } : {}) };
-  const queueFacts = { languageRanges: false };
-  breakerState.queue = new SegmentQueue(prepareBreakQueue(segs, startBoundary, lineEdgeRules, scale, measurement, queueFacts));
-  breakerState.languageRanges = queueFacts.languageRanges;
+  // (The state records whether a segment crosses language ranges.)
+  breakerState.languageRanges = false;
+  breakerState.queue = new SegmentQueue(prepareBreakQueue(segs, startBoundary, lineEdgeRules, scale, measurement, breakerState));
   // ECMA-376 §17.3.3.1: a terminal text-wrapping break opens an empty
   // line. Its preceding line consumes the sentinel, so pagination can resume
   // at the source end while that empty line still remains. Restore the same

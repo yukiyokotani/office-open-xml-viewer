@@ -275,7 +275,8 @@ export function nativeCanvasLineRatio(
     ownerCaches.set(cacheOwner, cache);
   }
   // A font box belongs to the faces, whatever language the route shapes in.
-  const key = JSON.stringify([canvasFontRouteFaces(route).fingerprint, family, weight, style, probe]);
+  const key = JSON.stringify([route.lang === undefined ? route.fingerprint : canvasFontRouteFaces(route).fingerprint,
+    family, weight, style, probe]);
   if (cache.has(key)) return cache.get(key) ?? null;
   const small = measureResolvedCanvasFontBoxRatio(context, family, {
     text: probe, emPx: NATIVE_BOX_PROBE_SMALL_EM, weight, style,

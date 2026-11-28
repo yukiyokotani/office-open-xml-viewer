@@ -2,7 +2,7 @@ import { compatOf } from '../layout/compat-profile.js';
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-budget.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
 import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
 import { fitsLineWidth } from './fit-search.js';
 import { segmentEastAsiaLanguages } from './language-parts.js';
@@ -218,18 +218,21 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
           weight: span.font.weight, style: span.font.style })) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
-      // Generated probes stand in for the first scalar (its cell, its pair)
-      // and the follower: each in the language state of the range holding
-      // it, not the segment's first. Without ranges that is the segment's.
+      // First owner: the cell, pair and follower probes all stand in for the
+      // first mark's allocation and are shaped in the language state of the
+      // range holding that mark (a seam between the marks or after them
+      // changes no comparand); the contextual advance is still checked
+      // against the actual first mark below. Without ranges that state is
+      // the segment's, as before languages.
       const ranged = request.languageRanges !== undefined;
       const owner = ranged ? first : request;
-      const follower = ranged && range.end < request.text.length
-        ? sliceTextShapeRequest(request, range.end, range.end + 1) : owner;
       const a = acquire(first);
       const c = acquire({ ...independentTextShapeRequest(owner, '一'), fontHint: 'eastAsia' });
-      const p = acquire(range.end < request.text.length ? sliceTextShapeRequest(request, range.start, range.end + 1)
+      const p = acquire(range.end < request.text.length
+        ? ranged ? textShapeRequestAtStart(sliceTextShapeRequest(request, range.start, range.end + 1))
+          : sliceTextShapeRequest(request, range.start, range.end + 1)
         : independentTextShapeRequest(owner, pair));
-      const b = acquire(independentTextShapeRequest(follower, pair[1]!));
+      const b = acquire(independentTextShapeRequest(owner, pair[1]!));
       // Every comparand must be shaped through the span's route, whose
       // identity includes its language.
       const same = (shape: TextShapeResult) => shape.spans.length === 1

@@ -1,6 +1,6 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationLanguages } from './language-parts.js';
+import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -507,6 +507,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   const visibleSegmentScalars = [...trimmed];
   const trailingOverflowCharacter = visibleSegmentScalars.at(-1);
   const textBeforeTrailingOverflow = visibleSegmentScalars.slice(0, -1).join('');
+  // The mark's own language range where the segment crosses language ranges;
+  // text without ranges reads the segment's own facts, as before languages.
+  const trailingOverflowRange = s.languageRanges === undefined || trailingOverflowCharacter === undefined
+    ? undefined : segmentPunctuationRange(s, textBeforeTrailingOverflow.length);
   // §17.3.1.21 permits paragraph-edge hanging, not intrusion into a
   // DrawingML exclusion (§20.4.2.17). A narrowed float gap owns its full ink.
   const admitsTrailingOverflowPunctuation =
@@ -517,12 +521,11 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
-      // (The mark's own languages where the segment crosses language ranges.)
-      segmentPunctuationLanguages(s, () => textBeforeTrailingOverflow.length).eastAsia,
+      trailingOverflowRange ? trailingOverflowRange.langEastAsia : s.eastAsiaLanguage,
       s.overflowPunctuationEastAsianRun === true,
       s.script === 'ascii' || s.script === 'highAnsi',
       s.script === 'complexScript',
-      segmentPunctuationLanguages(s, () => textBeforeTrailingOverflow.length).bidi,
+      trailingOverflowRange ? trailingOverflowRange.langBidi : s.overflowPunctuationBidiLanguage,
     ) &&
     // word-justification-punctuation-hang, the following character taken
     // across queued segments.
@@ -1803,7 +1806,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const allChars = [...s.text];
   const minSplit = breakerState.currentLine.length > 0 ? 0 : 1;
   const proposedPrefixFor = (split: number, extensions: boolean): string => {
-    const hangingSplit =
+    const hangingCandidate =
       extensions &&
       overflowPunct &&
       breakerState.gapTransaction?.endsAtExclusion !== true &&
@@ -1822,14 +1825,20 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         () => split + 1 < allChars.length ? allChars[split + 1] : queuedFollowingCharacter(context),
         context.kinsoku,
         s.verticalRun === true,
-      ) &&
+      );
+    // The mark's own language range where the segment crosses language
+    // ranges, resolved once; text without ranges reads the segment's facts.
+    const markRange = hangingCandidate && s.languageRanges !== undefined
+      ? segmentPunctuationRange(s, allChars.slice(0, split).join('').length) : undefined;
+    const hangingSplit =
+      hangingCandidate &&
       wordIsOverflowPunctuation(
         allChars[split],
-        segmentPunctuationLanguages(s, () => allChars.slice(0, split).join('').length).eastAsia,
+        markRange ? markRange.langEastAsia : s.eastAsiaLanguage,
         s.overflowPunctuationEastAsianRun === true,
         s.script === 'ascii' || s.script === 'highAnsi',
         s.script === 'complexScript',
-        segmentPunctuationLanguages(s, () => allChars.slice(0, split).join('').length).bidi,
+        markRange ? markRange.langBidi : s.overflowPunctuationBidiLanguage,
       )
         ? split + 1
         : null;

@@ -408,7 +408,10 @@ export function sameRouteFaces(
   left: Readonly<CanvasFontRoute> | undefined,
   right: Readonly<CanvasFontRoute> | undefined,
 ): boolean {
+  // Callers compare fingerprints first (the comparison before languages)
+  // and call this only where they differ; routes without a language differ
+  // in faces then.
   return left === right
-    || (left !== undefined && right !== undefined
+    || (left !== undefined && right !== undefined && (left.lang !== undefined || right.lang !== undefined)
       && canvasFontRouteFaces(left).fingerprint === canvasFontRouteFaces(right).fingerprint);
 }

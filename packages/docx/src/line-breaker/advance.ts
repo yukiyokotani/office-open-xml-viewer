@@ -181,13 +181,29 @@ export function slicedPunctuationCompressions(
   start: number,
   end: number,
 ): LayoutTextSeg['punctuationCompressions'] {
-  const sliced = seg.punctuationCompressions
-    ?.filter((compression) => compression.end > start && compression.end <= end)
-    .map((compression) => Object.freeze({
+  const compressions = seg.punctuationCompressions;
+  if (!compressions) return undefined;
+  // The list is ascending by `end` (LayoutTextSeg.punctuationCompressions):
+  // the slice's first entry is found by binary search and only its own
+  // entries are read, so splitting a segment into many slices (one per
+  // applied-language stretch at line close) reads each entry once.
+  let index = 0;
+  let high = compressions.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (compressions[middle]!.end <= start) index = middle + 1;
+    else high = middle;
+  }
+  let sliced: Array<Readonly<{ end: number; adjustmentPt: number }>> | undefined;
+  for (; index < compressions.length; index += 1) {
+    const compression = compressions[index]!;
+    if (compression.end > end) break;
+    (sliced ??= []).push(Object.freeze({
       end: compression.end - start,
       adjustmentPt: compression.adjustmentPt,
     }));
-  return sliced && sliced.length > 0 ? Object.freeze(sliced) : undefined;
+  }
+  return sliced ? Object.freeze(sliced) : undefined;
 }
 
 
@@ -196,6 +212,8 @@ export function slicedNoBreakRanges(
   start: number,
   end: number,
 ): LayoutTextSeg['noBreakRanges'] {
+  // (A run with no-break ranges is never in a text sequence, so its
+  // segments cross no language ranges and are never split per stretch.)
   const sliced = seg.noBreakRanges
     ?.filter((range) => range.start >= start && range.end <= end)
     .map((range) => Object.freeze({
@@ -203,6 +221,32 @@ export function slicedNoBreakRanges(
       end: range.end - start,
     }));
   return sliced && sliced.length > 0 ? Object.freeze(sliced) : undefined;
+}
+
+
+/** The optional-hyphen opportunities of `seg` (ascending `offset`) in
+ * `(start, end]`, rebased; the first by binary search, then only its own. */
+export function slicedOptionalHyphenBreaks(
+  seg: LayoutTextSeg,
+  start: number,
+  end: number,
+): LayoutTextSeg['optionalHyphenBreaks'] {
+  const markers = seg.optionalHyphenBreaks;
+  if (!markers) return undefined;
+  let index = 0;
+  let high = markers.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (markers[middle]!.offset <= start) index = middle + 1;
+    else high = middle;
+  }
+  const sliced: Array<NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number]> = [];
+  for (; index < markers.length; index += 1) {
+    const marker = markers[index]!;
+    if (marker.offset > end) break;
+    sliced.push(Object.freeze({ ...marker, offset: marker.offset - start }));
+  }
+  return sliced;
 }
 
 
@@ -251,8 +295,6 @@ export function slicedTextMetadata(
   const slots = seg.semanticSlotSpans;
   const slotStart = (seg.semanticSlotRange?.start ?? 0) + start;
   const slotEnd = (seg.semanticSlotRange?.start ?? 0) + end;
-  const textShapeRequest = seg.textShapeRequest
-    ? sliceTextShapeRequest(seg.textShapeRequest, start, end) : undefined;
   return {
     // A source slice retains the original unit interval, never a generated
     // text receipt. Its directed request is independently reacquired below.
@@ -266,19 +308,21 @@ export function slicedTextMetadata(
       script: slots[semanticSlotStartIndex(slots, slotStart)]?.script ?? seg.script,
     } : {}),
     ...(seg.sourceTextOffset === undefined ? {} : { sourceTextOffset: seg.sourceTextOffset + start }),
-    ...(textShapeRequest ? { textShapeRequest } : {}),
     // A segment holding several applied languages (language-parts.ts): the
-    // slice's route is that of its first character.
-    ...(seg.textShapeRequest?.canvasLanguagePin?.parts
-      ? slicedLanguageRoute(seg, textShapeRequest, start, end) : {}),
+    // slice's request and route are those of its first character. (Other
+    // segments, all text without languages, slice as before languages.)
+    ...(seg.textShapeRequest
+      ? seg.textShapeRequest.canvasLanguagePin?.parts
+        ? slicedLanguageRoute(seg, sliceTextShapeRequest(seg.textShapeRequest, start, end), start, end)
+        : { textShapeRequest: sliceTextShapeRequest(seg.textShapeRequest, start, end) }
+      : {}),
     punctuationCompressions: slicedPunctuationCompressions(seg, start, end),
     // WORD_EAST_ASIAN_AUTO_SPACE: the gap precedes the first character only.
     autoSpaceBeforePt: start === 0 ? seg.autoSpaceBeforePt : undefined,
     autoSpaceLeadingPx: start === 0 ? seg.autoSpaceLeadingPx : undefined,
     noBreakRanges: slicedNoBreakRanges(seg, start, end),
     explicitBreaks: sliceTextBreakWindow(seg.explicitBreaks, start, end),
-    optionalHyphenBreaks: seg.optionalHyphenBreaks?.filter(marker => marker.offset > start && marker.offset <= end)
-      .map(marker => Object.freeze({ ...marker, offset: marker.offset - start })),
+    optionalHyphenBreaks: slicedOptionalHyphenBreaks(seg, start, end),
   };
 }
 

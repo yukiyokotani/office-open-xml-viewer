@@ -326,7 +326,8 @@ export interface MixedSpaceCandidate {
 function sameSpaceFace(candidate: LayoutTextSeg, reference: LayoutTextSeg): boolean {
   return (
     candidate.mixedSpaceAverageWidthRatio === reference.mixedSpaceAverageWidthRatio &&
-    sameRouteFaces(candidate.fontRoute, reference.fontRoute) &&
+    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
+      || sameRouteFaces(candidate.fontRoute, reference.fontRoute)) &&
     candidate.fontFamily === reference.fontFamily &&
     candidate.fontSize === reference.fontSize &&
     candidate.bold === reference.bold &&

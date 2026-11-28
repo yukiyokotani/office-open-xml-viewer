@@ -1,6 +1,7 @@
 import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
 import { canvasLanguagePinAt, languageRangeIndex, type TextShapeRequest } from '../layout/text.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import type { SequenceLanguageRange } from './text-sequence.js';
 
 /**
  * A §17.3.2.20 language seam is never a segment boundary: the piece of text
@@ -28,7 +29,7 @@ import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from 
  * Both statements compare text whose regional (w:eastAsia) and bidi
  * (w:bidi) inputs are held fixed. Those raw values remain inputs of the
  * pre-existing punctuation layout rules (wordIsOverflowPunctuation in
- * line-compatibility.ts, read per character by segmentPunctuationLanguages),
+ * line-compatibility.ts, read per character by segmentPunctuationRange),
  * which may legitimately place breaks differently from text without them,
  * seam or no seam: RTL `ab.5-אב 3.5cd` with a raw w:bidi `ar` breaks as the
  * same text uniformly tagged `ar` does, not as text without w:bidi.
@@ -142,21 +143,22 @@ export function slicedLanguageRoute(
   };
 }
 
-/** The raw w:eastAsia and w:bidi languages of the character at segment-local
- * UTF-16 `offset` (read only for a segment crossing language ranges): the
- * inputs of the punctuation layout rules, which a language seam inside the
- * segment must not move to a neighbouring character. */
-export function segmentPunctuationLanguages(
-  segment: Pick<LayoutTextSeg, 'languageRanges' | 'textShapeRequest' | 'eastAsiaLanguage' | 'overflowPunctuationBidiLanguage'>,
-  offset: () => number,
-): Readonly<{ eastAsia: string | undefined; bidi: string | undefined }> {
+/** The language range holding the character at segment-local UTF-16
+ * `offset` of a segment crossing language ranges: its raw w:eastAsia and
+ * w:bidi (langEastAsia, langBidi) are the inputs of the punctuation layout
+ * rules, which a language seam inside the segment must not move to a
+ * neighbouring character. Undefined for a segment without ranges, whose
+ * callers read LayoutTextSeg.eastAsiaLanguage and
+ * overflowPunctuationBidiLanguage directly (and call this only for a segment
+ * with ranges, so text without languages takes no call). */
+export function segmentPunctuationRange(
+  segment: Pick<LayoutTextSeg, 'languageRanges' | 'textShapeRequest'>,
+  offset: number,
+): SequenceLanguageRange | undefined {
   const ranges = segment.languageRanges;
   const context = segment.textShapeRequest?.substituteContext;
-  if (!ranges || !context) {
-    return { eastAsia: segment.eastAsiaLanguage, bidi: segment.overflowPunctuationBidiLanguage };
-  }
-  const range = ranges[languageRangeIndex(ranges, context.offset + offset())]!;
-  return { eastAsia: range.langEastAsia, bidi: range.langBidi };
+  if (!ranges || !context) return undefined;
+  return ranges[languageRangeIndex(ranges, context.offset + offset)];
 }
 
 /** Every raw w:eastAsia language of `segment`'s text (one, without ranges). */

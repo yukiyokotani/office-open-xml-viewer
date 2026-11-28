@@ -302,14 +302,19 @@ export function acquireTextSequences(
   const finish = () => {
     if (first && sources.length > 1) {
       const text = texts.join('');
-      const ranges = stretches && displays ? languageRanges(displays.join(''), stretches, firstLanguages) : undefined;
+      const run: SequenceRun & { languageRanges?: readonly SequenceLanguageRange[] } = { ...first, text,
+        ...(first.typographyInput ? { typographyInput: Object.freeze({
+          ...first.typographyInput, sourceText: text,
+        }) } : {}),
+      };
+      // (Only a sequence with a language seam: the run of one without is as
+      // before languages.)
+      if (stretches && displays) {
+        const ranges = languageRanges(displays.join(''), stretches, firstLanguages);
+        if (ranges) run.languageRanges = ranges;
+      }
       sequences.set(start, {
-        run: Object.freeze({ ...first, text,
-          ...(ranges ? { languageRanges: ranges } : {}),
-          ...(first.typographyInput ? { typographyInput: Object.freeze({
-            ...first.typographyInput, sourceText: text,
-          }) } : {}),
-        }),
+        run: Object.freeze(run),
         sources: Object.freeze(sources),
         optionalHyphens: Object.freeze(optionalHyphens),
       });
@@ -350,7 +355,9 @@ export function acquireTextSequences(
       complexScript: visible.rtl === true || visible.cs === true,
       fontHint: visible.fontHint, eastAsiaLanguage: visible.langEastAsia,
     }) : undefined;
-    const languages = visible ? languageKey(visible) : '';
+    // (Field reads first: a run naming no language takes no call.)
+    const languages = visible && (visible.lang !== undefined || visible.langEastAsia !== undefined
+      || visible.langBidi !== undefined || visible.langScriptClass !== undefined) ? languageKey(visible) : '';
     // Symbol-encoded text (§17.3.3.30) is font codes, not text of a
     // language, and its conversion reads the run's own w:eastAsia (the
     // §17.3.2.26 slot of each code): such runs keep their languages as a

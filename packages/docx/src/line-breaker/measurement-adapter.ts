@@ -62,7 +62,8 @@ export function kernedSpaceSeamIdentity(left: LayoutTextSeg, right: LayoutTextSe
     && (left.script === 'ascii' || left.script === 'highAnsi')
     && (right.script === 'ascii' || right.script === 'highAnsi')
     // (The route at the seam: `left`'s last character's.)
-    && !!left.fontRoute && segmentEndRoute(left)!.fingerprint === right.fontRoute?.fingerprint
+    && !!left.fontRoute && (left.textShapeRequest?.canvasLanguagePin?.parts
+      ? segmentEndRoute(left)! : left.fontRoute).fingerprint === right.fontRoute?.fingerprint
     && calcEffectiveFontPx(left, scale) === calcEffectiveFontPx(right, scale)
     && left.bold === right.bold && left.italic === right.italic
     && l.weight === r.weight && l.style === r.style
@@ -131,17 +132,6 @@ export class LineMeasurementAdapter {
     }
   }
 
-  /** Direct Canvas measurement of a segment's text applies its route's
-   * language with the route's shorthand (CanvasFontRoute.lang): the state
-   * its shaped span was measured in and is painted in. Returns what
-   * {@link restoreCanvasLanguage} takes; a route without a language leaves
-   * the context untouched. */
-  private selectSegmentLanguage(segment: LayoutTextSeg): string | undefined {
-    const lang = segment.fontRoute?.lang;
-    // An untagged route takes the direct path: no language helper is called.
-    return lang === undefined ? undefined : selectCanvasLanguage(this.context, lang);
-  }
-
   withSegmentKerning<T>(segment: LayoutTextSeg, measure: () => T): T {
     const previous = this.selectSegmentKerning(segment);
     try {
@@ -208,7 +198,9 @@ export class LineMeasurementAdapter {
     }
     this.selectSegmentFont(segment);
     const previous = this.selectSegmentKerning(segment);
-    const previousLang = this.selectSegmentLanguage(segment);
+    // (An untagged route takes the direct path: no language helper.)
+    const previousLang = segment.fontRoute?.lang === undefined
+      ? undefined : selectCanvasLanguage(this.context, segment.fontRoute.lang);
     try {
       return this.context.measureText(segment.text);
     } finally {
@@ -246,7 +238,8 @@ export class LineMeasurementAdapter {
       || l.complexScript || r.complexScript
       || (left.script !== 'ascii' && left.script !== 'highAnsi')
       || (right.script !== 'ascii' && right.script !== 'highAnsi')
-      || segmentEndRoute(left)?.fingerprint !== right.fontRoute?.fingerprint
+      || (left.textShapeRequest?.canvasLanguagePin?.parts ? segmentEndRoute(left) : left.fontRoute)?.fingerprint
+        !== right.fontRoute?.fingerprint
       || calcEffectiveFontPx(left, this.scale) !== calcEffectiveFontPx(right, this.scale)
       || l.weight !== r.weight || l.style !== r.style || l.kerning !== r.kerning
       || charScaleFactor(left) !== charScaleFactor(right)
@@ -302,7 +295,8 @@ export class LineMeasurementAdapter {
     // here, so the pair of a face and two clusters is measured once per pass.
     // The route's language can change the pair (a shorthand cannot carry
     // it); keys of routes without one are unchanged.
-    const lang = segmentEndRoute(left)?.lang;
+    // (Only a segment of several language decisions takes the helper.)
+    const lang = (left.textShapeRequest?.canvasLanguagePin?.parts ? segmentEndRoute(left) : left.fontRoute)?.lang;
     const key = lang === undefined
       ? `${font}\u0000${before}\u0000${after}`
       : `${font}\u0000${before}\u0000${after}\u0000${lang}`;
@@ -361,10 +355,10 @@ export class LineMeasurementAdapter {
       // A segment retaining one language decision (always, without
       // languages) is planned in it directly, as before languages.
       if (!segment.textShapeRequest?.canvasLanguagePin?.parts) {
-        const lang = segment.fontRoute?.lang;
         const cells = measurement.planRun({
           text,
-          ...(lang !== undefined ? { lang } : {}),
+          // (Undefined without languages: planned in the ambient state.)
+          lang: segment.fontRoute?.lang,
           font: this.fontForSegment(segment),
           fontKerning: this.segmentKerning(segment),
           fontSizePt: calcEffectiveFontPx(segment, this.scale),
@@ -457,7 +451,9 @@ export class LineMeasurementAdapter {
   measureRunText(segment: LayoutTextSeg, text: string): TextMetrics {
     this.selectSegmentFont(segment);
     const previous = this.selectSegmentKerning(segment);
-    const previousLang = this.selectSegmentLanguage(segment);
+    // (An untagged route takes the direct path: no language helper.)
+    const previousLang = segment.fontRoute?.lang === undefined
+      ? undefined : selectCanvasLanguage(this.context, segment.fontRoute.lang);
     try {
       return this.context.measureText(text);
     } finally {
@@ -502,7 +498,9 @@ export class LineMeasurementAdapter {
     // A segment retaining one language decision (always, without
     // languages) is measured in it directly, as before languages.
     if (!segment.textShapeRequest?.canvasLanguagePin?.parts) {
-      const previousLang = this.selectSegmentLanguage(segment);
+      // (An untagged route takes the direct path: no language helper.)
+      const previousLang = segment.fontRoute?.lang === undefined
+        ? undefined : selectCanvasLanguage(this.context, segment.fontRoute.lang);
       try {
         return verticalRunInkExtra(text, true, this.verticalGlyphMeasurement, segment.fontRoute?.lang);
       } finally {

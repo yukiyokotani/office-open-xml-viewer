@@ -319,7 +319,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * Each entry belongs to one shaped grapheme and adjusts the advance after its
    * UTF-16 end offset. Keeping the complete list preserves contextual shaping
    * for consecutive punctuation/kana while retained clusters, wrapping, and
-   * paint all consume the same per-cluster geometry. */
+   * paint all consume the same per-cluster geometry. Ascending by `end`
+   * (every producer emits or sorts them so), which slicing
+   * (slicedPunctuationCompressions) reads by binary search. */
   punctuationCompressions?: readonly Readonly<{
     end: number;
     adjustmentPt: number;
