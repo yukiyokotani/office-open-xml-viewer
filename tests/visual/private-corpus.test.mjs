@@ -1388,7 +1388,7 @@ test('the baseline command keeps path whitespace and refuses a stale registratio
   }
 });
 
-test('a locked stale registration blocks only its own (folded) path', () => {
+test('a locked stale registration blocks only destinations in the directory of its missing path', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'selfvrt-locked-')));
   const candidate = join(scratch, 'candidate');
   try {
@@ -1402,15 +1402,20 @@ test('a locked stale registration blocks only its own (folded) path', () => {
     git(candidate, 'worktree', 'lock', '--reason', 'another session', join(scratch, 'Kept'));
     renameSync(join(scratch, 'Kept'), join(scratch, 'kept-moved'));
     // Another session's locked registration does not stop an unrelated path …
+    mkdirSync(join(scratch, 'elsewhere'));
     assert.equal(
-      createBaselineWorktree({ source: candidate, destination: join(scratch, 'base'), base: revision }).worktree,
-      join(scratch, 'base'),
+      createBaselineWorktree({ source: candidate, destination: join(scratch, 'elsewhere/base'), base: revision }).worktree,
+      join(scratch, 'elsewhere/base'),
     );
-    // … but still stops its own path under another spelling.
-    assert.throws(
-      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'kept'), base: revision }),
-      /stale worktree registration/,
-    );
+    // … but stops any destination created in the same directory as its
+    // missing path: another spelling, or a nested path Git would create it for.
+    for (const destination of [join(scratch, 'kept'), join(scratch, 'Kept/child'), join(scratch, 'other')]) {
+      assert.throws(
+        () => createBaselineWorktree({ source: candidate, destination, base: revision }),
+        /stale worktree registration/,
+      );
+    }
+    assert.equal(existsSync(join(scratch, 'Kept')), false);
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /Kept\n/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

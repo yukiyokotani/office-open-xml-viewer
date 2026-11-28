@@ -136,12 +136,20 @@ export function createBaselineWorktree({ source, destination: requested, base })
   // case- or normalization-insensitive file system, so refuse while one
   // exists (fail closed); `git worktree prune` or moving it back clears it.
   // A locked registration (another session's, kept on purpose) is never
-  // pruned, so it cannot block every run: it only stops a destination whose
-  // case- and normalization-folded path matches it.
-  const fold = (path) => path.normalize('NFC').toLowerCase();
+  // pruned, so it cannot block every run. No spelling comparison can rule out
+  // that a destination aliases its missing path (or that Git would create
+  // that path as an ancestor of the destination), so refuse whenever the
+  // destination would be created in the same existing directory, decided by
+  // identity, as the locked path's nearest existing ancestor.
+  const anchor = (path) => {
+    let ancestor = path;
+    while (!exists(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
+    const { dev, ino } = lstatSync(ancestor);
+    return `${dev}:${ino}`;
+  };
   const stale = records()
     .filter(({ path, prunable, locked }) => (prunable || !exists(path))
-      && (!locked || fold(path) === fold(canonical())))
+      && (!locked || anchor(path) === anchor(destination)))
     .map(({ path }) => path);
   if (stale.length > 0) {
     throw new Error(
