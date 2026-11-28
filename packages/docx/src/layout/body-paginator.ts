@@ -4223,7 +4223,11 @@ function* paginateBodyPassSteps(
             // `word-vertical-section-upright-block-table`: an upright table
             // that stays where it is in less block extent (first on its
             // page, or of a multi-column section) keeps its place and notes.
-            if (acquired.uprightBlockEndPt !== undefined) break;
+            // Not with notes that the page's note area turned down and no
+            // layout holds: a table that cannot move would print without
+            // them, so they go through the admission every block has.
+            if (acquired.uprightBlockEndPt !== undefined && !(cannotMove
+              && lastFootnoteAdmission.ids.length > 0 && lastFootnoteAdmission.reservePt === Number.MAX_VALUE)) break;
             assertAdmission(lastFootnoteAdmission.ids, lastFootnoteAdmission.reservePt, lastFootnoteAdmission.chargePt);
             if (lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > freshPageExtent(state)) break;

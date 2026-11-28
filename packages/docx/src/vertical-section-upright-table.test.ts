@@ -766,6 +766,22 @@ describe('upright block table of a vertical section', () => {
       expect(pages.flatMap((page) => page.noteIds)).toEqual(['1', '2', '3']);
     });
 
+    it.each([
+      ['tbRl', true], ['tbLrV', true], ['tbRl', false], ['tbLrV', false],
+    ] as const)('prints the notes a page-wide note area cannot hold beside a table that starts the page (%s, continuation %s)', (direction, continueFootnotes) => {
+      // Two columns, mode 15: a 180 pt-wide table of two rows first on its
+      // page, each row referring to a 60-paragraph note. The page's common
+      // note area holds neither note whole and turns the pair down; the
+      // table cannot move, so its notes are admitted as those of any block
+      // that cannot move are, and every paragraph of both is printed.
+      const noted = refer(refer(table(2, 40), 1, 1), 2, 2);
+      const pages = layOutNoted(direction, [noted, P], 2,
+        { footnote: paragraph('note').repeat(60), footnoteCount: 2, continueFootnotes, compatibilityMode: 15 });
+      expect(pages[0]!.tables).toHaveLength(1);
+      expect(pages[0]!.noteIds).toContain('1');
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(120);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('starts on the next page the notes whose first lines the page cannot hold (%s)', (direction) => {
       // Library policy: a 430 pt-wide table first on its page refers to
       // thirty one-line notes. The page's block extent holds the separator
