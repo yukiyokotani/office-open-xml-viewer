@@ -1270,6 +1270,30 @@ test('the baseline command refuses paths inside the candidate and registered pat
     );
     assert.equal(existsSync(join(candidate, '.nested')), false);
     assert.equal(registrations(), 1);
+    // A name that merely starts with `..` is still inside.
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: join(candidate, '..baseline'), base: revision }),
+      /outside the candidate checkout/,
+    );
+    assert.equal(existsSync(join(candidate, '..baseline')), false);
+    // A case alias of the candidate on a case-insensitive file system.
+    if (existsSync(join(scratch, 'CANDIDATE'))) {
+      assert.throws(
+        () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'CANDIDATE/case-alias'), base: revision }),
+        /outside the candidate checkout/,
+      );
+      assert.equal(existsSync(join(candidate, 'case-alias')), false);
+    }
+    // `..` after a symlink means different places to path.resolve and to Git.
+    mkdirSync(join(candidate, 'sub'));
+    symlinkSync(join(candidate, 'sub'), join(scratch, 'into'));
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'into') + '/../baseline', base: revision }),
+      /must not contain '\.\.'/,
+    );
+    assert.equal(existsSync(join(scratch, 'baseline')), false);
+    assert.equal(existsSync(join(candidate, 'baseline')), false);
+    assert.equal(registrations(), 1);
 
     // A registration left at real/nested/baseline by a moved worktree is found
     // through alias -> real even though real/nested no longer exists.

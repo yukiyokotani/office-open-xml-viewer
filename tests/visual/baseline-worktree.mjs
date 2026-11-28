@@ -11,7 +11,7 @@
 // command before the worktree is created.
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCorpusInputPath, readRegularFile, writeRegularFile } from './checked-read.mjs';
 
@@ -64,7 +64,27 @@ function canonicalPath(path) {
   return join(realpathSync(ancestor), ...missing);
 }
 
+// Whether `path` (which may not exist yet) lies in or below `root`, decided by
+// directory identity (dev + inode) of its existing ancestors, so neither a
+// name that starts with `..` nor a case alias on a case-insensitive file
+// system can pass for an outside path.
+function isInside(path, root) {
+  const { dev, ino } = lstatSync(root);
+  let ancestor = path;
+  while (!exists(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
+  for (let current = realpathSync(ancestor); ; current = dirname(current)) {
+    const stat = lstatSync(current);
+    if (stat.dev === dev && stat.ino === ino) return true;
+    if (dirname(current) === current) return false;
+  }
+}
+
 export function createBaselineWorktree({ source, destination: requested, base }) {
+  // A `..` component is resolved lexically by path.resolve but through
+  // symlinks by Git, so the two could disagree on the destination: refuse it.
+  if (String(requested).split(/[\\/]/).includes('..')) {
+    throw new Error(`baseline worktree path must not contain '..': ${requested}`);
+  }
   // One absolute path for the preflight, `git worktree add` and rollback.
   const destination = resolve(requested);
   let from;
@@ -79,8 +99,7 @@ export function createBaselineWorktree({ source, destination: requested, base })
   if (exists(destination)) {
     throw new Error(`baseline worktree path already exists: ${destination}`);
   }
-  const offset = relative(from, canonicalPath(destination));
-  if (offset === '' || (!offset.startsWith('..') && !isAbsolute(offset))) {
+  if (isInside(destination, from)) {
     throw new Error(`baseline worktree must be outside the candidate checkout: ${destination}`);
   }
   const revision = git(from, 'rev-parse', '--verify', `${base}^{commit}`).trim();
@@ -148,7 +167,7 @@ if (isEntryPoint()) {
   }
   try {
     const { worktree, copied } = createBaselineWorktree({
-      source: process.cwd(), destination: resolve(destination), base,
+      source: process.cwd(), destination, base,
     });
     console.log(`created ${worktree} with ${copied.length} copied specimen(s)`);
     for (const path of copied) console.log(`  ${path}`);
