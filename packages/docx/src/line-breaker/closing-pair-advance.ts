@@ -5,7 +5,7 @@ import type { ParagraphLayoutContext } from '../layout-context.js';
 import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
 import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
 import { fitsLineWidth } from './fit-search.js';
-import { segmentEastAsiaLanguages } from './language-parts.js';
+import { segmentPunctuationRange } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
@@ -76,14 +76,11 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
     if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
-    if (segment.languageRanges === undefined) {
+    const ranged = segment.languageRanges !== undefined;
+    if (!ranged) {
       const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
       if (language != null && language !== 'ja-jp') continue;
-    // (Every w:eastAsia language of a segment crossing language ranges.)
-    } else if (segmentEastAsiaLanguages(segment).some((raw) => {
-      const language = raw?.toLowerCase();
-      return language != null && language !== 'ja-jp';
-    })) continue;
+    }
     const ranges: Array<{ start: number; end: number }> = [], pairs: string[] = [];
     let compressionIndex = 0;
     for (let start = 0; start < segment.text.length; start++) {
@@ -105,6 +102,12 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
       while (compressionIndex < (segment.punctuationCompressions?.length ?? 0)
         && segment.punctuationCompressions![compressionIndex]!.end < start + 1) compressionIndex++;
       if (!isClosingPair(pair) || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
+      // The first mark owns the adjustment: its own range's w:eastAsia is
+      // the eligibility input, whatever language the follower carries.
+      if (ranged) {
+        const language = segmentPunctuationRange(segment, start)?.langEastAsia?.toLowerCase();
+        if (language != null && language !== 'ja-jp') continue;
+      }
       ranges.push({ start, end: start + 1 }); pairs.push(pair);
     }
     if (ranges.length) groups.push({ segment, ranges, pairs });

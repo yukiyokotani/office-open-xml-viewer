@@ -225,22 +225,6 @@ export function segmentPunctuationRange(
   return ranges[languageRangeIndex(ranges, context.offset + offset)];
 }
 
-/** Every raw w:eastAsia language of `segment`'s text (one, without ranges). */
-export function segmentEastAsiaLanguages(
-  segment: Pick<LayoutTextSeg, 'text' | 'languageRanges' | 'textShapeRequest' | 'eastAsiaLanguage'>,
-): readonly (string | undefined)[] {
-  const ranges = segment.languageRanges;
-  const context = segment.textShapeRequest?.substituteContext;
-  if (!ranges || !context) return [segment.textShapeRequest?.eastAsiaLanguage ?? segment.eastAsiaLanguage];
-  const languages: (string | undefined)[] = [];
-  const end = context.offset + segment.text.length;
-  for (let index = languageRangeIndex(ranges, context.offset); index < ranges.length; index += 1) {
-    languages.push(ranges[index]!.langEastAsia);
-    if (ranges[index]!.end >= end) break;
-  }
-  return languages;
-}
-
 /** The SEA break offsets of `breaks` (ascending, segment-local) strictly
  * inside the stretch `[start, end)`, rebased to it; undefined when the
  * segment has none. A stretch finds its first offset by binary search and

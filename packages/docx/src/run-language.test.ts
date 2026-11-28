@@ -62,7 +62,7 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
 });
 // Counts the punctuation-adjustment entries read while a closed line's
 // segments are split into their applied-language stretches.
-const stretchListReads = vi.hoisted(() => ({ count: 0, splits: 0, punctuationRanges: 0 }));
+const stretchListReads = vi.hoisted(() => ({ count: 0, splits: 0, punctuationRanges: 0, joinedRequests: 0 }));
 vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./line-breaker/language-parts.js')>();
   return {
@@ -71,6 +71,10 @@ vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
     segmentPunctuationRange: (...args: Parameters<typeof original.segmentPunctuationRange>) => {
       stretchListReads.punctuationRanges += 1;
       return original.segmentPunctuationRange(...args);
+    },
+    joinedPieceRequest: (...args: Parameters<typeof original.joinedPieceRequest>) => {
+      stretchListReads.joinedRequests += 1;
+      return original.joinedPieceRequest(...args);
     },
     splitLineLanguageParts: (...args: Parameters<typeof original.splitLineLanguageParts>) => {
       const [line] = args;
@@ -1416,7 +1420,10 @@ describe('Canvas lang at measure and paint', () => {
       return draws.map(draw => [draw.text, draw.x, draw.lang]);
     };
     const face = { fontSize: 10, kerning: 1, fontFamily: 'Fallback Face' };
+    stretchListReads.joinedRequests = 0;
     const untagged = await placed([run('a ', face), run('b', face)]);
+    // Untagged pieces build the joined request directly, as before languages.
+    expect(stretchListReads.joinedRequests).toBe(0);
     expect(untagged).toEqual([['a ', 0, 'inherit'], ['b', 8, 'inherit']]);
     // A withheld language on either side of the seam, the other untagged.
     expect(await placed([run('a ', { ...face, lang: 'sr-rs' }), run('b', face)])).toEqual(untagged);

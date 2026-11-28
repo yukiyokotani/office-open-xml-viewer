@@ -7,9 +7,9 @@ vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./line-breaker/language-parts.js')>();
   return {
     ...original,
-    segmentEastAsiaLanguages: (...args: Parameters<typeof original.segmentEastAsiaLanguages>) => {
+    segmentPunctuationRange: (...args: Parameters<typeof original.segmentPunctuationRange>) => {
       rangeLanguageReads.count += 1;
-      return original.segmentEastAsiaLanguages(...args);
+      return original.segmentPunctuationRange(...args);
     },
   };
 });
@@ -226,6 +226,25 @@ describe('first-owner closing-pair allocation', () => {
       run('」い', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toEqual(expected);
     expect(clusters([run('あ。', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }),
       run('」い', { langEastAsia: 'ja-jp' })])).toEqual(expected);
+  });
+
+  it('takes closing-pair eligibility from the first mark\'s own language range', () => {
+    const clusters = (runs: DocParagraph['runs']) => {
+      const doc = model(paragraph(runs));
+      const { canvas } = makeRecordingCanvas();
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }),
+        { text: service('admitting') });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      return published.lines.flatMap(l => l.placements).filter(p => p.kind === 'text')
+        .flatMap(p => p.clusters).map(c => [c.range.start, c.range.end, c.advancePt]);
+    };
+    // ja-jp first mark, en-us follower: the first mark owns the pair.
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp' }), run('」い', { langEastAsia: 'en-us' })]))
+      .toEqual([[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]]);
+    // Reversed: an en-us first mark is not eligible (control).
+    expect(clusters([run('あ。', { langEastAsia: 'en-us' }), run('」い', { langEastAsia: 'ja-jp' })]))
+      .toEqual([[0, 1, 12], [1, 2, 12], [2, 3, 12], [3, 4, 12]]);
   });
 
   it('keeps AutoFit cell intrinsic width natural inside a body-owned table', () => {
