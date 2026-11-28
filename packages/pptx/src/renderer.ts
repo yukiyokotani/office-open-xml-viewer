@@ -6002,10 +6002,15 @@ export function renderTextBody(
             maxAscent,
             resolvedFontAscent + Math.max(0, lineHeight - resolvedFontHeight) / 2,
           )
-      // A growth-rule table cell seats every line by its line box, as it
-      // was sized: ink may cross the row edges (PowerPoint for Mac control6,
-      // see the measureOnly return), so tall ink does not push the baseline.
-      : paintedLineBox ? lineHeight * 0.8 : ordinaryBaselineOffset(lineHeight, maxAscent);
+      // A growth-rule table cell seats a line of glyph runs by its line box,
+      // as it was sized: glyph ink may cross the row edges (PowerPoint for
+      // Mac control6, see the measureOnly return), so tall ink does not push
+      // the baseline. control6 covers glyph ink only: a line holding an
+      // equation object keeps the ordinary placement, which seats the
+      // object's box below the line top.
+      : paintedLineBox && !line.segments.some((seg) => seg.math)
+        ? lineHeight * 0.8
+        : ordinaryBaselineOffset(lineHeight, maxAscent);
     // Under pPr@fontAlgn t / ctr / b, metricAscent is the line's alignment
     // reference and each run sits at its own offset from it. A list marker
     // follows the line's first run.

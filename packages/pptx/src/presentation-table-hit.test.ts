@@ -35,7 +35,7 @@ class SilentWorker {
 }
 
 const G = globalThis as Record<string, unknown>;
-const ORIGINAL = { Worker: G.Worker, location: G.location, OffscreenCanvas: G.OffscreenCanvas };
+const ORIGINAL = { Worker: G.Worker, location: G.location, OffscreenCanvas: G.OffscreenCanvas, document: G.document };
 afterEach(() => {
   Object.assign(G, ORIGINAL);
   renderer.paint = async () => undefined;
@@ -227,6 +227,34 @@ describe('main-mode table hit testing', () => {
     expect(await hits(0, 22)).toBe(true);
     presentation.destroy();
   });
+  it('publishes a presentSlide\'s extents only once its handle was created', async () => {
+    const { presentation, render, hits } = await loadMain();
+    await render(0, 24);
+    renderer.paint = async (opts) => { opts.onTableExtent?.(0, grid(30)); opts.onPaintComplete?.(); };
+    const context2d = { drawImage() {} };
+    G.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context2d }) };
+    const canvas = {
+      width: 0, height: 0, offsetWidth: 100, style: {}, getContext: () => context2d,
+      addEventListener() {}, removeEventListener() {},
+    } as unknown as HTMLCanvasElement;
+    const internals = presentation as unknown as { _preflight: { slides: unknown[] } };
+    // The slide's media cannot be fetched: presentSlide rejects after its
+    // base render, and the direct cache keeps the previous extents.
+    internals._preflight.slides[0] = {
+      mediaElements: [{ type: 'media', mediaPath: 'ppt/media/m.mp4', mimeType: 'video/mp4', mediaKind: 'video', x: 0, y: 0, width: 1, height: 1 }],
+    };
+    vi.spyOn(PptxPresentation.prototype, 'getMedia').mockRejectedValue(new Error('no media'));
+    await expect(presentation.presentSlide(canvas, 0, { width: 100, dpr: 1 })).rejects.toThrow();
+    expect(await hits(0, 27)).toBe(false);
+    expect(await hits(0, 22)).toBe(true);
+    // Without media the handle is created, and its base render publishes.
+    internals._preflight.slides[0] = { mediaElements: [] };
+    const handle = await presentation.presentSlide(canvas, 0, { width: 100, dpr: 1 });
+    expect(await hits(0, 27)).toBe(true);
+    handle.destroy();
+    presentation.destroy();
+  });
+
 });
 
 describe('worker-mode bitmap extents', () => {

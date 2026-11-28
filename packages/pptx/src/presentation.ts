@@ -1263,7 +1263,7 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideOptions = {},
   ): Promise<void> {
-    return this._renderSlide(canvas, slideIndex, opts, true);
+    await this._renderSlide(canvas, slideIndex, opts, true);
   }
 
   /** renderSlide; `publish` puts the paint's table extents in the direct
@@ -1274,7 +1274,7 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideOptions,
     publish: boolean,
-  ): Promise<void> {
+  ): Promise<TableExtents | null> {
     this._assertResourceHealthy();
     try {
       if (this._mode === 'worker') {
@@ -1292,6 +1292,7 @@ export class PptxPresentation {
         attachRenderExtents(canvas, extents);
         if (publish) this._tableHitExtents.commit(slideIndex, extents, generation);
       }
+      return extents;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1729,6 +1730,11 @@ export class PptxPresentation {
       canvas.style.height = `${Math.round(logicalHeight)}px`;
       if (!canvas.style.display) canvas.style.display = 'block';
 
+      // The base render's table extents are published only once the whole
+      // handle is created (media fetched): a presentSlide that rejects
+      // leaves the direct hit-test cache as it was.
+      const generation = this._tableHitExtents.generation;
+      let baseExtents: TableExtents | undefined;
       const drawBase =
         this._mode === 'worker'
           ? async () => {
@@ -1744,21 +1750,21 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              }, publish);
+              }, false);
               try {
                 canvas.width = bmp.width;
                 canvas.height = bmp.height;
                 const ctx = canvas.getContext('2d');
                 if (!ctx) throw new Error('2D context not available');
                 ctx.drawImage(bmp, 0, 0);
-                const extents = renderExtentsOf(bmp);
-                if (extents) attachRenderExtents(canvas, extents);
+                baseExtents = renderExtentsOf(bmp);
+                if (baseExtents) attachRenderExtents(canvas, baseExtents);
               } finally {
                 releaseOwnedBitmap(bmp);
               }
             }
-          : () =>
-              this._renderSlide(canvas, slideIndex, {
+          : async () => {
+              baseExtents = await this._renderSlide(canvas, slideIndex, {
                 width,
                 dpr,
                 imageResources: opts.imageResources,
@@ -1766,11 +1772,12 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              }, publish);
+              }, false) ?? undefined;
+            };
 
       const mediaElements = this._preflight.slides[slideIndex]?.mediaElements ?? [];
 
-      return await createPresentationHandle(canvas, mediaElements, {
+      const handle = await createPresentationHandle(canvas, mediaElements, {
         width,
         height: logicalHeight,
         slideWidthEmu: this.slideWidth,
@@ -1779,6 +1786,8 @@ export class PptxPresentation {
         drawBase,
         onError: opts.onError,
       });
+      if (publish && baseExtents) this._tableHitExtents.commit(slideIndex, baseExtents, generation);
+      return handle;
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1888,7 +1897,8 @@ export const viewerRenders = {
     slideIndex: number,
     opts: RenderSlideOptions,
   ): Promise<void> {
-    return (presentation as unknown as ViewerRenderInternals)._renderSlide(canvas, slideIndex, opts, false);
+    return (presentation as unknown as ViewerRenderInternals)._renderSlide(canvas, slideIndex, opts, false)
+      .then(() => undefined);
   },
   renderSlideToBitmap(
     presentation: PptxPresentation,
@@ -1908,7 +1918,7 @@ export const viewerRenders = {
 };
 
 interface ViewerRenderInternals {
-  _renderSlide(canvas: HTMLCanvasElement | OffscreenCanvas, slideIndex: number, opts: RenderSlideOptions, publish: boolean): Promise<void>;
+  _renderSlide(canvas: HTMLCanvasElement | OffscreenCanvas, slideIndex: number, opts: RenderSlideOptions, publish: boolean): Promise<unknown>;
   _renderSlideToBitmap(slideIndex: number, opts: RenderSlideToBitmapOptions, publish: boolean): Promise<ImageBitmap>;
   _presentSlide(canvas: HTMLCanvasElement, slideIndex: number, opts: PresentSlideOptions, publish: boolean): Promise<PresentationHandle>;
 }

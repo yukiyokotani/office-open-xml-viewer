@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Stroke } from '@silurus/ooxml-core';
-import { orderTableMerges, probeCallLayoutsForTest, renderTable, renderTableWithLayoutMemo, renderTextBody, type TableLayoutMemo } from './renderer.js';
+import { orderTableMerges, prepareSlideMath, probeCallLayoutsForTest, renderTable, renderTableWithLayoutMemo, renderTextBody, type TableLayoutMemo } from './renderer.js';
 import { presentFacesContext } from './test-support/present-faces.js';
 import type { TableCell, TableElement, TableRow, TextBody } from './types';
 
@@ -1042,6 +1042,39 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       .toEqual([['low', 19.2], ['TALL', 43.2]]);
     expect(recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.floor(st.y1)))
       .toEqual([48]);
+  });
+
+  it('keeps an equation line of a grown cell on the ordinary placement', async () => {
+    // An equation object (here its unavailable-equation fallback, a box one
+    // em tall) is taller than 0.8 of its 24pt line box. The line-box
+    // baseline is for glyph runs only (control6): the equation's box still
+    // starts at the line's origin, the row top.
+    const nodes: never[] = [];
+    const textBody = {
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: null,
+        runs: [{ type: 'math', nodes, display: false, fontSize: 20, fallbackText: 'eq' }],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody;
+    const t = tableOf([[cell({ textBody, borderB: ln() })]], [COL]);
+    t.rows[0].height = 10 * EMU;
+    t.height = 10 * EMU;
+    // A math engine that fails to load marks the equation unavailable.
+    await prepareSlideMath({ elements: [t] } as never, {
+      loadMathJax: async () => { throw new Error('no engine'); },
+    } as never);
+    const recording = makeRecordingCtx();
+    renderTable(recording.ctx, t, SCALE);
+    const equation = recording.texts.find(({ text }) => text === 'eq');
+    expect(equation).toBeDefined();
+    // The fallback paints from the box top (textBaseline top).
+    expect(equation!.y).toBeCloseTo(0, 5);
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {
