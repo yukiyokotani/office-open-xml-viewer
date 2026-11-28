@@ -1241,6 +1241,27 @@ function sameEffectiveFace(a: FontResolution, b: FontResolution): boolean {
     && a.resourceIdentity === b.resourceIdentity && a.weight === b.weight && a.style === b.style;
 }
 
+/** The one fact of a w:eastAsia value §17.3.2.26 slot classification reads
+ * (scriptSlot): whether it names Chinese. */
+function isChineseLanguage(eastAsiaLanguage: string | undefined): boolean {
+  return eastAsiaLanguage?.split(/[-_]/, 1)[0]?.toLowerCase() === 'zh';
+}
+const CHINESE_CHARSET = /^(?:86|88)$/i;
+const chineseRangesKeys = new WeakMap<readonly TextShapeLanguageRange[], string>();
+let chineseRangesOrdinal = 0;
+/** A short identity of the language ranges of a run context for the
+ * classification they give its scalars: one per ranges array (a sequence
+ * has one per slot kind), so a key never spells the ranges out. Ranges with
+ * no Chinese w:eastAsia classify as a context without them. */
+function chineseRangesKey(ranges: readonly TextShapeLanguageRange[]): string | false {
+  let key = chineseRangesKeys.get(ranges);
+  if (key === undefined) {
+    key = ranges.some(range => isChineseLanguage(range.eastAsiaLanguage)) ? `r${chineseRangesOrdinal += 1}` : '';
+    chineseRangesKeys.set(ranges, key);
+  }
+  return key || false;
+}
+
 function scriptSlot(
   codePoint: number,
   forceComplex: boolean,
@@ -1249,8 +1270,8 @@ function scriptSlot(
   eastAsiaFontCharset: string | undefined,
 ): FontScriptSlot {
   const hintedEastAsia = hint === 'eastAsia';
-  const chinese = eastAsiaLanguage?.split(/[-_]/, 1)[0]?.toLowerCase() === 'zh';
-  const chineseCharset = /^(?:86|88)$/i.test(eastAsiaFontCharset?.trim() ?? '');
+  const chinese = isChineseLanguage(eastAsiaLanguage);
+  const chineseCharset = CHINESE_CHARSET.test(eastAsiaFontCharset?.trim() ?? '');
   let tableSlot: Exclude<FontScriptSlot, 'complexScript'> = 'highAnsi';
   // ECMA-376 §17.3.2.26 assigns the Hebrew/Arabic-family ranges to the ASCII
   // slot unless the run is explicitly complex-script (`w:cs` / `w:rtl`). They
@@ -1874,9 +1895,19 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // and transparent controls, so word/span cuts cannot change the face.
     let scopeDescriptor: string | undefined;
     if (scopedBySlot.size > 0) {
+      // The configuration names the slot-classification inputs as
+      // scriptSlot reads them, never a raw tag: w:eastAsia and the charset
+      // classify only hinted text (Chinese or not), so pieces naming
+      // different languages share one descriptor of their context. Hinted
+      // text of a sequence with language ranges classifies each scalar of
+      // the context in its own range's w:eastAsia, in one scan whatever
+      // piece asks first; the ranges are one array per sequence.
+      const hinted = request.fontHint === 'eastAsia';
+      const contextRanges = hinted ? source.languageRanges : undefined;
       const key = JSON.stringify([
         [...scopedBySlot], [...configuredBySlot], request.complexScript ?? false, request.fontHint ?? null,
-        request.eastAsiaLanguage ?? null, eastAsiaCharset ?? null,
+        !hinted ? null : contextRanges ? chineseRangesKey(contextRanges) : isChineseLanguage(request.eastAsiaLanguage),
+        hinted && CHINESE_CHARSET.test(eastAsiaCharset?.trim() ?? ''),
       ]);
       // The raw run string is a Map key only once, never JSON-serialized or
       // embedded in each word key. Parent tokens and their resolved children
@@ -1894,7 +1925,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       if (!slots) {
         scopeScans += 1;
         scopeUtf16Units += context.text.length;
-        const contextScalars = scalarsOf(context.text);
+        const contextScalars = scalarsOf(context.text, contextRanges && { ranges: contextRanges, first: 0, offset: 0 });
         const indexAt = new Map(contextScalars.map((scalar, index) => [scalar.start, index]));
         slots = new Uint8Array(context.text.length);
         for (const script of new Set(scopedBySlot.values())) {
@@ -2059,7 +2090,31 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     const fieldsOf = (group: { range: number }): Readonly<TextShapeLanguageFields> =>
       crossing ? crossing.ranges[group.range]! : request;
 
-    const resolvedGroups = grouped.map((group) => {
+    // Text crossing language ranges resolves each group's faces for the
+    // contiguous text of its slot whose face-selection inputs agree (the
+    // same scope and the same regional w:eastAsia, §17.3.2.20): that is the
+    // text an untagged run resolves as one group, so a w:val or w:bidi seam
+    // never changes a face (its Han fact, for instance). Only then do the
+    // ranges' Canvas languages apply.
+    // The Han fact is the only fact of that text a resolution reads (see
+    // pieceHasHan); it is taken once per contiguous text.
+    const faceHanOf: (boolean | undefined)[] = [];
+    if (crossing && request.faceText === undefined) {
+      for (let first = 0; first < grouped.length;) {
+        let last = first;
+        let hasHan = containsHanScript(grouped[first]!.text);
+        while (last + 1 < grouped.length && grouped[last + 1]!.script === grouped[first]!.script
+          && grouped[last + 1]!.substituteScript === grouped[first]!.substituteScript
+          && crossing.ranges[grouped[last + 1]!.range]!.eastAsiaLanguage
+            === crossing.ranges[grouped[first]!.range]!.eastAsiaLanguage) {
+          last += 1;
+          hasHan ||= containsHanScript(grouped[last]!.text);
+        }
+        for (let index = first; index <= last; index += 1) faceHanOf[index] = hasHan;
+        first = last + 1;
+      }
+    }
+    const resolvedGroups = grouped.map((group, index) => {
       const resolveRequest: TextFontResolveRequest = {
         fonts: request.fonts,
         themeFonts: request.themeFonts,
@@ -2079,7 +2134,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // request resolves its own text directly.
         font: request.faceText !== undefined
           ? resolveFace(resolveRequest, pieceHasHan(request.faceText))
-          : resolve(resolveRequest),
+          : faceHanOf[index] !== undefined
+            ? resolveFace(resolveRequest, faceHanOf[index]!)
+            : resolve(resolveRequest),
       };
     });
     // Whether any §17.3.2.20 language can reach this text. Text without one

@@ -1,6 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationLanguages, splitLineLanguageParts } from './language-parts.js';
+import { segmentPunctuationLanguages, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -1076,8 +1076,7 @@ export function performFlush(
         ...RESET_SLICED_TEXT_MEASUREMENT,
         text: segment.text.slice(start, end),
         ...slicedTextMetadata(segment, start, end),
-        seaBreaks: segment.seaBreaks?.filter((offset) => offset > start && offset < end)
-          .map((offset) => offset - start),
+        seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
         ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
       }),
       uax14SeamJoins,

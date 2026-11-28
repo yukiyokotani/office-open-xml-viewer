@@ -66,9 +66,10 @@ import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { runOverlayMeasure } from './run-overlay-measure.js';
-import { canvasLanguageTag, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, type GlyphMeasureRequest } from './layout/text.js';
+import { canvasLanguageTag, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textScopeScanStats, type GlyphMeasureRequest } from './layout/text.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { buildSegments } from './line-layout.js';
+import { stretchSeaBreaks } from './line-breaker/language-parts.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, DocxTextRun, NumberingInfo, SectionProps } from './types';
 
 // ECMA-376 §17.3.2.20 w:lang — w:val governs text that is neither East Asian
@@ -504,6 +505,77 @@ describe('text service: language ranges of one text sequence', () => {
       .toEqual([['ب', 'ar'], ['\u{10EC3}', 'ur'], ['ب', 'ar']]);
   });
 
+  it('resolves faces over the contiguous text whose regional inputs agree, whatever w:val seams it crosses', () => {
+    // Regional fallback is chosen for text containing Han. A w:val seam
+    // between か and 漢 (one w:eastAsia) must not resolve か without the Han
+    // of its contiguous East Asian text.
+    const measuredTexts: string[] = [];
+    const regional = createTextLayoutService({
+      fonts: createFontResolver([], {
+        regionalFamilyLists: { sc: { Absent: '"SC Face", serif' } },
+        nativeFamilyLists: { Absent: '"Plain Face", serif' },
+      }),
+      measurer: { fingerprint: 'regional-ranges', namedFamiliesDraw: () => false,
+        measure: (request) => {
+          measuredTexts.push(`${request.text}|${request.fontRoute.familyList}`);
+          return { advancePt: [...request.text].length * (request.fontRoute.familyList.includes('SC') ? 15 : 10),
+            ascentPt: 8, descentPt: 2 };
+        } },
+    });
+    const text = 'か漢';
+    const base = { text, fontSizePt: 10, fonts: { eastAsia: 'Absent' }, eastAsiaLanguage: 'zh-cn',
+      clusterGeometry: false as const, substituteContext: { text, offset: 0 } };
+    // The seamed text measures first: its one measured string is the
+    // control's own (the control then reuses it).
+    const seamed = regional.shape({ ...base, language: 'en-us', languageRanges: [
+      { end: 1, language: 'en-us', eastAsiaLanguage: 'zh-cn' }, { end: 2, language: 'fr-fr', eastAsiaLanguage: 'zh-cn' },
+    ] });
+    expect(measuredTexts.splice(0)).toEqual([`${text}|"SC Face", serif`]);
+    const control = regional.shape(base);
+    const shape = (result: typeof control) => [result.advancePt,
+      result.spans.map(span => [span.text, span.fontRoute.familyList, span.fontRoute.lang])];
+    expect(shape(control)).toEqual([30, [[text, '"SC Face", serif', undefined]]]);
+    expect(shape(seamed)).toEqual(shape(control));
+    expect(measuredTexts).toEqual([]);
+    // A genuine regional change still resolves each text on its own.
+    const regionalSeam = regional.shape({ ...base, languageRanges: [
+      { end: 1, eastAsiaLanguage: 'ja-jp' }, { end: 2, eastAsiaLanguage: 'zh-cn' },
+    ] });
+    expect(regionalSeam.spans.map(span => [span.text, span.fontRoute.familyList]))
+      .toEqual([['か', '"Plain Face", serif'], ['漢', '"SC Face", serif']]);
+  });
+
+  it('scans a scoped run context once whatever w:eastAsia values its pieces name', () => {
+    const scopeWork = (count: number, hint?: 'eastAsia') => {
+      const scoped = createTextLayoutService({
+        fonts: createFontResolver([
+          { requestedFamily: 'Scoped Face', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        ], { scriptScopedFamilies: { 'scoped face': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
+        measurer: { fingerprint: 'scoped-scan', namedFamiliesDraw: () => false, measure: request => ({
+          advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+      });
+      const context = 'با '.repeat(count);
+      // Alternating Chinese and other w:eastAsia values: the one fact hinted
+      // classification reads varies from piece to piece.
+      const eastAsia = (index: number) => (index % 2 === 0 ? `en-x-${index}` : `zh-x-${index}`);
+      const languageRanges = Array.from({ length: count }, (_, index) => ({
+        end: 3 * (index + 1), eastAsiaLanguage: eastAsia(index) }));
+      for (let index = 0; index < count; index += 1) {
+        scoped.shape({ text: 'با', fontSizePt: 10, clusterGeometry: false, measure: false,
+          fonts: { ascii: 'Scoped Face', eastAsia: 'Scoped Face' }, eastAsiaLanguage: eastAsia(index),
+          ...(hint ? { fontHint: hint, languageRanges } : {}),
+          substituteContext: { text: context, offset: 3 * index } });
+      }
+      return textScopeScanStats(scoped);
+    };
+    // One scan of the context, at 100 runs as at 400.
+    expect(scopeWork(100)).toEqual({ scans: 1, utf16Units: 300 });
+    expect(scopeWork(400)).toEqual({ scans: 1, utf16Units: 1200 });
+    // Hinted pieces classify the context in each range's own w:eastAsia.
+    expect(scopeWork(100, 'eastAsia')).toEqual({ scans: 1, utf16Units: 300 });
+    expect(scopeWork(400, 'eastAsia')).toEqual({ scans: 1, utf16Units: 1200 });
+  });
+
   it('takes no language tag call for a request naming no language', () => {
     langHelperCalls.tagCalls = 0;
     const plain = service.shape({ text: 'plain 日本 text', fontSizePt: 12, fonts, clusterGeometry: false });
@@ -511,6 +583,33 @@ describe('text service: language ranges of one text sequence', () => {
     expect(langHelperCalls.tagCalls).toBe(0);
     service.shape({ text: 'tagged', fontSizePt: 12, fonts, clusterGeometry: false, language: 'en-us' });
     expect(langHelperCalls.tagCalls).toBeGreaterThan(0);
+  });
+});
+
+describe('line flush: SEA break offsets of each applied-language stretch', () => {
+  it('projects the offsets of a segment onto its stretches in linear work', () => {
+    // A segment of `count` stretches, each with a break inside and one at
+    // each seam (seams are not interior to either stretch).
+    const work = (count: number) => {
+      const offsets = Array.from({ length: 2 * count - 1 }, (_, index) => 2 * (index + 1));
+      let reads = 0;
+      const breaks = new Proxy(offsets, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/u.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const projected = Array.from({ length: count }, (_, index) => stretchSeaBreaks(breaks, 4 * index, 4 * (index + 1)));
+      expect(projected.every(stretch => stretch?.length === 1 && stretch[0] === 2)).toBe(true);
+      return reads;
+    };
+    const small = work(100);
+    const large = work(400);
+    expect(large).toBeLessThan(small * 6);
+    expect(large).toBeLessThan(400 * 12);
+    expect(stretchSeaBreaks(undefined, 0, 4)).toBeUndefined();
+    expect(stretchSeaBreaks([1, 4, 6], 0, 4)).toEqual([1]);
+    expect(stretchSeaBreaks([1, 4, 6], 4, 8)).toEqual([2]);
   });
 });
 
@@ -1233,6 +1332,30 @@ describe('Canvas lang at measure and paint', () => {
       }
     }
   }, 30000);
+
+  it('fits admitted text by its admitted advances, which may differ from the untagged ones', async () => {
+    // The invariant (language-parts.ts): break opportunities are those of
+    // the untagged text; lines are the untagged ones wherever the shaped
+    // advances agree; where admitted languages shape different advances,
+    // fitting uses those advances. Canvas shapes a string in one language,
+    // so no ligature crosses a seam between two admitted languages.
+    const size = { fontSize: 10 };
+    // Untagged 'office' takes its 'fi' ligature: 5.5 ems = 27.5pt fits.
+    expect((await laidOut([run('off', size), run('ice', size)], 27.5)).lines).toEqual(['office']);
+    // Admitted en-US and th-TH shape 'off' and 'ice' apart (30pt): the word
+    // is wider than the line and is cut by the emergency fit, by design.
+    const admitted = await laidOut([run('off', { ...size, lang: 'en-us' }), run('ice', { ...size, lang: 'th-th' })], 27.5);
+    expect(admitted.lines).toEqual(['offic', 'e']);
+    expect(admitted.draws.map(([text, , , lang]) => [text, lang]))
+      .toEqual([['off', 'en-us'], ['ic', 'th-th'], ['e', 'th-th']]);
+    // Where the admitted advances are the untagged ones (no ligature for the
+    // seam to shape apart), the lines are the untagged lines.
+    for (const width of [27.5, 30, 40]) {
+      const untagged = (await laidOut([run('ocean', size), run('tide', size)], width)).lines;
+      expect((await laidOut([run('ocean', { ...size, lang: 'en-us' }), run('tide', { ...size, lang: 'th-th' })], width)).lines)
+        .toEqual(untagged);
+    }
+  });
 
   it('takes the direct path for untagged text: no language access, no helper call', async () => {
     const { canvas, ctx, draws } = recordingCanvas();

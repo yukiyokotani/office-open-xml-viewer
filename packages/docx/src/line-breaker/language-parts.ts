@@ -13,6 +13,19 @@ import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from 
  * the split of a closed line's segments into one segment per applied
  * language, which is what retained geometry and paint consume.
  *
+ * The invariant this keeps, precisely:
+ * - break opportunities (and the segments and emergency-split candidates)
+ *   are identical to those of the same text without the seams;
+ * - lines are identical to the untagged lines wherever the shaped advances
+ *   agree: every language withheld, or admitted languages whose forms are
+ *   as wide as the untagged ones;
+ * - where admitted languages shape different advances (that is what locl
+ *   is for), fitting uses the admitted advances, so a line may break
+ *   elsewhere. Canvas shapes one string in one `lang`, so no ligature,
+ *   kerning pair or joining crosses a seam between two different admitted
+ *   languages: untagged `office` takes its `fi` ligature, `off` + `ice` in
+ *   two admitted languages is measured as the two strings.
+ *
  * Every function returns at once for a segment without stretches (all text
  * of a document without languages).
  */
@@ -124,6 +137,33 @@ export function segmentEastAsiaLanguages(
     if (ranges[index]!.end >= end) break;
   }
   return languages;
+}
+
+/** The SEA break offsets of `breaks` (ascending, segment-local) strictly
+ * inside the stretch `[start, end)`, rebased to it; undefined when the
+ * segment has none. A stretch finds its first offset by binary search and
+ * reads only its own, so splitting a segment into many stretches reads each
+ * offset once (not the whole list per stretch). */
+export function stretchSeaBreaks(
+  breaks: readonly number[] | undefined,
+  start: number,
+  end: number,
+): number[] | undefined {
+  if (!breaks) return undefined;
+  let index = 0;
+  let high = breaks.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (breaks[middle]! <= start) index = middle + 1;
+    else high = middle;
+  }
+  const result: number[] = [];
+  for (; index < breaks.length; index += 1) {
+    const offset = breaks[index]!;
+    if (offset >= end) break;
+    result.push(offset - start);
+  }
+  return result;
 }
 
 /** Whether the seam before `current` (after `previous`, both text of one

@@ -128,8 +128,10 @@ export interface SequenceLanguageRange {
  * in one language. A range boundary is never a segment boundary: a piece of
  * text crossing ranges is one segment whose shape request carries them, and
  * the text service shapes its stretches apart only where the faces or the
- * applied Canvas language differ (segment-builder.ts pushSegmentPiece), so
- * lines break exactly as in the same text without the seam.
+ * applied Canvas language differ (segment-builder.ts pushSegmentPiece). The
+ * break opportunities are those of the same text without the seam; the
+ * lines are too wherever the shaped advances agree (language-parts.ts states
+ * the invariant).
  *
  * Absent when every run names the same languages (always, in a document
  * without languages): the sequence run's own fields then hold for all of it.
