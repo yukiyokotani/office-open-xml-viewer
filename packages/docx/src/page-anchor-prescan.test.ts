@@ -1187,9 +1187,9 @@ describe('anchor-only classification over every floating payload shape', () => {
       { type: 'unavailableDrawing', resourceKind: 'image', widthPt: 10, heightPt: 10,
         __anchorAcquisition: acquisition('u') } as unknown as DocRun,
     ]],
-    // Public models, and the legacy DOC and ODT readers that produce them,
-    // carry no anchor-host run.
-    ['public picture, anchor true (also VML, legacy DOC and ODT floating pictures)', () => [publicPicture()]],
+    // Public models, whichever reader produces them, carry no anchor-host
+    // run.
+    ['public picture, anchor true (also VML and floating pictures from any reader)', () => [publicPicture()]],
     ['public chart, anchor true', () => [{ ...publicPicture(), type: 'chart', chart: { plotArea: {} } } as unknown as DocRun]],
     ['public floating shape (also VML shapes)', () => [publicShape()]],
     ['public floating group (flattened shapes)', () => [publicShape(300), publicShape(320)]],
