@@ -615,7 +615,7 @@ function buildLayoutSourceModelAdapter(
         // Classify only a run that carries a language field at all.
         const fields = publicRun as Readonly<Record<string, unknown>>;
         if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
-          || fields.langScriptClass !== undefined || fields.__inlineObjectFontFacts !== undefined) {
+          || fields.langScriptClass !== undefined || hostFactsCarryLanguageField(fields.__inlineObjectFontFacts)) {
           carriesRunLanguage = runNamesLanguage(publicRun);
         }
       }
@@ -717,7 +717,7 @@ function buildLayoutSourceModelAdapter(
                 carriesRunLanguage = shapeInputNamesLanguage(input);
               }
               if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
-                || fields.langScriptClass !== undefined || fields.__inlineObjectFontFacts !== undefined) {
+                || fields.langScriptClass !== undefined || hostFactsCarryLanguageField(fields.__inlineObjectFontFacts)) {
                 carriesRunLanguage = runNamesLanguage(run);
               }
             }
@@ -827,4 +827,13 @@ function buildLayoutSourceModelAdapter(
 
 export function layoutSourceStore(input: DocxDocumentModel): LayoutSourceStore {
   return layoutSourceModelAdapter(input).source;
+}
+
+/** Whether inline object host font facts hold any language field at all; an
+ * untagged host never reaches the classifier. */
+function hostFactsCarryLanguageField(facts: unknown): boolean {
+  if (facts === null || typeof facts !== 'object') return false;
+  const host = facts as Readonly<Record<string, unknown>>;
+  return host.lang !== undefined || host.langEastAsia !== undefined || host.langBidi !== undefined
+    || host.langScriptClass !== undefined;
 }

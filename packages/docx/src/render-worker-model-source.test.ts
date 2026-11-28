@@ -289,6 +289,37 @@ describe('DOCX render worker with a model source', () => {
     }
   });
 
+  it.each([
+    ['rule control', (run: object) => ({ rule: { mark: 'short', control: { run } }, paragraph: { paragraph: {}, contentMark: { run: { text: '' } } } }), true],
+    ['content paragraph mark', (run: object) => ({ paragraph: { paragraph: {}, contentMark: { run } } }), true],
+    ['untagged rule control', (run: object) => ({ rule: { mark: 'short', control: { run } }, paragraph: { paragraph: {}, contentMark: { run: { text: '' } } } }), false],
+    ['untagged content paragraph mark', (run: object) => ({ paragraph: { paragraph: {}, contentMark: { run } } }), false],
+  ] as const)('judges a reserved separator wire carrier before admission: %s', async (label, story, tagged) => {
+    const actual = await vi.importActual<typeof import('./vertical-render-capability.js')>('./vertical-render-capability.js');
+    workerMocks.capabilities.mockImplementationOnce(
+      actual.documentRenderCapabilities as unknown as (...args: unknown[]) => never,
+    );
+    workerMocks.oracleAvailable.mockReturnValue(false);
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return { lang: 'inherit' }; } });
+    try {
+      const { dispatch, posts } = await loadWorker();
+      // The wire run is untagged (no `type`): acquisition tags it later.
+      const run = tagged ? { text: '', fontSize: 10, lang: 'sr-rs' } : { text: '', fontSize: 10 };
+      const kind = { separator: story(run), continuationSeparator: story(run), continuationNotice: story(run) };
+      const separators = { footnote: kind };
+      workerMocks.opens.push(async () => modelSource({
+        __noteLayoutSettings: { reservedSeparators: separators },
+      } as never).opened);
+      await dispatch({ data: parseRequest(32) } as MessageEvent);
+      expect(posted(posts, tagged ? 'mainThreadVerticalFallback' : 'parsedMeta', 32), label).toHaveLength(1);
+      expect(posted(posts, tagged ? 'parsedMeta' : 'mainThreadVerticalFallback', 32)).toHaveLength(0);
+      if (tagged) expect(workerMocks.oracleAvailable).toHaveBeenCalled();
+      else expect(workerMocks.oracleAvailable).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not let a deferred old parse publish or close the newer source', async () => {
     const { dispatch, posts } = await loadWorker();
     let release!: () => void;

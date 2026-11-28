@@ -28,6 +28,14 @@ export interface DomVerticalGlyphLayoutRequired {
   readonly carriesRunLanguage?: undefined;
 }
 
+/** A reserved note separator participant (rule control or content paragraph
+ * mark) carries its properties as an untagged wire run; acquisition adds the
+ * `text` tag later, so the pre-admission walk reads the carrier itself. */
+function separatorCharacterNamesRunLanguage(wire: unknown): boolean {
+  if (wire === null || typeof wire !== 'object' || Array.isArray(wire)) return false;
+  return factsNameRunLanguage((wire as Record<string, unknown>).run);
+}
+
 function factsNameRunLanguage(facts: unknown): boolean {
   if (facts === null || typeof facts !== 'object' || Array.isArray(facts)) return false;
   const fields = facts as Record<string, unknown>;
@@ -107,7 +115,9 @@ export function documentRenderCapabilities(
         || (hostFacts != null && typeof hostFacts === 'object'
           && (hostFacts.lang !== undefined || hostFacts.langEastAsia !== undefined || hostFacts.langBidi !== undefined
             || hostFacts.langScriptClass !== undefined)
-          && factsNameRunLanguage(hostFacts));
+          && factsNameRunLanguage(hostFacts))
+        || separatorCharacterNamesRunLanguage(record.control)
+        || separatorCharacterNamesRunLanguage(record.contentMark);
     }
     for (const key of Object.keys(record)) {
       const field = record[key];

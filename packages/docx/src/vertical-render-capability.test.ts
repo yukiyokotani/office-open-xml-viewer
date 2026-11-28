@@ -97,3 +97,17 @@ describe('vertical render capability', () => {
     }
   });
 });
+
+describe('reserved separator wire carriers', () => {
+  const withRun = (carrier: Record<string, unknown>) => {
+    const document = model() as unknown as Record<string, unknown>;
+    document.__noteLayoutSettings = { reservedSeparators: { endnote: { separator: carrier } } };
+    return documentRenderCapabilities(document as unknown as DocxDocumentModel).carriesRunLanguage;
+  };
+  it('reads the untagged run of the rule control and the content paragraph mark', () => {
+    expect(withRun({ rule: { control: { run: { lang: 'sr-rs' } } } })).toBe(true);
+    expect(withRun({ paragraph: { paragraph: {}, contentMark: { run: { lang: 'sr-rs' } } } })).toBe(true);
+    expect(withRun({ rule: { control: { run: { fontSize: 10 } } } })).toBe(false);
+    expect(withRun({ paragraph: { paragraph: {}, contentMark: {} } })).toBe(false);
+  });
+});

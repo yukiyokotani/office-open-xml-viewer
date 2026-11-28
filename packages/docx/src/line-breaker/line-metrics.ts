@@ -383,7 +383,7 @@ export function paragraphMarkLineMetrics(
     const bold = markWeight >= 600;
     const italic = markStyle === 'italic';
     const ascii = effectiveMarkShapeInput?.fonts.ascii ?? para.defaultFontFamily ?? authoredFamily;
-    const shaped = textLayoutService.shape({
+    const shapeRequest: { -readonly [K in keyof Parameters<TextLayoutService['shape']>[0]]: Parameters<TextLayoutService['shape']>[0][K] } = {
       text: markProbe,
       fontSizePt: fs * scale,
       fonts: effectiveMarkShapeInput?.fonts ?? {
@@ -399,13 +399,22 @@ export function paragraphMarkLineMetrics(
       complexScript: forceCs,
       fontHint: effectiveMarkShapeInput?.fontHint,
       eastAsiaLanguage: effectiveMarkShapeInput?.eastAsiaLanguage,
-      language: effectiveMarkShapeInput?.language,
-      complexScriptLanguage: effectiveMarkShapeInput?.complexScriptLanguage,
-      canvasEastAsiaLanguage: effectiveMarkShapeInput?.canvasEastAsiaLanguage,
-      scriptClassLanguage: effectiveMarkShapeInput?.scriptClassLanguage,
       kerning: effectiveMarkShapeInput?.kerning,
       measure: true,
-    });
+    };
+    // Language facts ride the request only where the mark names them, so an
+    // untagged paragraph's request keeps its base shape.
+    if (effectiveMarkShapeInput?.language !== undefined) shapeRequest.language = effectiveMarkShapeInput.language;
+    if (effectiveMarkShapeInput?.complexScriptLanguage !== undefined) {
+      shapeRequest.complexScriptLanguage = effectiveMarkShapeInput.complexScriptLanguage;
+    }
+    if (effectiveMarkShapeInput?.canvasEastAsiaLanguage !== undefined) {
+      shapeRequest.canvasEastAsiaLanguage = effectiveMarkShapeInput.canvasEastAsiaLanguage;
+    }
+    if (effectiveMarkShapeInput?.scriptClassLanguage !== undefined) {
+      shapeRequest.scriptClassLanguage = effectiveMarkShapeInput.scriptClassLanguage;
+    }
+    const shaped = textLayoutService.shape(shapeRequest);
     const selectedFont = shaped.spans[0]?.font;
     // The paragraph mark has no visible run, but Canvas selects its probe
     // through the same CSS face tuple as text. Resolve against the complete
