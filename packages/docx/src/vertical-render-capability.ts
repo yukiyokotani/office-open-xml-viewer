@@ -44,7 +44,7 @@ function factsNameRunLanguage(facts: unknown): boolean {
  * before languages: such a document is laid out on the main thread. The
  * main-thread layout source adapter takes the same early answer and collects
  * the language fact from the paragraphs it acquires
- * (run-language-capability.ts paragraphNamesRunLanguage).
+ * (run-language-capability.ts paragraphFactsNameRunLanguage and runNamesLanguage).
  *
  * Each object is visited once (identity set): a subtree shared by several
  * parents in a caller-owned compatibility model costs one visit, and a cyclic

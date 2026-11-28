@@ -33,7 +33,8 @@ const LANGUAGE_SLOTS: readonly FontScriptSlot[] = ['ascii', 'eastAsia', 'complex
  * fact is collected by the one capability walk in vertical-render-capability.ts
  * (documentRenderCapabilities), which calls this only for run objects and
  * run-property facts, or, where that walk stopped at a vertical section,
- * from the acquired paragraphs ({@link paragraphNamesRunLanguage}).
+ * from the acquired paragraphs ({@link paragraphFactsNameRunLanguage},
+ * {@link runNamesLanguage}).
  */
 export function recordNamesRunLanguage(record: Record<string, unknown>): boolean {
   const language = unwrap(record.lang);
@@ -58,28 +59,31 @@ const factsName = (facts: unknown): boolean => facts !== null && typeof facts ==
   && !Array.isArray(facts) && recordNamesRunLanguage(facts as Record<string, unknown>);
 
 /**
- * Whether one paragraph names a run language shaping would hand to Canvas
- * `lang`: its runs (text and field), the facts of its paragraph mark, of its
- * numbering level and of each inline object host, the records the capability
- * walk reads (vertical-render-capability.ts). Main-thread source acquisition
- * calls it per acquired paragraph (text-box stories are paragraphs of their
+ * Whether the facts one paragraph holds outside its runs name a run
+ * language shaping would hand to Canvas `lang`: those of its paragraph mark
+ * and of its numbering level, records the capability walk reads
+ * (vertical-render-capability.ts). With {@link runNamesLanguage} for each
+ * run, main-thread source acquisition takes the document's language fact
+ * from the paragraphs it acquires (text-box stories are paragraphs of their
  * own) only where that walk stopped at a vertical section, as the
  * vertical-only walk did before languages, so the walk does not continue
- * through the text for the language fact alone.
+ * through the text for the language fact alone. The runs are classified in
+ * acquisition's own iteration over them, never in a pass of their own.
  */
-export function paragraphNamesRunLanguage(source: object): boolean {
+export function paragraphFactsNameRunLanguage(source: object): boolean {
   const paragraph = source as Readonly<Record<string, unknown>>;
   if (factsName(paragraph.paragraphMarkFontFacts)) return true;
   const numbering = paragraph.numbering;
-  if (numbering !== null && typeof numbering === 'object'
-    && factsName((numbering as Record<string, unknown>).fontFacts)) return true;
-  const runs = paragraph.runs;
-  if (!Array.isArray(runs)) return false;
-  for (const run of runs as readonly unknown[]) {
-    if (run === null || typeof run !== 'object') continue;
-    const record = run as Record<string, unknown>;
-    if (typeof record.type === 'string' && LANGUAGE_RUN_TYPES.has(record.type)
-      ? recordNamesRunLanguage(record) : factsName(record.__inlineObjectFontFacts)) return true;
-  }
-  return false;
+  return numbering !== null && typeof numbering === 'object'
+    && factsName((numbering as Record<string, unknown>).fontFacts);
+}
+
+/** Whether one run of a paragraph names such a language: a text or field
+ * run its own properties, any other run the facts of its inline object host
+ * (see {@link paragraphFactsNameRunLanguage}). */
+export function runNamesLanguage(run: unknown): boolean {
+  if (run === null || typeof run !== 'object') return false;
+  const record = run as Record<string, unknown>;
+  return typeof record.type === 'string' && LANGUAGE_RUN_TYPES.has(record.type)
+    ? recordNamesRunLanguage(record) : factsName(record.__inlineObjectFontFacts);
 }

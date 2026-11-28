@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 // Text records the capability walk visits (it classifies every record it
 // visits with this predicate).
-const walkedTextRecords = vi.hoisted(() => ({ count: 0 }));
+const walkedTextRecords = vi.hoisted(() => ({ count: 0, classifiedRuns: 0, paragraphFacts: 0 }));
 vi.mock('./run-language-capability.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./run-language-capability.js')>();
   return {
@@ -10,10 +10,22 @@ vi.mock('./run-language-capability.js', async (importOriginal) => {
       if (record.type === 'text') walkedTextRecords.count += 1;
       return original.isLanguageRunRecord(record);
     },
+    // Acquisition-side classification: one call per run, made in the
+    // adapter's own iteration over a paragraph's runs; the paragraph-level
+    // predicate reads no run.
+    runNamesLanguage: (run: unknown) => {
+      walkedTextRecords.classifiedRuns += 1;
+      return original.runNamesLanguage(run);
+    },
+    paragraphFactsNameRunLanguage: (source: object) => {
+      walkedTextRecords.paragraphFacts += 1;
+      return original.paragraphFactsNameRunLanguage(source);
+    },
   };
 });
 import { documentRenderCapabilities } from './vertical-render-capability.js';
-import { layoutSourceModelAdapter } from './layout-source-model-adapter.js';
+import { layoutSourceModelAdapter, layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
+import { paragraphFactsNameRunLanguage } from './run-language-capability.js';
 import type { DocxDocumentModel } from './types.js';
 
 const model = (value: unknown) => value as DocxDocumentModel;
@@ -98,14 +110,37 @@ describe('run-language capability', () => {
       headers: { default: null, first: null, even: null },
       footers: { default: null, first: null, even: null },
     });
-    walkedTextRecords.count = 0;
+    const reset = () => Object.assign(walkedTextRecords, { count: 0, classifiedRuns: 0, paragraphFacts: 0 });
+    reset();
     const untagged = layoutSourceModelAdapter(document(text())).source;
     expect(untagged.requiresDomVerticalGlyphLayout).toBe(true);
     expect(untagged.carriesRunLanguage).toBe(false);
-    expect(walkedTextRecords.count).toBe(0);
+    // The walker visits no text after the vertical exit, and acquisition
+    // classifies each run once, as its iteration over the runs reaches it:
+    // no pass over the runs beyond those made before languages.
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 10_001, paragraphFacts: 10_001 });
+    reset();
     const tagged = layoutSourceModelAdapter(document(text({ lang: 'sr-rs' }))).source;
     expect(tagged.requiresDomVerticalGlyphLayout).toBe(true);
     expect(tagged.carriesRunLanguage).toBe(true);
     expect(walkedTextRecords.count).toBe(0);
+    expect(walkedTextRecords.classifiedRuns).toBe(10_001);
+    // Once the fact holds, no later run is classified.
+    reset();
+    const first = document(text());
+    (first.body[0] as unknown as { runs: unknown[] }).runs = [text({ langBidi: 'ar-sa' }), text()];
+    expect(layoutSourceModelAdapter(first).source.carriesRunLanguage).toBe(true);
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 1, paragraphFacts: 1 });
+    // A caller that already holds both facts (the render worker) makes no
+    // classification at all: the acquisition iteration is the one before languages.
+    reset();
+    expect(layoutSourceModelAdapterFromOwnedModel(document(text()), document(text()),
+      { requiresDomVerticalGlyphLayout: true, carriesRunLanguage: false }).source.carriesRunLanguage).toBe(false);
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 0, paragraphFacts: 0 });
+    // The paragraph-level predicate reads the mark and numbering facts, never the runs.
+    const guarded = Object.defineProperty({ paragraphMarkFontFacts: null, numbering: null }, 'runs', {
+      get: () => { throw new Error('runs read'); },
+    });
+    expect(paragraphFactsNameRunLanguage(guarded)).toBe(false);
   });
 });

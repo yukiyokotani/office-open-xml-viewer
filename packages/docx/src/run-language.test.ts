@@ -88,16 +88,30 @@ vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
     },
   };
 });
+// The suffixes the production cross-run kinsoku retraction requeues.
+const kinsokuTails = vi.hoisted(() => ({ tails: [] as Array<{ text: string; measuredWidth: number }> }));
+vi.mock('./line-breaker/kinsoku.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./line-breaker/kinsoku.js')>();
+  return {
+    ...original,
+    retractLeadingKinsoku: (...args: Parameters<typeof original.retractLeadingKinsoku>) => {
+      const result = original.retractLeadingKinsoku(...args);
+      if (result.kind === 'retracted') kinsokuTails.tails.push({ text: result.tail.text, measuredWidth: result.tail.measuredWidth });
+      return result;
+    },
+  };
+});
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import { createFontResolver } from './layout/font-service.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { runOverlayMeasure } from './run-overlay-measure.js';
-import { canvasLanguageTag, contextualPrefixReader, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textFaceHanTableCount, textScopeScanStats, type GlyphMeasureRequest, type TextShapeSpan } from './layout/text.js';
+import { canvasLanguageTag, contextualPrefixReader, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textFaceHanTableCount, textScopeScanStats, type GlyphMeasureRequest, type TextShapeRequest, type TextShapeSpan } from './layout/text.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { buildSegments } from './line-layout.js';
-import { stretchSeaBreaks } from './line-breaker/language-parts.js';
+import { joinedPieceRequest, stretchSeaBreaks } from './line-breaker/language-parts.js';
+import { canvasFontRouteWithLanguage, type CanvasFontRoute } from '@silurus/ooxml-core';
 import type { BodyElement, DocParagraph, DocxDocumentModel, DocxTextRun, NumberingInfo, SectionProps } from './types';
 
 // ECMA-376 §17.3.2.20 w:lang — w:val governs text that is neither East Asian
@@ -776,6 +790,40 @@ describe('line flush: SEA break offsets of each applied-language stretch', () =>
   });
 });
 
+describe('joined word-boundary probe: a piece without a decision', () => {
+  const route = { familyList: '"Face"', scope: 'test', fingerprint: 'face' } as unknown as CanvasFontRoute;
+  const context = { text: 'a bc', offset: 0 };
+  const left = { text: 'a ', substituteContext: context } as unknown as TextShapeRequest;
+  const right = (pin: TextShapeRequest['canvasLanguagePin']) =>
+    ({ text: 'bc', substituteContext: { ...context, offset: 2 }, language: 'sr-rs', canvasLanguagePin: pin }) as unknown as TextShapeRequest;
+
+  it('joins as the withheld decision on a withheld route, keeping the other piece\'s later decisions', () => {
+    const tagged = right({ group: 'latin', route: 'face', lang: null, parts: [{ end: 3, lang: null }, { end: 4, lang: 'sr-rs' }] });
+    const pin = joinedPieceRequest(left, tagged, 'a bc', { fontRoute: route, script: 'ascii' })?.canvasLanguagePin;
+    expect(pin).toEqual({ group: 'latin', route: 'face', lang: null,
+      parts: [{ end: 2, lang: null }, { end: 3, lang: null }, { end: 4, lang: 'sr-rs' }] });
+    // The inverse order: the untagged piece follows the tagged one.
+    const first = { ...tagged, text: 'a ', substituteContext: context,
+      canvasLanguagePin: { group: 'latin', route: 'face', lang: 'sr-rs', parts: [{ end: 1, lang: 'sr-rs' }, { end: 4, lang: null }] } } as TextShapeRequest;
+    const second = { text: 'bc', substituteContext: { ...context, offset: 2 } } as unknown as TextShapeRequest;
+    expect(joinedPieceRequest(first, second, 'a bc', { fontRoute: route, script: 'ascii' })?.canvasLanguagePin?.parts)
+      .toEqual([{ end: 1, lang: 'sr-rs' }, { end: 2, lang: null }, { end: 4, lang: null }]);
+  });
+
+  it('declines beside an admitted language, another route or another slot group', () => {
+    const admitted = right({ group: 'latin', route: 'face', lang: 'sr-rs' });
+    expect(joinedPieceRequest(left, admitted, 'a bc', { fontRoute: canvasFontRouteWithLanguage(route, 'sr-rs'), script: 'ascii' }))
+      .toBeUndefined();
+    const withheld = right({ group: 'latin', route: 'face', lang: null });
+    expect(joinedPieceRequest(left, withheld, 'a bc', { fontRoute: { ...route, fingerprint: 'other' }, script: 'ascii' }))
+      .toBeUndefined();
+    expect(joinedPieceRequest(left, withheld, 'a bc', { fontRoute: route, script: 'eastAsia' })).toBeUndefined();
+    // Neither piece retains a decision (text without languages): as before.
+    expect(joinedPieceRequest(left, { ...left, text: 'bc' }, 'a bc', { fontRoute: route, script: 'ascii' }))
+      .toEqual({ ...left, text: 'a bc' });
+  });
+});
+
 describe('Canvas lang at measure and paint', () => {
   const FONT_PX = 20;
   function recordingCanvas() {
@@ -1348,6 +1396,44 @@ describe('Canvas lang at measure and paint', () => {
     expect(await placed([run('a b', { ...size, lang: 'sr-rs' }), run('ж', { ...size, lang: 'ru-ru' })])).toEqual([
       ['a ', 0, 'sr-rs'], ['b', 8, 'sr-rs'], ['ж', 12, 'inherit'],
     ]);
+  });
+
+  it('keeps a word-boundary kerning pair between a withheld language and untagged text', async () => {
+    // A face kerning the 'a␣' + 'b' boundary by −2 pt, on a route whose
+    // named families draw nothing: sr-rs is withheld there, so both pieces
+    // paint in 'inherit' and the pair is that of untagged text.
+    const placed = async (runs: DocxTextRun[]) => {
+      const { canvas, ctx, draws } = recordingCanvas();
+      const measure = ctx.measureText;
+      ctx.measureText = function (this: typeof ctx, s: string) {
+        const metrics = measure.call(this, s);
+        const p = parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? String(FONT_PX));
+        const pairs = this.fontKerning === 'none' ? 0 : s.split(/ [b\u0436]/).length - 1;
+        return { ...metrics, width: metrics.width - pairs * 0.2 * p } as TextMetrics;
+      };
+      const document = documentOf(runs);
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 600 });
+      return draws.map(draw => [draw.text, draw.x, draw.lang]);
+    };
+    const face = { fontSize: 10, kerning: 1, fontFamily: 'Fallback Face' };
+    const untagged = await placed([run('a ', face), run('b', face)]);
+    expect(untagged).toEqual([['a ', 0, 'inherit'], ['b', 8, 'inherit']]);
+    // A withheld language on either side of the seam, the other untagged.
+    expect(await placed([run('a ', { ...face, lang: 'sr-rs' }), run('b', face)])).toEqual(untagged);
+    expect(await placed([run('a ', face), run('b', { ...face, lang: 'sr-rs' })])).toEqual(untagged);
+    // The tagged piece's retained decisions elsewhere in the probe stay its
+    // own: 'ж' (which only a fallback draws) is withheld at the seam, the
+    // later Serbian 'c' of the same piece admitted (narrower forms).
+    const admitting = { fontSize: 10, kerning: 1 };
+    expect(await placed([run('a ', admitting), run('\u0436', { ...admitting, lang: 'ru-ru' }),
+      run('c', { ...admitting, lang: 'sr-rs' })]))
+      .toEqual([['a ', 0, 'inherit'], ['\u0436', 8, 'inherit'], ['c', 13, 'sr-rs']]);
+    // An admitted language beside untagged text: the joined probe cannot
+    // carry both states, so no pair is charged in either order.
+    expect(await placed([run('a ', { ...admitting, lang: 'sr-rs' }), run('b', admitting)]))
+      .toEqual([['a ', 0, 'sr-rs'], ['b', 8, 'inherit']]);
+    expect(await placed([run('a ', admitting), run('b', { ...admitting, lang: 'sr-rs' })]))
+      .toEqual([['a ', 0, 'inherit'], ['b', 10, 'sr-rs']]);
   });
 
   it('breaks lines across admitted language seams as untagged text in every layout mode', async () => {
@@ -1985,5 +2071,27 @@ describe('Canvas lang at measure and paint', () => {
     expect(position(seamed.draws, 'd')).toBeCloseTo(position(coloured.draws, 'd'), 6);
     // 'c' (8) and two half cells (5 each).
     expect(position(coloured.draws, 'd')).toBeCloseTo(18, 6);
+  });
+
+  it('measures a kinsoku-retracted suffix\'s balanced spaces at the suffix\'s own ranges', async () => {
+    // Width balance on a fixed Russian East Asian axis, a Serbian-to-Russian
+    // seam between the two trailing spaces of 'ab␣␣', and a line-start
+    // forbidden '）' that cannot hang: the production cross-run retraction
+    // moves 'b␣␣' to the next line. Each space replaces its own range's
+    // natural advance, read at the suffix's offset in the run context.
+    const fixedCell = { langEastAsia: 'ru-ru', fontSize: 10 };
+    const tails = async (forbidden: DocxTextRun) => {
+      kinsokuTails.tails.length = 0;
+      const { canvas } = recordingCanvas();
+      const document = documentOf([run('ab ', { ...fixedCell, lang: 'sr-rs' }), run(' ', { ...fixedCell, lang: 'ru-ru' }), forbidden]);
+      document.section.pageWidth = 12;
+      (document.body[0] as unknown as { overflowPunct: boolean }).overflowPunct = false;
+      (document as unknown as { settings: unknown }).settings = { balanceSingleByteDoubleByteWidth: true };
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 12 });
+      return kinsokuTails.tails.map(({ text, measuredWidth }) => [text, measuredWidth]);
+    };
+    // 'b' (Serbian, 4) and two half cells (2.5 each).
+    expect(await tails(run('\uff09\u6f22', { ...fixedCell, color: '#ff0000' }))).toEqual([['b  ', 9]]);
+    expect(await tails(run('\uff09\u6f22', fixedCell))).toEqual([['b  ', 9]]);
   });
 });

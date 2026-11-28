@@ -1,5 +1,5 @@
 import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
-import { canvasLanguagePinAt, languageRangeIndex, type CanvasLanguagePin, type TextShapeRequest } from '../layout/text.js';
+import { canvasLanguagePinAt, languageRangeIndex, languageSlotGroup, type CanvasLanguagePin, type TextShapeRequest } from '../layout/text.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
 import type { SequenceLanguageRange } from './text-sequence.js';
 
@@ -163,18 +163,37 @@ function pinPartsIn(pin: CanvasLanguagePin, start: number, end: number): Readonl
  * stretches in `left`'s language and charge the difference as a pair.
  * Where neither piece holds several decisions and both retain the same one
  * (always, without languages) this is `left` with the joined text, as
- * before languages. Undefined where the pieces retain decisions of
- * different slot groups or routes, which one probe cannot carry: the caller
- * declines the pair. */
+ * before languages. A piece retaining no decision (text naming no language
+ * for its slot) shapes without a Canvas language, which is the withheld
+ * decision: next to a piece whose decisions were proved on the route both
+ * meet at (`seamPiece`, the right piece, whose first character's route the
+ * caller has proved equal to the left piece's last one), and which applies
+ * no language there, it joins as that withheld decision, so a valid pair
+ * beside untagged text is kept; the other piece's retained decisions
+ * elsewhere in the probe are kept too. Undefined where the pieces retain
+ * decisions of different slot groups or routes, or where a piece without a
+ * decision meets an admitted language, which one probe cannot carry: the
+ * caller declines the pair. */
 export function joinedPieceRequest(
   left: Readonly<TextShapeRequest>,
   right: Readonly<TextShapeRequest>,
   text: string,
+  seamPiece: Pick<LayoutTextSeg, 'fontRoute' | 'script'>,
 ): TextShapeRequest | undefined {
-  const lp = left.canvasLanguagePin;
-  const rp = right.canvasLanguagePin;
+  let lp = left.canvasLanguagePin;
+  let rp = right.canvasLanguagePin;
   if (lp === rp || (!lp?.parts && !rp?.parts && lp?.lang === rp?.lang
     && lp?.group === rp?.group && lp?.route === rp?.route)) return { ...left, text };
+  if (!lp !== !rp) {
+    // Only reached for text naming a language on one side of the seam.
+    const pin = (lp ?? rp)!;
+    const route = seamPiece.fontRoute;
+    if (!route || route.lang !== undefined || pin.route !== route.fingerprint
+      || !seamPiece.script || pin.group !== languageSlotGroup(seamPiece.script)) return undefined;
+    const withheld: CanvasLanguagePin = { group: pin.group, route: pin.route, lang: null };
+    if (lp) rp = withheld;
+    else lp = withheld;
+  }
   if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route) return undefined;
   const start = left.substituteContext?.offset ?? 0;
   const seam = start + left.text.length;

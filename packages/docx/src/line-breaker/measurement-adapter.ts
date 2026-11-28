@@ -256,7 +256,7 @@ export class LineMeasurementAdapter {
       fontSizePt: calcEffectiveFontPx(right, this.scale), measure: true, clusterGeometry: false });
     // The joined probe shapes each piece's text in that piece's retained
     // language state, as the two isolated measurements below do.
-    const pair = joinedPieceRequest(l, r, left.text + right.text);
+    const pair = joinedPieceRequest(l, r, left.text + right.text, right);
     if (!pair) return 0;
     const joined = measure({ ...pair,
       registeredLatinPieceText: undefined,

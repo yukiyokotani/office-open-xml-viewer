@@ -1701,6 +1701,12 @@ export function performStrNaturalAdvance(
       Math.max(0, start),
       Math.max(0, start) + text.length,
     ),
+    // A suffix whose spaces take per-range width-balance corrections
+    // (text crossing language ranges) reads them at its own run-context
+    // offset, so its request is rebased to the slice. (Other segments, all
+    // text without languages, measure as before languages.)
+    ...(s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest
+      ? { textShapeRequest: sliceTextShapeRequest(s.textShapeRequest, start, start + text.length) } : {}),
   };
   const leading = start <= 0 && text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0;
   if (s.textLayoutService && s.textShapeRequest) {

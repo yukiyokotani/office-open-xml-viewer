@@ -481,6 +481,11 @@ function measureTextRange(
               cluster.range.start,
               cluster.range.end,
             ),
+            // Per-range width-balance corrections (text crossing language
+            // ranges) are read at the cluster's own run-context offset.
+            ...(candidate.widthBalanceSpaceAdjustmentParts && candidate.textShapeRequest
+              ? { textShapeRequest: sliceTextShapeRequest(candidate.textShapeRequest, cluster.range.start, cluster.range.end) }
+              : {}),
           },
           cluster.advancePt,
           characterGrid,

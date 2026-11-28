@@ -44,7 +44,7 @@ import { sourceKey } from './layout/source-key.js';
 import type { BodyElement, DocNote } from './types.js';
 import type { SourceRef } from './layout/types.js';
 import { documentRenderCapabilities, type DocumentRenderCapabilities } from './vertical-render-capability.js';
-import { paragraphNamesRunLanguage } from './run-language-capability.js';
+import { paragraphFactsNameRunLanguage, runNamesLanguage } from './run-language-capability.js';
 import { defaultSectionGeometry } from './layout/context.js';
 
 /** The public compatibility model and the sealed layout source are separate
@@ -532,8 +532,9 @@ function buildLayoutSourceModelAdapter(
   // One model walk yields both facts (vertical-render-capability.ts). It
   // stops at a vertical section, as the vertical-only walk did before
   // languages; the language fact of such a document is then collected from
-  // the paragraphs acquired below (paragraphNamesRunLanguage), which this
-  // adapter visits anyway, rather than by walking on through its text.
+  // the paragraphs acquired below, each run classified in the iteration over
+  // its runs this adapter makes anyway (paragraphFactsNameRunLanguage,
+  // runNamesLanguage), rather than by walking on through its text.
   const walked = capabilities ?? documentRenderCapabilities(privateDocument, { stopOnVerticalLayout: true });
   const { requiresDomVerticalGlyphLayout } = walked;
   let carriesRunLanguage: boolean | undefined = walked.carriesRunLanguage;
@@ -574,16 +575,28 @@ function buildLayoutSourceModelAdapter(
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
     if (collectRunLanguage && !carriesRunLanguage) {
-      carriesRunLanguage = paragraphNamesRunLanguage(paragraph);
+      carriesRunLanguage = paragraphFactsNameRunLanguage(paragraph);
     }
     let publicRunIndex = 0;
-    const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
+    const publicAnchorBridge = (run: (typeof retained.runs)[number], authoredRunIndex: number) => {
       if (run.type === 'unavailableDrawing') return null;
       const publicRun = paragraph.runs[publicRunIndex++];
       return publicRun
         ? privateInput.bodyModelGateway.publicAnchorBridge(publicRun, source, authoredRunIndex)
         : null;
-    });
+    };
+    // The language fact, where it is still open, is read from each public run
+    // as this one iteration reaches it (no pass of its own); otherwise the
+    // iteration is the one before languages.
+    const publicAnchorBridges = collectRunLanguage && !carriesRunLanguage
+      ? retained.runs.map((run, authoredRunIndex) => {
+        const bridge = publicAnchorBridge(run, authoredRunIndex);
+        if (!carriesRunLanguage && run.type !== 'unavailableDrawing') {
+          carriesRunLanguage = runNamesLanguage(paragraph.runs[publicRunIndex - 1]);
+        }
+        return bridge;
+      })
+      : retained.runs.map(publicAnchorBridge);
     paragraphFacts.push(Object.freeze({
       source: deepFreezePlainData({ ...source, path: [...source.path] }),
       publicAnchorBridges: Object.freeze(publicAnchorBridges),
@@ -639,11 +652,17 @@ function buildLayoutSourceModelAdapter(
       if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
       paragraphInputs.set(key, retained);
       if (collectRunLanguage && !carriesRunLanguage) {
-        carriesRunLanguage = paragraphNamesRunLanguage(retained);
+        carriesRunLanguage = paragraphFactsNameRunLanguage(retained);
       }
       paragraphFacts.push(Object.freeze({
         source: deepFreezePlainData(paragraphSource),
-        publicAnchorBridges: Object.freeze(retained.runs.map(() => null)),
+        // (The language fact, where still open, read as each run is reached.)
+        publicAnchorBridges: Object.freeze(collectRunLanguage && !carriesRunLanguage
+          ? retained.runs.map((run) => {
+            if (!carriesRunLanguage) carriesRunLanguage = runNamesLanguage(run);
+            return null;
+          })
+          : retained.runs.map(() => null)),
         numberingMarkerFallbackFontSizePt: null,
       }));
     });
