@@ -239,7 +239,9 @@ export function createLayoutServices(
         const previousKerning = canvasContext.fontKerning;
         view.font = input.font;
         canvasContext.fontKerning = input.fontKerning;
-        const previousLang = selectCanvasLanguage(canvasContext, input.lang);
+        // An untagged run neither selects nor restores a language.
+        const previousLang = input.lang === undefined
+          ? undefined : selectCanvasLanguage(canvasContext, input.lang);
         try {
           return planVerticalRunWithCapability(
             view,
@@ -254,7 +256,7 @@ export function createLayoutServices(
             input.characterAdjustmentPt,
           );
         } finally {
-          restoreCanvasLanguage(canvasContext, previousLang);
+          if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);
           view.font = previousFont;
           canvasContext.fontKerning = previousKerning;
         }

@@ -309,7 +309,7 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
   const probe = state.canvas.getContext('2d', { willReadFrequently: true });
   if (probe !== null) {
     const previousFeature = state.canvas.style.fontFeatureSettings;
-    const previousLang = selectCanvasLanguage(probe, lang);
+    const previousLang = lang === undefined ? undefined : selectCanvasLanguage(probe, lang);
     try {
       probe.font = replaceFontSize(ctx.font, `${PROBE_FONT_PX}px`);
       probe.fillStyle = '#000';
@@ -331,7 +331,7 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
       supported = false;
     } finally {
       state.canvas.style.fontFeatureSettings = previousFeature;
-      restoreCanvasLanguage(probe, previousLang);
+      if (previousLang !== undefined) restoreCanvasLanguage(probe, previousLang);
       probe.font = probe.font;
       probe.clearRect(0, 0, state.canvas.width, state.canvas.height);
       if (!wasAttached) state.canvas.remove();
