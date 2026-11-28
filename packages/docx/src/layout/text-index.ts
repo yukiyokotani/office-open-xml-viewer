@@ -108,6 +108,8 @@ interface ProjectionContext {
   readonly emittedDrawings: Set<string>;
   readonly runs: (TextRunGeometry | InlineContentGeometry)[];
   readonly sourceRuns: Map<string, Set<number>>;
+  /** The runs of `sourceRuns` that hold text (no tab or inline object). */
+  readonly sourceTextRuns: Map<string, Set<number>>;
   readonly completedParagraphSources: Set<string>;
   readonly drawings: DrawingGeometry[];
   readonly inlineResources: InlineResourceGeometry[];
@@ -126,6 +128,10 @@ interface NodeProjection {
   /** Projected inside a line's retained frame; nested stories do not apply
    * their own (paint/types.ts CanvasPaintContext.lineFramed). */
   readonly lineFramed?: true;
+  /** WORD_CELL_CONTENT_CLIP: the clip of the cell owning this paragraph. It
+   * applies to the paragraph's text and inline content, not to its VML
+   * pictures, anchored drawings or nested tables, as paint applies it. */
+  readonly cellContentClip?: ElementClipGeometry;
 }
 
 const IDENTITY_AFFINE = Object.freeze({
@@ -295,7 +301,48 @@ function projectionForEntry(
 function withClip(
   projection: NodeProjection,
   bounds: LayoutRect | undefined,
+  rects?: readonly LayoutRect[],
 ): NodeProjection {
+  if (rects) {
+    // A union clip keeps only its rectangles with area; with none left it
+    // clips everything, as the Canvas clip does.
+    const regions = rects.filter((rect) => rect.widthPt > 0 && rect.heightPt > 0);
+    if (regions.length === 0) {
+      return {
+        ...projection,
+        clips: Object.freeze([
+          ...projection.clips,
+          Object.freeze({
+            bounds: Object.freeze({ xPt: bounds?.xPt ?? 0, yPt: bounds?.yPt ?? 0, widthPt: 0, heightPt: 0 }),
+            pointToPage: projection.pointToPage,
+            rects: Object.freeze([]),
+          }),
+        ]),
+      };
+    }
+    rects = regions;
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const rect of rects) {
+      left = Math.min(left, rect.xPt);
+      top = Math.min(top, rect.yPt);
+      right = Math.max(right, rect.xPt + rect.widthPt);
+      bottom = Math.max(bottom, rect.yPt + rect.heightPt);
+    }
+    return {
+      ...projection,
+      clips: Object.freeze([
+        ...projection.clips,
+        Object.freeze({
+          bounds: Object.freeze({ xPt: left, yPt: top, widthPt: right - left, heightPt: bottom - top }),
+          pointToPage: projection.pointToPage,
+          rects: Object.freeze([...rects]),
+        }),
+      ]),
+    };
+  }
   if (!bounds) return projection;
   return {
     ...projection,
@@ -354,7 +401,9 @@ function visitTextBox(
     layoutTranslationPt: { xPt: 0, yPt: 0 },
     textBoxVerticalMode: textBox.verticalMode ?? projection.textBoxVerticalMode,
   };
-  const textBoxProjection = withClip(transformedProjection, textBox.clipBounds);
+  // As paint clips the story: to the authored text rectangles when the box
+  // has them, otherwise to its clip bounds.
+  const textBoxProjection = withClip(transformedProjection, textBox.clipBounds, textBox.clipRects);
   for (const block of textBox.story.blocks) {
     visitNode(block, textBoxProjection, context);
   }
@@ -516,7 +565,15 @@ function visitParagraph(
   projection: NodeProjection,
   context: ProjectionContext,
 ): void {
-  const paragraphProjection = withClip(projection, paragraph.clipBounds);
+  const { cellContentClip, ...unclippedProjection } = withClip(projection, paragraph.clipBounds);
+  const paragraphProjection: NodeProjection = unclippedProjection;
+  // WORD_CELL_CONTENT_CLIP: the projection of content painted under the cell clip.
+  const clippedProjection: NodeProjection = cellContentClip
+    ? { ...paragraphProjection, clips: Object.freeze([...paragraphProjection.clips, cellContentClip]) }
+    : paragraphProjection;
+  const escapingDrawingIds = new Set(cellContentClip ? paragraph.lines.flatMap((line) => line.placements.flatMap(
+    (placement) => placement.kind === 'drawing' && placement.escapesCellClip ? [placement.drawingId] : [],
+  )) : []);
   // An inline drawing is line content: it projects through its owning
   // line's frame, as paint draws it (line-frame.ts).
   const inlineDrawingLines = new Map<string, ParagraphLayout['lines'][number]>();
@@ -529,13 +586,15 @@ function visitParagraph(
   }
   const inlineDrawingProjection = (drawing: DrawingLayout): NodeProjection => {
     const line = drawing.anchorLayer ? undefined : inlineDrawingLines.get(drawing.id);
-    return line && !paragraphProjection.lineFramed && paragraph.lineFrame !== undefined
+    const base = drawing.anchorLayer || escapingDrawingIds.has(drawing.id)
+      ? paragraphProjection : clippedProjection;
+    return line && !base.lineFramed && paragraph.lineFrame !== undefined
       ? {
-          ...paragraphProjection,
+          ...base,
           lineFramed: true,
-          pointToPage: lineProjectionPointToPage(paragraph, line, paragraphProjection),
+          pointToPage: lineProjectionPointToPage(paragraph, line, base),
         }
-      : paragraphProjection;
+      : base;
   };
   const textBoxesById = new Map(
     paragraph.textBoxes.map((textBox) => [textBox.id, textBox]),
@@ -571,7 +630,7 @@ function visitParagraph(
         if (retained.kind === 'tab' || retained.kind === 'resource' || retained.kind === 'drawing') {
           const runIndex = retained.kind === 'drawing'
             ? inlineDrawingRunIndexes.get(retained.drawingId) : retained.sourceRunIndex;
-          const contentClips = paragraphProjection.clips;
+          const contentClips = retained.kind !== 'tab' && retained.escapesCellClip ? paragraphProjection.clips : clippedProjection.clips;
           const bounds = inlineContentBounds(retained, linePointToPage, contentClips);
           if (runIndex !== undefined && bounds && (retained.kind !== 'resource' || retained.resourceKind !== 'picture-bullet')) {
             if (context.collectTextRuns) {
@@ -598,7 +657,7 @@ function visitParagraph(
             context.runs.push(Object.freeze({
               placement,
               pointToPage: linePointToPage,
-              clips: paragraphProjection.clips,
+              clips: clippedProjection.clips,
               clusterBoxes: placement.clusterBoxes,
               source: paragraph.source,
               ...(paragraph.paragraphId !== undefined
@@ -615,6 +674,9 @@ function visitParagraph(
             const indices = context.sourceRuns.get(key) ?? new Set<number>();
             if (!context.sourceRuns.has(key)) context.sourceRuns.set(key, indices);
             indices.add(placement.sourceRunIndex);
+            const textIndices = context.sourceTextRuns.get(key) ?? new Set<number>();
+            if (!context.sourceTextRuns.has(key)) context.sourceTextRuns.set(key, textIndices);
+            textIndices.add(placement.sourceRunIndex);
           }
         }
       }
@@ -687,14 +749,14 @@ function visitParagraph(
         path: Object.freeze([...paragraph.source.path, entry.runIndex]),
       }),
       pointToPage: entry.pointToPage,
-      clips: paragraphProjection.clips,
+      clips: entry.placement.escapesCellClip ? paragraphProjection.clips : clippedProjection.clips,
       paintOrderIndex: paragraphProjection.paintOrderIndex,
       sourceOrder: context.drawingSourceOrder++,
     }));
   }
   for (const textBox of paragraph.textBoxes) {
     if (!ownedTextBoxIds.has(textBox.id)) {
-      visitTextBox(textBox, paragraphProjection, context);
+      visitTextBox(textBox, clippedProjection, context);
     }
   }
 }
@@ -725,6 +787,16 @@ function visitTable(
         }
         continue;
       }
+      // WORD_CELL_CONTENT_CLIP: the cell's paragraphs, not its nested tables.
+      const paragraphProjection: NodeProjection = cell.contentClipBounds
+        ? {
+            ...cellProjection,
+            cellContentClip: Object.freeze({
+              bounds: cell.contentClipBounds,
+              pointToPage: cellProjection.pointToPage,
+            }),
+          }
+        : cellProjection;
       for (const block of cell.blocks) {
         const child = block.layout;
         visitNode(child, placedChildProjection(child, {
@@ -732,7 +804,7 @@ function visitTable(
             + (child.kind === 'table' ? child.flowBounds.xPt : 0),
           yPt: cell.flowBounds.yPt + block.offsetPt
             + (child.kind === 'table' ? child.flowBounds.yPt : 0),
-        }, cellProjection), context);
+        }, child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
       }
     }
   }
@@ -830,6 +902,7 @@ function pageGeometryIndex(
     emittedDrawings: new Set(),
     runs: [],
     sourceRuns: new Map(),
+    sourceTextRuns: new Map(),
     completedParagraphSources: new Set(),
     drawings: [],
     inlineResources: [],
@@ -916,10 +989,26 @@ export function textRunSourceIndexForDocument(
 
 export interface ReviewProjectionIndex {
   readonly renderedRunIndex: ReadonlyMap<string, ReadonlySet<number>>;
+  /** The runs of `renderedRunIndex` that hold laid-out text: without the
+   * tabs and inline objects, which a range of runs covers but which are no
+   * text to stand in for content that is not laid out (a deletion). */
+  readonly textRunIndex: ReadonlyMap<string, ReadonlySet<number>>;
   readonly completedSourceKeys: ReadonlySet<string>;
   /** The pages, in order, that hold laid-out runs of each paragraph source. */
   readonly sourcePages: ReadonlyMap<string, readonly number[]>;
+  /** The runs that a paragraph crossing pages holds on more than one of
+   * them, by paragraph source then run index. `continued` lists the pages
+   * whose fragment of the run follows an earlier one (the run starts on an
+   * earlier page), `continues` those whose fragment is followed by a later
+   * one (the run ends on a later page). A paragraph repeated whole on
+   * several pages (a header) splits nothing. */
+  readonly splitRuns: SplitRunIndex;
 }
+
+export type SplitRunIndex = ReadonlyMap<string, ReadonlyMap<number, Readonly<{
+  continued: readonly number[];
+  continues: readonly number[];
+}>>>;
 
 /** Build every index needed by comment/revision projection in one canonical
  * geometry traversal. Progressive publications call this only when review data
@@ -928,8 +1017,13 @@ export function reviewProjectionIndexForDocument(
   layout: DocumentLayout,
 ): ReviewProjectionIndex {
   const renderedRunIndex = new Map<string, Set<number>>();
+  const textRunIndex = new Map<string, Set<number>>();
   const completedSourceKeys = new Set<string>();
   const sourcePages = new Map<string, number[]>();
+  const splitRuns = new Map<string, Map<number, { continued: number[]; continues: number[] }>>();
+  // Paragraphs whose last fragment so far continues: run index -> the last
+  // page that holds a fragment of it.
+  const continuing = new Map<string, Map<number, number>>();
   for (let pageIndex = 0; pageIndex < layout.pages.length; pageIndex += 1) {
     const page = pageGeometryIndex(layout, pageIndex, {
       collectTextRuns: false,
@@ -944,10 +1038,55 @@ export function reviewProjectionIndexForDocument(
       const pages = sourcePages.get(key);
       if (pages) pages.push(pageIndex);
       else sourcePages.set(key, [pageIndex]);
+      const earlier = continuing.get(key);
+      if (earlier) {
+        for (const index of pageIndices) {
+          const previousPage = earlier.get(index);
+          if (previousPage === undefined) continue;
+          const bySource = splitRuns.get(key) ?? new Map<number, { continued: number[]; continues: number[] }>();
+          if (!splitRuns.has(key)) splitRuns.set(key, bySource);
+          const split = bySource.get(index) ?? { continued: [], continues: [] };
+          if (!bySource.has(index)) bySource.set(index, split);
+          split.continued.push(pageIndex);
+          split.continues.push(previousPage);
+        }
+      }
+      if (!page.completedParagraphSources.has(key)) {
+        const held = earlier ?? new Map<number, number>();
+        if (!earlier) continuing.set(key, held);
+        for (const index of pageIndices) held.set(index, pageIndex);
+      }
     }
-    for (const key of page.completedParagraphSources) completedSourceKeys.add(key);
+    for (const [key, pageIndices] of page.sourceTextRuns) {
+      const indices = textRunIndex.get(key) ?? new Set<number>();
+      if (!textRunIndex.has(key)) textRunIndex.set(key, indices);
+      for (const index of pageIndices) indices.add(index);
+    }
+    for (const key of page.completedParagraphSources) {
+      completedSourceKeys.add(key);
+      continuing.delete(key);
+    }
   }
-  return Object.freeze({ renderedRunIndex, completedSourceKeys, sourcePages });
+  // The unit of completion in the body is the top-level block. A paragraph
+  // inside a table has ended in a prefix only when its whole table has: the
+  // paragraph of one cell ends while the row goes on in another, and the
+  // pages of the row are not settled until then. A table has ended when the
+  // body has moved on to a later top-level block.
+  let lastBodyBlock = -1;
+  const bodyBlock = (key: string): { nested: boolean; index: number } | undefined => {
+    if (!key.startsWith('body:')) return undefined;
+    const path = key.slice(key.lastIndexOf(':') + 1).split('.');
+    return { nested: path.length > 1, index: Number(path[0]) };
+  };
+  for (const key of [...sourcePages.keys(), ...completedSourceKeys]) {
+    const block = bodyBlock(key);
+    if (block && block.index > lastBodyBlock) lastBodyBlock = block.index;
+  }
+  for (const key of [...completedSourceKeys]) {
+    const block = bodyBlock(key);
+    if (block?.nested && block.index >= lastBodyBlock) completedSourceKeys.delete(key);
+  }
+  return Object.freeze({ renderedRunIndex, textRunIndex, completedSourceKeys, sourcePages, splitRuns });
 }
 
 /** Index selectable drawings and inline image/chart placements in page paint order. */

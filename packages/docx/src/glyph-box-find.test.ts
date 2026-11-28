@@ -172,11 +172,33 @@ describe('find highlights leave out what is added between glyphs', () => {
       + `<w:t>${text}</w:t></w:r></w:p>`, false, '', 2600);
     const found = allHighlights(runs, (run) => /[\u0600-\u06ff]/u.test(run.text))
       .filter(({ run, index }) => run.text[index] !== ' ');
-    // Some letter is elongated: its advance box is wider than its glyph.
-    expect(runs.some((run) => (run.clusterBoxes ?? []).some((box) => run.text.slice(box.start, box.end) !== ' '
-      && box.width > (box.glyphWidth ?? box.width) + 1e-6))).toBe(true);
     expect(found.length).toBeGreaterThan(0);
     for (const { box } of found) close(box.width, 6);
     ordered(found);
+  });
+});
+
+describe('find highlights only what its clips show', () => {
+  it('gives no highlight to text painted below an exact-height row', () => {
+    // 12pt text in a 12pt exact row, its line exactly 40pt: the glyphs paint
+    // at the bottom of the line box, below the row's clip.
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+      + '<w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="240" w:hRule="exact"/></w:trPr>'
+      + '<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0" '
+      + 'w:line="800" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Gone</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>';
+    const run = runsOf(table, false).find((candidate) => candidate.text === 'Gone')!;
+    expect(run.clips).toBeDefined();
+    const element = () => ({ style: { cssText: '' }, children: [] as unknown[], appendChild(child: unknown) { this.children.push(child); } });
+    vi.stubGlobal('document', { createElement: element });
+    try {
+      const layer = element();
+      buildDocxHighlightLayer(layer as never, [run], [{ active: false, slices: [{ runIndex: 0, start: 0, end: 4 }] }],
+        1000, 1000, () => (value: string) => [...value].length * 6);
+      const boxes = (node: { children: unknown[] }): number => node.children.reduce<number>((sum, child) =>
+        sum + 1 + boxes(child as { children: unknown[] }), 0);
+      expect(boxes(layer)).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

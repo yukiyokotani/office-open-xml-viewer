@@ -140,9 +140,9 @@ describe('reference-em text advances on a grid-fitting host', () => {
       ownerDocument: {
         createElement: () => ({ style: { cssText: '' }, dataset: {}, addEventListener() {} }),
       },
-      style: {},
       appendChild: (child: { style: { cssText: string } }) => spans.push(child),
       dataset: {},
+      style: {},
       set innerHTML(_value: string) { spans.length = 0; },
     };
     buildDocxTextLayer(layer as unknown as HTMLDivElement, [run], 600, 400);
