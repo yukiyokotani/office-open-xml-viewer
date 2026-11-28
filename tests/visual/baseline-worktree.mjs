@@ -10,7 +10,7 @@
 // specimen the candidate deletes or renames cannot be compared and stops the
 // command before the worktree is created.
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertPosixHost, isCorpusInputPath, readRegularFile, writeRegularFile } from './checked-read.mjs';
@@ -144,7 +144,8 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const anchor = (path) => {
     let ancestor = path;
     while (!exists(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
-    const { dev, ino } = lstatSync(ancestor);
+    // Follow a symlinked ancestor: Git creates the worktree in its target.
+    const { dev, ino } = statSync(ancestor);
     return `${dev}:${ino}`;
   };
   const stale = records()

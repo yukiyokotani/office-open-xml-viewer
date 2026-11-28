@@ -1409,7 +1409,11 @@ test('a locked stale registration blocks only destinations in the directory of i
     );
     // … but stops any destination created in the same directory as its
     // missing path: another spelling, or a nested path Git would create it for.
-    for (const destination of [join(scratch, 'kept'), join(scratch, 'Kept/child'), join(scratch, 'other')]) {
+    symlinkSync(scratch, join(scratch, 'elsewhere/alias'));
+    for (const destination of [
+      join(scratch, 'kept'), join(scratch, 'Kept/child'), join(scratch, 'other'),
+      join(scratch, 'elsewhere/alias/Kept/child'),
+    ]) {
       assert.throws(
         () => createBaselineWorktree({ source: candidate, destination, base: revision }),
         /stale worktree registration/,
