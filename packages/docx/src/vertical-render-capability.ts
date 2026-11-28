@@ -1,4 +1,4 @@
-import { isLanguageRunRecord, recordNamesRunLanguage } from './run-language-capability.js';
+import { recordNamesRunLanguage } from './run-language-capability.js';
 import type { DocxDocumentModel } from './types.js';
 
 const DOM_VERTICAL_PAGE_DIRECTIONS = new Set(['tbRl', 'tbRlV', 'tbLrV']);
@@ -29,8 +29,10 @@ export interface DomVerticalGlyphLayoutRequired {
 }
 
 function factsNameRunLanguage(facts: unknown): boolean {
-  return facts !== null && typeof facts === 'object' && !Array.isArray(facts)
-    && recordNamesRunLanguage(facts as Record<string, unknown>);
+  if (facts === null || typeof facts !== 'object' || Array.isArray(facts)) return false;
+  const fields = facts as Record<string, unknown>;
+  return (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
+    || fields.langScriptClass !== undefined) && recordNamesRunLanguage(fields);
 }
 
 /**
@@ -85,7 +87,11 @@ export function documentRenderCapabilities(
     // every enumerated property name.
     if (!carriesRunLanguage) {
       // (Field reads first: an object without such a field makes no call.)
-      carriesRunLanguage = (record.type !== undefined && isLanguageRunRecord(record) && recordNamesRunLanguage(record))
+      // A run is classified only when it carries a language field at all.
+      carriesRunLanguage = ((record.type === 'text' || record.type === 'field')
+          && (record.lang !== undefined || record.langEastAsia !== undefined || record.langBidi !== undefined
+            || record.langScriptClass !== undefined)
+          && recordNamesRunLanguage(record))
         || (record.paragraphMarkFontFacts !== undefined && factsNameRunLanguage(record.paragraphMarkFontFacts))
         || (record.fontFacts !== undefined && factsNameRunLanguage(record.fontFacts))
         || (record.__inlineObjectFontFacts !== undefined && factsNameRunLanguage(record.__inlineObjectFontFacts));

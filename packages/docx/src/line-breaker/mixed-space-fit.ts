@@ -327,7 +327,8 @@ function sameSpaceFace(candidate: LayoutTextSeg, reference: LayoutTextSeg): bool
   return (
     candidate.mixedSpaceAverageWidthRatio === reference.mixedSpaceAverageWidthRatio &&
     (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
-      || sameRouteFaces(candidate.fontRoute, reference.fontRoute)) &&
+      || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
+        && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
     candidate.fontFamily === reference.fontFamily &&
     candidate.fontSize === reference.fontSize &&
     candidate.bold === reference.bold &&

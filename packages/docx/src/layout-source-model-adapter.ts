@@ -584,7 +584,14 @@ function buildLayoutSourceModelAdapter(
     const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
       if (run.type === 'unavailableDrawing') return null;
       const publicRun = paragraph.runs[publicRunIndex++];
-      if (collectRunLanguage && !carriesRunLanguage) carriesRunLanguage = runNamesLanguage(publicRun);
+      if (collectRunLanguage && !carriesRunLanguage && publicRun !== undefined) {
+        // Classify only a run that carries a language field at all.
+        const fields = publicRun as Readonly<Record<string, unknown>>;
+        if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
+          || fields.langScriptClass !== undefined || fields.__inlineObjectFontFacts !== undefined) {
+          carriesRunLanguage = runNamesLanguage(publicRun);
+        }
+      }
       return publicRun
         ? privateInput.bodyModelGateway.publicAnchorBridge(publicRun, source, authoredRunIndex)
         : null;
@@ -651,7 +658,13 @@ function buildLayoutSourceModelAdapter(
         // (The language fact, where still open, read as each run is reached.)
         publicAnchorBridges: Object.freeze(collectRunLanguage && !carriesRunLanguage
           ? retained.runs.map((run) => {
-            if (!carriesRunLanguage) carriesRunLanguage = runNamesLanguage(run);
+            if (!carriesRunLanguage) {
+              const fields = run as Readonly<Record<string, unknown>>;
+              if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
+                || fields.langScriptClass !== undefined || fields.__inlineObjectFontFacts !== undefined) {
+                carriesRunLanguage = runNamesLanguage(run);
+              }
+            }
             return null;
           })
           : retained.runs.map(() => null)),

@@ -1970,8 +1970,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const contextRanges = hinted ? source.languageRanges ?? source.scopeLanguageRanges : undefined;
       const key = JSON.stringify([
         [...scopedBySlot], [...configuredBySlot], request.complexScript ?? false, request.fontHint ?? null,
-        !hinted ? null : contextRanges ? chineseRangesKey(contextRanges) : isChineseLanguage(request.eastAsiaLanguage),
-        hinted && CHINESE_CHARSET.test(eastAsiaCharset?.trim() ?? ''),
+        !hinted ? null : contextRanges ? chineseRangesKey(contextRanges)
+          : request.eastAsiaLanguage === undefined ? false : isChineseLanguage(request.eastAsiaLanguage),
+        hinted && eastAsiaCharset !== undefined && CHINESE_CHARSET.test(eastAsiaCharset.trim()),
       ]);
       // The raw run string is a Map key only once, never JSON-serialized or
       // embedded in each word key. Parent tokens and their resolved children

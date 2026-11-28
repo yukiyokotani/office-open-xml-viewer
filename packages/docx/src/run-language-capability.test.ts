@@ -118,13 +118,13 @@ describe('run-language capability', () => {
     // The walker visits no text after the vertical exit, and acquisition
     // classifies each run once, as its iteration over the runs reaches it:
     // no pass over the runs beyond those made before languages.
-    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 10_001, paragraphFacts: 10_001 });
+    expect(walkedTextRecords).toEqual({ count: 0, classifiedRuns: 0, paragraphFacts: 10_001 });
     reset();
     const tagged = layoutSourceModelAdapter(document(text({ lang: 'sr-rs' }))).source;
     expect(tagged.requiresDomVerticalGlyphLayout).toBe(true);
     expect(tagged.carriesRunLanguage).toBe(true);
     expect(walkedTextRecords.count).toBe(0);
-    expect(walkedTextRecords.classifiedRuns).toBe(10_001);
+    expect(walkedTextRecords.classifiedRuns).toBe(1);
     // Once the fact holds, no later run is classified.
     reset();
     const first = document(text());

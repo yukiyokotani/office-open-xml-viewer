@@ -103,8 +103,18 @@ export function sameGlyphRaster(request: Readonly<GlyphRasterComparisonRequest>)
   const faceFont = `${request.style} ${request.weight} ${PROBE_EM_PX}px ${quoteCssFontFamily(request.faceFamily)}`;
   const measure = sharedContext(1, PROBE_EM_PX * 2);
   if (!measure) return false;
-  const nativeWidth = probeWidth(measure, nativeFont, probe, request.baseDirection, request.route.lang);
-  const faceWidth = probeWidth(measure, faceFont, probe, request.baseDirection, request.route.lang);
+  let nativeWidth: number;
+  let faceWidth: number;
+  if (request.route.lang === undefined) {
+    // Untagged route: the direct measurements, as before languages.
+    measure.font = nativeFont;
+    nativeWidth = withDirection(measure, request.baseDirection, () => measure.measureText(probe).width);
+    measure.font = faceFont;
+    faceWidth = withDirection(measure, request.baseDirection, () => measure.measureText(probe).width);
+  } else {
+    nativeWidth = probeWidth(measure, nativeFont, probe, request.baseDirection, request.route.lang);
+    faceWidth = probeWidth(measure, faceFont, probe, request.baseDirection, request.route.lang);
+  }
   if (!(Number.isFinite(nativeWidth) && nativeWidth > 0) || nativeWidth !== faceWidth) return false;
   const rasterWidth = Math.ceil(nativeWidth + PROBE_EM_PX);
   const height = PROBE_EM_PX * 2;
