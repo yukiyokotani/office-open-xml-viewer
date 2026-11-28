@@ -127,9 +127,12 @@ const layoutXml = ({ shapes = '', type = 'blank', name = 'Blank' } = {}) => XML_
   + `<p:sldLayout ${NS} type="${type}" preserve="1"><p:cSld name="${name}">${EMPTY_TREE}${shapes}</p:spTree></p:cSld>`
   + '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>';
 
-const PRESENTATION = XML_DECL + `<p:presentation ${NS}>`
+// Slide n (1-based) is ppt/slides/slide<n>.xml; slide 1 is rId2, the theme
+// rId3, further slides rId4 and up.
+const slideRel = (n) => (n === 1 ? 'rId2' : `rId${n + 2}`);
+const presentationXml = (count) => XML_DECL + `<p:presentation ${NS}>`
   + '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
-  + '<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>'
+  + `<p:sldIdLst>${Array.from({ length: count }, (_, i) => `<p:sldId id="${256 + i}" r:id="${slideRel(i + 1)}"/>`).join('')}</p:sldIdLst>`
   + `<p:sldSz cx="${PPTX.SLIDE_W}" cy="${PPTX.SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/>`
   + `${DEFAULT_TEXT_STYLE}</p:presentation>`;
 
@@ -138,15 +141,20 @@ const PML = 'application/vnd.openxmlformats-officedocument.presentationml';
 /** extra: { parts?: { path: xml|bytes }, rels?: [[id, type, target]] from the
  * slide (rId1 is the layout), overrides?: { part: contentType }, defaults?:
  * { ext: contentType }, master?: { shapes, txStyles }, layout?: { shapes,
- * type, name }, slideBg?: '<p:bg>…', clrMapOvr?: '<a:overrideClrMapping …/>' } */
+ * type, name }, slideBg?: '<p:bg>…', clrMapOvr?: '<a:overrideClrMapping …/>',
+ * slides?: shape lists of slides 2.. (a deck; they share the layout, carry no
+ * extra relationships and use the slide's background and colour map) } */
 export function pptxPackage(shapes, extra = {}) {
-  const slide = XML_DECL + `<p:sld ${NS}><p:cSld>${extra.slideBg ?? ''}${EMPTY_TREE}${shapes.join('')}</p:spTree></p:cSld>`
+  const slideXml = (list) => XML_DECL + `<p:sld ${NS}><p:cSld>${extra.slideBg ?? ''}${EMPTY_TREE}${list.join('')}</p:spTree></p:cSld>`
     + `<p:clrMapOvr>${extra.clrMapOvr ?? '<a:masterClrMapping/>'}</p:clrMapOvr></p:sld>`;
+  const slide = slideXml(shapes);
+  const further = extra.slides ?? [];
   const types = contentTypes({
     'ppt/presentation.xml': `${PML}.presentation.main+xml`,
     'ppt/slideMasters/slideMaster1.xml': `${PML}.slideMaster+xml`,
     'ppt/slideLayouts/slideLayout1.xml': `${PML}.slideLayout+xml`,
     'ppt/slides/slide1.xml': `${PML}.slide+xml`,
+    ...Object.fromEntries(further.map((_, i) => [`ppt/slides/slide${i + 2}.xml`, `${PML}.slide+xml`])),
     'ppt/theme/theme1.xml': 'application/vnd.openxmlformats-officedocument.theme+xml',
     ...(extra.overrides ?? {}),
   });
@@ -159,8 +167,9 @@ export function pptxPackage(shapes, extra = {}) {
       ['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'],
       ['rId2', 'slide', 'slides/slide1.xml'],
       ['rId3', 'theme', 'theme/theme1.xml'],
+      ...further.map((_, i) => [slideRel(i + 2), 'slide', `slides/slide${i + 2}.xml`]),
     ]),
-    'ppt/presentation.xml': PRESENTATION,
+    'ppt/presentation.xml': presentationXml(1 + further.length),
     'ppt/slideMasters/slideMaster1.xml': masterXml(extra.master),
     'ppt/slideMasters/_rels/slideMaster1.xml.rels': relationships([
       ['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'],
@@ -170,6 +179,10 @@ export function pptxPackage(shapes, extra = {}) {
     'ppt/slideLayouts/_rels/slideLayout1.xml.rels': relationships([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
     'ppt/slides/slide1.xml': slide,
     'ppt/slides/_rels/slide1.xml.rels': relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...(extra.rels ?? [])]),
+    ...Object.fromEntries(further.flatMap((list, i) => [
+      [`ppt/slides/slide${i + 2}.xml`, slideXml(list)],
+      [`ppt/slides/_rels/slide${i + 2}.xml.rels`, relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])],
+    ])),
     'ppt/theme/theme1.xml': THEME,
     ...(extra.parts ?? {}),
   };

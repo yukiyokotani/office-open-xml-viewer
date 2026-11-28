@@ -20,7 +20,7 @@ const FONTS = {
 };
 
 /** Built-in number formats (ECMA-376 Part 1, §18.8.30) used by the corpus. */
-export const BUILTIN_NUMFMT = { 3: '#,##0', 10: '0.00%', 12: '# ?/?' };
+export const BUILTIN_NUMFMT = { 3: '#,##0', 10: '0.00%', 12: '# ?/?', 14: 'mm-dd-yy' };
 
 const colIndex = (letters) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 const splitRef = (ref) => {
