@@ -407,7 +407,9 @@ export function selfVrtInputPath({ corpus, file }) {
  * own path: a symlink anywhere below the checkout root is rejected, so the
  * baseline cannot point at copied images or at the candidate's own output. */
 function baselineLocation({ snapshot = false } = {}) {
-  const checkout = process.env.VRT_BASELINE_CHECKOUT?.trim();
+  // Keep the path as given: a directory name may end in whitespace.
+  const raw = process.env.VRT_BASELINE_CHECKOUT;
+  const checkout = raw?.trim() ? raw : undefined;
   if (snapshot) {
     if (checkout) {
       throw new Error(

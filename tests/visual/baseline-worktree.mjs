@@ -90,7 +90,7 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const destination = resolve(requested);
   let from;
   try {
-    from = realpathSync(git(source, 'rev-parse', '--show-toplevel').trim());
+    from = realpathSync(git(source, 'rev-parse', '--show-toplevel').replace(/\n$/, ''));
   } catch {
     throw new Error(`candidate checkout is not a Git checkout: ${source}`);
   }
@@ -119,7 +119,11 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const canonical = () => canonicalPath(destination);
   // A moved worktree keeps its registration at the old path; never create
   // (or later roll back) a destination Git already has registered.
-  if (registered().includes(canonical())) {
+  // A stale registration (its directory moved away) cannot be compared by
+  // identity, and a case-insensitive file system may alias it under another
+  // spelling, so compare case- and normalization-folded paths (fail closed).
+  const fold = (path) => path.normalize('NFC').toLowerCase();
+  if (registered().some((path) => fold(path) === fold(canonical()))) {
     throw new Error(`baseline worktree path is already registered with Git: ${destination}`);
   }
   let worktree;

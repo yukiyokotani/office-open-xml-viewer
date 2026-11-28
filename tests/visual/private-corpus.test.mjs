@@ -1349,3 +1349,29 @@ test('a backslash is an ordinary POSIX file-name character for baseline registra
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('the baseline command keeps path whitespace and refuses a stale registration under a case alias', () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'selfvrt-fold-')));
+  const candidate = join(scratch, 'candidate ');
+  try {
+    mkdirSync(candidate);
+    git(candidate, 'init', '--quiet');
+    writeFileSync(join(candidate, 'README'), 'x');
+    git(candidate, 'add', 'README');
+    git(candidate, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'x');
+    const revision = git(candidate, 'rev-parse', 'HEAD');
+    // A checkout whose directory name ends in a space is still a checkout.
+    const { worktree } = createBaselineWorktree({ source: candidate, destination: join(scratch, 'base '), base: revision });
+    assert.equal(worktree, join(scratch, 'base '));
+    // A stale registration spelled ÉXAMPLE refuses éxample.
+    git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'ÉXAMPLE'), revision);
+    renameSync(join(scratch, 'ÉXAMPLE'), join(scratch, 'moved'));
+    assert.throws(
+      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'éxample'), base: revision }),
+      /already registered/,
+    );
+    assert.equal(existsSync(join(scratch, 'éxample')), false);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
