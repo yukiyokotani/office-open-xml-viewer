@@ -116,8 +116,9 @@ export function documentRenderCapabilities(
           && (hostFacts.lang !== undefined || hostFacts.langEastAsia !== undefined || hostFacts.langBidi !== undefined
             || hostFacts.langScriptClass !== undefined)
           && factsNameRunLanguage(hostFacts))
-        || separatorCharacterNamesRunLanguage(record.control)
-        || separatorCharacterNamesRunLanguage(record.contentMark);
+        // (A record with neither property makes no predicate call.)
+        || (record.control !== undefined && separatorCharacterNamesRunLanguage(record.control))
+        || (record.contentMark !== undefined && separatorCharacterNamesRunLanguage(record.contentMark));
     }
     for (const key of Object.keys(record)) {
       const field = record[key];

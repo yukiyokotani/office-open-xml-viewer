@@ -2440,3 +2440,46 @@ fn padded_oversized_rfc_tag_is_normalized_once_not_per_resolution() {
     let paragraphs = paragraphs(&document.body);
     assert_eq!(paragraphs.len(), 64);
 }
+
+#[test]
+fn a_list_label_of_several_classes_naming_different_languages_carries_none() {
+    // ODF 1.3 Part 3 §20.358 Table 22: the label is one run with one font and
+    // placement, so per-range languages are not represented. A label whose
+    // characters fall in classes naming different languages carries no class
+    // language (the empty "names none" fact); one class (digits are Latin)
+    // or classes naming one language keep that language.
+    let label_language = |prefix: &str, format: &str, suffix: &str, latin: &str, asian: &str| {
+        let styles = format!(
+            r##"<text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-prefix="{prefix}" style:num-suffix="{suffix}" style:num-format="{format}"><style:text-properties {latin} {asian}/></text:list-level-style-number></text:list-style>"##
+        );
+        let document = read_fixture(Fixture {
+            styles: &styles,
+            body: r##"<text:list text:style-name="L"><text:list-item><text:p>x</text:p></text:list-item></text:list>"##,
+            ..Fixture::default()
+        });
+        let runs = text_runs(paragraphs(&document.body)[0]);
+        let label = runs[0];
+        assert!(label.list_label.is_some());
+        label.lang_script_class.clone()
+    };
+    let ja = r#"style:language-asian="ja" style:country-asian="JP""#;
+    let sr = r#"fo:language="sr" fo:country="RS""#;
+    // Mixed Asian and Latin with different languages: none (`項1г`; the
+    // digit and the Cyrillic letter are Latin, Table 22).
+    assert_eq!(label_language("項", "1", "г", sr, ja).as_deref(), Some(""));
+    // One Asian class (`第一項`).
+    assert_eq!(
+        label_language("第", "一, 二, 三, ...", "項", sr, ja).as_deref(),
+        Some("ja-JP")
+    );
+    // Latin only (the digit and the suffix are Latin).
+    assert_eq!(
+        label_language("", "1", ".", sr, ja).as_deref(),
+        Some("sr-RS")
+    );
+    // Different classes naming one language (case-insensitively) keep it.
+    assert_eq!(
+        label_language("項", "1", "г", r#"fo:language="JA" fo:country="jp""#, ja).as_deref(),
+        Some("ja-JP")
+    );
+}

@@ -976,7 +976,7 @@ impl<'a> Reader<'a> {
     /// §2.1.1), the first spelling kept. Classes naming different languages
     /// (or one naming none) leave it no one language. Bounded policy:
     /// per-range languages inside one such run are not represented.
-    fn own_text_language(
+    pub(super) fn own_text_language(
         &self,
         contexts: &[TextContext<'a>],
         context: u32,
@@ -1879,6 +1879,12 @@ impl RunProperties {
 
     /// Native size of one emitted run, excluding its text and link: the run
     /// shells and every string `text_run` copies out of the properties.
+    /// Replaces the class language with `tag` (empty: the class names none),
+    /// for text whose own classes differ from the run properties' class.
+    pub(super) fn set_class_language(&mut self, tag: &str) {
+        self.script_language = (!tag.is_empty()).then(|| Atom(Rc::from(tag)));
+    }
+
     pub fn text_run(&self) -> TextRun {
         self.text_run_regional(false)
     }
