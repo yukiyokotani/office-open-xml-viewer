@@ -115,9 +115,10 @@ function paintRetainedGlyph(
   const previousKerning = ctx.fontKerning;
   if (operation.kerning) ctx.fontKerning = operation.kerning;
   const lang = operation.fontRoute.lang;
-  const previousLang = selectCanvasLanguage(ctx, lang);
+  const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
   if (upright) {
-    saveCanvasState(ctx, lang);
+    if (lang === undefined) ctx.save();
+    else saveCanvasState(ctx, lang);
     ctx.translate(operation.origin.xPt, operation.origin.yPt);
     ctx.rotate(-Math.PI / 2);
     fillRetainedText(context, font, operation.text, 0, 0, lang);
@@ -126,7 +127,7 @@ function paintRetainedGlyph(
     fillRetainedText(context, font, operation.text, operation.origin.xPt, operation.origin.yPt, lang);
   }
   if (operation.kerning) ctx.fontKerning = previousKerning;
-  restoreCanvasLanguage(ctx, previousLang);
+  if (lang !== undefined) restoreCanvasLanguage(ctx, previousLang);
 }
 
 function paintRetainedMarkPath(

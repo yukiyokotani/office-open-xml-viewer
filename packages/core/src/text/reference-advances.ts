@@ -405,7 +405,8 @@ export function fillTextAtReference(
   lang?: string,
 ): void {
   const spacing = ctx.letterSpacing;
-  saveCanvasState(ctx, lang);
+  if (lang === undefined) ctx.save();
+  else saveCanvasState(ctx, lang);
   try {
     ctx.translate(x, y);
     ctx.scale(reference.scale, reference.scale);

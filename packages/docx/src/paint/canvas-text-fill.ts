@@ -33,6 +33,10 @@ export function fillRetainedRouteText(
   x: number,
   y: number,
 ): void {
+  if (route.lang === undefined) {
+    fillRetainedText(context, font, text, x, y);
+    return;
+  }
   const previousLang = selectCanvasLanguage(context.ctx, route.lang);
   fillRetainedText(context, font, text, x, y, route.lang);
   restoreCanvasLanguage(context.ctx, previousLang);

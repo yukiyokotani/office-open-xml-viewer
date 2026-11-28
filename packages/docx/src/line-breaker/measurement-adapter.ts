@@ -135,7 +135,9 @@ export class LineMeasurementAdapter {
    * {@link restoreCanvasLanguage} takes; a route without a language leaves
    * the context untouched. */
   private selectSegmentLanguage(segment: LayoutTextSeg): string | undefined {
-    return selectCanvasLanguage(this.context, segment.fontRoute?.lang);
+    const lang = segment.fontRoute?.lang;
+    // An untagged route takes the direct path: no language helper is called.
+    return lang === undefined ? undefined : selectCanvasLanguage(this.context, lang);
   }
 
   withSegmentKerning<T>(segment: LayoutTextSeg, measure: () => T): T {
@@ -208,7 +210,7 @@ export class LineMeasurementAdapter {
     try {
       return this.context.measureText(segment.text);
     } finally {
-      restoreCanvasLanguage(this.context, previousLang);
+      if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
       this.restoreKerning(previous);
     }
   }
@@ -315,7 +317,7 @@ export class LineMeasurementAdapter {
       this.kernedSeamPairs.set(key, pair);
       return pair * charScaleFactor(right);
     } finally {
-      restoreCanvasLanguage(this.context, previousLang);
+      if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
       this.context.font = previousFont;
       this.selectedFont = previousFont;
       this.context.fontKerning = previousKerning;
@@ -424,7 +426,7 @@ export class LineMeasurementAdapter {
     try {
       return this.context.measureText(text);
     } finally {
-      restoreCanvasLanguage(this.context, previousLang);
+      if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
       this.restoreKerning(previous);
     }
   }
@@ -455,7 +457,7 @@ export class LineMeasurementAdapter {
     try {
       return verticalRunInkExtra(text, true, this.verticalGlyphMeasurement, segment.fontRoute?.lang);
     } finally {
-      restoreCanvasLanguage(this.context, previousLang);
+      if (previousLang !== undefined) restoreCanvasLanguage(this.context, previousLang);
       this.restoreKerning(previous);
     }
   }

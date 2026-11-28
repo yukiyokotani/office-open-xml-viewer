@@ -756,6 +756,16 @@ describe('Canvas lang at measure and paint', () => {
     expect(langHelperCalls.count).toBeGreaterThan(0);
   });
 
+  it('takes the direct path for an untagged ruby base and guide: no helper call', async () => {
+    const { canvas, draws } = recordingCanvas();
+    langHelperCalls.count = 0;
+    await renderDocumentToCanvas(documentOf([run('base', {
+      ruby: { text: 'abcde', fontSizePt: FONT_PX / 2 },
+    })]), canvas, 0, { dpr: 1, width: 600 });
+    expect(draws.some(draw => draw.text.includes('a'))).toBe(true);
+    expect(langHelperCalls.count).toBe(0);
+  });
+
   it('measures overlay slices in the run language', () => {
     const calls: Array<[string, string | undefined]> = [];
     const measureForFont = (font: string, lang?: string) => {
