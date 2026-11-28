@@ -119,8 +119,10 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const records = () => {
     const list = [];
     for (const field of git(from, 'worktree', 'list', '--porcelain', '-z').split('\0')) {
-      if (field.startsWith('worktree ')) list.push({ path: field.slice('worktree '.length), prunable: false });
-      else if (field === 'prunable' || field.startsWith('prunable ')) list[list.length - 1].prunable = true;
+      if (field.startsWith('worktree ')) {
+        list.push({ path: field.slice('worktree '.length), prunable: false, locked: false });
+      } else if (field === 'prunable' || field.startsWith('prunable ')) list[list.length - 1].prunable = true;
+      else if (field === 'locked' || field.startsWith('locked ')) list[list.length - 1].locked = true;
     }
     return list;
   };
@@ -133,7 +135,14 @@ export function createBaselineWorktree({ source, destination: requested, base })
   // apart from an alias of the destination by any path comparison on a
   // case- or normalization-insensitive file system, so refuse while one
   // exists (fail closed); `git worktree prune` or moving it back clears it.
-  const stale = records().filter(({ path, prunable }) => prunable || !exists(path)).map(({ path }) => path);
+  // A locked registration (another session's, kept on purpose) is never
+  // pruned, so it cannot block every run: it only stops a destination whose
+  // case- and normalization-folded path matches it.
+  const fold = (path) => path.normalize('NFC').toLowerCase();
+  const stale = records()
+    .filter(({ path, prunable, locked }) => (prunable || !exists(path))
+      && (!locked || fold(path) === fold(canonical())))
+    .map(({ path }) => path);
   if (stale.length > 0) {
     throw new Error(
       `Git has a stale worktree registration (${stale.join(', ')}); `
