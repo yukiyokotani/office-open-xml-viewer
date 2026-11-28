@@ -712,7 +712,7 @@ describe('Canvas lang at measure and paint', () => {
       return draws.map(draw => draw.text);
     };
     expect(await drawn({})).toEqual(['\u0633\u0644\u0627\u0645']);
-    expect(await drawn({ langEastAsiaAutomatic: true })).toEqual(['\u0633\u0644\u0627\u0645']);
+    expect(await drawn({ langEastAsiaAutomatic: true } as Partial<DocxTextRun>)).toEqual(['\u0633\u0644\u0627\u0645']);
   });
 
   it('keeps Arabic joining across script-class tags that differ only in spelling', async () => {
