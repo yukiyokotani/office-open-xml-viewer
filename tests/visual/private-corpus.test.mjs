@@ -1436,17 +1436,6 @@ test('a locked stale registration blocks only destinations in the directory of i
       );
     }
     assert.equal(existsSync(join(scratch, 'elsewhere/target')), false);
-    // A dangling link at a locked registration's own path counts as missing
-    // and, being a symlink, blocks every destination too.
-    git(candidate, 'worktree', 'add', '--quiet', '--detach', join(scratch, 'leaf'), revision);
-    git(candidate, 'worktree', 'lock', join(scratch, 'leaf'));
-    renameSync(join(scratch, 'leaf'), join(scratch, 'leaf-moved'));
-    symlinkSync(join(scratch, 'elsewhere/new-parent/target'), join(scratch, 'leaf'));
-    assert.throws(
-      () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'elsewhere/new-parent/target'), base: revision }),
-      /stale worktree registration/,
-    );
-    assert.equal(existsSync(join(scratch, 'elsewhere/new-parent')), false);
     assert.throws(
       () => createBaselineWorktree({ source: candidate, destination: join(scratch, 'old-parent/kept/x'), base: revision }),
       /dangling symlink/,
@@ -1454,5 +1443,47 @@ test('a locked stale registration blocks only destinations in the directory of i
     assert.match(git(candidate, 'worktree', 'list', '--porcelain'), /Kept\n/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('a locked registration replaced by a dangling link or a file stays stale and anchored', () => {
+  for (const replacement of ['dangling-link', 'file', 'file-ancestor']) {
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'selfvrt-leaf-')));
+    const candidate = join(scratch, 'candidate');
+    try {
+      mkdirSync(candidate);
+      git(candidate, 'init', '--quiet');
+      writeFileSync(join(candidate, 'README'), 'x');
+      git(candidate, 'add', 'README');
+      git(candidate, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'x');
+      const revision = git(candidate, 'rev-parse', 'HEAD');
+      const locked = replacement === 'file-ancestor' ? join(scratch, 'parent/leaf') : join(scratch, 'leaf');
+      git(candidate, 'worktree', 'add', '--quiet', '--detach', locked, revision);
+      git(candidate, 'worktree', 'lock', locked);
+      if (replacement === 'file-ancestor') {
+        renameSync(join(scratch, 'parent'), join(scratch, 'parent-moved'));
+        writeFileSync(join(scratch, 'parent'), 'not a directory');
+      } else {
+        renameSync(locked, join(scratch, 'leaf-moved'));
+        if (replacement === 'file') writeFileSync(locked, 'not a directory');
+        else symlinkSync(join(scratch, 'elsewhere/new-parent/target'), locked);
+      }
+      // A sibling of the locked path (same existing directory) is refused; for
+      // a symlinked leaf every destination is, the link's future target too.
+      const refused = replacement === 'dangling-link'
+        ? [join(scratch, 'sibling'), join(scratch, 'elsewhere/new-parent/target')]
+        : [join(scratch, 'sibling')];
+      for (const destination of refused) {
+        assert.throws(
+          () => createBaselineWorktree({ source: candidate, destination, base: revision }),
+          /stale worktree registration/,
+          `${replacement}: ${destination}`,
+        );
+      }
+      assert.equal(existsSync(join(scratch, 'sibling')), false);
+      assert.equal(existsSync(join(scratch, 'elsewhere')), false);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   }
 });

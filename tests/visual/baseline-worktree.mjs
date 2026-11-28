@@ -156,8 +156,10 @@ export function createBaselineWorktree({ source, destination: requested, base })
   const anchor = (path) => {
     for (let ancestor = path; ; ancestor = dirname(ancestor)) {
       try {
-        const { dev, ino } = statSync(ancestor);
-        return `${dev}:${ino}`;
+        const stat = statSync(ancestor);
+        // A file where a directory was is not where Git would create anything.
+        if (stat.isDirectory()) return `${stat.dev}:${stat.ino}`;
+        if (dirname(ancestor) === ancestor) throw new Error(`no existing directory above ${path}`);
       } catch (error) {
         if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
         if (dirname(ancestor) === ancestor) throw error;
