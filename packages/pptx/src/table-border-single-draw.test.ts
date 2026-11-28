@@ -1203,6 +1203,40 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
+  it('wraps a spAutoFit growth cell like a plain one (default tab stops)', () => {
+    // A 60pt cell, 24pt rows, the 45pt default tab grid (defTabSz 571500),
+    // 10pt per character: "AA\tBBB" wraps to three 24pt lines (72pt) as a
+    // plain cell. spAutoFit must not keep it on one line (control7: spAutoFit
+    // table cells lay out like plain cells).
+    const body = (autoFit: string): TextBody => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: null, defTabSz: 571500,
+        runs: [{ type: 'text', text: 'AA\tBBB', fontSize: 20, fontFamily: 'No Reference Metrics Face' }],
+        bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit,
+    } as unknown as TextBody);
+    const paint = (autoFit: string) => {
+      const t = tableOf([[cell({ textBody: body(autoFit), borderB: ln() })], [cell({ borderB: ln() })]], [COL]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.height = 48 * EMU;
+      const recording = makeRecordingCtx();
+      renderTable(recording.ctx, t, SCALE);
+      return {
+        edges: recording.strokes.filter((st) => Math.abs(st.y1 - st.y2) < 0.5).map((st) => Math.floor(st.y1)),
+        lines: recording.texts.map(({ text, y }) => [text, Math.round(y * 10) / 10]),
+      };
+    };
+    const plain = paint('none');
+    expect(plain.edges).toEqual([72, 96]);
+    expect(plain.lines).toHaveLength(3);
+    expect(paint('sp')).toEqual(plain);
+  });
+
   it('measures an earlier-rule cell with the earlier sizing input', () => {
     // A two-column body (numCol=2) keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's

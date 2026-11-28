@@ -5271,7 +5271,14 @@ export function renderTextBody(
   // doesn't run off the side of the shape.
   const baseDoWrap = body.wrap !== 'none';
   const isSpAutoFit = body.autoFit === 'sp';
-  const doWrap = isSpAutoFit
+  // A growth-rule table cell of glyph runs keeps its authored wrap policy:
+  // spAutoFit cells lay out like plain cells in PowerPoint table cells
+  // (PowerPoint for Mac control7, see glyphLineBox below), so the shape
+  // autofit no-wrap shortcut is not applied there, in sizing or paint. A
+  // body holding an equation keeps its previous layout.
+  const growthCellWrap = paintedLineBox
+    && !body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
+  const doWrap = isSpAutoFit && !growthCellWrap
     ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber))
     : baseDoWrap;
   // ECMA-376 §20.1.10.34 numCol — distribute paragraphs across N text columns.
