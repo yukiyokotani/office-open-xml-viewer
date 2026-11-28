@@ -55,10 +55,12 @@ export function acquireCanvasGlyphContours(
         // reference-advances.ts) so contour glyphs sit on retained advances;
         // planned before the route language, as measurement plans it.
         const reference = advances?.plan(font);
-        const previousLang = selectCanvasLanguage(ctx, span.fontRoute.lang);
+        // An untagged span neither selects nor restores a language.
+        const previousLang = span.fontRoute.lang === undefined
+          ? undefined : selectCanvasLanguage(ctx, span.fontRoute.lang);
         if (reference) fillTextAtReference(ctx, reference, span.text, x, 0, span.fontRoute.lang);
         else ctx.fillText(span.text, x, 0);
-        restoreCanvasLanguage(ctx, previousLang);
+        if (previousLang !== undefined) restoreCanvasLanguage(ctx, previousLang);
         x += span.advancePt;
       }
       const w = canvas.width, h = canvas.height, stride = w + 1;

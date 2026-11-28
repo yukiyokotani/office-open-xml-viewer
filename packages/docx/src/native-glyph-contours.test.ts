@@ -1,5 +1,21 @@
 import { Canvas } from 'skia-canvas';
 import { afterEach, expect, it, vi } from 'vitest';
+
+const languageCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@silurus/ooxml-core/internal/canvas-language', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@silurus/ooxml-core/internal/canvas-language')>();
+  return {
+    ...original,
+    selectCanvasLanguage: (...args: Parameters<typeof original.selectCanvasLanguage>) => {
+      languageCalls.count += 1;
+      return original.selectCanvasLanguage(...args);
+    },
+    restoreCanvasLanguage: (...args: Parameters<typeof original.restoreCanvasLanguage>) => {
+      languageCalls.count += 1;
+      return original.restoreCanvasLanguage(...args);
+    },
+  };
+});
 import { acquireCanvasGlyphContours } from './native-glyph-contours.js';
 import type { GlyphContourRequest } from './layout/text.js';
 
@@ -19,6 +35,16 @@ it('acquires diagonal glyph edges without pixel-staircase dash arclength', () =>
     const q = contour[(i+1)%contour.length]!;
     return Math.abs(p.x-q.x) > 3 && Math.abs(p.y-q.y) > 10;
   }))).toBe(true);
+});
+
+it('selects and restores no Canvas language for an untagged span', () => {
+  vi.stubGlobal('OffscreenCanvas', Canvas);
+  languageCalls.count = 0;
+  acquireCanvasGlyphContours(request);
+  expect(languageCalls.count).toBe(0);
+  acquireCanvasGlyphContours({...request, spans: [{...request.spans[0]!,
+    fontRoute: {...request.spans[0]!.fontRoute, lang: 'ja-jp'}}]});
+  expect(languageCalls.count).toBeGreaterThan(0);
 });
 
 it('releases its bounded surface on contour-work failure and reports unresolvable ink', () => {
