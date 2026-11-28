@@ -1,3 +1,5 @@
+import { sharedCategoriesNumeric } from './category-spacing.js';
+import { recordDerivedCategoryFacts } from './derived-category-labels.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -18,9 +20,15 @@ export interface ParetoLayout {
   /** Reordered series whose values are the cumulative 0..1 fractions. */
   series: ChartSeries;
   categories: string[];
+  /** Provenance of `categories` (`ChartModel.categoriesNumeric`) when every
+   * label has the same; a list mixing sources records it per label instead
+   * (`categoryNumericAt`). */
+  categoriesNumeric: boolean | undefined;
 }
 
 export interface ParetoLayoutOptions {
+  /** `categoriesNumeric` of the `chartCategories` argument. */
+  chartCategoriesNumeric?: boolean;
   /** Owner-backed Pareto bars sort frequencies; a standalone paretoLine does not. */
   sortDescending?: boolean;
   /** ChartEx aggregation preserves named categories lacking a numeric point. */
@@ -113,8 +121,23 @@ export function planParetoLayout(
   const newIndexBySource = new Map(
     sourceIndices.map((sourceIndex, newIndex) => [sourceIndex, newIndex]),
   );
-  const categories = sourceIndices.map(index => series.categories?.[index]
-    ?? chartCategories[index] ?? String(index + 1));
+  // Each label comes from the series' own list, else the chart's (else the
+  // generated index) and keeps the provenance of the list it came from. A
+  // uniform result is the list flag; a mixed one is recorded per label
+  // beside the list (derived-category-labels.ts).
+  const chartNumeric = sharedCategoriesNumeric(options.chartCategoriesNumeric, series);
+  const labelNumeric: (boolean | undefined)[] = [];
+  const categories = sourceIndices.map(index => {
+    const own = series.categories?.[index];
+    if (own != null) { labelNumeric.push(series.categoriesNumeric === true ? true : undefined); return own; }
+    const shared = chartCategories[index];
+    if (shared != null) { labelNumeric.push(chartNumeric === true ? true : undefined); return shared; }
+    labelNumeric.push(undefined);
+    return String(index + 1);
+  });
+  const uniform = labelNumeric.every(flag => flag === labelNumeric[0]);
+  const categoriesNumeric = uniform ? labelNumeric[0] : undefined;
+  if (!uniform) recordDerivedCategoryFacts(categories, { numeric: labelNumeric });
   const values = sourceIndices.map(index => {
     const value = series.values[index];
     return value != null && Number.isFinite(value) && value >= 0 ? value : null;
@@ -132,6 +155,7 @@ export function planParetoLayout(
   const reordered = {
     ...series,
     categories,
+    categoriesNumeric,
     catFormatCodes: reorderNullable(series.catFormatCodes, sourceIndices),
     dataPointColors: reorderNullable(series.dataPointColors, sourceIndices),
     dataLabelColors: reorderNullable(series.dataLabelColors, sourceIndices),
@@ -148,6 +172,7 @@ export function planParetoLayout(
   return {
     points,
     categories,
+    categoriesNumeric,
     orderedSeries: {
       ...reordered,
       values,

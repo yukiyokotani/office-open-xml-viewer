@@ -4,6 +4,7 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart';
+import { sharedCategoriesNumeric } from './category-spacing.js';
 
 interface VisibilityPlan {
   keep: number[];
@@ -200,7 +201,7 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
       ...chart,
       series: chart.series.flatMap((series, seriesIndex) => {
         const effective = series.categories == null
-          ? { ...series, categories: chart.categories }
+          ? { ...series, categories: chart.categories, categoriesNumeric: sharedCategoriesNumeric(chart.categoriesNumeric, series) }
           : series;
         const hidden = effective.sourceHidden;
         const plan = hidden && makeVisibilityPlan(hidden, pointCount(effective));
@@ -246,13 +247,23 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
     const mapped = categoryPlan.remap[index];
     return mapped >= 0 ? [mapped] : [];
   });
+  const categories = select(chart.categories, categoryPlan) ?? [];
+  // A series without its own list may state the provenance of the shared
+  // list it reads (`sharedCategoriesNumeric`). When filtering leaves no
+  // shared list, that statement has nothing to refer to and is dropped, so
+  // it cannot attach to whichever list the renderer falls back to.
+  const projectedSeries = categories.length === 0 && chart.categories.length > 0
+    ? series.map(entry => entry.categories == null && entry.categoriesNumeric !== undefined
+      ? { ...entry, categoriesNumeric: undefined }
+      : entry)
+    : series;
   return {
     ...chart,
-    categories: select(chart.categories, categoryPlan) ?? [],
+    categories,
     categoryLevels: chart.categoryLevels?.map(level => select(level, categoryPlan) ?? []),
     categorySourceHidden: select(chart.categorySourceHidden, categoryPlan),
     subtotalIndices,
-    series,
+    series: projectedSeries,
     plotGroups,
   };
 }

@@ -1,6 +1,7 @@
 // Classic chart trendline helpers.
 import type { ChartModel, ChartRect, ChartSeries, ChartTrendline } from '../../types/chart';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { formatChartVal, formatChartValLabel, joinLabelText } from '../chart-number-format.js';
+import type { ChartLabelSource, ChartLabelText } from '../chart-number-format.js';
 import { fitTrendline, linearTrendlineStats } from '../axis-scale.js';
 import { chartTextFontSizePx } from '../layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data-label.js';
@@ -25,9 +26,9 @@ export interface TrendlineLabelContext {
 }
 
 
-function compactTrendlineNumber(value: number, formatCode?: string | null): string {
+function compactTrendlineNumber(value: number, formatCode?: string | null): ChartLabelSource {
   if (formatCode && formatCode.trim().toLowerCase() !== 'general') {
-    return formatChartValWithCode(value, formatCode);
+    return formatChartValLabel(value, formatCode);
   }
   return formatChartVal(Number(value.toPrecision(6)));
 }
@@ -37,20 +38,23 @@ function generatedTrendlineLabel(
   tl: ChartTrendline,
   stats: ReturnType<typeof linearTrendlineStats>,
   sourceFormatCode?: string | null,
-): string[] {
-  if (tl.labelText) return tl.labelText.split(/\r?\n/);
+): ChartLabelText[] {
+  if (tl.labelText) return tl.labelText.split(/\r?\n/).map(line => joinLabelText([line]));
   if (!stats) return [];
   const formatCode = tl.labelFormatSourceLinked === true
     ? sourceFormatCode
     : tl.labelFormatCode;
-  const lines: string[] = [];
+  // The formatted numbers keep the positions of their generated group
+  // separators, so the bounded wrapper does not break inside one.
+  const lines: ChartLabelText[] = [];
   if (tl.dispEq) {
     const sign = stats.intercept < 0 ? '−' : '+';
-    lines.push(
-      `y = ${compactTrendlineNumber(stats.slope, formatCode)}x ${sign} ${compactTrendlineNumber(Math.abs(stats.intercept), formatCode)}`,
-    );
+    lines.push(joinLabelText([
+      'y = ', compactTrendlineNumber(stats.slope, formatCode), `x ${sign} `,
+      compactTrendlineNumber(Math.abs(stats.intercept), formatCode),
+    ]));
   }
-  if (tl.dispRSqr) lines.push(`R² = ${compactTrendlineNumber(stats.rSquared, formatCode)}`);
+  if (tl.dispRSqr) lines.push(joinLabelText(['R² = ', compactTrendlineNumber(stats.rSquared, formatCode)]));
   return lines;
 }
 
@@ -64,8 +68,9 @@ function drawTrendlineLabel(
   sourceFormatCode?: string | null,
 ): void {
   if (!labelContext) return;
-  const lines = generatedTrendlineLabel(tl, stats, sourceFormatCode);
-  if (lines.length === 0) return;
+  const labelLines = generatedTrendlineLabel(tl, stats, sourceFormatCode);
+  if (labelLines.length === 0) return;
+  const lines = labelLines.map(line => line.text);
   const { chart, chartRect, plotRect } = labelContext;
   const fontPx = chartTextFontSizePx(tl.labelFontSizeHpt, ptToPx)
     ?? chartTextFontSizePx(chart.dataLabelFontSizeHpt, ptToPx)
@@ -184,7 +189,8 @@ function drawTrendlineLabel(
   // the authored R² output even though the measured box had room for both.
   const displayLines = rich ? [] : hasTextBody && !automaticNaturalBlockFits
     ? fitStyledDataLabelLines(
-        lines.join('\n'), maxTextWidth, maxTextHeight, lineHeight,
+        joinLabelText(labelLines.flatMap((line, index) => index === 0 ? [line] : ['\n', line])),
+        maxTextWidth, maxTextHeight, lineHeight,
         value => ctx.measureText(value).width, textStyle,
       )
     : lines;
