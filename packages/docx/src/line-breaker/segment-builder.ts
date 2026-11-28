@@ -1506,7 +1506,7 @@ function pushLanguagePiece(
     style,
     complexScript: cs,
     fontHint: r.fontHint,
-    eastAsiaLanguage: r.langEastAsia,
+    eastAsiaLanguage: cs ? undefined : r.langEastAsia,
     // §17.3.2.20 languages of the other slots, present only when authored so
     // runs without a language keep their requests and cache keys.
     ...(r.lang ? { language: r.lang } : {}),
@@ -1514,7 +1514,9 @@ function pushLanguagePiece(
     ...(environment.verticalCJK && r.eastAsianVert !== true ? { verticalForms: true as const } : {}),
     // Untagged pieces (no w:bidi and no automatic w:eastAsia, §17.3.2.20)
     // construct no Canvas-axes object.
-    ...(r.langBidi || r.langEastAsiaAutomatic ? canvasLanguageAxes(r) : {}),
+    ...(r.langBidi || r.langEastAsiaAutomatic
+      // A request forced onto the complex-script slot takes no East Asian axis.
+      ? canvasLanguageAxes(cs ? { ...r, langEastAsiaAutomatic: false } : r) : {}),
     ...(r.langScriptClass !== undefined ? { scriptClassLanguage: r.langScriptClass } : {}),
     kerning:
       wordKerningApplies(cs ? csFontSize : base.fontSize, effectiveKerningThreshold),

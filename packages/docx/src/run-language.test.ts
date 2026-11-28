@@ -702,6 +702,19 @@ describe('Canvas lang at measure and paint', () => {
     expect(await drawn('fr-fr')).toEqual(same);
   });
 
+  it('keeps Arabic joining across runs whose unused East Asian axis differs', async () => {
+    const drawn = async (second: Partial<DocxTextRun>) => {
+      const { canvas, draws } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf([
+        run('\u0633\u0644', { cs: true, langBidi: 'ar-sa', langEastAsia: 'ja-jp' }),
+        run('\u0627\u0645', { cs: true, langBidi: 'ar-sa', langEastAsia: 'ja-jp', ...second }),
+      ]), canvas, 0, { dpr: 1, width: 600 });
+      return draws.map(draw => draw.text);
+    };
+    expect(await drawn({})).toEqual(['\u0633\u0644\u0627\u0645']);
+    expect(await drawn({ langEastAsiaAutomatic: true })).toEqual(['\u0633\u0644\u0627\u0645']);
+  });
+
   it('keeps Arabic joining across script-class tags that differ only in spelling', async () => {
     const drawn = async (secondClass: string) => {
       const { canvas, draws } = recordingCanvas();

@@ -145,7 +145,7 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       request.weight ?? null,
       request.style ?? null,
       request.complexScript ?? false,
-      request.eastAsiaLanguage ?? null,
+      request.complexScript ? null : request.eastAsiaLanguage ?? null,
       request.eastAsiaFontCharset ?? null,
       request.genericFamily ?? null,
       request.letterSpacingPt ?? null,
@@ -159,12 +159,12 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       // key is unchanged.
       ...((request.complexScript ? undefined : canvasLanguageTag(request.language)) !== undefined
         || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined
-        || request.canvasEastAsiaLanguage !== undefined
+        || (!request.complexScript && request.canvasEastAsiaLanguage !== undefined)
         ? [['lang', (request.complexScript ? undefined : canvasLanguageTag(request.language)) ?? null,
           request.complexScriptLanguage ?? null,
           ...(request.scriptClassLanguage !== undefined ? [canvasLanguageTag(request.scriptClassLanguage) ?? ''] : []),
           // The element-presence East Asian Canvas axis (canvasLanguageAxes).
-          ...(request.canvasEastAsiaLanguage !== undefined ? [['ea', request.canvasEastAsiaLanguage]] : [])]] : []),
+          ...(!request.complexScript && request.canvasEastAsiaLanguage !== undefined ? [['ea', request.canvasEastAsiaLanguage]] : [])]] : []),
     ] : null,
     segment.bold,
     segment.italic,
