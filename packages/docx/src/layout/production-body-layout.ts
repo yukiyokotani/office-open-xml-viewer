@@ -210,8 +210,7 @@ export function createProductionBodyLayoutRuntime(
     duotone?: { readonly clr1: string; readonly clr2: string },
   ): string => `${imagePath}${colorReplaceFrom ? `|clr:${colorReplaceFrom}` : ''}`
     + `${duotone ? `|duo:${duotone.clr1}:${duotone.clr2}` : ''}`;
-/** Retained default separator band of the shared note story layout. It applies
- * only where no reserved separator definition owns the note kind. */
+/** Fallback band when no separator paragraph supplies an advance. */
 const FOOTNOTE_SEPARATOR_GAP_PT = 6;
 const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
 
@@ -1155,8 +1154,8 @@ function layoutBodyStory(
   let previousParagraph: LayoutParagraphBlock | null = preceding?.type === 'paragraph' ? preceding : null;
   // ECMA-376 §17.3.1.11 frames are story-local: adjacent paragraphs with
   // identical framePr form one frame anchored to the next non-frame
-  // paragraph of the same story (headers and footers included).
-  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks);
+  // paragraph of the same story. Every story paragraph above gets a block.
+  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks, () => true);
   const storyFrameAcquisitions = new Map<
     BodyFrameGroup<LayoutParagraphBlock>,
     Readonly<{
@@ -1773,7 +1772,7 @@ function measureBodyParagraphEntry(
             ]),
           }
         : {}),
-      ...(!absoluteVertical
+      ...(!absoluteVertical && paragraph === frameGroup.owner
         ? {
             relocationBlockExtentPt: Math.max(0, box.y + box.h - request.location.cursorPt.yPt),
           }
@@ -1932,18 +1931,10 @@ function layoutBodyNotes(
         ? `${request.kind}:${id}:${request.container.id}:separator`
         : `${request.kind}:${id}:page:${request.pageIndex}:separator`)
       : undefined;
-    // An ordinary DOCX listed note story (§17.11.3/.9) replaces only the
-    // scalar band height of its role with its own acquired paragraph advance
-    // (inherited/authored spacing and line rule). Its mark kind and rule width keep the
-    // scalar policy below; the rule sits at the midpoint of the story's mark
-    // line box, not in its spacing. Bare selected stories keep that line box;
-    // only absent stories use the scalar fallback.
-    // WORD_NOTE_SEPARATOR_GEOMETRY: a Word footnote continued onto a page is
-    // separated by the ordinary separator story; an endnote continuation by
-    // its continuation story.
+    // A selected separator story supplies the band advance and marker geometry
+    // for its own role. A missing definition uses the scalar band.
     const wordGeometry = services.text?.libreOfficeLineBoxes !== true;
-    const separatorRole = request.continuing === true && !(wordGeometry && request.kind === 'footnote')
-      ? 'continuationSeparator' as const : 'separator' as const;
+    const separatorRole = request.continuing === true ? 'continuationSeparator' : 'separator';
     const selectedDefinition = first && !reservedDefinitions
       && request.blankLeadingAdvancePt === undefined
       ? (request.kind === 'footnote' ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories)?.[
@@ -2237,7 +2228,9 @@ function acquireSelectedNoteSeparatorBand(
     story = acquireBodyStoryLayout(context.storyAcquisitionContext, {
       source: definition.root,
       pageIndex: request.pageIndex,
-      section: request.section,
+      // word-note-separator-off-grid: keep the section frame and direction.
+      // Numbered notes are acquired separately with the original section grid.
+      section: { ...request.section, grid: { kind: 'none', linePitchPt: null, charSpacePt: null } },
       container,
     });
   } catch (error) {
@@ -2401,7 +2394,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      false,
+      request.suppressSpaceBefore ?? false,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
@@ -3607,6 +3600,7 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
     singleColumn: state.sectionLayout?.columns.length === 1,
     textDirection: state.sectionLayout.textDirection,
     quarterTurnedStory: state.storyContext?.quarterTurned === true,
+    uprightTable: state.uprightPhysicalTable === true,
     inTableCell: state.storyContext?.containers.some((container) => container.kind === 'tableCell') ?? false,
     tableCellDepth: state.storyContext?.containers.filter((container) => container.kind === 'tableCell').length ?? 0,
     contentX: state.contentX,
@@ -3614,9 +3608,13 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
   };
 }
 
-function singleTableDecision(table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext): LogicalTableDecision {
+function singleTableDecision(
+  table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext,
+  hostCellRuleInsetPt?: Readonly<{ leftPt: number; rightPt: number }>,
+): LogicalTableDecision {
   const source = state.acquisitionInputs.tableSourceAcquisitionInput(table);
-  return decideLogicalTable(table, source, [{ table, source }], contentWPt, tableDecisionEnvironment(state), true, true,
+  return decideLogicalTable(table, source, [{ table, source }], contentWPt,
+    hostCellRuleInsetPt ? { ...tableDecisionEnvironment(state), hostCellRuleInsetPt } : tableDecisionEnvironment(state), true, true,
     (candidate) => spacedAutoFitContentWidthsPt(acquireTableColumnInput(table, contentWPt, state, candidate)) !== null);
 }
 

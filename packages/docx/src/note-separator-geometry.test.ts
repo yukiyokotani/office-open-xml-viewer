@@ -71,7 +71,7 @@ function control({ kind, listed = false, markHalfPoints, noSeparatorStories = fa
       : role === 'continuationSeparator' && continuationParagraph ? continuationParagraph
       : `<w:p><w:pPr>${rPr}</w:pPr><w:r>${runRPr}<w:${mark}/></w:r></w:p>`) + `</w:${kind}>`;
   const stories = noSeparatorStories ? ''
-    : special('separator', -1, 'separator') + special('continuationSeparator', 0, 'continuationSeparator');
+    : special('separator', listed ? -1 : -2, 'separator') + special('continuationSeparator', listed ? 0 : -3, 'continuationSeparator');
   const lines = noteParagraphs ?? Array.from({ length: noteLines }, (_, index) => `<w:p><w:r><w:t>N${index}</w:t></w:r></w:p>`).join('');
   const right = Math.round((612 - 72 - textWidthPt) * 20);
   const parts = new Map<string, string>([
@@ -160,9 +160,9 @@ describe('word-note-separator-geometry', () => {
     expect(bands(render(control({ kind, textWidthPt: 100 })))[0]!.ruleLengthPt).toBe(100);
   });
 
-  it('draws the default continuation rule short for footnotes and full for endnotes', () => {
+  it('draws the default continuation rule full for both kinds', () => {
     for (const [kind, width, expected] of [
-      ['footnote', 468, 144], ['footnote', 200, 144], ['endnote', 468, 468], ['endnote', 200, 200],
+      ['footnote', 468, 468], ['footnote', 200, 200], ['endnote', 468, 468], ['endnote', 200, 200],
     ] as const) {
       const continued = bands(render(control({ kind, textWidthPt: width, noteLines: 120 })));
       expect(continued.length).toBeGreaterThan(1);
@@ -448,6 +448,11 @@ describe('word-note-separator-geometry', () => {
       expect(clean(paragraphTexts(other))).toEqual(['Sources']);
       expect(other.leading?.rule).toBeDefined();
     }
+    const split = leadingOf(render(control({ kind: 'footnote', listed: true, noteImage: true,
+      separatorParagraph: `<w:p>${vml}<w:r><w:t>Sources</w:t></w:r></w:p><w:p><w:r><w:separator/></w:r></w:p>` })));
+    expect(clean(paragraphTexts(split))).toEqual(['Sources', '']);
+    expect(split.leading?.rule).toBeDefined();
+
     const model = control({ kind: 'footnote', listed: true, noteImage: true,
       separatorParagraph: `<w:p>${picture}<w:r><w:t>Sources</w:t></w:r><w:r><w:separator/></w:r></w:p>` });
     const note = leadingOf(render(model));

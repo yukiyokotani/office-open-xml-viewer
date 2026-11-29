@@ -28,6 +28,7 @@ import {
   parseFieldFormatSwitch,
 } from '@silurus/ooxml-core';
 import { docxRenderedTextUsages } from './document-content.js';
+import { selectedNoteSeparatorStory, type InternalDocxDocumentModel } from './parser-model.js';
 import type { DocxFontFamilyPlan } from './font-demand-plan.js';
 import { servedFontLineMetrics } from './served-font-metrics.js';
 import type { DocxSourceFonts } from './source-font-metrics.js';
@@ -36,6 +37,7 @@ import type { DocxSourceFonts } from './source-font-metrics.js';
 // together, and only when sources are configured.
 export { completeDocxFontPresence, docxFontFamilyPlan } from './font-demand-plan.js';
 import { emphasisGlyph } from './layout/paragraph.js';
+import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
 import { LAYOUT_SYNTHESIZED_SCALARS } from './line-layout.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
 import type { DocxDocumentModel } from './types.js';
@@ -66,8 +68,8 @@ const DOCX_RUN_WEIGHTS: readonly number[] = Object.freeze([400, 700]);
 
 /**
  * Paint facts the rendered-text traversal does not spell, from one walk over
- * the parsed model (the same generic walk `vertical-render-capability.ts`
- * uses). Returns the extra texts layout synthesises for this document, or
+ * the parsed model (a generic walk, as `vertical-render-capability.ts`
+ * makes). Returns the extra texts layout synthesises for this document, or
  * `'all'` for a paint path whose scalars cannot be proven from the text:
  *
  * - text-box direction other than `horz` and §17.3.2.10 `eastAsianLayout`
@@ -99,15 +101,7 @@ function docxSynthesizedPaint(doc: DocxDocumentModel): 'all' | { texts: string[]
   const literal: string[] = [];
   let verticalForms = false;
   let kashida = false;
-  const settings = (doc as { __noteLayoutSettings?: {
-    footnoteNumberFormat?: string; endnoteNumberFormat?: string;
-    sectionNoteNumbering?: readonly { footnote?: { format?: string }; endnote?: { format?: string } }[];
-    footnoteSeparatorStory?: readonly { runs?: readonly { text?: unknown }[] }[];
-    footnoteContinuationSeparatorStory?: readonly { runs?: readonly { text?: unknown }[] }[];
-    endnoteSeparatorStory?: readonly { runs?: readonly { text?: unknown }[] }[];
-    endnoteContinuationSeparatorStory?: readonly { runs?: readonly { text?: unknown }[] }[];
-  } })
-    .__noteLayoutSettings;
+  const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
   // Document- and section-wide note formats (a custom pattern is never ASCII
   // by this check, so it demands every glyph).
   for (const format of [
@@ -117,11 +111,15 @@ function docxSynthesizedPaint(doc: DocxDocumentModel): 'all' | { texts: string[]
     if (format !== undefined && !ASCII_NUMBER_FORMATS.has(format)) return 'all';
   }
   // Separator story text, and the marker measured as a zero-width text run.
-  for (const paragraph of [settings?.footnoteSeparatorStory, settings?.footnoteContinuationSeparatorStory,
-    settings?.endnoteSeparatorStory, settings?.endnoteContinuationSeparatorStory].flatMap((story) => story ?? [])) {
+  for (const paragraph of [
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator') ?? [],
+  ]) {
     for (const run of paragraph.runs ?? []) {
-      if (typeof run.text === 'string') {
-        literal.push((run as { __noteSeparatorMarker?: boolean }).__noteSeparatorMarker === true ? '\u200b' : run.text);
+      if (run.type === 'text') {
+        literal.push(isNoteSeparatorMarkerRun(run) ? '\u200b' : run.text);
       }
     }
   }

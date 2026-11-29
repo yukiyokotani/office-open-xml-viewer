@@ -22,6 +22,7 @@ import {
 } from './reserved-note-separators.js';
 import {
   isAcquiredNoteSeparatorStoryRuns,
+  isNoteSeparatorMarkerRun,
   isSelectedNoteSeparatorInstance,
   selectedNoteSeparatorSource,
 } from './selected-note-separators.js';
@@ -133,6 +134,10 @@ export interface LayoutSourceStoreInput {
   readonly paintDescriptors: readonly PaintResourceDescriptor[];
   readonly hasPaginationFields: boolean;
   readonly requiresDomVerticalGlyphLayout: boolean;
+  /** Whether any text names a §17.3.2.20 run language (run-language-
+   * capability.ts). False: no run language is ever judged, so the text
+   * service keeps the measurer identity and work of untagged text. */
+  readonly carriesRunLanguage?: boolean;
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -227,7 +232,7 @@ function validateReservedNoteSeparatorRoles(
       const paragraph = blocks.resolve(definition.paragraph);
       if (story.length !== count || story[markerIndex!] !== paragraph
         || story.some((block) => block.type !== 'paragraph' || !isAcquiredNoteSeparatorStoryRuns(block.runs))
-        || story.filter((block) => block.type === 'paragraph' && block.runs.some((run) => run.type === 'shape')).length > 1) {
+        || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
         throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
       }
     }
@@ -649,6 +654,7 @@ function sealLayoutSourceStoreWithBody(
     imageMetadata: input.imageMetadata,
     hasPaginationFields: input.hasPaginationFields,
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
+    ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),

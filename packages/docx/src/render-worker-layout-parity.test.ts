@@ -778,7 +778,7 @@ describe('render worker canonical layout parity', () => {
 
   it('pins worker request and response protocol shapes including structured failures', () => {
     const parse = {
-      type: 'parse', id: 1, data: new ArrayBuffer(0), fonts: fontSourceDescriptors([googleFonts()]),
+      type: 'parse', id: 1, data: new ArrayBuffer(0), regionalFormat: 'en-US', fonts: fontSourceDescriptors([googleFonts()]),
       resourcePolicy: DEFAULT_OOXML_RESOURCE_LIMITS,
       defaultCurrentDateMs: 10,
     } satisfies RenderWorkerRequest;
@@ -816,7 +816,7 @@ describe('render worker canonical layout parity', () => {
       },
     } satisfies RenderWorkerResponse;
     const progressiveParse = {
-      type: 'parse', id: 5, data: new ArrayBuffer(0),
+      type: 'parse', id: 5, data: new ArrayBuffer(0), regionalFormat: 'en-US',
       resourcePolicy: DEFAULT_OOXML_RESOURCE_LIMITS,
       defaultCurrentDateMs: 10,
       currentDateMs: 20,
@@ -852,7 +852,7 @@ describe('render worker canonical layout parity', () => {
     } satisfies RenderWorkerResponse;
 
     expect(Object.keys(parse).sort()).toEqual([
-      'data', 'defaultCurrentDateMs', 'fonts', 'id', 'resourcePolicy', 'type',
+      'data', 'defaultCurrentDateMs', 'fonts', 'id', 'regionalFormat', 'resourcePolicy', 'type',
     ]);
     expect(Object.keys(render).sort()).toEqual(['id', 'opts', 'pageIndex', 'type']);
     expect(Object.keys(collect).sort()).toEqual(['id', 'opts', 'pageIndex', 'type']);
@@ -868,7 +868,7 @@ describe('render worker canonical layout parity', () => {
     expect(Object.keys(layoutMetaResponse).sort()).toEqual(['id', 'meta', 'type']);
     expect(Object.keys(progressiveParse).sort()).toEqual([
       'currentDateMs', 'data', 'defaultCurrentDateMs', 'id', 'progressiveLayout',
-      'resourcePolicy', 'showTrackedChanges', 'type',
+      'regionalFormat', 'resourcePolicy', 'showTrackedChanges', 'type',
     ]);
     expect(Object.keys(layoutPartial).sort()).toEqual(['forId', 'partial', 'type']);
     expect(Object.keys(layoutPartial.partial).sort()).toEqual([

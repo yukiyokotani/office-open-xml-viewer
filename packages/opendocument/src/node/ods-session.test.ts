@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildOdsFixture } from '../ods-fixture.js';
 import { testOdsSource } from '../test-sources.js';
 import {
-  formatCellValue, installImageBitmapShim, installOffscreenCanvasShim, materializeXlsxWorkbook,
+  fitGeneralNumber, formatCellValue, formatCellValueWithColor, installImageBitmapShim, installOffscreenCanvasShim, materializeXlsxWorkbook,
   renderWorksheetViewport, skia, skiaFactory,
 } from './ods-facade.js';
 
@@ -24,15 +24,15 @@ type Worksheet = {
   conditionalFormats: unknown[];
 };
 
-const open = async (bytes: Uint8Array) => {
-  const workbook = await materializeXlsxWorkbook(bytes, { ods: testOdsSource(), ...(skia ? { factory: skiaFactory() } : {}) });
+const open = async (bytes: Uint8Array, regionalFormat = 'en-US') => {
+  const workbook = await materializeXlsxWorkbook(bytes, { regionalFormat, ods: testOdsSource(), ...(skia ? { factory: skiaFactory() } : {}) });
   return {
     workbook,
     sheets: workbook.worksheets as unknown as Worksheet[],
     text: (sheet: number, row: number, col: number) => {
       const cell = (workbook.worksheets[sheet] as unknown as Worksheet).rows
         .find(r => r.index === row)?.cells.find(c => c.col === col);
-      return cell ? formatCellValue(cell as never, workbook.workbookIndex.styles, null, workbook.workbookIndex.workbook.date1904) : '';
+      return cell ? formatCellValue(cell as never, workbook.workbookIndex.styles, null, workbook.workbookIndex.workbook.date1904, regionalFormat) : '';
     },
   };
 };
@@ -45,6 +45,102 @@ const NUMBER_STYLES = '<number:number-style style:name="N2"><number:number numbe
   + '<number:currency-style style:name="C1"><number:text>(</number:text><number:currency-symbol>$</number:currency-symbol><number:number number:decimal-places="2" number:min-decimal-places="2" number:min-integer-digits="1" number:grouping="true"/><number:text>)</number:text><style:map style:condition="value()&gt;=0" style:apply-style-name="C1P0"/></number:currency-style>';
 
 describe('ODS through the XLSX Node session', () => {
+  it('uses each data style’s separators and falls back to the host for untagged styles', async () => {
+    const grouped = '<number:number number:grouping="true" number:decimal-places="2" number:min-decimal-places="2"/>';
+    const formats = [
+      ['', grouped, '1,234.50', '1\u00a0234,50'],
+      ['number:language="de" number:country="DE"', grouped, '1.234,50', '1.234,50'],
+      ['number:language="fr" number:country="FR"', grouped, '1\u202f234,50', '1\u202f234,50'],
+      ['number:language="en" number:country="US"', grouped, '1,234.50', '1,234.50'],
+      ['number:language="de"', '<number:number/>', '1234,5', '1234,5'],
+      ['number:language="de"', grouped + '<number:text> .,</number:text>', '1.234,50 .,', '1.234,50 .,'],
+      ['number:language="fr"', grouped, '1\u202f234,50', '1\u202f234,50'],
+    ] as const;
+    const fixture = buildOdsFixture({
+      automaticStyles: formats.map(([locale, number], i) =>
+        `<number:number-style style:name="N${i}" ${locale}>${number}</number:number-style>`
+        + `<style:style style:name="ce${i}" style:family="table-cell" style:data-style-name="N${i}"/>`).join(''),
+      body: '<table:table table:name="S"><table:table-row>'
+        + formats.map((_, i) => `<table:table-cell table:style-name="ce${i}" office:value-type="float" office:value="1234.5"/>`).join('')
+        + '</table:table-row><table:table-row>'
+        + '<table:table-cell table:style-name="ce4" office:value-type="percentage" office:value="0.25"/>'
+        + '</table:table-row></table:table>',
+    });
+    const { text, workbook } = await open(fixture);
+    expect(workbook.workbookIndex.styles.numFmts?.map(format => format.formatCode)).toContain('General');
+    expect(workbook.workbookIndex.styles.numFmts?.some(format => format.formatCode.includes('[numlocale='))).toBe(false);
+    expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , en]) => en));
+    expect(text(0, 2, 1)).toBe('25%');
+    const french = await open(fixture, 'fr-CA');
+    expect(formats.map((_, i) => french.text(0, 1, i + 1))).toEqual(formats.map(([, , , fr]) => fr));
+    expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , en]) => en));
+  });
+
+  it('shortens plain and composed localized General to the same width as untagged General', async () => {
+    const { workbook } = await open(buildOdsFixture({
+      automaticStyles: '<number:number-style style:name="N" number:language="de"><number:number/></number:number-style>'
+        + '<number:number-style style:name="M" number:language="de"><number:number/>'
+        + '<style:map style:condition="value()&gt;=0" style:apply-style-name="N"/></number:number-style>'
+        + '<style:style style:name="plain" style:family="table-cell" style:data-style-name="N"/>'
+        + '<style:style style:name="mapped" style:family="table-cell" style:data-style-name="M"/>',
+      body: '<table:table table:name="S"><table:table-row>'
+        + '<table:table-cell office:value-type="float" office:value="1234.5678"/>'
+        + '<table:table-cell table:style-name="plain" office:value-type="float" office:value="1234.5678"/>'
+        + '<table:table-cell table:style-name="mapped" office:value-type="float" office:value="1234.5678"/>'
+        + '</table:table-row></table:table>',
+    }));
+    const styles = workbook.workbookIndex.styles;
+    const cells = workbook.worksheets[0]!.rows[0]!.cells;
+    expect(cells.map(cell => {
+      const display = formatCellValueWithColor(cell, styles);
+      return [display.text, fitGeneralNumber(cell, display, text => text.length <= 6).text];
+    })).toEqual([
+      ['1234.5678', '1234.6'],
+      ['1234,5678', '1234,6'],
+      ['1234,5678', '1234,6'],
+    ]);
+  });
+
+  it('accepts a regional format when loading an ODS workbook', async () => {
+    const book = buildOdsFixture({ body: '<table:table table:name="Regional"/>' });
+    const workbook = await materializeXlsxWorkbook(book, { ods: testOdsSource(), regionalFormat: 'fr-FR' });
+    expect(workbook.worksheets[0]?.name).toBe('Regional');
+    await expect(materializeXlsxWorkbook(book, { ods: testOdsSource(), regionalFormat: 'fr_FR' }))
+      .rejects.toThrow(TypeError);
+  });
+
+  it('preserves an authored date language and uses the document locale when absent', async () => {
+    const dateFields = '<number:day-of-week number:style="long"/><number:text> </number:text>'
+      + '<number:month number:textual="true" number:style="long"/>';
+    const dateStyle = (name: string, locale: string) =>
+      `<number:date-style style:name="${name}" ${locale}>${dateFields}</number:date-style>`
+      + `<style:style style:name="ce${name}" style:family="table-cell" style:data-style-name="${name}"/>`;
+    const dateCell = (name: string) =>
+      `<table:table-cell table:style-name="ce${name}" office:value-type="date" office:date-value="2026-11-25"/>`;
+    const { text, workbook } = await open(buildOdsFixture({
+      automaticStyles: dateStyle('Tagged', 'number:language="fr"') + dateStyle('Untagged', ''),
+      body: '<table:table table:name="Dates"><table:table-row>'
+        + dateCell('Tagged') + dateCell('Untagged') + '</table:table-row></table:table>',
+    }), 'de-DE');
+    expect(text(0, 1, 1)).toBe('mercredi novembre');
+    expect(text(0, 1, 2)).toBe('Mittwoch November');
+    const formats = workbook.workbookIndex.styles.numFmts ?? [];
+    expect(formats).toContainEqual(expect.objectContaining({ __sectionLocales: ['fr'] }));
+    expect(formats.every(format => !format.formatCode?.includes('[$-fr'))).toBe(true);
+  });
+
+  it('uses English names for a country-only date style with an undetermined document language', async () => {
+    const { text } = await open(buildOdsFixture({
+      automaticStyles: '<number:date-style style:name="D" number:country="CA">'
+        + '<number:month number:textual="true" number:style="long"/></number:date-style>'
+        + '<style:style style:name="ce" style:family="table-cell" style:data-style-name="D"/>',
+      body: '<table:table table:name="Dates"><table:table-row>'
+        + '<table:table-cell table:style-name="ce" office:value-type="date" office:date-value="2026-11-25"/>'
+        + '</table:table-row></table:table>',
+    }), 'und');
+    expect(text(0, 1, 1)).toBe('November');
+  });
+
   it('displays every value type through its data style, with huge repeats kept as runs', async () => {
     const cellStyles = ['N2', 'P1', 'D1', 'T1', 'C1']
       .map(n => `<style:style style:name="ce${n}" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="${n}"/>`).join('');

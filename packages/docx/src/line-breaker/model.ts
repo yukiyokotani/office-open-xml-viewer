@@ -100,6 +100,14 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * its East-Asian ideographic cell. */
   widthBalanceSpaceSequence?: true;
   widthBalanceSpaceAdjustmentPt?: number;
+  /** A segment crossing language ranges ({@link languageRanges}) whose
+   * spaces differ in natural advance: the adjustment of each run of spaces
+   * of one range (ascending `end`, UTF-16 offsets of the request's run
+   * context, substituteContext, so every slice reads it unchanged), each
+   * replacing that range's own natural space with the owner's half cell.
+   * {@link widthBalanceSpaceAdjustmentPt} is the first space's. Absent
+   * otherwise (always, without languages). */
+  widthBalanceSpaceAdjustmentParts?: readonly Readonly<{ end: number; adjustmentPt: number }>[];
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;
@@ -138,6 +146,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontSize: number;  // pt
   color: string | null;
   fontFamily: string | null;
+  /** The selected span's route, the identity every later consumer compares,
+   * caches and paints by; it carries the span's admitted §17.3.2.20 language
+   * (CanvasFontRoute.lang). */
   fontRoute?: CanvasFontRoute;
   /** Selected-route line ratio. It may come from parsed font bytes or a bounded
    * Canvas measurement; the latter does not reveal OpenType table identity. */
@@ -296,6 +307,17 @@ export interface LayoutTextSeg extends LayoutSegSource {
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
   /** This source seam follows a legal ordinary-hyphen or URL break. */
   explicitBreakBefore?: true;
+  /** The §17.3.2.20 language ranges of the text sequence this segment's
+   * piece belongs to (text-sequence.ts SequenceLanguages), present only where
+   * the piece crosses ranges. A language seam is never a segment boundary:
+   * such a segment holds the contiguous text, its shape request carries the
+   * ranges (TextShapeRequest.languageRanges) and retains one Canvas language
+   * decision per stretch (CanvasLanguagePin.parts), and {@link fontRoute},
+   * {@link eastAsiaLanguage} and {@link overflowPunctuationBidiLanguage} are
+   * those of its first character. Offsets are in the request's run context
+   * (language-parts.ts reads both). A closed line holds each stretch as its
+   * own segment (splitLineLanguageParts). */
+  languageRanges?: readonly import('./text-sequence.js').SequenceLanguageRange[];
   /** ECMA-376 §17.3.2.34 `<w:snapToGrid>` — false opts this run out of the
    *  section character grid without changing paragraph line-grid policy. */
   snapToCharacterGrid?: boolean;
@@ -308,7 +330,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * Each entry belongs to one shaped grapheme and adjusts the advance after its
    * UTF-16 end offset. Keeping the complete list preserves contextual shaping
    * for consecutive punctuation/kana while retained clusters, wrapping, and
-   * paint all consume the same per-cluster geometry. */
+   * paint all consume the same per-cluster geometry. Ascending by `end`
+   * (every producer emits or sorts them so), which slicing
+   * (slicedPunctuationCompressions) reads by binary search. */
   punctuationCompressions?: readonly Readonly<{
     end: number;
     adjustmentPt: number;

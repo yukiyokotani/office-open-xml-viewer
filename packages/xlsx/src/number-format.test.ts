@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts } from './number-format.js';
+import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
 const FMT_ID = 164; // first free custom id
@@ -302,6 +302,38 @@ describe('date formats (Excel serial; 45292 = 2024-01-01)', () => {
     expect(fmt(45292, 'dd')).toBe('01');
   });
 
+  it.each([
+    ['[$-40C]mmmm', 'en-US', 'novembre'],
+    ['[$-fr-FR]dddd', 'en-US', 'mercredi'],
+    ['[$-48E]dddd', 'en-US', '星期三'],
+    ['[$-C6B]mmmm', 'de-DE', 'Noviembre'],
+    ['[$-10407]dddd', 'en-US', 'Mittwoch'],
+    ['[$-de]dddd', 'en-US', 'Mittwoch'],
+    ['[$-FFFF]dddd', 'de-DE', 'Mittwoch'],
+    ['"[$-40C]"dddd', 'de-DE', '[$-40C]Mittwoch'],
+    ['mmmm dddd', 'de-DE', 'November Mittwoch'],
+    ['[$-411]ggge mmm mmmm mmmmm ddd dddd aaa aaaa', 'ja-JP', '令和8 Nov November N Wed Wednesday 水 水曜日'],
+    ['[$-ja-JP]ggge dddd', 'en-US', '2026 水曜日'],
+  ])('formats %s with regionalFormat %s', (code, locale, expected) => {
+    expect(formatCellValue(numCell(46_351), styles(code), null, false, locale)).toBe(expected);
+  });
+
+  it('uses the short month name for a German LANGID', () => {
+    expect(formatCellValue(numCell(46_096), styles('[$-407]mmm'), null, false, 'en-US')).toBe('Mär');
+  });
+
+  it.each(['en-US', 'en-GB'])('keeps the existing names for %s', locale => {
+    expect(formatCellValue(numCell(46_266), styles('mmm mmmm mmmmm ddd dddd'), null, false, locale))
+      .toBe('Sep September S Tue Tuesday');
+  });
+
+  it('paints and demands the first grapheme of a localized month', () => {
+    const format = styles('[$-439]mmmmm');
+    const painted = formatCellValue(numCell(46_096), format, null, false, 'en-US');
+    expect(painted).toBe('मा');
+    expect(numberFormatPaintTexts(format, 'en-US').cellXfs[0]).toContain(painted);
+  });
+
   it('localizes built-in short-date format 14 to the application UI language', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
     try {
@@ -315,6 +347,50 @@ describe('date formats (Excel serial; 45292 = 2024-01-01)', () => {
     vi.stubGlobal('navigator', { language: 'en-US' });
     try {
       expect(formatCellValue(numCell(45306), builtinStyles(14))).toBe('1/15/2024');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('paints the host locale decimal and group separators (#2346)', () => {
+    // §18.8.30's `.` and `,` tokens paint the host locale's separators
+    // (number-symbols.ts). fr-FR groups with U+202F (Intl/CLDR).
+    vi.stubGlobal('navigator', { language: 'fr-FR' });
+    try {
+      expect(fmt(1234.5, '#,##0.00')).toBe('1\u202f234,50');
+      expect(formatCellValue(numCell(0.5), styles('General'))).toBe('0,5');
+      expect(formatCellValue(numCell(0.5), builtinStyles(0))).toBe('0,5');
+      expect(fmt(0.125, '0.00%')).toBe('12,50%');
+      expect(fmt(12345, '0.00E+00')).toBe('1,23E+04');
+      // A quoted literal keeps its own characters.
+      expect(fmt(2.5, '0.0" km."')).toBe('2,5 km.');
+      expect(formatGeneralNumber(123456789012.5)).toBe('1,23457E+11');
+      expect(formatCellValue(numCell(2.5), builtinStyles(49))).toBe('2,5');
+      // [MS-OI29500] §2.1.712(b): fractional seconds use the same separator.
+      expect(fmt(62.345 / 86400, 'mm:ss.00')).toBe('01:02,35');
+      expect(fmt(62.345 / 86400, '[ss].00')).toBe('62,35');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    vi.stubGlobal('navigator', { language: 'de-DE' });
+    try {
+      expect(fmt(1234567.5, '#,##0.00')).toBe('1.234.567,50');
+      // The rows of public corpus specimen xlsx-001 that a comma-decimal host
+      // tells apart:
+      // General, grouping with decimals, and a quoted literal dot.
+      expect(formatCellValue(numCell(39.37007874), styles('General'))).toBe('39,37007874');
+      expect(fmt(1609.344, '#,##0.000')).toBe('1.609,344');
+      expect(fmt(3.785411784, '0.00" l."')).toBe('3,79 l.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the invariant separators for an en-US host', () => {
+    vi.stubGlobal('navigator', { language: 'en-US' });
+    try {
+      expect(fmt(1234.5, '#,##0.00')).toBe('1,234.50');
+      expect(formatCellValue(numCell(0.5), builtinStyles(0))).toBe('0.5');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -582,4 +658,8 @@ describe('date serial range (#1710)', () => {
     expect(fmt(12345678901, '[h]:mm')).toBe('296296293624:00');
     expect(formatCellValueWithColor(numCell(45200), styles('g"#"'))).toEqual({ text: '#' });
   });
+});
+
+it('keeps authored unknown bracket modifiers from changing number separators', () => {
+  expect(formatCellValue(numCell(1.5), styles('[numlocale=de-DE]0.00'))).toBe('1.50');
 });

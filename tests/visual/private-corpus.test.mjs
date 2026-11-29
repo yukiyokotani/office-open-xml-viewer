@@ -302,6 +302,43 @@ test('a verified baseline checkout detects a changed slide and accepts an unchan
   }
 });
 
+test('a baseline rendered under another browser locale is rejected', () => {
+  const fixture = selfVrtFixture();
+  try {
+    withEnv({ VRT_LOCALE: 'fr-FR' }, () => snapshot(fixture.base, fixture.revision));
+    withEnv({ VRT_LOCALE: undefined }, () => {
+      assert.throws(() => compare(fixture), /previous-renderer manifest mismatch/);
+    });
+    withEnv({ VRT_LOCALE: 'fr-FR' }, () => assert.equal(compare(fixture), null));
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+/** Remove `locale` from the demo corpus manifest, as a harness that predates
+ * the field would have written it. */
+function dropManifestLocale(base) {
+  const path = join(base, 'packages/pptx/tests/visual/baseline/demo/manifest.json');
+  const { locale, ...manifest } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(locale, 'en-US');
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+test('a baseline whose manifest records no locale must be regenerated', () => {
+  const fixture = selfVrtFixture();
+  try {
+    snapshot(fixture.base, fixture.revision);
+    assert.equal(compare(fixture), null);
+    dropManifestLocale(fixture.base);
+    assert.throws(
+      () => compare(fixture),
+      /records no capture locale[\s\S]*VRT_ALLOW_HARNESS_CHANGES=1/,
+    );
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
 test('bypass: a symlink in the baseline cannot redirect reads to other images', () => {
   const fixture = selfVrtFixture();
   try {

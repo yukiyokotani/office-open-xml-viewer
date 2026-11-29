@@ -83,6 +83,7 @@ export interface CanvasDocumentPaintOptions<TTextRun> {
   readonly threeD?: ChartThreeDRenderer;
   readonly regionMap?: ChartRegionMapRenderer;
   readonly chartEx?: ChartExRenderer;
+  readonly regionalFormat?: string;
   readonly tiff?: TiffRenderer;
   readonly imageResources?: ImageResourceOptions;
   /** The unscoped substitutions this document's font sources loaded
@@ -370,7 +371,7 @@ async function resolveChartImages<TTextRun>(
           withChartFontSubstitutions(descriptor.model as import('@silurus/ooxml-core').ChartModel,
             options.chartFontSubstitutions),
           { x: 0, y: 0, w: frame.widthPt, h: frame.heightPt },
-          1, 0, options.threeD, options.regionMap, options.chartEx, resolved,
+          1, 0, options.threeD, options.regionMap, options.chartEx, resolved, options.regionalFormat,
         )) {
           if (!admittedChartFills.has(chartImageFillKey(fill))) continue;
           const key = chartFillRenderedSizeKey(fill, undefined, occurrence);
@@ -652,13 +653,14 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
     const resources = createCanvasPaintResourcePainter(
       session,
       options.threeD || options.regionMap || options.chartEx || chartImages.size > 0
-        || options.chartFontSubstitutions
+        || options.chartFontSubstitutions || options.regionalFormat
         ? createCanonicalCanvasPaintResourceHandlers(
             options.threeD,
             options.regionMap,
             chartImageFillStoreLookup(chartImages),
             options.chartEx,
             options.chartFontSubstitutions,
+            options.regionalFormat,
           )
         : canonicalCanvasPaintResourceHandlers,
     );

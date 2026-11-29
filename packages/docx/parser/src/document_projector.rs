@@ -594,7 +594,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         } = &mut self.frames[parent].kind
         {
             if capability_provisional && verdict == Verdict::Parent {
-                // The 2015 token is unsupported outside this exact ChartEx
+                // The capability namespace is unsupported outside this ChartEx
                 // shape. Restore the parent's open selection state so a later
                 // Choice or the Fallback wins, and retain none of this branch.
                 self.capture
@@ -611,9 +611,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             }
         }
         // ECMA-376 Part 3 §§9.3–9.4: process MustUnderstand only after
-        // Choice selection. A 2015-only Choice is provisional until its exact
-        // ChartEx shape is known; a discarded ordinary drawing must not reject
-        // the document. Selected ChartEx branches keep the existing mismatch.
+        // Choice selection. A Choice requiring a ChartEx capability namespace
+        // is provisional until its exact shape is known; a discarded ordinary
+        // drawing must not reject the document. Selected ChartEx branches keep
+        // the existing mismatch.
         if deferred_error
             && !(capability_provisional && verdict == Verdict::Parent)
             && !Self::defer_must_understand_mismatch(self.frames.iter_mut().rev().skip(1))
@@ -803,9 +804,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     .iter()
                     .any(|namespace| !docx_understands_namespace(namespace))
             {
-                // The parent leaves a 2015-only Choice unselected, so its
-                // MustUnderstand must remain inactive until the Choice has both
-                // the narrow ChartEx shape and processable MCE requirements.
+                // The base configuration leaves a Choice requiring a ChartEx
+                // capability namespace unselected. Its MustUnderstand stays
+                // inactive until the Choice has both the narrow ChartEx shape
+                // and processable MCE requirements.
                 choice_support = Some(ChoiceSupport {
                     understood: false,
                     capability_provisional: false,
@@ -1039,7 +1041,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     context,
                     &|namespace| {
                         docx_understands_namespace(namespace)
-                            || namespace == crate::chartex_choice::CHARTEX_CAPABILITY_NS
+                            || ooxml_common::chart::is_chartex_capability_namespace(namespace)
                     },
                     STREAMED_XML_CONTEXT_BYTES,
                     "document",
@@ -1265,10 +1267,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             if !observer.capability_provisional || observer.discarded {
                 return None;
             }
-            // The parent never retains a 2015-only Choice. If a provisional
-            // candidate cannot fit the parent's block budget before its
-            // ChartEx shape is known, fail closed to the parent-selected
-            // later Choice/Fallback instead of introducing a new limit.
+            // The base configuration skips a Choice requiring a ChartEx
+            // capability namespace. If a provisional candidate exceeds the
+            // block budget before its ChartEx shape is known, fall through to
+            // the later Choice or Fallback selected by the base configuration.
             observer.discarded = true;
             Some(observer.capture_checkpoint)
         });

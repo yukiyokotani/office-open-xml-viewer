@@ -16,6 +16,7 @@ import {
   inlineObjectShapeInput,
   documentPageBackgroundStory,
   documentPageObjects,
+  selectedNoteSeparatorStory,
   type InternalDocxDocumentModel,
   type InternalRunSlotMetadata,
   type InternalShapeRun,
@@ -327,8 +328,12 @@ function* selectedSeparatorUsages(
   collection: FontCollection,
 ): Generator<DocxRenderedTextUsage> {
   const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
-  for (const paragraph of [settings?.footnoteSeparatorStory, settings?.footnoteContinuationSeparatorStory,
-    settings?.endnoteSeparatorStory, settings?.endnoteContinuationSeparatorStory].flatMap((story) => story ?? [])) {
+  for (const paragraph of [
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator') ?? [],
+  ]) {
     const runs = (paragraph.runs ?? []).map((run) => isNoteSeparatorMarkerRun(run) ? { ...run, text: '\u200b' } : run);
     yield* paragraphUsages({ ...paragraph, runs } as DocParagraph, collection);
   }

@@ -108,6 +108,7 @@ import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './lay
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
 import type { DocumentTypographySettingsInput } from './layout-context.js';
 import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragraph-visibility.js';
+import { collectBodyFrameGroups } from './layout/frame.js';
 import {
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
@@ -159,6 +160,30 @@ export interface InternalRunSlotMetadata {
   italicCs?: boolean;
   langBidi?: string;
   langEastAsia?: string;
+  /** ECMA-376 §17.3.2.20 w:lang/@w:val, lower-cased. */
+  lang?: string;
+  /** The one language of all the text where the source resolved it by its
+   * own script classification (ODF 1.3 Part 3 §20.358); empty: none. */
+  langScriptClass?: string;
+  /** Axes named empty at the deepest level naming them (layout/text.ts canvasLanguageAxes). */
+  langEastAsiaAutomatic?: boolean;
+  langBidiAutomatic?: boolean;
+}
+
+/** Adds the §17.3.2.20 language fields of numbering and paragraph-mark run
+ * properties to a shape input being built (layout/text.ts
+ * canvasLanguageAxes for the automatic axes; kept local: this module imports
+ * only types from there). Properties naming no language beyond the regional
+ * w:eastAsia add nothing, and the caller then makes no call. */
+function addMarkLanguageFields(
+  input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] },
+  facts: Readonly<InternalRunSlotMetadata>,
+): void {
+  if (facts.lang !== undefined) input.language = facts.lang;
+  const bidi = facts.langBidiAutomatic ? undefined : facts.langBidi;
+  if (bidi !== undefined) input.complexScriptLanguage = bidi;
+  if (facts.langEastAsiaAutomatic) input.canvasEastAsiaLanguage = null;
+  if (facts.langScriptClass !== undefined) input.scriptClassLanguage = facts.langScriptClass;
 }
 
 function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
@@ -345,12 +370,17 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     endnoteSeparator?: NoteSeparatorMark;
     endnoteContinuationSeparator?: NoteSeparatorMark;
     footnoteContinuationSeparator?: NoteSeparatorMark;
-    /** Ordinary DOCX producer only: effective paragraphs of listed separator
+    /** Ordinary DOCX producer only: effective paragraphs of separator
      * stories; see SelectedNoteSeparatorParagraphsInput. */
     footnoteSeparatorStory?: DocParagraph[];
     footnoteContinuationSeparatorStory?: DocParagraph[];
     endnoteSeparatorStory?: DocParagraph[];
     endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Earlier parser wire supplied a single effective paragraph per role. */
+    footnoteSeparatorParagraph?: DocParagraph;
+    footnoteContinuationSeparatorParagraph?: DocParagraph;
+    endnoteSeparatorParagraph?: DocParagraph;
+    endnoteContinuationSeparatorParagraph?: DocParagraph;
     /** Producer extension only (not WordprocessingML); see
      * ReservedNoteSeparatorsInput. */
     reservedSeparators?: ReservedNoteSeparatorsInput;
@@ -486,6 +516,18 @@ function reservedNoteSeparatorsInput(
     ? value : { ...value, footnote, endnote } };
 }
 
+/** Read one separator role from either parser wire representation. */
+export function selectedNoteSeparatorStory(
+  settings: InternalDocxDocumentModel['__noteLayoutSettings'],
+  kind: 'footnote' | 'endnote',
+  role: 'separator' | 'continuationSeparator',
+): readonly DocParagraph[] | undefined {
+  const key = role === 'separator' ? `${kind}Separator` as const : `${kind}ContinuationSeparator` as const;
+  const story = settings?.[`${key}Story`];
+  const paragraph = settings?.[`${key}Paragraph`];
+  return story ?? (paragraph === undefined ? undefined : [paragraph]);
+}
+
 /** Ordinary DOCX effective separator paragraphs (both note kinds). Each enters
  * only beside its own Short/Full/None mark; the closed shape is validated once at
  * normalization (layout/selected-note-separators). Automatic paragraph spacing
@@ -502,12 +544,14 @@ function selectedNoteSeparatorParagraphsInput(
       ? paragraph
       : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing) });
   };
-  const separator = resolve(settings?.footnoteSeparatorStory, settings?.footnoteSeparator);
+  const separator = resolve(selectedNoteSeparatorStory(settings, 'footnote', 'separator'), settings?.footnoteSeparator);
   const continuationSeparator = resolve(
-    settings?.footnoteContinuationSeparatorStory, settings?.footnoteContinuationSeparator,
+    selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator'), settings?.footnoteContinuationSeparator,
   );
-  const endnoteSeparator = resolve(settings?.endnoteSeparatorStory, settings?.endnoteSeparator);
-  const endnoteContinuationSeparator = resolve(settings?.endnoteContinuationSeparatorStory, settings?.endnoteContinuationSeparator);
+  const endnoteSeparator = resolve(selectedNoteSeparatorStory(settings, 'endnote', 'separator'), settings?.endnoteSeparator);
+  const endnoteContinuationSeparator = resolve(
+    selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator'), settings?.endnoteContinuationSeparator,
+  );
   return {
     ...(endnoteSeparator || endnoteContinuationSeparator ? { endnoteSeparatorParagraphs: {
       ...(endnoteSeparator ? { separator: endnoteSeparator } : {}),
@@ -1177,7 +1221,7 @@ export function publicAnchorBridge(
   });
 }
 
-function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
+function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1208,7 +1252,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
-    pageBreakBefore: paragraph.pageBreakBefore === true,
+    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true,
     keepLines: paragraph.keepLines === true,
     keepNext: paragraph.keepNext === true,
     widowControl: paragraph.widowControl !== false,
@@ -1281,6 +1325,7 @@ function bodyLayoutSequenceInput(
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
 ): readonly BodyLayoutSequenceEntryFor<AcquiredBodySectionReference>[] {
   let bodyIndex = 0;
+  let frameGroups: ReturnType<typeof collectBodyFrameGroups<DocParagraph>> | undefined;
   return Object.freeze(Array.from(normalizeAdjacentTables(adjacentTableSequenceEntries(body)), (entry) => {
     if (entry.kind === 'adjacent-table-group') {
       const firstIndex = bodyIndex;
@@ -1301,7 +1346,16 @@ function bodyLayoutSequenceInput(
     bodyIndex += 1;
     if (element.type === 'paragraph') {
       if (!isSwallowedHiddenBodyParagraph(element)) {
-        return Object.freeze({ kind: 'body-block' as const, block: acquiredBodyParagraph(element, source) });
+        // Only the first laid-out member can start the shared frame on a new page.
+        const group = element.framePr && element.pageBreakBefore
+          ? (frameGroups ??= collectBodyFrameGroups<DocParagraph>(
+              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph),
+            )).get(element)
+          : undefined;
+        return Object.freeze({
+          kind: 'body-block' as const,
+          block: acquiredBodyParagraph(element, source, !group || element === group.owner),
+        });
       }
       // Facts only: whether the hidden paragraph's pageBreakBefore
       // (§17.3.1.23) still applies is decided by
@@ -1792,7 +1846,7 @@ export function numberingMarkerShapeInput(
     complexScript: facts?.fontFamilyCs ?? ascii,
   };
   const slots = facts?.fontSlots;
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(slots?.direct ?? fallbackFonts) }),
     themeFonts: slots?.theme ? Object.freeze({ ...slots.theme }) : undefined,
@@ -1810,7 +1864,13 @@ export function numberingMarkerShapeInput(
     // previous size comparison; the content-run zero-disables extension is
     // not evidence for generated numbering glyphs.
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
-  });
+  };
+  // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
+  if (facts && (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined)) {
+    addMarkLanguageFields(input, facts);
+  }
+  return Object.freeze(input);
 }
 
 /** Project effective numbering-level run properties before a shape crosses the
@@ -1877,7 +1937,7 @@ function nonContentRunShapeInput(
     eastAsia: facts.fontFamilyEastAsia ?? paragraph?.defaultFontFamilyEastAsia ?? ascii,
     complexScript: facts.fontFamilyCs ?? ascii,
   };
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(facts.fontSlots?.direct ?? fallbackFonts) }),
     themeFonts: facts.fontSlots?.theme ? Object.freeze({ ...facts.fontSlots.theme }) : undefined,
@@ -1890,7 +1950,12 @@ function nonContentRunShapeInput(
     eastAsiaLanguage: facts.langEastAsia,
     // Paragraph marks likewise have no measured zero-threshold evidence.
     kerning: wordKerningApplies(fontSizePt, facts.kerning, 'size-comparison'),
-  });
+  };
+  if (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined) {
+    addMarkLanguageFields(input, facts);
+  }
+  return Object.freeze(input);
 }
 
 /** Immutable all-run snapshot for the retained paragraph acquisition kernel. */

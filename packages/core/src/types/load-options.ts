@@ -7,6 +7,9 @@ import type { TiffRenderer } from '../image/tiff-contract';
 import type { OoxmlResourceMetrics } from './resource-metrics.js';
 import type { FontSource } from '../fonts/source.js';
 
+/** `'auto'` or a BCP 47 language tag. */
+export type RegionalFormat = 'auto' | (string & {});
+
 /** A positive safe-integer byte count, or `null` to disable one public limit. */
 export type OoxmlResourceLimit = number | null;
 
@@ -153,6 +156,23 @@ export interface LoadOptions {
    * guarantee pixel-identical output across different font environments.
    */
   cjkFallback?: CjkFallback;
+  /**
+   * Represents the OS regional settings a spreadsheet application reads and a
+   * browser library cannot access. Selects the painted separators for `.` and
+   * `,` in number format codes and for General numbers, built-in format 14 and
+   * system date and time formats, and month and day names in untagged date codes.
+   * Applies to cells and to charts in XLSX, PPTX and DOCX.
+   *
+   * `auto` (the default) snapshots the first valid tag from navigator.languages,
+   * then navigator.language, then Intl.DateTimeFormat().resolvedOptions().locale
+   * on the loading realm before async work. Browser language preferences
+   * approximate the reader's regional settings and preserve built-in format
+   * 14's browser-language default. HTML lang describes the page's content and
+   * is used by cjkFallback. An explicit tag is canonicalized. Invalid values
+   * throw TypeError at load. Fonts, CJK fallback, hyphenation and format-code
+   * selection are independent of this setting.
+   */
+  regionalFormat?: RegionalFormat;
   /**
    * Password for an encrypted OOXML file ([MS-OFFCRYPTO] Agile Encryption).
    *

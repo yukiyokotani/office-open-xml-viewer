@@ -332,6 +332,64 @@ describe('preRegisterPageFloats — isPageLevelAnchorY classifier (§20.4.3.5)',
 });
 
 describe('canonical page-owned anchor prescan (§20.4.2.3/.17/.20)', () => {
+  it.each([
+    { keepNext: true, keptPage: 1 },
+    { keepNext: false, keptPage: 0 },
+  ])('places the paragraph before a top-and-bottom float with keepNext=$keepNext', ({
+    keepNext, keptPage,
+  }) => {
+    const picture = parserAnchor('keep-next-margin-top-bottom', {
+      xPt: 0,
+      yPt: 120,
+      widthPt: 150,
+      heightPt: 40,
+      wrap: 'topAndBottom',
+    });
+    const exactLine = (value: number) => ({ rule: 'exact' as const, value });
+    const layout = canonicalLayout([
+      { ...para({ text: 'A' }), lineSpacing: exactLine(100) } as BodyElement,
+      { ...para({ text: 'B' }), lineSpacing: exactLine(20), keepNext } as BodyElement,
+      { ...paraWith(parserAnchoredImage(picture)), lineSpacing: exactLine(20) } as BodyElement,
+      { ...para({ text: 'C' }), lineSpacing: exactLine(20) } as BodyElement,
+    ]);
+
+    // B starts at y=120 on page 1. Its successor would start inside the
+    // picture's y=140–180 wrap band, with no room for a line below it.
+    expect(layout.pages.map((page) => page.layers.body.flatMap((node) =>
+      node.kind === 'paragraph' ? [node.source.path[0]] : []))).toEqual(
+      keptPage === 1 ? [[0], [1, 2, 3]] : [[0, 1], [2, 3]],
+    );
+  });
+
+  it('uses the collapsed paragraph gap to locate a keepNext successor', () => {
+    const picture = parserAnchor('keep-next-collapsed-gap', {
+      xPt: 0,
+      yPt: 140,
+      widthPt: 150,
+      heightPt: 20,
+      wrap: 'topAndBottom',
+    });
+    const layout = canonicalLayout([
+      { ...para({ text: 'A' }), lineSpacing: { rule: 'exact', value: 80 } } as BodyElement,
+      {
+        ...para({ text: 'B' }),
+        lineSpacing: { rule: 'exact', value: 20 },
+        spaceAfter: 10,
+        keepNext: true,
+      } as BodyElement,
+      {
+        ...paraWith(parserAnchoredImage(picture)),
+        lineSpacing: { rule: 'exact', value: 20 },
+        spaceBefore: 20,
+      } as BodyElement,
+    ]);
+
+    // The collapsed 20pt gap puts the successor's line at y=140,
+    // just above the picture's y=160–180 wrap band.
+    expect(layout.pages).toHaveLength(1);
+    expect(sourceParagraphs(layout, 2)[0]?.lines[0]?.bounds.yPt).toBe(140);
+  });
+
   it.each([[80, 0], [0, 60]])(
     'retains a square-wrapped line with zero outer extent (%s × %s)',
     (widthPt, heightPt) => {
