@@ -1970,6 +1970,64 @@ describe('upright block table of a vertical section', () => {
     });
   });
 
+  describe('ordinary segments around a page-positioned frame row', () => {
+    /** `rows` rows of at least 30 pt, the first cell paragraph of row
+     * `framedRow` (1-based) framed at page position (`x`, `y`) pt. */
+    const framedTable = (rows: number, framedRow: number, x: number, y: number, narrow = false) => {
+      const source = narrow
+        ? table(rows, 30).replaceAll('"1440"', '"720"').replaceAll('"2160"', '"1080"')
+        : table(rows, 30);
+      const parts = source.split('<w:tr>');
+      parts[framedRow] = parts[framedRow]!.replace('<w:p><w:pPr>', '<w:p><w:pPr><w:framePr w:w="2000"'
+        + ` w:hSpace="141" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="${x * 20}" w:y="${y * 20}"/>`);
+      return parts.join('<w:tr>');
+    };
+
+    it.each(['tbRl', 'tbLrV'] as const)(
+      'moves a %s segment too tall for the inline extent below its stacked position to the next page',
+      (direction) => {
+        // 31 rows, row 16 a host at page (200, 300): the 15 rows after it
+        // stack below the 15 before it, where they would pass the column end.
+        const pages = layOutPages(direction, [framedTable(31, 16, 200, 300), P]);
+        const placed = pages.flatMap((page) => page.tables);
+        expect(placed.length).toBeGreaterThanOrEqual(3);
+        for (const box of placed) {
+          expect(box.top).toBeGreaterThanOrEqual(MARGIN.top - 1e-6);
+          expect(box.bottom).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+        }
+        expect(pages.length).toBeGreaterThanOrEqual(2);
+        // The segment after the host starts at the column top of the next page.
+        expect(pages[1]!.tables[0]!.top).toBeCloseTo(MARGIN.top, 6);
+      },
+    );
+
+    it.each(['tbRl', 'tbLrV'] as const)(
+      'wraps the text of an earlier column around a %s segment raised over it',
+      (direction) => {
+        // Two columns: four paragraphs in column 1, then a 90 pt-wide table
+        // of 27 rows in column 2 whose last row is a host at page
+        // (240, 300). The 26 ordinary rows are taller than the column and
+        // are raised to end at the page's bottom edge, over column 1.
+        const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
+        const body = [P, P, P, P, columnBreak, framedTable(27, 27, 240, 300, true), P];
+        const pages = layOutPages(direction, body, 2);
+        const segment = pages[0]!.tables[0]!;
+        expect(segment.top).toBeLessThan(MARGIN.top);
+        // The strips of column 1 clear the segment, as they do around a
+        // raised table without the frame: the segment spans the whole
+        // inline band there, so they lie past it along the block axis.
+        const blockStart = direction === 'tbRl' ? PAGE_W - MARGIN.right - segment.paintedRight : segment.paintedLeft - MARGIN.left;
+        const blockEnd = direction === 'tbRl' ? PAGE_W - MARGIN.right - segment.paintedLeft : segment.paintedRight - MARGIN.left;
+        const columnOne = pages[0]!.strips.slice(0, 4).flat();
+        expect(columnOne).toHaveLength(4);
+        for (const line of columnOne) {
+          const meets = line.block < blockEnd && line.block + PITCH > blockStart;
+          expect(!meets || line.inlineStart >= segment.bottom - 1e-6, `strip at ${line.block}`).toBe(true);
+        }
+      },
+    );
+  });
+
   it.each(['tbRl', 'tbLrV'] as const)('moves a wrapped drawing anchored after a %s table below the table', (direction) => {
     // Measured: the same rectangle anchored by the paragraph after the
     // table. The table keeps the column top and the rectangle lies directly

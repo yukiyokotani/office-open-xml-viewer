@@ -2924,31 +2924,51 @@ function measureUprightOwnerSegment(
     const fragmentStartKey = tableFragmentStartKey(request.cursor);
     const segmentKey = uprightSegmentKey(request.input.source.path[0]!, fragmentStartKey);
     const pinned = segmentIndex.segmentPins.get(segmentKey);
-    const bounds: LayoutRect = pinned ?? (() => {
-      const found = searchUprightBlock(
-        segmentIndex, physical, request, false, local.layout.advancePt, boxExtentPt,
-      );
+    const found = pinned ? null : searchUprightBlock(
+      segmentIndex, physical, request, false, local.layout.advancePt, boxExtentPt,
+    );
+    // Too tall for the inline extent below the position it stacks to in a
+    // one-column section: the atomic segment starts a fresh page when
+    // content precedes it, as an upright block table does (planUprightRun).
+    // A multi-column section raises it to end at the page's bottom edge
+    // instead (searchUprightBlock).
+    if (found && request.location.section.columns.length === 1 && request.pageHasContent === true
+      && local.layout.advancePt > found.inlineRoomPt) {
       return Object.freeze({
-        xPt: found.inlineStartPt, yPt: found.blockStartPt, widthPt: local.layout.advancePt, heightPt: boxExtentPt,
+        layout: local.layout,
+        blockExtentPt: 0,
+        nextCursor: owner.continuation(
+          cursor,
+          segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
+        ),
+        requiresFreshFlowRegion: true,
+        requiresFreshPage: true,
       });
-    })();
+    }
+    const bounds: LayoutRect = pinned ?? Object.freeze({
+      xPt: found!.inlineStartPt, yPt: found!.blockStartPt, widthPt: local.layout.advancePt, heightPt: boxExtentPt,
+    });
     const origin = uprightBlockGridOrigin(physical, bounds, gridWidthPt, edges);
     const layout = takeUprightTableFragment(
       context, request, operations, local, uprightBlockTranslationPt(origin, local.layout), acquisitionOwner,
     );
     // A wrapped drawing anchored after the table lies below the segment
     // too, so its box enters the history of placed tables. Where such a
-    // drawing was registered when the page's layout started, the segment is
+    // drawing was registered when the page's layout started, or where a
+    // multi-column section raised the segment over a column laid out before
+    // its own, whose text has to flow around it as well, the segment is
     // pinned: its box, exclusion and place are registered from the start of
     // the page's next layout, in which the drawing and its exclusion lie
-    // below it and the segment takes the same place again.
+    // below it, the earlier column wraps around it, and the segment takes
+    // the same place again.
     const tableBox = Object.freeze({ sourceIndex: request.input.source.path[0]!, box: bounds });
     const registered = pinned ? null : uprightBlockRegistrationOf(bounds, uprightFragmentOrder(request), [], [
       uprightBlockExclusion(request.input.source, fragmentStartKey, bounds),
     ]);
     const segmentRegistration = !registered ? {} : {
       uprightBlocks: Object.freeze({ ...registered, tableBox }),
-      ...(uprightBlockCoversLaterDrawing(context.state, request.input.source, bounds)
+      ...(uprightBlockReachesEarlierColumn(request, bounds)
+        || uprightBlockCoversLaterDrawing(context.state, request.input.source, bounds)
         ? {
             uprightPagePin: Object.freeze({
               ...registered, tableBox, segmentPin: Object.freeze({ key: segmentKey, bounds }),
