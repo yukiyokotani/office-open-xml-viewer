@@ -96,11 +96,9 @@ export interface Paragraph extends CoreParagraph {
   /**
    * `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — the default tab-stop interval in
    * EMU. When a `\t` has no reachable explicit `a:tabLst` stop, it advances to
-   * the next multiple of this grid (issue #1006); 0 means no default grid (the
-   * tab advances by a space). The parser resolves it through the list-style
-   * chain like marL. Absent ⇒ the renderer uses the PowerPoint universal
-   * default of 914400 EMU (1 inch). Omitted from JSON when nothing in the
-   * chain sets it.
+   * the next multiple of this grid (issue #1006). Absent ⇒ the renderer uses the
+   * PowerPoint universal default of 914400 EMU (1 inch). Omitted from JSON when
+   * the parser found no explicit value.
    */
   defTabSz?: number;
 }

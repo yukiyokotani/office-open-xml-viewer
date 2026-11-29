@@ -1941,9 +1941,6 @@ pub(crate) struct DefaultTextLevels {
     /// defaultTextStyle level set no marL started at the inset at levels 2
     /// and 3).
     pub(crate) mar_l: [i64; 9],
-    /// The level's defTabSz (EMU), the last tier of the defTabSz chain
-    /// (`with_default_tab_sizes`).
-    pub(crate) def_tab_sz: [Option<i64>; 9],
     /// The text colour per level, complete at every level
     /// (`default_text_level_colors`). Empty only outside a presentation
     /// (standalone shapes, SmartArt drawings), where no defaultTextStyle applies.
@@ -2040,7 +2037,6 @@ pub(crate) fn parse_table_text_levels(root: roxmltree::Node<'_, '_>) -> TableTex
             mar_l: Some(indents[lvl].mar_l.unwrap_or(0)),
             mar_r: indents[lvl].mar_r,
             indent: Some(indents[lvl].indent.unwrap_or(0)),
-            def_tab_sz: indents[lvl].def_tab_sz,
         }),
         alignments: read_level_alignments(other),
     }
@@ -2061,7 +2057,6 @@ pub(crate) fn parse_default_text_levels(
                 faces: read_level_faces(node, theme),
                 sizes: read_level_font_sizes(node),
                 mar_l: std::array::from_fn(|level| indents[level].mar_l.unwrap_or(0)),
-                def_tab_sz: std::array::from_fn(|level| indents[level].def_tab_sz),
                 east_asian: read_level_defrpr_values(node, Some("ea"), "typeface"),
                 complex_script: read_level_defrpr_values(node, Some("cs"), "typeface"),
                 lang: read_level_defrpr_values(node, None, "lang"),
@@ -2958,9 +2953,6 @@ pub(crate) fn build_master_bundle(
     if let Some(root) = master_root {
         default_text.table = parse_table_text_levels(root);
     }
-    // Table cells take the defaultTextStyle defTabSz below otherStyle.
-    default_text.table.indents =
-        crate::text::with_default_tab_sizes(default_text.table.indents, &default_text.def_tab_sz);
     let master_styles = master_root
         .map(|root| MasterStyleTier::parse(root, &theme, &master_rels, &master_part, dts, zip))
         .unwrap_or_default();

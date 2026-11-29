@@ -420,9 +420,6 @@ pub(crate) struct LevelIndent {
     pub(crate) mar_l: Option<i64>,
     pub(crate) mar_r: Option<i64>,
     pub(crate) indent: Option<i64>,
-    /// `<a:lvlNpPr@defTabSz>` (EMU, ECMA-376 §21.1.2.2.7). Inherits like the
-    /// indents; an authored 0 is kept.
-    pub(crate) def_tab_sz: Option<i64>,
 }
 pub(crate) type LevelIndents = [LevelIndent; 9];
 
@@ -441,7 +438,6 @@ pub(crate) fn read_level_indents(list_style: roxmltree::Node<'_, '_>) -> LevelIn
             slot.mar_l = attr_i64(&lp, "marL");
             slot.mar_r = attr_i64(&lp, "marR");
             slot.indent = attr_i64(&lp, "indent");
-            slot.def_tab_sz = attr_i64(&lp, "defTabSz");
         }
     }
     out
@@ -456,9 +452,8 @@ pub(crate) fn extract_level_indents(tx_body: roxmltree::Node<'_, '_>) -> LevelIn
 
 /// True when any level carries any indent axis (avoids storing all-None arrays).
 pub(crate) fn has_any_level_indent(s: &LevelIndents) -> bool {
-    s.iter().any(|li| {
-        li.mar_l.is_some() || li.mar_r.is_some() || li.indent.is_some() || li.def_tab_sz.is_some()
-    })
+    s.iter()
+        .any(|li| li.mar_l.is_some() || li.mar_r.is_some() || li.indent.is_some())
 }
 
 /// Per-level, per-axis merge: `primary[lvl].x` wins, else `fallback[lvl].x`.
@@ -468,21 +463,8 @@ pub(crate) fn merge_level_indents(primary: &LevelIndents, fallback: &LevelIndent
         out[lvl].mar_l = primary[lvl].mar_l.or(fallback[lvl].mar_l);
         out[lvl].mar_r = primary[lvl].mar_r.or(fallback[lvl].mar_r);
         out[lvl].indent = primary[lvl].indent.or(fallback[lvl].indent);
-        out[lvl].def_tab_sz = primary[lvl].def_tab_sz.or(fallback[lvl].def_tab_sz);
     }
     out
-}
-
-/// `levels` with every level's defTabSz that is still unset taken from
-/// `default_tab_sizes` (the presentation defaultTextStyle, the last tier).
-pub(crate) fn with_default_tab_sizes(
-    mut levels: LevelIndents,
-    default_tab_sizes: &[Option<i64>; 9],
-) -> LevelIndents {
-    for (level, slot) in levels.iter_mut().enumerate() {
-        slot.def_tab_sz = slot.def_tab_sz.or(default_tab_sizes[level]);
-    }
-    levels
 }
 
 /// The marker choice of a bullet (ECMA-376 §21.1.2.4 EG_TextBullet:
@@ -2125,15 +2107,13 @@ pub(crate) fn parse_paragraph(
 
     // §21.1.2.2.7 defTabSz — the paragraph's default tab interval (EMU). When a
     // `\t` has no reachable explicit stop it snaps to this grid (issue #1006).
-    // The paragraph's own pPr, else its level in the resolved list-style chain
-    // (shape lstStyle, layout/master placeholder, master txStyles, the
-    // presentation defaultTextStyle; see `LevelIndent`), as for marL/indent.
-    // An authored 0 is kept: the paragraph has no default grid. Absent
-    // everywhere, the renderer applies PowerPoint's 1-inch default.
+    // Read only from the paragraph's own pPr; a value inherited through
+    // lstStyle/lvlNpPr/layout/master is not resolved here. Acceptable because the
+    // renderer falls back to PowerPoint's universal 1-inch default (914400 EMU) —
+    // the value every real deck's defaultTextStyle carries.
     let def_tab_sz = p_pr
         .and_then(|n| attr_i64(&n, "defTabSz"))
-        .or(level_indent.def_tab_sz)
-        .filter(|&v| v >= 0);
+        .filter(|&v| v > 0);
 
     // ECMA-376 §21.1.2.2.7 / §21.1.2.4: pPr/defRPr overlays the
     // corresponding lstStyle level property by property. PowerPoint PDF

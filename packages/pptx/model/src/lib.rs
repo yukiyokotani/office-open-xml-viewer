@@ -1309,11 +1309,8 @@ pub struct Paragraph {
     pub tab_stops: Vec<TabStop>,
     /// `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — default tab interval in EMU.
     /// A `\t` with no reachable explicit stop advances to the next multiple of
-    /// this grid (issue #1006); 0 means no default grid. Resolved through the
-    /// list-style chain like marL (own pPr, shape lstStyle, layout/master
-    /// placeholder, master txStyles, presentation defaultTextStyle). None when
-    /// nothing in the chain sets it; the renderer then applies PowerPoint's
-    /// 1-inch (914400 EMU) default.
+    /// this grid (issue #1006). None when the paragraph carried no explicit
+    /// value; the renderer then applies PowerPoint's 1-inch (914400 EMU) default.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     pub def_tab_sz: Option<i64>,

@@ -1471,9 +1471,8 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(mixed.slice(0, -2).every((merge) => !merge.earlierRule)).toBe(true);
   });
 
-  // This package's PPTX parser paths set tableCellTextColumns 'single' and
-  // loneTabAtLeftStop.
-  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single', loneTabAtLeftStop: true } as const;
+  // This package's PPTX parser paths set tableCellTextColumns 'single'.
+  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single' } as const;
 
   it('lays a multi-column cell of PPTX parser input out as one column at its full width', () => {
     // numCol=2 is ignored in a PowerPoint table cell (control9 N2): four
@@ -1538,7 +1537,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       paragraphs: [{
         alignment: 'l', marL: 0, marR: 0, indent: 0,
         spaceBefore: null, spaceAfter: null, spaceLine: { type: 'pts', val: 24 },
-        runs, bullet: { type: 'none' }, eaLnBrk: true, tabStops: [],
+        runs, bullet: { type: 'none' }, eaLnBrk: true,
       }],
       defaultFontSize: null, defaultBold: null, defaultItalic: null,
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
@@ -1599,46 +1598,6 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       }
     });
 
-    it('wraps a tab that reaches its stop but leaves no room for a glyph: rows 24/72/24 (slide 5, D and D2)', () => {
-      // A 75pt cell: AA, then the tab to the default 72pt stop, then BBB.
-      // PowerPoint paints AA / (the tab alone) / BBB; with and without
-      // spAutoFit in the cell bodyPr.
-      for (const autoFit of ['none', 'sp']) {
-        const { edges, texts } = renderMiddle(exact24([text('AA\tBBB')], { autoFit } as Partial<TextBody>), 75);
-        expect(edges, autoFit).toEqual([24, 96, 120]);
-        const aa = texts.find((entry) => entry.text.startsWith('AA'))!;
-        const bbb = texts.find((entry) => entry.text === 'BBB')!;
-        expect(aa.text, autoFit).toBe('AA');
-        // BBB sits two line boxes below AA: the tab holds the line between.
-        expect(bbb.y - aa.y, autoFit).toBeCloseTo(48, 5);
-      }
-    });
-
-    it('wraps the words after a lone tab as a normal line: rows 24/72/24 (control9 T1, T2)', () => {
-      // A 75pt cell, "AA\tBBB CC": AA / (tab) / BBB CC with an explicit
-      // 72pt left stop (T1) and on the default 72pt grid (T2). T1 is set on
-      // a 36pt default grid so that its explicit stop decides the lines.
-      const cases: [string, { pos: number; algn: string }[], number | undefined][] = [
-        ['T1', [{ pos: 72 * EMU, algn: 'l' }], 36 * EMU],
-        ['T2', [], undefined],
-      ];
-      for (const [label, tabStops, defTabSz] of cases) {
-        const body = exact24([text('AA\tBBB CC')]);
-        Object.assign(body.paragraphs[0], { tabStops, defTabSz });
-        const { edges, texts } = renderMiddle(body, 75);
-        expect(edges, label).toEqual([24, 96, 120]);
-        const aa = texts.find((entry) => entry.text.startsWith('AA'))!;
-        const rest = texts.find((entry) => entry.text.startsWith('BBB'))!;
-        expect(aa.text, label).toBe('AA');
-        expect(rest.text, label).toBe('BBB CC');
-        expect(rest.y - aa.y, label).toBeCloseTo(48, 5);
-      }
-      // Without its explicit stop, T1's 36pt grid fits AA, the tab and BBB on
-      // the first line: rows 24/48/24.
-      const grid = exact24([text('AA\tBBB CC')]);
-      Object.assign(grid.paragraphs[0], { tabStops: [], defTabSz: 36 * EMU });
-      expect(renderMiddle(grid, 75).edges).toEqual([24, 72, 96]);
-    });
   });
 
   it('keeps row-major order for interacting merges on the earlier rule', () => {

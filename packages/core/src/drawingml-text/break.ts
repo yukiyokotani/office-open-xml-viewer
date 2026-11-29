@@ -72,17 +72,6 @@ export interface DrawingMlBreakOptions<T> {
    * per-grapheme advances measured with a bounded left shaping context.
    */
   nonMonotoneMeasure?: boolean;
-  /**
-   * A line-leading tab that reaches a left stop (a positive default grid or
-   * an explicit left stop) but leaves no room for the first glyph after it
-   * stays alone on its line, and the following words wrap as a normal line.
-   * PowerPoint evidence only (pptx-021 slide 5, control9): the PowerPoint
-   * renderer passes it for PPTX parser input only. Without it such a tab
-   * carries its next cell, as before: Excel, and presentations from model
-   * sources or caller models, keep that until a control of theirs measures
-   * the case.
-   */
-  loneTabAtLeftStop?: boolean;
 }
 
 type Atom<T> =
@@ -735,16 +724,6 @@ export function breakDrawingMlText<T>(
         emitted[atoms[i].run] = 1;
       }
     };
-    // The tab-alone break below is evidenced for a tab that resolves to a
-    // stop of a positive default grid or to an explicit left stop.
-    const leadingTabReachesLeftStop = (lineIndex: number): boolean => {
-      const pen = options.tabStartPen?.(lineIndex) ?? (lineIndex === 0 ? options.firstLineIndent ?? 0 : 0);
-      let stop: DrawingMlTabStop | null = null;
-      for (const candidate of options.tabStops ?? []) {
-        if (candidate.pos > pen && (stop === null || candidate.pos < stop.pos)) stop = candidate;
-      }
-      return stop !== null ? stop.algn === 'l' : (options.defaultTabSize ?? 0) > 0;
-    };
     let start = 0;
     if (end === 0) {
       lines.push({
@@ -819,15 +798,10 @@ export function breakDrawingMlText<T>(
         while (split < end && !isSpace(atoms[split]) && atoms[split].type !== 'tab') split++;
       }
       if (split === 0) {
-        if (atoms[start].type === 'tab' && (fit <= start
-            || (fit === start + 1
-              && !(options.loneTabAtLeftStop === true && leadingTabReachesLeftStop(lineIndex))))) {
-          // A stop beyond the box (the tab alone does not fit) still
-          // carries its next cell, and so does a fitting tab that resolves
-          // to no stop (defTabSz 0) or to a centre, right or decimal stop,
-          // and every fitting tab of a host without loneTabAtLeftStop
-          // (Excel): no control covers those. A CJK cell contributes at least one
-          // glyph; an indivisible Latin cell stays together. The painter can clamp an explicit off-box stop.
+        if (atoms[start].type === 'tab' && fit <= start + 1) {
+          // A stop beyond the box still carries its next cell. A CJK cell
+          // contributes at least one glyph; an indivisible Latin cell stays
+          // together. The painter can clamp an explicit off-box stop.
           split = start + 1;
           if (split < end && atoms[split].type === 'text') {
             split++;
@@ -837,16 +811,6 @@ export function breakDrawingMlText<T>(
           // Overwide word: grapheme-safe emergency break. PowerPoint control
           // E06 also splits a Latin word that spans a font seam (C01 splits
           // one with identical styles), so no style seam keeps it whole.
-          // A line-leading tab whose stop lies inside the box is a fitting
-          // unit like a grapheme: C11 (`abc / \td / ef`) keeps one glyph
-          // after it, and when not even the first glyph after the stop fits
-          // the tab stays alone on its line and the following words wrap
-          // as a normal line: pptx-021 slide 5 (`AA\tBBB` in 75 pt table
-          // cells, default 72 pt stop, Windows and Mac PowerPoint) and the
-          // PowerPoint for Mac control9 (text box S1, default grid:
-          // AA / \t / BBB; text box S2 and table cell T1, explicit 72 pt
-          // stop, and T2, default grid: AA / \t / BBB CC). PowerPoint hosts
-          // opt in (loneTabAtLeftStop); see the option.
           split = Math.max(start + 1, fit);
         }
       }

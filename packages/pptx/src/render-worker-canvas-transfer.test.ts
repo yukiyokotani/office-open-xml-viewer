@@ -220,22 +220,6 @@ describe('PPTX render worker table cell text columns', () => {
   );
 });
 
-describe('PPTX render worker lone-tab line break', () => {
-  it.each([['parser', true], ['model-source', false], ['odp-source', false]] as const)(
-    'passes loneTabAtLeftStop for %s slides when painting and collecting runs', async (variant, expected) => {
-      const { presentation } = await loadWorker(variant);
-
-      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
-      await presentation.collectSlideRuns(0, 320);
-
-      expect(mocks.render).toHaveBeenCalledTimes(2);
-      for (const call of mocks.render.mock.calls) {
-        expect((call[4] as { loneTabAtLeftStop?: boolean }).loneTabAtLeftStop).toBe(expected);
-      }
-    },
-  );
-});
-
 describe('PPTX render worker parsed text-colour chain', () => {
   // Issue #1989's hard black default needs the built-in parser's resolved
   // colour chain; a model source keeps the 0.89.7 fallback.
