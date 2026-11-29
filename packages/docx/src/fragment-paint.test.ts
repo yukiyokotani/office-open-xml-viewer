@@ -420,11 +420,11 @@ describe('fragment paint purity (PR 5 Task 13)', () => {
 
   it('merges paragraph borders inside one frame and reserves the final bottom edge once', () => {
     const edge = { style: 'single', color: '000000', width: 2, space: 3 };
-    const borders = { top: edge, right: edge, bottom: edge, left: edge, between: null };
+    const borders = { top: edge, right: edge, bottom: edge, left: edge, between: { ...edge, style: 'wave' } };
     const shared = frame({ w: 50 });
     const model = doc([
       para('one', { framePr: { ...shared }, borders, spaceBefore: 0, spaceAfter: 0 }) as unknown as BodyElement,
-      para('two', { framePr: { ...shared }, borders, spaceBefore: 0, spaceAfter: 0 }) as unknown as BodyElement,
+      para('two', { framePr: { ...shared }, borders, spaceBefore: 0, spaceAfter: 3.5 }) as unknown as BodyElement,
       para('anchor') as unknown as BodyElement,
     ]);
     const [first, second, anchor] = layoutDocument(model).pages[0]?.layers.body ?? [];
@@ -436,6 +436,16 @@ describe('fragment paint purity (PR 5 Task 13)', () => {
     expect(first.advancePt).toBe(0);
     expect(second.advancePt).toBe(0);
     expect(second.flowBounds.yPt).toBeCloseTo(first.flowBounds.yPt + first.flowBounds.heightPt, 6);
+    const top = first.borders.find((border) => border.edge === 'top')!;
+    const between = second.borders.find((border) => border.edge === 'between')!;
+    const bottom = second.borders.find((border) => border.edge === 'bottom')!;
+    expect(top.from.yPt).toBeCloseTo(first.flowBounds.yPt - 3, 6);
+    expect(between.from.yPt).toBeCloseTo(second.flowBounds.yPt - 3, 6);
+    expect(between.wave).toBeUndefined();
+    const secondEnd = second.lines.at(-1)!.bounds.yPt + second.lines.at(-1)!.advancePt;
+    expect(bottom.from.yPt).toBeCloseTo(secondEnd + 3, 6);
+    expect(second.flowBounds.yPt + second.flowBounds.heightPt - secondEnd).toBeCloseTo(4, 6);
+    expect(first.borders.find((border) => border.edge === 'left')!.from.yPt).toBeCloseTo(top.from.yPt, 6);
     if (anchor?.kind !== 'paragraph') throw new Error('expected anchor paragraph layout');
     expect(anchor.exclusions[0]?.bounds.heightPt).toBeCloseTo(
       second.flowBounds.yPt + second.flowBounds.heightPt - first.flowBounds.yPt,

@@ -129,6 +129,11 @@ import {
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
+  paragraphBorderStrokeOutsetPt,
+  topBorderExtentPt,
+  wordParagraphWaveBorder,
+} from './paragraph-border-adjacency.js';
+import {
   centeredLeaderGlyphOrigins,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
@@ -2591,6 +2596,8 @@ export interface ParagraphAcquisitionOptions {
   readonly containerShading?: string | null;
   /** Layout-owned §17.3.1.7 edge selection for adjacent/sliced border boxes. */
   readonly paragraphBorderEdges?: ParagraphBorderEdges;
+  /** Positioned frame members use centered strokes and their own gap model. */
+  readonly frameGroupMember?: true;
   /** Final flow reservation; may exceed w:after when a bottom border owns more space. */
   readonly trailingExtentPt?: number;
   /** The measurement starts after a consumed line boundary on another flow slice. */
@@ -3274,7 +3281,8 @@ function paragraphDecorationBox(
   availableWidthPt: number,
   contentTopPt: number,
   contentHeightPt: number,
-  borderEdges: NonNullable<ParagraphAcquisitionOptions['paragraphBorderEdges']>,
+  topSpacePt: number,
+  bottomSpacePt: number,
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
@@ -3290,13 +3298,9 @@ function paragraphDecorationBox(
     rightPt = Math.max(rightPt, placement.bounds.xPt + placement.bounds.widthPt);
   }
   const borders = paragraph.borders;
-  const topEdge = borderEdges.top === 'none' ? null : borders?.[borderEdges.top] ?? null;
-  const bottomEdge = borderEdges.bottom === 'none' ? null : borders?.bottom ?? null;
   // `word-paragraph-shading-border-box`
   const leftSpacePt = visibleParagraphBorder(borders?.left ?? null) ? borders!.left!.space ?? 0 : 0;
   const rightSpacePt = visibleParagraphBorder(borders?.right ?? null) ? borders!.right!.space ?? 0 : 0;
-  const topSpacePt = visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0;
-  const bottomSpacePt = visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0;
   return {
     xPt: leftPt - leftSpacePt,
     yPt: contentTopPt - topSpacePt,
@@ -6851,6 +6855,7 @@ function paragraphAcquisitionKey(
     lineOnly ? null : options.paragraphBorderEdges
       ? [options.paragraphBorderEdges.top, options.paragraphBorderEdges.bottom]
       : null,
+    lineOnly ? null : options.frameGroupMember ?? null,
     lineOnly ? null : options.trailingExtentPt ?? null,
     lineOnly ? null : options.containerShading ?? null,
     options.continuesFromPrevious ?? null,
@@ -7590,6 +7595,7 @@ export function acquireRetainedFrameGroup(
           anchorCollisions: wrapRegistry.collisions,
           containerShading: options.containerShading,
           paragraphBorderEdges: options.borderEdges[memberIndex],
+          frameGroupMember: true,
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
         },
@@ -7992,6 +7998,19 @@ function projectAcquiredParagraph(
     top: 'top' as const,
     bottom: 'bottom' as const,
   };
+  const topEdge = paragraphBorderEdges.top === 'none' ? null : paragraph.borders?.[paragraphBorderEdges.top];
+  const bottomEdge = paragraphBorderEdges.bottom === 'none' ? null : paragraph.borders?.bottom;
+  const topSpacePt = visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0;
+  const bottomSpacePt = visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0;
+  const topStrokePt = !options.frameGroupMember && visibleParagraphBorder(topEdge)
+    ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
+  const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
+    ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
+  // The following member owns the between rule and both of its space bands
+  // so the group's sides and shading meet across the join.
+  const betweenExtentPt = !options.frameGroupMember && paragraphBorderEdges.top === 'between'
+    ? topBorderExtentPt(paragraph.borders, 'between') : 0;
+  const topOutsetPt = betweenExtentPt > 0 ? 0 : topStrokePt;
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -7999,7 +8018,8 @@ function projectAcquiredParagraph(
     availableWidthPt,
     measured.contentStartYPt,
     contentHeightPt,
-    paragraphBorderEdges,
+    betweenExtentPt || topSpacePt,
+    bottomSpacePt,
   );
   const borderEntries: Array<readonly [
     NonNullable<import('./types.js').BorderSegment['edge']>,
@@ -8017,20 +8037,26 @@ function projectAcquiredParagraph(
         if (!visibleParagraphBorder(edge)) return [];
         const horizontal = side === 'top' || side === 'between' || side === 'bottom';
         const atEnd = side === 'right' || side === 'bottom';
+        // The outer horizontal strokes sit outside the shading box. Side
+        // strokes reach their outer edge so even the farthest rail joins.
+        const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
         const coordinate = horizontal
-          ? borderBounds.yPt + (atEnd ? borderBounds.heightPt : 0)
+          ? atEnd
+            ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
+            : measured.contentStartYPt - topSpacePt - topStrokePt / 2
           : borderBounds.xPt + (atEnd ? borderBounds.widthPt : 0);
         return [{
           edge: side,
           from: horizontal
             ? { xPt: borderBounds.xPt, yPt: coordinate }
-            : { xPt: coordinate, yPt: borderBounds.yPt },
+            : { xPt: coordinate, yPt: borderBounds.yPt - topOutsetPt },
           to: horizontal
             ? { xPt: borderBounds.xPt + borderBounds.widthPt, yPt: coordinate }
-            : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt },
+            : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
           ...retainedBorderTreatment(edge.style, edge.width),
+          ...(wave ? { wave } : {}),
         }];
       })
     : [];
@@ -8133,38 +8159,21 @@ function sliceParagraphDecoration(
     widthPt: acquired.inkBounds.widthPt,
     heightPt: Math.max(0, ownedBottomPt - ownedTopPt),
   };
-  const leftPt = box.xPt;
-  const rightPt = leftPt + box.widthPt;
-  const topPt = box.yPt;
-  const bottomPt = topPt + box.heightPt;
   const borders = acquired.borders.flatMap((border) => {
     if ((border.edge === 'top' || border.edge === 'between')
       && continuation.continuesFromPrevious) return [];
     if (border.edge === 'bottom' && continuation.continuesOnNext) return [];
-    if (border.edge === 'top' || border.edge === 'between') return [{
-      ...border,
-      from: { xPt: leftPt, yPt: topPt },
-      to: { xPt: rightPt, yPt: topPt },
-    }];
-    if (border.edge === 'bottom') return [{
-      ...border,
-      from: { xPt: leftPt, yPt: bottomPt },
-      to: { xPt: rightPt, yPt: bottomPt },
-    }];
-    if (border.edge === 'left') return [{
-      ...border,
-      from: { xPt: leftPt, yPt: topPt },
-      to: { xPt: leftPt, yPt: bottomPt },
-    }];
-    if (border.edge === 'right') return [{
-      ...border,
-      from: { xPt: rightPt, yPt: topPt },
-      to: { xPt: rightPt, yPt: bottomPt },
-    }];
+    // Keep acquired rule positions and corner joins at owned ends. Only a
+    // continuation cut truncates its side segments.
+    const side = border.edge === 'left' || border.edge === 'right';
     return [{
       ...border,
-      from: translatePointY(border.from, deltaYPt),
-      to: translatePointY(border.to, deltaYPt),
+      from: side && continuation.continuesFromPrevious
+        ? { xPt: border.from.xPt, yPt: box.yPt }
+        : translatePointY(border.from, deltaYPt),
+      to: side && continuation.continuesOnNext
+        ? { xPt: border.to.xPt, yPt: box.yPt + box.heightPt }
+        : translatePointY(border.to, deltaYPt),
     }];
   });
   return { box, borders };
