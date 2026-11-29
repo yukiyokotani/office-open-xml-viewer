@@ -34,6 +34,18 @@ import type { SequenceLanguageRange } from './text-sequence.js';
  * seam or no seam: RTL `ab.5-אב 3.5cd` with a raw w:bidi `ar` breaks as the
  * same text uniformly tagged `ar` does, not as text without w:bidi.
  *
+ * Bounded policies (where a language is deliberately not applied, so the
+ * text is exactly the untagged text):
+ * - scoped substitute routes carry no Canvas language. Text shaped through
+ *   a script-scoped visual substitute (TextShapeSpan.substituteScope) is one
+ *   string for Canvas across font slots and routes, so the independent
+ *   language axes of those slots cannot reach it without splitting the
+ *   string or carrying one route's proof over another's text. Its language
+ *   is always withheld (the one gate is appliedLanguage in
+ *   layout/text.ts): its spans, segments, lines, intrinsic widths and draws
+ *   (lang inherit) are those of the same text without languages, and its
+ *   piece retains no decision (segment-builder.ts withAcquiredRouteLanguage).
+ *
  * Every function returns at once for a segment without stretches (all text
  * of a document without languages).
  */
@@ -137,7 +149,7 @@ export function slicedLanguageRoute(
     textShapeRequest: {
       ...sliced,
       canvasLanguagePin: single
-        ? { group: pin.group, route: pin.route, lang, ...(pin.scoped ? { scoped: true as const } : {}) }
+        ? { group: pin.group, route: pin.route, lang }
         : { ...pin, lang },
     },
     ...(route && (lang ?? undefined) !== route.lang
@@ -185,19 +197,18 @@ export function joinedPieceRequest(
   let lp = left.canvasLanguagePin;
   let rp = right.canvasLanguagePin;
   if (lp === rp || (!lp?.parts && !rp?.parts && lp?.lang === rp?.lang
-    && lp?.group === rp?.group && lp?.route === rp?.route && lp?.scoped === rp?.scoped)) return { ...left, text };
+    && lp?.group === rp?.group && lp?.route === rp?.route)) return { ...left, text };
   if (!lp !== !rp) {
     // Only reached for text naming a language on one side of the seam.
     const pin = (lp ?? rp)!;
     const route = seamPiece.fontRoute;
     if (!route || route.lang !== undefined || pin.route !== route.fingerprint
       || !seamPiece.script || pin.group !== languageSlotGroup(seamPiece.script)) return undefined;
-    const withheld: CanvasLanguagePin = { group: pin.group, route: pin.route, lang: null,
-      ...(pin.scoped ? { scoped: true as const } : {}) };
+    const withheld: CanvasLanguagePin = { group: pin.group, route: pin.route, lang: null };
     if (lp) rp = withheld;
     else lp = withheld;
   }
-  if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route || lp.scoped !== rp.scoped) return undefined;
+  if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route) return undefined;
   const start = left.substituteContext?.offset ?? 0;
   const seam = start + left.text.length;
   const end = seam + right.text.length;
@@ -206,7 +217,7 @@ export function joinedPieceRequest(
     text,
     languageRanges: left.languageRanges ?? right.languageRanges,
     canvasLanguagePin: { group: lp.group, route: lp.route, lang: canvasLanguagePinAt(lp, start),
-      parts: [...pinPartsIn(lp, start, seam), ...pinPartsIn(rp, seam, end)], ...(lp.scoped ? { scoped: true as const } : {}) },
+      parts: [...pinPartsIn(lp, start, seam), ...pinPartsIn(rp, seam, end)] },
   };
 }
 

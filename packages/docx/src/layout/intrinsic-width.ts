@@ -250,6 +250,11 @@ function mergeCompatibleTextSegments(
       // the ranges and retained decisions are offsets in its run context
       // (TextShapeRequest.languageRanges), which a merged probe replaces.
       && !previous.textShapeRequest?.languageRanges && !segment.textShapeRequest?.languageRanges
+      // So does a piece retaining several language decisions (one per
+      // applied-language stretch, CanvasLanguagePin.parts, offsets in its run
+      // context): a merged probe keeps the first request, whose decisions
+      // would stand for the other piece's text.
+      && !previous.textShapeRequest?.canvasLanguagePin?.parts && !segment.textShapeRequest?.canvasLanguagePin?.parts
       // A WORD_EAST_ASIAN_AUTO_SPACE seam owns its gap.
       && segment.autoSpaceBeforePt === undefined
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership

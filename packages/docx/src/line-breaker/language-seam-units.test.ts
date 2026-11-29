@@ -6,11 +6,13 @@ import { buildSegments, layoutLines, type LineLayoutEnvironment, type LayoutText
 import { createLayoutServices } from '../layout-runtime.js';
 import { layoutDocument } from '../document-layout.js';
 import type { DocRun, DocxDocumentModel } from '../types.js';
+import { measureParagraphIntrinsicWidths } from '../layout/intrinsic-width.js';
+import type { ParagraphLayoutContext } from '../layout-context.js';
+import { compatProfile } from '../test-support/compat-environment.test-support.js';
 
 // The line-break invariant of language-parts.ts at the joins the text
 // service makes across §17.3.2.26 font slots: a registered-slot join
-// (one physical Latin face over ascii and highAnsi) and a scoped merge (one
-// script-scoped face over several slots). Text without languages joins
+// (one physical Latin face over ascii and highAnsi). Text without languages joins
 // there into one span and so one segment; different applied languages keep
 // the stretches' shaping apart (Canvas shapes one string in one `lang`), but
 // must not make the joined text two segments, which the line breaker would
@@ -49,12 +51,37 @@ function lineFixture(service: (widths: Record<string, number>) => TextLayoutServ
     return paragraph.lines.map(line => line.placements.filter((p): p is TextPlacement => p.kind === 'text')
       .map(p => [p.paintOps.map(op => op.text).join(''), p.fontRoute?.lang, p.advancePt]));
   };
-  return { run, segmentsOf, lines, painted };
+  // AutoFit intrinsic widths, as measureParagraphIntrinsicWidths sizes them.
+  const intrinsic = (runs: DocRun[], widths: Record<string, number> = {}) => {
+    const doc = { section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+      settings: { compatibilityMode: 15 }, body: [{ type: 'paragraph', runs }],
+      headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+    } as unknown as DocxDocumentModel;
+    const layoutContext: ParagraphLayoutContext = {
+      lineGrid: { active: false, pitchPt: null },
+      characterGrid: { active: false, kind: null, pitchPt: null, deltaPt: 0 },
+      rightIndentGrid: { pitchPt: null, paragraphAllowsAdjustment: true },
+      physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
+      lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0, baseRtl: false,
+      isJustified: false, stretchLastLine: false, tabStops: [], hasRuby: false, hasEastAsianText: false,
+      kinsoku: { enabled: true, lineStartForbidden: new Set(), lineEndForbidden: new Set() }, defaultTabPt: 36,
+    };
+    const services = Object.freeze({ ...createLayoutServices(doc, { measureContext: context }), text: service(widths) });
+    const { minWidthPt, maxWidthPt } = measureParagraphIntrinsicWidths(
+      doc.body[0] as unknown as Parameters<typeof measureParagraphIntrinsicWidths>[0], layoutContext, 1000,
+      { context, fontFamilyClasses: {} }, {
+        pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb',
+        documentHasEastAsianText: false, compat: compatProfile({ compatibilityMode: 15 }), layoutServices: services,
+      });
+    return [minWidthPt, maxWidthPt];
+  };
+  return { run, segmentsOf, lines, painted, intrinsic };
 }
 
 describe('registered-slot join across a language seam', () => {
   const identity = 'embedded:public-latin-language';
-  const { run, segmentsOf, lines, painted } = lineFixture((widths) => createTextLayoutService({
+  const registeredService = (widths: Record<string, number>) => createTextLayoutService({
     fonts: createFontResolver([{ requestedFamily: 'Test Face', resolvedFamily: 'Test Resource',
       resourceIdentity: identity, source: 'embedded', weight: 400, style: 'normal' }]),
     // One face covering ASCII and high ANSI.
@@ -63,7 +90,33 @@ describe('registered-slot join across a language seam', () => {
     measurer: { fingerprint: `registered-language-${JSON.stringify(widths)}`, namedFamiliesDraw: () => true,
       measure: ({ text, fontRoute }) => ({
         advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 9, descentPt: 0 }) },
-  }), 'Test Face');
+  });
+  const { run, segmentsOf, lines, painted, intrinsic } = lineFixture(registeredService, 'Test Face');
+
+  it('sizes each joined word of several language stretches by its own decisions', () => {
+    // abc (5pt en-US) + ééé (4pt fr-FR) = 27pt, twice, with a French space.
+    const widths = { 'en-us': 5, 'fr-fr': 4 };
+    const word = () => [run('abc', { lang: 'en-US' }), run('ééé', { lang: 'fr-FR' })];
+    expect(intrinsic([...word(), run(' ', { lang: 'fr-FR' }), ...word()], widths)).toEqual([27, 27 + 4 + 27]);
+    expect(intrinsic([...word(), run(' ', { lang: 'en-US' }), ...word()], widths)).toEqual([27, 27 + 5 + 27]);
+  });
+
+  it('joins a word of any number of language stretches without a spread call', () => {
+    // 135,000 one-character stretches alternating en-US and fr-FR: more than
+    // one spread call can pass as arguments on a default stack.
+    const count = 135_000;
+    const text = 'a'.repeat(count / 2) + 'é'.repeat(count / 2);
+    const languageRanges = Array.from({ length: count }, (_, index) => ({
+      end: index + 1, language: index % 2 === 0 ? 'en-US' : 'fr-FR' }));
+    const shaped = registeredService({}).shape({
+      text, fontSizePt: 10, fonts: { ascii: 'Test Face', highAnsi: 'Test Face' }, kerning: true,
+      joinRegisteredLatinSlots: true, measure: false, clusterGeometry: false,
+      substituteContext: { text, offset: 0 }, languageRanges,
+    });
+    expect(shaped.spans).toHaveLength(count);
+    expect(shaped.spans.every((span, index) => span.semanticSlotSpans && (index === 0) !== (span.languageSeamBefore === true)))
+      .toBe(true);
+  });
 
   it('wraps as untagged text where the applied languages of the joined word differ', () => {
     const untagged = lines([run('abc'), run('éééé')], 18);
@@ -119,45 +172,12 @@ describe('registered-slot join across a language seam', () => {
   });
 });
 
-describe('scoped merge across a language seam', () => {
-  const { run, segmentsOf, lines, painted } = lineFixture((widths) => createTextLayoutService({
-    fonts: createFontResolver([
-      { requestedFamily: 'Scoped Face', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
-    ], { scriptScopedFamilies: { 'scoped face': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
-    measurer: { fingerprint: `scoped-language-${JSON.stringify(widths)}`, namedFamiliesDraw: () => true,
-      measure: ({ text, fontRoute }) => ({
-        advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 8, descentPt: 2 }) },
-  }), 'Scoped Face');
-  // BMP Arabic takes the ascii slot and U+10EC3 the East Asian slot
-  // (§17.3.2.26), both through the one scoped face.
-  const text = 'بب\u{10EC3}\u{10EC3}بب';
-
-  it('keeps one segment where the slots apply different languages', () => {
-    const untagged = lines([run(text)], 12);
-    expect(untagged).toEqual(['بب', '\u{10EC3}\u{10EC3}', 'بب']);
-    const tagged = [run(text, { lang: 'ar-SA', langEastAsia: 'ur-PK' })];
-    expect(lines(tagged, 12)).toEqual(untagged);
-    expect(segmentsOf(tagged).map(s => s.text)).toEqual([text]);
-    // Across runs too.
-    expect(lines([run('بب', { lang: 'ar-SA', langEastAsia: 'ur-PK' }),
-      run(text.slice(2), { lang: 'ar-EG', langEastAsia: 'ur-PK' })], 12)).toEqual(untagged);
-    expect(painted(tagged, 12)).toEqual([[['بب', 'ar-sa', 12]], [['\u{10EC3}\u{10EC3}', 'ur-pk', 12]], [['بب', 'ar-sa', 12]]]);
-  });
-
-  it('fits a scoped word by its admitted advances as one unit', () => {
-    const widths = { 'ur-pk': 3 };
-    const tagged = [run(text, { lang: 'ar-SA', langEastAsia: 'ur-PK' })];
-    // 12 + 6 + 12 = 30 fits whole; at 24 the emergency fit cuts inside the
-    // word where the admitted advances fill the line.
-    expect(lines(tagged, 30, widths)).toEqual([text]);
-    expect(lines(tagged, 24, widths)).toEqual(['بب\u{10EC3}\u{10EC3}ب', 'ب']);
-  });
-});
-
-describe('scoped merge whose kept route cannot carry the admitted language', () => {
-  // Two authored families resolve to one scoped substitute with different
-  // named fallback lists: the ascii slot's route draws only ب.
-  const { run, segmentsOf, lines, painted } = lineFixture((widths) => createTextLayoutService({
+// Scoped substitute routes carry no Canvas language (language-parts.ts
+// bounded policies): scoped text with any §17.3.2.20 languages is the same
+// text without them, in its spans, segments, lines, intrinsic widths and
+// draws (lang inherit), on one route or across routes.
+function scopedFixture(lists: Record<string, string>, draws: (text: string, familyList: string) => boolean) {
+  return lineFixture((widths) => createTextLayoutService({
     fonts: createFontResolver([
       { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
       { requestedFamily: 'Scoped B', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
@@ -166,36 +186,84 @@ describe('scoped merge whose kept route cannot carry the admitted language', () 
         'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
         'scoped b': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
       },
-      nativeFamilyLists: { 'Scoped A': '"Named A", serif', 'Scoped B': '"Named B", serif' },
+      nativeFamilyLists: lists,
     }),
-    measurer: { fingerprint: `scoped-route-language-${JSON.stringify(widths)}`,
-      namedFamiliesDraw: ({ text, fontRoute }) => fontRoute.familyList.includes('"Named A"') ? /^ب+$/u.test(text) : true,
+    measurer: { fingerprint: `scoped-language-${JSON.stringify([lists, widths])}`,
+      namedFamiliesDraw: ({ text, fontRoute }) => draws(text, fontRoute.familyList),
       measure: ({ text, fontRoute }) => ({
         advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 8, descentPt: 2 }) },
   }), 'Scoped A');
-  // ب then U+10EC3: the kept route (Named A) does not draw the joined text.
-  const text = 'بب\u{10EC3}\u{10EC3}';
-  const slots = { fontFamilyEastAsia: 'Scoped B' };
+}
 
-  it('joins as untagged text with the language withheld, so lines and draws equal untagged', () => {
-    // Arabic forms would be narrower (3pt); withheld, every advance is 6pt.
-    const widths = { ar: 3 };
-    for (const width of [12, 18, 24]) {
-      const untagged = lines([run(text, slots)], width, widths);
-      const tagged = [run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })];
-      expect(lines(tagged, width, widths), `${width}`).toEqual(untagged);
-      // Across a run seam too, as the same two runs without languages
-      // (where the admitted advances agree: the second run's languages
-      // are carried, which may fit differently by design).
-      expect(lines([run(text.slice(0, 2), { ...slots, lang: 'ar', langEastAsia: 'ar' }),
-        run(text.slice(2), { ...slots, lang: 'ar-EG', langEastAsia: 'ar' })], width))
-        .toEqual(lines([run(text.slice(0, 2), slots), run(text.slice(2), slots)], width));
-      expect(painted(tagged, width, widths)).toEqual(painted([run(text, slots)], width, widths));
+describe('scoped substitute routes carry no Canvas language', () => {
+  // Admitted languages would be narrower; scoped text never takes them.
+  const widths = { 'ar-sa': 3, 'ur-pk': 3, ar: 3, 'ar-eg': 3, 'fa-ir': 3 };
+  const fixtures = {
+    // One scoped route over every slot.
+    oneRoute: scopedFixture({}, () => true),
+    // Two authored families resolve to one scoped substitute with different
+    // named fallback lists: the ascii slot's route draws only ب.
+    twoRoutes: scopedFixture({ 'Scoped A': '"Named A", serif', 'Scoped B': '"Named B", serif' },
+      (text, list) => list.includes('"Named A"') ? /^ب+$/u.test(text) : true),
+  };
+  // BMP Arabic takes the ascii slot and U+10EC3 the East Asian slot
+  // (§17.3.2.26), both through the one scoped face.
+  const texts = ['بب\u{10EC3}\u{10EC3}بب', 'بب\u{10EC3}\u{10EC3}', 'بب\u{10EC3}\u{10EC3}بب بب\u{10EC3}\u{10EC3}بب'];
+  const tagSets: Record<string, unknown>[] = [
+    { lang: 'ar-SA', langEastAsia: 'ur-PK' },
+    { langEastAsia: 'ur-PK' },
+    { lang: 'ar-SA' },
+    { langBidi: 'fa-IR' },
+    { lang: 'ar', langEastAsia: 'ar' },
+    { lang: 'ar-SA', langEastAsia: 'ur-PK', langBidi: 'ar-EG' },
+  ];
+  const segmentFacts = (segments: LayoutTextSeg[]) => segments.map(s => [s.text, s.fontRoute, s.substituteScope,
+    s.breakBefore, s.semanticSlotSpans, s.textShapeRequest?.canvasLanguagePin]);
+
+  for (const [name, { run, segmentsOf, lines, painted, intrinsic }] of Object.entries(fixtures)) {
+    const slots = name === 'twoRoutes' ? { fontFamilyEastAsia: 'Scoped B' } : {};
+    it(`shapes, segments, breaks, sizes and paints as untagged text (${name})`, () => {
+      for (const text of texts) {
+        const untaggedRuns = [run(text, slots)];
+        // Two runs split inside the word, as two untagged runs.
+        const untaggedSplit = [run(text.slice(0, 2), slots), run(text.slice(2), slots)];
+        for (const tags of tagSets) {
+          const label = `${text} ${JSON.stringify(tags)}`;
+          const tagged = [run(text, { ...slots, ...tags })];
+          const split = [run(text.slice(0, 2), { ...slots, ...tags }),
+            run(text.slice(2), { ...slots, ...tags, ...(tags.lang ? { lang: 'ar-EG' } : {}) })];
+          expect(segmentFacts(segmentsOf(tagged, widths)), label).toEqual(segmentFacts(segmentsOf(untaggedRuns, widths)));
+          expect(intrinsic(tagged, widths), label).toEqual(intrinsic(untaggedRuns, widths));
+          expect(intrinsic(split, widths), label).toEqual(intrinsic(untaggedSplit, widths));
+          for (const width of [12, 18, 24, 30, 100]) {
+            expect(lines(tagged, width, widths), `${label} ${width}`).toEqual(lines(untaggedRuns, width, widths));
+            expect(lines(split, width, widths), `${label} ${width}`).toEqual(lines(untaggedSplit, width, widths));
+            const drawn = painted(tagged, width, widths);
+            expect(drawn, `${label} ${width}`).toEqual(painted(untaggedRuns, width, widths));
+            expect(drawn.flat().every(([, lang]) => lang === undefined)).toBe(true);
+            expect(painted(split, width, widths), `${label} ${width}`).toEqual(painted(untaggedSplit, width, widths));
+          }
+        }
+      }
+    });
+  }
+
+  it('reproduces the reviewer cases as untagged', () => {
+    const { run, lines, painted, intrinsic } = fixtures.oneRoute;
+    const text = 'بب\u{10EC3}\u{10EC3}بب';
+    // A scoped word that fits on one line is one inherit draw.
+    for (const tags of [{ lang: 'ar-SA', langEastAsia: 'ur-PK' }, { langEastAsia: 'ur-PK' }]) {
+      expect(painted([run(text, tags)], 100, widths)).toEqual([[[text, undefined, 36]]]);
     }
-    const [segment, ...rest] = segmentsOf([run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })], widths);
-    expect(rest).toEqual([]);
-    expect(segment!.fontRoute?.lang).toBeUndefined();
-    expect(painted([run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })], 24, widths))
-      .toEqual([[[text, undefined, 24]]]);
+    // Two copies separated by a space: widths as untagged (6pt per glyph).
+    const twice = `${text} ${text}`;
+    expect(intrinsic([run(twice, { lang: 'ar-SA', langEastAsia: 'ur-PK' })], widths))
+      .toEqual(intrinsic([run(twice)], widths));
+    // The two-route word wrapped at 12pt paints every stretch as untagged.
+    const two = fixtures.twoRoutes;
+    const slots = { fontFamilyEastAsia: 'Scoped B' };
+    expect(two.painted([two.run(text, { ...slots, lang: 'ar-SA', langEastAsia: 'ur-PK' })], 12, widths))
+      .toEqual(two.painted([two.run(text, slots)], 12, widths));
+    expect(lines([run(text, { lang: 'ar-SA', langEastAsia: 'ur-PK' })], 12, widths)).toEqual(['بب', '\u{10EC3}\u{10EC3}', 'بب']);
   });
 });

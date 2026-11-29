@@ -1528,9 +1528,9 @@ function shapeLanguageRanges(emissionState: SegmentEmissionState, cs: boolean): 
  * are one unit. Those are consecutive spans of a piece crossing ranges which
  * differ in the applied Canvas language alone (one font slot, one scope
  * decision, the same faces), and spans the text service marks as shaped
- * apart for their languages alone (a scoped merge or a registered-slot join
- * across slots). Each entry is the index past the unit's last span. (Pieces
- * of text without languages are emitted span by span and never come here.) */
+ * apart for their languages alone (a registered-slot join across slots).
+ * Each entry is the index past the unit's last span. (Pieces of text without
+ * languages are emitted span by span and never come here.) */
 function languageSpanUnits(spans: readonly TextShapeSpan[], crossing: boolean): readonly number[] {
   const ends: number[] = [];
   for (let index = 0; index < spans.length; index += 1) {
@@ -1883,9 +1883,13 @@ function withAcquiredRouteLanguage(
   spans: readonly Pick<TextShapeSpan, 'script' | 'fontRoute' | 'end' | 'substituteScope'>[],
 ): TextShapeRequest {
   const span = spans[0]!;
-  // Text naming no language takes no slot-language or tag work.
+  // Text naming no language takes no slot-language or tag work. A piece
+  // shaped wholly through a scoped substitute route carries no Canvas
+  // language (language-parts.ts bounded policies), so it retains no decision
+  // either: it is shaped, keyed and resolved exactly as without languages.
   if (request.canvasLanguagePin !== undefined || !textShapeRequestNamesLanguage(request)
-    || (request.languageRanges === undefined && scriptSlotLanguage(request, span.script) === undefined)) {
+    || (request.languageRanges === undefined && scriptSlotLanguage(request, span.script) === undefined)
+    || spans.every((part) => part.substituteScope === true)) {
     return request;
   }
   const offset = request.substituteContext?.offset ?? 0;
@@ -1894,7 +1898,6 @@ function withAcquiredRouteLanguage(
     // The route the decision was proved on, without its language.
     route: canvasFontRouteFaces(span.fontRoute).fingerprint,
     lang: span.fontRoute.lang ?? null,
-    ...(spans.every((part) => part.substituteScope === true) ? { scoped: true as const } : {}),
     ...(spans.length > 1 ? { parts: Object.freeze(spans.map((part) => Object.freeze({
       end: offset + part.end, lang: part.fontRoute.lang ?? null,
     }))) } : {}),

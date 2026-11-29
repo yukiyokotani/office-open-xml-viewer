@@ -680,12 +680,6 @@ export type CanvasLanguagePin = Readonly<{
    * (substituteContext), each closing the stretch decided as `lang`; `lang`
    * above is the first stretch's. Absent when the piece has one decision. */
   parts?: readonly Readonly<{ end: number; lang: string | null }>[];
-  /** The piece is script-scoped text (TextShapeSpan.substituteScope), which
-   * one scoped face shapes across font slots and routes: the decisions stand
-   * for its scoped text of every slot group and route, as they were made for
-   * the piece (a scoped merge whose language was withheld, or stretches kept
-   * one unit across slots). */
-  scoped?: true;
 }>;
 
 /** The §17.3.2.20 language fields of a shape request. */
@@ -766,8 +760,7 @@ export function textShapeRequestAtStart(request: Readonly<TextShapeRequest>): Re
     scriptClassLanguage: undefined, ...fields,
     eastAsiaLanguage: fields.eastAsiaLanguage,
     languageRanges: undefined,
-    ...(pin?.parts ? { canvasLanguagePin: { group: pin.group, route: pin.route, lang: canvasLanguagePinAt(pin, offset),
-      ...(pin.scoped ? { scoped: true as const } : {}) } } : {}),
+    ...(pin?.parts ? { canvasLanguagePin: { group: pin.group, route: pin.route, lang: canvasLanguagePinAt(pin, offset) } } : {}),
   };
 }
 
@@ -914,9 +907,10 @@ export interface TextShapeSpan extends GlyphMeasurement {
    * one (the identity of the resolved faces and their line metrics). */
   readonly fontRoute: CanvasFontRoute;
   /** The span continues the preceding one in a unit that the same text
-   * without §17.3.2.20 languages shapes as one span (a scoped merge or a
-   * registered-slot join); the two are shaped apart only because the Canvas
-   * languages applied to them differ, which one string cannot carry. The
+   * without §17.3.2.20 languages shapes as one span (a registered-slot
+   * join; a scoped merge carries no language, so it never holds a seam); the
+   * two are shaped apart only because the Canvas languages applied to them
+   * differ, which one string cannot carry. The
    * builder keeps such spans one segment (segment-builder.ts
    * languageSpanUnits), so a language never adds a segment boundary. Set only
    * on text naming a language. */
@@ -1419,13 +1413,6 @@ export function textScopeScanStats(service: TextLayoutService): Readonly<{ scans
 }
 
 let faceHanTables = 0;
-let seamBoundaryVisits = 0;
-
-/** Internal resource diagnostic: grapheme boundaries the scoped cross-route
- * merge seam lookup has advanced over, by all text services. */
-export function textSeamBoundaryVisitCount(): number {
-  return seamBoundaryVisits;
-}
 
 /** Internal resource diagnostic: per-group Han tables built, by all text
  * services, for text crossing language ranges (none for any other text). */
@@ -2125,8 +2112,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         request.canvasEastAsiaLanguage === undefined ? 'base' : canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null,
         request.canvasLanguagePin?.group ?? null, request.canvasLanguagePin?.route ?? null,
         request.canvasLanguagePin?.lang ?? null,
-        // (Only a scoped pin, or one with decisions outside ranges, adds a key.)
-        ...(request.canvasLanguagePin?.scoped ? ['scoped'] : []),
+        // (Only a pin with decisions outside ranges adds a key.)
         ...(request.canvasLanguagePin?.parts && !crossing
           ? [request.canvasLanguagePin.parts.map(part => [part.end - (request.substituteContext?.offset ?? 0), part.lang])] : []),
         ...(request.scriptClassLanguage !== undefined
@@ -2285,15 +2271,24 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       & Pick<TextShapeSpan, 'semanticSlotSpans'> & { applied?: Readonly<{ lang: string | undefined }> };
     // Created only for such text: without it every applied language is
     // undefined (`appliedLanguage?.()`), and no closure is allocated.
+    //
+    // Bounded policy: scoped substitute routes carry no Canvas language
+    // (language-parts.ts). Text shaped through a script-scoped visual
+    // substitute (group.substituteScript, TextShapeSpan.substituteScope) is
+    // one string for Canvas across font slots and routes (the scoped merge
+    // below), so the independent §17.3.2.20 axes of its slots, each proved on
+    // its own route, could only reach it by splitting that string or by
+    // carrying one route's proof over another's text. Its language is always
+    // withheld, exactly as for the same text without languages: it shapes,
+    // segments, breaks, measures and paints as untagged text (lang inherit).
+    // This is the one gate; ordinary routes keep their language decisions.
     const appliedLanguage = !languageAware ? undefined : (group: ResolvedGroup): string | undefined => {
       if (group.applied) return group.applied.lang;
       let lang: string | undefined;
-      // A scoped piece's decisions stand for every scoped group of it,
-      // whatever slot group or route each shaped through (CanvasLanguagePin
-      // scoped), so a fragment takes the decision its characters were
-      // measured with, not one decided again for the fragment's text.
-      if (pin !== undefined && ((pin.scoped === true && group.substituteScript)
-        || (pin.group === languageSlotGroup(group.script) && pin.route === group.font.route.fingerprint))) {
+      if (group.substituteScript) {
+        lang = undefined;
+      } else if (pin !== undefined && pin.group === languageSlotGroup(group.script)
+        && pin.route === group.font.route.fingerprint) {
         lang = canvasLanguagePinAt(pin, context.offset + group.start) ?? undefined;
       } else {
         const slotLang = scriptSlotLanguage(crossing ? crossing.ranges[group.range!]! : request, group.script);
@@ -2329,79 +2324,22 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // resource, weight, style and source) is one string for Canvas, whichever
     // family name or slot requested it and whatever CSS fallback list follows.
     // Shaping it apart would break Arabic joining. Only in-scope spans
-    // merge when the Canvas languages applied to them also agree: a shared
-    // face does not erase independent §17.3.2.20 language axes or their
-    // OpenType forms, but slot languages that are withheld alike (or that
-    // Canvas is given as one tag) mark no shaping seam.
-    // Ordinary spans start with per-slot runs, independently of the
-    // registered physical-unit admission below.
-    // An admitted language was proven per route: the merged span keeps the
-    // previous span's route, so spans proven on different routes (the same
-    // face, different named fallback lists) carry the language as one span
-    // only where that route's named families draw the joined text too.
-    // Where they do not, the joined text is still one span, as without
-    // languages, with the language withheld: text the same face shapes as
-    // one string is never split for a language one route cannot carry, and
-    // no unproven language reaches Canvas (that edge loses locl). The same
-    // holds where one side is withheld and the kept route cannot carry the
-    // other side's admitted language over the joined text, so a piece
-    // reshaped with its retained decisions (a withheld pin for the kept
-    // slot group, the other group decided again) joins exactly as it did.
-    // Withheld languages (and text without languages) merge as before.
-    // The accepted prefix is already proven on the retained route; only the
-    // seam cluster (the previous span's last grapheme cluster, whose boundary
-    // the join can change) and the incoming text are put to its oracle.
-    // Spans are contiguous slices of the request text and merge in order,
-    // so the seam (previous.end) only moves forward: one boundary cursor
-    // advances with it, and the whole lookup visits each boundary once.
-    let seamCursor = 0;
-    const joinedLanguageDraws = appliedLanguage === undefined ? undefined
-      : (previous: ResolvedGroup, group: ResolvedGroup, lang: string | undefined) => {
-        if (lang === undefined || previous.font.route.fingerprint === group.font.route.fingerprint) return true;
-        // graphemeBoundaries[seamCursor] is the last boundary before the seam.
-        while (seamCursor + 1 < graphemeBoundaries.length && graphemeBoundaries[seamCursor + 1]! < previous.end) {
-          seamCursor += 1;
-          seamBoundaryVisits += 1;
-        }
-        const seam = Math.max(previous.start, graphemeBoundaries[seamCursor]!);
-        const probe = request.text.slice(seam, group.end);
-        return input.measurer.namedFamiliesDraw?.({
-          text: request.verticalForms ? withVerticalForms(probe) : probe,
-          fontRoute: previous.font.route, weight: previous.font.weight, style: previous.font.style,
-        }) === true;
-      };
-    // A merge declined only for different applied languages marks the seam
-    // (TextShapeSpan.languageSeamBefore): shaped apart, still one unit.
-    type MergedGroup = ResolvedGroup & { languageSeamBefore?: true };
-    const merged: MergedGroup[] = [];
+    // merge; ordinary spans start with per-slot runs, independently of the
+    // registered physical-unit admission below. Scoped text carries no
+    // Canvas language (appliedLanguage above), so it merges exactly as text
+    // without languages does.
+    // (A registered-slot join below may mark a language seam on its stretches.)
+    const merged: (ResolvedGroup & { languageSeamBefore?: true })[] = [];
     for (const group of ranged) {
       const previous = merged.at(-1);
-      const scopedFace = previous !== undefined && previous.substituteScript && group.substituteScript
-        && sameEffectiveFace(previous.font, group.font);
-      // 'keep': one span in the shared language; 'withhold': one span with
-      // the language withheld; undefined: two spans.
-      let join: 'keep' | 'withhold' | undefined;
-      let seam = false;
-      if (scopedFace) {
-        const before = appliedLanguage?.(previous!);
-        const after = appliedLanguage?.(group);
-        if (before === after) {
-          join = joinedLanguageDraws === undefined || joinedLanguageDraws(previous!, group, before) ? 'keep' : 'withhold';
-        } else if ((before === undefined || after === undefined)
-          && !joinedLanguageDraws!(previous!, group, before ?? after)) {
-          join = 'withhold';
-        } else {
-          seam = true;
-        }
-      }
-      if (join !== undefined) {
+      if (previous && previous.substituteScript && group.substituteScript
+        && sameEffectiveFace(previous.font, group.font)) {
         merged[merged.length - 1] = {
-          ...previous!, text: previous!.text + group.text, end: group.end,
+          ...previous, text: previous.text + group.text, end: group.end,
           ...(crossing ? { range: group.range } : {}),
-          ...(join === 'withhold' ? { applied: { lang: undefined } } : {}),
         };
       } else {
-        merged.push(seam ? { ...group, languageSeamBefore: true } : group);
+        merged.push(group);
       }
     }
 
@@ -2520,9 +2458,16 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           }
         }
         if (stretches.length > 1) {
-          merged.splice(0, merged.length, ...stretches.map((stretch, index) => ({ ...stretch,
-            semanticSlotSpans: sliceSemanticSlotSpans(semanticSlotSpans, stretch.start, stretch.end),
-            ...(index > 0 ? { languageSeamBefore: true as const } : {}) })));
+          // Replaced in place one stretch at a time: a piece may hold any
+          // number of stretches (one per one-character run), more than one
+          // spread call can pass as arguments.
+          merged.length = 0;
+          for (let index = 0; index < stretches.length; index += 1) {
+            const stretch = stretches[index]!;
+            merged.push({ ...stretch,
+              semanticSlotSpans: sliceSemanticSlotSpans(semanticSlotSpans, stretch.start, stretch.end),
+              ...(index > 0 ? { languageSeamBefore: true as const } : {}) });
+          }
         } else {
           merged.splice(0, merged.length, { ...first, text: request.text, end: request.text.length,
             applied: crossing ? first.applied : undefined, semanticSlotSpans });
