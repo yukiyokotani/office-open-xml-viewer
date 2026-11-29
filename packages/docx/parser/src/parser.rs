@@ -1140,6 +1140,7 @@ pub(crate) fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -1148,13 +1149,17 @@ pub(crate) fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<Zip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Docx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Docx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| Zip {
         session,
@@ -1196,12 +1201,14 @@ pub(crate) fn open_document_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<Zip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -1236,6 +1243,7 @@ pub(crate) fn parse_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation(operation, parse)
 }
@@ -1250,6 +1258,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
+        None,
         None,
     )?;
     zip.run_operation(operation, parse_streamed_compatible)

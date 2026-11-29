@@ -1682,6 +1682,7 @@ export interface ModelSourceResourcePolicy {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
 }
 export type ModelSourceTarget = 'docx' | 'xlsx' | 'pptx';
 export interface ModelSourceWorksheetLimits {
@@ -1738,6 +1739,15 @@ export interface OoxmlResourceLimits {
     maxArchiveEntryBytes?: OoxmlResourceLimit;
     maxTotalInflatedBytes?: OoxmlResourceLimit;
     maxArchiveEntries?: OoxmlResourceLimit;
+    /**
+     * Multiplier for internal work, byte, and count ceilings. A safe integer
+     * from 1 to 1024, defaulting to 1 in the browser and Node.
+     *
+     * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+     * higher values in isolated backends with their own timeouts and process
+     * recycling. Recursion and nesting depth ceilings stay fixed.
+     */
+    internalLimitScale?: number;
 }
 export type OoxmlResourceMetric = ExtensibleLiteral<'declared-inflated-bytes' | 'actual-inflated-bytes' | 'entry-count' | 'central-directory-bytes' | 'distinct-inflated-bytes' | 'bytes' | 'depth' | 'projected-bytes'>;
 export interface OoxmlResourceMetrics {
@@ -1769,6 +1779,7 @@ export interface OoxmlResourcePolicySnapshot {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
     readonly xlsxWorksheetLimits?: Readonly<{
         readonly maxRows: number;
         readonly maxCells: number;
@@ -1792,6 +1803,8 @@ export interface OoxmlResourceViolation {
     readonly limit: number;
     readonly observed: number;
     readonly configurable: boolean;
+    /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+    readonly scalable: boolean;
     readonly usage: OoxmlResourceUsageSnapshot;
 }
 export interface OoxmlUnsupportedContentDetails {

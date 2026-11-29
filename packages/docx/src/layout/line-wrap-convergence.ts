@@ -1,3 +1,4 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import {
   ExactConvergenceError,
   convergeExactState,
@@ -96,7 +97,7 @@ const MAX_LINE_WRAP_PASSES = 16;
  * Both maxima range over the finite set of allocations the content can
  * produce, so they rise finitely often; once stable, the next pass repeats.
  * Fixed metrics converge in three passes; otherwise the bound is the number
- * of rises plus two, and the unchanged 16-state budget fails closed past it.
+ * of rises plus two, and the default 16-state budget fails closed past it.
  */
 export function convergeLineWrap<TLine extends LineWrapStateLine>(
   measure: (
@@ -109,7 +110,9 @@ export function convergeLineWrap<TLine extends LineWrapStateLine>(
   /** Trailing part of a physical line's advance that its exclusion probe
    * leaves out (WORD_GRID_LINE_CONTENT_FIT_ADMISSION mode-15 band). */
   trailingLeading?: (line: TLine, advance: number) => number,
+  internalLimitScale = 1,
 ): TLine[] {
+  const maxPasses = scaleInternalLimit(MAX_LINE_WRAP_PASSES, internalLimitScale);
   type Pass = Readonly<{
     lines: TLine[];
     probeHeights: readonly number[];
@@ -183,11 +186,11 @@ export function convergeLineWrap<TLine extends LineWrapStateLine>(
           });
         },
         stateOf: (pass) => pass.state,
-        limit: MAX_LINE_WRAP_PASSES,
+        limit: maxPasses,
       }).value.lines;
     } catch (error) {
       if (!(error instanceof ExactConvergenceError) || error.reason !== 'cycle'
-        || MAX_LINE_WRAP_PASSES - passes < 2) throw error;
+        || maxPasses - passes < 2) throw error;
     }
     // Monotone advances: inputs only rise, so the walk is finite.
     let held = seen;
@@ -205,7 +208,7 @@ export function convergeLineWrap<TLine extends LineWrapStateLine>(
         });
       },
       stateOf: (pass) => pass.state,
-      limit: MAX_LINE_WRAP_PASSES - passes,
+      limit: maxPasses - passes,
     }).value.lines;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {

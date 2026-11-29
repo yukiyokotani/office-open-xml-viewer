@@ -34,9 +34,8 @@ import {
   decodeOoxmlResourceUsage,
   HARD_MAX_PPTX_CACHED_SLIDES,
   HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   resourcePolicyForWasm,
+  scaleInternalLimit,
   serializeWorkerError,
   loadWorkerRenderers,
   isWorkerSvgDecodeResponse,
@@ -133,10 +132,7 @@ let embeddedFontAuthoredFamilies: ReadonlyMap<string, string> = new Map();
 let embeddedFontTuples: ReadonlySet<string> = new Set();
 let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
 let renderers: LoadedWorkerRenderers = {};
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 // Keep the renderer behind an explicit module boundary. The production worker
 // is flattened into one self-contained asset, and a static function import can
 // otherwise be hoisted past the initializers of shared DrawingML dependencies
@@ -173,6 +169,8 @@ function requireSlides(): PptxSlideRepository {
   return slides;
 }
 
+let slideLimitScale = 1;
+
 function loadSlide(slideIndex: number) {
   const operationId = nextOperationId++;
   const currentGeneration = generation;
@@ -186,6 +184,7 @@ function loadSlide(slideIndex: number) {
         return preflightBuilder?.prepareSlide(slide, usage);
       }
       : undefined,
+    slideLimitScale,
   ));
 }
 
@@ -220,6 +219,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   fontResolverClient.reset();
   progressivePreflightGate.reset();
   await slidePull.reset();
+  slideLimitScale = request.resourcePolicy.internalLimitScale;
   slides?.clear();
   slides = null;
   preflight = null;
@@ -230,6 +230,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   generation += 1;
   nextOperationId = 1;
   rawParts.clear();
+  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
   dropDecodedBitmapCache(getImage);
   dropSvgImageCache(getImage);
   fontsLoaded = Promise.resolve();
@@ -251,7 +252,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   // Fetch the optional collector chunk while embedded fonts load.
   const collectorLoad = loadFontDemandCollector(sources.length > 0, request.regionalFormat);
   void collectorLoad.catch(() => undefined);
-  const embedded = await loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes);
+  const embedded = await loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes, slideLimitScale);
   embeddedFontFaces = embedded.faces;
   embeddedFontAliases = embedded.aliases;
   embeddedFontAuthoredFamilies = embedded.authoredFamilies;
@@ -262,11 +263,11 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   // alone, as in main mode. Registering an optional renderer does not widen it:
   // math runs and region maps yield 'all', chart labels are collected from the
   // chart model (core chart-paint-texts.ts), and TIFF decoding draws no text.
-  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { cjkFallback, collectFontDemand: await collectorLoad });
+  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback, collectFontDemand: await collectorLoad });
   slides = new PptxSlideRepository({
     slideCount: bootstrap.slideCount,
-    maxCachedSlides: HARD_MAX_PPTX_CACHED_SLIDES,
-    maxCachedStructuralBytes: HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
+    maxCachedSlides: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDES, slideLimitScale),
+    maxCachedStructuralBytes: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES, slideLimitScale),
     loadSlide,
   });
   // Same demand and session as main mode, registered into self.fonts.
@@ -367,10 +368,10 @@ function executeArchiveFromNew(
       )) as PresentationBootstrap;
     })();
   }
-  const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(request.resourcePolicy);
+  const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(request.resourcePolicy);
   return host.run(() => {
     const archive = new PptxArchive(
-      new Uint8Array(request.buffer), maxEntry, maxTotal, maxEntries,
+      new Uint8Array(request.buffer), maxEntry, maxTotal, maxEntries, internalLimitScale,
     );
     host.setArchive(archive);
     return JSON.parse(new TextDecoder().decode(archive.presentation_bootstrap())) as PresentationBootstrap;

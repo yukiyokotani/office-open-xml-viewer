@@ -52,7 +52,7 @@ fn docx_markdown_limit() -> u64 {
 
 fn render_markdown_from_zip(zip: &mut parser::Zip) -> Result<String, String> {
     let doc = parser::parse(zip)?;
-    let limit = docx_markdown_limit();
+    let limit = HardResourceLimitKind::DocxMarkdownBytes.limit(docx_markdown_limit());
     let output = docx_model::markdown::render_document_with_limit(&doc, limit);
     zip.operation()?.limit_reporter()?.observe_hard_limit(
         HardResourceLimitKind::DocxMarkdownBytes,
@@ -72,6 +72,7 @@ fn render_markdown_from_bytes_with_limits(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
+        None,
         None,
     )?;
     zip.run_operation("markdown", render_markdown_from_zip)
@@ -178,6 +179,7 @@ fn serialize_document_unit(
             HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
         ),
     };
+    let limit = reporter.map_or_else(|| kind.limit(limit), |reporter| reporter.limit(kind, limit));
     serialize_json_with_limit(
         unit,
         reporter,
@@ -201,6 +203,23 @@ pub struct DocxArchive {
     content_types: Option<ooxml_common::content_types::ImagePartTypes>,
 }
 
+impl DocxArchive {
+    pub fn new(
+        data: Vec<u8>,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+    ) -> Result<Self, JsValue> {
+        Self::new_with_internal_limit_scale(
+            data,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
+}
+
 #[wasm_bindgen]
 impl DocxArchive {
     /// Copy `data` into WASM once and open the ZIP central directory once.
@@ -214,11 +233,12 @@ impl DocxArchive {
     /// the `Cursor` could own its backing store, transiently doubling WASM
     /// linear memory to ~2x the file size during construction.
     #[wasm_bindgen(constructor)]
-    pub fn new(
+    pub fn new_with_internal_limit_scale(
         data: Vec<u8>,
         max_archive_entry_bytes: Option<u64>,
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
     ) -> Result<DocxArchive, JsValue> {
         console_error_panic_hook::set_once();
         let archive = parser::open_document_package(
@@ -226,6 +246,7 @@ impl DocxArchive {
             max_archive_entry_bytes,
             max_total_inflated_bytes,
             max_archive_entries,
+            internal_limit_scale,
         )
         .map_err(|error| JsValue::from_str(&error))?;
         Ok(DocxArchive {
@@ -408,7 +429,8 @@ impl DocxArchive {
             .expect("document cursor remains active while preparing a unit")
             .accepted_json_bytes;
         let accepted_json_bytes_after = accepted_json_bytes.saturating_add(byte_length as u64);
-        let retained_model_limit = docx_retained_model_json_limit();
+        let retained_model_limit = HardResourceLimitKind::DocxRetainedModelJsonBytes
+            .limit(docx_retained_model_json_limit());
         let retained_limit = self
             .archive
             .operation()?
@@ -1323,7 +1345,7 @@ mod tests {
             };
             assert_rejected(
                 "archive",
-                parser::open_document_package(bytes.to_vec(), None, None, None)
+                parser::open_document_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );

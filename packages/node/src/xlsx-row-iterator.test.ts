@@ -290,7 +290,7 @@ describe('Node bounded XLSX worksheet row iterator', () => {
         part: 'xl/worksheets/sheet1.xml',
         limit: 1,
         observed: 2,
-        configurable: false,
+        configurable: false, scalable: true,
         usage: {
           archiveEntryCount: 7,
           declaredInflatedBytes: worksheetBytes,

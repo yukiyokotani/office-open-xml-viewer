@@ -1,3 +1,4 @@
+import { layoutLimitScaleOf } from './runtime-state.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { rubyCellOf } from '../line-breaker/ruby-cell.js';
 import { sameNativeLevelUnit } from '../line-breaker/native-unit-contract.js';
@@ -883,6 +884,9 @@ export function measureParagraphIntrinsicWidths(
     false,
     undefined,
     context.cjkClosingMarkHang,
+    undefined,
+    undefined,
+    layoutLimitScaleOf(environment.layoutServices),
   );
   const oppositeIndentPt = context.baseRtl
     ? context.physicalIndentLeftPt

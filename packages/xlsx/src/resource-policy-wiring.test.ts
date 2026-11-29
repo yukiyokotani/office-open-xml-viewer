@@ -74,6 +74,7 @@ describe('XlsxWorkbook resource-policy wiring', () => {
       maxArchiveEntryBytes: 64,
       maxTotalInflatedBytes: null,
       maxArchiveEntries: 19,
+      internalLimitScale: 4,
     } as const;
 
     await (
@@ -95,6 +96,7 @@ describe('XlsxWorkbook resource-policy wiring', () => {
     expect(requests[0]).toMatchObject({ type: 'parse', resourcePolicy: policy });
     expect(requests[1]).toMatchObject({ type: 'openSheetSession', sheetIndex: 0 });
     expect(requests[1]).not.toHaveProperty('resourcePolicy');
+    expect(requests[2]).toMatchObject({ kind: 'pull', byteCredit: 4 * 64 * 1024 * 1024 });
     expect(requests[1]).not.toHaveProperty('maxZipEntryBytes');
     expect(requests[1]).not.toHaveProperty('parserResourceLimits');
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({

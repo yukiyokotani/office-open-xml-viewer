@@ -1,8 +1,9 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import type { LayoutSourceStore } from './layout-source-store.js';
 import type { SourceRef } from './types.js';
 import { sourceKey } from './source-key.js';
 import { LayoutInvariantError } from './diagnostics.js';
-import { MAX_BODY_LAYOUT_PAGES } from './resource-budgets.js';
+import { bodyLayoutPageLimit } from './resource-budgets.js';
 
 export const PARAGRAPH_ACQUISITION_MISS_BUDGET = 25_000;
 export const MAX_PAGINATION_ACQUISITION_MISSES = 1_000_000;
@@ -13,9 +14,6 @@ export interface PaginationWorkBudget {
   noteMiss(): void;
   admitPageStories(owner: string, pageIndex: number, sources: readonly (SourceRef | null)[]): void;
 }
-
-const saturatingAdd = (left: number, right: number): number =>
-  Math.min(MAX_PAGINATION_ACQUISITION_MISSES, left + right);
 
 interface StoryWork {
   readonly story: SourceRef['story'];
@@ -37,7 +35,8 @@ interface StoryWork {
  * graph repeatedly. Unit arithmetic and each local traversal saturate at HARD;
  * the memo and postorder stack are linear in source definitions. A cycle of
  * detached references is invalid input, not a source of recurring credit. */
-function sourceWorkCounter(source: LayoutSourceStore) {
+function sourceWorkCounter(source: LayoutSourceStore, maxMisses: number) {
+  const saturatingAdd = (left: number, right: number): number => Math.min(maxMisses, left + right);
   const definitions = new Map<string, StoryWork>();
   const local = (ref: SourceRef): StoryWork => {
     const key = sourceKey(ref);
@@ -47,9 +46,9 @@ function sourceWorkCounter(source: LayoutSourceStore) {
     let visited = 0;
     const children: SourceRef[] = [];
     const pending: object[] = [source.blocks.storyRoot(ref)];
-    while (pending.length && own < MAX_PAGINATION_ACQUISITION_MISSES) {
-      if (++visited >= MAX_PAGINATION_ACQUISITION_MISSES) {
-        own = MAX_PAGINATION_ACQUISITION_MISSES;
+    while (pending.length && own < maxMisses) {
+      if (++visited >= maxMisses) {
+        own = maxMisses;
         break;
       }
       const record = pending.pop()! as Record<string, unknown>;
@@ -63,8 +62,8 @@ function sourceWorkCounter(source: LayoutSourceStore) {
       }
       for (const child of Object.values(record)) {
         if (child && typeof child === 'object') {
-          if (pending.length >= MAX_PAGINATION_ACQUISITION_MISSES) {
-            own = MAX_PAGINATION_ACQUISITION_MISSES;
+          if (pending.length >= maxMisses) {
+            own = maxMisses;
             break;
           }
           pending.push(child);
@@ -82,7 +81,7 @@ function sourceWorkCounter(source: LayoutSourceStore) {
     while (pending.length) {
       const frame = pending[pending.length - 1]!;
       if (frame.entry.total !== undefined || frame.index === frame.entry.children.length
-        || frame.units === MAX_PAGINATION_ACQUISITION_MISSES) {
+        || frame.units === maxMisses) {
         frame.entry.total ??= frame.units;
         active.delete(frame.entry);
         pending.pop();
@@ -116,11 +115,14 @@ function sourceWorkCounter(source: LayoutSourceStore) {
  * Root-level deduplication permits separate header/footer acquisition and
  * changed first/even/default selection. The ledger
  * retains neither layouts nor source roots after counting. */
-export function createPaginationWorkBudget(source?: LayoutSourceStore): PaginationWorkBudget {
+export function createPaginationWorkBudget(source?: LayoutSourceStore, scale = 1): PaginationWorkBudget {
+  const maxMisses = scaleInternalLimit(MAX_PAGINATION_ACQUISITION_MISSES, scale);
+  const maxPages = bodyLayoutPageLimit(scale);
+  const saturatingAdd = (left: number, right: number): number => Math.min(maxMisses, left + right);
   const weights = new Map<string, number>();
   let units = 0;
   if (source) {
-    const work = sourceWorkCounter(source);
+    const work = sourceWorkCounter(source, maxMisses);
     units = work.local({ story: 'body', storyInstance: 'body', path: [] }).own;
     for (const kind of ['footnote', 'endnote'] as const) {
       for (const note of kind === 'footnote' ? source.blocks.footnotes : source.blocks.endnotes) {
@@ -161,8 +163,10 @@ export function createPaginationWorkBudget(source?: LayoutSourceStore): Paginati
       if (entry.story === 'textbox') units = saturatingAdd(units, entry.own);
     }
   }
-  let limit = Math.min(MAX_PAGINATION_ACQUISITION_MISSES,
-    Math.max(PARAGRAPH_ACQUISITION_MISS_BUDGET, 32 * units));
+  const allowance = (storyUnits: number): number => Math.min(
+    maxMisses, scaleInternalLimit(Math.max(PARAGRAPH_ACQUISITION_MISS_BUDGET, 32 * storyUnits), scale),
+  );
+  let limit = allowance(units);
   let misses = 0;
   let exhausted = false;
   let pageStoryUnits = 0;
@@ -184,8 +188,8 @@ export function createPaginationWorkBudget(source?: LayoutSourceStore): Paginati
       }
     },
     admitPageStories(owner: string, pageIndex: number, sources: readonly (SourceRef | null)[]) {
-      if (exhausted || limit === MAX_PAGINATION_ACQUISITION_MISSES) return;
-      if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= MAX_BODY_LAYOUT_PAGES) return;
+      if (exhausted || limit === maxMisses) return;
+      if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= maxPages) return;
       let pages = admitted.get(owner);
       let roots = pages?.get(pageIndex);
       let work = 0;
@@ -201,9 +205,8 @@ export function createPaginationWorkBudget(source?: LayoutSourceStore): Paginati
       }
       if (work === 0) return;
       pageStoryUnits = saturatingAdd(pageStoryUnits, work);
-      limit = Math.min(MAX_PAGINATION_ACQUISITION_MISSES,
-        Math.max(PARAGRAPH_ACQUISITION_MISS_BUDGET, 32 * (units + pageStoryUnits)));
-      if (limit === MAX_PAGINATION_ACQUISITION_MISSES) admitted.clear();
+      limit = allowance(saturatingAdd(units, pageStoryUnits));
+      if (limit === maxMisses) admitted.clear();
     },
   });
 }

@@ -36,6 +36,7 @@ export interface PptxNodeAcquisition {
   readonly archive: PptxNodeSessionArchive;
   readonly bootstrap: PresentationBootstrap;
   readonly metrics: OoxmlResourceMetricsSession;
+  readonly internalLimitScale: number;
   closeArchive(): void;
 }
 
@@ -79,7 +80,7 @@ export function acquirePptxSessionFromArchive(
     ) as PresentationBootstrap);
     throwIfAborted(options.signal, ABORT_MESSAGE);
     metrics.checkpoint('presentation bootstrap ready');
-    return { archive: source.archive, bootstrap, metrics, closeArchive };
+    return { archive: source.archive, bootstrap, metrics, internalLimitScale: resourceOptions.policy.internalLimitScale, closeArchive };
   } catch (error) {
     try { closeArchive(); } catch {}
     const normalized = parseResourceLimitError(error) ?? error;

@@ -1,3 +1,4 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import type { FontPreloadDemand } from '@silurus/ooxml-core';
 import {
   OoxmlResourceLimitError,
@@ -517,6 +518,7 @@ function assertProjectionBytes(
         limit,
         observed: Math.min(observed, limit + 1),
         configurable: false,
+        scalable: true,
         usage,
       },
     },
@@ -552,8 +554,9 @@ interface PendingAcceptance {
  * membership cache. ACK transactions stay synchronous. */
 export type FontDemandCollector = (slide: Slide, committed: ReadonlySet<number>, byteAllowance: number) => FontPreloadDemand;
 
-/** Internal admission options; callers may lower but never raise the hard ceiling. */
+/** Internal admission options for this package session. */
 export interface PresentationPreflightBuilderOptions {
+  readonly internalLimitScale?: number;
   readonly cjkFallback?: import('@silurus/ooxml-core').CjkLang;
   readonly collectFontDemand?: FontDemandCollector;
   /** Optional lower admission budget; the generated hard ceiling always applies. */
@@ -606,10 +609,11 @@ export class PresentationPreflightBuilder {
     options: PresentationPreflightBuilderOptions = {},
   ) {
     const normalized = normalizePresentationBootstrap(bootstrap);
-    const requestedLimit = options.maxProjectionBytes ?? PPTX_MAX_PREFLIGHT_PROJECTION_BYTES;
+    const hardLimit = scaleInternalLimit(PPTX_MAX_PREFLIGHT_PROJECTION_BYTES, options.internalLimitScale);
+    const requestedLimit = options.maxProjectionBytes ?? hardLimit;
     if (
       !Number.isSafeInteger(requestedLimit) || requestedLimit <= 0 ||
-      requestedLimit > PPTX_MAX_PREFLIGHT_PROJECTION_BYTES
+      requestedLimit > hardLimit
     ) {
       throw new Error('invalid PPTX presentation preflight limit');
     }

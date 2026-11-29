@@ -113,6 +113,8 @@ export function headerStoryBodyReserveExtentPt(story: StoryLayout): number {
   return story.advancePt;
 }
 
+export const DEFAULT_RESERVE_PASS_LIMIT = 16;
+
 export interface HeaderFooterReserveIteration<T> extends LayoutIteration {
   readonly result: T;
   readonly reserves: readonly HeaderFooterReserve[];
@@ -185,7 +187,7 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
     function* reservePass(current) {
       return iteration(yield* input.repaginate(current.reserves, current.carried));
     },
-    input.limit ?? 16,
+    input.limit ?? DEFAULT_RESERVE_PASS_LIMIT,
     (current) => Object.freeze({
       reserves: current.reserves,
       carried: input.carry(current.result),

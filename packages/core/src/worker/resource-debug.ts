@@ -69,6 +69,7 @@ export class OoxmlResourceMetricsSession {
       maxArchiveEntryBytes: options.policy.maxArchiveEntryBytes,
       maxTotalInflatedBytes: options.policy.maxTotalInflatedBytes,
       maxArchiveEntries: options.policy.maxArchiveEntries,
+      internalLimitScale: options.policy.internalLimitScale,
       ...Object.fromEntries(Object.entries(options.formatLimits ?? {}).map(([key, limits]) => [
         key, Object.freeze({ ...limits }),
       ])),

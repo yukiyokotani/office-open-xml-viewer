@@ -41,6 +41,7 @@ interface PptxArchiveConstructor {
     maxArchiveEntryBytes?: bigint | null,
     maxTotalInflatedBytes?: bigint | null,
     maxArchiveEntries?: bigint | null,
+    internalLimitScale?: number | null,
   ): PptxNodeArchive;
 }
 
@@ -53,6 +54,7 @@ export interface PptxNodeAcquisition {
   readonly archive: PptxNodeArchive;
   readonly bootstrap: PresentationBootstrap;
   readonly metrics: OoxmlResourceMetricsSession;
+  readonly internalLimitScale: number;
   closeArchive(): void;
 }
 
@@ -76,10 +78,10 @@ export async function acquirePptxNodeSession(
   let handle: WasmArchiveHandle<PptxNodeArchive> | undefined;
   try {
     throwIfAborted(options.signal, ABORT_MESSAGE);
-    const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(resourceOptions.policy);
+    const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(resourceOptions.policy);
     const Archive = (pptxWasm as unknown as { PptxArchive: PptxArchiveConstructor }).PptxArchive;
     handle = await formatRuntime(wasmModule).open(
-      () => new Archive(bytes, maxEntry, maxTotal, maxEntries),
+      () => new Archive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale),
       {
         signal: options.signal,
         abortError: () => createAbortError(ABORT_MESSAGE),
@@ -96,6 +98,7 @@ export async function acquirePptxNodeSession(
       archive,
       bootstrap,
       metrics,
+      internalLimitScale,
       closeArchive: () => handle?.close((current: PptxNodeArchive) => current.free()),
     };
   } catch (error) {

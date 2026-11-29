@@ -34,8 +34,6 @@ import {
 import {
   deserializeWorkerError,
   disposeRejectedLoad,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   normalizeLoadResourceOptions,
   OOXML_RESOURCE_METRICS_PROBE_TIMEOUT_MS,
   OoxmlResourceMetricsSession,
@@ -486,10 +484,7 @@ export class DocxDocument {
   private _tiff: import('@silurus/ooxml-core').TiffRenderer | undefined;
   private _worker: Worker;
   private _bridge: WorkerBridge<WorkerResponse | RenderWorkerResponse>;
-  private readonly _rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly _rawParts: BoundedRawPartCache;
   /** Embedded `FontFace` objects this document registered into `document.fonts`
    *  (main mode only — in worker mode the worker owns them and terminates with
    *  its own FontFaceSet). Released in {@link destroy} so they do not leak into
@@ -529,7 +524,9 @@ export class DocxDocument {
     mode: 'main' | 'worker',
     defaultCurrentDateMs: number,
     wasmUrlOverride?: string | URL,
+    internalLimitScale = 1,
   ) {
+    this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this._worker = worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
@@ -644,7 +641,7 @@ export class DocxDocument {
       doc.destroy();
     };
     try {
-      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl);
+      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -754,6 +751,7 @@ export class DocxDocument {
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
+          resourceOptions.policy.internalLimitScale,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
@@ -790,6 +788,7 @@ export class DocxDocument {
         const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
         const serviceOptions = {
+          internalLimitScale: resourceOptions.policy.internalLimitScale,
           allowFootnoteContinuation: doc._allowFootnoteContinuation,
           fontMetrics: embeddedMetrics,
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
@@ -1198,7 +1197,7 @@ export class DocxDocument {
         const adapted = await materializeDocumentPullAdapterSession(
           this._bridge.transport(isDocumentPullResponse),
           res,
-          { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+          { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
         );
         this._source = adapted.source;
         this._document = adapted.document;
@@ -1213,7 +1212,7 @@ export class DocxDocument {
       const adapted = await materializeDocumentPullAdapterSession(
         this._bridge.transport(isDocumentPullResponse),
         identity,
-        { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+        { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
       );
       this._source = adapted.source;
       this._document = adapted.document;
@@ -1562,7 +1561,7 @@ export class DocxDocument {
           const adapted = await materializeDocumentPullAdapterSession(
             this._bridge.transport(isDocumentPullResponse),
             res,
-            { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+            { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
           );
           this._source = adapted.source;
           this._document = adapted.document;
