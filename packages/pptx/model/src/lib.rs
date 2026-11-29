@@ -322,7 +322,9 @@ pub struct TableElement {
 /// slide 8 and a PowerPoint for Mac control). That column layout follows
 /// source admission, not the row rule: it applies to this package's PPTX
 /// parser input, `fixedUnlessSlack` tables included, while a model from
-/// any other source keeps its cells' columns under either rule.
+/// any other source keeps its cells' columns under either rule, and a cell
+/// that keeps more than one column follows `FixedUnlessSlack` for row
+/// sizing in every table.
 ///
 /// Precedence: a model source option may set a rule for every table of its
 /// slides (the `odp` option sets `FixedUnlessSlack`). That rule wins over the
