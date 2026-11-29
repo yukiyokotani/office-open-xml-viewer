@@ -87,11 +87,27 @@ describe('registered-slot join across a language seam', () => {
     // One face covering ASCII and high ANSI.
     fontMetrics: { one: { family: 'Test Resource', sourceIdentity: identity, weight: 400,
       style: 'normal', unicodeRanges: [[0x20, 0x7a], [0xe9, 0xef], [0x301, 0x301]] } },
-    measurer: { fingerprint: `registered-language-${JSON.stringify(widths)}`, namedFamiliesDraw: () => true,
+    // The named families draw every text but one holding `z`.
+    measurer: { fingerprint: `registered-language-${JSON.stringify(widths)}`, namedFamiliesDraw: ({ text }) => !text.includes('z'),
       measure: ({ text, fontRoute }) => ({
         advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 9, descentPt: 0 }) },
   });
   const { run, segmentsOf, lines, painted, intrinsic } = lineFixture(registeredService, 'Test Face');
+
+  it('proves the joined word once per requested language whatever w:bidi each run names', () => {
+    const widths = { sr: 4 };
+    for (const [first, second] of [['z', 'é'], ['é', 'z']] as const) {
+      const same = painted([run(first, { lang: 'sr', langBidi: 'he' }), run(second, { lang: 'sr', langBidi: 'he' })], 100, widths);
+      expect(same).toEqual([[[first + second, undefined, 12]]]);
+      for (const bidi of [['he', 'ar'], ['ar', 'he']]) {
+        expect(painted([run(first, { lang: 'sr', langBidi: bidi[0] }), run(second, { lang: 'sr', langBidi: bidi[1] })], 100, widths),
+          `${first}${second} ${bidi}`).toEqual(same);
+      }
+    }
+    // Different requested languages are still proved apart.
+    expect(painted([run('z', { lang: 'ru' }), run('é', { lang: 'sr' })], 100, widths))
+      .toEqual([[['z', undefined, 6], ['é', 'sr', 4]]]);
+  });
 
   it('sizes each joined word of several language stretches by its own decisions', () => {
     // abc (5pt en-US) + ééé (4pt fr-FR) = 27pt, twice, with a French space.

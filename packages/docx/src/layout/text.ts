@@ -2486,7 +2486,29 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // emitResolvedTextSegment), exactly as without the seams; only
         // the advances are those of the stretches.
         const stretches: ResolvedGroup[] = [];
-        if (crossing) {
+        if (crossing && appliedLanguage) {
+          // The admitted join is one physical string on one route across
+          // its slots, so the coverage proof belongs to its contiguous text
+          // requesting one (canonical) Canvas language, not to the per-slot
+          // fragments decided above: an axis these slots do not read (w:bidi,
+          // w:eastAsia) must not change which text is proved together. A
+          // retained decision (canvasLanguagePin) stands as before.
+          for (let from = 0; from < merged.length;) {
+            const head = merged[from]!;
+            let to = from;
+            if (!pinCovers(head)) {
+              const requested = requestedLanguage(head);
+              let text = head.text;
+              while (to + 1 < merged.length && !pinCovers(merged[to + 1]!)
+                && requestedLanguage(merged[to + 1]!) === requested) {
+                to += 1;
+                text += merged[to]!.text;
+              }
+              const applied = { lang: provedLanguage(head, text) };
+              for (let index = from; index <= to; index += 1) merged[index] = { ...merged[index]!, applied };
+            }
+            from = to + 1;
+          }
           for (const group of merged) {
             const previous = stretches.at(-1);
             if (previous && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
