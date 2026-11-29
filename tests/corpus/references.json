@@ -551,6 +551,46 @@
     "source": "f31e219cbcf767ebb3f62c59d423e38173b3e2624c182d622ce9fdbb2d6db5d3",
     "pdf": "0b47fa86770658c985f5d28e73f41e62dc200c526521c0985d5ea58ec8fbc618"
   },
+  "docx-070-note-separator-listed.mac.pdf": {
+    "source": "b902b4077017dee9ffd8c708a0a5e3de808ec3aa974d316fef7ed4d3f8514de1",
+    "pdf": "78ee9a926af0f4c4a739850857997094a5b0e2824dca5e1a7e7d4417298d4c2f"
+  },
+  "docx-070-note-separator-listed.win.pdf": {
+    "source": "b902b4077017dee9ffd8c708a0a5e3de808ec3aa974d316fef7ed4d3f8514de1",
+    "pdf": "b95a10ef71143bc7cac200f59865a1adc2b695dba29f94928666af02965f07c2"
+  },
+  "docx-071-note-separator-unlisted.mac.pdf": {
+    "source": "7fe78b16c2418ec3bc8874a256ad34b2cfd5de63a1cf1813938fe25f636451b4",
+    "pdf": "ff8ee83a32b79647f46403a3e8389d27ec0d474abceb96cd41086600187cee96"
+  },
+  "docx-071-note-separator-unlisted.win.pdf": {
+    "source": "7fe78b16c2418ec3bc8874a256ad34b2cfd5de63a1cf1813938fe25f636451b4",
+    "pdf": "26ed3088d27f060f972eb9825d1afd8cc091c146d3509d0f0eeabd1e6371c0e7"
+  },
+  "docx-072-frame-vanished-member.mac.pdf": {
+    "source": "9a7fd9e3fd12e70fa069b3d384223cdc424f06c58e61ee830cb9af108f67ef40",
+    "pdf": "24165d5a8ab5a4277729ddc40a2dfb083db08aac5dc51fc444acb29a481133bd"
+  },
+  "docx-072-frame-vanished-member.win.pdf": {
+    "source": "9a7fd9e3fd12e70fa069b3d384223cdc424f06c58e61ee830cb9af108f67ef40",
+    "pdf": "70c37e9ae3d7ae6247efc0d1974b7440a6fe5ed79ea8e0d357a9037280a3c87f"
+  },
+  "docx-073-hidden-anchor-paragraph.mac.pdf": {
+    "source": "b022ec88fd0bcd20c72696e32c3a9cbffb0347a6cf4e442ad6040c4e22074631",
+    "pdf": "32c0ad353b422406aaa083ab0dceb18f6b526bec10c23944f6c981f225a75925"
+  },
+  "docx-073-hidden-anchor-paragraph.win.pdf": {
+    "source": "b022ec88fd0bcd20c72696e32c3a9cbffb0347a6cf4e442ad6040c4e22074631",
+    "pdf": "5c597f9508bc010ba66b88803fca41ae7d6cf959e3a338438f6696a8deb9b1bb"
+  },
+  "docx-075-run-language-inheritance.mac.pdf": {
+    "source": "a05cea21a92d908ecb1d6b4bd93411cd56200b9d65be6baa8b022c52fac0ea07",
+    "pdf": "f2befc8081c6522884f0708d21fb2f0cc49696a601d768499146fcaa44ad62ef"
+  },
+  "docx-075-run-language-inheritance.win.pdf": {
+    "source": "a05cea21a92d908ecb1d6b4bd93411cd56200b9d65be6baa8b022c52fac0ea07",
+    "pdf": "75b47f723359613c461d77bcc9d1341699c93f83a6a85cd62537bff8a854598e"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
