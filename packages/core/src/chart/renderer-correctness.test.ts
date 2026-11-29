@@ -6797,6 +6797,14 @@ describe('bar chart authored layout and fills', () => {
     const far = render();
     expect(far.legend.y + far.legend.h).toBeGreaterThan(automatic.plotTop);
     expect(far.plotTop).toBeGreaterThanOrEqual(far.legend.y + far.legend.h);
+    // Without a secondary category band the half-chart gate does not apply:
+    // a top legend dragged into the lower half still pushes the plot below it.
+    for (const factor of [0.45, 0.55, 0.7]) {
+      chart.legendManualLayout = { x: 0, y: factor };
+      const moved = render();
+      expect(moved.plotTop).toBeGreaterThan(RECT.y + RECT.h * 0.45);
+      expect(moved.plotTop).toBeGreaterThanOrEqual(moved.legend.y + moved.legend.h);
+    }
   });
 
   it('does not reserve plot space for an overlay legend and retains manual placement', () => {

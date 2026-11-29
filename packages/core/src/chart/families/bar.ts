@@ -1022,11 +1022,11 @@ export function renderBarChart(
         dataTableHeaderW),
     };
     pad.t = manualHorizontalLegendPlotInset(
-      chart, leg, 't', x, y, w, h, titleBand.bandH, pad.t,
+      chart, leg, 't', x, y, w, h, titleBand.bandH, pad.t, secondaryTopBandH > 0,
     );
     if (secondaryBottomBandH > 0) {
       pad.b = manualHorizontalLegendPlotInset(
-        chart, leg, 'b', x, y, w, h, titleBand.bandH, pad.b,
+        chart, leg, 'b', x, y, w, h, titleBand.bandH, pad.b, true,
       );
     }
 
@@ -1090,7 +1090,7 @@ export function renderBarChart(
       padT = titleBand.bandH + legTopH + valAxLabelFontPx / 2 + 2
         + secondaryTopBandH + valueLabelTopExtraH;
       pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, titleBand.bandH, padT,
+        chart, leg, 't', x, y, w, h, titleBand.bandH, padT, secondaryTopBandH > 0,
       );
       frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
         titleBand,
@@ -2998,6 +2998,10 @@ function manualHorizontalLegendPlotInset(
   h: number,
   titleBandH: number,
   automaticInset: number,
+  /** Only with a secondary category band on this side: without one, a top
+   *  legend keeps the long-standing rule that the plot clears the moved box
+   *  wherever it was dragged. */
+  gateByHalf: boolean,
 ): number {
   if (!legend
     || legend.side !== side
@@ -3015,17 +3019,18 @@ function manualHorizontalLegendPlotInset(
     defaultBox,
   );
   if (!manualBox) return automaticInset;
-  // A legend dragged to the opposite half of the chart (Excel keeps
-  // legendPos and writes the new box) no longer occupies this side's band,
-  // so it reserves only the automatic inset. Otherwise the plot clears the
-  // moved box, however far into the chart it was dragged.
+  // With a secondary category band on this side, a legend dragged to the
+  // opposite half of the chart (Excel keeps legendPos and writes the new box)
+  // no longer occupies the band, so it reserves only the automatic inset and
+  // the band keeps the plot sized. Otherwise the plot clears the moved box,
+  // however far into the chart it was dragged.
   const boxCentreY = manualBox.y + manualBox.h / 2;
   if (side === 'b') {
-    if (boxCentreY < y + h / 2) return automaticInset;
+    if (gateByHalf && boxCentreY < y + h / 2) return automaticInset;
     const automaticGap = Math.max(0, defaultBox.y - (y + h - automaticInset));
     return Math.max(automaticInset, y + h - manualBox.y + automaticGap);
   }
-  if (boxCentreY > y + h / 2) return automaticInset;
+  if (gateByHalf && boxCentreY > y + h / 2) return automaticInset;
   const automaticGap = Math.max(0, y + automaticInset - (defaultBox.y + defaultBox.h));
   return Math.max(
     automaticInset,
