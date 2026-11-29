@@ -7,7 +7,7 @@
 
 use crate::mce::ChoiceRequiresClassification;
 use crate::package_session::PackageLimitReporter;
-use crate::resource::{observe_hard_limit, HardResourceLimitKind};
+use crate::resource::{observe_clamped_limit, HardResourceLimitKind, MAX_WASM_LIMIT_WITH_PROBE};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{QName, ResolveResult};
 use quick_xml::{NsReader, Writer, XmlVersion};
@@ -1123,16 +1123,38 @@ pub fn report_hard_limit(
 ) -> Result<(), String> {
     let limit = u64::try_from(limit).unwrap_or(u64::MAX);
     let observed = u64::try_from(observed).unwrap_or(u64::MAX);
-    if let Some(reporter) = reporter {
-        reporter.observe_hard_limit(kind, part, limit, observed)
-    } else {
-        observe_hard_limit(kind, part, limit, observed)
-    }
+    observe_clamped_limit(reporter, kind, part, limit, observed, MAX_WASM_LIMIT_WITH_PROBE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn representation_clamp_for_body_block_bytes_is_not_scalable() {
+        use crate::resource::{OoxmlFormat, ResourceGovernor, HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES};
+
+        let kind = HardResourceLimitKind::DocxBodyBlockXmlBytes;
+        let base = HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize;
+        for (scale, expected_limit, scalable) in [
+            (1, base, true),
+            (63, base * 63, true),
+            (64, i32::MAX as usize - 1, false),
+        ] {
+            let governor =
+                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Docx, None, None, None, Some(scale));
+            let _scope = governor.scope("parse");
+            let limit = kind.limit_usize(base);
+            // Report the byte count directly, without allocating a multi-GiB XML block.
+            let error = report_hard_limit(None, kind, Some("word/document.xml"), limit, limit + 1)
+                .unwrap_err();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], expected_limit);
+            assert_eq!(violation["scalable"], scalable, "scale {scale}");
+        }
+    }
     use quick_xml::events::Event;
     use std::io::{BufReader, Cursor};
 

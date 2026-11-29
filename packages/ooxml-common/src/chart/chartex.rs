@@ -3196,13 +3196,12 @@ pub(super) fn chartex_number_format(
 // work is charged independently by the ChartEx model checkpoints.
 fn check_chartex_vector_capacity<T>(count: usize) -> Option<()> {
     use crate::resource::{observe_hard_limit, HardResourceLimitKind};
-    const MAX_BUFFER_BYTES: u64 = i32::MAX as u64;
     let bytes = (count as u64).saturating_mul(std::mem::size_of::<T>() as u64);
-    if bytes > MAX_BUFFER_BYTES {
+    if bytes > CHARTEX_REPRESENTATION_BYTES {
         let _ = observe_hard_limit(
             HardResourceLimitKind::ChartexRepresentationBytes,
             None,
-            MAX_BUFFER_BYTES,
+            CHARTEX_REPRESENTATION_BYTES,
             bytes,
         );
         return None;

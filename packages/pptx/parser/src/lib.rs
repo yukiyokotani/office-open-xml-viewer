@@ -12,14 +12,14 @@ use ooxml_common::package_session::{
 use ooxml_common::pull::insufficient_credit_error;
 use ooxml_common::rels::{parse_rels as parse_opc_rels, relationship_part_path, TargetMode};
 use ooxml_common::resource::{
-    HardResourceLimitKind, ResourceUsage, HARD_MAX_EMBEDDED_FONT_BYTES,
+    observe_clamped_limit, HardResourceLimitKind, ResourceUsage, HARD_MAX_EMBEDDED_FONT_BYTES,
     HARD_MAX_PPTX_BOOTSTRAP_JSON_BYTES, HARD_MAX_PPTX_BOOTSTRAP_PROJECTION_BYTES,
     HARD_MAX_PPTX_BOOTSTRAP_SLIDES, HARD_MAX_PPTX_MARKDOWN_BYTES,
     HARD_MAX_PPTX_MATERIALIZED_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SHARED_CACHE_ENTRIES,
     HARD_MAX_PPTX_SHARED_CACHE_PROJECTION_BYTES, HARD_MAX_PPTX_SHARED_DEPENDENCY_PROJECTION_BYTES,
     HARD_MAX_PPTX_SHARED_DEPENDENCY_XML_BYTES, HARD_MAX_PPTX_SLIDE_JSON_BYTES,
     HARD_MAX_PPTX_SLIDE_XML_BYTES, HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY,
-    HARD_MAX_XML_DOM_COMPLEXITY,
+    HARD_MAX_XML_DOM_COMPLEXITY, MAX_WASM_LIMIT_WITH_PROBE,
 };
 use std::collections::HashMap;
 #[cfg(test)]
@@ -1010,7 +1010,7 @@ impl PptxZip {
             HARD_MAX_EMBEDDED_FONT_BYTES,
             self.session.internal_limit_scale(),
         );
-        self.read_font_part_with_limit(path, limit.min(i32::MAX as u64 - 1))
+        self.read_font_part_with_limit(path, limit.min(MAX_WASM_LIMIT_WITH_PROBE))
     }
 
     fn read_font_part_with_limit(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -1059,7 +1059,7 @@ fn read_bounded_pptx_xml(
     let mut stream = operation.open_entry(path)?;
     let reporter = stream.limit_reporter()?;
     // Leave room for the EOF probe in a wasm32 Vec allocation.
-    let limit_u64 = reporter.limit(kind, limit_u64).min(i32::MAX as u64 - 1);
+    let limit_u64 = reporter.limit(kind, limit_u64).min(MAX_WASM_LIMIT_WITH_PROBE);
     let complexity_limit =
         reporter.limit(HardResourceLimitKind::XmlDomComplexity, complexity_limit);
     let limit = usize::try_from(limit_u64)
@@ -1089,7 +1089,14 @@ fn read_bounded_pptx_xml(
         bytes.extend_from_slice(&scratch[..count]);
     }
     if bytes.len() > limit {
-        reporter.observe_hard_limit(kind, Some(path), limit_u64, limit_u64 + 1)?;
+        observe_clamped_limit(
+            Some(&reporter),
+            kind,
+            Some(path),
+            limit_u64,
+            limit_u64 + 1,
+            MAX_WASM_LIMIT_WITH_PROBE,
+        )?;
         unreachable!("crossing a hard resource limit poisons and returns an error");
     }
     let xml = String::from_utf8(bytes)

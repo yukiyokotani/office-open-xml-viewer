@@ -71,12 +71,19 @@ const MAX_CHART_STYLE_ROLE_SLOTS: usize = 8_192;
 const MAX_CHART_CACHE_POINTS: usize = 1_048_576;
 
 fn chart_cache_points_limit() -> usize {
-    // Downstream dense caches allocate Vec<String> and Vec<Option<f64>>.
-    let element_size = std::mem::size_of::<String>().max(std::mem::size_of::<Option<f64>>());
     crate::resource::HardResourceLimitKind::ChartCachePoints
         .limit_usize(MAX_CHART_CACHE_POINTS)
-        .min(i32::MAX as usize / element_size)
+        .min(CHART_CACHE_REPRESENTATION_POINTS as usize)
 }
+
+// Downstream dense caches allocate Vec<String> and Vec<Option<f64>>.
+const CHART_CACHE_REPRESENTATION_POINTS: u64 = i32::MAX as u64
+    / (if std::mem::size_of::<String>() > std::mem::size_of::<Option<f64>>() {
+        std::mem::size_of::<String>()
+    } else {
+        std::mem::size_of::<Option<f64>>()
+    }) as u64;
+const CHARTEX_REPRESENTATION_BYTES: u64 = i32::MAX as u64;
 /// Classic plot groups are renderer work items even when they contain no
 /// series. Keep public/wire planning aligned with the synchronous Canvas
 /// availability ceiling before allocating the ordered group vector.
@@ -211,17 +218,18 @@ impl<'a> ChartParseContext<'a> {
 
 /// Parse an ECMA-376 DrawingML chart part into the shared wire model.
 pub fn parse_chart_part(root: Node, context: &ChartParseContext<'_>) -> Option<ChartModel> {
-    if let Err((limit, observed)) = classic_cache_preparse(root) {
+    if let Err((limit, observed, representation_limit)) = classic_cache_preparse(root) {
         // Fail closed with a typed hard-limit violation (the host turns the
         // latched violation into its OOXML_RESOURCE_LIMIT error) instead of
         // letting `vec![_; ptCount]` request an unbounded allocation.
-        use crate::resource::{observe_hard_limit, HardResourceLimitKind};
-        let kind = HardResourceLimitKind::ChartCachePoints;
-        if let Some(reporter) = context.limit_reporter {
-            let _ = reporter.observe_hard_limit(kind, None, limit, observed);
-        } else {
-            let _ = observe_hard_limit(kind, None, limit, observed);
-        }
+        let _ = crate::resource::observe_clamped_limit(
+            context.limit_reporter,
+            crate::resource::HardResourceLimitKind::ChartCachePoints,
+            None,
+            limit,
+            observed,
+            representation_limit,
+        );
         return None;
     }
     parse_part(root, context, parse_classic_impl)
@@ -246,8 +254,8 @@ const MAX_CLASSIC_CHART_CACHE_SLOTS: usize = 4 * MAX_CHART_CACHE_POINTS;
 /// collectors can size (a `multiLvlStrCache` counts each `lvl`; its own
 /// collector separately bounds width × levels), and error bars beyond the
 /// schema's two per series are charged at their plus/minus vector cost.
-/// `Err` carries the crossed limit and the observed (saturated) count.
-fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64)> {
+/// `Err` carries the crossed limit, the observed count and its representation bound.
+fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64, u64)> {
     let single = chart_cache_points_limit() as u64;
     let total_limit = crate::resource::HardResourceLimitKind::ChartCachePoints
         .limit(MAX_CLASSIC_CHART_CACHE_SLOTS as u64);
@@ -270,7 +278,7 @@ fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64)> {
         }
         let width = width.max(point_elements);
         if width > single {
-            return Err((single, width));
+            return Err((single, width, CHART_CACHE_REPRESENTATION_POINTS));
         }
         total = total.saturating_add(width);
         // Each `<c:errBars>` of a series materializes plus/minus vectors as
@@ -297,7 +305,11 @@ fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64)> {
                 .saturating_add(extra_error_bars.saturating_mul(series_width.saturating_mul(2)));
         }
         if total > total_limit {
-            return Err((total_limit, total));
+            return Err((
+                total_limit,
+                total,
+                crate::resource::MAX_SCALED_INTERNAL_LIMIT,
+            ));
         }
     }
     Ok(())
@@ -307,7 +319,7 @@ fn chartex_bytes_limit() -> u64 {
     use crate::resource::{HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_BYTES};
     HardResourceLimitKind::ChartexAllocationBytes
         .limit(HARD_MAX_CHARTEX_ALLOCATION_BYTES)
-        .min(i32::MAX as u64)
+        .min(CHARTEX_REPRESENTATION_BYTES)
 }
 
 fn chartex_elements_limit() -> u64 {
@@ -318,30 +330,36 @@ fn chartex_elements_limit() -> u64 {
 /// Parse a Microsoft chartEx part into the shared wire model.
 pub fn parse_chartex_part(root: Node, context: &ChartParseContext<'_>) -> Option<ChartModel> {
     use crate::resource::{
-        observe_hard_limit, HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+        observe_clamped_limit, HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+        MAX_SCALED_INTERNAL_LIMIT,
     };
 
     let byte_limit = chartex_bytes_limit();
     match chartex_preparse_lower_bound(root) {
         Ok(_) => {}
         Err(violation) => {
-            let (kind, limit, observed) = match violation {
+            let (kind, limit, observed, representation_limit) = match violation {
                 ChartexPreparseViolation::Elements(observed) => (
                     HardResourceLimitKind::ChartexAllocationElements,
                     chartex_elements_limit(),
                     observed,
+                    MAX_SCALED_INTERNAL_LIMIT,
                 ),
                 ChartexPreparseViolation::Bytes(observed) => (
                     HardResourceLimitKind::ChartexAllocationBytes,
                     byte_limit,
                     observed,
+                    CHARTEX_REPRESENTATION_BYTES,
                 ),
             };
-            if let Some(reporter) = context.limit_reporter {
-                let _ = reporter.observe_hard_limit(kind, None, limit, observed);
-            } else {
-                let _ = observe_hard_limit(kind, None, limit, observed);
-            }
+            let _ = observe_clamped_limit(
+                context.limit_reporter,
+                kind,
+                None,
+                limit,
+                observed,
+                representation_limit,
+            );
             return None;
         }
     }
@@ -356,48 +374,43 @@ pub fn parse_chartex_part(root: Node, context: &ChartParseContext<'_>) -> Option
         },
     )?;
     if let Some(observed) = canonical.checkpoint_violation() {
-        if let Some(reporter) = context.limit_reporter {
-            let _ = reporter.observe_hard_limit(
-                HardResourceLimitKind::ChartexAllocationBytes,
-                None,
-                byte_limit,
-                observed,
-            );
-        } else {
-            let _ = observe_hard_limit(
-                HardResourceLimitKind::ChartexAllocationBytes,
-                None,
-                byte_limit,
-                observed,
-            );
-        }
+        let _ = observe_clamped_limit(
+            context.limit_reporter,
+            HardResourceLimitKind::ChartexAllocationBytes,
+            None,
+            byte_limit,
+            observed,
+            CHARTEX_REPRESENTATION_BYTES,
+        );
         return None;
     }
     let retained = canonical.retained_bytes();
-    let result =
-        if let (Some(reporter), Some(key)) = (context.limit_reporter, context.retention_key) {
-            reporter.retain_instance(
-                HardResourceLimitKind::ChartexAllocationBytes,
-                key.source_part,
-                key.site,
-                HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                retained,
-            )
-        } else if let Some(reporter) = context.limit_reporter {
-            reporter.observe_hard_limit(
-                HardResourceLimitKind::ChartexAllocationBytes,
-                None,
-                byte_limit,
-                retained,
-            )
-        } else {
-            observe_hard_limit(
-                HardResourceLimitKind::ChartexAllocationBytes,
-                None,
-                byte_limit,
-                retained,
-            )
-        };
+    // The package aggregate has its own budget. Report a per-model
+    // representation crossing before charging that independently scaled total.
+    let representation_crossed =
+        byte_limit == CHARTEX_REPRESENTATION_BYTES && retained > byte_limit;
+    let result = if let (Some(reporter), Some(key), false) = (
+        context.limit_reporter,
+        context.retention_key,
+        representation_crossed,
+    ) {
+        reporter.retain_instance(
+            HardResourceLimitKind::ChartexAllocationBytes,
+            key.source_part,
+            key.site,
+            HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+            retained,
+        )
+    } else {
+        observe_clamped_limit(
+            context.limit_reporter,
+            HardResourceLimitKind::ChartexAllocationBytes,
+            None,
+            byte_limit,
+            retained,
+            CHARTEX_REPRESENTATION_BYTES,
+        )
+    };
     if result.is_err() || retained > byte_limit {
         return None;
     }

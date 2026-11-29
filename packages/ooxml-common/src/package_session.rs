@@ -1328,12 +1328,13 @@ pub struct PackageLimitReporter {
 }
 
 impl PackageLimitReporter {
-    pub(crate) fn observe_representation_limit(
+    pub(crate) fn observe_limit(
         &self,
         kind: HardResourceLimitKind,
         part: Option<&str>,
         limit: u64,
         observed: u64,
+        behavior: resource::LimitBehavior,
     ) -> Result<(), String> {
         self.handle.inner.borrow_mut().observe_limit(
             self.operation_id,
@@ -1341,7 +1342,7 @@ impl PackageLimitReporter {
             part,
             limit,
             observed,
-            resource::LimitBehavior::Representation,
+            behavior,
         )
     }
 

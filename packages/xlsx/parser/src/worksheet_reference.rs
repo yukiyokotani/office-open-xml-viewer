@@ -3,7 +3,9 @@ use crate::{attr_bool, resolve_sheet_path, Row};
 use crate::{CellRange, CellValue, SharedString, SheetMeta, XlsxZip};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
-use ooxml_common::resource::{observe_hard_limit, HardResourceLimitKind};
+use ooxml_common::resource::{
+    observe_clamped_limit, HardResourceLimitKind, MAX_WASM_LIMIT_WITH_PROBE,
+};
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const MAX_REFERENCE_CELLS: usize = 1_000_000;
@@ -25,7 +27,26 @@ fn reference_limit(kind: HardResourceLimitKind, limit: usize, observed: usize) -
     if observed <= limit {
         return Some(());
     }
-    let _ = observe_hard_limit(kind, None, limit as u64, observed as u64);
+    let representation_limit = match kind {
+        HardResourceLimitKind::WorksheetReferenceRepresentationCells => {
+            MAX_DENSE_REFERENCE_CELLS as u64
+        }
+        // Index refusals report remaining capacity. Subtract the consumed
+        // budget from the representation ceiling as well.
+        HardResourceLimitKind::WorksheetReferenceIndexStringBytes => {
+            let total = kind.limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES);
+            MAX_WASM_LIMIT_WITH_PROBE - total.saturating_sub(limit) as u64
+        }
+        _ => MAX_WASM_LIMIT_WITH_PROBE,
+    };
+    let _ = observe_clamped_limit(
+        None,
+        kind,
+        None,
+        limit as u64,
+        observed as u64,
+        representation_limit,
+    );
     None
 }
 
@@ -1081,6 +1102,26 @@ mod tests {
     use crate::{parse_worksheet, CellRange, SharedString, SheetVisibility};
     use std::{fmt::Write as _, io::Write as _};
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn representation_clamp_for_remaining_index_string_bytes_is_not_scalable() {
+        use ooxml_common::resource::{OoxmlFormat, ResourceGovernor};
+
+        let kind = HardResourceLimitKind::WorksheetReferenceIndexStringBytes;
+        for (scale, scalable) in [(31, true), (32, false)] {
+            let governor =
+                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Xlsx, None, None, None, Some(scale));
+            let _scope = governor.scope("parse-chart");
+            let remaining = kind.limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES) - 10;
+            report_index_limit((kind, remaining, remaining + 1));
+            let error = governor.first_error().unwrap();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], remaining);
+            assert_eq!(violation["scalable"], scalable, "scale {scale}");
+        }
+    }
 
     fn reduced_session(index_cells: usize, string_bytes: usize) -> WorksheetReferenceSession {
         WorksheetReferenceSession {

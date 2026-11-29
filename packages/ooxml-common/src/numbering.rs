@@ -351,11 +351,13 @@ where
                 None => limit + 1,
             };
             let Some(rendered) = rendered.filter(|_| observed <= limit) else {
-                let _ = crate::resource::observe_hard_limit(
+                let _ = crate::resource::observe_clamped_limit(
+                    None,
                     crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                     None,
                     limit,
                     observed,
+                    crate::resource::MAX_WASM_LIMIT_WITH_PROBE,
                 );
                 return String::new();
             };
@@ -365,11 +367,13 @@ where
         // Literal level text without placeholders never enters the loop; the
         // retained marker obeys the same ceiling.
         if text.len() as u64 > limit {
-            let _ = crate::resource::observe_hard_limit(
+            let _ = crate::resource::observe_clamped_limit(
+                None,
                 crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                 None,
                 limit,
                 text.len() as u64,
+                crate::resource::MAX_WASM_LIMIT_WITH_PROBE,
             );
             return String::new();
         }

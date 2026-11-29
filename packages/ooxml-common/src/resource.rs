@@ -253,7 +253,10 @@ impl HardResourceLimitKind {
 }
 
 /// Keep limits representable by both wasm32 and the JavaScript wire format.
-const MAX_SCALED_INTERNAL_LIMIT: u64 = u32::MAX as u64;
+pub(crate) const MAX_SCALED_INTERNAL_LIMIT: u64 = u32::MAX as u64;
+
+/// A wasm32 Vec/String capacity with one byte left for a crossing probe.
+pub const MAX_WASM_LIMIT_WITH_PROBE: u64 = i32::MAX as u64 - 1;
 
 fn scale_internal_limit(base: u64, scale: u32) -> u64 {
     base.saturating_mul(u64::from(scale))
@@ -274,7 +277,7 @@ impl HardResourceLimitKind {
     pub fn limit_usize(self, base: usize) -> usize {
         // Vec/String byte counts require isize capacity. Keep room for any
         // limit-plus-one read used to prove a crossing on wasm32.
-        self.limit(base as u64).min(i32::MAX as u64 - 1) as usize
+        self.limit(base as u64).min(MAX_WASM_LIMIT_WITH_PROBE) as usize
     }
 
     pub fn limit(self, base: u64) -> u64 {
@@ -805,6 +808,34 @@ pub(crate) enum LimitBehavior {
     Representation,
 }
 
+impl LimitBehavior {
+    fn for_internal_limit(limit: u64, representation_limit: u64) -> Self {
+        if limit >= representation_limit {
+            Self::Representation
+        } else {
+            Self::Internal
+        }
+    }
+}
+
+/// Report an already-clamped internal limit. At a tie the representation
+/// ceiling binds too, so raising the policy scale cannot admit more.
+pub fn observe_clamped_limit(
+    reporter: Option<&crate::package_session::PackageLimitReporter>,
+    kind: HardResourceLimitKind,
+    part: Option<&str>,
+    limit: u64,
+    observed: u64,
+    representation_limit: u64,
+) -> Result<(), String> {
+    let behavior = LimitBehavior::for_internal_limit(limit, representation_limit);
+    if let Some(reporter) = reporter {
+        reporter.observe_limit(kind, part, limit, observed, behavior)
+    } else {
+        observe_limit(kind, part, limit, observed, behavior)
+    }
+}
+
 pub(crate) fn observe_limit(
     kind: HardResourceLimitKind,
     part: Option<&str>,
@@ -954,19 +985,19 @@ pub fn retain_instance(
     }))
 }
 
-const ARCHIVE_ENTRY_REPRESENTATION_BYTES: u64 = i32::MAX as u64 - 1;
-
 fn archive_entry_ceiling(policy: ResourcePolicy) -> (u64, bool, bool) {
     let scaled = HardResourceLimitKind::ArchiveEntryDeclaredBytes
         .effective(HARD_MAX_ARCHIVE_ENTRY_BYTES, policy.internal_limit_scale);
     let (limit, configurable) = effective_limit(
         policy.public_entry,
-        scaled.min(ARCHIVE_ENTRY_REPRESENTATION_BYTES),
+        scaled.min(MAX_WASM_LIMIT_WITH_PROBE),
     );
     (
         limit,
         configurable,
-        !configurable && scaled < ARCHIVE_ENTRY_REPRESENTATION_BYTES,
+        !configurable
+            && LimitBehavior::for_internal_limit(limit, MAX_WASM_LIMIT_WITH_PROBE)
+                == LimitBehavior::Internal,
     )
 }
 
