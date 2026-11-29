@@ -104,7 +104,10 @@ import { createRevisionAuthorColorResolver } from './track-changes.js';
 import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
 import { applyNumberingBodyOffset, resolveNumberingMarkerGeometry } from './numbering-marker.js';
 import { projectTableColumnLayoutInput, type TableSourceAcquisitionInput } from './table-source-acquisition.js';
-import { measureTableIntrinsicWidths, resolveTableColumnWidths, spacedAutoFitContentWidthsPt } from './table-columns.js';
+import {
+  contentResolutionIntrinsicWidths, contentResolutionWidthsPt, measureTableIntrinsicWidths,
+  resolveTableColumnWidths, spacedAutoFitContentWidthsPt,
+} from './table-columns.js';
 import { decideLogicalTable, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import {
   bodyTableAcquisitionState,
@@ -133,7 +136,9 @@ import type { DocGridCtx } from '../line-layout.js';
 import {
   acquireRetainedTable,
   layoutTableFragment,
+  tableSideRulesByRow,
   type RetainedTableAcquisition,
+  type RetainedTableColumns,
   shareRotatedCellReacquisition,
   retainedTableAcquisitionIsReusableAcrossPages,
 } from './table-acquisition.js';
@@ -3343,10 +3348,13 @@ function computeTablePtLayout(
     const prepared = preparedColumns?.();
     const decision = prepared?.decision ?? singleTableDecision(table, contentWPt, state);
     const member = prepared?.member ?? decision.logical;
-    const colWidthsPt = prepared ? [...prepared.columns] : resolveColumnWidths(table, contentWPt, state, decision, member);
+    // Prepared adjacent groups are outside the single-table content rule.
+    const columns = prepared
+      ? { widthsPt: prepared.columns }
+      : resolveColumnWidths(table, contentWPt, state, decision, member);
     return acquireRetainedTable(
       table,
-      colWidthsPt,
+      columns,
       contentWPt,
       state,
       [sourceIndex],
@@ -3407,7 +3415,7 @@ function computeAdjacentTablePtLayouts(
       group ??= resolveAdjacentTableGroup(state, members, contentWPt);
       const member = group.decision.members[i]!;
       return {
-        columns: group.logicalColumns ?? resolveColumnWidths(table, contentWPt, state, group.decision, member),
+        columns: group.logicalColumns ?? resolveColumnWidths(table, contentWPt, state, group.decision, member).widthsPt,
         decision: group.decision,
         member,
       };
@@ -3420,7 +3428,7 @@ function resolveAdjacentTableGroup(
   state: BodyAcquisitionState,
   members: readonly Readonly<{ table: TableLayoutSource; sourceIndex: number }>[],
   contentWPt: number,
-): Readonly<{ decision: LogicalTableDecision; logicalColumns: number[] | null }> {
+): Readonly<{ decision: LogicalTableDecision; logicalColumns: readonly number[] | null }> {
   const first = members[0]!.table;
   const commonFrame = members.every(({ table }) => table.bidiVisual === first.bidiVisual
     && table.jc === first.jc && table.tblInd === first.tblInd);
@@ -3448,7 +3456,7 @@ function resolveAdjacentTableGroup(
     tableDecisionEnvironment(state), commonFrame, commonGrid,
     (candidate) => spacedAutoFitContentWidthsPt(acquireTableColumnInput(logicalTable, contentWPt, state, candidate)) !== null);
   const logicalColumns = decision.usesLogicalProperties
-    ? resolveColumnWidths(logicalTable, contentWPt, state, decision, decision.logical) : null;
+    ? resolveColumnWidths(logicalTable, contentWPt, state, decision, decision.logical).widthsPt : null;
   return { decision, logicalColumns };
 }
 
@@ -3491,15 +3499,45 @@ function resolveColumnWidths(
   state: BodyMeasurementContext,
   decision = singleTableDecision(table, contentWPt, state),
   member = decision.logical,
-): number[] {
-  const input = acquireTableColumnInput(table, contentWPt, state, member);
+): RetainedTableColumns {
+  const acquireInput = (selected: TableMemberDecision) => acquireTableColumnInput(table, contentWPt, state, selected);
+  if (member.contentResolution) {
+    const widthsPt = contentResolutionWidthsPt(acquireInput(member));
+    if (widthsPt !== null) {
+      return { widthsPt, contentInset: member.contentResolutionInset };
+    }
+    // The previous solver needs the previous intrinsic measurements too.
+    member = withoutContentResolution(member);
+  }
+  const input = acquireInput(member);
   const normalized = decision.dropsUnusedLeadingGrid ? {
     ...input,
     gridWidthsPt: input.gridWidthsPt.map((width, i) => i === 0 ? 0 : width),
     gridWidthKeys: input.gridWidthKeys?.map((key, i) => i === 0 ? null : key),
     rows: input.rows.map((row) => ({ ...row, before: null })),
   } : input;
-  return [...resolveTableColumnWidths(normalized)];
+  return { widthsPt: resolveTableColumnWidths(normalized) };
+}
+
+function withoutContentResolution(member: TableMemberDecision): TableMemberDecision {
+  return { ...member, contentResolution: false, contentResolutionInset: false };
+}
+
+/** The grid columns a table's rows reach, before its columns are resolved:
+ * the grid as acquisition counts it once they are. */
+function sourceColumnCount(table: TableLayoutSource): number {
+  return table.rows.reduce((count, row) => {
+    const span = row.cells.reduce((sum, cell) => sum + Math.max(1, cell.colSpan), 0);
+    return Math.max(count, Math.max(0, row.gridBefore ?? 0) + span);
+  }, table.colWidths?.length ?? 0);
+}
+
+/** Half the table's own left and right rules, which its border box adds to
+ * its grid in compatibility mode 15. */
+function outerHalfRulesPt(table: TableLayoutSource): number {
+  const visible = (border: { width: number; style: string } | null | undefined): number =>
+    (border && border.style !== 'nil' && border.style !== 'none' ? Math.max(0, border.width) : 0);
+  return (visible(table.borders.left) + visible(table.borders.right)) / 2;
 }
 
 function acquireTableColumnInput(
@@ -3522,10 +3560,31 @@ function acquireTableColumnInput(
     const ownerFormat = ownerDecision.source.format;
     const ownerLayout = ownerDecision.effectiveLayout;
     const ownerMargins = new WeakMap<object, Readonly<{ left: number; right: number }>>();
-    owner.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
-      const acquired = ownerFormat.rows[rowIndex]?.cells[cellIndex]?.marginsPt;
-      ownerMargins.set(cell, acquired ?? effCellMargins(cell, owner));
-    }));
+    // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 content keeps clear of each
+    // side by the cell margin (half a point when omitted) or, if larger, by
+    // half the collapsed rule on that side: the rules cell layout reads
+    // (table-acquisition.ts), the cell that opens a vertical merge owning
+    // those of its rows.
+    const columnCount = ownerDecision.contentResolutionInset ? sourceColumnCount(owner) : 0;
+    const sideRules = ownerDecision.contentResolutionInset ? tableSideRulesByRow(owner, ownerFormat, columnCount) : null;
+    owner.rows.forEach((row, rowIndex) => {
+      let columnStart = Math.max(0, Math.min(columnCount, row.gridBefore ?? 0));
+      row.cells.forEach((cell, cellIndex) => {
+        const cellFormat = ownerFormat.rows[rowIndex]?.cells[cellIndex];
+        const margins = cellFormat?.marginsPt ?? effCellMargins(cell, owner);
+        const rules = sideRules?.[rowIndex]?.get(columnStart);
+        columnStart += Math.min(Math.max(1, cell.colSpan), Math.max(0, columnCount - columnStart));
+        if (!rules) {
+          ownerMargins.set(cell, margins);
+          return;
+        }
+        const omittedPt = cellFormat?.horizontalMarginsOmitted === true ? 0.5 : 0;
+        ownerMargins.set(cell, {
+          left: Math.max(margins.left, omittedPt, rules.leftPt / 2),
+          right: Math.max(margins.right, omittedPt, rules.rightPt / 2),
+        });
+      });
+    });
     return (cell, preferredWidth) => {
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
       return measureTableCellIntrinsicWidths(
@@ -3576,8 +3635,8 @@ function acquireTableColumnInput(
               // columns (notably the 5:1 control). Only the measured auto-column
               // growth path needs this uncapped interval; preferred and nested
               // paths retain their existing measurement ceiling.
-              contentGrowth === 'band' && owner === table && ownerLayout !== 'fixed'
-                && preferredWidth === null
+              ownerDecision.contentResolution || (contentGrowth === 'band' && owner === table && ownerLayout !== 'fixed'
+                && preferredWidth === null)
                 ? Number.MAX_SAFE_INTEGER
                 : contentWPt,
               { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
@@ -3604,12 +3663,25 @@ function acquireTableColumnInput(
           },
           nestedTable: (nested) => {
             const source = state.acquisitionInputs.tableSourceAcquisitionInput(nested);
-            const nestedDecision = decideLogicalTable(nested, source, [{ table: nested, source }], contentWPt,
+            const nestedMember = decideLogicalTable(nested, source, [{ table: nested, source }], contentWPt,
               { ...tableDecisionEnvironment(state), topLevel: false, inTableCell: true,
-                tableCellDepth: (tableDecisionEnvironment(state).tableCellDepth ?? 0) + 1 });
-            const intrinsic = intrinsicWidthsForTable(nested, nestedDecision.logical, cellStory);
-            return measureTableIntrinsicWidths(projectTableColumnLayoutInput(source, contentWPt,
-              (row, cellIndex, preferred) => intrinsic(nested.rows[row]!.cells[cellIndex]!, preferred), contentWPt));
+                tableCellDepth: (tableDecisionEnvironment(state).tableCellDepth ?? 0) + 1 }).logical;
+            const project = (member: TableMemberDecision) => {
+              const intrinsic = intrinsicWidthsForTable(nested, member, cellStory);
+              return projectTableColumnLayoutInput(source, contentWPt,
+                (row, cellIndex, preferred) => intrinsic(nested.rows[row]!.cells[cellIndex]!, preferred), contentWPt);
+            };
+            const resolved = ownerDecision.contentResolution && nestedMember.contentResolution
+              ? contentResolutionIntrinsicWidths({ ...project(nestedMember), contentResolution: true }) : null;
+            const nestedWidths = resolved ?? measureTableIntrinsicWidths(project(withoutContentResolution(nestedMember)));
+            // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 a nested table
+            // without cell spacing takes its grid and half its outer rules.
+            const rulesPt = ownerDecision.contentResolution && state.layoutSettings.compat.tableMode15Geometry
+              && nestedMember.source.format.rows.every((row) => row.cellSpacingPt === 0)
+              ? outerHalfRulesPt(nested) : 0;
+            return rulesPt > 0
+              ? { minWidthPt: nestedWidths.minWidthPt + rulesPt, maxWidthPt: nestedWidths.maxWidthPt + rulesPt }
+              : nestedWidths;
           },
         },
         ownerLayout,
@@ -3633,6 +3705,19 @@ function acquireTableColumnInput(
   return {
     ...columnInput,
     outerMarginAllowancePt: forcedFitOuterMarginsPt,
+    contentResolution: decision.contentResolution,
+    ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry
+      ? { contentResolutionCeilingInsetPt: outerHalfRulesPt(table) } : {}),
+    // A leading left-to-right table of mode 15 keeps an absolute tblW past
+    // its ceiling.
+    ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry && table.bidiVisual !== true
+      && !tableDecisionEnvironment(state).inTableCell && (table.jc == null || table.jc === 'left' || table.jc === 'start')
+      ? { contentResolutionAbsoluteWidthUnbounded: true } : {}),
+    // The ceiling an automatic table is held to is measured for the leading
+    // indent band and, in mode 15, for an unindented or nested table.
+    contentResolutionCeilingEstablished: decision.usesLeadingIndentBand
+      || (state.layoutSettings.compat.tableMode15Geometry
+        && (decision.tableIndentPt === 0 || tableDecisionEnvironment(state).inTableCell)),
     growUnpreferredColumns: contentGrowth === 'band' ? true : contentGrowth === 'nonbinding' ? 'nonbinding' : false,
     // The ceiling the intrinsic maxima above were capped at.
     contentBandPt: contentWPt,
@@ -4426,7 +4511,8 @@ function effCellMargins(
   return Object.freeze({
     kernel,
     internals: Object.freeze({
-      resolveColumnWidths,
+      resolveColumnWidths: (table: TableLayoutSource, widthPt: number, state: BodyMeasurementContext): number[] =>
+        [...resolveColumnWidths(table, widthPt, state).widthsPt],
       resolveAnchorBox: __test_resolveAnchorBox,
       resolveShapeBox: __test_resolveShapeBox,
       physicalLayoutSection: __test_physicalLayoutSection,
