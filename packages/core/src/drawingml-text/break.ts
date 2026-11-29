@@ -49,6 +49,8 @@ export interface DrawingMlBreakOptions<T> {
   tabStops?: readonly DrawingMlTabStop[];
   /** `a:pPr@defTabSz` in canvas px; Office's ordinary fallback is 1 inch. */
   defaultTabSize?: number;
+  /** Give a tab zero advance when no explicit stop or default grid applies. */
+  zeroAdvanceForUnstoppedTab?: boolean;
   /** Pen position relative to the leading inset; includes paragraph margin. */
   tabStartPen?(lineIndex: number): number;
   /**
@@ -343,7 +345,9 @@ export function breakDrawingMlText<T>(
           // previous length. A tab's earlier resolved gap is not an input to
           // the next candidate's tab-stop resolution.
           seg.width = 0;
-          noStopGap = options.measureText(FONT_SPACE_SENTINEL, seg.style);
+          if (!options.zeroAdvanceForUnstoppedTab) {
+            noStopGap = options.measureText(FONT_SPACE_SENTINEL, seg.style);
+          }
         }
         return { isTab: seg.type === 'tab', width: seg.width };
       });
@@ -490,7 +494,8 @@ export function breakDrawingMlText<T>(
       const gapValues: number[] = [];
       for (let t = 0; t < end; t++) {
         const atom = atoms[t];
-        if (atom.type !== 'tab' || (options.defaultTabSize ?? 0) > 0) continue;
+        if (atom.type !== 'tab' || (options.defaultTabSize ?? 0) > 0
+          || options.zeroAdvanceForUnstoppedTab) continue;
         const gap = options.measureText(FONT_SPACE_SENTINEL, atom.style);
         let index = gapValues.indexOf(gap);
         if (index < 0) index = gapValues.push(gap) - 1;

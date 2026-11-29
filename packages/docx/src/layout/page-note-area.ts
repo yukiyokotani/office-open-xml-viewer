@@ -5,9 +5,6 @@ import type { NoteLayout } from './types.js';
 export interface PageNoteSource {
   readonly id: string;
   readonly cursor: FootnoteCursor | null;
-  /** Single-column owners retain the existing reference-line permission for
-   * physical-page splitting; a column change alone does not grant it. */
-  readonly allowPartial?: boolean;
 }
 
 export interface PageNoteChunk {

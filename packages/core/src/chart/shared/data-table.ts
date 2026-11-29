@@ -2,12 +2,13 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
-import { formatCategoryLabel, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
-import { chartCategories } from '../category-spacing.js';
+import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
@@ -146,11 +147,16 @@ export function measureChartDataTable(
   const categoryDivisors = seriesCategoryFormat == null ? chart.catAxisFormatDivisors : null;
   const categoryBuiltinId = chart.series
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
-  const headerLines = chartCategories(chart).map(category => {
+  const categoriesNumeric = chartCategoriesNumeric(chart);
+  const headerCategories = chartCategories(chart);
+  const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     const label = categoryBuiltinId === 14 && Number.isFinite(numeric)
       ? formatLocalizedExcelShortDate(numeric, chart.date1904)
-      : formatCategoryLabel(category, categoryFormat, chart.date1904, categoryDivisors);
+      : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
+        category, categoryFormat, chart.date1904, categoryDivisors,
+        categoryNumericAt(headerCategories, categoriesNumeric, index),
+      ));
     return wrapMeasuredText(ctx, label, Math.max(1, categoryWidth - 4 * ptToPx));
   });
   ctx.restore();

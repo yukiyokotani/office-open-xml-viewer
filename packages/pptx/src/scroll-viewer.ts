@@ -25,9 +25,10 @@ import { CommentMarginController } from '@silurus/ooxml-core/internal/comment-ma
 import { ScrollZoomController } from '@silurus/ooxml-core/internal/scroll-zoom-controller';
 import { SelectionContextController } from '@silurus/ooxml-core/internal/selection-context-controller';
 import { CommentOverlayController } from '@silurus/ooxml-core/internal/comment-overlay-controller';
-import { PptxPresentation, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, type LoadOptions } from './presentation';
+import { renderExtentsOf } from './table-hit-extents';
 import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
-import type { PptxTextRunInfo } from './renderer';
+import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
@@ -205,11 +206,16 @@ export class PptxScrollViewer implements ZoomableViewer {
         ...this._dimOption(slide),
         ...(this._opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this._opts.errorPlaceholder }),
       }),
-    commitBitmap: (_slide, _slot, dispatcher, generation, bitmap, width) => {
+    commitBitmap: (slide, slot, dispatcher, generation, bitmap, width) => {
       const size = { cssWidth: Math.round(width), cssHeight: Math.round(this._slideHeightPx()) };
-      return this._opts.enableMediaPlayback
+      // Read before the commit, which may consume the bitmap; kept only when
+      // the slot accepts it.
+      const extents = renderExtentsOf(bitmap);
+      const committed = this._opts.enableMediaPlayback
         ? dispatcher.commitBitmapTo2d(generation, bitmap, size)
         : dispatcher.commitBitmap(generation, bitmap, size);
+      if (committed) slot.tableExtents = { slide, extents };
+      return committed;
     },
     commitRuns: (slide, slot, runs, width, wantedRuns) =>
       this._commitRenderedRuns(slide, slot, runs, width, wantedRuns, true),
@@ -224,8 +230,11 @@ export class PptxScrollViewer implements ZoomableViewer {
         ...this._dimOption(slide),
         ...(this._opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this._opts.errorPlaceholder }),
       }),
-    commitRuns: (slide, slot, runs, _canvas, width, wantedRuns, settled) =>
-      this._commitRenderedRuns(slide, slot, runs, width, wantedRuns, settled),
+    commitRuns: (slide, slot, runs, canvas, width, wantedRuns, settled) => {
+      // The accepted paint's canvas carries its table extents.
+      slot.tableExtents = { slide, extents: renderExtentsOf(canvas) };
+      this._commitRenderedRuns(slide, slot, runs, width, wantedRuns, settled);
+    },
     shadow: () => this._pageShadow,
   });
   private readonly _media = new PptxScrollMediaController<SlideSlot>({
@@ -241,6 +250,10 @@ export class PptxScrollViewer implements ZoomableViewer {
     textSelection: () => this._opts.enableTextSelection === true,
     findActive: () => this._findActive,
     mediaEnabled: () => this._opts.enableMediaPlayback === true,
+    renderStatic: (slide, slot) => {
+      slot.renderedSlide = -1;
+      void this._renderSlot(slide, slot);
+    },
     mediaRange: () => this._mediaRange(),
     rangeContains: (range, slide) => this._rangeContains(range, slide),
     dim: (slide) => this._dimFor(slide),
@@ -301,14 +314,17 @@ export class PptxScrollViewer implements ZoomableViewer {
       this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null,
     ) !== null,
     getContext: () => this.getSelectionContext(),
-    hitTest: (presentation, slideIndex, xRatio, yRatio, canvasWidth) =>
-      presentation.getElementContextAt(slideIndex, {
+    hitTest: (presentation, slideIndex, xRatio, yRatio, canvasWidth) => {
+      // Grown tables are hit by the render the slide's slot shows.
+      const slot = this._slots.get(slideIndex);
+      return elementContextAtRender(presentation, slideIndex, {
         x: xRatio * presentation.slideWidth,
         y: yRatio * presentation.slideHeight,
       }, {
         tolerance: this._elementHitTolerance / canvasWidth * presentation.slideWidth,
         maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
-      }),
+      }, slot?.tableExtents?.slide === slideIndex ? slot.tableExtents.extents : undefined);
+    },
     outline: (presentation, slideIndex, context) => {
       if (context.slideIndex !== slideIndex) return null;
       return {
@@ -990,6 +1006,7 @@ export class PptxScrollViewer implements ZoomableViewer {
         this._mode === 'worker' && !this._opts.enableMediaPlayback,
       ),
       presentationHandle: null,
+      tableExtents: undefined,
       mediaInteractive: false,
       renderGeneration: 0,
       presentationGeneration: 0,
@@ -1003,6 +1020,7 @@ export class PptxScrollViewer implements ZoomableViewer {
 
   private _resetSlot(_idx: number, slot: SlideSlot): void {
     slot.renderGeneration++;
+    invalidatePptxRenderTarget(slot.canvas);
     // Invalidate pending presentSlide() calls before releasing the current
     // handle. A pending handle destroys itself when it resolves and observes the
     // changed generation.
@@ -1031,6 +1049,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     slot.canvas.style.height = '';
     slot.renderedSlide = -1;
     slot.renderedScale = -1;
+    slot.tableExtents = undefined;
     slot.wrapper.remove();
   }
 

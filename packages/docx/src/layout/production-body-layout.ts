@@ -2229,72 +2229,25 @@ function acquireSelectedNoteSeparatorBand(
   });
 }
 
-/** The location at which the flow reaches a block after the keep set
- * before it: `request.precedingBlockExtentPt` further along the block axis. */
-function locationAfterKeepSet(
-  request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
-): BodyAcquisitionLocation {
-  const precedingPt = request.precedingBlockExtentPt ?? 0;
-  if (precedingPt === 0) return request.location;
-  const reachedYPt = request.location.cursorPt.yPt + precedingPt;
-  const leftPt = Math.max(0, request.location.availableBounds.heightPt - precedingPt);
-  return Object.freeze({
-    ...request.location,
-    cursorPt: Object.freeze({ ...request.location.cursorPt, yPt: reachedYPt }),
-    availableBounds: Object.freeze({ ...request.location.availableBounds, yPt: reachedYPt, heightPt: leftPt }),
-  });
-}
-
 /**
  * `word-vertical-section-upright-block-table`: the wrapped drawings a
  * keepNext paragraph after the first of its keep set anchors
- * (uprightPrecedingDrawings), resolved where the keep set places it: past
- * the paragraphs before it, with its own lines, so a drawing positioned
- * relative to its paragraph, line or character lies where the placement
- * of the table after the keep set meets it. `layout` is the paragraph as
- * measured for the keep set's extents, at the keep set's start; where the
- * paragraph starts further on and anchors drawings in an upright vertical
- * section, it is acquired again there for them.
+ * (uprightPrecedingDrawings). `layout` is the paragraph as measured where
+ * the keep set places it (the request's location is past the paragraphs
+ * before it), so a drawing positioned relative to its paragraph, line or
+ * character lies where the placement of the table after the keep set
+ * meets it.
  */
 function keptParagraphDrawings(
   context: BodySessionDependencies,
-  request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
-  paragraph: LayoutParagraphBlock,
   layout: ParagraphLayout,
   publicFloats: readonly FloatRegistryEntryPt[],
 ): LayoutRect[] {
-  const { services, state, sessionState, publicAnchorBridge } = context;
+  const { state, sessionState } = context;
   // Only an upright block table reads them (bodyUprightBlockLookAhead).
   if (layout.drawings.length === 0 || !state.verticalPhys || !uprightBlockPaginates(state.verticalPhys)) return [];
-  if (!(request.precedingBlockExtentPt! > 0)) {
-    return uprightPrecedingDrawings(
-      [...publicFloats, ...retainedBodyParagraphFloatEntries(sessionState, layout)], layout,
-    );
-  }
-  const reached = locationAfterKeepSet(request);
-  const candidate: BodyAcquisitionState = {
-    ...state,
-    floats: [...state.floats],
-    pageAnchorPrescanned: new Set(state.pageAnchorPrescanned),
-    retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex),
-  };
-  applyBodyAcquisitionLocationTo(services, candidate, reached);
-  addUprightBlockExclusionFloats(candidate, reached, paragraph);
-  const reachedFloats = acquirePublicParagraphFloats(
-    sessionState, publicAnchorBridge, paragraph, request.input.source, candidate,
-  );
-  const placed = acquireBodyParagraphAtLocation(
-    candidate,
-    paragraph,
-    request.input.source,
-    reached,
-    request.availableInlineExtentPt,
-    false,
-    undefined,
-    sessionState.drawingCollisionRegistry.entries,
-  ).layout;
   return uprightPrecedingDrawings(
-    [...reachedFloats, ...retainedBodyParagraphFloatEntries(sessionState, placed)], placed,
+    [...publicFloats, ...retainedBodyParagraphFloatEntries(sessionState, layout)], layout,
   );
 }
 
@@ -2330,7 +2283,7 @@ function measureFollowingBodyBlock(
     // The block extent left after the keep set and the notes it refers to,
     // which the placement after them has (the paginator takes their reserve
     // from the table's location).
-    const afterKeepSet = locationAfterKeepSet(request);
+    const afterKeepSet = request.location;
     const reservePt = request.precedingFootnoteReservePt ?? 0;
     const reached = reservePt > 0 ? Object.freeze({
       ...afterKeepSet,
@@ -2429,7 +2382,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      false,
+      request.suppressSpaceBefore ?? false,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
@@ -2473,7 +2426,7 @@ function measureFollowingBodyBlock(
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...(() => {
-        const precedingDrawings = keptParagraphDrawings(context, request, element, layout, publicFloats);
+        const precedingDrawings = keptParagraphDrawings(context, layout, publicFloats);
         return precedingDrawings.length > 0 ? { precedingDrawings: Object.freeze(precedingDrawings) } : {};
       })(),
     });
@@ -3946,6 +3899,7 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
     singleColumn: state.sectionLayout?.columns.length === 1,
     textDirection: state.sectionLayout.textDirection,
     quarterTurnedStory: state.storyContext?.quarterTurned === true,
+    uprightTable: state.uprightPhysicalTable === true,
     inTableCell: state.storyContext?.containers.some((container) => container.kind === 'tableCell') ?? false,
     tableCellDepth: state.storyContext?.containers.filter((container) => container.kind === 'tableCell').length ?? 0,
     contentX: state.contentX,
@@ -3953,9 +3907,13 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
   };
 }
 
-function singleTableDecision(table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext): LogicalTableDecision {
+function singleTableDecision(
+  table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext,
+  hostCellRuleInsetPt?: Readonly<{ leftPt: number; rightPt: number }>,
+): LogicalTableDecision {
   const source = state.acquisitionInputs.tableSourceAcquisitionInput(table);
-  return decideLogicalTable(table, source, [{ table, source }], contentWPt, tableDecisionEnvironment(state), true, true,
+  return decideLogicalTable(table, source, [{ table, source }], contentWPt,
+    hostCellRuleInsetPt ? { ...tableDecisionEnvironment(state), hostCellRuleInsetPt } : tableDecisionEnvironment(state), true, true,
     (candidate) => spacedAutoFitContentWidthsPt(acquireTableColumnInput(table, contentWPt, state, candidate)) !== null);
 }
 

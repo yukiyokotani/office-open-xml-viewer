@@ -99,6 +99,7 @@ mod group_transform_tests {
                 cols: vec![],
                 rows: vec![],
                 rtl: false,
+                row_height_rule: Default::default(),
             }),
             SlideElement::Chart(ChartElement {
                 id: None,

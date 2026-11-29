@@ -79,12 +79,16 @@ export function planDateCategoryAxis(
     unit: ChartDateTimeUnit,
   ): number | null => {
     if (value == null || !(value > 0) || !Number.isFinite(value)) return null;
+    // MS-OE376 §§2.1.1514 and 2.1.1522 set a minimum interval of one
+    // for date axes. Excel's Windows and Mac exports use daily ticks for
+    // an authored half-day major interval on a day-based axis.
+    if (value < 1) return 1;
     if (unit === 'days') return value;
     // ST_AxisUnit permits positive doubles, but neither ECMA-376 nor MS-OE376
     // defines fractional calendar-month/year arithmetic. Preserve integral
     // authored calendar units and fail closed for fractional ones instead of
     // extrapolating a cadence from a finite set of application observations.
-    return value >= 1 && Number.isInteger(value) ? value : null;
+    return Number.isInteger(value) ? value : null;
   };
   const majorStep = authoredStep(options.majorUnit, majorUnit);
   const minorStep = authoredStep(options.minorUnit, minorUnit);

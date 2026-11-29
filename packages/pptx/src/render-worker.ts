@@ -1,7 +1,8 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
-import type { CjkLang } from '@silurus/ooxml-core';
+import { adoptMessageHostLocale, type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
-import type { PptxTextRunInfo } from './renderer';
+import type { PptxTextRunInfo, TablePaintedExtent } from './renderer';
+import type { TableRowHeightRule } from './types';
 import { pptxSlideOfficeFontRequests } from './font-requests';
 import { FontSourceSession, PptxInstalledFamilies, metafileFontDemand, pptxFontDemand } from './font-source-load.js';
 import { assertFontSourceDescriptors, WorkerFontResolverClient, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
@@ -60,6 +61,9 @@ const host = new WasmParserHost<PptxArchive>(init, {
   reinit,
 });
 let source: WorkerPresentationSourceOwner<PptxArchive> | undefined;
+/** Row sizing for every table of the open source (RenderContext.tableRowHeightRule). */
+let sourceTableRowHeightRule: TableRowHeightRule | undefined;
+
 
 function executeArchive<T>(operation: (archive: WorkerCursorArchive) => T): T {
   if (source) return source.execute(operation);
@@ -351,6 +355,7 @@ function executeArchiveFromNew(
       if (!request.sourceOwnerUrl) throw new TypeError('PPTX source owner URL is missing');
       const { WorkerPresentationSourceOwner } = await import(/* @vite-ignore */ request.sourceOwnerUrl) as typeof import('./internal/worker-presentation-source.js');
       source = new WorkerPresentationSourceOwner(host);
+      sourceTableRowHeightRule = request.tableRowHeightRule;
       await source.openModelSource(new Uint8Array(request.buffer), descriptor, request.sourceTransfer, {
         resourcePolicy: request.resourcePolicy,
       });
@@ -371,6 +376,7 @@ function executeArchiveFromNew(
 
 self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
   const request = event.data;
+  adoptMessageHostLocale(request);
   if (isWorkerSvgDecodeResponse(request)) {
     svgDecodeClient.accept(request);
     return;
@@ -415,6 +421,11 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
       const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await officeRoutesForRequests(officeRequests);
+      // A completed paint sends its table extents with its bitmap; the
+      // window side keeps them with whatever accepts the bitmap
+      // (table-hit-extents.ts). Runs collection records nothing.
+      const extents: [number, TablePaintedExtent][] = [];
+      let completed = false;
       const { bitmap, runs } = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
         const { renderSlideWithEmbeddedFonts } = await rendererModule;
@@ -429,10 +440,15 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         await renderSlideWithEmbeddedFonts(canvas, slide, compact.slideWidth, compact.slideHeight, {
           width: request.width,
           dpr: request.dpr,
+          onTableExtent: (elementIndex, extent) => { extents.push([elementIndex, extent]); },
+          onPaintComplete: () => { completed = true; },
           imageResources: request.imageResources,
           defaultTextColor: compact.defaultTextColor,
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
+          tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
@@ -458,7 +474,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
         }, (run) => runs.push(run));
         return { bitmap: canvas.transferToImageBitmap(), runs };
       });
-      postOwnedImageBitmap(post, { kind: 'slideRendered', id: request.id, bitmap, runs });
+      postOwnedImageBitmap(post, {
+        kind: 'slideRendered', id: request.id, bitmap, runs,
+        ...(completed ? { tableExtents: extents } : {}),
+      });
       return;
     }
 
@@ -481,6 +500,9 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           defaultTextColor: compact.defaultTextColor,
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
+          tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
@@ -508,8 +530,11 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     }
 
     if (request.kind === 'hitTestElement') {
+      // Grown tables are hit by the render the caller shows, whose extents
+      // the request carries; without them, by their authored frames.
       const context = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        hitTestPptxSlideContext(request.slideIndex, slide, request.point, request.options));
+        hitTestPptxSlideContext(request.slideIndex, slide, request.point, request.options,
+          request.tableExtents ? new Map(request.tableExtents) : undefined));
       post({ kind: 'elementHit', id: request.id, context });
       return;
     }

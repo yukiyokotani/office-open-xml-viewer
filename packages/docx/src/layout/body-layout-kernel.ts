@@ -292,10 +292,6 @@ export interface FollowingBodyBlockMeasurementInput {
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
-  /** Block extent of the keep set between `location` and this block: where
-   * the flow reaches the block. Read for a block whose placement depends on
-   * it (`word-vertical-section-upright-block-table`). */
-  readonly precedingBlockExtentPt?: number;
   /** Footnote reserve of the references in the keep set before this block,
    * which are not admitted yet. A table is placed in the block extent left
    * after them, as when the flow reaches it
@@ -309,6 +305,7 @@ export interface FollowingBodyBlockMeasurementInput {
    * not committed yet (BodyTableAcquisitionInput.precedingDrawings). Given
    * for a table only: a paragraph does not read them. */
   readonly precedingDrawings?: readonly LayoutRect[];
+  readonly suppressSpaceBefore?: boolean;
 }
 
 export interface FollowingBodyBlockMeasurement {

@@ -14,14 +14,15 @@ use crate::shape::{
 use crate::text::{
     complete_level_sizes, empty_level_bullets, extract_level_bullets, extract_level_colors,
     extract_level_faces, extract_level_font_sizes, extract_level_indents,
-    extract_level_run_properties_with_rels, has_any_level_bullet, has_any_level_color,
-    has_any_level_face, has_any_level_indent, has_any_level_run_properties, has_any_level_size,
-    merge_level_bullets, merge_level_colors, merge_level_faces, merge_level_indents,
-    merge_level_run_properties, merge_level_sizes, read_level_alignments, read_level_bullets,
-    read_level_colors, read_level_defrpr_values, read_level_faces, read_level_font_sizes,
-    read_level_indents, read_level_run_properties_with_rels, resolve_latin_face,
-    text_property_color, InheritedBodyPr, LevelAlignments, LevelBullets, LevelColors, LevelFaces,
-    LevelFontSizes, LevelIndent, LevelIndents, LevelRunProperties, LevelSpacing,
+    extract_level_run_properties_with_rels, extract_level_tabs, has_any_level_bullet,
+    has_any_level_color, has_any_level_face, has_any_level_indent, has_any_level_run_properties,
+    has_any_level_size, has_any_level_tab, merge_level_bullets, merge_level_colors,
+    merge_level_faces, merge_level_indents, merge_level_run_properties, merge_level_sizes,
+    merge_level_tabs, read_level_alignments, read_level_bullets, read_level_colors,
+    read_level_defrpr_values, read_level_faces, read_level_font_sizes, read_level_indents,
+    read_level_run_properties_with_rels, read_level_tabs, resolve_latin_face, text_property_color,
+    InheritedBodyPr, LevelAlignments, LevelBullets, LevelColors, LevelFaces, LevelFontSizes,
+    LevelIndent, LevelIndents, LevelRunProperties, LevelSpacing, LevelTabs,
     SharedLevelRunProperties, DEFAULT_TEXT_STYLE_MAR_L, HARD_DEFAULT_FONT_SIZE,
     HARD_DEFAULT_TEXT_COLOR,
 };
@@ -101,6 +102,11 @@ pub(crate) struct LayoutPlaceholders {
     /// Per-list-level paragraph indents per placeholder type.
     pub(crate) by_type_level_indents: HashMap<String, LevelIndents>,
     pub(crate) by_type_master_level_indents: HashMap<String, LevelIndents>,
+    /// Independent tab cascade. The idx map retains the bound slot's effective
+    /// tabs even when that slot has no txBody.
+    pub(crate) by_idx_level_tabs: HashMap<u32, LevelTabs>,
+    pub(crate) by_type_level_tabs: HashMap<String, LevelTabs>,
+    pub(crate) by_type_master_level_tabs: HashMap<String, LevelTabs>,
     /// Per-list-level inherited bullet (buChar/buAutoNum/buNone) per placeholder
     /// idx — what a paragraph with no explicit bullet inherits (ECMA-376 §19.7.10).
     pub(crate) by_idx_level_bullets: HashMap<u32, LevelBullets>,
@@ -326,8 +332,8 @@ impl LayoutPlaceholders {
     /// in Arial 18 pt with no bullet, on masters with and without txStyles, while
     /// the same placeholders bound to a slot WITH a txBody (even an empty one)
     /// and placeholders with no matching slot at all used the master styles.
-    /// The unit that stops is the list style, so every list-style property is
-    /// cut, not only the observed face, size and bullet.
+    /// This cut applies to the list-style properties gated by the caller.
+    /// Tabs follow their own cascade through the same slot (issue #2376).
     pub(crate) fn is_list_style_cut(&self, ph_type: &str, ph_idx: Option<u32>) -> bool {
         if let Some(i) = ph_idx {
             if self.by_idx_placeholder_type.contains_key(&i) {
@@ -501,6 +507,28 @@ impl LayoutPlaceholders {
                     .flatten()
             })
             .unwrap_or_else(empty)
+    }
+
+    /// A bound slot uses its own layout/master chain. An unmatched idx goes
+    /// straight to the master class style.
+    pub(crate) fn lookup_level_tabs(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> Option<&LevelTabs> {
+        if let Some(idx) = ph_idx {
+            if self.by_idx_placeholder_type.contains_key(&idx) {
+                return self.by_idx_level_tabs.get(&idx);
+            }
+            return MasterStyleTier::get(&self.by_type_master_level_tabs, ph_type);
+        }
+        self.by_type_level_tabs.get(ph_type).or_else(|| {
+            if ph_type == "body" {
+                self.by_type_level_tabs.get("")
+            } else {
+                None
+            }
+        })
     }
 
     /// Per-list-level inherited paragraph indents (lvl1..lvl9). Same idx-strict
@@ -1617,6 +1645,38 @@ pub(crate) fn parse_master_level_indents_tier(
     map
 }
 
+/// PowerPoint PDF controls (issue #2376) resolve the master placeholder's
+/// tabs over its class style for bound slots. Unmatched idx values see only
+/// the class style. The same master placeholder classes as indents apply.
+fn parse_master_level_tabs(
+    root: roxmltree::Node<'_, '_>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelTabs> {
+    let mut map = HashMap::new();
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(style) = placeholder_list_style(sp) {
+            let tabs = read_level_tabs(style);
+            if has_any_level_tab(&tabs) {
+                map.entry(ph_type).or_insert(tabs);
+            }
+        }
+    }
+    inherit_master_placeholder_classes(&mut map);
+    for (style, ph_types) in tx_style_nodes(root) {
+        let tabs = read_level_tabs(style);
+        if has_any_level_tab(&tabs) {
+            for &ph_type in ph_types {
+                map.entry(ph_type.to_owned())
+                    .and_modify(|existing| {
+                        *existing = merge_level_tabs(std::mem::take(existing), &tabs);
+                    })
+                    .or_insert_with(|| tabs.clone());
+            }
+        }
+    }
+    map
+}
+
 /// Per-list-level bullets from the master, keyed by ph_type: a master
 /// placeholder's lstStyle bullets merged per group over the class list style
 /// (ECMA-376 §19.7.10 / §21.1.2.4).
@@ -1859,6 +1919,7 @@ pub(crate) struct MasterStyleTier {
     pub(crate) sizes: HashMap<String, LevelFontSizes>,
     pub(crate) colors: HashMap<String, LevelColors>,
     pub(crate) indents: HashMap<String, LevelIndents>,
+    pub(crate) tabs: HashMap<String, LevelTabs>,
     pub(crate) bullets: HashMap<String, LevelBullets>,
     pub(crate) alignment: HashMap<String, String>,
     pub(crate) ea_ln_brk: HashMap<String, bool>,
@@ -1892,6 +1953,7 @@ impl MasterStyleTier {
             sizes: parse_master_level_font_sizes_tier(root, default_text_style, false),
             colors: parse_master_level_colors_tier(root, theme, false),
             indents: parse_master_level_indents_tier(root, false),
+            tabs: parse_master_level_tabs(root, false),
             bullets: parse_master_level_bullets_tier(
                 root,
                 theme,
@@ -1947,6 +2009,8 @@ pub(crate) struct DefaultTextLevels {
     pub(crate) colors: LevelColors,
     /// The list style table-cell text inherits (`parse_table_text_levels`).
     pub(crate) table: TableTextLevels,
+    /// Presentation list-style tabs for ordinary shapes.
+    pub(crate) tabs: LevelTabs,
 }
 
 /// The text colour each defaultTextStyle level gives ordinary text, resolved
@@ -2006,6 +2070,7 @@ pub(crate) fn default_text_level_colors(
 pub(crate) struct TableTextLevels {
     pub(crate) sizes: LevelFontSizes,
     pub(crate) indents: LevelIndents,
+    pub(crate) tabs: LevelTabs,
     pub(crate) alignments: LevelAlignments,
 }
 
@@ -2020,6 +2085,7 @@ impl Default for TableTextLevels {
         TableTextLevels {
             sizes: [Some(HARD_DEFAULT_FONT_SIZE); 9],
             indents,
+            tabs: Default::default(),
             alignments: Default::default(),
         }
     }
@@ -2039,6 +2105,7 @@ pub(crate) fn parse_table_text_levels(root: roxmltree::Node<'_, '_>) -> TableTex
             indent: Some(indents[lvl].indent.unwrap_or(0)),
         }),
         alignments: read_level_alignments(other),
+        tabs: read_level_tabs(other),
     }
 }
 
@@ -2062,6 +2129,7 @@ pub(crate) fn parse_default_text_levels(
                 lang: read_level_defrpr_values(node, None, "lang"),
                 alt_lang: read_level_defrpr_values(node, None, "altLang"),
                 colors: default_text_level_colors(Some(node), theme),
+                tabs: read_level_tabs(node),
                 table: TableTextLevels::default(),
             }
         }
@@ -2114,6 +2182,7 @@ pub(crate) fn parse_layout_placeholders(
     master_level_colors: &HashMap<String, LevelColors>,
     master_level_run_properties: &MasterLevelRunProperties,
     master_level_indents: &HashMap<String, LevelIndents>,
+    master_level_tabs: &HashMap<String, LevelTabs>,
     master_level_bullets: &HashMap<String, LevelBullets>,
     master_anchors: &HashMap<String, String>,
     master_body_pr: &HashMap<String, InheritedBodyPr>,
@@ -2136,6 +2205,7 @@ pub(crate) fn parse_layout_placeholders(
         by_type_master_level_colors: master_styles.colors.clone(),
         by_type_master_level_run_properties: master_level_run_properties.styles.clone(),
         by_type_master_level_indents: master_styles.indents.clone(),
+        by_type_master_level_tabs: master_styles.tabs.clone(),
         by_type_master_level_bullets: master_styles.bullets.clone(),
         by_type_master_anchor: master_anchors.clone(),
         by_type_master_body_pr: master_body_pr.clone(),
@@ -2333,8 +2403,22 @@ pub(crate) fn parse_layout_placeholders(
             if !has_text_body && first_of_type {
                 lph.by_type_without_text_body.insert(ph_type.clone());
             }
+            // A slot without txBody still inherits master tabs (#2376).
+            let mut tabs = child(sp, "txBody")
+                .map(extract_level_tabs)
+                .unwrap_or_default();
+            if let Some(master_tabs) = master_level_tabs.get(&ph_type) {
+                tabs = merge_level_tabs(tabs, master_tabs);
+            }
+            let has_tabs = has_any_level_tab(&tabs);
+            if first_of_type && has_tabs {
+                lph.by_type_level_tabs.insert(ph_type.clone(), tabs.clone());
+            }
             if let Some(idx) = ph_idx {
                 let new_slot = !lph.by_idx_placeholder_type.contains_key(&idx);
+                if new_slot && has_tabs {
+                    lph.by_idx_level_tabs.insert(idx, tabs);
+                }
                 lph.by_idx_placeholder_type
                     .entry(idx)
                     .or_insert_with(|| ph_type.clone());
@@ -2618,6 +2702,11 @@ pub(crate) fn parse_layout_placeholders(
             .entry(ph_type.clone())
             .or_insert_with(|| value.clone());
     }
+    for (ph_type, value) in master_level_tabs {
+        lph.by_type_level_tabs
+            .entry(ph_type.clone())
+            .or_insert_with(|| value.clone());
+    }
     for (ph_type, value) in master_level_indents {
         lph.by_type_level_indents
             .entry(ph_type.clone())
@@ -2676,12 +2765,17 @@ impl Default for ParsedLayout {
 }
 
 impl ParsedLayout {
-    /// No (usable) layout: no placeholder inheritance, but ordinary text still
-    /// takes the presentation defaultTextStyle levels.
-    pub(crate) fn without_layout(default_text: &DefaultTextLevels) -> Self {
+    /// With no usable layout, tabs take the unmatched-slot class style.
+    /// Ordinary text still takes the presentation defaultTextStyle levels.
+    pub(crate) fn without_layout(
+        default_text: &DefaultTextLevels,
+        master_styles: &MasterStyleTier,
+    ) -> Self {
         ParsedLayout {
             placeholders: LayoutPlaceholders {
                 default_text: default_text.clone(),
+                by_type_master_level_tabs: master_styles.tabs.clone(),
+                by_type_level_tabs: master_styles.tabs.clone(),
                 ..LayoutPlaceholders::default()
             },
             ..ParsedLayout::default()
@@ -2715,6 +2809,7 @@ pub(crate) fn parse_layout(
     master_level_colors: &HashMap<String, LevelColors>,
     master_level_run_properties: &MasterLevelRunProperties,
     master_level_indents: &HashMap<String, LevelIndents>,
+    master_level_tabs: &HashMap<String, LevelTabs>,
     master_level_bullets: &HashMap<String, LevelBullets>,
     master_anchors: &HashMap<String, String>,
     master_body_pr: &HashMap<String, InheritedBodyPr>,
@@ -2732,7 +2827,7 @@ pub(crate) fn parse_layout(
         Ok(d) => d,
         // Unparseable layout → same as no layout: default placeholders/bg and
         // showMasterSp = true (the slide's own flag still applies downstream).
-        Err(_) => return ParsedLayout::without_layout(default_text),
+        Err(_) => return ParsedLayout::without_layout(default_text, master_styles),
     };
     let root = doc.root_element();
 
@@ -2745,6 +2840,7 @@ pub(crate) fn parse_layout(
         master_level_colors,
         master_level_run_properties,
         master_level_indents,
+        master_level_tabs,
         master_level_bullets,
         master_anchors,
         master_body_pr,
@@ -2815,6 +2911,7 @@ pub(crate) struct ParsedMaster {
     pub(crate) master_level_colors: HashMap<String, LevelColors>,
     pub(crate) master_level_run_properties: MasterLevelRunProperties,
     pub(crate) master_level_indents: HashMap<String, LevelIndents>,
+    pub(crate) master_level_tabs: HashMap<String, LevelTabs>,
     pub(crate) master_level_bullets: HashMap<String, LevelBullets>,
     pub(crate) master_anchors: HashMap<String, String>,
     pub(crate) master_body_pr: HashMap<String, InheritedBodyPr>,
@@ -2971,6 +3068,9 @@ pub(crate) fn build_master_bundle(
     let master_level_indents = master_root
         .map(|root| parse_master_level_indents(root))
         .unwrap_or_default();
+    let master_level_tabs = master_root
+        .map(|root| parse_master_level_tabs(root, true))
+        .unwrap_or_default();
     let master_level_bullets = master_root
         .map(|root| parse_master_level_bullets(root, &theme, &master_rels, &master_part, zip))
         .unwrap_or_default();
@@ -3027,6 +3127,7 @@ pub(crate) fn build_master_bundle(
         master_level_colors,
         master_level_run_properties,
         master_level_indents,
+        master_level_tabs,
         master_level_bullets,
         master_anchors,
         master_body_pr,
@@ -3104,6 +3205,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
@@ -3142,6 +3244,7 @@ mod placeholder_geometry_tests {
             &HashMap::<String, LevelColors>::new(),
             &MasterLevelRunProperties::default(),
             &HashMap::<String, LevelIndents>::new(),
+            &HashMap::new(),
             &HashMap::<String, LevelBullets>::new(),
             &HashMap::<String, String>::new(),
             &HashMap::<String, InheritedBodyPr>::new(),
@@ -3379,6 +3482,7 @@ mod placeholder_geometry_tests {
             &parse_master_level_font_sizes(root, None),
             &HashMap::new(),
             &MasterLevelRunProperties::default(),
+            &HashMap::new(),
             &HashMap::new(),
             &parse_master_level_bullets(
                 root,
@@ -3771,6 +3875,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
@@ -3850,6 +3955,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &parse_master_ea_ln_brk(root),
             &HashMap::new(),
             &theme,
@@ -3917,6 +4023,7 @@ mod placeholder_geometry_tests {
                 &HashMap::new(),
                 "ppt/slideMasters/slideMaster1.xml",
             ),
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -4187,6 +4294,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &MasterLevelRunProperties::default(),
             &HashMap::new(),
+            &HashMap::new(),
             &master_bullets,
             &HashMap::new(),
             &HashMap::new(),
@@ -4359,6 +4467,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &master_body_pr,
             &HashMap::new(),
             &HashMap::new(),
@@ -4491,6 +4600,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
             &mut zip,
@@ -4550,6 +4660,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &MasterLevelRunProperties::default(),
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -4657,6 +4768,7 @@ mod placeholder_geometry_tests {
                 &HashMap::new(),
                 &HashMap::new(),
                 &MasterLevelRunProperties::default(),
+                &HashMap::new(),
                 &HashMap::new(),
                 &HashMap::new(),
                 &HashMap::new(),

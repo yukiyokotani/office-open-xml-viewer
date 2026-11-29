@@ -1874,7 +1874,7 @@ function* paginateBodyPassSteps(
   // The normative WW8 override keeps only reference-free following text on
   // this physical page. Mode15 is the measured later-reference exception.
   let continuousSectionNotePage: number | null = null;
-  let modernFootnoteAdmission: (ids: readonly string[], mandatoryUnit: boolean, allowPartial?: boolean) => boolean | undefined = () => undefined;
+  let modernFootnoteAdmission: (ids: readonly string[], mandatoryUnit: boolean) => boolean | undefined = () => undefined;
   let openModernIncomingNotes: () => boolean = () => false;
   // WORD_PER_COLUMN_FOOTNOTE_BANDS: below compatibility mode 15 each column of
   // a multi-column region owns the note band of the references it paints;
@@ -2023,9 +2023,7 @@ function* paginateBodyPassSteps(
       whole = footnoteAdmissionForIds(ids, inlineExtentPt, Math.max(0,
         additionalFootnoteReserveCapacityPt() - candidate.advancePt));
     }
-    // Frames/tables/indivisible marks use their existing whole-note admission.
-    const modern = modernFootnoteAdmission(whole.ids, false, false);
-    return modern === undefined ? whole : modernAdmissionResult(whole.ids, modern);
+    return whole;
   };
   /** The notes `ids` laid out from their start for the active note band;
    * `firstOnPage`: the first of them opens the band (and has its separator). */
@@ -2088,8 +2086,7 @@ function* paginateBodyPassSteps(
         continuations: Object.freeze([]), reservePt: Number.MAX_VALUE });
     }
     if (ids.length > 0) {
-      const modern = modernFootnoteAdmission(ids, pending === LATER_UNIT_REFERENCE,
-        availableReservePt === undefined ? undefined : true);
+      const modern = modernFootnoteAdmission(ids, pending === LATER_UNIT_REFERENCE);
       if (modern !== undefined) return modernAdmissionResult(ids, modern);
     }
     if (ids.length > 0 && !session.layoutNotes) {
@@ -2538,7 +2535,7 @@ function* paginateBodyPassSteps(
       if (continuousSectionNotePage === pageIndex) return footnoteAdmissionForIds(newIds, inlineExtentPt);
       // A page-wide note area admits the notes of the multi-column
       // section that owns it, not those of a one-column page.
-      const modern = pageNotesOwnedByOneColumn() ? undefined : modernFootnoteAdmission(newIds, false, true);
+      const modern = pageNotesOwnedByOneColumn() ? undefined : modernFootnoteAdmission(newIds, false);
       if (modern !== undefined) return modernAdmissionResult(newIds, modern);
     }
     const ids = owned ? [...(record?.referenceIds ?? []), ...newIds] : newIds;
@@ -2994,11 +2991,9 @@ function* paginateBodyPassSteps(
           // the later note's first real line, with any notice in the union.
           pageOpensWithIncomingTail,
         });
-        let minimum = mayPartition
+        const minimum = mayPartition
           ? footnoteAdmissionForIds(event.ids, inlineExtentPt, 0, LATER_UNIT_REFERENCE, 'minimum')
           : whole;
-        const modern = modernFootnoteAdmission(event.ids, true, mayPartition);
-        if (modern !== undefined) minimum = modernAdmissionResult(event.ids, modern);
         minimumPt.push(minimum.reservePt);
         minimumPrefixPt.push(minimumPrefixPt[index]! + minimum.reservePt);
         minimumContinuesPrefix.push(minimumContinuesPrefix[index]! + (minimum.continuations.length > 0 ? 1 : 0));
@@ -3075,8 +3070,6 @@ function* paginateBodyPassSteps(
             ) - plannedPt - laterPt), pending,
             later.noticePt > 0 ? 'largest-with-reserved-notice' : 'largest')
           : whole;
-        const modern = modernFootnoteAdmission(event.ids, false, mayPartition);
-        if (modern !== undefined) chosen = modernAdmissionResult(event.ids, modern);
         // The notice is charged once: either in the later reserve or, when
         // this plan carries it, in this plan's own advance.
         const sharedNoticePt = later.noticePt > 0 && chosen.layouts.some((note) => note.trailing)
@@ -3260,7 +3253,6 @@ function* paginateBodyPassSteps(
         const noteLocation = Object.freeze({ ...location, section,
           availableBounds: Object.freeze({ ...location.availableBounds, xPt: column.xPt, widthPt: column.wPt }),
         });
-        let exceedsFreshBand = false;
         const result = acquireNoteColumnPartition(session, {
           kind: 'footnote', referenceIds: Object.freeze([source.id]), pageIndex, section,
           firstOnPage: firstInColumn, continuing: continuingPage,
@@ -3274,10 +3266,8 @@ function* paginateBodyPassSteps(
         columnIndex === columns.length - 1
           ? continuationNoticeFor(noteLocation, column.wPt, retainAllHeads === true && overflowNoticeRetained, true) : undefined,
         recoveryAllowed('footnote', [source.id]) && ((capacityPt === maximumPt && firstInColumn) || retainAllHeads) ? 'overflow' : undefined, note => {
-          exceedsFreshBand = note.advancePt > maximumPt;
           if (columnIndex === 0 && firstInColumn) separatorAdvancePt = note.leading?.advancePt ?? note.story.flowBounds.yPt - note.flowBounds.yPt;
         }, searched ? noticeChoice : undefined);
-        if (source.allowPartial === false && !(recoveryAllowed('footnote', [source.id]) && exceedsFreshBand) && result?.nextCursor) return null;
         if (retainAllHeads && result?.fragment.trailing) overflowNoticeRetained = true;
         return result;
       };
@@ -3327,7 +3317,7 @@ function* paginateBodyPassSteps(
     ids => recoveryAllowed('footnote', ids),
     (ids, error) => { throw new NoteOverflowRecoveryRequired('footnote', ids, error); });
   };
-  modernFootnoteAdmission = (ids, mandatoryUnit, allowPartial) => {
+  modernFootnoteAdmission = (ids, mandatoryUnit) => {
     if (!pageLocalNotes || ids.length === 0) return undefined;
     // The band of a one-column page that upright tables start is decided
     // by admitPageStartNotes: the notes referred to later on the page join
@@ -3339,17 +3329,18 @@ function* paginateBodyPassSteps(
     if (!noteController && pageNotesOwnedByOneColumn()
       && (footnoteLayoutsByPage.get(state.flow.pageIndex)?.length ?? 0) > 0) return undefined;
     mode15NoteOwner ??= acquisitionLocation(state);
-    // One-column owners keep the established reference-line permission for
-    // physical continuation. Whole-note queries resolve that permission before
-    // creating a plan; a later section's columns never replace this owner.
-    if (mode15NoteOwner.section.columns.length === 1 && allowPartial === undefined) return undefined;
+    // A single-column owner uses ordinary band admission. Table sizing may
+    // discover references in rows that the final, smaller fragment discards.
+    // Reserve their notes for the fit trial and commit only the retained rows.
+    if (mode15NoteOwner.section.columns.length === 1) return undefined;
     noteController ??= createModernController(Object.freeze([]));
-    return noteController.discover(ids, mandatoryUnit, mode15NoteOwner.section.columns.length === 1 ? allowPartial : undefined);
+    return noteController.discover(ids, mandatoryUnit);
   };
   openModernIncomingNotes = () => {
-    if (!pageLocalNotes || acquisitionLocation(state).section.columns.length < 2) return false;
-    const sources = Object.freeze(pendingFootnotes.entries());
+    if (!pageLocalNotes) return false;
     mode15NoteOwner = acquisitionLocation(state);
+    if (mode15NoteOwner.section.columns.length === 1) return false;
+    const sources = Object.freeze(pendingFootnotes.entries());
     noteController = createModernController(sources);
     if (noteController.area.chunks.length === 0) {
       throw new NoteOverflowRecoveryRequired('footnote', pendingFootnotes.entries().map((note) => note.id),
@@ -3687,6 +3678,7 @@ function* paginateBodyPassSteps(
             const own = uprightPrecedingDrawings(acquired.flowRegistryDelta?.floats?.entries, acquired.layout);
             if (own.length > 0) keepSetDrawings.push(own);
           }
+          let previousKeepParagraph = block;
           const keepSetReferenceIds = new Set(footnoteIdsInRetainedSlice(acquired.layout));
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
@@ -3710,12 +3702,30 @@ function* paginateBodyPassSteps(
             const nextBlock = nextEntry.kind === 'adjacent-table-group'
               ? nextEntry
               : nextEntry.block;
-            if (nextBlock.kind === 'paragraph' && nextBlock.pageBreakBefore) break;
+            let suppressSpaceBefore = false;
+            if (nextBlock.kind === 'paragraph') {
+              if (nextBlock.pageBreakBefore) break;
+              const previousAfterPt = previousKeepParagraph.spaceAfterPt;
+              const suppressBefore = nextBlock.continuousSectionRole === 'suppress-before';
+              const gap = paragraphGapAdjustment(previousKeepParagraph, nextBlock, previousAfterPt,
+                suppressBefore ? 0 : nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
+              suppressSpaceBefore = suppressBefore || gap.suppressBefore;
+              if (!nextBlock.textFrameMember) {
+                const overlap = nextBlock.continuousSectionRole === 'drop-previous-after'
+                  ? previousAfterPt : gap.overlap;
+                keepSetExtentPt = Math.max(state.flow.regionStartBlockPt - location.cursorPt.yPt,
+                  keepSetExtentPt - overlap);
+                previousKeepParagraph = nextBlock;
+              }
+            }
+            // Advance by each continuing member's full measured extent, then
+            // fold the next paragraph gap as ordinary placement does.
+            const followingLocation = locationAfter(location, keepSetExtentPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
-              location,
-              availableInlineExtentPt: location.availableBounds.widthPt,
-              precedingBlockExtentPt: keepSetExtentPt,
+              location: followingLocation,
+              availableInlineExtentPt: followingLocation.availableBounds.widthPt,
+              suppressSpaceBefore,
               freshPageBlockExtentPt: freshPageExtent(state),
               lastColumnOfPage: inLastColumn(state),
               ...(nextBlock.kind !== 'paragraph' && keepSetDrawings.length > 0
@@ -3725,7 +3735,7 @@ function* paginateBodyPassSteps(
               ...(nextBlock.kind !== 'paragraph' && collectsKeepSetDrawings && keepSetReferenceIds.size > 0
                 ? {
                     precedingFootnoteReservePt: footnoteAdmissionForIds(
-                      [...keepSetReferenceIds], location.availableBounds.widthPt,
+                      [...keepSetReferenceIds], followingLocation.availableBounds.widthPt,
                     ).reservePt,
                   }
                 : {}),
@@ -3766,13 +3776,10 @@ function* paginateBodyPassSteps(
               break;
             }
             // The existing admission branch below can relocate only a
-            // complete keep set whose total charge fits a fresh page. Once
-            // the running block extent alone exceeds that bound, the branch
-            // cannot be taken and measuring the rest of the chain is wasted
-            // work. Long keep-with-next chains otherwise re-measure the shared
-            // tail once per member, which is effectively unbounded on
-            // pathological documents.
-            if (keepSetExtentPt > freshPageExtent(state)) break;
+            // complete keep set that fits a fresh page. The next gap can
+            // still consume the preceding space after. Once the rest exceeds
+            // the bound, stop re-measuring the shared tail of a long chain.
+            if (keepSetExtentPt - previousKeepParagraph.spaceAfterPt > freshPageExtent(state)) break;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
@@ -3781,7 +3788,7 @@ function* paginateBodyPassSteps(
           const terminalAdmissionPt = terminalGridParagraph
             ? wordGridLineAdmissionExtentPt(terminalGridParagraph,
               terminalWholeParagraphHasPlacements, terminalLeadExtentPt,
-              unreservedBodyBottomPt, keepSetReservePt, keepSetExtentPt - terminalLeadExtentPt)
+              unreservedBodyBottomPt, keepSetReservePt)
             : terminalLeadExtentPt;
           const keepSetAdmissionPt = keepSetExtentPt
             - (terminalLeadExtentPt - terminalAdmissionPt) + keepSetReservePt;
