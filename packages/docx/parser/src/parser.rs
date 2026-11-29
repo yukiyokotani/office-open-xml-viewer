@@ -3222,6 +3222,40 @@ mod note_separator_tests {
     }
 
     #[test]
+    fn rejecting_a_numbered_separator_preserves_live_list_counters() {
+        let namespace = crate::xml_util::W_NS;
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{namespace}">
+                <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            </w:numbering>"#
+        );
+        let media = HashMap::new();
+        let mut numbers = NumberingMap::parse(&numbering, &media);
+        assert_eq!(numbers.advance(1, 0), 1);
+        let separator = format!(
+            r#"<w:footnote xmlns:w="{namespace}" w:type="separator" w:id="-1">
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+                    <w:r><w:separator/></w:r>
+                </w:p>
+            </w:footnote>"#
+        );
+        let separator = roxmltree::Document::parse(&separator).unwrap();
+        assert!(selected_note_separator_story(
+            separator.root_element(),
+            &StyleMap::parse(""),
+            &mut numbers,
+            &media,
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            false,
+        )
+        .is_none());
+        assert_eq!(numbers.advance(1, 0), 2);
+    }
+
+    #[test]
     fn selected_formatted_footnote_stories_retain_their_effective_paragraph() {
         use crate::types::NoteSeparatorMark::{Full, Short};
         const ARIAL_10: &str = r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/>"#;
