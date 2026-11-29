@@ -2810,7 +2810,10 @@ fn parse_notes(
         .map_or_else(
             || {
                 let mark = (!synthesized)
-                    .then(|| reserved_note_separator_mark(node).or_else(|| authored_note_separator_mark(node)))
+                    .then(|| {
+                        reserved_note_separator_mark(node)
+                            .or_else(|| authored_note_separator_mark(node))
+                    })
                     .flatten();
                 (mark, None)
             },
@@ -2818,8 +2821,10 @@ fn parse_notes(
         )
     };
     (selected_stories.separator, selected_stories.separator_story) = story(separator, "separator");
-    (selected_stories.continuation_separator, selected_stories.continuation_separator_story) =
-        story(continuation_separator, "continuationSeparator");
+    (
+        selected_stories.continuation_separator,
+        selected_stories.continuation_separator_story,
+    ) = story(continuation_separator, "continuationSeparator");
     (out, selected_stories)
 }
 
@@ -2947,7 +2952,8 @@ fn selected_note_separator_story(
                 DocRun::Break {
                     break_type: BreakType::RenderedPage
                 }
-            ) && !revision.is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"))
+            ) && !revision
+                .is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"))
         });
         if synthesized {
             parsed.numbering = None;
@@ -3377,10 +3383,13 @@ mod note_separator_tests {
             bare.footnote_separator_story,
             bare.footnote_continuation_separator_story,
         ] {
-            let paragraph =
-                story.expect("bare selected story retains inherited paragraph metrics").remove(0);
+            let paragraph = story
+                .expect("bare selected story retains inherited paragraph metrics")
+                .remove(0);
             assert_eq!(paragraph.line_spacing.as_ref().unwrap().value, 12.0);
-            assert!(matches!(paragraph.runs.as_slice(), [DocRun::Text(marker)] if marker.note_separator_marker));
+            assert!(
+                matches!(paragraph.runs.as_slice(), [DocRun::Text(marker)] if marker.note_separator_marker)
+            );
         }
         let empty = selected_note_package(
             Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr><w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
@@ -3452,15 +3461,12 @@ mod note_separator_tests {
                 Some(crate::types::NoteSeparatorMark::Short),
                 "{paragraph}"
             );
-            let marker = settings
-                .footnote_separator_story
-                .as_ref()
-                .map(|story| {
-                    story[0]
-                        .runs
-                        .iter()
-                        .any(|run| matches!(run, DocRun::Text(text) if text.note_separator_marker))
-                });
+            let marker = settings.footnote_separator_story.as_ref().map(|story| {
+                story[0]
+                    .runs
+                    .iter()
+                    .any(|run| matches!(run, DocRun::Text(text) if text.note_separator_marker))
+            });
             // A marker run formatted unlike its mark, beside a text run or
             // with text inside it, is retained in place, as are paragraph
             // borders and shading; a hidden mark is not represented.
@@ -3472,7 +3478,9 @@ mod note_separator_tests {
                 let texts: Vec<_> = runs
                     .iter()
                     .filter_map(|run| match run {
-                        DocRun::Text(text) => Some((text.text.as_str(), text.note_separator_marker)),
+                        DocRun::Text(text) => {
+                            Some((text.text.as_str(), text.note_separator_marker))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -3490,7 +3498,11 @@ mod note_separator_tests {
             "42",
             Some(r#"<w:footnote w:id="0"><w:p><w:r><w:t>ZERO</w:t></w:r></w:p></w:footnote>"#),
         );
-        let ids: Vec<_> = document.footnotes.iter().map(|note| note.id.as_str()).collect();
+        let ids: Vec<_> = document
+            .footnotes
+            .iter()
+            .map(|note| note.id.as_str())
+            .collect();
         assert_eq!(ids, ["0", "1"]);
     }
 
@@ -3502,7 +3514,9 @@ mod note_separator_tests {
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
         assert_eq!(
-            section_note_numbering_wire(doc.root_element()).footnote_position.as_deref(),
+            section_note_numbering_wire(doc.root_element())
+                .footnote_position
+                .as_deref(),
             Some("beneathText")
         );
     }
@@ -3512,7 +3526,8 @@ mod note_separator_tests {
         use crate::types::NoteSeparatorMark::{None as NoRule, Short};
         let listed = Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#);
         let parse = |content: &str| {
-            let story = format!(r#"<w:footnote w:type="separator" w:id="42">{content}</w:footnote>"#);
+            let story =
+                format!(r#"<w:footnote w:type="separator" w:id="42">{content}</w:footnote>"#);
             let settings = selected_note_package(listed, crate::xml_util::W_NS, "42", Some(&story))
                 .note_layout_settings
                 .unwrap_or_default();
@@ -3525,7 +3540,9 @@ mod note_separator_tests {
                         .runs
                         .iter()
                         .filter_map(|run| match run {
-                            DocRun::Text(text) => Some((text.text.clone(), text.note_separator_marker)),
+                            DocRun::Text(text) => {
+                                Some((text.text.clone(), text.note_separator_marker))
+                            }
                             _ => None,
                         })
                         .collect()
@@ -3551,12 +3568,17 @@ mod note_separator_tests {
                 r#"<w:p xmlns:a="{}"><w:r><w:t>W1</w:t><w:separator/><w:t>W2</w:t></w:r><a:r><a:t>A1</a:t></a:r></w:p>"#,
                 crate::xml_util::W_NS
             )),
-            (Some(Short), vec![vec![text("W1"), marker.clone(), text("W2"), text("A1")]])
+            (
+                Some(Short),
+                vec![vec![text("W1"), marker.clone(), text("W2"), text("A1")]]
+            )
         );
         // Inline containers hold story text: a hyperlink, a content control,
         // a smart tag, an insertion; a deletion leaves the final story.
         assert_eq!(
-            parse(r#"<w:p><w:r><w:separator/></w:r></w:p><w:p><w:hyperlink w:anchor="src"><w:r><w:t>Return to source</w:t></w:r></w:hyperlink><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>S</w:t></w:r></w:sdtContent></w:sdt><w:smartTag w:uri="u" w:element="e"><w:r><w:t>T</w:t></w:r></w:smartTag><w:ins w:id="1" w:author="a"><w:r><w:t>I</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#),
+            parse(
+                r#"<w:p><w:r><w:separator/></w:r></w:p><w:p><w:hyperlink w:anchor="src"><w:r><w:t>Return to source</w:t></w:r></w:hyperlink><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>S</w:t></w:r></w:sdtContent></w:sdt><w:smartTag w:uri="u" w:element="e"><w:r><w:t>T</w:t></w:r></w:smartTag><w:ins w:id="1" w:author="a"><w:r><w:t>I</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#
+            ),
             (
                 Some(Short),
                 vec![
@@ -3567,7 +3589,9 @@ mod note_separator_tests {
         );
         // Range markup around the marker run is zero-width.
         assert_eq!(
-            parse(r#"<w:p><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="s"/><w:r><w:t>Sources</w:t><w:lastRenderedPageBreak/><w:separator/></w:r><w:bookmarkEnd w:id="1"/></w:p>"#),
+            parse(
+                r#"<w:p><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="s"/><w:r><w:t>Sources</w:t><w:lastRenderedPageBreak/><w:separator/></w:r><w:bookmarkEnd w:id="1"/></w:p>"#
+            ),
             (Some(Short), vec![vec![text("Sources"), marker.clone()]])
         );
         // Authored U+FFFC and U+200B stay text; only the marker is flagged.
@@ -3595,7 +3619,8 @@ mod note_separator_tests {
     fn stories_select_mce_branches_skip_ignorable_blocks_and_unwrap_custom_xml() {
         use crate::types::NoteSeparatorMark::Short;
         const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-        let marker_paragraph = r#"<w:p><w:r><w:t>Sources</w:t></w:r><w:r><w:separator/></w:r></w:p>"#;
+        let marker_paragraph =
+            r#"<w:p><w:r><w:t>Sources</w:t></w:r><w:r><w:separator/></w:r></w:p>"#;
         let texts = |content: &[BodyElement]| -> Vec<String> {
             content
                 .iter()
@@ -3613,22 +3638,32 @@ mod note_separator_tests {
         for (label, body) in [
             (
                 "unsupported choice",
-                format!(r#"<mc:AlternateContent><mc:Choice Requires="u"><w:p><w:r><w:t>Choice</w:t></w:r></w:p></mc:Choice><mc:Fallback>{marker_paragraph}</mc:Fallback></mc:AlternateContent>"#),
+                format!(
+                    r#"<mc:AlternateContent><mc:Choice Requires="u"><w:p><w:r><w:t>Choice</w:t></w:r></w:p></mc:Choice><mc:Fallback>{marker_paragraph}</mc:Fallback></mc:AlternateContent>"#
+                ),
             ),
             (
                 "ignorable foreign block",
-                format!(r#"<vendor:p><w:r><w:t>Extension metadata</w:t><w:separator/></w:r></vendor:p>{marker_paragraph}"#),
+                format!(
+                    r#"<vendor:p><w:r><w:t>Extension metadata</w:t><w:separator/></w:r></vendor:p>{marker_paragraph}"#
+                ),
             ),
             (
                 "block custom XML",
-                format!(r#"<w:customXml w:element="separator"><w:customXmlPr/>{marker_paragraph}</w:customXml>"#),
+                format!(
+                    r#"<w:customXml w:element="separator"><w:customXmlPr/>{marker_paragraph}</w:customXml>"#
+                ),
             ),
             (
                 "hidden empty paragraph",
-                format!(r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>{marker_paragraph}"#),
+                format!(
+                    r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>{marker_paragraph}"#
+                ),
             ),
         ] {
-            let scope = format!(r#"xmlns:mc="{MC}" xmlns:vendor="urn:vendor" xmlns:u="urn:unsupported" mc:Ignorable="vendor""#);
+            let scope = format!(
+                r#"xmlns:mc="{MC}" xmlns:vendor="urn:vendor" xmlns:u="urn:unsupported" mc:Ignorable="vendor""#
+            );
             let stories = format!(
                 r#"<w:footnote w:type="separator" w:id="42" {scope}>{body}</w:footnote><w:footnote w:id="7" {scope}>{body}</w:footnote>"#
             );
@@ -3648,11 +3683,20 @@ mod note_separator_tests {
             assert_eq!(texts(&story_blocks), vec!["Sources".to_string()], "{label}");
             // A note body takes the same branch, skips the same blocks and
             // unwraps the same wrapper.
-            let note = document.footnotes.iter().find(|note| note.id == "7").expect(label);
+            let note = document
+                .footnotes
+                .iter()
+                .find(|note| note.id == "7")
+                .expect(label);
             let body_texts = texts(&note.content);
-            assert!(body_texts.contains(&"Sources".to_string()), "{label}: {body_texts:?}");
             assert!(
-                !body_texts.iter().any(|text| text == "Choice" || text == "Extension metadata"),
+                body_texts.contains(&"Sources".to_string()),
+                "{label}: {body_texts:?}"
+            );
+            assert!(
+                !body_texts
+                    .iter()
+                    .any(|text| text == "Choice" || text == "Extension metadata"),
                 "{label}: {body_texts:?}"
             );
         }
@@ -5110,18 +5154,20 @@ fn mce_processes_content(node: roxmltree::Node<'_, '_>) -> bool {
     let (Some(namespace), local) = (node.tag_name().namespace(), node.tag_name().name()) else {
         return false;
     };
-    node.ancestors().filter(|ancestor| ancestor.is_element()).any(|ancestor| {
-        ancestor
-            .attribute((ooxml_common::bounded_xml::MCE_NS, "ProcessContent"))
-            .into_iter()
-            .flat_map(str::split_whitespace)
-            .any(|name| {
-                name.split_once(':').is_some_and(|(prefix, name_local)| {
-                    ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
-                        && (name_local == "*" || name_local == local)
+    node.ancestors()
+        .filter(|ancestor| ancestor.is_element())
+        .any(|ancestor| {
+            ancestor
+                .attribute((ooxml_common::bounded_xml::MCE_NS, "ProcessContent"))
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .any(|name| {
+                    name.split_once(':').is_some_and(|(prefix, name_local)| {
+                        ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
+                            && (name_local == "*" || name_local == local)
+                    })
                 })
-            })
-    })
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9496,8 +9542,9 @@ fn parse_run_inner(
                 } else {
                     "continuationSeparator"
                 };
-                let omitted = revision
-                    .is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"));
+                let omitted = revision.is_some_and(|revision| {
+                    matches!(revision.kind.as_str(), "deletion" | "moveFrom")
+                });
                 PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().push((kind, omitted)));
                 let this = TextRun {
                     text: String::new(),
@@ -38497,7 +38544,12 @@ mod hyperlink_content_tests {
         assert_eq!(
             texts(&paragraph),
             vec![
-                ("INSERTED".into(), true, link.clone(), Some("insertion".into())),
+                (
+                    "INSERTED".into(),
+                    true,
+                    link.clone(),
+                    Some("insertion".into())
+                ),
                 ("KEPT".into(), true, link.clone(), None),
                 ("GONE".into(), true, link.clone(), Some("deletion".into())),
                 ("TAG".into(), true, link.clone(), None),

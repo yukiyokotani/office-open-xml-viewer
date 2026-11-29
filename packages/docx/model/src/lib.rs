@@ -290,9 +290,7 @@ mod serialization_tests {
         })
         .unwrap();
         assert!(story["footnoteSeparatorStory"].is_array());
-        assert!(story
-            .get("footnoteContinuationSeparatorStory")
-            .is_none());
+        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
     }
 
     #[test]
