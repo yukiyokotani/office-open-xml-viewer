@@ -1109,8 +1109,13 @@ mod tests {
 
         let kind = HardResourceLimitKind::WorksheetReferenceIndexStringBytes;
         for (scale, scalable) in [(31, true), (32, false)] {
-            let governor =
-                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Xlsx, None, None, None, Some(scale));
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Xlsx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
             let _scope = governor.scope("parse-chart");
             let remaining = kind.limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES) - 10;
             report_index_limit((kind, remaining, remaining + 1));

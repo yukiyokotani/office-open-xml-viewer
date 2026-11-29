@@ -1287,8 +1287,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
     fn append_capture(&mut self, event: Event<'_>) -> Result<(), String> {
         let projected = bounded_xml::projected_event_bytes(&event);
         let would_overflow = self.capture.as_ref().is_some_and(|capture| {
-            capture.xml.len().saturating_add(projected)
-                > self.block_xml_limit
+            capture.xml.len().saturating_add(projected) > self.block_xml_limit
         });
         if would_overflow && self.discard_overflowing_choice() {
             return Ok(());

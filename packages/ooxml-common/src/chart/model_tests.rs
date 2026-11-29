@@ -474,8 +474,13 @@ mod tests {
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
         for (scale, expected_limit, scalable) in [(1, 1_048_576, true), (128, cap, false)] {
-            let governor =
-                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Pptx, None, None, None, Some(scale));
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Pptx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
             let _scope = governor.scope("parse-chart");
             assert!(parse_chart_part(doc.root_element(), &ChartParseContext::default()).is_none());
             let error = governor.first_error().unwrap();

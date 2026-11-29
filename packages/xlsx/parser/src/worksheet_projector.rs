@@ -566,15 +566,9 @@ fn derive_streamed_namespace_context(
     context_limit: usize,
     part: Option<&str>,
 ) -> Result<Rc<StreamedNamespaceContext>, WorksheetProjectorError> {
-    StreamedNamespaceContext::derive(
-        element,
-        inherited,
-        context_limit,
-        "worksheet",
+    StreamedNamespaceContext::derive(element, inherited, context_limit, "worksheet").map_err(
+        |error| map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part),
     )
-    .map_err(|error| {
-        map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part)
-    })
 }
 
 struct StreamedElementIdentity<'a> {

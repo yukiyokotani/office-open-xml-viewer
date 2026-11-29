@@ -74,10 +74,17 @@ mod tests {
             (170, HARD_MAX_CHARTEX_ALLOCATION_BYTES * 170, true),
             (171, cap, false),
         ] {
-            let governor =
-                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Pptx, None, None, None, Some(scale));
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Pptx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
             let _scope = governor.scope("parse-chart");
-            assert!(parse_chartex_part(doc.root_element(), &ChartParseContext::default()).is_none());
+            assert!(
+                parse_chartex_part(doc.root_element(), &ChartParseContext::default()).is_none()
+            );
             let error = governor.first_error().unwrap();
             let envelope: serde_json::Value =
                 serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();

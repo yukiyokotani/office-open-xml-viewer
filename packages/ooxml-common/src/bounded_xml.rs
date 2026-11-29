@@ -1123,7 +1123,14 @@ pub fn report_hard_limit(
 ) -> Result<(), String> {
     let limit = u64::try_from(limit).unwrap_or(u64::MAX);
     let observed = u64::try_from(observed).unwrap_or(u64::MAX);
-    observe_clamped_limit(reporter, kind, part, limit, observed, MAX_WASM_LIMIT_WITH_PROBE)
+    observe_clamped_limit(
+        reporter,
+        kind,
+        part,
+        limit,
+        observed,
+        MAX_WASM_LIMIT_WITH_PROBE,
+    )
 }
 
 #[cfg(test)]
@@ -1141,8 +1148,13 @@ mod tests {
             (63, base * 63, true),
             (64, i32::MAX as usize - 1, false),
         ] {
-            let governor =
-                ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Docx, None, None, None, Some(scale));
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Docx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
             let _scope = governor.scope("parse");
             let limit = kind.limit_usize(base);
             // Report the byte count directly, without allocating a multi-GiB XML block.

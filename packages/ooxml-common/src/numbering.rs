@@ -89,12 +89,9 @@ impl NumberingTemplate {
                     output.push_str(value);
                 }
                 TemplatePart::Counter(level) => {
-                    let value = format::format_counter_bounded(
-                        value_at(*level),
-                        format_at(*level),
-                        limit,
-                    )
-                    .map_err(|()| CounterError::OutputTooLarge)?;
+                    let value =
+                        format::format_counter_bounded(value_at(*level), format_at(*level), limit)
+                            .map_err(|()| CounterError::OutputTooLarge)?;
                     if value.len() > limit.saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
@@ -284,7 +281,11 @@ where
             counter,
             effective_level,
             |index, live, format| {
-                format::format_counter_within(live.unwrap_or_else(|| start_at(index)), format, limit)
+                format::format_counter_within(
+                    live.unwrap_or_else(|| start_at(index)),
+                    format,
+                    limit,
+                )
             },
         )
     }

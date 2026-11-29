@@ -1059,7 +1059,9 @@ fn read_bounded_pptx_xml(
     let mut stream = operation.open_entry(path)?;
     let reporter = stream.limit_reporter()?;
     // Leave room for the EOF probe in a wasm32 Vec allocation.
-    let limit_u64 = reporter.limit(kind, limit_u64).min(MAX_WASM_LIMIT_WITH_PROBE);
+    let limit_u64 = reporter
+        .limit(kind, limit_u64)
+        .min(MAX_WASM_LIMIT_WITH_PROBE);
     let complexity_limit =
         reporter.limit(HardResourceLimitKind::XmlDomComplexity, complexity_limit);
     let limit = usize::try_from(limit_u64)

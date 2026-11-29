@@ -988,10 +988,8 @@ pub fn retain_instance(
 fn archive_entry_ceiling(policy: ResourcePolicy) -> (u64, bool, bool) {
     let scaled = HardResourceLimitKind::ArchiveEntryDeclaredBytes
         .effective(HARD_MAX_ARCHIVE_ENTRY_BYTES, policy.internal_limit_scale);
-    let (limit, configurable) = effective_limit(
-        policy.public_entry,
-        scaled.min(MAX_WASM_LIMIT_WITH_PROBE),
-    );
+    let (limit, configurable) =
+        effective_limit(policy.public_entry, scaled.min(MAX_WASM_LIMIT_WITH_PROBE));
     (
         limit,
         configurable,
@@ -1112,8 +1110,13 @@ mod tests {
 
     #[test]
     fn saturated_archive_total_is_not_scalable() {
-        let governor =
-            ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Docx, Some(0), Some(0), None, Some(4));
+        let governor = ResourceGovernor::from_wasm_with_scale(
+            OoxmlFormat::Docx,
+            Some(0),
+            Some(0),
+            None,
+            Some(4),
+        );
         let _scope = governor.scope("open");
         // Simulate observed bytes from four distinct entries without allocating them.
         let entry_bytes = 1 << 30;
@@ -1133,9 +1136,7 @@ mod tests {
     #[test]
     fn generic_limit_is_scalable_only_below_the_representation_ceiling() {
         let kind = HardResourceLimitKind::XmlDomComplexity;
-        for (scale, expected_limit, scalable) in
-            [(3, 3 << 30, true), (4, u32::MAX as u64, false)]
-        {
+        for (scale, expected_limit, scalable) in [(3, 3 << 30, true), (4, u32::MAX as u64, false)] {
             let governor = ResourceGovernor::from_wasm_with_scale(
                 OoxmlFormat::Docx,
                 None,

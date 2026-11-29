@@ -1783,8 +1783,11 @@ mod tests {
         );
         let doc = Document::parse(&xml).unwrap();
         // Seed completed work to exercise the real boundary with one XML visit.
-        charge_image_effect_work(MAX_IMAGE_EFFECT_LOOKUP_WORK - 1, MAX_IMAGE_EFFECT_LOOKUP_WORK)
-            .unwrap();
+        charge_image_effect_work(
+            MAX_IMAGE_EFFECT_LOOKUP_WORK - 1,
+            MAX_IMAGE_EFFECT_LOOKUP_WORK,
+        )
+        .unwrap();
         let mut context = EffectParseContext {
             work: MAX_IMAGE_EFFECT_LOOKUP_WORK - 1,
             lookup_work: 1,
