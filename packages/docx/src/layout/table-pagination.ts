@@ -1841,6 +1841,12 @@ function selectCell(
   // paragraph) ride along with the selection but are not content: they never
   // make a fragment non-empty for first-unit recovery, relocation or progress.
   let flowBlockCount = 0;
+  // The no-flow blocks taken since the last admitted flow block, as the
+  // position of the first of them in `blocks`/`range` and in the cell. They
+  // are committed to this fragment only when the block after them is
+  // admitted here (or the cell ends); otherwise the cursor stays on them and
+  // they move with that block to the next fragment.
+  let pending: { blocksLength: number; rangeLength: number; blockIndex: number } | null = null;
 
   while (blockIndex < cell.blocks.length) {
     context.chargeSourceScan?.(1);
@@ -1848,6 +1854,7 @@ function selectCell(
     const child = sourceBlock.layout;
     if (child.kind === 'paragraph') {
       if (sourceBlock.ownsNoCellFlow) {
+        pending ??= { blocksLength: blocks.length, rangeLength: range.length, blockIndex };
         blocks.push(sourceBlock);
         range.push({ kind: 'whole', blockIndex: sourceBlock.sourceBlockIndex });
         blockIndex += 1;
@@ -1863,6 +1870,7 @@ function selectCell(
           && !(retainsFirstUnit && flowBlockCount === 0)) break;
         blocks.push(sourceBlock);
         flowBlockCount += 1;
+        pending = null;
         range.push({ kind: 'whole', blockIndex: sourceBlock.sourceBlockIndex });
         blockIndex += 1;
         paragraphLineStart = 0;
@@ -1884,6 +1892,7 @@ function selectCell(
       if (!selected.block || !selected.range) break;
       blocks.push(selected.block);
       flowBlockCount += 1;
+      pending = null;
       range.push(selected.range);
       if (selected.lineEnd < child.lines.length) {
         paragraphLineStart = selected.lineEnd;
@@ -1918,6 +1927,7 @@ function selectCell(
       if (nestedResult.wholeSource !== true) wholeSource = false;
       blocks.push({ layout: nestedResult.fragment, sourceBlockIndex: sourceBlock.sourceBlockIndex });
       flowBlockCount += 1;
+      pending = null;
       range.push({
         kind: 'nested-table',
         blockIndex: sourceBlock.sourceBlockIndex,
@@ -1938,10 +1948,22 @@ function selectCell(
       > availableContentHeightPt + EPSILON_PT) break;
     blocks.push(sourceBlock);
     flowBlockCount += 1;
+    pending = null;
     range.push({ kind: 'whole', blockIndex: sourceBlock.sourceBlockIndex });
     blockIndex += 1;
   }
 
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a no-flow block whose following block
+  // was not admitted rides with that block to the next fragment (its
+  // floating drawings are carried there), not with the content before it.
+  if (pending && blockIndex < cell.blocks.length) {
+    blocks.length = pending.blocksLength;
+    range.length = pending.rangeLength;
+    blockIndex = pending.blockIndex;
+    paragraphLineStart = 0;
+    nestedCursor = null;
+    nestedFragmentIndex = 0;
+  }
   const complete = blockIndex >= cell.blocks.length;
   if (!complete && flowBlockCount === 0) {
     // Only no-flow blocks were taken before content that does not fit: the

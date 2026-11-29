@@ -32,8 +32,9 @@ function observe(content: string, properties = '', inCell = false, vanish = true
   return observeParagraphs(`<w:p><w:pPr>${properties}${vanish ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:pPr>${content}</w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>`, inCell);
 }
 
-/** {@link observe} over the given body paragraphs, the last of them `After`. */
-function observeParagraphs(paragraphs: string, inCell = false) {
+/** The layout of the given body paragraphs, in one table cell when `inCell`,
+ * on a page `pageHeightTwips` tall with 72 pt top and bottom margins. */
+function layoutParagraphs(paragraphs: string, inCell = false, pageHeightTwips = 15840) {
   const body = inCell
     ? '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${paragraphs}</w:tc></w:tr></w:tbl><w:p/>`
@@ -51,7 +52,7 @@ function observeParagraphs(paragraphs: string, inCell = false) {
       + '<Relationship Id="rIdL" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
       + 'Target="https://example.invalid/picture.png" TargetMode="External"/></Relationships>')],
     ['word/numbering.xml', encode(NUMBERING)],
-    ['word/document.xml', encode(`<w:document ${NS} ${WP}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
+    ['word/document.xml', encode(`<w:document ${NS} ${WP}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="${pageHeightTwips}"/>`
       + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>')],
   ]));
   const archive = new DocxArchive(bytes);
@@ -60,7 +61,12 @@ function observeParagraphs(paragraphs: string, inCell = false) {
     parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse())));
   } finally { archive.free(); }
   const model = parsed.document;
-  const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 });
+  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 });
+}
+
+/** {@link observe} over the given body paragraphs, the last of them `After`. */
+function observeParagraphs(paragraphs: string, inCell = false) {
+  const layout = layoutParagraphs(paragraphs, inCell);
   // Every paragraph node of the page with what it paints of its own.
   const painted: string[] = [];
   const seen = new Set<unknown>();
@@ -172,5 +178,25 @@ describe('a vanished paragraph mark that anchors only a floating picture whose i
     const anchored = observe(linked, '', inCell);
     expect(anchored.top).toBe(empty.top);
     expect(anchored.painted).toEqual(empty.painted);
+  });
+});
+
+describe('a vanished float-only mark in a table cell split across pages', () => {
+  it('moves with the following paragraph and carries its drawing onto that fragment', () => {
+    const rect = VML_RECT.replace('margin-top:300pt', 'margin-top:80pt');
+    const layout = layoutParagraphs(
+      '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="840" w:lineRule="exact"/></w:pPr><w:r><w:t>First</w:t></w:r></w:p>'
+      + `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:vanish/></w:rPr></w:pPr>${rect}</w:p>`
+      + '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:t>After</w:t></w:r></w:p>',
+      true,
+      3800,
+    );
+    const pageOf = (text: string) => layout.pages.findIndex((_page, index) => (
+      textRunsForPage(layout, index, { scale: 1 }).some((run) => run.text === text)
+    ));
+    const drawingsOn = layout.pages.map((page) => page.layers.paintOrder.filter((entry) => entry.kind === 'drawing').length);
+    expect(pageOf('First')).toBe(0);
+    expect(pageOf('After')).toBe(1);
+    expect(drawingsOn.slice(0, 2)).toEqual([0, 1]);
   });
 });
