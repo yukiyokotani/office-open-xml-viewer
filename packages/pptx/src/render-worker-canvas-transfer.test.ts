@@ -202,6 +202,24 @@ describe('PPTX render worker table row sizing', () => {
   );
 });
 
+describe('PPTX render worker table cell text columns', () => {
+  // One-column table cells are a PPTX parser rule; a model source's
+  // (legacyPpt, odp) cells keep their authored columns.
+  it.each([['parser', 'single'], ['model-source', undefined], ['odp-source', undefined]] as const)(
+    'passes tableCellTextColumns for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { tableCellTextColumns?: string }).tableCellTextColumns).toBe(expected);
+      }
+    },
+  );
+});
+
 describe('PPTX render worker lone-tab line break', () => {
   it.each([['parser', true], ['model-source', false], ['odp-source', false]] as const)(
     'passes loneTabAtLeftStop for %s slides when painting and collecting runs', async (variant, expected) => {

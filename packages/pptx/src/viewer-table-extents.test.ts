@@ -18,6 +18,36 @@ const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve()
 const extentsOf = (slide: number): TableExtents => new Map([[0, { height: 1000 + slide, width: 2000 }]]);
 
 describe('PptxViewer table extents', () => {
+  it.each(['main', 'worker'] as const)('defers hits until navigation commits (%s)', async (mode) => {
+    installDom();
+    const canvas = makeEl('canvas');
+    canvas.clientWidth = 960;
+    canvas.clientHeight = 720;
+    const engine = new FakePptxEngine(2, SLIDE_WIDTH, SLIDE_HEIGHT, mode, true);
+    engine.tableExtentsFor = extentsOf;
+    vi.spyOn(PptxPresentation, 'load').mockResolvedValue(engine.asPres());
+    const viewer = new PptxViewer(canvas as unknown as HTMLCanvasElement, { mode, enableElementSelection: true });
+    const calls = mode === 'worker' ? engine.bitmapCalls : engine.renderCalls;
+    const loading = viewer.load('deck.pptx');
+    await flush();
+    calls[0].resolve();
+    await loading;
+
+    const click = () => (canvas.parentElement as FakeEl).dispatch('click', {
+      button: 0, clientX: 480, clientY: 360, defaultPrevented: false,
+    });
+    const navigation = viewer.goToSlide(1);
+    click();
+    expect(engine.elementContextCalls).toEqual([]);
+
+    calls[1].resolve();
+    await navigation;
+    click();
+    expect(engine.elementContextCalls[0]?.slideIndex).toBe(1);
+    expect(engine.elementContextExtents).toEqual([extentsOf(1)]);
+    viewer.destroy();
+  });
+
   it.each(['main', 'worker'] as const)('hit tests with the committed render\'s extents, not a stale one (%s)', async (mode) => {
     installDom();
     const canvas = makeEl('canvas');

@@ -15,7 +15,7 @@ it('retires an interactive handle when its slide leaves the media range', () => 
     width: () => 100, height: () => 100,
     imageResources: () => undefined,
     textSelection: () => false, findActive: () => false,
-    mediaEnabled: () => true,
+    mediaEnabled: () => true, renderStatic: () => {},
     mediaRange: () => ({ start: 0, end: 0, topIndex: 0, totalHeight: 100 }),
     rangeContains: (range, slide) => slide >= range.start && slide <= range.end,
     shadow: () => false, hyperlinkHandler: () => undefined,

@@ -560,6 +560,28 @@ pub(crate) fn assert_healthy() -> Result<(), String> {
     result
 }
 
+/// Retain archive metadata observations only for a selected ZIP candidate.
+/// The inspection closure may use the archive metadata observers below,
+/// which update usage and can latch a limit error.
+pub(crate) fn try_archive_candidate<T>(
+    inspect: impl FnOnce() -> Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    let Some(governor) = active_governor() else {
+        return inspect();
+    };
+    let (usage, first_error) = {
+        let state = governor.0.borrow();
+        (state.usage, state.first_error.clone())
+    };
+    let result = inspect();
+    if !matches!(result, Ok(Some(_))) {
+        let mut state = governor.0.borrow_mut();
+        state.usage = usage;
+        state.first_error = first_error;
+    }
+    result
+}
+
 pub(crate) fn observe_archive_metadata(
     entry_count: u64,
     declared_inflated_bytes: u64,

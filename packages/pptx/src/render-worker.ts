@@ -448,6 +448,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           parsedTextChain: source === undefined,
           loneTabAtLeftStop: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
@@ -501,6 +503,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           parsedTextChain: source === undefined,
           loneTabAtLeftStop: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,

@@ -1466,7 +1466,7 @@ describe('PptxScrollViewer — self-load path (T7 story)', () => {
 });
 
 describe('PptxScrollViewer — interactive media lifecycle', () => {
-  function setup(mode: 'main' | 'worker' = 'main', deferred = true) {
+  function setup(mode: 'main' | 'worker' = 'main', deferred = true, overscan = 1) {
     installDom();
     const container = makeContainer(200, 400);
     const engine = new FakePptxEngine(20, SLIDE_W_EMU, SLIDE_H_EMU, mode, deferred);
@@ -1478,7 +1478,7 @@ describe('PptxScrollViewer — interactive media lifecycle', () => {
       paddingBottom: 0,
       paddingLeft: 0,
       paddingRight: 0,
-      overscan: 1,
+      overscan,
     });
     const scrollHost = (container.children[0] as FakeEl).children[0] as FakeEl;
     scrollHost.clientWidth = 200;
@@ -1497,6 +1497,25 @@ describe('PptxScrollViewer — interactive media lifecycle', () => {
       v.destroy();
     },
   );
+
+  it.each(['main', 'worker'] as const)('falls back to a static base when a mounted slot leaves the media range (%s)', async (mode) => {
+    const { v, engine, scrollHost } = setup(mode, true, 20);
+    const media = engine.presentationCalls.find((call) => call.slide === 0)!;
+    const oldCanvas = media.canvas!;
+
+    scrollHost.scrollTop = 1_300;
+    scrollHost.dispatch('scroll');
+    const staticCalls = mode === 'worker' ? engine.bitmapCalls : engine.renderCalls;
+    const fallback = staticCalls.find((call) => call.slide === 0);
+    expect(fallback).toBeDefined();
+    fallback!.resolve();
+    media.resolve();
+    await vi.waitFor(() => expect(media.handle.destroy).toHaveBeenCalled());
+
+    expect(oldCanvas.parentElement?.parentElement).toBe(scrollHost);
+    expect(media.handle.destroy).toHaveBeenCalledTimes(1);
+    v.destroy();
+  });
 
   it('routes asynchronous media failures through the viewer onError callback', () => {
     installDom();

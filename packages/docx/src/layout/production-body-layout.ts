@@ -2249,7 +2249,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      false,
+      request.suppressSpaceBefore ?? false,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );

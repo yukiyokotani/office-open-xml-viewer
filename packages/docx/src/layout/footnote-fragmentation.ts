@@ -184,6 +184,11 @@ export function createFootnotePartitioner(
     if (!partition?.nextCursor || !continuationNotice) return partition;
     const notice = continuationNotice();
     if (!notice) return partition;
+    // On a fresh band, recover a fitting minimum without the notice if the
+    // notice alone would overflow. Keep the existing full-ink recovery for
+    // indivisible note content that already exceeds the band on its own.
+    if (extent === 'overflow' && partition.fragment.advancePt <= capacityPt
+      && partition.fragment.advancePt + notice.advancePt > capacityPt) return partition;
     // ECMA-376 §17.18.33 places the notice at the bottom of a page on which
     // the note continues, so only an actually continuing fragment reserves
     // its measured advance. One further partition with that reserve is final:

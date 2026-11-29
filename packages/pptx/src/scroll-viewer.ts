@@ -28,7 +28,7 @@ import { CommentOverlayController } from '@silurus/ooxml-core/internal/comment-o
 import { elementContextAtRender, PptxPresentation, type LoadOptions } from './presentation';
 import { renderExtentsOf } from './table-hit-extents';
 import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
-import type { PptxTextRunInfo } from './renderer';
+import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
@@ -250,6 +250,10 @@ export class PptxScrollViewer implements ZoomableViewer {
     textSelection: () => this._opts.enableTextSelection === true,
     findActive: () => this._findActive,
     mediaEnabled: () => this._opts.enableMediaPlayback === true,
+    renderStatic: (slide, slot) => {
+      slot.renderedSlide = -1;
+      void this._renderSlot(slide, slot);
+    },
     mediaRange: () => this._mediaRange(),
     rangeContains: (range, slide) => this._rangeContains(range, slide),
     dim: (slide) => this._dimFor(slide),
@@ -1016,6 +1020,7 @@ export class PptxScrollViewer implements ZoomableViewer {
 
   private _resetSlot(_idx: number, slot: SlideSlot): void {
     slot.renderGeneration++;
+    invalidatePptxRenderTarget(slot.canvas);
     // Invalidate pending presentSlide() calls before releasing the current
     // handle. A pending handle destroys itself when it resolves and observes the
     // changed generation.
