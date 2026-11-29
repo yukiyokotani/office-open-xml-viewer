@@ -168,3 +168,35 @@ describe('text-anchored frames and the content before them', () => {
     ]);
   });
 });
+
+describe('shared frames beginning with an empty vanished paragraph mark', () => {
+  it('wraps following text beside the visible frame member', () => {
+    const member = frame(100, 0, {
+      wrap: 'around', hAnchor: 'margin', vAnchor: 'margin', xAlign: undefined, x: 0, y: -10,
+    });
+    const pages = layoutBodyModel([
+      para('', { ...member, runs: [], markVanish: true }),
+      para('Framed text', member),
+      para('After'),
+    ], {
+      ...section(792), pageWidth: 612,
+      marginTop: 72, marginRight: 72, marginBottom: 72, marginLeft: 72,
+    }, makeCtx()).pages;
+    const after = pages[0]!.layers.body.find((node) => textOf(node) === 'After');
+    expect(after?.kind === 'paragraph' && after.lines[0]!.bounds.xPt).toBe(172);
+  });
+
+  it('moves all visible frame members together when the frame does not fit', () => {
+    const member = frame(100, 0);
+    const pages = topsByText([
+      para('a'), para('b'), para('c'), para('d'),
+      para('', { ...member, runs: [], markVanish: true }),
+      para('F1', member), para('F2', { ...member, pageBreakBefore: true }),
+      para('A'),
+    ], 140);
+    expect(pages).toEqual([
+      { a: 20, b: 40, c: 60, d: 80 },
+      { F1: 20, F2: 40, A: 60 },
+    ]);
+  });
+});

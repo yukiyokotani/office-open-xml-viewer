@@ -9,12 +9,8 @@ import { storedZip } from './chart-ex-packages.mjs';
  *   reversed?: boolean, shortFirst?: boolean }} variant
  */
 export function secondaryBarComboXlsxBytes(variant = {}) {
-  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
   const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
   const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-  const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
   const orientation = variant.reversed ? 'maxMin' : 'minMax';
   const points = (values) => values
     .map((value, index) => `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`).join('');
@@ -47,6 +43,17 @@ export function secondaryBarComboXlsxBytes(variant = {}) {
     + `<c:plotArea><c:layout/>${group(0, variant.shortFirst ? [10] : [10, 20, 30], [1, 2])}`
     + `${group(1, [300, 100, 200], [3, 4])}${axes}</c:plotArea>`
     + '<c:legend><c:legendPos val="b"/></c:legend><c:plotVisOnly val="1"/></c:chart></c:chartSpace>';
+  return classicChartXlsxBytes(chart);
+}
+
+/** @param {string} chart */
+export function classicChartXlsxBytes(chart) {
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
   const anchor = '<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row>'
     + '<xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>18</xdr:row>'
     + '<xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart"/>'

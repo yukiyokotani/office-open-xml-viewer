@@ -1,5 +1,18 @@
 import { compatProfile } from './test-support/compat-environment.test-support.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Counts the per-range w:eastAsia reads of eligibility (segments crossing
+// language ranges only).
+const rangeLanguageReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./line-breaker/language-parts.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./line-breaker/language-parts.js')>();
+  return {
+    ...original,
+    segmentPunctuationRange: (...args: Parameters<typeof original.segmentPunctuationRange>) => {
+      rangeLanguageReads.count += 1;
+      return original.segmentPunctuationRange(...args);
+    },
+  };
+});
 import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService } from './layout/text.js';
 import { createLayoutServices } from './layout-runtime.js';
@@ -16,7 +29,7 @@ import type { ParagraphLayoutContext } from './layout-context.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'missing-proof';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'missing-proof' | 'admitting';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -26,6 +39,8 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
     }))),
     measurer: {
       fingerprint: `closing-pair:${variant}`,
+      // Named families draw all text: run languages reach Canvas.
+      ...(variant === 'admitting' ? { namedFamiliesDraw: () => true } : {}),
       ...(variant === 'missing-proof' ? {} : { ownsGlyphs: () => { proofs?.push('ownership'); return true; }, sameGlyphRaster: () => { proofs?.push('raster'); return true; } }),
       measure(r) {
         measured?.push(r.text);
@@ -180,6 +195,56 @@ describe('first-owner closing-pair allocation', () => {
       .toEqual([[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]]);
     expect(pieces.flatMap(p => p.sourceRuns ?? []).map(r => [r.sourceRunIndex, r.range.start, r.range.end]))
       .toEqual([[0, 0, 2], [1, 2, 4]]);
+  });
+
+  it('probes a pair in the language state of the range holding it, across a language seam', () => {
+    const clusters = (runs: DocParagraph['runs']) => {
+      const doc = model(paragraph(runs));
+      const { canvas } = makeRecordingCanvas();
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }),
+        { text: service('admitting') });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      return published.lines.flatMap(l => l.placements).filter(p => p.kind === 'text')
+        .flatMap(p => p.clusters).map(c => [c.range.start, c.range.end, c.advancePt]);
+    };
+    const expected = [[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]];
+    rangeLanguageReads.count = 0;
+    expect(clusters([run('あ。」い')])).toEqual(expected);
+    // Untagged eligibility reads the segment's one w:eastAsia directly.
+    expect(rangeLanguageReads.count).toBe(0);
+    // The same regional value on both sides; only the applied Canvas
+    // language differs (an automatic w:eastAsia shapes untagged). The
+    // advances are equal, so the pair is projected as without the seam.
+    expect(clusters([run('あ', { langEastAsia: 'ja-jp' }),
+      run('。」い', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toEqual(expected);
+    expect(rangeLanguageReads.count).toBeGreaterThan(0);
+    // The seam between the marks: the pair and follower probes stand in for
+    // the first mark and take its language state (first owner); the
+    // contextual advance is still checked against the actual first mark.
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp' }),
+      run('」い', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })])).toEqual(expected);
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }),
+      run('」い', { langEastAsia: 'ja-jp' })])).toEqual(expected);
+  });
+
+  it('takes closing-pair eligibility from the first mark\'s own language range', () => {
+    const clusters = (runs: DocParagraph['runs']) => {
+      const doc = model(paragraph(runs));
+      const { canvas } = makeRecordingCanvas();
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }),
+        { text: service('admitting') });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      return published.lines.flatMap(l => l.placements).filter(p => p.kind === 'text')
+        .flatMap(p => p.clusters).map(c => [c.range.start, c.range.end, c.advancePt]);
+    };
+    // ja-jp first mark, en-us follower: the first mark owns the pair.
+    expect(clusters([run('あ。', { langEastAsia: 'ja-jp' }), run('」い', { langEastAsia: 'en-us' })]))
+      .toEqual([[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]]);
+    // Reversed: an en-us first mark is not eligible (control).
+    expect(clusters([run('あ。', { langEastAsia: 'en-us' }), run('」い', { langEastAsia: 'ja-jp' })]))
+      .toEqual([[0, 1, 12], [1, 2, 12], [2, 3, 12], [3, 4, 12]]);
   });
 
   it('keeps AutoFit cell intrinsic width natural inside a body-owned table', () => {

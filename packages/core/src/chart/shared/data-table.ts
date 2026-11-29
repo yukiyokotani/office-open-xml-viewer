@@ -2,12 +2,13 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
-import { formatCategoryLabel, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
-import { chartCategories } from '../category-spacing.js';
+import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
@@ -87,7 +88,7 @@ function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sou
 
 function dataTableValueText(chart: ChartModel, series: ChartSeries, categoryIndex: number): string {
   const value = series.values[categoryIndex];
-  return value == null ? '' : formatChartValWithCode(value, series.valFormatCode, chart.date1904);
+  return value == null ? '' : formatChartValWithCode(value, series.valFormatCode, chart.date1904, undefined, chart.regionalFormat);
 }
 
 
@@ -143,14 +144,20 @@ export function measureChartDataTable(
   ctx.font = chartFontCss(fontPx, face, table.fontBold ?? false, table.fontItalic ?? false);
   const seriesCategoryFormat = chart.series.find(series => series.catFormatCode)?.catFormatCode;
   const categoryFormat = seriesCategoryFormat ?? chart.catAxisFormatCode;
-  const categoryDivisors = seriesCategoryFormat == null ? chart.catAxisFormatDivisors : null;
+  const categorySections = seriesCategoryFormat == null ? chartFormatSections(chart, 'catAxisFormat') : null;
   const categoryBuiltinId = chart.series
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
-  const headerLines = chartCategories(chart).map(category => {
+  const categoriesNumeric = chartCategoriesNumeric(chart);
+  const headerCategories = chartCategories(chart);
+  const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     const label = categoryBuiltinId === 14 && Number.isFinite(numeric)
-      ? formatLocalizedExcelShortDate(numeric, chart.date1904)
-      : formatCategoryLabel(category, categoryFormat, chart.date1904, categoryDivisors);
+      ? formatLocalizedExcelShortDate(numeric, chart.date1904, chart.regionalFormat)
+      : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
+        category, categoryFormat, chart.date1904, categorySections,
+        categoryNumericAt(headerCategories, categoriesNumeric, index),
+        chart.regionalFormat,
+      ));
     return wrapMeasuredText(ctx, label, Math.max(1, categoryWidth - 4 * ptToPx));
   });
   ctx.restore();

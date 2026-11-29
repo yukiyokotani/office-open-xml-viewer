@@ -4,6 +4,8 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart';
+import { classicPlotDispatch, indexChartPlotGroups, usesVisibleSecondaryLineCategories } from './plot-groups.js';
+import { sharedCategoriesNumeric } from './category-spacing.js';
 
 interface VisibilityPlan {
   keep: number[];
@@ -68,6 +70,7 @@ function applyPlanToSeries(series: ChartSeries, plan: VisibilityPlan): ChartSeri
     ...series,
     values: select(series.values, plan) ?? [],
     categories: select(series.categories, plan),
+    categoryOuterLevels: series.categoryOuterLevels?.map(level => select(level, plan) ?? []),
     sourceHidden: select(series.sourceHidden, plan),
     dataPointColors: select(series.dataPointColors, plan),
     dataLabelColors: select(series.dataLabelColors, plan),
@@ -200,7 +203,7 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
       ...chart,
       series: chart.series.flatMap((series, seriesIndex) => {
         const effective = series.categories == null
-          ? { ...series, categories: chart.categories }
+          ? { ...series, categories: chart.categories, categoriesNumeric: sharedCategoriesNumeric(chart.categoriesNumeric, series) }
           : series;
         const hidden = effective.sourceHidden;
         const plan = hidden && makeVisibilityPlan(hidden, pointCount(effective));
@@ -231,10 +234,23 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
   const categoryPlan = chart.categorySourceHidden
     ? makeVisibilityPlan(chart.categorySourceHidden, globalPointCount)
     : null;
+  // The chart-level category mask describes the shared list from the
+  // first series. A distinct list on the other axis has different source rows.
+  const groups = categoryPlan && chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
+    && classicPlotDispatch(chart) === 'bar-combo'
+    && chart.plotGroups?.some(group => usesVisibleSecondaryLineCategories(chart, group))
+    ? indexChartPlotGroups(chart) : null;
+  const sharedCategoryAxis = groups?.[0]?.categoryAxis;
+  const distinctCategoryAxis = groups?.find((group, index) =>
+    group != null && group.categoryAxis !== sharedCategoryAxis && chart.series[index].categories?.length
+  )?.categoryAxis;
   const keptSeriesIndices: number[] = [];
   const series = chart.series.flatMap((source, seriesIndex) => {
-    const categoryFiltered = categoryPlan ? applyPlanToSeries(source, categoryPlan) : source;
-    if (categoryPlan?.keep.length === 0 || allSourcePointsHidden(categoryFiltered)) return [];
+    const onDistinctAxis = distinctCategoryAxis != null
+      && groups?.[seriesIndex]?.categoryAxis === distinctCategoryAxis;
+    const plan = onDistinctAxis ? null : categoryPlan;
+    const categoryFiltered = plan ? applyPlanToSeries(source, plan) : source;
+    if (plan?.keep.length === 0 || allSourcePointsHidden(categoryFiltered)) return [];
     keptSeriesIndices.push(seriesIndex);
     return [suppressHiddenSeriesPoints(categoryFiltered)];
   });
@@ -246,13 +262,23 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
     const mapped = categoryPlan.remap[index];
     return mapped >= 0 ? [mapped] : [];
   });
+  const categories = select(chart.categories, categoryPlan) ?? [];
+  // A series without its own list may state the provenance of the shared
+  // list it reads (`sharedCategoriesNumeric`). When filtering leaves no
+  // shared list, that statement has nothing to refer to and is dropped, so
+  // it cannot attach to whichever list the renderer falls back to.
+  const projectedSeries = categories.length === 0 && chart.categories.length > 0
+    ? series.map(entry => entry.categories == null && entry.categoriesNumeric !== undefined
+      ? { ...entry, categoriesNumeric: undefined }
+      : entry)
+    : series;
   return {
     ...chart,
-    categories: select(chart.categories, categoryPlan) ?? [],
+    categories,
     categoryLevels: chart.categoryLevels?.map(level => select(level, categoryPlan) ?? []),
     categorySourceHidden: select(chart.categorySourceHidden, categoryPlan),
     subtotalIndices,
-    series,
+    series: projectedSeries,
     plotGroups,
   };
 }

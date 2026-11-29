@@ -1,4 +1,5 @@
 import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule, CellFill, Border, DefinedName } from './types.js';
+import { formatSectionLocales } from '@silurus/ooxml-core';
 import { dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral, decodeCfOperandResult, type CfOperandValue } from './cf-operand.js';
 import { evaluateFormula, formulaEvaluationToBool } from './formula.js';
@@ -365,10 +366,12 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
   result.fontUnderline ??= dxfFontToggle(dxf, 'underline');
   result.fontStrike ??= dxfFontToggle(dxf, 'strike');
   if (dxf.numFmt && result.numFmt == null) {
+    const sectionLocales = formatSectionLocales(dxf.numFmt);
     result.numFmt = {
       numFmtId: dxf.numFmt.numFmtId,
       formatCode: dxf.numFmt.formatCode || null,
       ...(dxf.numFmt.sectionDivisors?.length ? { sectionDivisors: dxf.numFmt.sectionDivisors } : {}),
+      ...(sectionLocales?.length ? { __sectionLocales: sectionLocales } : {}),
     };
   }
   if (dxf.border) {

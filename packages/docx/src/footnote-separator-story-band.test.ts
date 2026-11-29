@@ -136,28 +136,25 @@ it.each([
     { body: ['B02'], notes: [lines('N1L', 4).slice(head).join('')] },
   ]);
   expect(band(layout, 0)).toEqual({ heightPt: 6, ruleOffsetPt: 4.25, ruleWidthPt: 144 });
-  // WORD_NOTE_SEPARATOR_GEOMETRY: a continued footnote takes the separator story.
-  expect(band(layout, 1)).toEqual({ heightPt: 6, ruleOffsetPt: 4.25, ruleWidthPt: 144 });
+  expect(band(layout, 1)).toEqual({ heightPt: 6, ruleOffsetPt: 4.25, ruleWidthPt: 180 });
 });
 
-it('separates a continued footnote with its separator story, never the continuation story', () => {
-  // WORD_NOTE_SEPARATOR_GEOMETRY: Word separates every footnote band,
-  // continued ones included, with the separator story. B01 + 24 + fourteen
-  // head lines = 174; each later page: 24 + fifteen lines.
-  for (const stories of [
-    { separator: story(24), continuationSeparator: story(12) },
-    { separator: story(24) },
-  ]) {
-    const layout = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), stories));
-    expect(pages(layout)).toEqual([
-      { body: ['1B01'], notes: [lines('N', 14).join('')] },
-      { body: [], notes: [lines('N', 29).slice(14).join('')] },
-      { body: [], notes: [lines('N', 30).slice(29).join('')] },
-    ]);
-    for (const page of [0, 1, 2]) {
-      expect(band(layout, page)).toEqual({ heightPt: 24, ruleOffsetPt: 13.25, ruleWidthPt: 144 });
-    }
-  }
+it('charges each role its own story band and keeps scalar bands for an absent role', () => {
+  // B01 + 24 + fourteen head lines = 174. The 12pt continuation story
+  // leaves room for all sixteen remaining lines.
+  const separate = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
+    separator: story(24), continuationSeparator: story(12),
+  }));
+  expect(pages(separate)).toEqual([
+    { body: ['1B01'], notes: [lines('N', 14).join('')] },
+    { body: [], notes: [lines('N', 30).slice(14).join('')] },
+  ]);
+  expect(band(separate, 0)).toEqual({ heightPt: 24, ruleOffsetPt: 13.25, ruleWidthPt: 144 });
+  expect(band(separate, 1)).toEqual({ heightPt: 12, ruleOffsetPt: 7.25, ruleWidthPt: 180 });
+  const scalar = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
+    separator: story(24),
+  }));
+  expect(band(scalar, 1)).toEqual({ heightPt: 6, ruleOffsetPt: 3, ruleWidthPt: 180 });
 });
 
 it('charges the story band with continuation off and keeps notes whole', () => {
@@ -186,17 +183,18 @@ it.each([
   expect(band(layout, 0)).toEqual(expected);
 });
 
-it('places the separator rule within its mark line box at each page\'s band', () => {
-  // B01 + 50 + twelve head lines = 180; then 50 + thirteen lines per page.
+it('places each role\'s rule within its own mark line box at each page\'s band', () => {
+  // B01 + 50 + twelve head lines = 180. Later pages fit up to fifteen lines
+  // after the 22pt continuation band.
   const layout = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
     separator: spaced(10, 0, 40), continuationSeparator: spaced(10, 12, 0),
   }));
   expect(pages(layout).map(page => page.notes)).toEqual([
-    [lines('N', 12).join('')], [lines('N', 25).slice(12).join('')], [lines('N', 30).slice(25).join('')],
+    [lines('N', 12).join('')], [lines('N', 27).slice(12).join('')], [lines('N', 30).slice(27).join('')],
   ]);
-  for (const page of [0, 1, 2]) {
-    expect(band(layout, page)).toEqual({ heightPt: 50, ruleOffsetPt: 6.25, ruleWidthPt: 144 });
-  }
+  expect(band(layout, 0)).toEqual({ heightPt: 50, ruleOffsetPt: 6.25, ruleWidthPt: 144 });
+  expect(band(layout, 1)).toEqual({ heightPt: 22, ruleOffsetPt: 18.25, ruleWidthPt: 180 });
+  expect(band(layout, 2)).toEqual({ heightPt: 22, ruleOffsetPt: 18.25, ruleWidthPt: 180 });
 });
 
 it('loads the story paragraph mark family with the document fonts', () => {

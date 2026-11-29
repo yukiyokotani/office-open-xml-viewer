@@ -9,8 +9,7 @@ import type { DeepReadonly, SourceRef } from './types.js';
 import type { DocParagraph } from '../types.js';
 
 /**
- * Ordinary DOCX selected separator stories: document-listed (ECMA-376
- * §17.11.3/.9) footnote separator/continuation stories and endnote separators.
+ * Ordinary DOCX separator and continuation stories for footnotes and endnotes.
  * Their paragraphs hold text around at most one §17.11.23/§17.11.1 marker
  * run, or a bare empty paragraph.
  *
@@ -18,7 +17,7 @@ import type { DocParagraph } from '../types.js';
  * `reserved:*` stories and never DOCX note ids. A root is shared by every
  * page occurrence and never joins note numbering.
  *
- * Geometry: the story paragraph's acquired advance replaces only the scalar
+ * Geometry: the story paragraph's acquired advance replaces the scalar
  * band height of its role, including inherited §17.3.1.33 line/spacing facts
  * when no pPr is authored. None suppresses rule ink while retaining its line
  * box. Missing stories keep the fallback. A marker run is laid out in place,

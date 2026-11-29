@@ -1,3 +1,5 @@
+import { labelSourceText } from './chart-number-format.js';
+import type { ChartLabelSource } from './chart-number-format.js';
 import type {
   ChartDataLabelOverride,
   ChartSeriesDataLabels,
@@ -140,7 +142,7 @@ export function transformDataLabelText(
  * wrapper. This keeps the wrapping decision identical across 2-D, 3-D and
  * ChartEx label painters. */
 export function fitStyledDataLabelLines(
-  text: string,
+  text: ChartLabelSource,
   maxWidth: number,
   maxHeight: number,
   lineHeight: number,
@@ -152,7 +154,7 @@ export function fitStyledDataLabelLines(
   }
   if (![maxWidth, maxHeight, lineHeight].every(Number.isFinite)
     || maxWidth <= 0 || maxHeight <= 0 || lineHeight <= 0) return [];
-  return boundDataLabelText(text).value.split(/\r?\n/);
+  return boundDataLabelText(labelSourceText(text)).value.split(/\r?\n/);
 }
 
 /** Resolve `bodyPr@anchor` inside an authored manual label rectangle. Automatic
