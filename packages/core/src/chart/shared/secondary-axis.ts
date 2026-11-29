@@ -357,10 +357,53 @@ function drawSecondaryAxisTitle(
 }
 
 
-/** Draw the categorical axis paired with a secondary bar/column group. Its
- * top rule, ticks, labels and title are distinct authored objects from the
- * primary bottom category axis; the secondary value axis remains responsible
- * for the paired right-hand numeric scale. */
+/** The paired value axis owns crossBetween (ECMA-376 §21.2.2.32).
+ * Excel control, #2368: between divides the plot by the secondary category
+ * count (matching the bar centers when the counts match). midCat puts the
+ * line points on the ticks, including both plot edges for multiple points. */
+export function secondaryCategoryScale(
+  count: number,
+  axis: SecondaryValueAxis,
+  valueAxis: SecondaryValueAxis,
+) {
+  const between = (valueAxis.crossBetween ?? 'between') === 'between';
+  const reversed = axis.orientation === 'maxMin';
+  const oriented = (fraction: number): number => reversed ? 1 - fraction : fraction;
+  const center = (index: number): number => oriented(between
+    ? (index + 0.5) / count
+    : count === 1 ? 0.5 : index / (count - 1));
+  const tick = (index: number): number => between ? oriented(index / count) : center(index);
+  return {
+    count,
+    slotCount: between ? count : Math.max(1, count - 1),
+    tickCount: count === 0 ? 0 : between ? count + 1 : count,
+    center,
+    tick,
+    // Match the primary category axis: minor ticks divide major intervals.
+    minorTick: (index: number) => (tick(index) + tick(index + 1)) / 2,
+    label: (index: number) =>
+      categoryLabelAnchorFraction(index, count, between, reversed, axis.labelAlignment),
+  };
+}
+
+export function secondaryCategoryLabelSide(
+  tickLabelPos: string | null | undefined,
+  crossing: number,
+  scale: Pick<SecondaryAxisScale, 'min' | 'max'>,
+  valueAxisReversed: boolean,
+): 'top' | 'bottom' | 'inside' {
+  // Excel control, #2368: high/low follow the paired value axis orientation
+  // (§21.2.3.47). nextTo uses the side of the crossing itself.
+  if (tickLabelPos === 'high' || (tickLabelPos !== 'low' && crossing === scale.max)) {
+    return valueAxisReversed ? 'bottom' : 'top';
+  }
+  if (tickLabelPos === 'low' || crossing === scale.min) {
+    return valueAxisReversed ? 'top' : 'bottom';
+  }
+  return 'inside';
+}
+
+/** Draw the horizontal secondary category axis and its resolved text bands. */
 export function drawSecondaryCategoryAxis(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -368,39 +411,45 @@ export function drawSecondaryCategoryAxis(
   categories: readonly string[],
   chartRect: ChartRect,
   px0: number,
-  py0: number,
   pw: number,
   ptToPx: number,
+  layout: {
+    scale: ReturnType<typeof secondaryCategoryScale>;
+    axisY: number;
+    ticksAbove: boolean;
+    labelY: number;
+    labelSide: ReturnType<typeof secondaryCategoryLabelSide>;
+    labelTickClearance: number;
+    titleAnchorY: number;
+    titleAbove: boolean;
+  },
   /** Provenance of `categories` (`categoriesNumeric` of that list). */
   categoriesNumeric?: boolean,
 ): void {
   if (axis.hidden || categories.length === 0) return;
+  const { scale, axisY, labelY, labelSide, labelTickClearance, titleAnchorY } = layout;
+  // Excel control, #2368: nextTo labels are above a top-edge rule and
+  // below both an interior rule and a bottom rule.
+  const labelsBelow = labelSide !== 'top';
   const { color, width } = resolveAxisLine(axis.lineColor, axis.lineWidthEmu, ptToPx);
   if (!axis.lineHidden) {
-    strokeAxisSegment(ctx, px0, py0, px0 + pw, py0, color, width, axis.lineDash);
+    strokeAxisSegment(ctx, px0, axisY, px0 + pw, axisY, color, width, axis.lineDash);
   }
-  const reversed = axis.orientation === 'maxMin';
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const markSkip = Math.max(1, Math.floor(axis.tickMarkSkip ?? 1));
-  const count = categories.length;
-  const labelAnchor = (index: number) => categoryLabelAnchorFraction(
-    index,
-    count,
-    isCrossBetween(chart),
-    reversed,
-    axis.labelAlignment,
-  );
   if (!axis.lineHidden && axis.majorTickMark !== 'none') {
-    const onBoundary = isCrossBetween(chart);
-    const last = onBoundary ? count : count - 1;
-    for (let index = 0; index <= last; index += markSkip) {
-      const logical = reversed ? last - index : index;
-      const fraction = onBoundary
-        ? logical / count
-        : count === 1 ? 0.5 : logical / (count - 1);
+    for (let index = 0; index < scale.tickCount; index += markSkip) {
       drawAxisTick(
-        ctx, axis.majorTickMark, 'cat', py0, px0 + fraction * pw,
-        color, width, true, axis.lineHidden, 'major', ptToPx, axis.lineDash,
+        ctx, axis.majorTickMark, 'cat', axisY, px0 + scale.tick(index) * pw,
+        color, width, layout.ticksAbove, axis.lineHidden, 'major', ptToPx, axis.lineDash,
+      );
+    }
+  }
+  if (!axis.lineHidden && axis.dateAxis !== true && axis.minorTickMark && axis.minorTickMark !== 'none') {
+    for (let index = 0; index + 1 < scale.tickCount; index++) {
+      drawAxisTick(
+        ctx, axis.minorTickMark, 'cat', axisY, px0 + scale.minorTick(index) * pw,
+        color, width, layout.ticksAbove, axis.lineHidden, 'minor', ptToPx, axis.lineDash,
       );
     }
   }
@@ -413,20 +462,20 @@ export function drawSecondaryCategoryAxis(
       axis.fontItalic ?? false,
     );
     ctx.fillStyle = axis.fontColor ? `#${axis.fontColor}` : '#555';
-    ctx.textBaseline = 'bottom';
-    const budget = Math.max(1, pw / count - 4);
-    const labelGap = categoryLabelOffsetPx(
-      categoryTickLabelGapPx(fontPx),
-      axis.labelOffsetPercent,
+    ctx.textBaseline = labelsBelow ? 'top' : 'bottom';
+    const budget = Math.max(1, pw / scale.count - 4);
+    const labelGap = Math.max(
+      labelTickClearance,
+      categoryLabelOffsetPx(categoryTickLabelGapPx(fontPx), axis.labelOffsetPercent),
     );
-    for (let index = 0; index < count; index += labelSkip) {
-      const anchor = labelAnchor(index);
+    for (let index = 0; index < scale.count; index += labelSkip) {
+      const anchor = scale.label(index);
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
         formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index)),
         px0 + anchor.fraction * pw,
-        py0 - labelGap,
+        labelY + (labelsBelow ? labelGap : -labelGap),
         axisLabelLineHeightPx(fontPx),
         budget,
       );
@@ -438,17 +487,10 @@ export function drawSecondaryCategoryAxis(
       ctx,
       axis.title,
       px0 + pw / 2,
-      py0 - (axis.tickLabelPos === 'none'
-        ? 0
-        : fontPx + secondaryCategoryLabelExtraH(categories, axis, chart, fontPx, categoriesNumeric)
-          + categoryLabelOffsetPx(
-            categoryTickLabelGapPx(fontPx),
-            axis.labelOffsetPercent,
-          ))
-        - titleFontPx / 2 - 4
-        - axisTitleBreakThicknessPx(
+      titleAnchorY + (layout.titleAbove ? -1 : 1) * (titleFontPx / 2 + 2
+        + axisTitleBreakThicknessPx(
           axis.title, titleFontPx, 'horizontal', axis.titleRotation, axis.titleVerticalMode,
-        ) / 2,
+        ) / 2),
       'horizontal',
       titleFontPx,
       axis.titleFontBold ?? true,
@@ -473,9 +515,7 @@ export function drawSecondaryCategoryAxis(
 }
 
 
-/** Height the authored line breaks of the secondary (top) category labels add
- *  above a single label line: the labels grow upward from the axis, so the
- *  label band and the title above it grow by this amount. 0 without breaks. */
+/** Extra height that authored breaks add to the secondary category label band. */
 export function secondaryCategoryLabelExtraH(
   categories: readonly string[],
   axis: SecondaryValueAxis,

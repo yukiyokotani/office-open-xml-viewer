@@ -1705,6 +1705,9 @@ pub struct ChartSeries {
     pub use_secondary_axis: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
+    /// Outer hierarchy rows for this series' own category list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_outer_levels: Option<Vec<Vec<String>>>,
     /// Provenance of this series' own `categories`, as
     /// `ChartModel::categories_numeric` is for the shared list; it never
     /// applies to text taken from another list. Only a series with no

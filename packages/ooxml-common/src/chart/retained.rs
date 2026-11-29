@@ -1064,6 +1064,7 @@ impl_retained_struct!(ChartSeries {
     bar_group_overlap,
     use_secondary_axis,
     categories,
+    category_outer_levels,
     categories_numeric,
     bubble_x_source_is_string,
     show_marker,

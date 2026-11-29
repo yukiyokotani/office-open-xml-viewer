@@ -10,6 +10,23 @@ export interface DrawingMlTabStop {
   algn: string;
 }
 
+/** Resolve the first reachable explicit stop, falling back to the default grid. */
+export function nextDrawingMlTabStop(
+  stops: readonly DrawingMlTabStop[],
+  pen: number,
+  defTabSz: number,
+): DrawingMlTabStop | null {
+  let stop: DrawingMlTabStop | null = null;
+  for (const candidate of stops) {
+    if (candidate.pos > pen && (stop === null || candidate.pos < stop.pos)) {
+      stop = candidate;
+    }
+  }
+  return stop ?? (defTabSz > 0
+    ? { pos: (Math.floor(pen / defTabSz) + 1) * defTabSz, algn: 'l' }
+    : null);
+}
+
 /**
  * Resolve `a:tab` gaps against the paragraph's explicit stops and `defTabSz`.
  * ECMA-376 §21.1.2.2.7 places both properties on `CT_TextParagraphProperties`.
@@ -39,20 +56,11 @@ export function resolveDrawingMlTabWidths(
       continue;
     }
 
-    let stop: DrawingMlTabStop | null = null;
-    for (const candidate of stops) {
-      if (candidate.pos > pen && (stop === null || candidate.pos < stop.pos)) {
-        stop = candidate;
-      }
-    }
+    const stop = nextDrawingMlTabStop(stops, pen, defTabSz);
     if (stop === null) {
-      if (defTabSz > 0) {
-        stop = { pos: (Math.floor(pen / defTabSz) + 1) * defTabSz, algn: 'l' };
-      } else {
-        widths[i] = noStopGap;
-        pen += noStopGap;
-        continue;
-      }
+      widths[i] = noStopGap;
+      pen += noStopGap;
+      continue;
     }
 
     const followingWidth = followW(i + 1);

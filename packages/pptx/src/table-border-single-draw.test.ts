@@ -1600,6 +1600,43 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
 
   });
 
+  describe('PowerPoint lone-tab table row growth', () => {
+    it.each([
+      { text: 'AA\tBBB', autoFit: 'none', tabStops: [], defTabSz: undefined },
+      { text: 'AA\tBBB', autoFit: 'sp', tabStops: [], defTabSz: undefined },
+      { text: 'AA\tBBB CC', autoFit: 'none', tabStops: [], defTabSz: undefined },
+      { text: 'AA\tBBB CC', autoFit: 'none', tabStops: [{ pos: 72 * EMU, algn: 'l' }], defTabSz: 36 * EMU },
+    ] as const)('keeps a 24pt line for the tab in a 75pt cell ($text, $autoFit, $tabStops)', ({ text, autoFit, tabStops, defTabSz }) => {
+      // pptx-021 slide 5 (D/D2) and control9 (T1/T2): AA / tab / BBB [CC].
+      const body = (value: string): TextBody => ({
+        verticalAnchor: 't',
+        paragraphs: [{
+          alignment: 'l', marL: 0, marR: 0, indent: 0,
+          spaceBefore: null, spaceAfter: null, spaceLine: { type: 'pts', val: 24 },
+          runs: [{ type: 'text', text: value, fontSize: 20, fontFamily: 'Arial' }],
+          bullet: { type: 'none' }, eaLnBrk: true, tabStops, defTabSz,
+        }],
+        defaultFontSize: null, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+        wrap: 'square', vert: 'horz', autoFit,
+      } as unknown as TextBody);
+      const table = tableOf([
+        [cell({ textBody: body('X'), borderB: ln() })],
+        [cell({ textBody: body(text), borderB: ln() })],
+        [cell({ textBody: body('X'), borderB: ln() })],
+      ], [75 * EMU]);
+      table.height = 72 * EMU;
+      for (const row of table.rows) row.height = 24 * EMU;
+
+      const { ctx, strokes, texts } = makeRecordingCtx();
+      renderTable(ctx, table, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true });
+      expect(strokes.filter((stroke) => stroke.y1 === stroke.y2).map((stroke) => Math.floor(stroke.y1)))
+        .toEqual([24, 96, 120]);
+      expect(texts.map((entry) => entry.text)).toEqual(['X', 'AA', text.split('\t')[1], 'X']);
+      expect(texts[2].y - texts[1].y).toBeCloseTo(48, 5);
+    });
+  });
+
   it('keeps row-major order for interacting merges on the earlier rule', () => {
     // A fixedUnlessSlack table with frame slack: a six-line merge over rows 1-3, then a
     // five-line merge over rows 1-2 beside it. The earlier rule resolves
