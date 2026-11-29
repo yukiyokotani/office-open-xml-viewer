@@ -2768,16 +2768,10 @@ fn parse_notes(
         commit_story_diagnostics(local_diagnostics, diagnostics);
         out.push(crate::types::DocxNote { id, content });
     }
-    // word-note-separator-geometry: Word's default continued footnote uses
-    // the ordinary story. Keep §17.11.9 listed continuation stories eligible
-    // even when their content needs the scalar band fallback.
     let continuation_listed = continuation_separator
         .and_then(|node| attr_w(node, "id"))
         .and_then(|id| note_id_value(&id))
         .is_some_and(|id| special_references.contains(&id));
-    selected_stories.footnote_continuation_uses_separator =
-        element_name == "footnote" && !continuation_listed;
-
     // A missing role takes a Normal-style default line, without Normal's
     // space after. A continuation without a selected story takes the full mark.
     let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
@@ -2825,7 +2819,44 @@ fn parse_notes(
         selected_stories.continuation_separator,
         selected_stories.continuation_separator_story,
     ) = story(continuation_separator, "continuationSeparator");
+    // word-note-separator-geometry: Word uses the ordinary separator for
+    // continued footnotes with an unlisted role or a bare continuation mark.
+    // The listed Windows control with a plain caption after the mark also
+    // uses the ordinary story. Richer listed stories keep their own role.
+    selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
+        && (!continuation_listed
+            || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
     (out, selected_stories)
+}
+
+fn is_plain_footnote_continuation_story(node: roxmltree::Node<'_, '_>) -> bool {
+    let named = |node: roxmltree::Node<'_, '_>, name| {
+        is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == name
+    };
+    let mut blocks = node.children().filter(roxmltree::Node::is_element);
+    let Some(paragraph) = blocks.next() else {
+        return false;
+    };
+    if !named(paragraph, "p") || blocks.next().is_some() {
+        return false;
+    }
+    let mut runs = paragraph.children().filter(roxmltree::Node::is_element);
+    let Some(marker_run) = runs.next() else {
+        return false;
+    };
+    let mut marker = marker_run.children().filter(roxmltree::Node::is_element);
+    named(marker_run, "r")
+        && marker
+            .next()
+            .is_some_and(|node| named(node, "continuationSeparator"))
+        && marker.next().is_none()
+        && runs.all(|run| {
+            named(run, "r")
+                && run
+                    .children()
+                    .filter(roxmltree::Node::is_element)
+                    .all(|child| named(child, "t"))
+        })
 }
 
 /// Selected special story facts of one note part. A supported single
