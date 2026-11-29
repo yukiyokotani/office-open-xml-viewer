@@ -2436,7 +2436,7 @@ fn padded_oversized_rfc_tag_is_normalized_once_not_per_resolution() {
     });
     let normalized = crate::style::RFC_TAG_NORMALIZATIONS.with(|count| count.get()) - before;
     // One style, one normalization, however many paragraphs inherit it.
-    assert!(normalized >= 1 && normalized <= 2, "{normalized}");
+    assert!((1..=2).contains(&normalized), "{normalized}");
     let paragraphs = paragraphs(&document.body);
     assert_eq!(paragraphs.len(), 64);
 }
