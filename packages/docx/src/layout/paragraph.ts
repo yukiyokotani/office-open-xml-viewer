@@ -7900,6 +7900,14 @@ function projectAcquiredParagraph(
         // The outer horizontal strokes sit outside the shading box. Side
         // strokes reach their outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
+        const treatment = retainedBorderTreatment(edge.style, edge.width);
+        // Flow reserves the whole horizontal pattern. Side rails keep their
+        // authored span about the existing inline border position.
+        const paragraphBandPt = !options.frameGroupMember
+          && (edge.style === 'single' || edge.style === 'thick'
+            || treatment.style === 'double' || treatment.style === 'compound')
+          ? horizontal ? paragraphBorderStrokeOutsetPt(edge) : edge.width
+          : undefined;
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
@@ -7915,7 +7923,8 @@ function projectAcquiredParagraph(
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
-          ...retainedBorderTreatment(edge.style, edge.width),
+          ...treatment,
+          ...(paragraphBandPt !== undefined ? { paragraphBandPt } : {}),
           ...(wave ? { wave } : {}),
         }];
       })

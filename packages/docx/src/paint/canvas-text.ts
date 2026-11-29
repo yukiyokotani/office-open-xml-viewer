@@ -10,7 +10,7 @@ import type { CanvasPaintContext } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
 import { paintRetainedResource } from './canvas-resource.js';
 import { paintTableLayout } from './canvas-table.js';
-import { oneDevicePixelCssWidth, paintStrokeSegment } from './canvas-border.js';
+import { oneDevicePixelCssWidth, paintParagraphBorders, paintStrokeSegment } from './canvas-border.js';
 import {
   composeAffine,
   scaleAffine,
@@ -513,15 +513,8 @@ function paintParagraphContents(node: ParagraphLayout, clipContext: CanvasPaintC
       start = end;
     }
   }
-  // Keep authored paragraph-border geometry in retained layout, while matching
-  // Word's raster treatment of subpixel rules with at least one device pixel
-  // of coverage. Text decorations and run borders retain their own widths.
-  if (node.borders.length > 0) clipped(() => {
-    const paragraphBorderMinimumCssWidthPx = oneDevicePixelCssWidth(context);
-    for (const border of node.borders) {
-      paintStrokeSegment(border, context, paragraphBorderMinimumCssWidthPx);
-    }
-  });
+  // Paragraph borders own their rail geometry and device-pixel hairline minimum.
+  if (node.borders.length > 0) clipped(() => paintParagraphBorders(node.borders, context));
   // Placeholders of escaping VML pictures are drawings of their line.
   const escapingDrawingIds = new Set(cellClip ? node.lines.flatMap((line) => line.placements.flatMap(
     (placement) => placement.kind === 'drawing' && placement.escapesCellClip ? [placement.drawingId] : [],

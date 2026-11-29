@@ -4,7 +4,7 @@ import type {
   CanvasPaintContext,
   PaintCanvas2D,
 } from './types.js';
-import { paintStrokeSegment } from './canvas-border.js';
+import { paintParagraphBorders, paintStrokeSegment } from './canvas-border.js';
 
 function recordingContext(operations: unknown[]): PaintCanvas2D {
   return {
@@ -177,15 +177,64 @@ describe('retained Canvas border paint', () => {
     expect(fills[0]?.[4]).toBeLessThan(fills[1]?.[4] as number);
     expect(operations).not.toContainEqual(['stroke', 3]);
   });
+
+  it.each([
+    ['single', 'solid', 2, [2]],
+    ['double', 'double', 6, [2, 2]],
+    ['triple', 'compound', 10, [2, 2, 2]],
+    ['thinThickSmallGap', 'compound', 3.5, [1.75, 0.875]],
+  ] as const)('fills the %s band and joins each rail at all four corners', (authoredStyle, style, bandPt, widths) => {
+    const operations: unknown[] = [];
+    const context: CanvasPaintContext = {
+      ctx: recordingContext(operations), scale: 1, dpr: 1, resources: { paint() {} },
+    };
+    const box = { left: 20, right: 66, top: 15, bottom: 38 };
+    const band = { color: '#123456', widthPt: 2, authoredStyle, style };
+    const sideBandPt = 2;
+    const top = box.top - bandPt / 2;
+    const bottom = box.bottom + bandPt / 2;
+    paintParagraphBorders([
+      { ...band, paragraphBandPt: bandPt, edge: 'top', from: { xPt: box.left, yPt: top }, to: { xPt: box.right, yPt: top } },
+      { ...band, paragraphBandPt: bandPt, edge: 'bottom', from: { xPt: box.left, yPt: bottom }, to: { xPt: box.right, yPt: bottom } },
+      { ...band, paragraphBandPt: sideBandPt, edge: 'left', from: { xPt: box.left, yPt: box.top - bandPt }, to: { xPt: box.left, yPt: box.bottom + bandPt } },
+      { ...band, paragraphBandPt: sideBandPt, edge: 'right', from: { xPt: box.right, yPt: box.top - bandPt }, to: { xPt: box.right, yPt: box.bottom + bandPt } },
+    ], context);
+
+    const fills = operations.filter((operation) =>
+      Array.isArray(operation) && operation[0] === 'fillRect');
+    expect(fills).toHaveLength(widths.length * 4);
+    const gapPt = widths.length === 1 ? 0 : (bandPt - widths.reduce((a, b) => a + b, 0)) / (widths.length - 1);
+    let insetPt = 0;
+    for (const railPt of widths) {
+      const left = box.left - sideBandPt / 2 + insetPt * sideBandPt / bandPt;
+      const right = box.right + sideBandPt / 2 - insetPt * sideBandPt / bandPt;
+      const top = box.top - bandPt + insetPt;
+      const bottom = box.bottom + bandPt - insetPt;
+      const sideRailPt = railPt * sideBandPt / bandPt;
+      expect(fills).toEqual(expect.arrayContaining([
+        ['fillRect', expect.closeTo(left), top, expect.closeTo(right - left), railPt],
+        ['fillRect', expect.closeTo(left), bottom - railPt, expect.closeTo(right - left), railPt],
+        ['fillRect', expect.closeTo(left), top, expect.closeTo(sideRailPt), bottom - top],
+        ['fillRect', expect.closeTo(right - sideRailPt), top, expect.closeTo(sideRailPt), bottom - top],
+      ]));
+      insetPt += railPt + gapPt;
+    }
+  });
 });
 
 describe('paragraph wave borders (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
-  const tracePoints = (segment: BorderSegment) => {
+  const tracePoints = (segment: BorderSegment, surface?: {
+    width: number; height: number; transform: DOMMatrix2DInit;
+  }) => {
     const points: Array<readonly [number, number]> = [];
     const widths: number[] = [];
     const ctx = recordingContext([]);
     ctx.moveTo = (x: number, y: number) => { points.push([x, y]); };
-    ctx.lineTo = (x: number, y: number) => { points.push([x, y]); };
+    ctx.lineTo = (x: number, y: number) => {
+      if (points.length > 4096) throw new Error('Wave exceeded its path budget');
+      points.push([x, y]);
+    };
+    if (surface) Object.assign(ctx, { canvas: surface, getTransform: () => surface.transform });
     ctx.stroke = function stroke() { widths.push(this.lineWidth); };
     paintStrokeSegment(segment, { ctx, scale: 1, dpr: 1, resources: { paint() {} } });
     return { points, widths };
@@ -215,5 +264,29 @@ describe('paragraph wave borders (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () =
     // Each row is half the band: the outer row spans the left half only.
     expect(across.slice(0, 3)).toEqual([20 - 2.625 + 0.1875, 20 - 0.1875, 20 - 2.625 + 0.1875].map((x) => x));
     expect(points.map(([, y]) => y).slice(0, 3)).toEqual([0, 2.625, 5.25]);
+  });
+
+  it.each([-1e12, -1e17])('clips a wave starting at %spt on a rotated surface without restarting its phase', (startPt) => {
+    const { points } = tracePoints(
+      waveSegment({ xPt: startPt, yPt: 10 }, { xPt: 20, yPt: 10 }, 'wave', 1, 3),
+      { width: 100, height: 32, transform: { a: 0, b: 2, c: -2, d: 0, e: 50, f: 0 } },
+    );
+    expect(points.length).toBeLessThan(12);
+    // The device y range 0..32 maps to local x = 0..16. The original
+    // origin puts valleys at x = 2, 8 and 14 and peaks at x = 5 and 11.
+    expect(points).toEqual(expect.arrayContaining([[2, 8.6875], [5, 11.3125], [14, 8.6875]]));
+  });
+
+  it('falls back to one hairline when the visible double wave exceeds the vertex budget', () => {
+    const { points, widths } = tracePoints(
+      waveSegment({ xPt: 0, yPt: 10 }, { xPt: 1e12, yPt: 10 }, 'doubleWave', 1, 5.25),
+      { width: 20000, height: 32, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } },
+    );
+    expect(widths).toEqual([0.375]);
+    expect(points).toHaveLength(2);
+    expect(points[0]).toEqual([0, 10]);
+    expect(points[1]![0]).toBeGreaterThanOrEqual(20000);
+    expect(points[1]![0]).toBeLessThan(20010);
+    expect(points[1]![1]).toBe(10);
   });
 });

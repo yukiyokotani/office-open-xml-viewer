@@ -13,6 +13,9 @@ export interface PaintPageOptions {
 }
 
 export interface PaintCanvas2D {
+  /** Native backing surface and transform, optional on recording contexts. */
+  readonly canvas?: Readonly<{ width: number; height: number }>;
+  getTransform?(): Matrix2DData;
   globalAlpha: number;
   fillStyle: string | CanvasGradient | CanvasPattern;
   strokeStyle: string | CanvasGradient | CanvasPattern;

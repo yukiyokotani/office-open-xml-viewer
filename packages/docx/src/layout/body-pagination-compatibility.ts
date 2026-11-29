@@ -473,7 +473,9 @@ export function wordVerticalRlFinalLineAdmissionExtentPt(input: Readonly<{
   if (input.paragraph.shading) return input.logicalLineBoxExtentPt;
   for (const border of input.paragraph.borders) {
     const flowEdge = border.edge === 'top' || border.edge === 'between' || border.edge === 'bottom';
-    const strokeExtentPt = flowEdge ? paragraphBorderSegmentHalfExtentPt(border) : border.widthPt / 2;
+    // Full-band side rails already end at the outer edge of the joined box.
+    const strokeExtentPt = flowEdge ? paragraphBorderSegmentHalfExtentPt(border)
+      : border.paragraphBandPt !== undefined ? 0 : border.widthPt / 2;
     visibleEnds.push(border.from.yPt + strokeExtentPt, border.to.yPt + strokeExtentPt);
   }
   if (input.paragraph.paragraphMark && !input.paragraph.paragraphMark.hidden) {

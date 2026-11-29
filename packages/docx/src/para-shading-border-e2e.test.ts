@@ -14,19 +14,19 @@ import type {
 // edges must meet its retained top and bottom border segments.
 
 interface FillRectCall { x: number; y: number; w: number; h: number; fillStyle: string; }
-interface HStroke { y: number; strokeStyle: string; }
+interface HorizontalBorder { top: number; bottom: number; color: string; }
 
 function makeRecordingCanvas(): {
   canvas: HTMLCanvasElement;
   fillRects: FillRectCall[];
-  hStrokes: HStroke[];
+  horizontalBorders: HorizontalBorder[];
   textBaselines: number[];
 } {
   let font = '10px serif';
   let fillStyle = '#000';
   let strokeStyle = '#000';
   const fillRects: FillRectCall[] = [];
-  const hStrokes: HStroke[] = [];
+  const horizontalBorders: HorizontalBorder[] = [];
   const textBaselines: number[] = [];
   // Pending path points for the current beginPath..stroke cycle. We only care
   // about axis-aligned HORIZONTAL segments (y1 === y2), which is how a paragraph
@@ -57,13 +57,15 @@ function makeRecordingCanvas(): {
       // Record every horizontal segment (consecutive points sharing a y).
       for (let i = 1; i < path.length; i++) {
         if (path[i].y === path[i - 1].y) {
-          hStrokes.push({ y: path[i].y, strokeStyle });
+          const y = path[i].y;
+          horizontalBorders.push({ top: y - this.lineWidth / 2, bottom: y + this.lineWidth / 2, color: strokeStyle });
         }
       }
     },
     fill() {},
     fillRect(x: number, y: number, w: number, h: number) {
       fillRects.push({ x, y, w, h, fillStyle });
+      if (w > h) horizontalBorders.push({ top: y, bottom: y + h, color: fillStyle });
     },
     strokeRect() {}, clip() {}, rect() {}, scale() {}, translate() {},
     setLineDash() {}, clearRect() {}, arc() {}, quadraticCurveTo() {},
@@ -77,7 +79,7 @@ function makeRecordingCanvas(): {
     globalAlpha: 1, lineCap: 'butt' as CanvasLineCap, lineJoin: 'miter' as CanvasLineJoin,
   };
   const canvas = { width: 0, height: 0, style: {} as Record<string, string>, getContext: () => ctx };
-  return { canvas: canvas as unknown as HTMLCanvasElement, fillRects, hStrokes, textBaselines };
+  return { canvas: canvas as unknown as HTMLCanvasElement, fillRects, horizontalBorders, textBaselines };
 }
 
 // A single edge: `single` style, distinct color, and space 0 so the shading rect
@@ -131,7 +133,7 @@ function docOf(...paras: DocParagraph[]): DocxDocumentModel {
 
 describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', () => {
   it('the drawn shading rect bottom coincides with the drawn bottom border (multi-line)', async () => {
-    const { canvas, fillRects, hStrokes, textBaselines } = makeRecordingCanvas();
+    const { canvas, fillRects, horizontalBorders, textBaselines } = makeRecordingCanvas();
     // Many short words wrap to several retained lines at PAGE_WIDTH=120.
     const text = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt';
     await renderDocumentToCanvas(docOf(borderedShadedPara(text)), canvas, 0, {
@@ -148,12 +150,11 @@ describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', (
     const shading = shadingRects[0];
     expect(shading.h).toBeGreaterThan(0);
 
-    // The bottom border is the bottom-most horizontal stroke painted in the
-    // border color (top border is at the same-color stroke with the SMALLEST y).
-    const borderStrokes = hStrokes.filter((s) => s.strokeStyle === `#${BORDER_COLOR}`);
-    expect(borderStrokes.length).toBeGreaterThanOrEqual(2); // at least top + bottom
-    const bottomBorderY = Math.max(...borderStrokes.map((s) => s.y));
-    const topBorderY = Math.min(...borderStrokes.map((s) => s.y));
+    const borderRails = horizontalBorders.filter((border) => border.color === `#${BORDER_COLOR}`);
+    expect(borderRails).toHaveLength(2);
+    const [topBorder, bottomBorder] = borderRails.sort((a, b) => a.top - b.top);
+    const topBorderY = topBorder.bottom;
+    const bottomBorderY = bottomBorder.top;
 
     // Axis-aligned strokes can receive a sub-pixel device snap, so allow less
     // than one pixel while requiring both shading edges to meet their borders.

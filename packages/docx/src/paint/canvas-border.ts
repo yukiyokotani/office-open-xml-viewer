@@ -14,14 +14,8 @@ import type { CanvasPaintContext } from './types.js';
 
 type CompoundBand = Readonly<{ offsetDev: number; widthDev: number }>;
 
-/** ECMA-376 §17.18.2 names the ordered thin/thick rails and gap class. The
- * token supplies relative band weights; device-pixel flooring keeps every
- * authored rail and gap visible at small zoom levels. */
-function compoundBorderBands(
-  authoredStyle: string,
-  widthDev: number,
-  dpr: number,
-): Readonly<{ bands: readonly CompoundBand[]; spanDev: number }> | null {
+/** ECMA-376 §17.18.2 names the ordered thin/thick rails and gap class. */
+function compoundBorderWeights(authoredStyle: string) {
   const triple = authoredStyle === 'triple';
   const match = /^(thinThick|thickThin|thinThickThin)(Small|Medium|Large)Gap$/.exec(authoredStyle);
   if (!triple && !match) return null;
@@ -31,6 +25,18 @@ function compoundBorderBands(
         : [1, 2, 1];
   const gapWeight = triple || match?.[2] === 'Small' ? 1
     : match?.[2] === 'Medium' ? 2 : 3;
+  return { railWeights, gapWeight };
+}
+
+/** Device-pixel flooring keeps authored cell rails and gaps visible at small zoom levels. */
+function compoundBorderBands(
+  authoredStyle: string,
+  widthDev: number,
+  dpr: number,
+): Readonly<{ bands: readonly CompoundBand[]; spanDev: number }> | null {
+  const weights = compoundBorderWeights(authoredStyle);
+  if (!weights) return null;
+  const { railWeights, gapWeight } = weights;
   const totalWeight = railWeights.reduce((sum, weight) => sum + weight, 0)
     + gapWeight * (railWeights.length - 1);
   const unitDev = widthDev / totalWeight;
@@ -159,6 +165,86 @@ export function oneDevicePixelCssWidth(
   return 1 / context.dpr;
 }
 
+type ParagraphRail = Readonly<{ outerPt: number; innerPt: number }>;
+
+function paragraphBorderIsHorizontal(edge: BorderSegment['edge']): boolean {
+  return edge === 'top' || edge === 'bottom' || edge === 'between';
+}
+
+function paragraphBorderRails(border: BorderSegment, minimumWidthPt: number): readonly ParagraphRail[] {
+  const bandPt = border.paragraphBandPt;
+  if (!(bandPt && bandPt > 0)) return [];
+  const { railWeights, gapWeight } = compoundBorderWeights(border.authoredStyle)
+    ?? (border.style === 'double' ? { railWeights: [1, 1], gapWeight: 1 } : { railWeights: [1], gapWeight: 0 });
+  const thicknessPt = railWeights.length === 1 ? Math.max(bandPt, minimumWidthPt) : bandPt;
+  const horizontal = paragraphBorderIsHorizontal(border.edge);
+  const centrePt = horizontal ? border.from.yPt : border.from.xPt;
+  const inward = border.edge === 'bottom' || border.edge === 'right' ? -1 : 1;
+  const outerPt = centrePt - inward * thicknessPt / 2;
+  const unitPt = thicknessPt / (railWeights.reduce((sum, weight) => sum + weight, 0)
+    + gapWeight * (railWeights.length - 1));
+  let offset = 0;
+  // ST_Border orders thin/thick rails inside-out. Follow the band from the
+  // outside in so the rail order mirrors across the box.
+  return [...railWeights].reverse().map((weight) => {
+    const rail = {
+      outerPt: outerPt + inward * offset * unitPt,
+      innerPt: outerPt + inward * (offset + weight) * unitPt,
+    };
+    offset += weight + gapWeight;
+    return rail;
+  });
+}
+
+/** Paint flow paragraph rails at their retained thickness. Corresponding rails
+ * extend to each other's outside edge, closing the corner while preserving
+ * the gaps. An edge with a different rail count meets the whole band. */
+export function paintParagraphBorders(borders: readonly BorderSegment[], context: CanvasPaintContext): void {
+  const minimumCssWidthPx = oneDevicePixelCssWidth(context);
+  const minimumWidthPt = minimumCssWidthPx / context.scale;
+  const rails = new Map(borders.map((border) => [border.edge, paragraphBorderRails(border, minimumWidthPt)]));
+  for (const border of borders) {
+    const bands = rails.get(border.edge) ?? [];
+    const horizontal = paragraphBorderIsHorizontal(border.edge);
+    const startRails = border.edge === 'between' ? undefined : rails.get(horizontal ? 'left' : 'top');
+    const endRails = border.edge === 'between' ? undefined : rails.get(horizontal ? 'right' : 'bottom');
+    if (!bands.length || (bands.length === 1 && !startRails?.length && !endRails?.length)) {
+      paintStrokeSegment(border, context, minimumCssWidthPx);
+      continue;
+    }
+    context.ctx.fillStyle = border.color;
+    for (const [index, band] of bands.entries()) {
+      const corner = (adjacent: readonly ParagraphRail[] | undefined, fallbackPt: number): number =>
+        adjacent?.[adjacent.length === bands.length ? index : 0]?.outerPt ?? fallbackPt;
+      const startPt = corner(startRails, horizontal ? border.from.xPt : border.from.yPt);
+      const endPt = corner(endRails, horizontal ? border.to.xPt : border.to.yPt);
+      if (endPt <= startPt) continue;
+      const acrossPt = Math.min(band.outerPt, band.innerPt);
+      const railPt = Math.abs(band.outerPt - band.innerPt);
+      if (horizontal) context.ctx.fillRect(startPt, acrossPt, endPt - startPt, railPt);
+      else context.ctx.fillRect(acrossPt, startPt, railPt, endPt - startPt);
+    }
+  }
+}
+
+const MAX_PARAGRAPH_WAVE_VERTICES = 4096;
+
+function canvasWaveExtent(context: CanvasPaintContext, horizontal: boolean): readonly [number, number] {
+  const { ctx } = context;
+  const transform = ctx.getTransform?.();
+  if (!ctx.canvas || !transform) return [-Infinity, Infinity];
+  const { width, height } = ctx.canvas;
+  // Inverse-transform the backing-store rectangle. Its local bounding box
+  // is conservative under rotation and shear, and Canvas still clips ink.
+  const corners = [
+    { xPt: 0, yPt: 0 }, { xPt: width, yPt: 0 },
+    { xPt: 0, yPt: height }, { xPt: width, yPt: height },
+  ].map((point) => inverseMapAffinePoint(transform, point));
+  const axis = corners.map((point) => horizontal ? point?.xPt : point?.yPt);
+  if (!axis.every((pt): pt is number => pt !== undefined && Number.isFinite(pt))) return [-Infinity, Infinity];
+  return [Math.min(...axis), Math.max(...axis)];
+}
+
 /** A paragraph wave border (`BorderSegment.wave`): `rows` zigzags stacked
  * across a band centred on the axis-aligned segment, each filling its row
  * with a hairline that crosses the row once per row height along the
@@ -177,20 +263,40 @@ function paintParagraphWave(
   const centrePt = horizontal ? from.yPt : from.xPt;
   const rowPt = wave.bandPt / wave.rows;
   if (!(rowPt > 0) || endPt <= startPt) return;
+  const [visibleStartPt, visibleEndPt] = canvasWaveExtent(context, horizontal);
+  // Leave the last turn outside the surface so a generated endpoint cannot
+  // change the join of a visible vertex.
+  const overscanPt = rowPt + hairlinePt;
+  const clippedStartPt = Math.max(startPt, visibleStartPt - overscanPt);
+  const clippedEndPt = Math.min(endPt, visibleEndPt + overscanPt);
+  if (!(clippedEndPt > clippedStartPt)) return;
+  const lengthPt = clippedEndPt - clippedStartPt;
   const amplitudePt = Math.max(0, rowPt - hairlinePt) / 2;
-  const steps = Math.ceil((endPt - startPt) / rowPt);
   ctx.lineWidth = hairlinePt;
   ctx.setLineDash([]);
   ctx.beginPath();
+  if (!(wave.rows * (Math.ceil(lengthPt / rowPt) + 2) <= MAX_PARAGRAPH_WAVE_VERTICES)) {
+    // A huge surface or a zoomed-out transform can still show too many
+    // periods. Keep the rule visible with one stroke at the band centre.
+    ctx.moveTo(horizontal ? clippedStartPt : centrePt, horizontal ? centrePt : clippedStartPt);
+    ctx.lineTo(horizontal ? clippedEndPt : centrePt, horizontal ? centrePt : clippedEndPt);
+    ctx.stroke();
+    return;
+  }
+  const periodPt = 2 * rowPt;
+  // Reduce both coordinates first so subtracting a huge origin cannot erase
+  // the fractional phase at the visible edge.
+  const phaseDeltaPt = (clippedStartPt % periodPt - startPt % periodPt) % periodPt;
+  const startPhasePt = phaseDeltaPt < 0 ? phaseDeltaPt + periodPt : phaseDeltaPt;
+  const firstTurnPt = rowPt - startPhasePt % rowPt;
+  const steps = Math.max(0, Math.ceil((lengthPt - firstTurnPt) / rowPt)) + 1;
   for (let row = 0; row < wave.rows; row++) {
     const rowCentrePt = centrePt - wave.bandPt / 2 + rowPt * (row + 0.5);
     for (let step = 0; step <= steps; step++) {
-      const alongPt = Math.min(endPt, startPt + step * rowPt);
-      // The final vertex is cut at the segment end on the same slope.
-      const phase = (alongPt - startPt) / rowPt;
-      const k = Math.min(step, Math.floor(phase));
-      const sideAt = (index: number): number => (index % 2 === 0 ? -amplitudePt : amplitudePt);
-      const acrossPt = rowCentrePt + sideAt(k) + (sideAt(k + 1) - sideAt(k)) * (phase - k);
+      const offsetPt = step === 0 ? 0 : Math.min(lengthPt, firstTurnPt + (step - 1) * rowPt);
+      const alongPt = step === steps ? clippedEndPt : clippedStartPt + offsetPt;
+      const phase = ((startPhasePt + offsetPt) / rowPt) % 2;
+      const acrossPt = rowCentrePt - amplitudePt + 2 * amplitudePt * Math.min(phase, 2 - phase);
       const x = horizontal ? alongPt : acrossPt;
       const y = horizontal ? acrossPt : alongPt;
       if (step === 0) ctx.moveTo(x, y);

@@ -638,12 +638,12 @@ describe('layoutParagraph', () => {
   });
 
   it.each([
-    ['left', 30], ['right', 30], ['top', 32], ['between', 32], ['bottom', 32],
+    ['left', 29], ['right', 29], ['top', 32], ['between', 32], ['bottom', 32],
   ] as const)('uses the %s border extent for vertical-rl final-line admission', (edge, extent) => {
     const side = edge === 'left' || edge === 'right';
     const paragraph = layoutParagraph(input({
       borders: [{
-        edge, authoredStyle: 'double', style: 'double', widthPt: 2, color: '#000000',
+        edge, authoredStyle: 'double', style: 'double', widthPt: 2, paragraphBandPt: 6, color: '#000000',
         from: { xPt: 10, yPt: side ? 10 : 34 },
         to: { xPt: side ? 10 : 110, yPt: 34 },
       }],
@@ -690,7 +690,7 @@ describe('layoutParagraph', () => {
         top: { style: 'dotDash', width: 2, space: 0, color: '123456' },
         right: null,
         bottom: { style: 'double', width: 3, space: 0, color: '654321' },
-        left: null,
+        left: { style: 'double', width: 3, space: 0, color: '654321' },
         between: null,
       },
     } as unknown as DocParagraph;
@@ -701,8 +701,9 @@ describe('layoutParagraph', () => {
       authoredStyle: 'dotDash', style: 'dashed', dashPatternPt: [2, 4, 6, 4],
     });
     expect(node.borders.find((border) => border.edge === 'bottom')).toMatchObject({
-      authoredStyle: 'double', style: 'double', dashPatternPt: [],
+      authoredStyle: 'double', style: 'double', dashPatternPt: [], paragraphBandPt: 9,
     });
+    expect(node.borders.find((border) => border.edge === 'left')?.paragraphBandPt).toBe(3);
   });
 
   it('extends paragraph shading through visible border spacing', () => {
