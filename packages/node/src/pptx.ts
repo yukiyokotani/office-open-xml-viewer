@@ -5,7 +5,7 @@ import {
   OoxmlResourceLimitError,
   type OoxmlResourceUsageSnapshot,
 } from '@silurus/ooxml-core';
-import type { Presentation, Slide } from '@silurus/ooxml-pptx';
+import type { Presentation, Slide, TableRowHeightRule } from '@silurus/ooxml-pptx';
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
@@ -31,7 +31,7 @@ import type { OoxmlNodeSessionOptions } from './session-options.ts';
 import { toUint8 } from './input-normalization.ts';
 import type { NodeCanvasFactory, NodeCanvasLike } from './render.ts';
 import { createLazyWasmModule, resolveWasm } from './wasm-loader.ts';
-import { markParsedPptxSlide } from './pptx-parsed-slides.ts';
+import { applyTableRowHeightRule, markParsedPptxSlide } from './pptx-parsed-slides.ts';
 import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 
 const ABORT_MESSAGE = 'PPTX presentation session was aborted';
@@ -159,6 +159,9 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
      * chains are fully resolved (issue #1989). A model source passes false
      * and keeps the 0.89.7 theme or `defaultTextColor` fallback. */
     private readonly parsedTextChain = true,
+    /** Row sizing of the source option that claimed the input, applied to
+     * every table of the slides (applyTableRowHeightRule). */
+    private readonly tableRowHeightRule: TableRowHeightRule | undefined = undefined,
   ) {
     this.slideCount = bootstrap.slideCount;
     this.slideWidth = bootstrap.slideWidth;
@@ -264,6 +267,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
         this.metrics.observeUsage(this.usage);
         this.consumedSlides = index + 1;
         if (this.parsedTextChain) markParsedPptxSlide(slide);
+        if (this.tableRowHeightRule) applyTableRowHeightRule(slide, this.tableRowHeightRule);
         yield slide;
       }
     } catch (error) {

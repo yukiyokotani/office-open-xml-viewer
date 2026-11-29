@@ -1,10 +1,11 @@
 import { StaticCanvasRenderDispatcher } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import type { VisibleWindow } from '@silurus/ooxml-core/internal/virtual-scroll';
 import type { HyperlinkTarget } from '@silurus/ooxml-core';
-import type { PptxPresentation } from './presentation';
+import { viewerRenders, type PptxPresentation } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
 import type { PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
+import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { DimOptions } from './types';
 
 export interface MediaSlot {
@@ -17,6 +18,8 @@ export interface MediaSlot {
   mediaInteractive: boolean;
   presentationGeneration: number;
   presentationHandle: PresentationHandle | null;
+  /** Table extents of the render the slot shows (table-hit-extents.ts). */
+  tableExtents: { slide: number; extents: TableExtents | undefined } | undefined;
 }
 
 interface MediaHooks<Slot extends MediaSlot> {
@@ -60,7 +63,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    return presentation.presentSlide(slot.canvas, i, {
+    return viewerRenders.presentSlide(presentation, slot.canvas, i, {
       width, dpr, imageResources: this.hooks.imageResources(),
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
@@ -75,6 +78,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       }
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
+      slot.tableExtents = { slide: i, extents: renderExtentsOf(slot.canvas) };
       if (wantOverlay && slot.textLayer) {
         buildPptxTextLayer(slot.textLayer, runs, Math.round(width),
           Math.round(this.hooks.height()), this.hooks.hyperlinkHandler(), i);
@@ -119,7 +123,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    void presentation.presentSlide(spare, i, {
+    void viewerRenders.presentSlide(presentation, spare, i, {
       width, dpr,
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
@@ -141,6 +145,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       slot.dispatcher = new StaticCanvasRenderDispatcher(spare, false);
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
+      slot.tableExtents = { slide: i, extents: renderExtentsOf(spare) };
       oldHandle?.destroy();
       if (slot.textLayer) {
         this.hooks.clearTextPreview(slot.textLayer);

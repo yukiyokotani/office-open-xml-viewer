@@ -33,12 +33,14 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelText } from '../data-label-content.js';
+import { effectiveDataLabelLabel } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
 
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
+import { localizedCategoryText } from '../chart-number-format.js';
+import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 import { resolveDataLabelPlacement, type DataLabelRect } from '../data-label-layout.js';
 
@@ -74,6 +76,14 @@ import { paintClassicDataPointPath, paintClassicDataPointRect } from '../shared/
  * These are intentional fidelity limits, not Office guarantees. No label-frame
  * padding, arbitrary backgrounds or automatic collision equivalence is claimed. */
 const LEGACY_PIE_INSIDE_END_RADIUS_FRAC = 0.88;
+
+/** Provenance of the category list a pie paints: the series' own non-empty
+ * list, else the chart's, as `renderPieChart` chooses it. */
+function pieCategoriesNumeric(chart: ChartModel, series: ChartSeries): boolean | undefined {
+  return series.categories && series.categories.length > 0
+    ? series.categoriesNumeric
+    : sharedCategoriesNumeric(chart.categoriesNumeric, series);
+}
 
 function pieInsideLabelRadius(position: string, innerR: number, outerR: number): number {
   if (position === 'ctr' || innerR > 0.01) return (innerR + outerR) / 2;
@@ -297,6 +307,7 @@ export function renderPieChart(
   const { x, y, w, h } = r;
   const s = chart.series[0]; if (!s) return;
   const cats = (s.categories && s.categories.length > 0) ? s.categories : chart.categories;
+  const catsNumeric = pieCategoriesNumeric(chart, s);
   const vals = s.values.map(v => Math.abs(v ?? 0));
   const total = vals.reduce((a, b) => a + b, 0);
   if (total === 0) return;
@@ -305,7 +316,7 @@ export function renderPieChart(
     && chart.series.length > 1;
   const legendChart: ChartModel = seriesLegend
     ? chart
-    : { ...chart, series: [{ ...s, categories: cats }] };
+    : { ...chart, series: [{ ...s, categories: cats, categoriesNumeric: catsNumeric }] };
 
   // Shared frame (radial form). Pie uses title pads 0.035 / 0.035; its legend
   // labels categories (one row per slice) so it reserves a wider 0.28 side band
@@ -528,7 +539,7 @@ function drawPieRichLabels(
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(
-    { ...chart, series: [{ ...s, categories: cats }] },
+    { ...chart, series: [{ ...s, categories: cats, categoriesNumeric: pieCategoriesNumeric(chart, s) }] },
     ptToPx,
   );
   const calloutIndices = new Set<number>();
@@ -589,13 +600,13 @@ function drawPieRichLabels(
     // override text) wins outright; otherwise compose from the resolved flags.
     // Positioning is handled below (§21.2.2.48 `dLblPos`). Percent is the
     // slice's share of the total.
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: (cats[i] ?? '').toString(),
+      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s)),
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
@@ -607,6 +618,7 @@ function drawPieRichLabels(
       separator: ov?.separator ?? def.separator,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const pos = ov?.position ?? def.position ?? 'bestFit';
     const outside = pos === 'outEnd';
@@ -628,7 +640,7 @@ function drawPieRichLabels(
       ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        text,
+        label,
         {
           kind: 'point',
           x: cx2 + Math.cos(midAngle) * automaticLabelR,
@@ -656,7 +668,7 @@ function drawPieRichLabels(
         : null;
       const lineHeight = sizePx * 1.15;
       const fittedLines = richBlock ? [] : fitStyledDataLabelLines(
-        text, Math.max(0, chartW - sizePx), Math.max(0, chartH - sizePx),
+        label, Math.max(0, chartW - sizePx), Math.max(0, chartH - sizePx),
         lineHeight, value => ctx.measureText(value).width, textStyle,
       );
       if (rich && !richBlock) continue;
@@ -711,7 +723,7 @@ function drawPieRichLabels(
     if (!sliceBounds) continue;
     drawBoundedDataLabelText(
       ctx,
-      text,
+      label,
       { kind: 'point', x: lx2, y: ly2, position: 'ctr' },
       sliceBounds,
       sizePx,
@@ -1063,13 +1075,13 @@ function drawPieCalloutLabels(
     const box = mergeChartLabelBoxes(ov?.labelBox, seriesBox);
     const position = ov?.position ?? def.position ?? 'bestFit';
 
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: (cats[i] ?? '').toString(),
+      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s)),
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
@@ -1082,6 +1094,7 @@ function drawPieCalloutLabels(
       defaultSeparator: '\n',
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const textStyle = effectiveDataLabelTextStyle(ov, def);
     const richOptions = customRichDataLabelOptions(
@@ -1104,7 +1117,7 @@ function drawPieCalloutLabels(
       : null;
     if (richOptions && !rich) continue;
     let lines = rich ? [] : fitStyledDataLabelLines(
-      text,
+      label,
       Math.max(0, boundsW - padLeft - padRight),
       Math.max(0, boundsH - padTop - padBottom),
       lineH,
@@ -1157,7 +1170,7 @@ function drawPieCalloutLabels(
       unrotatedH = boxH;
       if (!rich) {
         lines = fitStyledDataLabelLines(
-          text,
+          label,
           Math.max(0, boxW - padLeft - padRight - keyW - keyGap),
           Math.max(0, boxH - padTop - padBottom),
           lineH,
@@ -1194,7 +1207,7 @@ function drawPieCalloutLabels(
       if (!sliceBounds) continue;
       if (!rich) {
         lines = fitStyledDataLabelLines(
-          text,
+          label,
           Math.max(0, sliceBounds.w - padLeft - padRight - keyW - keyGap),
           Math.max(0, sliceBounds.h - padTop - padBottom),
           lineH,

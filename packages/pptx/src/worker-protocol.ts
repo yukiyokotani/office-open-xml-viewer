@@ -55,6 +55,9 @@ export type PptxWorkerRequest =
       /** Application-selected model source (LoadOptions.legacyPpt or odp). */
       source?: import('@silurus/ooxml-core').ModelSourceModuleDescriptor;
       sourceTransfer?: readonly Transferable[];
+      /** Row sizing for every table of the source's slides, from the option
+       *  that claimed the input (RenderContext.tableRowHeightRule). */
+      tableRowHeightRule?: import('./types').TableRowHeightRule;
       sourceOwnerUrl?: string;
       resourcePolicy: NormalizedOoxmlResourcePolicy;
       /** Resolved regional Han fallback. PPTX derives its font-preload set from
@@ -65,6 +68,8 @@ export type PptxWorkerRequest =
        *  region, and dropping it silently preloads the `jp` default while the
        *  renderer paints the resolved one. */
       cjkFallback: import('@silurus/ooxml-core').CjkLang;
+      /** Main thread's host locale for number symbols (core `adoptHostLocale`). */
+      hostLocale?: string;
       /** Font sources are configured: the parse worker's preflight also
        * collects the font-source demand facts and scalars, with the
        * collector imported from this absolute sidecar URL (`''`: none
@@ -116,6 +121,9 @@ export type RenderWorkerRequest =
       /** Application-selected model source (LoadOptions.legacyPpt or odp). */
       source?: import('@silurus/ooxml-core').ModelSourceModuleDescriptor;
       sourceTransfer?: readonly Transferable[];
+      /** Row sizing for every table of the source's slides, from the option
+       *  that claimed the input (RenderContext.tableRowHeightRule). */
+      tableRowHeightRule?: import('./types').TableRowHeightRule;
       sourceOwnerUrl?: string;
       resourcePolicy: NormalizedOoxmlResourcePolicy;
       /** Validated `LoadOptions.fonts` descriptors (plain, structured-clone
@@ -125,6 +133,8 @@ export type RenderWorkerRequest =
        * `useGoogleFonts`. */
       fonts?: readonly import('@silurus/ooxml-core/internal/font-sources').FontSourceDescriptor[];
       cjkFallback?: import('@silurus/ooxml-core').CjkLang;
+      /** Main thread's host locale for number symbols (core `adoptHostLocale`). */
+      hostLocale?: string;
       renderers?: WorkerRendererDescriptors;
       progressiveLayout?: boolean;
     }
@@ -156,6 +166,8 @@ export type RenderWorkerRequest =
       slideIndex: number;
       point: PptxSlidePoint;
       options: PptxElementContextOptions;
+      /** Table extents of the render the caller shows (table-hit-extents.ts). */
+      tableExtents?: [number, import('./renderer').TablePaintedExtent][];
     }
   | {
       kind: 'resolveElementBounds';
@@ -188,7 +200,12 @@ export type RenderWorkerResponse =
       partFailure?: PptxPartFailure;
       usage?: OoxmlResourceUsageSnapshot;
     }
-  | { kind: 'slideRendered'; id: number; bitmap: ImageBitmap; runs: PptxTextRunInfo[] }
+  | {
+      kind: 'slideRendered'; id: number; bitmap: ImageBitmap; runs: PptxTextRunInfo[];
+      /** Painted grids of the tables this completed paint drew taller than
+       *  authored, by element index (table-hit-extents.ts). */
+      tableExtents?: [number, import('./renderer').TablePaintedExtent][];
+    }
   | { kind: 'runsCollected'; id: number; runs: PptxTextRunInfo[] }
   | { kind: 'elementHit'; id: number; context: PptxElementContext | null }
   | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] };

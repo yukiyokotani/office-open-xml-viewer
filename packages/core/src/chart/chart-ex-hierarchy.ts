@@ -1,3 +1,4 @@
+import { localizedCategoryText } from './chart-number-format.js';
 import { MAX_CANVAS_CHART_POINTS } from './resource-limits.js';
 
 // The package parser already applies its XML-depth ceiling. Keep the same kind
@@ -35,7 +36,13 @@ export function hierarchyInputTooLarge(rows: readonly { path: readonly string[] 
 export function buildSunburstTree(
   rows: { path: string[]; size: number }[],
   preserveTerminalDuplicates = false,
+  /** `ChartModel.categoriesNumeric`: the provenance of the rows' labels when
+   * every row is a single label (a one-level source). Such a label paints
+   * its `.` as the host decimal separator (`localizedCategoryText`); nodes
+   * are still keyed by the label as stored, and a hierarchy is verbatim. */
+  labelsNumeric?: boolean,
 ): SunburstNode {
+  const numericLabels = labelsNumeric === true && rows.every(row => row.path.length <= 1);
   const root: SunburstNode = {
     label: '', layoutWeight: 0, value: 0, depth: -1, children: [], branchIndex: -1,
     labelIndex: -1, a0: 0, a1: 0,
@@ -62,7 +69,7 @@ export function buildSunburstTree(
       let child = preserveNode ? undefined : index.get(label);
       if (!child) {
         child = {
-          label,
+          label: numericLabels ? localizedCategoryText(label, true) : label,
           layoutWeight: 0,
           value: 0,
           depth,
