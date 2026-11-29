@@ -1010,9 +1010,8 @@ pub(crate) fn parse_shape(
     };
     let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme);
 
-    // A placeholder bound to a layout slot without a txBody is cut off from
-    // the master list styles (`LayoutPlaceholders::is_list_style_cut`): its
-    // text takes only its own formatting and the hard defaults.
+    // A layout slot without a txBody cuts off master inheritance for the
+    // properties gated by this flag. See `LayoutPlaceholders::is_list_style_cut`.
     let placeholder_inherits = ph_node.is_some() && !lph.is_list_style_cut(&ph_type, ph_idx);
 
     // Inherited defaults from layout/master for this placeholder type/idx
@@ -1180,6 +1179,14 @@ pub(crate) fn parse_shape(
             inherited_level_colors,
             inherited_level_run_properties,
             inherited_level_indents,
+            // Tabs follow the bound slot even when its missing txBody cuts
+            // off other list-style properties. Ordinary shapes take the
+            // presentation defaultTextStyle (PowerPoint PDF controls, #2376).
+            if ph_node.is_some() {
+                lph.lookup_level_tabs(&ph_type, ph_idx)
+            } else {
+                Some(&lph.default_text.tabs)
+            },
             &inherited_level_bullets,
             inherited_bold,
             inherited_italic,
@@ -2379,6 +2386,7 @@ pub(crate) fn parse_table(
         cols,
         rows,
         rtl,
+        row_height_rule: Default::default(),
     })
 }
 
@@ -2483,6 +2491,7 @@ fn parse_table_cell_with_chain(
             std::array::from_fn(|_| None),
             chain.clone(),
             table_text.indents,
+            Some(&table_text.tabs),
             &empty_level_bullets(),
             None,
             None,
@@ -4577,10 +4586,13 @@ mod style_ref_tests {
               <a:objectDefaults>
                 <a:spDef><a:spPr/><a:bodyPr wrap="none" vert="vert270" anchor="b" lIns="1371600"
                   tIns="1143000" rIns="685800" bIns="533400" numCol="2" rtlCol="1" spcFirstLastPara="1">
-                  <a:normAutofit fontScale="50000"/></a:bodyPr><a:lstStyle/></a:spDef>
+                  <a:normAutofit fontScale="50000"/></a:bodyPr>
+                  <a:lstStyle><a:lvl1pPr defTabSz="36pt"><a:tabLst><a:tab pos="100pt"/></a:tabLst></a:lvl1pPr></a:lstStyle>
+                </a:spDef>
                 <a:txDef><a:spPr/><a:bodyPr wrap="none" anchor="ctr" lIns="914400" tIns="0"
                   rIns="457200" bIns="381000" numCol="2" spcFirstLastPara="1"><a:spAutoFit/></a:bodyPr>
-                  <a:lstStyle/></a:txDef>
+                  <a:lstStyle><a:lvl1pPr defTabSz="40pt"><a:tabLst><a:tab pos="120pt"/></a:tabLst></a:lvl1pPr></a:lstStyle>
+                </a:txDef>
               </a:objectDefaults>
             </a:theme>"#,
         );
@@ -4642,6 +4654,8 @@ mod style_ref_tests {
                 (tb.num_col, tb.rtl_col, tb.spc_first_last_para),
                 (1, false, false)
             );
+            assert_eq!(tb.paragraphs[0].def_tab_sz, None);
+            assert!(tb.paragraphs[0].tab_stops.is_empty());
         }
 
         let cell = roxmltree::Document::parse(
@@ -4662,6 +4676,8 @@ mod style_ref_tests {
         );
         let tb = cell.text_body.expect("table cell text body");
         assert_eq!((tb.t_ins, tb.b_ins), (45_720, 45_720));
+        assert_eq!(tb.paragraphs[0].def_tab_sz, None);
+        assert!(tb.paragraphs[0].tab_stops.is_empty());
     }
 
     #[test]

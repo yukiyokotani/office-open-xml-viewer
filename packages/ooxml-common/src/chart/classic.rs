@@ -243,7 +243,9 @@ pub(super) fn parse_classic_impl(
     // bounded Office rules observed across 3/4-series stock charts, omitted
     // and explicit legacy styles, direct/noFill controls, and a substituted
     // dark-1 theme. Styles outside this observed set stay unresolved instead
-    // of receiving a guessed palette.
+    // of receiving a guessed palette; Style 48 was observed to give a
+    // different light/no-bar result and is the counterexample that keeps the
+    // set closed.
     let stock_has_decoration = stock_drop_lines.is_some()
         || stock_hi_low_lines == Some(true)
         || stock_up_down_bars == Some(true);
@@ -1378,20 +1380,57 @@ pub(super) fn parse_classic_impl(
     let first_series = ser_nodes.first().copied();
     let shared_category_formula =
         first_series.and_then(|series| external_reference_formula(series, category_tag));
-    let resolved_category_levels = first_series
-        .and_then(|series| collect_multi_level_str_cache(series, category_tag))
-        .or_else(|| {
-            shared_category_formula
-                .as_deref()
-                .and_then(|formula| references.resolve_string_levels(formula))
-        });
-    let categories: Vec<String> = resolved_category_levels
+    let authored_category_levels =
+        first_series.and_then(|series| collect_multi_level_str_cache(series, category_tag));
+    let category_levels_are_authored = authored_category_levels.is_some();
+    let mut resolved_levels_are_numbers = false;
+    let resolved_category_levels = authored_category_levels.or_else(|| {
+        let (levels, numbers) = shared_category_formula
+            .as_deref()
+            .and_then(|formula| references.resolve_string_levels_with_kind(formula))?;
+        resolved_levels_are_numbers = numbers;
+        Some(levels)
+    });
+    // The labels and the branch that supplies them are unchanged; each branch
+    // also states the provenance of the labels it returned
+    // (`ChartModel::categories_numeric`): a hierarchy (authored, resolved to
+    // several levels, or declared `multiLvlStrRef`) is text, a single
+    // resolved level is the worksheet range itself, and anything else is the
+    // first series' own source.
+    let CategorySourceLabels {
+        labels: categories,
+        numeric: categories_are_numeric,
+        // What the shared labels are apart from the first series' source
+        // being a hierarchy: a later numeric series over the same formula
+        // reuses these labels and may claim this provenance.
+        numeric_cells: shared_cells_are_numeric,
+    } = match resolved_category_levels
         .as_ref()
         .and_then(|levels| levels.first().cloned())
-        .or_else(|| {
-            first_series.and_then(|series| collect_string_source(series, category_tag, references))
-        })
-        .unwrap_or_default();
+    {
+        Some(labels) => {
+            let single_resolved_level = !category_levels_are_authored
+                && resolved_category_levels
+                    .as_ref()
+                    .is_some_and(|levels| levels.len() == 1);
+            let numeric_cells = single_resolved_level
+                && resolved_levels_are_numbers
+                && labels_carry_decimal_point(&labels);
+            CategorySourceLabels {
+                numeric: numeric_cells
+                    && !first_series
+                        .is_some_and(|series| source_is_multi_level(series, category_tag)),
+                numeric_cells,
+                labels,
+            }
+        }
+        None => first_series
+            .and_then(|series| {
+                collect_string_source_with_provenance(series, category_tag, references)
+            })
+            .unwrap_or_default(),
+    };
+    let categories_numeric = categories_are_numeric.then_some(true);
     let category_levels = resolved_category_levels.filter(|levels| levels.len() > 1);
     let category_source_hidden =
         first_series.and_then(|series| collect_source_hidden(series, category_tag, references));
@@ -1446,6 +1485,20 @@ pub(super) fn parse_classic_impl(
     // model without bound.
     let mut marker_paint_budget = MAX_CHART_MARKER_PAINT_COMPONENTS;
     let mut marker_paint_budget_exceeded = false;
+
+    // A secondary line appearing first owns the legacy shared category list.
+    // Also keep the first distinct primary column source's hierarchy so the
+    // column painter can recover its outer rows along with its inner labels.
+    let mut recover_primary_column_levels = first_series
+        .and_then(|series| series.parent())
+        .is_some_and(|group| {
+            group.tag_name().name() == "lineChart"
+                && plot_group_uses_secondary_axis.get(&group.id()) == Some(&true)
+        })
+        && matches!(
+            chart_type.as_str(),
+            "clusteredBar" | "stackedBar" | "stackedBarPct"
+        );
 
     let series: Vec<ChartSeries> = ser_nodes
         .iter()
@@ -1538,25 +1591,79 @@ pub(super) fn parse_classic_impl(
             // copies. `ChartSeries.categories = None` explicitly means to fall
             // back to `ChartModel.categories` (the shared TS contract). Authored
             // caches/literals and genuinely distinct formulas remain per-series.
-            let series_categories: Option<Vec<String>> = {
+            let mut series_category_outer_levels = None;
+            let (series_categories, series_categories_numeric) = {
                 let own_formula = external_reference_formula(*ser, own_category_tag);
                 let shares_chart_categories = own_category_tag == category_tag
                     && (series_position == 0
                         || (own_formula.is_some()
                             && own_formula.as_deref() == shared_category_formula.as_deref()));
                 if shares_chart_categories {
-                    None
+                    // Formula dedup reuses the shared labels without another
+                    // resolution, but not their provenance: a hierarchy
+                    // source stays text (`Some(false)` opts this series out
+                    // of the shared flag).
+                    // Likewise a numeric series after a hierarchy first
+                    // series claims the cells' numeric provenance the shared
+                    // flag left out (`Some(true)` opts it in).
+                    let own_is_hierarchy = source_is_multi_level(*ser, own_category_tag);
+                    let own_flag = if series_position == 0 {
+                        None
+                    } else if categories_numeric == Some(true) {
+                        own_is_hierarchy.then_some(false)
+                    } else {
+                        (shared_cells_are_numeric && !own_is_hierarchy).then_some(true)
+                    };
+                    (None, own_flag)
                 } else {
                     let has_own_source = ser.children().any(|node| {
                         node.is_element() && node.tag_name().name() == own_category_tag
                     });
-                    match collect_string_source(*ser, own_category_tag, references) {
-                        Some(own) if series_is_scatter_like || !own.is_empty() => Some(own),
-                        // A distinct scatter/bubble X source that cannot be
-                        // resolved must not inherit the first series' X values.
-                        // `Some([])` explicitly suppresses that fallback.
-                        None if series_is_scatter_like && has_own_source => Some(Vec::new()),
-                        _ => None,
+                    let recover_levels = recover_primary_column_levels
+                        && !use_secondary_axis
+                        && group.is_some_and(|owner| owner.tag_name().name() == "barChart");
+                    let levels = if recover_levels {
+                        collect_multi_level_str_cache(*ser, own_category_tag).or_else(|| {
+                            let source = child(*ser, own_category_tag)?;
+                            if has_authored_reference_data(source) {
+                                return None;
+                            }
+                            let formula = own_formula.as_deref()?;
+                            let (levels, _) =
+                                references.resolve_string_levels_with_kind(formula)?;
+                            (levels.len() > 1).then_some(levels)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(levels) = levels {
+                        let mut rows = levels.into_iter();
+                        let inner = rows.next();
+                        recover_primary_column_levels = false;
+                        series_category_outer_levels = Some(rows.collect());
+                        (inner, None)
+                    } else {
+                        let own = collect_string_source_with_provenance(
+                            *ser,
+                            own_category_tag,
+                            references,
+                        );
+                        if recover_levels && own.as_ref().is_some_and(|own| !own.labels.is_empty())
+                        {
+                            recover_primary_column_levels = false;
+                        }
+                        match own {
+                            Some(own) if series_is_scatter_like || !own.labels.is_empty() => {
+                                (Some(own.labels), own.numeric.then_some(true))
+                            }
+                            // A distinct scatter/bubble X source that cannot be
+                            // resolved must not inherit the first series' X values.
+                            // `Some([])` explicitly suppresses that fallback.
+                            None if series_is_scatter_like && has_own_source => {
+                                (Some(Vec::new()), None)
+                            }
+                            _ => (None, None),
+                        }
                     }
                 }
             };
@@ -2094,6 +2201,8 @@ pub(super) fn parse_classic_impl(
                 // path that currently consumes this separate color array.
                 data_label_colors: None,
                 categories: series_categories,
+                category_outer_levels: series_category_outer_levels,
+                categories_numeric: series_categories_numeric,
                 bubble_x_source_is_string,
                 bubble_sizes,
                 bubble_3d_group_default,
@@ -2502,6 +2611,7 @@ pub(super) fn parse_classic_impl(
             hidden: axis_is_deleted(ax),
             format_code,
             format_divisors: None,
+            format_locales: Vec::new(),
             number_format,
             display_units: parse_axis_display_units(ax, color_resolver),
             font_color: extract_axis_tick_label_color(ax, color_resolver)
@@ -2640,8 +2750,8 @@ pub(super) fn parse_classic_impl(
     // `<c:catAx>`/`<c:valAx>` so the scatter case — two `<c:valAx>`, no
     // `<c:catAx>` — resolves correctly: a `<c:valAx>` whose `<c:axPos val>` is
     // `b`/`t` is the horizontal (X) axis → cat-axis title; `l`/`r` is the
-    // vertical (Y) axis → val-axis title. A real `<c:catAx>` always feeds the
-    // cat-axis title. First title wins for each axis (matches the xlsx parser).
+    // vertical (Y) axis → val-axis title. First title wins among the axes that
+    // feed each primary title.
     let mut cat_axis_title: Option<String> = None;
     let mut cat_axis_title_size: Option<i32> = None;
     let mut cat_axis_title_bold: Option<bool> = None;
@@ -2664,10 +2774,25 @@ pub(super) fn parse_classic_impl(
     let mut val_axis_title_manual_layout: Option<ChartManualLayout> = None;
     let mut val_axis_title_text_vertical_inset_emu: Option<i64> = None;
     let mut val_axis_title_font_paint_authored: Option<bool> = None;
+    let horizontal_bars = matches!(
+        chart_type.as_str(),
+        "clusteredBarH" | "stackedBarH" | "stackedBarHPct"
+    );
     for ax in plot_area
         .children()
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "catAx" | "dateAx" | "valAx"))
     {
+        // Excel control, #2368: a visible secondary catAx owns its title
+        // even when the primary catAx has no title. Horizontal bars paint
+        // only primary axes, so keep their first-title fallback.
+        if !horizontal_bars
+            && ax.tag_name().name() == "catAx"
+            && Some(ax) == secondary_cat_ax
+            && Some(ax) != cat_ax
+            && secondary_cat_axis.as_ref().is_some_and(|axis| !axis.hidden)
+        {
+            continue;
+        }
         let is_cat = if matches!(ax.tag_name().name(), "catAx" | "dateAx") {
             true
         } else {
@@ -3163,6 +3288,7 @@ pub(super) fn parse_classic_impl(
         categories,
         category_source_hidden,
         category_levels,
+        categories_numeric,
         series,
         plot_groups: Some(plot_groups),
         vary_colors,
@@ -3271,6 +3397,7 @@ pub(super) fn parse_classic_impl(
         data_label_font_baseline: None,
         val_axis_format_code,
         val_axis_format_divisors: None,
+        val_axis_format_locales: Vec::new(),
         val_axis_number_format,
         val_axis_display_units,
         cat_axis_display_units,
@@ -3372,6 +3499,7 @@ pub(super) fn parse_classic_impl(
         val_axis_crosses_at,
         cat_axis_format_code,
         cat_axis_format_divisors: None,
+        cat_axis_format_locales: Vec::new(),
         cat_axis_number_format,
         cat_axis_min,
         cat_axis_max,

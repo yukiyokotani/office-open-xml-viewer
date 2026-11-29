@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { excelDateTimeSectionNameTexts } from '../excel-number-format.js';
+import { chartFormatSections, formatChartValWithCode } from '../chart/chart-number-format.js';
+import { excelDateTimeSectionNameTexts, formatExcelDateTime } from '../excel-number-format.js';
 import { verticalBracketFormSubstitute, verticalFormSubstitute } from '../text/vertical-orientation.js';
 import { CHART_SYNTHESIZED_TEXT, VERTICAL_PRESENTATION_FORMS, chartPaintTexts } from './chart-paint-texts.js';
 
@@ -30,6 +31,11 @@ describe('chart paint texts for font demand', () => {
     // Elision measures lone-surrogate prefixes as U+FFFD.
     expect(all.has(0xfffd)).toBe(true);
   });
+  it('adds the host locale number separators that value labels paint (#2346)', () => {
+    vi.stubGlobal('navigator', { language: 'fr-FR' });
+    const texts = chartPaintTexts({ chartType: 'bar', series: [{ name: 's', values: [1.5] }] }) as string[];
+    expect(texts.join('')).toContain('\u202f');
+  });
   it('adds the formatter name tables for every date section, as the formatter detects it', () => {
     const texts = (code: string) => chartPaintTexts({ chartType: 'line', valAxisFormatCode: code, series: [] }) as string[];
     for (const code of ['General', '0.00E+00', '#,##0;[Red]-#,##0', '"Items" 0', '0%', '\\d 0']) {
@@ -44,6 +50,32 @@ describe('chart paint texts for font demand', () => {
     // A format code under any key, including per-point category arrays.
     expect(chartPaintTexts({ chartType: 'line', series: [{ catFormatCodes: [null, '[$-411]gge'] }] }))
       .toEqual(expect.arrayContaining(['令和']));
+  });
+
+  it('demands the names painted by tagged and untagged chart date codes', () => {
+    const locale = 'de-DE';
+    const code = '[$-40C]mmmm;dddd';
+    const texts = chartPaintTexts({ chartType: 'line', catAxisFormatCode: code }, locale);
+    const month = formatExcelDateTime(46_351, '[$-40C]mmmm', false, locale);
+    const weekday = formatExcelDateTime(46_351, 'dddd', false, locale);
+    expect(texts).toEqual(expect.arrayContaining([month, weekday]));
+  });
+
+  it('demands projected names for the same code under different section locales', () => {
+    const axis = {
+      catAxisFormatCode: 'mmmm;dddd',
+      __catAxisFormatLocales: ['fr', 'ja'],
+    };
+    const locale = 'de-DE';
+    const metadata = chartFormatSections(axis, 'catAxisFormat');
+    const month = formatChartValWithCode(46_351, axis.catAxisFormatCode, false, metadata, locale);
+    const weekday = formatChartValWithCode(-46_351, axis.catAxisFormatCode, false, metadata, locale);
+    expect(month).toBe('novembre');
+    expect(weekday).toBe('水曜日');
+    expect(chartPaintTexts({
+      ...axis,
+      series: [{ valFormatCode: axis.catAxisFormatCode }],
+    }, locale)).toEqual(expect.arrayContaining([month, weekday, 'Mittwoch']));
   });
 
   it('declines region maps, unknown image fills and incomplete locale short dates', () => {

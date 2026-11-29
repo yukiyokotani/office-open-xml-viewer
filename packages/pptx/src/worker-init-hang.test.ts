@@ -345,7 +345,7 @@ it.each(['default', 'source'] as const)('still loads when the collector sidecar 
   for (const url of ['./missing-font-demand-sidecar.mjs', '', new URL('./missing-font-demand-sidecar.mjs', import.meta.url).href,
     // A served module without the export.
     new URL('./office-face-name.ts', import.meta.url).href]) {
-    const collector = await importFontDemandCollector(url);
+    const collector = await importFontDemandCollector(url, 'en-US');
     expect(collector({ index: 0, elements: [] } as never, new Set(), 1000), url).toBe('all');
   }
 });

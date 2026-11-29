@@ -37,10 +37,14 @@ describe('Node bounded XLSX workbook session', () => {
     }
   });
 
+  it('rejects an invalid regional format at load', async () => {
+    await expect(openXlsxWorkbook(bytes, { regionalFormat: 'de_DE' })).rejects.toThrow(TypeError);
+  });
+
   it('opens one workbook and streams worksheets sequentially from the retained archive', async () => {
     const free = vi.spyOn(archivePrototype(), 'free');
     try {
-      const workbook = await openXlsxWorkbook(bytes);
+      const workbook = await openXlsxWorkbook(bytes, { regionalFormat: 'de-DE' });
       expect(workbook.sheetCount).toBe(1);
       expect(workbook.sheetNames).toEqual(['Synthetic']);
 

@@ -211,6 +211,7 @@ export type {
   // consumer that narrows on `el.type` has a name for every variant.
   TableElement,
   TableRow,
+  TableRowHeightRule,
   TableCell,
   ChartElement,
   MediaElement,

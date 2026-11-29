@@ -1380,6 +1380,8 @@ export interface XlsxLoadedFontSources {
  * frame-local decoded image map, so these fields are not part of its public
  * method contract. */
 export interface RenderViewportOptions extends XlsxRenderViewportOptions {
+  /** @internal Workbook’s resolved regional format. */
+  regionalFormat?: string;
   /** @internal Viewer/main-realm MDW for identical hit testing and worker paint.
    * Reapply after every font bind, including render-local row-height clones. */
   authoritativeMdw?: number;
@@ -1409,6 +1411,7 @@ export type WorkerRequest =
   | { type: 'init'; wasmUrl: string }
   | {
       type: 'parse';
+      regionalFormat: string;
       id: number;
       data: ArrayBuffer;
       resourcePolicy: NormalizedOoxmlResourcePolicy;

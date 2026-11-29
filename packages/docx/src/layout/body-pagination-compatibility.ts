@@ -155,6 +155,8 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
   'trailingSpaceCompressionPt', 'color', 'fontRoute', 'fontSizePt',
   'fontWeight', 'fontStyle', 'direction', 'writingMode', 'characterSpacingPt',
   'characterScale', 'fitText', 'kerning', 'ownedTrailingSlackPt', 'hyperlink',
+  // Position data for readers of the piece's geometry, not paint.
+  'kashidaInsertions',
 ]);
 // Acquisition may still carry basePaintOps beside the final glyph operations.
 // Both contain glyph paint only; a future effect must opt in explicitly.
@@ -219,16 +221,11 @@ export function wordGridLeadingWrapExclusionOverlaps(
   paragraph: Pick<ParagraphLayout, 'exclusions' | 'flowBounds'>,
   lineTopPt: number,
   bandBottomPt: number,
-  blockOffsetPt = 0,
 ): boolean {
   void WORD_GRID_LINE_CONTENT_FIT_ADMISSION;
-  // Keep-next lookahead acquires successors at the current cursor; only
-  // its terminal slice moves by the preceding keep members' full advances;
-  // host-owned exclusions move with it, while page-owned exclusions stay put.
-  return paragraph.exclusions.some(({ bounds, verticalOwnership }) => {
-    const topPt = bounds.yPt + (verticalOwnership === 'host' ? blockOffsetPt : 0);
-    return topPt < bandBottomPt
-      && topPt + bounds.heightPt > lineTopPt + blockOffsetPt
+  return paragraph.exclusions.some(({ bounds }) => {
+    return bounds.yPt < bandBottomPt
+      && bounds.yPt + bounds.heightPt > lineTopPt
       && bounds.xPt < paragraph.flowBounds.xPt + paragraph.flowBounds.widthPt
       && bounds.xPt + bounds.widthPt > paragraph.flowBounds.xPt;
   });
@@ -245,7 +242,6 @@ export function wordGridLineAdmissionExtentPt(
   logicalLineBoxExtentPt: number,
   unreservedBodyBottomPt: number | undefined,
   additionalReservePt = 0,
-  blockOffsetPt = 0,
 ): number {
   void WORD_GRID_LINE_CONTENT_FIT_ADMISSION;
   const lastLine = paragraph.lines.at(-1);
@@ -259,7 +255,7 @@ export function wordGridLineAdmissionExtentPt(
     return logicalLineBoxExtentPt;
   }
   if (lastLine && wordGridLeadingWrapExclusionOverlaps(
-    paragraph, lastLine.bounds.yPt, unreservedBodyBottomPt, blockOffsetPt,
+    paragraph, lastLine.bounds.yPt, unreservedBodyBottomPt,
   )) return logicalLineBoxExtentPt;
   // Authored paragraph paint also disables gridAfterLeadingPt at acquisition,
   // before continuation/keep-next slicing can remove a top/bottom/between edge.

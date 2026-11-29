@@ -1,7 +1,7 @@
 import { loadDocxOfficeFontFallbacks as loadOfficeFontFallbacks } from '../host-font-line-metrics.js';
 import { recordResourceDiagnostics } from '../resource-diagnostics.js';
 import { resolveBundledAssetUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { resolveCjkFallback } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback } from '@silurus/ooxml-core';
 import {
   unloadOfficeFontFallbacks,
   unregisterEmbeddedFonts,
@@ -52,7 +52,7 @@ function modelSourceFields(
 }
 
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
-  '_metrics' | '_cjkFallback' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
+  '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
   '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_officeFontFaces' |
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
@@ -146,6 +146,7 @@ export async function loadDocxModelSource(
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
+      doc._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       // Same library default as DocxDocument.load: continuation unless the
       // caller passes exactly false.
       doc._allowFootnoteContinuation = opts.allowFootnoteContinuation !== false;

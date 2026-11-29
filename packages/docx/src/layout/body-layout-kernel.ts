@@ -255,6 +255,7 @@ export interface FollowingBodyBlockMeasurementInput {
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
+  readonly suppressSpaceBefore?: boolean;
 }
 
 export interface FollowingBodyBlockMeasurement {
