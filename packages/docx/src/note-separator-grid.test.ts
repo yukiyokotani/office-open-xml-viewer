@@ -19,8 +19,8 @@ beforeAll(() => {
 
 function render(direction: Direction, grid: Grid, listed: boolean, kind: NoteKind = 'footnote', noteLines = 2) {
   const text = (value: string) => `<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`;
-  const separator = (role: string, id: string) =>
-    `<w:${kind} w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:${kind}>`;
+  const separator = (role: string, id: string, mark = role) =>
+    `<w:${kind} w:type="${role}" w:id="${id}"><w:p><w:r><w:${mark}/></w:r></w:p></w:${kind}>`;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -36,7 +36,7 @@ function render(direction: Direction, grid: Grid, listed: boolean, kind: NoteKin
       </w:sectPr>
     </w:body></w:document>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}">
-      ${listed ? `<w:${kind}Pr><w:${kind} w:id="-1"/><w:${kind} w:id="0"/></w:${kind}Pr>` : ''}
+      ${listed ? `<w:${kind}Pr><w:${kind} w:id="-1"/><w:${kind} w:id="42"/></w:${kind}Pr>` : ''}
       <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>
     </w:settings>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
@@ -47,7 +47,8 @@ function render(direction: Direction, grid: Grid, listed: boolean, kind: NoteKin
     </w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
     </w:styles>`],
     [`word/${kind}s.xml`, `<w:${kind}s xmlns:w="${w}">
-      ${separator('separator', '-1')}${separator('continuationSeparator', '0')}
+      ${separator('separator', '-1')}${separator('continuationSeparator', '42')}
+      ${separator('continuationSeparator', '0', listed ? 'separator' : 'continuationSeparator')}
       <w:${kind} w:id="1">${Array.from({ length: noteLines }, (_, i) => text(`NOTE-${i + 1} 注記`)).join('')}</w:${kind}>
     </w:${kind}s>`],
   ]);
@@ -114,13 +115,19 @@ it.each([
   }
 });
 
-it.each(['footnote', 'endnote'] as const)('keeps the implicit %s continuation separator off the grid', kind => {
-  const [first, continued] = render('lrTb', 'lines', false, kind, 48);
+it.each([
+  { kind: 'footnote', listed: false, short: true },
+  { kind: 'footnote', listed: true, short: false },
+  { kind: 'endnote', listed: false, short: false },
+] as const)('keeps the $kind continuation separator off the grid (listed: $listed)', ({ kind, listed, short }) => {
+  // The Word grid controls measure ordinary separators. This checks that
+  // both selected roles use the same off-grid acquisition on later pages.
+  const [first, continued] = render('lrTb', 'lines', listed, kind, 48);
   const advance = bandAdvance(first!);
   expect(advance).toBeGreaterThan(13);
   expect(advance).toBeLessThan(15);
   expect(bandAdvance(continued!)).toBeCloseTo(advance, 6);
   const span = (note: NoteLayout) => note.separator[0]!.to.xPt - note.separator[0]!.from.xPt;
   expect(span(first!)).toBeCloseTo(144, 6);
-  expect(span(continued!)).toBeCloseTo((11906 - 2 * 1440) / 20, 6);
+  expect(span(continued!)).toBeCloseTo(short ? 144 : (11906 - 2 * 1440) / 20, 6);
 });

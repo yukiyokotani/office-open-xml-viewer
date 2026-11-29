@@ -2370,6 +2370,8 @@ fn finish_document(
         settings.endnote_separator = endnote_stories.separator;
         settings.endnote_continuation_separator = endnote_stories.continuation_separator;
         settings.footnote_continuation_separator = footnote_stories.continuation_separator;
+        settings.footnote_continuation_uses_separator =
+            footnote_stories.footnote_continuation_uses_separator;
         settings.footnote_separator_story = footnote_stories.separator_story;
         settings.footnote_continuation_separator_story =
             footnote_stories.continuation_separator_story;
@@ -2766,6 +2768,16 @@ fn parse_notes(
         commit_story_diagnostics(local_diagnostics, diagnostics);
         out.push(crate::types::DocxNote { id, content });
     }
+    // word-note-separator-geometry: Word's default continued footnote uses
+    // the ordinary story. Keep §17.11.9 listed continuation stories eligible
+    // even when their content needs the scalar band fallback.
+    let continuation_listed = continuation_separator
+        .and_then(|node| attr_w(node, "id"))
+        .and_then(|id| note_id_value(&id))
+        .is_some_and(|id| special_references.contains(&id));
+    selected_stories.footnote_continuation_uses_separator =
+        element_name == "footnote" && !continuation_listed;
+
     // A missing role takes a Normal-style default line, without Normal's
     // space after. A continuation without a selected story takes the full mark.
     let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
@@ -2819,6 +2831,7 @@ struct SelectedNoteSeparators {
     continuation_separator: Option<crate::types::NoteSeparatorMark>,
     separator_story: Option<Vec<DocParagraph>>,
     continuation_separator_story: Option<Vec<DocParagraph>>,
+    footnote_continuation_uses_separator: bool,
 }
 
 /// Keeps the runs `keep` accepts and re-indexes the paragraph's run-indexed
@@ -3188,6 +3201,7 @@ mod note_separator_tests {
             assert!(settings.footnote_separator_story.is_some());
             assert!(settings.endnote_separator_story.is_some());
             if properties.is_none() {
+                assert!(settings.footnote_continuation_uses_separator);
                 // Word's default story is single-spaced with no space after,
                 // over the package's exact 12pt default line.
                 for paragraph in [
@@ -3294,6 +3308,7 @@ mod note_separator_tests {
         assert_eq!(settings.footnote_separator, Some(Short));
         // Mark kind still wins over role (§17.11.1/.23).
         assert_eq!(settings.footnote_continuation_separator, Some(Short));
+        assert!(!settings.footnote_continuation_uses_separator);
         let separator = settings
             .footnote_separator_story
             .expect("A24 paragraph")
@@ -4123,6 +4138,7 @@ fn parse_note_layout_settings(
         endnote_separator: None,
         endnote_continuation_separator: None,
         footnote_continuation_separator: None,
+        footnote_continuation_uses_separator: false,
         footnote_separator_story: None,
         footnote_continuation_separator_story: None,
         endnote_separator_story: None,

@@ -426,6 +426,10 @@ pub struct NoteLayoutSettingsWire {
     pub footnote_continuation_separator: Option<NoteSeparatorMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator: Option<NoteSeparatorMark>,
+    /// Word DOCX footnote continuations reuse the ordinary separator when
+    /// settings did not select a continuation story (§17.11.9).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub footnote_continuation_uses_separator: bool,
     /// Ordinary DOCX producer only: the effective paragraphs of a
     /// separator story, in order. At most one text run
     /// is its §17.11.23/§17.11.1 marker (`note_separator_marker`); a story

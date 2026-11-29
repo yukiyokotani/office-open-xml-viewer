@@ -285,6 +285,7 @@ export interface BodyLayoutInput {
     endnoteSeparator?: NoteSeparatorInput;
     endnoteContinuationSeparator?: NoteSeparatorInput;
     footnoteContinuationSeparator?: NoteSeparatorInput;
+    footnoteContinuationUsesSeparator?: true;
     /** Parser-boundary only; rejected by the sealed layout source. */
     footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
     endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;

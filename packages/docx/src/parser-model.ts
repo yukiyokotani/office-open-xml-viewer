@@ -370,6 +370,7 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     endnoteSeparator?: NoteSeparatorMark;
     endnoteContinuationSeparator?: NoteSeparatorMark;
     footnoteContinuationSeparator?: NoteSeparatorMark;
+    footnoteContinuationUsesSeparator?: boolean;
     /** Ordinary DOCX producer only: effective paragraphs of separator
      * stories; see SelectedNoteSeparatorParagraphsInput. */
     footnoteSeparatorStory?: DocParagraph[];
@@ -446,6 +447,7 @@ export interface DocumentNoteLayoutSettingsInput {
   readonly endnoteSeparator: NoteSeparatorInput;
   readonly endnoteContinuationSeparator: NoteSeparatorInput;
   readonly footnoteContinuationSeparator: NoteSeparatorInput;
+  readonly footnoteContinuationUsesSeparator?: true;
   readonly footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly reservedSeparators?: ReservedNoteSeparatorsInput;
@@ -653,6 +655,7 @@ function documentNoteLayoutSettingsInput(
     endnoteSeparator: noteSeparatorInput(settings?.endnoteSeparator),
     endnoteContinuationSeparator: noteSeparatorInput(settings?.endnoteContinuationSeparator),
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
+    ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
     // Closed tags only here; the source-model adapter validates the complete
     // shape and normalizes these facts into canonical reserved stories.
