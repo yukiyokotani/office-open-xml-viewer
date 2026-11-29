@@ -883,6 +883,7 @@ export interface ChartSeries {
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
     categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;

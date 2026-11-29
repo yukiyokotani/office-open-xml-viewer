@@ -300,8 +300,8 @@ export async function renderSlideNode(
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),
         // Parsed PPTX slides: the parser's colour chain and PowerPoint's
-        // one-column table cells; a model source keeps the authored columns.
-        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true, tableCellTextColumns: 'single' as const } : {}),
+        // one-column table cells and lone-tab wrap; a model source keeps the authored columns.
+        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true, tableCellTextColumns: 'single' as const, loneTabAtLeftStop: true } : {}),
       },
     );
   };

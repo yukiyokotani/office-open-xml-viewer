@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breakDrawingMlText, type DrawingMlInputRun } from './index.js';
+import { breakDrawingMlText, type DrawingMlBreakOptions, type DrawingMlInputRun, type DrawingMlTabStop } from './index.js';
 
 // Synthetic advances keep the test independent of the host Canvas fonts. Cases
 // C00–C11 come from matched Office wrap controls: identical `a:txBody` runs,
@@ -20,13 +20,19 @@ import { breakDrawingMlText, type DrawingMlInputRun } from './index.js';
 const measure = (value: string): number =>
   [...value].reduce((width, ch) => width + (/\p{Script=Han}/u.test(ch) || ch === '、' ? 20 : 10), 0);
 
-function lines(parts: readonly string[], width: number, defaultTabSize = 72): string[] {
+function lines(
+  parts: readonly string[], width: number, defaultTabSize = 72, tabStops: DrawingMlTabStop[] = [], loneTabAtLeftStop = true,
+  extra: Pick<DrawingMlBreakOptions<string>, 'nonMonotoneMeasure' | 'zeroAdvanceForUnstoppedTab'> = {},
+): string[] {
   const runs: DrawingMlInputRun<string>[] = parts.map((text) => ({ type: 'text', text, style: 'same' }));
   return breakDrawingMlText(runs, {
     maxWidth: width,
     measureText: measure,
     sameStyle: (a, b) => a === b,
     defaultTabSize,
+    tabStops,
+    loneTabAtLeftStop,
+    ...extra,
   }).map((line) => line.segments.map((segment) => segment.type === 'text'
     ? segment.text : segment.type === 'tab' ? '\t' : '').join('').replace(/ +$/u, ''));
 }
@@ -75,6 +81,53 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
 
   it('carries an overflowing tab to the next line and seats one glyph after its stop (C11)', () => {
     expect(lines(['abc\tdef'], 85)).toEqual(['abc', '\td', 'ef']);
+  });
+
+  it('leaves a fitting tab alone on its line when no glyph after its stop fits (pptx-021 slide 5, control9)', () => {
+    // A 75 pt box whose 72 pt stop leaves no room for a glyph. PowerPoint
+    // paints AA / (tab) / BBB: pptx-021 slide 5 table cells (Windows and
+    // Mac) and the control9 text box S1 (Mac), default grid.
+    expect(lines(['aa\tbbb'], 75)).toEqual(['aa', '\t', 'bbb']);
+    // control9 S2 (text box, explicit 72 pt left stop): AA / (tab) / BBB CC,
+    // the words after the tab wrapping together as a normal line. A 36 pt
+    // default grid makes the explicit stop decide: on that grid alone the
+    // tab stops at 36 and `aa\tbbb` fits the first line.
+    const stop: DrawingMlTabStop[] = [{ pos: 72, algn: 'l' }];
+    expect(lines(['aa\tbbb cc'], 75, 36, stop)).toEqual(['aa', '\t', 'bbb cc']);
+    expect(lines(['aa\tbbb cc'], 75, 36)).toEqual(['aa\tbbb', 'cc']);
+    // The default 72 pt grid gives the same lines as S2 (control9 table cell T2).
+    expect(lines(['aa\tbbb cc'], 75)).toEqual(['aa', '\t', 'bbb cc']);
+    expect(lines(['\t bbb'], 75)).toEqual(['\t', 'bbb']);
+    // A stop beyond the box still carries its next cell.
+    expect(lines(['aa\tbbb'], 60)).toEqual(['aa', '\tbbb']);
+  });
+
+  it('keeps carrying the next cell without loneTabAtLeftStop (Excel hosts)', () => {
+    // Only PowerPoint controls measure the lone tab; a host that does not
+    // opt in keeps the earlier partition.
+    expect(lines(['aa\tbbb'], 75, 72, [], false)).toEqual(['aa', '\tbbb']);
+    expect(lines(['aa\tbbb cc'], 75, 36, [{ pos: 72, algn: 'l' }], false)).toEqual(['aa', '\tbbb', 'cc']);
+  });
+
+  it('keeps carrying the next cell after a fitting tab that resolves to no left stop', () => {
+    // A tab without a stop and a centre stop keep the earlier partition.
+    expect(lines(['\tb c'], 15, 0)).toEqual(['\tb', 'c']);
+    expect(lines(['aa\tbbb cc'], 75, 36, [{ pos: 72, algn: 'ctr' }])).toEqual(['aa', '\tbbb', 'cc']);
+    for (const algn of ['r', 'dec']) {
+      expect(lines(['\t日本'], 15, 0, [{ pos: 12, algn }])).toEqual(['\t日', '本']);
+    }
+  });
+
+  it.each([false, true])('uses the same resolved stops with non-monotone measurement set to %s', (nonMonotoneMeasure) => {
+    const options = { nonMonotoneMeasure, zeroAdvanceForUnstoppedTab: true };
+    // The left stop takes precedence over the older single explicit Latin
+    // cell rule when the tab already starts the line.
+    expect(lines(['\tbbb'], 75, 0, [{ pos: 72, algn: 'l' }], true, options)).toEqual(['\t', 'bbb']);
+    expect(lines(['\tb'], 75, 0, [{ pos: 90, algn: 'l' }], true, options)).toEqual(['\tb']);
+    // With no reachable stop a tab consumes no width and still carries an
+    // overwide first glyph. A space fallback would wrap the first case.
+    expect(lines(['\tbb'], 20, 0, [], true, options)).toEqual(['\tbb']);
+    expect(lines(['\t日本'], 15, 0, [], true, options)).toEqual(['\t日', '本']);
   });
 
   it('puts a display equation on its own line between text runs', () => {

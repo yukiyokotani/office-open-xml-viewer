@@ -177,6 +177,7 @@ export function drawDataLabelText(
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   ctx.save();
   ctx.font = `${textStyle?.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
@@ -207,6 +208,7 @@ export function drawDataLabelText(
     ptToPx,
     labelBox,
     shapeRotationDeg,
+    paintLeader,
   );
   ctx.restore();
 }
@@ -270,6 +272,7 @@ export function drawBoundedDataLabelText(
   textPtToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   const text = labelSourceText(source);
   if ((!text && !legendKey) || !Number.isFinite(fontSizePx) || fontSizePx <= 0) return;
@@ -279,6 +282,7 @@ export function drawBoundedDataLabelText(
       layoutReferenceRect, rich, legendKey,
       textStyle,
       labelBox,
+      paintLeader,
     );
     return;
   }
@@ -298,6 +302,7 @@ export function drawBoundedDataLabelText(
     );
     if (!placement) return;
 
+    if (placement.manualPositionChanged) paintLeader?.(placement.rect);
     ctx.save();
     ctx.beginPath();
     ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -356,6 +361,7 @@ export function drawBoundedDataLabelText(
   );
   if (!placement) return;
 
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -406,6 +412,7 @@ function drawBoundedDataLabelWithLegendKey(
   legendKey: DataLabelLegendKey,
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   const text = labelSourceText(source);
   const { entry, ptToPx, shapeRotationDeg } = legendKey;
@@ -491,6 +498,7 @@ function drawBoundedDataLabelWithLegendKey(
   }
   const left = centerX - totalWidth / 2 + insets.left;
   const top = centerY - totalHeight / 2 + insets.top;
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);

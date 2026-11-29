@@ -1714,6 +1714,7 @@ fn parse_chartex_impl(
         explosion: None,
         data_label_colors,
         categories: None,
+        category_outer_levels: None,
         categories_numeric: None,
         bubble_x_source_is_string: None,
         bubble_sizes: None,

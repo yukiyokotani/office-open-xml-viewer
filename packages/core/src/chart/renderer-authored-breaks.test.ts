@@ -5,7 +5,7 @@ import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { renderRegionMapChart } from './region-map-renderer.js';
 import { cartesianTitleBand } from './layout.js';
-import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH } from './shared/secondary-axis.js';
+import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
 
 // Authored line breaks in chart label text must start new lines in every
 // label path (PowerPoint draws the waterfall category "FY2024\n1Q営業利益" on
@@ -291,7 +291,11 @@ describe('authored breaks in legends, data tables, secondary and ChartEx/3-D lab
     const rec = recordingContext();
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 } as unknown as SecondaryValueAxis;
     const chart = model({});
-    drawSecondaryCategoryAxis(rec.ctx, chart, axis, ['FY2024\n1Q', 'Beta'], RECT, 0, 100, 200, 1);
+    drawSecondaryCategoryAxis(rec.ctx, chart, axis, ['FY2024\n1Q', 'Beta'], RECT, 0, 200, 1, {
+      scale: secondaryCategoryScale(2, axis, axis),
+      axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
+      titleAnchorY: 80, titleAbove: true,
+    });
     expect(label(rec, 'FY2024').baseline).toBe('bottom');
     expect(label(rec, '1Q').y - label(rec, 'FY2024').y).toBeCloseTo(LINE, 6);
     expect(secondaryCategoryLabelExtraH(['FY2024\n1Q', 'Beta'], axis, chart, 10)).toBe(LINE);
@@ -501,7 +505,11 @@ describe('authored breaks in titles, data-table values and short region maps', (
   it('secondary category-axis titles stack their lines', () => {
     const rec = recordingContext();
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000, title: 'Top\nBottom' } as unknown as SecondaryValueAxis;
-    drawSecondaryCategoryAxis(rec.ctx, model({}), axis, ['Beta'], RECT, 0, 100, 200, 1);
+    drawSecondaryCategoryAxis(rec.ctx, model({}), axis, ['Beta'], RECT, 0, 200, 1, {
+      scale: secondaryCategoryScale(1, axis, axis),
+      axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
+      titleAnchorY: 80, titleAbove: true,
+    });
     expectNoJoinedText(rec);
     expect(label(rec, 'Bottom').y - label(rec, 'Top').y).toBeCloseTo(10, 6);
     expect(label(rec, 'Bottom').y + 5).toBeLessThanOrEqual(label(rec, 'Beta').y - 10);

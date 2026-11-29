@@ -3,7 +3,7 @@ import { isCjkBreakChar } from '../text/cjk-ranges.js';
 import { DEFAULT_KINSOKU_RULES, kinsokuAdjustedSplit } from '../text/kinsoku/index.js';
 import { isUax14NoBreakPair, lineBreakClass } from '../text/line-break.js';
 import { containsSeaScript, graphemeClusterOffsets, seaMixedBreakOffsets } from '../text/sea-break.js';
-import { resolveDrawingMlTabWidths, type DrawingMlTabStop } from './tab.js';
+import { nextDrawingMlTabStop, resolveDrawingMlTabWidths, type DrawingMlTabStop } from './tab.js';
 
 export type DrawingMlInputRun<T> =
   | { type: 'text'; text: string; style: T }
@@ -74,6 +74,8 @@ export interface DrawingMlBreakOptions<T> {
    * per-grapheme advances measured with a bounded left shaping context.
    */
   nonMonotoneMeasure?: boolean;
+  /** Leave a fitting line-leading left tab alone if the next glyph cannot fit. */
+  loneTabAtLeftStop?: boolean;
 }
 
 type Atom<T> =
@@ -663,13 +665,7 @@ export function breakDrawingMlText<T>(
                 pen[g] = target + followingWidth;
               }
               tabPen[g] = pen[g];
-              let stop: DrawingMlTabStop | null = null;
-              for (const candidate of stops) {
-                if (candidate.pos > pen[g] && (stop === null || candidate.pos < stop.pos)) stop = candidate;
-              }
-              if (stop === null && defaultTab > 0) {
-                stop = { pos: (Math.floor(pen[g] / defaultTab) + 1) * defaultTab, algn: 'l' };
-              }
+              const stop = nextDrawingMlTabStop(stops, pen[g], defaultTab);
               gapTab[g] = stop === null ? 1 : 0;
               stopPos[g] = stop?.pos ?? 0;
               fraction[g] = stop?.algn === 'ctr' ? 0.5 : stop?.algn === 'r' || stop?.algn === 'dec' ? 1 : 0;
@@ -786,21 +782,37 @@ export function breakDrawingMlText<T>(
         break;
       }
 
-      let split = 0;
-      for (let i = start + 1; i <= fit; i++) if (breakAt[i]) split = i;
-      if (split > start && isSingleExplicitTabCell(split)) {
-        // Office keeps the tab and following Latin cell on the authored line
-        // for an explicit stop, even when the cell passes the box edge. The
-        // control C11 uses the default grid and wraps before its tab instead.
-        split = end;
-      }
-      if (isSingleExplicitTabCell(start)) {
-        // An authored stop makes the next Latin cell one visual unit even if
-        // that cell contains a hyphen or another soft opportunity. PowerPoint
-        // keeps this cell together in its explicit-stop paragraphs; C11 has
-        // only the default grid and still breaks within the following word.
-        split = start + 2;
-        while (split < end && !isSpace(atoms[split]) && atoms[split].type !== 'tab') split++;
+      // PowerPoint puts a line-leading tab on its own line when its left
+      // stop fits but the first glyph does not (pptx-021 slide 5 and control9
+      // S1/S2/T1/T2, covering the default grid and explicit left stops).
+      // Off-box stops, other alignments and tabs without a stop retain the
+      // existing cell wrapping. Check the resolved stop regardless of which
+      // paragraph style tier supplied it.
+      const loneTab = options.loneTabAtLeftStop && fit === start + 1 && atoms[start].type === 'tab'
+          && atoms[fit].type === 'text'
+          && nextDrawingMlTabStop(
+            options.tabStops ?? [],
+            options.tabStartPen?.(lineIndex) ?? (lineIndex === 0 ? options.firstLineIndent ?? 0 : 0),
+            options.defaultTabSize ?? 0,
+          )?.algn === 'l';
+
+      let split = loneTab ? fit : 0;
+      if (!loneTab) {
+        for (let i = start + 1; i <= fit; i++) if (breakAt[i]) split = i;
+        if (split > start && isSingleExplicitTabCell(split)) {
+          // Office keeps the tab and following Latin cell on the authored line
+          // for an explicit stop, even when the cell passes the box edge. The
+          // control C11 uses the default grid and wraps before its tab instead.
+          split = end;
+        }
+        if (isSingleExplicitTabCell(start)) {
+          // An authored stop makes the next Latin cell one visual unit even if
+          // that cell contains a hyphen or another soft opportunity. PowerPoint
+          // keeps this cell together in its explicit-stop paragraphs; C11 has
+          // only the default grid and still breaks within the following word.
+          split = start + 2;
+          while (split < end && !isSpace(atoms[split]) && atoms[split].type !== 'tab') split++;
+        }
       }
       if (split === 0) {
         if (atoms[start].type === 'tab' && fit <= start + 1) {

@@ -325,6 +325,8 @@ export class PptxPresentation {
    * are fully resolved (issue #1989). A caller-supplied model source sets this
    * false and keeps the 0.89.7 theme or `defaultTextColor` fallback. */
   private _parsedTextChain = true;
+  /** PowerPoint lone-tab wrapping applies to this package's parser input. */
+  private _loneTabAtLeftStop = true;
   /** Row sizing for every table, set by the model-source loader from the
    *  option that claimed the input (RenderContext.tableRowHeightRule). */
   private _tableRowHeightRule: TableRowHeightRule | undefined;
@@ -1401,6 +1403,7 @@ export class PptxPresentation {
             onPaintComplete: () => { completed = true; },
             defaultTextColor: compact.defaultTextColor,
             parsedTextChain: this._parsedTextChain,
+            loneTabAtLeftStop: this._loneTabAtLeftStop,
             tableRowHeightRule: this._tableRowHeightRule,
             tableCellTextColumns: this._tableCellTextColumns,
             cjkFallback: this._cjkFallback,

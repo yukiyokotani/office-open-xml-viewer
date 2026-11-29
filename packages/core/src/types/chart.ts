@@ -146,6 +146,8 @@ export interface ChartSeries {
    *  source is a hierarchy) and `true` opts it in (it is numeric, the first
    *  series a hierarchy). */
   categoriesNumeric?: boolean;
+  /** Outer hierarchy rows for this series' own category list. */
+  categoryOuterLevels?: string[][];
   /** Bubble-only provenance for a string-backed `<c:xVal>` source. Excel
    * exposes such a lone bubble series as one legend entry per point while a
    * numeric X source keeps the ordinary one-entry-per-series legend. */
