@@ -2474,7 +2474,8 @@ function* paginateBodyPassSteps(
   };
   // WORD_ANCHOR_HOST_NO_LINE_METRIC: stage ordinary flowless marks in source
   // order. Their wrap and collision geometry participates in admission, but
-  // their occurrences belong to the region that accepts the following block.
+  // they follow the next block through automatic relocation. An authored
+  // column or page break ends that group in the region containing the mark.
   let pendingMarks: BodyParagraphSourceInput[] = [];
   const pendingLayouts: ParagraphLayout[] = [];
   let markCursorPt = 0;
@@ -2782,6 +2783,10 @@ function* paginateBodyPassSteps(
     const entry = input.sequence[entryIndex]!;
     if (entry.kind === 'consume-source') continue;
     if (entry.kind === 'authored-break') {
+      if (pendingMarks.length && (entry.break === 'column' || entry.break === 'page')) {
+        yield* acquirePendingMarks(entryIndex);
+        state = commitPendingMarks(state);
+      }
       previousParagraph = null;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       yield* commitTransition(

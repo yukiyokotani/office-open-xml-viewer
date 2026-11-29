@@ -211,6 +211,34 @@ describe('a vanished float-only mark at a page boundary', () => {
   });
 });
 
+describe('a vanished body mark with a drawing before an authored break', () => {
+  it.each([
+    { type: 'column', columns: 2, afterPage: 0, afterX: 324 },
+    { type: 'column', columns: 1, afterPage: 1, afterX: 72 },
+    { type: 'page', columns: 1, afterPage: 1, afterX: 72 },
+  ])('keeps the drawing before the $type break with $columns column(s)', ({ type, columns, afterPage, afterX }) => {
+    const rect = '<w:r><w:pict><v:rect style="position:absolute;margin-left:300pt;margin-top:0pt;width:20pt;height:20pt;'
+      + 'mso-position-horizontal-relative:text;mso-position-vertical-relative:text" fillcolor="red" stroked="f"/></w:pict></w:r>';
+    const hiddenMark = '<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>';
+    const breakRun = `<w:r><w:br w:type="${type}"/></w:r>`;
+    // A consumed empty mark keeps the drawing pending until the page break,
+    // bypassing the existing placement for a shape directly before a hard page break.
+    const anchorAndBreak = type === 'page'
+      ? `<w:p>${hiddenMark}${rect}</w:p><w:p>${hiddenMark}</w:p><w:p>${breakRun}</w:p>`
+      : `<w:p>${hiddenMark}${rect}${breakRun}</w:p>`;
+    const layout = layoutParagraphs(
+      '<w:p><w:r><w:t>First</w:t></w:r></w:p>'
+      + anchorAndBreak
+      + '<w:p><w:r><w:t>After</w:t></w:r></w:p>', false, 15840, columns,
+    );
+    expect(layout.pages).toHaveLength(afterPage + 1);
+    expect(textRunsForPage(layout, afterPage, { scale: 1 }).find((run) => run.text === 'After')?.x).toBe(afterX);
+    expect(layout.pages.flatMap((page, pageIndex) => page.layers.paintOrder
+      .filter((entry) => entry.kind === 'drawing')
+      .map(({ node }) => ({ pageIndex, x: node.inkBounds.xPt })))).toEqual([{ pageIndex: 0, x: 372 }]);
+  });
+});
+
 describe('a vanished body mark before a keep-with-next paragraph', () => {
   it.each([1, 2])('moves both marks to the admitted region with %i column(s)', (columns) => {
     const paragraph = (text: string, lineTwips: number, keep = '') =>
