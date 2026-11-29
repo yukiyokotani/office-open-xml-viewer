@@ -410,6 +410,45 @@ describe('AutoFit column widths from content and preferred widths', () => {
   describe('outside the rule', () => {
     const below = row(dxa(150), [TWO, 72], [TWO, 108]);
 
+    it.each([
+      ['auto', AUTO],
+      ['300 pt', dxa(300)],
+    ])('keeps the grid when staggered spans are the only cells covering a column under %s', (_name, width) => {
+      const spanTwo = '<w:gridSpan w:val="2"/>';
+      const first = cell('a', 100) + cell('ab', 200, spanTwo);
+      const second = cell('bc', 200, spanTwo) + cell('c', 100);
+      for (const rows of [[first, second], [second, first]]) {
+        expect(columns(table(width, [100, 100, 100], rows)).outer).toEqual([100, 100, 100]);
+      }
+    });
+
+    it('keeps the grid under a full-width header and staggered spans', () => {
+      const spanTwo = '<w:gridSpan w:val="2"/>';
+      const header = '<w:trPr><w:tblHeader/></w:trPr>' + cell('Header', 400, '<w:gridSpan w:val="4"/>');
+      const first = cell('a', 100) + cell('bc', 200, spanTwo) + cell('d', 100);
+      const second = cell('ab', 200, spanTwo) + cell('c', 100) + cell('d', 100);
+      const grid = [100, 100, 100, 100];
+      expect(columns(table(AUTO, grid, [header, first, second])).outer).toEqual(grid);
+    });
+
+    it('keeps main’s widths and text position for a percentage span in mode 15', () => {
+      const spanning = cell('W'.repeat(19), '100%', '<w:gridSpan w:val="2"/>');
+      const margins = '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>';
+      const body = table(AUTO, [50, 50], [spanning, cell('a', 50) + cell('b', 50)])
+        .replace(BORDERS, BORDERS.replaceAll('w:sz="4"', 'w:sz="24"') + margins);
+      const laidOut = tableNode(body);
+      const first = laidOut.rows[0]!.cells[0]!;
+      const paragraphLayout = first.blocks[0]!.layout;
+      if (paragraphLayout.kind !== 'paragraph') throw new Error('expected a paragraph');
+      const text = paragraphLayout.lines[0]!.placements[0]!;
+      if (text.kind !== 'text') throw new Error('expected text');
+      expect({
+        widths: laidOut.columnWidthsPt,
+        inset: first.contentBounds.xPt - first.flowBounds.xPt,
+        textX: text.origin.xPt,
+      }).toEqual({ widths: [50, 50], inset: 0, textX: 0 });
+    });
+
     it('keeps the proportional reduction in a compatibility mode that was not measured', () => {
       expectWidths(columns(below, 13).outer, [60, 90]);
     });

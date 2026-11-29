@@ -64,14 +64,14 @@ describe('retained table acquisition', () => {
 
     const acquisition = acquireRetainedTable(
       table,
-      [100],
+      { widthsPt: [100] },
       100,
       { yPt: 0 },
       { story: 'header', storyInstance: 'first', path: [0] },
       {
         layoutServices: () => ({}) as LayoutServices,
         tableFormat: (source) => formats.get(source)!,
-        resolveColumns: () => [],
+        resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
         acquireParagraph: () => retainedParagraph(100),
         registerFloatingTable: () => null,
@@ -120,7 +120,7 @@ describe('retained table acquisition', () => {
 
     const acquisition = acquireRetainedTable(
       table,
-      [],
+      { widthsPt: [] },
       100,
       { yPt: 0 },
       [],
@@ -130,7 +130,7 @@ describe('retained table acquisition', () => {
           effectiveStyleId: 'TableNormal', ordinaryFlow: true, positioning: null,
           firstRowException: null, rows: [],
         }),
-        resolveColumns: () => [],
+        resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
         acquireParagraph: () => retainedParagraph(100),
         registerFloatingTable: () => null,
@@ -204,7 +204,7 @@ describe('retained table acquisition', () => {
     const cellState = { wrapWidthPt: null as number | null };
     const acquisition = acquireRetainedTable(
       table,
-      [100],
+      { widthsPt: [100] },
       100,
       cellState,
       [0],
@@ -229,7 +229,7 @@ describe('retained table acquisition', () => {
                 firstRowException: null, rows: [],
               }
             : oneRowFormat,
-        resolveColumns: (source) => source === floating ? [40] : [100],
+        resolveColumns: (source) => ({ widthsPt: source === floating ? [40] : [100] }),
         createCellState: (state) => state,
         acquireParagraph: (state, paragraph, widthPt) => {
           const retained = retainedParagraph(widthPt);
@@ -378,14 +378,14 @@ describe('retained table acquisition', () => {
 
     const acquisition = acquireRetainedTable(
       table,
-      [50, 50],
+      { widthsPt: [50, 50] },
       100,
       { yPt: 0 },
       [0],
       {
         layoutServices: () => ({}) as LayoutServices,
         tableFormat: () => format,
-        resolveColumns: () => [],
+        resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
         acquireParagraph: (_state, _paragraph, widthPt) => {
           acquiredWidths.push(widthPt);
@@ -434,14 +434,14 @@ describe('retained table acquisition', () => {
 
     const acquisition = acquireRetainedTable(
       table,
-      [20, 30, 50],
+      { widthsPt: [20, 30, 50] },
       100,
       { yPt: 0 },
       [0],
       {
         layoutServices: () => ({}) as LayoutServices,
         tableFormat: () => format,
-        resolveColumns: () => [],
+        resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
         acquireParagraph: (_state, _paragraph, widthPt) => {
           acquiredWidths.push(widthPt);

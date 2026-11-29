@@ -363,8 +363,8 @@ function memberContext(
     rowTranslationsPt: Object.freeze(rowTranslationsPt), maximumTableWidthPt,
     isFixedNestedTable, usesLeadingIndentBand, contentGrowth, forcedFitOuterMarginsPt,
     percentWidthBasePt, spacingGeometry, contentResolution,
-    // The mode 15 side inset of cell content that belongs to the rule.
-    contentInset: contentResolution && state.compat.tableMode15Geometry });
+    // Measure with the mode 15 side inset when trying content resolution.
+    contentResolutionInset: contentResolution && state.compat.tableMode15Geometry });
 }
 
 export type TableMemberDecision = ReturnType<typeof memberContext>;

@@ -40,6 +40,11 @@ import type {
   WrapExclusion,
 } from './types.js';
 
+export interface RetainedTableColumns {
+  readonly widthsPt: readonly number[];
+  readonly contentInset?: boolean;
+}
+
 export interface RetainedTableAcquisitionDependencies<State> {
   tableDecision?(
     table: TableLayoutSource, contentWidthPt: number, state: State,
@@ -47,7 +52,7 @@ export interface RetainedTableAcquisitionDependencies<State> {
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
   tableFormat(table: TableLayoutSource): TableFormatInput;
-  resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): readonly number[];
+  resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number]): State;
   acquireParagraph(
     state: State,
@@ -642,7 +647,7 @@ function orientRotatedCellBlocks(
  */
 export function acquireRetainedTable<State>(
   table: TableLayoutSource,
-  columnWidthsPt: readonly number[],
+  { widthsPt: columnWidthsPt, contentInset }: RetainedTableColumns,
   contentWidthPt: number,
   outerState: State,
   source: SourceRef | readonly number[],
@@ -706,7 +711,7 @@ export function acquireRetainedTable<State>(
         bottom: cell.marginBottom ?? table.cellMarginBottom,
         left: cell.marginLeft ?? table.cellMarginLeft,
       };
-      const insetRules = member.contentInset === true ? sideRules()[rowIndex]?.get(columnStart) : undefined;
+      const insetRules = contentInset === true ? sideRules()[rowIndex]?.get(columnStart) : undefined;
       const omittedPt = rowFormat?.cells[cellIndex]?.horizontalMarginsOmitted === true ? 0.5 : 0;
       const formatMargins = insetRules ? {
         ...authoredMargins,

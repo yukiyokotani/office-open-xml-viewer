@@ -353,6 +353,18 @@ export interface TableIntrinsicWidths {
   readonly maxWidthPt: number;
 }
 
+export function contentResolutionIntrinsicWidths(input: TableColumnLayoutInput): TableIntrinsicWidths | null {
+  if (input.contentResolution !== true) return null;
+  const resolved = contentResolutionColumns(input, requiredColumnCount(input));
+  if (!resolved) return null;
+  // The nested table holds its content at least and, unconstrained, the
+  // width it resolves to; a percentage of its container asks for nothing.
+  const minWidthPt = resolved.minimums.reduce((sum, width) => sum + width, 0);
+  return Object.freeze({ minWidthPt, maxWidthPt: Math.max(minWidthPt,
+    input.tablePreferredWidthRelative === true ? contentResolutionDesiredWidthPt(resolved)
+      : input.tablePreferredWidthPt ?? contentResolutionDesiredWidthPt(resolved)) });
+}
+
 /**
  * Measure only the content interval contributed by a table when it is nested
  * inside another cell. This deterministically applies the ECMA-376 §17.18.87
@@ -373,15 +385,6 @@ export function measureTableIntrinsicWidths(
     const widthsPt = fixedWidths(input, columnCount);
     const widthPt = widthsPt.reduce((sum, width) => sum + width, 0);
     return Object.freeze({ minWidthPt: widthPt, maxWidthPt: widthPt });
-  }
-  const resolved = contentResolutionColumns(input, columnCount);
-  if (resolved) {
-    // The nested table holds its content at least and, unconstrained, the
-    // width it resolves to; a percentage of its container asks for nothing.
-    const minWidthPt = resolved.minimums.reduce((sum, width) => sum + width, 0);
-    return Object.freeze({ minWidthPt, maxWidthPt: Math.max(minWidthPt,
-      input.tablePreferredWidthRelative === true ? contentResolutionDesiredWidthPt(resolved)
-        : input.tablePreferredWidthPt ?? contentResolutionDesiredWidthPt(resolved)) });
   }
   const minimums = new Array<number>(columnCount).fill(0);
   const maximums = new Array<number>(columnCount).fill(0);
@@ -665,9 +668,10 @@ interface ContentResolutionColumns {
 
 /**
  * WORD_AUTOFIT_CONTENT_RESOLUTION (table-compatibility.ts): the column
- * facts, or null for a structure outside the rule (skipped grid columns,
- * noWrap cells, percentage spans, percentages that leave nothing for the
- * other columns).
+ * facts, or null outside the rule: rows that skip or fail to fill the grid,
+ * columns covered only by spans, and spans with noWrap or percentage
+ * preferences or crossing a percentage column. When percentages exhaust
+ * the table width, distribution trims their shares to retain other minima.
  */
 function contentResolutionColumns(
   input: TableColumnLayoutInput,
@@ -679,6 +683,7 @@ function contentResolutionColumns(
   const dxa = new Array<number | null>(columnCount).fill(null);
   const fractions = new Array<number>(columnCount).fill(0);
   const insets = new Array<number>(columnCount).fill(0);
+  const hasUnspannedCell = new Array<boolean>(columnCount).fill(false);
   let protectedColumns = false;
   const spans: TableColumnCellConstraint[] = [];
   for (const row of input.rows) {
@@ -696,6 +701,7 @@ function contentResolutionColumns(
         continue;
       }
       const column = cell.columnStart;
+      hasUnspannedCell[column] = true;
       const minimumPt = finiteNonNegative(cell.minContentWidthPt);
       insets[column] = Math.max(insets[column]!, finiteNonNegative(cell.horizontalMarginsPt));
       minimums[column] = Math.max(minimums[column]!, minimumPt);
@@ -707,6 +713,9 @@ function contentResolutionColumns(
       }
     }
   }
+  // The measured span rules start from the min/max of unspanned cells.
+  // Without one in every column, use the grid-based solver.
+  if (hasUnspannedCell.includes(false)) return null;
   const kinds = dxa.map((width, column) => (width !== null ? 'dxa' : fractions[column]! > 0 ? 'pct' : 'auto'));
   const maximums = kinds.map((kind, column) => (kind === 'dxa'
     ? Math.max(dxa[column]!, minimums[column]!)
@@ -776,7 +785,9 @@ function interpolateToward(
 
 /** WORD_AUTOFIT_CONTENT_RESOLUTION: column widths from content, preferred
  * cell widths and the table width; tblGrid takes no part. */
-function contentResolutionWidthsPt(input: TableColumnLayoutInput, columnCount: number): number[] | null {
+export function contentResolutionWidthsPt(
+  input: TableColumnLayoutInput, columnCount = requiredColumnCount(input),
+): number[] | null {
   const columns = contentResolutionColumns(input, columnCount);
   if (!columns) return null;
   const { kinds, minimums, maximums, fractions } = columns;
