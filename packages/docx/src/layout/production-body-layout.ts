@@ -1939,7 +1939,8 @@ function layoutBodyNotes(
     // for their note kind. First-on-page ownership is singular; the role
     // (ordinary versus continuing) selects the definition, whose own mark
     // selects Short/Full.
-    const reservedDefinitions = noteSettings?.reservedSeparatorRoles?.[request.kind];
+    const reservedRoles = noteSettings?.reservedSeparatorRoles;
+    const reservedDefinitions = reservedRoles?.[request.kind];
     const leading = first && reservedDefinitions && request.blankLeadingAdvancePt === undefined
       ? acquireReservedNoteSeparator(context, request, reservedDefinitions[
         request.continuing === true ? 'continuationSeparator' : 'separator'
@@ -1949,16 +1950,22 @@ function layoutBodyNotes(
       : undefined;
     // A selected separator story supplies the band advance and marker geometry
     // for its own role. A missing definition uses the scalar band.
-    const wordGeometry = services.text?.libreOfficeLineBoxes !== true;
+    // Producers that supply reserved roles keep their scalar fallback when
+    // no usable story was retained for this kind.
+    const ordinaryMode = request.kind === 'footnote' ? noteSettings?.footnoteSeparator : noteSettings?.endnoteSeparator;
+    const continuationMode = request.kind === 'footnote'
+      ? noteSettings?.footnoteContinuationSeparator : noteSettings?.endnoteContinuationSeparator;
+    const selectedDefinitions = request.kind === 'footnote'
+      ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories;
+    const wordGeometry = (reservedRoles === undefined || selectedDefinitions !== undefined)
+      && services.text?.libreOfficeLineBoxes !== true;
     const reuseFootnoteSeparator = wordGeometry && request.kind === 'footnote'
       && noteSettings?.footnoteContinuationUsesSeparator === true;
     const separatorRole = request.continuing === true && !reuseFootnoteSeparator
       ? 'continuationSeparator' : 'separator';
     const selectedDefinition = first && !reservedDefinitions
       && request.blankLeadingAdvancePt === undefined
-      ? (request.kind === 'footnote' ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories)?.[
-        separatorRole
-      ]
+      ? selectedDefinitions?.[separatorRole]
       : undefined;
     // A page-wide note area (WORD_PAGE_WIDE_FOOTNOTE_AREA /
     // WORD_PAGE_WIDE_ENDNOTE_AREA) spans every column of the section; the
@@ -2027,9 +2034,7 @@ function layoutBodyNotes(
     }
     // ECMA-376 §17.11 reserved stories: the observed bare empty story
     // suppresses rule ink while retaining the existing note band gap.
-    const separatorMode = request.kind === 'footnote'
-      ? separatorRole === 'continuationSeparator' ? noteSettings?.footnoteContinuationSeparator : noteSettings?.footnoteSeparator
-      : separatorRole === 'continuationSeparator' ? noteSettings?.endnoteContinuationSeparator : noteSettings?.endnoteSeparator;
+    const separatorMode = separatorRole === 'continuationSeparator' ? continuationMode : ordinaryMode;
     // ECMA-376 §17.11.1/.23: the marker kind wins over the story role; an
     // absent kind takes the default marks of the producer's geometry.
     const span = noteSeparatorRuleSpan({
