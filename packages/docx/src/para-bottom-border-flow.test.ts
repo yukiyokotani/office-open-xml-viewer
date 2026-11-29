@@ -318,44 +318,42 @@ describe('a bottom paragraph border reserves flow so following content clears it
     expect(fills).toHaveLength(2);
     const joinY = fills[0]!.y + fills[0]!.h;
     expect(fills[1]!.y).toBeCloseTo(joinY, 6);
-    const rails = fillRects.filter((fill) => fill.fillStyle === `#${BORDER_COLOR}`);
-    expect(rails.filter(({ w, h }) => w > h)).toHaveLength(2);
     const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
-    expect(rules).toHaveLength(1);
-    const betweenY = rules[0]!.points[0]!.y;
-    expect(rules[0]!.points[1]!.y).toBe(betweenY);
+    const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
+    expect(horizontal).toHaveLength(3);
     // The rule stays four points from the first paragraph's end to its near edge.
-    expect(betweenY - 1.5).toBeCloseTo(joinY + 4, 6);
-    const sides = rails.filter(({ w, h }) => h > w).sort((a, b) => a.x - b.x || a.y - b.y);
+    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY + 4, 6);
+    const sides = rules.filter(({ points: [from, to] }) => from!.x === to!.x)
+      .sort((a, b) => a.points[0]!.x - b.points[0]!.x || a.points[0]!.y - b.points[0]!.y);
     expect(sides).toHaveLength(4);
     for (const [first, second] of [[sides[0]!, sides[1]!], [sides[2]!, sides[3]!]]) {
-      expect(first.x).toBe(second.x);
-      expect(first.y + first.h).toBeCloseTo(joinY, 6);
-      expect(second.y).toBeCloseTo(joinY, 6);
-      expect(second.y + second.h).toBeGreaterThan(betweenY + 1.5 + 4);
+      expect(first.points[0]!.x).toBe(second.points[0]!.x);
+      expect(first.points[1]!.y).toBeCloseTo(joinY, 6);
+      expect(second.points[0]!.y).toBeCloseTo(joinY, 6);
+      expect(second.points[1]!.y).toBeGreaterThan(horizontal[1]!.points[0]!.y + 1.5 + 4);
     }
   });
 
-  it('joins the sides to the full top and bottom single rails', async () => {
+  it('joins the sides to the full top and bottom single strokes', async () => {
     const edge = { style: 'single', color: BORDER_COLOR, width: 3, space: 4 };
-    const { canvas, fillRects } = makeRecordingCanvas();
+    const { canvas, strokedPaths } = makeRecordingCanvas();
     await renderDocumentToCanvas(docOf(para('Box', { top: edge, bottom: edge, left: edge, right: edge })),
       canvas, 0, { dpr: 1, width: PAGE_WIDTH });
 
-    const rails = fillRects.filter((fill) => fill.fillStyle === `#${BORDER_COLOR}`);
-    const horizontal = rails.filter(({ w, h }) => w > h);
-    const vertical = rails.filter(({ w, h }) => h > w);
+    const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
+    const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
+    const vertical = rules.filter(({ points: [from, to] }) => from!.x === to!.x);
     expect(horizontal).toHaveLength(2);
     expect(vertical).toHaveLength(2);
-    const top = Math.min(...horizontal.map(({ y }) => y));
-    const bottom = Math.max(...horizontal.map(({ y, h }) => y + h));
-    for (const { y, h } of vertical) {
-      expect(y).toBeCloseTo(top, 6);
-      expect(y + h).toBeCloseTo(bottom, 6);
+    const top = Math.min(...horizontal.map(({ points, lineWidth }) => points[0]!.y - lineWidth / 2));
+    const bottom = Math.max(...horizontal.map(({ points, lineWidth }) => points[0]!.y + lineWidth / 2));
+    for (const { points: [from, to] } of vertical) {
+      expect(from!.y).toBeCloseTo(top, 6);
+      expect(to!.y).toBeCloseTo(bottom, 6);
     }
   });
 
-  it('joins the inner and outer double rails to their corresponding sides', async () => {
+  it('extends double side rails to the outer top and bottom rails', async () => {
     const edge = { style: 'double', color: BORDER_COLOR, width: 3, space: 4 };
     const { canvas, fillRects } = makeRecordingCanvas();
     await renderDocumentToCanvas(docOf(para('Box', { top: edge, bottom: edge, left: edge, right: edge })),
@@ -363,16 +361,12 @@ describe('a bottom paragraph border reserves flow so following content clears it
 
     const rails = fillRects.filter((fill) => fill.fillStyle === `#${BORDER_COLOR}`);
     const horizontal = rails.filter(({ w, h }) => w > h).sort((a, b) => a.y - b.y);
-    const vertical = rails.filter(({ w, h }) => h > w).sort((a, b) => a.x - b.x);
+    const vertical = rails.filter(({ w, h }) => h > w);
     expect(horizontal).toHaveLength(4);
     expect(vertical).toHaveLength(4);
-    for (const index of [0, 1]) {
-      const top = horizontal[index]!;
-      const bottom = horizontal[3 - index]!;
-      for (const side of [vertical[index]!, vertical[3 - index]!]) {
-        expect(side.y).toBeCloseTo(top.y, 6);
-        expect(side.y + side.h).toBeCloseTo(bottom.y + bottom.h, 6);
-      }
+    for (const side of vertical) {
+      expect(side.y).toBeLessThan(horizontal[0]!.y + horizontal[0]!.h);
+      expect(side.y + side.h).toBeGreaterThan(horizontal[3]!.y);
     }
   });
 

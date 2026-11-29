@@ -4,7 +4,7 @@ import type {
   CanvasPaintContext,
   PaintCanvas2D,
 } from './types.js';
-import { paintParagraphBorders, paintStrokeSegment } from './canvas-border.js';
+import { paintStrokeSegment } from './canvas-border.js';
 
 function recordingContext(operations: unknown[]): PaintCanvas2D {
   return {
@@ -176,49 +176,6 @@ describe('retained Canvas border paint', () => {
     expect(fills).toHaveLength(2);
     expect(fills[0]?.[4]).toBeLessThan(fills[1]?.[4] as number);
     expect(operations).not.toContainEqual(['stroke', 3]);
-  });
-
-  it.each([
-    ['single', 'solid', 2, [2]],
-    ['double', 'double', 6, [2, 2]],
-    ['triple', 'compound', 10, [2, 2, 2]],
-    ['thinThickSmallGap', 'compound', 3.5, [1.75, 0.875]],
-  ] as const)('fills the %s band and joins each rail at all four corners', (authoredStyle, style, bandPt, widths) => {
-    const operations: unknown[] = [];
-    const context: CanvasPaintContext = {
-      ctx: recordingContext(operations), scale: 1, dpr: 1, resources: { paint() {} },
-    };
-    const box = { left: 20, right: 66, top: 15, bottom: 38 };
-    const band = { color: '#123456', widthPt: 2, authoredStyle, style };
-    const sideBandPt = 2;
-    const top = box.top - bandPt / 2;
-    const bottom = box.bottom + bandPt / 2;
-    paintParagraphBorders([
-      { ...band, paragraphBandPt: bandPt, edge: 'top', from: { xPt: box.left, yPt: top }, to: { xPt: box.right, yPt: top } },
-      { ...band, paragraphBandPt: bandPt, edge: 'bottom', from: { xPt: box.left, yPt: bottom }, to: { xPt: box.right, yPt: bottom } },
-      { ...band, paragraphBandPt: sideBandPt, edge: 'left', from: { xPt: box.left, yPt: box.top - bandPt }, to: { xPt: box.left, yPt: box.bottom + bandPt } },
-      { ...band, paragraphBandPt: sideBandPt, edge: 'right', from: { xPt: box.right, yPt: box.top - bandPt }, to: { xPt: box.right, yPt: box.bottom + bandPt } },
-    ], context);
-
-    const fills = operations.filter((operation) =>
-      Array.isArray(operation) && operation[0] === 'fillRect');
-    expect(fills).toHaveLength(widths.length * 4);
-    const gapPt = widths.length === 1 ? 0 : (bandPt - widths.reduce((a, b) => a + b, 0)) / (widths.length - 1);
-    let insetPt = 0;
-    for (const railPt of widths) {
-      const left = box.left - sideBandPt / 2 + insetPt * sideBandPt / bandPt;
-      const right = box.right + sideBandPt / 2 - insetPt * sideBandPt / bandPt;
-      const top = box.top - bandPt + insetPt;
-      const bottom = box.bottom + bandPt - insetPt;
-      const sideRailPt = railPt * sideBandPt / bandPt;
-      expect(fills).toEqual(expect.arrayContaining([
-        ['fillRect', expect.closeTo(left), top, expect.closeTo(right - left), railPt],
-        ['fillRect', expect.closeTo(left), bottom - railPt, expect.closeTo(right - left), railPt],
-        ['fillRect', expect.closeTo(left), top, expect.closeTo(sideRailPt), bottom - top],
-        ['fillRect', expect.closeTo(right - sideRailPt), top, expect.closeTo(sideRailPt), bottom - top],
-      ]));
-      insetPt += railPt + gapPt;
-    }
   });
 });
 

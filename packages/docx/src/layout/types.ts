@@ -720,8 +720,6 @@ export interface BorderSegment {
   readonly style: 'solid' | 'double' | 'compound' | 'dotted' | 'dashed' | 'wavy';
   /** Final ST_Border cadence in point-space; empty for continuous/double rails. */
   readonly dashPatternPt?: readonly number[];
-  /** Point-space rail span of a flow paragraph border. */
-  readonly paragraphBandPt?: number;
   /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
    * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
    * segment, in place of a stroke of `widthPt`. */

@@ -16,13 +16,13 @@ import type {
 // marker left of the raw hanging-indent reference.
 
 interface FillCall { text: string; x: number; }
-interface VerticalBorder { x: number; width: number; color: string; }
+interface VerticalStroke { x: number; width: number; color: string; }
 interface ImageCall { x: number; w: number; }
 
 function makeRecordingCanvas(): {
   canvas: HTMLCanvasElement;
   fills: FillCall[];
-  verticalBorders: VerticalBorder[];
+  verticalStrokes: VerticalStroke[];
   images: ImageCall[];
 } {
   let font = '10px serif';
@@ -30,7 +30,7 @@ function makeRecordingCanvas(): {
   let lineWidth = 1;
   let path: { x: number; y: number }[] = [];
   const fills: FillCall[] = [];
-  const verticalBorders: VerticalBorder[] = [];
+  const verticalStrokes: VerticalStroke[] = [];
   const images: ImageCall[] = [];
   const fontPx = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
   const ctx = {
@@ -58,15 +58,11 @@ function makeRecordingCanvas(): {
     stroke() {
       for (let i = 1; i < path.length; i++) {
         if (path[i - 1].x === path[i].x) {
-          verticalBorders.push({ x: path[i].x, width: lineWidth, color: strokeStyle });
+          verticalStrokes.push({ x: path[i].x, width: lineWidth, color: strokeStyle });
         }
       }
     },
-    fill() {},
-    fillRect(x: number, _y: number, width: number, height: number) {
-      if (height > width) verticalBorders.push({ x: x + width / 2, width, color: this.fillStyle });
-    },
-    strokeRect() {}, clip() {}, rect() {},
+    fill() {}, fillRect() {}, strokeRect() {}, clip() {}, rect() {},
     scale() {}, translate() {}, rotate() {}, setLineDash() {}, clearRect() {}, arc() {},
     quadraticCurveTo() {}, bezierCurveTo() {},
     createLinearGradient() { return { addColorStop() {} }; },
@@ -87,7 +83,7 @@ function makeRecordingCanvas(): {
     getContext: () => ctx,
   };
   (ctx as unknown as { canvas: unknown }).canvas = canvas;
-  return { canvas: canvas as unknown as HTMLCanvasElement, fills, verticalBorders, images };
+  return { canvas: canvas as unknown as HTMLCanvasElement, fills, verticalStrokes, images };
 }
 
 const ONE_BY_ONE_GIF = new Uint8Array([
@@ -192,7 +188,7 @@ describe('paragraph border contains justified numbering marker', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each(['right', 'center'] as const)('contains an LTR %s-justified marker', async (jc) => {
-    const { canvas, fills, verticalBorders } = makeRecordingCanvas();
+    const { canvas, fills, verticalStrokes } = makeRecordingCanvas();
     await renderDocumentToCanvas(documentOf(numberedParagraph(jc)), canvas, 0, {
       dpr: 1,
       width: 400,
@@ -200,7 +196,7 @@ describe('paragraph border contains justified numbering marker', () => {
 
     const marker = fills.find(({ text }) => text === '1.');
     expect(marker).toBeDefined();
-    const borderSides = verticalBorders.filter(({ color }) => color === `#${BORDER_COLOR}`);
+    const borderSides = verticalStrokes.filter(({ color }) => color === `#${BORDER_COLOR}`);
     expect(borderSides).toHaveLength(2);
     const leftBorder = borderSides.reduce((left, stroke) => stroke.x < left.x ? stroke : left);
     const borderOuterLeft = leftBorder.x - leftBorder.width / 2;
@@ -209,7 +205,7 @@ describe('paragraph border contains justified numbering marker', () => {
   });
 
   it.each(['right', 'center'] as const)('contains a mirrored RTL %s-justified marker', async (jc) => {
-    const { canvas, fills, verticalBorders } = makeRecordingCanvas();
+    const { canvas, fills, verticalStrokes } = makeRecordingCanvas();
     await renderDocumentToCanvas(documentOf(rtlNumberedParagraph(jc)), canvas, 0, {
       dpr: 1,
       width: 400,
@@ -217,7 +213,7 @@ describe('paragraph border contains justified numbering marker', () => {
 
     const marker = fills.find(({ text }) => text === '1.');
     expect(marker).toBeDefined();
-    const borderSides = verticalBorders.filter(({ color }) => color === `#${BORDER_COLOR}`);
+    const borderSides = verticalStrokes.filter(({ color }) => color === `#${BORDER_COLOR}`);
     expect(borderSides).toHaveLength(2);
     const rightBorder = borderSides.reduce((right, stroke) => stroke.x > right.x ? stroke : right);
     const borderOuterRight = rightBorder.x + rightBorder.width / 2;
@@ -236,7 +232,7 @@ describe('paragraph border contains justified numbering marker', () => {
       picBulletWidthPt: 24,
       picBulletHeightPt: 12,
     };
-    const { canvas, images, verticalBorders } = makeRecordingCanvas();
+    const { canvas, images, verticalStrokes } = makeRecordingCanvas();
     await renderDocumentToCanvas(documentOf(paragraph), canvas, 0, {
       dpr: 1,
       width: 400,
@@ -244,7 +240,7 @@ describe('paragraph border contains justified numbering marker', () => {
     });
 
     expect(images).toHaveLength(1);
-    const borderSides = verticalBorders.filter(({ color }) => color === `#${BORDER_COLOR}`);
+    const borderSides = verticalStrokes.filter(({ color }) => color === `#${BORDER_COLOR}`);
     expect(borderSides).toHaveLength(2);
     const leftBorder = borderSides.reduce((left, stroke) => stroke.x < left.x ? stroke : left);
     const rightBorder = borderSides.reduce((right, stroke) => stroke.x > right.x ? stroke : right);
