@@ -1422,10 +1422,32 @@ describe('Canvas lang at measure and paint', () => {
     });
 
     it('treats ZWJ as joining and keeps the word whole', async () => {
-      const pieces = ['\u0628\u200d', '\u0628', '\u200d\u0628'];
-      const untagged = await word(pieces, [undefined, undefined, undefined]);
-      expect(await word(pieces, ['ar-sa', 'fa-ir', 'ur-pk'])).toEqual(untagged);
+      // ALEF (Joining_Type R) joins no following letter; only the ZWJ makes
+      // the seam a join.
+      const pieces = ['\u0627\u200d', '\u0645'];
+      const untagged = await word(pieces, [undefined, undefined]);
       expect(untagged.draws.length).toBe(1);
+      expect(await word(pieces, ['ar-sa', 'ar-eg'])).toEqual(untagged);
+    });
+
+    it('withholds an astral joining script as one span', async () => {
+      // ADLAM SMALL LETTER ALIF... (U+1E922, Joining_Type D) over two runs.
+      const pieces = ['\u{1E922}', '\u{1E922}'];
+      const tagged = await word(pieces, ['ar-sa', 'fa-ir']);
+      expect(tagged.draws.map(draw => draw.slice(0, 2))).toEqual([['\u{1E922}\u{1E922}', 'inherit']]);
+    });
+
+    it('withholds only the joined word, keeping its neighbours\' languages', async () => {
+      const tagged = await word(['\u0633\u0644\u0627\u0645 \u0643', '\u062a\u0627\u0628 \u0633\u0644\u0645'],
+        ['ar-sa', 'fa-ir']);
+      const painted = tagged.draws.filter(draw => String(draw[0]).trim() !== '')
+        .map(draw => [String(draw[0]).trim(), draw[1]]);
+      expect(painted).toEqual(expect.arrayContaining([
+        ['\u0633\u0644\u0627\u0645', 'ar-sa'],
+        ['\u0643\u062a\u0627\u0628', 'inherit'],
+        ['\u0633\u0644\u0645', 'fa-ir'],
+      ]));
+      expect(painted.length).toBe(3);
     });
 
     it('keeps the languages apart where ZWNJ breaks the join', async () => {
