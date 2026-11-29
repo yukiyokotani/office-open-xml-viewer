@@ -1857,6 +1857,12 @@ function* paginateBodyPassSteps(
   // reference lies on a page that could not hold its first line and could
   // not move, admitPageStartNotes).
   const pendingFootnoteContinuations = new Map<string, FootnoteCursor | null>();
+  // `word-vertical-section-upright-block-table`: the one-column page whose
+  // start admitPageStartNotes has decided the note band of.
+  let oneColumnStartPage: number | null = null;
+  /** Whether the section that owns the live page's notes has one column. */
+  const pageNotesOwnedByOneColumn = (): boolean =>
+    (mode15NoteOwner ?? acquisitionLocation(state)).section.columns.length === 1;
   /** Whether a note that has not started waits for the next page. */
   const deferredNoteHeadPending = (): boolean => {
     for (const cursor of pendingFootnoteContinuations.values()) if (cursor === null) return true;
@@ -2465,8 +2471,10 @@ function* paginateBodyPassSteps(
    *     behind it.
    *
    * Only first units and the parts the page keeps are laid out, never the
-   * whole of what is left of a note, so a note carried over the pages of a
-   * continued table costs work linear in its length.
+   * whole of what is left of a note, and first units only of the notes the
+   * page can start and the first one it cannot: a note carried over the
+   * pages of a continued table costs work linear in its length, and the
+   * notes that wait behind such a table work linear in their number.
    *
    * So no line of the band lies outside the page; a note starts on the page
    * of its reference whenever its first unit fits the note area left by the
@@ -2482,7 +2490,10 @@ function* paginateBodyPassSteps(
    *
    * Not decided here: notes that cannot continue (continuation off) are
    * placed whole on the page, over the boxes; a page-wide note area
-   * (compatibility mode 15) admits them itself.
+   * (compatibility mode 15) admits the notes of the multi-column section
+   * that owns it. A one-column page is decided here also in a document
+   * whose other sections have such an area, and the notes referred to
+   * later on that page join this band (modernFootnoteAdmission).
    */
   const admitPageStartNotes = (
     referenceIds: readonly string[],
@@ -2510,7 +2521,9 @@ function* paginateBodyPassSteps(
     const newIds = [...new Set(referenceIds)].filter((id) => committed?.has(id) !== true);
     if (newIds.length > 0) {
       if (continuousSectionNotePage === pageIndex) return footnoteAdmissionForIds(newIds, inlineExtentPt);
-      const modern = modernFootnoteAdmission(newIds, false, true);
+      // A page-wide note area admits the notes of the multi-column
+      // section that owns it, not those of a one-column page.
+      const modern = pageNotesOwnedByOneColumn() ? undefined : modernFootnoteAdmission(newIds, false, true);
       if (modern !== undefined) return modernAdmissionResult(newIds, modern);
     }
     const ids = owned ? [...(record?.referenceIds ?? []), ...newIds] : newIds;
@@ -2543,21 +2556,29 @@ function* paginateBodyPassSteps(
     ];
     // The first unit of each note: what a cut of it keeps at least. Only
     // that unit is laid out here, and below only the part the page keeps,
-    // never the whole of what is left of a note.
+    // never the whole of what is left of a note; and only for the notes the
+    // page can start and the first one it cannot, never for the queue of
+    // notes that wait behind that one.
     const firstUnitsPt: number[] = [];
     // The notes with no unit to cut at (a story the partitioner divides
     // only once note overflow recovery is granted, such as one with a
     // table): the whole note stands for its first unit.
     const undivided: string[] = [];
-    for (const item of items) {
+    // A note that cannot be laid out here keeps the band as it is.
+    let unsized = false;
+    const firstUnitPt = (index: number): number => {
+      const known = firstUnitsPt[index];
+      if (known !== undefined) return known;
+      const item = items[index]!;
       const first = item.cut(Number.MAX_VALUE, undefined, 'minimum');
-      if (first) { firstUnitsPt.push(first.fragment.advancePt); continue; }
-      const whole = item.cursor === null ? item.cut(Number.MAX_VALUE) : null;
-      // A note that cannot be laid out here keeps the band as it is.
-      if (!whole || whole.nextCursor) return intact;
-      firstUnitsPt.push(whole.fragment.advancePt);
-      undivided.push(item.id);
-    }
+      const whole = first ?? (item.cursor === null ? item.cut(Number.MAX_VALUE) : null);
+      if (!whole || (!first && whole.nextCursor)) {
+        unsized = true;
+        return firstUnitsPt[index] = Number.POSITIVE_INFINITY;
+      }
+      if (!first) undivided.push(item.id);
+      return firstUnitsPt[index] = whole.fragment.advancePt;
+    };
     // Notes not started wait in the queue ahead of these (a band this
     // procedure does not own): none of these starts before them.
     const waitsBehindQueue = !owned && deferredNoteHeadPending();
@@ -2565,11 +2586,14 @@ function* paginateBodyPassSteps(
       const noticePt = noticeLayout?.advancePt ?? 0;
       let onPage = 0;
       let onPageFirstUnitsPt = 0;
-      for (const firstPt of waitsBehindQueue ? [] : firstUnitsPt) {
-        if (onPage > 0 && !atMostWithinFloatingPrecision(onPageFirstUnitsPt + firstPt + noticePt, pageRoomPt)) break;
+      for (let index = 0; !waitsBehindQueue && index < items.length; index += 1) {
+        const firstPt = firstUnitPt(index);
+        if (unsized || (onPage > 0
+          && !atMostWithinFloatingPrecision(onPageFirstUnitsPt + firstPt + noticePt, pageRoomPt))) break;
         onPageFirstUnitsPt += firstPt;
         onPage += 1;
       }
+      if (unsized) onPage = 0;
       const areaPt = Math.min(pageRoomPt, Math.max(pastStartPt, onPageFirstUnitsPt + noticePt));
       let usedPt = 0;
       let laterFirstUnitsPt = onPageFirstUnitsPt;
@@ -2602,6 +2626,7 @@ function* paginateBodyPassSteps(
       };
     };
     let planned = plan(null);
+    if (unsized) return intact;
     // A note with no unit to cut at that the page cannot place whole past
     // the start's boxes is divided like any note the page cannot hold: note
     // overflow recovery is asked for it, the page is laid out again, and
@@ -3122,6 +3147,7 @@ function* paginateBodyPassSteps(
       pendingFootnoteContinuations.clear();
       savedPendingNotes.forEach(([id, cursor]) => pendingFootnoteContinuations.set(id, cursor));
       pageStartBand = null;
+      oneColumnStartPage = null;
       previousParagraph = savedPrevious;
       pendingFrameRun = savedPendingFrame;
       automaticPageStartEntryIndex = savedAutomatic;
@@ -3165,7 +3191,12 @@ function* paginateBodyPassSteps(
     if (shifts.size > 0) footnoteHostShiftsByPage.set(pageIndex, shifts);
     pendingFootnoteContinuations.clear();
     area.remaining.forEach(source => {
-      if (!source.cursor) throw new Error('A page note plan omitted a required note head');
+      // A note carried to the page that had not started (its reference lies
+      // on an earlier page, admitPageStartNotes) may wait again; a note
+      // referred to on this page has its head in the plan.
+      if (!source.cursor && !incomingTailSourceIds.has(source.id)) {
+        throw new Error('A page note plan omitted a required note head');
+      }
       pendingFootnoteContinuations.set(source.id, source.cursor);
     });
     if (area.chunks.some(chunk => incomingTailSourceIds.has(chunk.layout.source.storyInstance)
@@ -3263,6 +3294,15 @@ function* paginateBodyPassSteps(
   };
   modernFootnoteAdmission = (ids, mandatoryUnit, allowPartial) => {
     if (!pageLocalNotes || ids.length === 0) return undefined;
+    // The band of a one-column page that upright tables start is decided
+    // by admitPageStartNotes: the notes referred to later on the page join
+    // that band, not a page-wide area that would replace it.
+    if (oneColumnStartPage === state.flow.pageIndex) return undefined;
+    // Likewise on a one-column page that already holds the notes carried
+    // to it (placePendingFootnoteContinuations), which no page-wide area
+    // has taken over: a later note joins their band.
+    if (!noteController && pageNotesOwnedByOneColumn()
+      && (footnoteLayoutsByPage.get(state.flow.pageIndex)?.length ?? 0) > 0) return undefined;
     mode15NoteOwner ??= acquisitionLocation(state);
     // One-column owners keep the established reference-line permission for
     // physical continuation. Whole-note queries resolve that permission before
@@ -4208,6 +4248,16 @@ function* paginateBodyPassSteps(
           session.moveAcquisitionCursor(acquisitionLocation(state));
           continue;
         }
+        const tableSourceIndex = block.source.path[0]!;
+        // A fragment that starts a one-column page (or runs on from the
+        // tables that do): admitPageStartNotes decides its notes, also in a
+        // document whose other sections have a page-wide note area. The
+        // notes of a page belong to the section that owns the page.
+        const startsOneColumnPage = acquired.uprightBlockEndPt !== undefined && !acquired.requiresFreshFlowRegion
+          && pageNotesOwnedByOneColumn()
+          && (!state.flow.pageHasContent || (pageStartRun !== null
+            && pageStartRun.pageIndex === state.flow.pageIndex
+            && tableSourceIndex <= pageStartRun.lastSourceIndex + 1));
         let notes: PageStartNoteAdmission = acquired.requiresFreshFlowRegion
           ? Object.freeze({
               ids: Object.freeze([]) as readonly string[],
@@ -4215,10 +4265,12 @@ function* paginateBodyPassSteps(
               continuations: Object.freeze([]),
               reservePt: 0,
             })
-          : footnoteAdmission(
-              acquired.layout,
-              location.availableBounds.widthPt,
-            );
+          : startsOneColumnPage
+            ? footnoteAdmissionForIds(footnoteIdsInRetainedSlice(acquired.layout), location.availableBounds.widthPt)
+            : footnoteAdmission(
+                acquired.layout,
+                location.availableBounds.widthPt,
+              );
         // `word-vertical-section-upright-block-table`: the box this fragment
         // places counts as page content for the notes admitted below
         // (committedFootnoteContentEndPt), and the tables placed with it
@@ -4229,7 +4281,6 @@ function* paginateBodyPassSteps(
         // The page-start run: the upright tables that directly follow one
         // another from the page's first block, a table's rows continued from
         // the page before included. None of them can move.
-        const tableSourceIndex = block.source.path[0]!;
         const lastRunIndex = Math.max(
           acquired.uprightBlocks?.tail?.sourceIndex ?? tableSourceIndex,
           ...(acquired.uprightBlocks?.slots ?? []).map((slot) => slot.lastSourceIndex),
@@ -4403,6 +4454,7 @@ function* paginateBodyPassSteps(
           allocations,
           acquired.placement,
         );
+        if (startsOneColumnPage) oneColumnStartPage = state.flow.pageIndex;
         if (startsPage) commitPageStartNotes(notes);
         else commitFootnotes(notes.ids, notes.layouts, notes.continuations);
         if (acquired.flowRegistryDelta) {

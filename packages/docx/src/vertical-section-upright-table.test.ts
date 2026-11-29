@@ -846,6 +846,57 @@ describe('upright block table of a vertical section', () => {
       expect(large).toBeLessThan(2.5 * small);
     });
 
+    it('sizes the notes that wait to start behind a continued table in work linear in their number', () => {
+      // A 430 pt-wide table of 40 pt rows, each row referring to its own
+      // three-paragraph note. Every page of the table refers to more notes
+      // than it can start, so the queue of notes that have not started
+      // grows. A page sizes only the notes it can start, not the queue.
+      const work = (rows: number) => {
+        let units = 0;
+        const charge = vi.spyOn(NoteOverflowPolicy.prototype, 'chargeWork').mockImplementation((source, charged) => {
+          if (source.story === 'footnote') units += charged;
+        });
+        try {
+          const noted = Array.from({ length: rows }, (_, at) => at + 1)
+            .reduce((xml, row) => refer(xml, row, row), widened(table(rows, 40), 430));
+          const pages = layOutNoted('tbRl', [noted], 1,
+            { footnote: paragraph('note').repeat(3), footnoteCount: rows, continueFootnotes: true });
+          expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(3 * rows);
+          pages.forEach(expectNotesOnPage);
+        } finally {
+          charge.mockRestore();
+        }
+        return units;
+      };
+      const [small, large] = [work(170), work(340)];
+      expect(small).toBeGreaterThan(0);
+      expect(large).toBeLessThan(2.3 * small);
+    }, 60_000);
+
+    it.each(['tbRl', 'tbLrV'] as const)('decides the notes of a one-column page itself when a later section has two columns (%s)', (direction) => {
+      // Mode 15: a one-column section that starts with a 430 pt-wide table
+      // of fifteen rows, each of its thirty cells referring to a one-line
+      // note, then a paragraph, then a section of two columns on the next
+      // page. The notes of page 1 belong to the one-column section: the
+      // page holds as many as when the later section has one column too,
+      // the others start on the next page, and none is lost.
+      const section = '<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
+        + `<w:textDirection w:val="${direction}"/><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr></w:pPr></w:p>`;
+      let id = 0;
+      const noted = widened(table(15, 40), 430).replace(/([AB]\d+)<\/w:t><\/w:r><\/w:p>/g,
+        (_match, name: string) => `${name}</w:t></w:r>${footnoteReference(id += 1)}</w:p>`);
+      const referring = P.replace('</w:p>', `${footnoteReference(31)}</w:p>`);
+      for (const continueFootnotes of [true, false]) {
+        const layOutWith = (columns: number) => layOutNoted(direction, [noted, referring, section, P], columns,
+          { footnote: paragraph('note'), footnoteCount: 31, continueFootnotes, compatibilityMode: 15 });
+        const [one, two] = [layOutWith(1), layOutWith(2)];
+        expect(two.map((page) => page.noteIds)).toEqual(one.map((page) => page.noteIds));
+        expect(two.flatMap((page) => page.noteIds)).toEqual(Array.from({ length: 31 }, (_, at) => String(at + 1)));
+        if (continueFootnotes) two.forEach(expectNotesOnPage);
+      }
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('reserves no room for a continuation notice on a page that cuts no note (%s)', (direction) => {
       // Thirty one-line notes referred to by a 430 pt-wide page-start table,
       // in a document with a continuation notice. No note is cut, so no
