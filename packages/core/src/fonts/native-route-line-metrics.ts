@@ -359,6 +359,7 @@ const PRESENTATION_SELECTED =
  * {@link PRESENTATION_SELECTED} so that untagged runs keep their existing
  * native line-metric eligibility (library policy). */
 const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 /** Whether the route's first available family (or an absent family before
  * it) draws every part of `cluster`; undefined when the realm cannot judge.
@@ -553,37 +554,65 @@ export function createNamedFamilyOracle(
   const listIds = new Map<string, number>();
   let listUnits = 0;
   const results = new Map<string, boolean>();
+  /** The probe fonts and interned id of a (family list, weight, style), or
+   * null for a list naming no family before a generic: a warm call is one
+   * lookup instead of a parse. A pure memo of what `draws` derives from its
+   * arguments; it is dropped whenever the ids are, so an id it holds is
+   * always the current one, and bounded by its own budget. */
+  const prepared = new Map<string, Readonly<{ fonts: readonly [string, string]; listId: number | undefined }> | null>();
+  let preparedUnits = 0;
+  const prepare = (familyList: string, weight: number, style: 'normal' | 'italic') => {
+    const entries = parseFamilyList(familyList);
+    if (!entries) return null;
+    const firstGeneric = entries.findIndex((entry) => entry.generic);
+    const named = (firstGeneric < 0 ? entries : entries.slice(0, firstGeneric)).map((entry) => entry.text);
+    if (named.length === 0) return null;
+    const fonts = nativeRouteOwnershipFonts(named.join(', '), weight, style);
+    // A list longer than the whole budget is never interned: its clusters
+    // are judged without result caching.
+    let listId = fonts[0].length > NAMED_FAMILY_LIST_UNITS ? undefined : listIds.get(fonts[0]);
+    if (listId === undefined && fonts[0].length <= NAMED_FAMILY_LIST_UNITS) {
+      if (listIds.size >= NAMED_FAMILY_RESULT_LIMIT || listUnits + fonts[0].length > NAMED_FAMILY_LIST_UNITS) {
+        listIds.clear();
+        results.clear();
+        listUnits = 0;
+        prepared.clear();
+        preparedUnits = 0;
+      }
+      listId = listIds.size;
+      listIds.set(fonts[0], listId);
+      listUnits += fonts[0].length;
+    }
+    return { fonts, listId };
+  };
   return {
     get sentinelsApply() { return sentinelsApply(); },
     get available() { return available(); },
     draws(familyList, weight, style, text) {
       if (text.length === 0 || !available()) return false;
-      const entries = parseFamilyList(familyList);
-      if (!entries) return false;
-      const firstGeneric = entries.findIndex((entry) => entry.generic);
-      const named = (firstGeneric < 0 ? entries : entries.slice(0, firstGeneric)).map((entry) => entry.text);
-      if (named.length === 0) return false;
-      const fonts = nativeRouteOwnershipFonts(named.join(', '), weight, style);
-      // A list longer than the whole budget is never interned: its clusters
-      // are judged without result caching.
-      let listId = fonts[0].length > NAMED_FAMILY_LIST_UNITS ? undefined : listIds.get(fonts[0]);
-      if (listId === undefined && fonts[0].length <= NAMED_FAMILY_LIST_UNITS) {
-        if (listIds.size >= NAMED_FAMILY_RESULT_LIMIT || listUnits + fonts[0].length > NAMED_FAMILY_LIST_UNITS) {
-          listIds.clear();
-          results.clear();
-          listUnits = 0;
+      const preparedKey = `${style}\u0000${weight}\u0000${familyList}`;
+      let route = prepared.get(preparedKey);
+      if (route === undefined) {
+        route = prepare(familyList, weight, style);
+        if (preparedKey.length <= NAMED_FAMILY_LIST_UNITS) {
+          if (prepared.size >= NAMED_FAMILY_RESULT_LIMIT || preparedUnits + preparedKey.length > NAMED_FAMILY_LIST_UNITS) {
+            prepared.clear();
+            preparedUnits = 0;
+          }
+          prepared.set(preparedKey, route);
+          preparedUnits += preparedKey.length;
         }
-        listId = listIds.size;
-        listIds.set(fonts[0], listId);
-        listUnits += fonts[0].length;
       }
+      if (!route) return false;
+      const { fonts, listId } = route;
       // CSS Fonts 4 §5.4 matches a face per grapheme cluster; scalar probes
       // cannot certify a cluster, so without a segmenter nothing is admitted.
       const segmenter = getGraphemeSegmenter();
       if (!segmenter) return false;
-      const clusters: Iterable<string> = {
-        *[Symbol.iterator]() { for (const part of segmenter.segment(text)) yield part.segment; },
-      };
+      // Printable ASCII is one grapheme cluster per code unit (UAX #29: none
+      // of it extends or joins a cluster), so it needs no segmentation.
+      const clusters: Iterable<string> = PRINTABLE_ASCII.test(text)
+        ? text : (function* () { for (const part of segmenter.segment(text)) yield part.segment; })();
       for (const cluster of clusters) {
         const key = listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
           ? `${listId}\u0000${cluster}` : undefined;

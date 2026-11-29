@@ -541,7 +541,7 @@ export function assertTextShapeRunContext(
   if (!context || context.text !== fullRunText
     || !Number.isInteger(context.offset) || context.offset < 0
     || context.offset + request.text.length > fullRunText.length
-    || fullRunText.slice(context.offset, context.offset + request.text.length) !== request.text) {
+    || !fullRunText.startsWith(request.text, context.offset)) {
     throw new Error('Text shape request does not match its full run context; project the range explicitly');
   }
 }
@@ -1558,13 +1558,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    */
   const pieceHanFacts = new Map<string, boolean>();
   const pieceHasHan = (text: string): boolean => {
+    // A pure fact of the text, so a hit is one lookup (no recency update).
     let hasHan = pieceHanFacts.get(text);
-    if (hasHan !== undefined) {
-      pieceHanFacts.delete(text);
-    } else {
-      hasHan = containsHanScript(text);
-      if (pieceHanFacts.size >= PIECE_HAN_FACTS_LIMIT) pieceHanFacts.delete(pieceHanFacts.keys().next().value!);
-    }
+    if (hasHan !== undefined) return hasHan;
+    hasHan = containsHanScript(text);
+    if (pieceHanFacts.size >= PIECE_HAN_FACTS_LIMIT) pieceHanFacts.delete(pieceHanFacts.keys().next().value!);
     pieceHanFacts.set(text, hasHan);
     return hasHan;
   };
@@ -1660,6 +1658,25 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // Only frozen routes are memoized by object: a mutable route could change
     // its triple after the ordinal was recorded.
     if (Object.isFrozen(route)) routeOrdinalByObject.set(route, ordinal);
+    return ordinal;
+  };
+  // A language pin names the route it was proved on by its fingerprint, which
+  // spells the route's whole family list (often more than a kilobyte). Shape
+  // keys carry a service-scoped ordinal assigned one-to-one to the exact
+  // fingerprint instead, bounded like the route ordinals above: at the bound
+  // the table and the shape cache are dropped together, so no retained key
+  // can alias two fingerprints.
+  let pinRouteOrdinals = new Map<string, number>();
+  const pinRouteOrdinal = (fingerprint: string): number => {
+    let ordinal = pinRouteOrdinals.get(fingerprint);
+    if (ordinal === undefined) {
+      if (pinRouteOrdinals.size >= TEXT_ROUTE_ORDINAL_LIMIT) {
+        pinRouteOrdinals = new Map();
+        shapeCache.clear();
+      }
+      ordinal = pinRouteOrdinals.size;
+      pinRouteOrdinals.set(fingerprint, ordinal);
+    }
     return ordinal;
   };
   const acquireGlyph = (request: Readonly<GlyphMeasureRequest>): GlyphMeasurement => {
@@ -2101,7 +2118,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       shapeParts.push(['lang', canvasLanguageTag(request.language) ?? null,
         canvasLanguageTag(request.complexScriptLanguage) ?? null,
         request.canvasEastAsiaLanguage === undefined ? 'base' : canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null,
-        request.canvasLanguagePin?.group ?? null, request.canvasLanguagePin?.route ?? null,
+        request.canvasLanguagePin?.group ?? null,
+        request.canvasLanguagePin === undefined ? null : pinRouteOrdinal(request.canvasLanguagePin.route),
         request.canvasLanguagePin?.lang ?? null,
         // (Only a pin with decisions outside ranges adds a key.)
         ...(request.canvasLanguagePin?.parts && !crossing

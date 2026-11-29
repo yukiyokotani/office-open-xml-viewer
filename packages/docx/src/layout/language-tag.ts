@@ -27,6 +27,10 @@ const PRIVATE_USE_TAG = /^x(?:-[a-z0-9]{1,8})+$/u;
 const ASCII_TAG_CHARS = /^[A-Za-z0-9-]+$/u;
 
 
+/** Results by the tag as written: a document spells few tags, and every shape
+ * key and request asks for them, so a repeated tag is one lookup. */
+const writtenTags = new Map<string, string | undefined>();
+
 /** `tag` as a lower-case BCP 47 tag, or undefined when it names no language:
  * Word's `x-none`, the Canvas keyword `inherit`, or an ill-formed (RFC 5646
  * §2.1) or oversized value. Language tags are canonicalized by ECMA-402
@@ -34,6 +38,15 @@ const ASCII_TAG_CHARS = /^[A-Za-z0-9-]+$/u;
  * which its locale grammar does not cover, are kept as written. */
 export function canvasLanguageTag(tag: string | undefined): string | undefined {
   if (!tag || tag.length > MAX_LANGUAGE_TAG_UNITS) return undefined;
+  const known = writtenTags.get(tag);
+  if (known !== undefined || writtenTags.has(tag)) return known;
+  const result = canonicalCanvasLanguageTag(tag);
+  if (writtenTags.size >= 256) writtenTags.clear();
+  writtenTags.set(tag, result);
+  return result;
+}
+
+function canonicalCanvasLanguageTag(tag: string): string | undefined {
   // RFC 5646 §2.1 tags are ASCII letters, digits and hyphens. The written
   // spelling is checked before case folding: Unicode lowering maps
   // non-ASCII letters (U+212A KELVIN SIGN → "k") onto ASCII ones and would

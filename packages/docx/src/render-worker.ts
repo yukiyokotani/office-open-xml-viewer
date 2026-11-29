@@ -489,7 +489,9 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         const serviceOptions = {
           ...(languageMeasuring
-            ? { measureContext: languageMeasuring.context, namedFamilyOracle: languageMeasuring.oracle } : {}),
+            // The context measures for the one service set made below.
+            ? { measureContext: languageMeasuring.context, exclusiveMeasureContext: true,
+              namedFamilyOracle: languageMeasuring.oracle } : {}),
           allowFootnoteContinuation: req.allowFootnoteContinuation === true,
           fontMetrics: embeddedFonts.metrics,
           fontSubstitutes: declaredFontSubstitutions(fontSources),
