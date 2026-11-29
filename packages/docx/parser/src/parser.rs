@@ -2904,7 +2904,11 @@ fn take_note_vml_shapes(
     /// character right before each) into `taken`, with their run revisions,
     /// and re-indexes the run-indexed ranges left behind (comment marks,
     /// complex-field boundaries, run revisions) onto the remaining runs.
-    fn take_runs(paragraph: &mut DocParagraph, part: &str, taken: &mut Vec<(DocRun, Option<RunRevision>)>) {
+    fn take_runs(
+        paragraph: &mut DocParagraph,
+        part: &str,
+        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
+    ) {
         if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
             return;
         }
@@ -2958,7 +2962,11 @@ fn take_note_vml_shapes(
             boundary.run_index = remap(boundary.run_index);
         }
     }
-    fn take_cells(table: &mut DocTable, part: &str, taken: &mut Vec<(DocRun, Option<RunRevision>)>) {
+    fn take_cells(
+        table: &mut DocTable,
+        part: &str,
+        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
+    ) {
         for row in &mut table.rows {
             for cell in &mut row.cells {
                 for element in &mut cell.content {
@@ -3224,7 +3232,11 @@ mod note_separator_tests {
             r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:del w:id="9" w:author="a">{rect}</w:del><w:commentRangeStart w:id="5"/><w:r><w:t>After</w:t></w:r><w:commentRangeEnd w:id="5"/></w:p></w:footnote>"#
         );
         let document = selected_note_package(None, crate::xml_util::W_NS, "42", Some(&story));
-        let note = document.footnotes.iter().find(|note| note.id == "2").expect("note 2");
+        let note = document
+            .footnotes
+            .iter()
+            .find(|note| note.id == "2")
+            .expect("note 2");
         let BodyElement::Paragraph(paragraph) = &note.content[0] else {
             panic!("note paragraph");
         };
@@ -3238,9 +3250,15 @@ mod note_separator_tests {
             .collect();
         assert_eq!(marks, [("rangeStart", 0), ("rangeEnd", 1)]);
         let shapes = document.note_layout_settings.unwrap().note_shapes;
-        let group = shapes.iter().find(|group| group.id == "2").expect("moved shapes");
+        let group = shapes
+            .iter()
+            .find(|group| group.id == "2")
+            .expect("moved shapes");
         assert_eq!(group.run_revisions.len(), group.runs.len());
-        assert!(group.run_revisions.iter().any(Option::is_some), "the deletion moves with the shape");
+        assert!(
+            group.run_revisions.iter().any(Option::is_some),
+            "the deletion moves with the shape"
+        );
     }
 
     #[test]
@@ -26068,15 +26086,23 @@ mod anchor_image_relative_from_tests {
         let text_box = format!(
             r#"<v:shape id="vtb" style="position:absolute;left:0;top:0;width:468;height:200"><v:textbox inset="0,0,0,0"><w:txbxContent><w:p>{picture}<w:r><w:t>G</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape>"#
         );
-        let standalone = format!(r#"<w:p {NS}><w:r><w:pict>{}</w:pict></w:r></w:p>"#,
-            text_box.replace("left:0;top:0;width:468;height:200", "position:absolute;width:468pt;height:200pt"));
+        let standalone = format!(
+            r#"<w:p {NS}><w:r><w:pict>{}</w:pict></w:r></w:p>"#,
+            text_box.replace(
+                "left:0;top:0;width:468;height:200",
+                "position:absolute;width:468pt;height:200pt"
+            )
+        );
         let grouped = format!(
             r#"<w:p {NS}><w:r><w:pict><v:group id="g" style="position:absolute;width:468pt;height:200pt" coordsize="468,200">{text_box}</v:group></w:pict></w:r></w:p>"#
         );
         for body in [standalone, grouped] {
             let doc = parse_from_bytes(&build_docx(&body)).expect("text box parses");
             let json = serde_json::to_string(&doc.body).unwrap();
-            assert!(json.contains("word/media/"), "the story picture survives: {body}");
+            assert!(
+                json.contains("word/media/"),
+                "the story picture survives: {body}"
+            );
             assert!(json.contains(r#""text":"G""#), "{body}");
         }
     }
@@ -32176,29 +32202,48 @@ mod inline_wps_shape_tests {
             let xml = if host == "txbx" {
                 format!(r#"<w:root {NS}><w:txbxContent><w:p>{run}</w:p></w:txbxContent></w:root>"#)
             } else {
-                format!(r#"<w:root {NS}><w:footnote w:id="1"><w:p>{run}</w:p></w:footnote></w:root>"#)
+                format!(
+                    r#"<w:root {NS}><w:footnote w:id="1"><w:p>{run}</w:p></w:footnote></w:root>"#
+                )
             };
             let doc = roxmltree::Document::parse(&xml).expect("fixture");
-            let shape = doc.descendants().find(|node| node.tag_name().name() == "rect").unwrap();
+            let shape = doc
+                .descendants()
+                .find(|node| node.tag_name().name() == "rect")
+                .unwrap();
             vml_word_anchor_acquisition(shape, None, shape.attribute("style").unwrap(), 40.0, 20.0)
         };
         for host in ["txbx", "footnote"] {
             let aligned = acquire(host, "mso-position-horizontal:center;mso-position-vertical:bottom;mso-position-horizontal-relative:margin;mso-position-vertical-relative:page");
             assert_eq!(aligned.horizontal.relative_from.as_deref(), Some("margin"));
-            assert!(matches!(&aligned.horizontal.choice, AnchorAxisChoiceWire::Align { value } if value == "center"));
+            assert!(
+                matches!(&aligned.horizontal.choice, AnchorAxisChoiceWire::Align { value } if value == "center")
+            );
             assert_eq!(aligned.vertical.relative_from.as_deref(), Some("page"));
-            assert!(matches!(&aligned.vertical.choice, AnchorAxisChoiceWire::Align { value } if value == "bottom"));
+            assert!(
+                matches!(&aligned.vertical.choice, AnchorAxisChoiceWire::Align { value } if value == "bottom")
+            );
             let percent = acquire(host, "mso-left-percent:500;mso-top-percent:200;mso-position-horizontal-relative:page;mso-position-vertical-relative:margin");
-            assert!(matches!(percent.horizontal.choice, AnchorAxisChoiceWire::Percent { .. }));
+            assert!(matches!(
+                percent.horizontal.choice,
+                AnchorAxisChoiceWire::Percent { .. }
+            ));
             assert_eq!(percent.vertical.relative_from.as_deref(), Some("margin"));
             let text = acquire(host, "mso-position-horizontal:center;mso-position-vertical:bottom;mso-position-horizontal-relative:text;mso-position-vertical-relative:text");
             assert_eq!(text.horizontal.relative_from.as_deref(), Some("column"));
             assert_eq!(text.vertical.relative_from.as_deref(), Some("page"));
-            assert!(matches!(text.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 0.0));
+            assert!(
+                matches!(text.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 0.0)
+            );
             // Numeric offsets keep the page origin.
-            let numeric = acquire(host, "mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin");
+            let numeric = acquire(
+                host,
+                "mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin",
+            );
             assert_eq!(numeric.vertical.relative_from.as_deref(), Some("page"));
-            assert!(matches!(numeric.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 50.0));
+            assert!(
+                matches!(numeric.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 50.0)
+            );
         }
     }
 
