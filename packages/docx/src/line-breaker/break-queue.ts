@@ -12,6 +12,26 @@ import type { LineGapModel } from './line-gaps.js';
 import { SegmentQueue, type SegmentQueueCursor } from './segment-queue.js';
 import type { LineAdmission } from './line-admission.js';
 
+let asciiRetractionPattern = /[^ -~]/;
+let lastForbiddenAsciiEnds = '';
+
+/** An ASCII-only pass with no forbidden line-end characters cannot retract.
+ * Memoize one pattern by the actual configurable ASCII line-end set. */
+function retractionPattern(kinsoku: KinsokuRules): RegExp {
+  let forbiddenAsciiEnds = '';
+  if (kinsoku.enabled) {
+    for (const cp of kinsoku.lineEndForbidden) {
+      if (cp >= 0x20 && cp <= 0x7e && Number.isInteger(cp)) forbiddenAsciiEnds += `\\x${cp.toString(16)}`;
+    }
+  }
+  if (forbiddenAsciiEnds !== lastForbiddenAsciiEnds) {
+    asciiRetractionPattern = forbiddenAsciiEnds
+      ? new RegExp(`[^ -~]|[${forbiddenAsciiEnds}]`) : /[^ -~]/;
+    lastForbiddenAsciiEnds = forbiddenAsciiEnds;
+  }
+  return asciiRetractionPattern;
+}
+
 /** Prepare source-anchored break opportunities and the resumable queue.
  * SEA dictionary boundaries, protected ranges, paragraph-final hanging spaces,
  * and fitText allocation are resolved once per pass at the requested scale. */
@@ -21,15 +41,24 @@ export function prepareBreakQueue(
   kinsoku: KinsokuRules,
   scale: number,
   measurement: LineMeasurementAdapter,
-  /** Receives whether a segment crosses §17.3.2.20 language ranges
-   * (LayoutTextSeg.languageRanges), recorded in this one pass over them. */
-  facts?: { languageRanges: boolean },
+  /** Pass-wide facts recorded while the source segments are prepared. */
+  facts: { languageRanges: boolean; mayRetractLine: boolean },
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
+  const needsRetraction = retractionPattern(kinsoku);
+  facts.mayRetractLine = false;
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
-    if (facts && 'text' in seg && seg.languageRanges !== undefined) facts.languageRanges = true;
+    if ('text' in seg) {
+      if (seg.languageRanges !== undefined) facts.languageRanges = true;
+      // Without ruby or CJK/SEA content, only a forbidden end or a cluster
+      // seam can retract. Slicing printable ASCII cannot introduce either;
+      // authored optional hyphens can insert a separately shaped glyph.
+      facts.mayRetractLine ||= seg.ruby !== undefined || seg.rubyGroup !== undefined
+        || seg.seaBreaks !== undefined || seg.optionalHyphen !== undefined
+        || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text);
+    }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments
     // keep `seaBreaks` absent so their wrap path is byte-identical. The set now
@@ -39,7 +68,7 @@ export function prepareBreakQueue(
     // script keeps its own break rule inside one contiguous segment (#960). The
     // layout kinsoku set (§17.15.1.58–.60) drops positions that would orphan a
     // forbidden char at a line head/tail, replacing the CJK path's retract.
-    if ('text' in seg && containsSeaScript(seg.text)) {
+    if (facts.mayRetractLine && 'text' in seg && containsSeaScript(seg.text)) {
       const protectedOffsets = protectedNoBreakOffsets(seg);
       seg.seaBreaks = seaMixedBreakOffsets(seg.text, { cjk: true, kinsoku }).filter(
         (offset) => !protectedOffsets.has(offset),
@@ -88,10 +117,18 @@ export function prepareBreakQueue(
   // WORD_RUBY_ALIGN_PLACEMENT: every ruby piece has its cell. buildSegments
   // forms the cells; a ruby segment given to the breaker without one is a
   // cell of its own.
+  let hasRuby = false;
   for (const segment of queue) {
-    if ('text' in segment && segment.ruby && !segment.rubyGroup) {
+    if (!('text' in segment)) continue;
+    if (segment.ruby && !segment.rubyGroup) {
       segment.rubyGroup = { ruby: segment.ruby, pieces: [segment] };
       segment.rubyPieceIndex = 0;
+    }
+    if (segment.rubyGroup) hasRuby = true;
+    // The same source segments can be prepared again for a different suffix.
+    if (segment.placedUnit !== undefined || segment.placedUnitIndex !== undefined) {
+      segment.placedUnit = undefined;
+      segment.placedUnitIndex = undefined;
     }
   }
 
@@ -170,6 +207,11 @@ export function prepareBreakQueue(
       measurement.verticalInkExtra(segment, segment.text),
   );
 
+  if (hasRuby) prepareRubyUnits(queue);
+  return queue;
+}
+
+function prepareRubyUnits(queue: readonly LayoutSeg[]): void {
   // WORD_RUBY_ALIGN_PLACEMENT: each pass owns its ruby groups, over the
   // segments it measures (fitText allocation above included), so a ruby
   // cell is computed once per pass at this scale.
@@ -203,11 +245,6 @@ export function prepareBreakQueue(
         member.placedUnit = unit;
         member.placedUnitIndex = index;
       });
-    } else {
-      for (const member of members) {
-        member.placedUnit = undefined;
-        member.placedUnitIndex = undefined;
-      }
     }
     chain = [];
     cells = new Set();
@@ -221,18 +258,12 @@ export function prepareBreakQueue(
     const cell = rubyCellOf(segment);
     const region = segment.fitTextRegionIndex;
     if (chain.length > 0 && !((cell && cells.has(cell)) || (region !== undefined && regions.has(region)))) close();
-    if (!cell && region === undefined) {
-      segment.placedUnit = undefined;
-      segment.placedUnitIndex = undefined;
-      continue;
-    }
+    if (!cell && region === undefined) continue;
     chain.push(segment);
     if (cell) cells.add(cell);
     if (region !== undefined) regions.add(region);
   }
   close();
-
-  return queue;
 }
 
 
@@ -376,6 +407,7 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * admission changed, so that any suffix of the line can be taken back
      * with the line's extents recomputed. */
     admissions: [] as LineAdmission[],
+    mayRetractLine: true,
     /** §17.3.1.16: the length of `currentLine` when a retraction search last
      * found no legal boundary in it; later searches stop there. */
     kinsokuBlockedLength: 0,

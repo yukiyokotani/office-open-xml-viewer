@@ -296,7 +296,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // last character (marks, a variation selector, the rest of an emoji
   // sequence, in a run of other formatting) is placed with that character
   // before anything after it is judged, and never starts a line.
-  if (placedUnitOf(s) === undefined && s.fitTextRegionIndex === undefined && !s.tateChuYoko) {
+  // The seam check considers continuation only when the next segment
+  // starts at or above U+0300.
+  if (s.text.charCodeAt(0) >= 0x300
+    && placedUnitOf(s) === undefined && s.fitTextRegionIndex === undefined && !s.tateChuYoko) {
     const continuation = lineClusterContinuation(breakerState.currentLine, s);
     const whole = continuation >= s.text.length;
     // A segment that goes on past the cluster and fits is placed whole as
@@ -558,20 +561,26 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // `wordIsOverflowPunctuation`. CJK
   // segments that need an internal split retain their separate
   // overflowPunct-vs-kinsoku rule.
-  const visibleSegmentScalars = [...trimmed];
-  const trailingOverflowCharacter = visibleSegmentScalars.at(-1);
-  const textBeforeTrailingOverflow = visibleSegmentScalars.slice(0, -1).join('');
+  // Find the last scalar from the end without walking the visible prefix.
+  // An unpaired surrogate occupies one code unit, as in string iteration.
+  let overflowOffset = trimmed.length - 1;
+  const lastUnit = trimmed.charCodeAt(overflowOffset);
+  if (lastUnit >= 0xdc00 && lastUnit <= 0xdfff) {
+    const previousUnit = trimmed.charCodeAt(overflowOffset - 1);
+    if (previousUnit >= 0xd800 && previousUnit <= 0xdbff) overflowOffset -= 1;
+  }
+  const trailingOverflowCharacter = overflowOffset >= 0 ? trimmed.slice(overflowOffset) : undefined;
   // The mark's own language range where the segment crosses language ranges;
   // text without ranges reads the segment's own facts, as before languages.
   const trailingOverflowRange = s.languageRanges === undefined || trailingOverflowCharacter === undefined
-    ? undefined : segmentPunctuationRange(s, textBeforeTrailingOverflow.length);
+    ? undefined : segmentPunctuationRange(s, overflowOffset);
   // §17.3.1.21 permits paragraph-edge hanging, not intrusion into a
   // DrawingML exclusion (§20.4.2.17). A narrowed float gap owns its full ink.
   const admitsTrailingOverflowPunctuation =
     overflowPunct &&
     breakerState.gapTransaction?.endsAtExclusion !== true &&
     trailingOverflowCharacter !== undefined &&
-    (breakerState.currentLine.length > 0 || textBeforeTrailingOverflow.length > 0) &&
+    (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
@@ -594,7 +603,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     ) &&
     // The visible prefix keeps the WORD_KERNED_SPACE_PAIRS seam pair that
     // placement charges.
-    fitsLineWidth(breakerState.currentWidth + kernedSpacePair + strAdvance(s, textBeforeTrailingOverflow), availW());
+    fitsLineWidth(breakerState.currentWidth + kernedSpacePair + strAdvance(s, trimmed.slice(0, overflowOffset)), availW());
 
   // WORD_COMPRESSED_SPACE_LINE_FIT: once a mixed line's spaces are shrunk, a
   // following unit (such as a closing mark split into its own source run) is

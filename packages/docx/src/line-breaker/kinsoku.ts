@@ -68,7 +68,7 @@ const clusterBoundaries = new WeakMap<LayoutTextSeg, readonly number[]>();
 function boundariesOf(item: LayoutTextSeg): readonly number[] {
   let bounds = clusterBoundaries.get(item);
   if (!bounds) {
-    bounds = [...new Set([0, ...graphemeClusterOffsets(item.text), item.text.length])].sort((left, right) => left - right);
+    bounds = [0, ...graphemeClusterOffsets(item.text), item.text.length];
     clusterBoundaries.set(item, bounds);
   }
   return bounds;
@@ -78,6 +78,12 @@ function boundariesOf(item: LayoutTextSeg): readonly number[] {
  * position before `offset`: a retraction never cuts a cluster (a base with
  * its combining marks or variation selector). */
 function clusterStartBefore(item: LayoutTextSeg, offset: number): number {
+  // Printable ASCII always breaks at code-unit boundaries (UAX #29),
+  // including when the runtime falls back to code point segmentation.
+  if (offset === 1) return 0;
+  const last = item.text.charCodeAt(offset - 1);
+  const previous = item.text.charCodeAt(offset - 2);
+  if (last >= 0x20 && last <= 0x7e && previous >= 0x20 && previous <= 0x7e) return offset - 1;
   const bounds = boundariesOf(item);
   let low = 0;
   let high = bounds.length - 1;
@@ -166,15 +172,6 @@ function textBefore(line: readonly LineItem[], index: number): string {
  * with its marks). */
 const CLUSTER_CONTEXT_UNITS = 64;
 
-/** How far into `after` the grapheme cluster that ends `before` reaches
- * (UAX #29): 0 when `after` opens a cluster of its own. */
-function clusterContinuation(before: () => string, after: string): number {
-  // Nothing below U+0300 continues a cluster (CR LF apart, which no segment
-  // seam divides), so ordinary Latin text never asks for the line's text.
-  if (after === '' || after.charCodeAt(0) < 0x300) return 0;
-  return continuationOf(before(), after);
-}
-
 function continuationOf(before: string, after: string): number {
   if (before === '') return 0;
   const head = after.slice(0, CLUSTER_CONTEXT_UNITS);
@@ -188,7 +185,7 @@ function continuationOf(before: string, after: string): number {
  * rest of an emoji sequence that open a run of other formatting. That
  * prefix belongs to the line's last character, not to the text after it. */
 export function lineClusterContinuation(line: readonly LineItem[], segment: LayoutTextSeg): number {
-  return clusterContinuation(() => textBefore(line, line.length), segment.text);
+  return continuationOf(textBefore(line, line.length), segment.text);
 }
 
 /** A boundary between two items lies inside a grapheme cluster when the

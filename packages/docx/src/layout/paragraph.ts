@@ -2041,6 +2041,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     }
   }
   const placements: ParagraphPlacement[] = [];
+  let hasRubyGuide = false;
   const terminalDecorationTrims = new Map<number, number>();
   for (const segmentIndex of visual.order) {
     const segment = segments[segmentIndex];
@@ -2298,6 +2299,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       if (direction === 'ltr' && terminalDecorationTrimPt > 0) {
         terminalDecorationTrims.set(placements.length, terminalDecorationTrimPt);
       }
+      if (placed.ruby) hasRubyGuide = true;
       placements.push(placed);
     }
     xPt += widthPt;
@@ -2308,7 +2310,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   // right-to-left base places its later pieces before its first, so the
   // cell starts at its leading piece on the line, not at its first in
   // source order.
-  if (placements.some((placement) => placement.kind === 'text' && placement.ruby)) {
+  if (hasRubyGuide) {
     const laterPieces = new Map<number, TextPlacement>();
     for (const placement of placements) {
       if (placement.kind === 'text' && placement.rubyBasePiece && !placement.ruby) {
@@ -2855,12 +2857,12 @@ function textPlacement(
   const rubyCell = segment.ruby && segment.textLayoutService && segment.textShapeRequest
     ? rubyCellOf(segment)?.cell : undefined;
   const rubyScale = rubyCell?.scale ?? 1;
-  const rubyOriginsPx = rubyCell ? rubyGuideOriginsPx(rubyPieces ?? [segment], rubyCell) : [];
+  const rubyOriginsPx = rubyCell && rubyGuideOriginsPx(rubyPieces ?? [segment], rubyCell);
   const baselineOffsetPt = retainedBaselineOffsetPt(segment);
   // The vertical guide follows its positioned base. Horizontal guides
   // retain their placement relative to the line baseline.
   const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
-  const rubyPaintOps: RetainedGlyphPaintOperation[] = rubyCell
+  const rubyPaintOps: RetainedGlyphPaintOperation[] | undefined = rubyCell && rubyOriginsPx
     ? rubyCell.units.map((unit, index) => ({
         text: unit.text,
         origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
@@ -2880,7 +2882,7 @@ function textPlacement(
           xPt: unit.drawOffsetPx.xPt / rubyScale, yPt: unit.drawOffsetPx.yPt / rubyScale,
         } } : {}),
       }))
-    : [];
+    : undefined;
   const sourceEnd = sourceOffset + logicalTextSegmentLength(segment);
   return {
     kind: 'text',
@@ -2926,7 +2928,7 @@ function textPlacement(
     ...(segment.tateChuYoko ? { tateChuYoko: true } : {}),
     ...(segment.tateChuYokoCompress ? { tateChuYokoCompress: true } : {}),
     ...(rubyCellOf(segment) ? { rubyBasePiece: true as const } : {}),
-    ...(segment.ruby && rubyCell ? { ruby: {
+    ...(segment.ruby && rubyCell && rubyPaintOps ? { ruby: {
       text: segment.ruby.text,
       advancePt: rubyCell.guidePx / rubyScale,
       authored: {
@@ -3502,10 +3504,7 @@ function textPlanSegment(
   if (horizontalProjection.kind !== 'text') throw new Error('Visible text segment projected as anchor host');
   // A vertical run's ruby guide was planned with its cell
   // (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE).
-  const projected = {
-    ...horizontalProjection,
-    ...(sourceRuns ? { sourceRuns } : {}),
-  };
+  const projected = sourceRuns ? { ...horizontalProjection, sourceRuns } : horizontalProjection;
   const pitchPt = segLetterSpacingPx(segment, characterGrid, 1);
   // fitText replaces run tracking with its existing per-scalar allocation.
   const gridPt = segment.fitTextPerGapPx ?? segmentCharacterGridDeltaPx(segment, characterGrid, 1);
@@ -4138,20 +4137,20 @@ function planMeasuredLines(
   let sourceOffset = 0;
   const consumedByRun = new Map<number, number>();
   const sequenceOwners = new Map<NonNullable<LayoutTextSeg['sourceTextSequence']>, number>();
-  const hasExplicitTab = measured.lines.some((line) => line.layout.segments.some((segment) => 'isTab' in segment));
   const earliestTab = paragraph.tabStops?.reduce<(typeof paragraph.tabStops)[number] | undefined>(
     (earliest, stop) => !earliest || stop.pos < earliest.pos ? stop : earliest,
     undefined,
   );
-  const visibleText = measured.lines.flatMap((line) => line.layout.segments.flatMap((segment) =>
-    'text' in segment && !segment.metricOnly ? [segment.text] : [])).join('').trim();
   // `word-numeric-decimal-tab-inference`
-  const decimalAutoTabPt = !hasExplicitTab
-    && earliestTab?.alignment === 'decimal'
-    && visibleText !== ''
-    && /^[+\-(]?[\d., ]+\)?%?$/u.test(visibleText)
-      ? earliestTab.pos - context.physicalIndentLeftPt
-      : undefined;
+  let decimalAutoTabPt: number | undefined;
+  if (earliestTab?.alignment === 'decimal'
+    && !measured.lines.some((line) => line.layout.segments.some((segment) => 'isTab' in segment))) {
+    const visibleText = measured.lines.flatMap((line) => line.layout.segments.flatMap((segment) =>
+      'text' in segment && !segment.metricOnly ? [segment.text] : [])).join('').trim();
+    if (visibleText !== '' && /^[+\-(]?[\d., ]+\)?%?$/u.test(visibleText)) {
+      decimalAutoTabPt = earliestTab.pos - context.physicalIndentLeftPt;
+    }
+  }
   // LIBREOFFICE_FONT_LINE_BOX scope (keepsWordLineBoxes).
   const libreOfficeLines = textService?.libreOfficeLineBoxes === true && !verticalPageFrame
     && !keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]);
