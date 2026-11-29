@@ -34,10 +34,31 @@ test('groups on a deleted secondary category axis share the primary categories',
   expect(classicPlotDispatch(combo(['area', 'line'], hidden))).toBe('area-groups');
 });
 
+test('only columns on primary categories can pair with a line on visible secondary axes', () => {
+  const model = combo(['bar', 'line'], { hidden: false });
+  const [bar, line] = model.plotGroups!;
+  expect(classicPlotDispatch(model)).toBe('bar-combo');
+  expect(classicPlotDispatch({
+    ...model, secondaryCatAxis: { ...model.secondaryCatAxis!, dateAxis: true },
+  })).toBe('unsupported');
+  expect(classicPlotDispatch({
+    ...model, secondaryCatAxis: { ...model.secondaryCatAxis!, orientation: 'maxMin' },
+    secondaryValAxis: { ...model.secondaryValAxis!, crosses: 'max', crossBetween: 'midCat' },
+  })).toBe('unsupported');
+  expect(classicPlotDispatch({
+    ...model, chartType: 'clusteredBarH', plotGroups: [{ ...bar, barDirection: 'bar' }, line],
+  })).toBe('unsupported');
+  expect(classicPlotDispatch({
+    ...model, plotGroups: [{ ...bar, categoryAxis: 'secondary', valueAxis: 'secondary' }, line],
+  })).toBe('unsupported');
+  expect(classicPlotDispatch({
+    ...model, plotGroups: [bar, { ...line, valueAxis: 'primary' }],
+  })).toBe('unsupported');
+});
+
 test('a visible or reversed secondary category axis stays outside the shared painters', () => {
   // A visible axis has its own label row; a reversed deleted one reverses its
   // series (Excel), which one shared category scale cannot draw.
-  expect(classicPlotDispatch(combo(['bar', 'line'], { hidden: false }))).toBe('unsupported');
   expect(classicPlotDispatch(combo(['line', 'line'], { hidden: false }))).toBe('unsupported');
   const reversed = { hidden: true, orientation: 'maxMin' };
   expect(classicPlotDispatch(combo(['bar', 'line'], reversed))).toBe('unsupported');
