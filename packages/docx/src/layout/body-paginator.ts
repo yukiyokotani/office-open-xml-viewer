@@ -2972,6 +2972,7 @@ function* paginateBodyPassSteps(
           ? physicalBodyBottomPt : undefined;
         if (cursor.boundary === null && block.keepNext && state.flow.pageHasContent) {
           let keepSetExtentPt = acquired.blockExtentPt;
+          let previousKeepParagraph = block;
           const keepSetReferenceIds = new Set(footnoteIdsInRetainedSlice(acquired.layout));
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
@@ -2990,11 +2991,30 @@ function* paginateBodyPassSteps(
             const nextBlock = nextEntry.kind === 'adjacent-table-group'
               ? nextEntry
               : nextEntry.block;
-            if (nextBlock.kind === 'paragraph' && nextBlock.pageBreakBefore) break;
+            let suppressSpaceBefore = false;
+            if (nextBlock.kind === 'paragraph') {
+              if (nextBlock.pageBreakBefore) break;
+              const previousAfterPt = previousKeepParagraph.spaceAfterPt;
+              const suppressBefore = nextBlock.continuousSectionRole === 'suppress-before';
+              const gap = paragraphGapAdjustment(previousKeepParagraph, nextBlock, previousAfterPt,
+                suppressBefore ? 0 : nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
+              suppressSpaceBefore = suppressBefore || gap.suppressBefore;
+              if (!nextBlock.textFrameMember) {
+                const overlap = nextBlock.continuousSectionRole === 'drop-previous-after'
+                  ? previousAfterPt : gap.overlap;
+                keepSetExtentPt = Math.max(state.flow.regionStartBlockPt - location.cursorPt.yPt,
+                  keepSetExtentPt - overlap);
+                previousKeepParagraph = nextBlock;
+              }
+            }
+            // Advance by each continuing member's full measured extent, then
+            // fold the next paragraph gap as ordinary placement does.
+            const followingLocation = locationAfter(location, keepSetExtentPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
-              location,
-              availableInlineExtentPt: location.availableBounds.widthPt,
+              location: followingLocation,
+              availableInlineExtentPt: followingLocation.availableBounds.widthPt,
+              suppressSpaceBefore,
             });
             const continues = nextBlock.kind === 'paragraph'
               && (nextBlock.keepNext || bridgeSuccessor);
@@ -3025,13 +3045,10 @@ function* paginateBodyPassSteps(
               break;
             }
             // The existing admission branch below can relocate only a
-            // complete keep set whose total charge fits a fresh page. Once
-            // the running block extent alone exceeds that bound, the branch
-            // cannot be taken and measuring the rest of the chain is wasted
-            // work. Long keep-with-next chains otherwise re-measure the shared
-            // tail once per member, which is effectively unbounded on
-            // pathological documents.
-            if (keepSetExtentPt > freshPageExtent(state)) break;
+            // complete keep set that fits a fresh page. The next gap can
+            // still consume the preceding space after. Once the rest exceeds
+            // the bound, stop re-measuring the shared tail of a long chain.
+            if (keepSetExtentPt - previousKeepParagraph.spaceAfterPt > freshPageExtent(state)) break;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
@@ -3040,7 +3057,7 @@ function* paginateBodyPassSteps(
           const terminalAdmissionPt = terminalGridParagraph
             ? wordGridLineAdmissionExtentPt(terminalGridParagraph,
               terminalWholeParagraphHasPlacements, terminalLeadExtentPt,
-              unreservedBodyBottomPt, keepSetReservePt, keepSetExtentPt - terminalLeadExtentPt)
+              unreservedBodyBottomPt, keepSetReservePt)
             : terminalLeadExtentPt;
           const keepSetAdmissionPt = keepSetExtentPt
             - (terminalLeadExtentPt - terminalAdmissionPt) + keepSetReservePt;
