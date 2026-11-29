@@ -235,6 +235,9 @@ import {
   type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 
+/** Table cell text-column policy (RenderContext.tableCellTextColumns). */
+export type TableCellTextColumns = 'single';
+
 /** Theme font context threaded through the render call chain. */
 export interface RenderContext {
   cjkFallback?: CjkLang;
@@ -242,6 +245,11 @@ export interface RenderContext {
    *  (renderTable). Set by source admission from the option that claimed
    *  the input, not by the model. */
   tableRowHeightRule?: TableRowHeightRule;
+  /** Text columns of table cells (renderTable). 'single' lays every cell
+   *  out as one column at its full width whatever its bodyPr@numCol, as
+   *  PowerPoint does; set by source admission for this package's own PPTX
+   *  parser input only. Absent, a cell keeps its authored columns. */
+  tableCellTextColumns?: TableCellTextColumns;
   officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
   /** Normalized authored families with any installed face (presence probes). */
   officeInstalledFamilies?: readonly string[];
@@ -8132,14 +8140,15 @@ export function renderTableWithLayoutMemo(
   // at the full cell width (mango lemon grape / melon, rows 24/48/24),
   // identical to the same cell without numCol. pptx-021 slide 8 (W2,
   // numCol="2", "c1" a:br "c2", Windows and Mac) agrees: rows 24/48/24, both
-  // lines in the first column. A table cell is therefore measured and
-  // painted as one column at its full width. Tables whose row heights come
-  // from another producer's model (fixedUnlessSlack, OpenDocument) keep
-  // their columns: no control covers them.
+  // lines in the first column. A cell of this package's PPTX parser input
+  // (rc.tableCellTextColumns 'single', set at source admission) is
+  // therefore measured and painted as one column at its full width. Every
+  // other source (model sources such as legacyPpt or odp, a model passed to
+  // the public renderSlide) keeps its columns: no control covers them.
   const producerFixedRows = el.rowHeightRule === 'fixedUnlessSlack'
     || rc.tableRowHeightRule === 'fixedUnlessSlack';
   const tableTextBody = (body: TextBody): TextBody => {
-    const oneColumn = !producerFixedRows && (body.numCol ?? 1) > 1;
+    const oneColumn = rc.tableCellTextColumns === 'single' && (body.numCol ?? 1) > 1;
     return body.spcFirstLastPara || oneColumn
       ? {
           ...body,
@@ -8184,8 +8193,8 @@ export function renderTableWithLayoutMemo(
   // overflowing into the next row is the worse failure, because it breaks
   // the layout.
   //
-  // A multi-column body (bodyPr@numCol > 1) grows its row like any other:
-  // tableTextBody lays a PowerPoint table cell out as one column at its full
+  // A multi-column body (bodyPr@numCol > 1) of PPTX parser input grows its
+  // row like any other: tableTextBody lays it out as one column at its full
   // width (see there), for sizing and paint alike.
   //
   // These cells keep the earlier rule, which grew a positive row only
@@ -8207,6 +8216,10 @@ export function renderTableWithLayoutMemo(
   //   style:row-height (fixed, OpenDocument 1.3 Part 3 §20.348) or
   //   style:min-row-height, and LibreOffice's growth of either is not
   //   measured here;
+  // - a multi-column body that keeps its columns (any source but this
+  //   package's PPTX parser, see tableTextBody): measureOnly stacks every
+  //   line, while paint flows the lines into the columns, so the stacked
+  //   sum is not the height the cell needs;
   // - a warped body (a:prstTxWarp other than textNoShape, ECMA-376
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
@@ -8220,6 +8233,7 @@ export function renderTableWithLayoutMemo(
   const keepsEarlierRule = (body: TextBody): boolean =>
     producerFixedRows
     || !isHorizontalCellVert(body.vert)
+    || ((body.numCol ?? 1) > 1 && rc.tableCellTextColumns !== 'single')
     || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
     || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
 
@@ -8814,6 +8828,9 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
    *  not the tables carry it: source admission sets it from the option that
    *  claimed the input. */
   tableRowHeightRule?: TableRowHeightRule;
+  /** Text columns of table cells (RenderContext): this package's PPTX
+   *  parser paths set 'single'; every other source keeps the columns. */
+  tableCellTextColumns?: TableCellTextColumns;
   /** Receives the painted grid (EMU) of each source table element whose
    *  painted grid extends below its authored frame (grown rows, or row
    *  heights summing to more than the frame), by its index in the slide
@@ -9103,6 +9120,7 @@ async function renderSlideLeased(
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
+    ...(opts.tableCellTextColumns ? { tableCellTextColumns: opts.tableCellTextColumns } : {}),
     embeddedFontAliases: opts.embeddedFontAliases,
     embeddedFontAuthoredFamilies: opts.embeddedFontAuthoredFamilies,
     embeddedFontTuples: opts.embeddedFontTuples,

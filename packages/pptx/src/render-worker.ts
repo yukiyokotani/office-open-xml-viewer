@@ -447,6 +447,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
@@ -499,6 +501,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,

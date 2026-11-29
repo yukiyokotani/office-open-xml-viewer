@@ -1471,16 +1471,19 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(mixed.slice(0, -2).every((merge) => !merge.earlierRule)).toBe(true);
   });
 
-  it('lays a multi-column cell out as one column at its full width', () => {
-    // numCol=2 is ignored in a table cell (control9 N2): four 21.6pt lines
-    // and the 7.2pt insets grow the 54pt row, which two columns would fill,
-    // to the one-column 93.6pt, every line at the cell's left edge.
+  // This package's PPTX parser paths set tableCellTextColumns 'single'.
+  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single' } as const;
+
+  it('lays a multi-column cell of PPTX parser input out as one column at its full width', () => {
+    // numCol=2 is ignored in a PowerPoint table cell (control9 N2): four
+    // 21.6pt lines and the 7.2pt insets grow the 54pt row, which two columns
+    // would fill, to the one-column 93.6pt, every line at the cell's left.
     const textBody = { ...lines(4), numCol: 2 } as TextBody;
     const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
     t.rows[0].height = 54 * EMU;
     t.height = 74 * EMU;
     const { ctx, strokes, texts } = makeRecordingCtx();
-    renderTable(ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
+    renderTable(ctx, t, SCALE, undefined, PPTX_PARSER_RC);
     expect(horizontalAt(strokes, 54)).toHaveLength(0);
     expect(horizontalAt(strokes, 93.6)).toHaveLength(1);
     const at = (text: string) => texts.find((entry) => entry.text === text)!;
@@ -1490,20 +1493,28 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
-  it('keeps the columns of a multi-column cell in a fixedUnlessSlack table', () => {
-    // No control covers another producer's multi-column cells: they keep
-    // the earlier rule and paint into their columns.
-    const textBody = { ...lines(4), numCol: 2 } as TextBody;
-    const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
-    t.rows[0].height = 54 * EMU;
-    t.height = 74 * EMU;
-    t.rowHeightRule = 'fixedUnlessSlack';
-    const { ctx, strokes, texts } = makeRecordingCtx();
-    renderTable(ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
-    expect(horizontalAt(strokes, 54)).toHaveLength(1);
-    const y = (text: string) => texts.find((entry) => entry.text === text)?.y;
-    expect(y('l2')).toBe(y('l0'));
-    expect(y('l3')).toBe(y('l1'));
+  it('keeps the columns of a multi-column cell from any other source', () => {
+    // A model from a source such as legacyPpt or odp (no
+    // tableCellTextColumns), or a fixedUnlessSlack table, keeps the
+    // earlier rule and paints into its columns: no control covers them.
+    const variants: [string, Parameters<typeof renderTable>[4], boolean][] = [
+      ['model source', { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, false],
+      ['fixedUnlessSlack', { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, true],
+    ];
+    for (const [label, rc, fixed] of variants) {
+      const textBody = { ...lines(4), numCol: 2 } as TextBody;
+      const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
+      t.rows[0].height = 54 * EMU;
+      t.height = 74 * EMU;
+      if (fixed) t.rowHeightRule = 'fixedUnlessSlack';
+      const { ctx, strokes, texts } = makeRecordingCtx();
+      renderTable(ctx, t, SCALE, undefined, rc);
+      expect(horizontalAt(strokes, 54), label).toHaveLength(1);
+      const at = (text: string) => texts.find((entry) => entry.text === text)!;
+      expect(at('l2').y, label).toBe(at('l0').y);
+      expect(at('l3').y, label).toBe(at('l1').y);
+      expect(at('l2').x, label).toBeGreaterThan(at('l0').x);
+    }
   });
 
   describe('PowerPoint controls pptx-021 (Windows and Mac) and control9 (Mac)', () => {
@@ -1533,7 +1544,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       t.rows[1].height = middleRow * EMU;
       t.height = 72 * EMU;
       const recording = makeRecordingCtx();
-      renderTable(recording.ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
+      renderTable(recording.ctx, t, SCALE, undefined, PPTX_PARSER_RC);
       const edges = recording.strokes
         .filter((st) => Math.abs(st.y1 - st.y2) < 0.5)
         .map((st) => Math.floor(st.y1)); // strokes sit on half-pixel centres
@@ -1592,12 +1603,16 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
 
     it('wraps the words after a lone tab as a normal line: rows 24/72/24 (control9 T1, T2)', () => {
       // A 75pt cell, "AA\tBBB CC": AA / (tab) / BBB CC with an explicit
-      // 72pt left stop (T1) and on the default grid (T2).
-      for (const tabStops of [[{ pos: 72 * EMU, algn: 'l' }], []]) {
+      // 72pt left stop (T1) and on the default 72pt grid (T2). T1 is set on
+      // a 36pt default grid so that its explicit stop decides the lines.
+      const cases: [string, { pos: number; algn: string }[], number | undefined][] = [
+        ['T1', [{ pos: 72 * EMU, algn: 'l' }], 36 * EMU],
+        ['T2', [], undefined],
+      ];
+      for (const [label, tabStops, defTabSz] of cases) {
         const body = exact24([text('AA\tBBB CC')]);
-        body.paragraphs[0].tabStops = tabStops as TextBody['paragraphs'][number]['tabStops'];
+        Object.assign(body.paragraphs[0], { tabStops, defTabSz });
         const { edges, texts } = renderMiddle(body, 75);
-        const label = tabStops.length ? 'T1' : 'T2';
         expect(edges, label).toEqual([24, 96, 120]);
         const aa = texts.find((entry) => entry.text.startsWith('AA'))!;
         const rest = texts.find((entry) => entry.text.startsWith('BBB'))!;
@@ -1605,6 +1620,11 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
         expect(rest.text, label).toBe('BBB CC');
         expect(rest.y - aa.y, label).toBeCloseTo(48, 5);
       }
+      // Without its explicit stop, T1's 36pt grid fits AA, the tab and BBB on
+      // the first line: rows 24/48/24.
+      const grid = exact24([text('AA\tBBB CC')]);
+      Object.assign(grid.paragraphs[0], { tabStops: [], defTabSz: 36 * EMU });
+      expect(renderMiddle(grid, 75).edges).toEqual([24, 72, 96]);
     });
   });
 

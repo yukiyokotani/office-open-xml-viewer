@@ -724,6 +724,16 @@ export function breakDrawingMlText<T>(
         emitted[atoms[i].run] = 1;
       }
     };
+    // The tab-alone break below is evidenced for a tab that resolves to a
+    // stop of a positive default grid or to an explicit left stop.
+    const leadingTabReachesLeftStop = (lineIndex: number): boolean => {
+      const pen = options.tabStartPen?.(lineIndex) ?? (lineIndex === 0 ? options.firstLineIndent ?? 0 : 0);
+      let stop: DrawingMlTabStop | null = null;
+      for (const candidate of options.tabStops ?? []) {
+        if (candidate.pos > pen && (stop === null || candidate.pos < stop.pos)) stop = candidate;
+      }
+      return stop !== null ? stop.algn === 'l' : (options.defaultTabSize ?? 0) > 0;
+    };
     let start = 0;
     if (end === 0) {
       lines.push({
@@ -798,11 +808,13 @@ export function breakDrawingMlText<T>(
         while (split < end && !isSpace(atoms[split]) && atoms[split].type !== 'tab') split++;
       }
       if (split === 0) {
-        if (atoms[start].type === 'tab' && fit <= start) {
+        if (atoms[start].type === 'tab' && (fit <= start
+            || (fit === start + 1 && !leadingTabReachesLeftStop(lineIndex)))) {
           // A stop beyond the box (the tab alone does not fit) still
-          // carries its next cell. A CJK cell
-          // contributes at least one glyph; an indivisible Latin cell stays
-          // together. The painter can clamp an explicit off-box stop.
+          // carries its next cell, and so does a fitting tab that resolves
+          // to no stop (defTabSz 0) or to a centre, right or decimal stop:
+          // no control covers those. A CJK cell contributes at least one
+          // glyph; an indivisible Latin cell stays together. The painter can clamp an explicit off-box stop.
           split = start + 1;
           if (split < end && atoms[split].type === 'text') {
             split++;

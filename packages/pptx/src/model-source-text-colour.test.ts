@@ -6,11 +6,11 @@ import type { ModelSource } from '@silurus/ooxml-core';
 // parser have that proven chain; a caller-supplied model source keeps the
 // 0.89.7 theme or `defaultTextColor` fallback, so white default text on a dark
 // slide does not turn invisible.
-const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; tableRowHeightRule?: string }> }));
+const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string }> }));
 vi.mock('./renderer', async (importOriginal) => ({
   ...await importOriginal<typeof import('./renderer')>(),
   renderSlideWithEmbeddedFonts: async (...args: unknown[]) => {
-    rendered.opts.push(args[4] as { parsedTextChain?: boolean; tableRowHeightRule?: string });
+    rendered.opts.push(args[4] as { parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string });
   },
 }));
 const posted = vi.hoisted(() => ({ messages: [] as Array<Record<string, unknown>> }));
@@ -63,7 +63,7 @@ const sourceOptions = (variant: Variant, source: ModelSource<'pptx'>) =>
     : variant === 'odp' ? { odp: source }
       : variant === 'both' ? { legacyPpt: source, odp: source } : {};
 
-async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; tableRowHeightRule?: string } | undefined> {
+async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string } | undefined> {
   G.Worker = SilentWorker;
   G.location = { href: 'http://localhost/' };
   const proto = PptxPresentation.prototype as unknown as Internals;
@@ -132,6 +132,19 @@ describe('table row sizing provenance', () => {
       expect(parse?.tableRowHeightRule === 'fixedUnlessSlack').toBe(expected);
     },
   );
+});
+
+describe('table cell text-column provenance', () => {
+  // PowerPoint lays a table cell out as one text column whatever its
+  // bodyPr@numCol; that is a PPTX parser rule. A caller-supplied model
+  // through legacyPpt or odp keeps its cells' authored columns.
+  it('lays out the parser\'s table cells as one column', async () => {
+    expect((await renderOptionsFor('parser'))?.tableCellTextColumns).toBe('single');
+  });
+
+  it.each(['model-source', 'odp', 'both'] as const)('keeps the authored columns for a %s load', async (variant) => {
+    expect((await renderOptionsFor(variant))?.tableCellTextColumns).toBeUndefined();
+  });
 });
 
 describe('parsed text-colour chain provenance', () => {
