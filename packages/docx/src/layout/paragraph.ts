@@ -4158,8 +4158,9 @@ function planMeasuredLines(
     // lowering it, and a DrawingML picture or chart is clipped to the line
     // box. Clipping belongs to the line class, whichever rule (ruby, text or
     // object) selected the baseline.
-    const horizontalExactWordLine = exactWordLineBoxes && !verticalPageFrame && raw.wrapAffected !== true
+    const exactTextLine = exactWordLineBoxes && raw.wrapAffected !== true
       && !raw.segments.some((segment) => 'math' in segment);
+    const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
       wrapOrigin: verticalPageFrame ? raw.topY !== undefined : raw.wrapAffected === true,
@@ -4168,9 +4169,9 @@ function planMeasuredLines(
     });
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
-    // WORD_EXACT_LINE_BASELINE: an exact line's baseline sits four fifths down
-    // a horizontal line. Preserve the existing partition for float-conditioned
-    // lines (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
+    // WORD_EXACT_LINE_BASELINE: the baseline or centred vertical axis sits
+    // four fifths down an exact line. Float-conditioned lines keep their
+    // partition (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
     // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
     // (`__lineExtraAbove` below, else the centred box); only their
     // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.
@@ -4183,7 +4184,7 @@ function planMeasuredLines(
       && context.lineSpacing.value >= 12 && context.lineSpacing.value <= 30
       && compat.specifiedTextLineBoxMode15 && !context.lineGrid.active
       && raw.topY === undefined && measuredRubyLine(raw);
-    const exactBaselinePt = exactObjectClass || measuredExactRubyLine || horizontalExactWordLine
+    const exactBaselinePt = exactObjectClass || measuredExactRubyLine || exactTextLine
       ? exactLineBaselinePt : undefined;
     // In a vertical section the upright object hangs from the exact line's
     // top instead of standing on its baseline.

@@ -238,6 +238,12 @@ describe('vertical line box (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
     expect(tbLrV.bounds.yPt + tbLrV.advancePt - tbLrV.baselinePt).toBeCloseTo(single / 2, 6);
   });
 
+  it.each(['tbRl', 'tbLrV'])('seats the %s axis four fifths down an exact strip', (direction) => {
+    const line = layoutParagraph([{ text: 'あ' }], direction, { rule: 'exact', value: 24, explicit: true }).lines[0]!;
+    expect(line.advancePt).toBe(24);
+    expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(19.2, 6);
+  });
+
   it('puts an atLeast minimum before the line in strip order', () => {
     const single = layoutParagraph([{ text: 'あ' }], 'tbRl').lines[0]!.advancePt;
     const atLeast = { rule: 'atLeast', value: 30, explicit: true } as unknown as DocParagraph['lineSpacing'];

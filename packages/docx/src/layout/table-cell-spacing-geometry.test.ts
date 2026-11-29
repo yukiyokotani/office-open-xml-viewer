@@ -95,7 +95,7 @@ const right = (rect: { xPt: number; widthPt: number }) => rect.xPt + rect.widthP
 const bottom = (rect: { yPt: number; heightPt: number }) => rect.yPt + rect.heightPt;
 // Pin the rendered placement, including the new exact-line baselines. The
 // rest of the retained geometry, including contentClipBounds, must be
-// byte-identical to origin/main (f2309d4d9) for these inputs.
+// byte-identical to origin/main (verified at 11dd93bbf) for these inputs.
 function withoutExactBaselineCoordinates(key: string, value: unknown): unknown {
   if (key === 'baselinePt') return undefined;
   if ((key === 'origin' || key === 'highlightBounds') && value && typeof value === 'object' && 'yPt' in value) {
