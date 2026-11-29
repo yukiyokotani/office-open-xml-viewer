@@ -1,3 +1,4 @@
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import { resolveBundledAssetUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
 import {
   resolveCjkFallback,
@@ -23,6 +24,7 @@ import { deferred } from '@silurus/ooxml-core/internal/deferred';
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
   _cjkFallback: CjkLang;
+  _regionalFormat: string;
   _math: LoadOptions['math'];
   _threeD: LoadOptions['threeD'];
   _regionMap: LoadOptions['regionMap'];
@@ -110,6 +112,7 @@ export async function loadPptxModelSource(
         const state = presentation as unknown as MutablePresentation;
         state._metrics = metrics;
         state._cjkFallback = resolveCjkFallback(opts.cjkFallback);
+        state._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
         state._math = mode === 'worker' ? undefined : opts.math;
         state._threeD = mode === 'worker' ? undefined : opts.threeD;
         state._regionMap = mode === 'worker' ? undefined : opts.regionMap;

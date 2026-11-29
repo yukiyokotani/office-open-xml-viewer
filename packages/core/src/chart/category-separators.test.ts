@@ -706,15 +706,16 @@ describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric catego
   it.each([
     ['#,##0', '1234', ['1,234', '1.234', '1\u202f234', '1\u00a0234'], true],
     ['#,##0.0', '1234.5', ['1,234.5', '1.234,5', '1\u202f234,5', '1\u00a0234,5'], false],
-  ] as const)('keeps the en-US overhang decision for %s in every locale', (code, value, labels, toleratesOverhang) => {
+  ] as const)('keeps the en-US overhang decision for %s in every document locale', (code, value, labels, toleratesOverhang) => {
     const chart = model({
       categories: [value], categoriesNumeric: true, catAxisFormatCode: code,
       series: [series({ values: [10] })],
     });
     for (const [index, locale] of ['en-US', 'de-DE', 'fr-FR', 'fr-CA'].entries()) {
       const label = labels[index];
-      const lines = (slotWidth: number) => inLocale(locale, () => render({
+      const lines = (slotWidth: number) => inLocale('en-US', () => render({
         ...chart,
+        regionalFormat: locale,
         plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.2, w: slotWidth / 200, h: 0.5 },
       }, { x: 0, y: 0, w: 200, h: 200 }).labels.map(entry => entry.text));
       const width = label.length * 7;

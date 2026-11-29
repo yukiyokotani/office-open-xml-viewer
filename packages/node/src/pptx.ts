@@ -1,4 +1,4 @@
-import { resolveCjkFallback, type CjkFallback, type CjkLang, type ModelSource } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type CjkLang, type ModelSource } from '@silurus/ooxml-core';
 import {
   dropDecodedBitmapCache,
   dropSvgImageCache,
@@ -108,9 +108,10 @@ async function openPptxPresentationImpl(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenPptxPresentationOptions = {},
 ): Promise<PptxPresentationSessionImpl> {
+  const regionalFormat = resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyPpt !== undefined || options.odp !== undefined)) {
     const { openPptxSource } = await import('./pptx-model-source.ts');
-    return openPptxSource(buffer, options, getPptxWasmModule);
+    return openPptxSource(buffer, options, getPptxWasmModule, regionalFormat);
   }
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const acquired = await acquirePptxNodeSession(toUint8(buffer), getPptxWasmModule(), options);
@@ -121,6 +122,7 @@ async function openPptxPresentationImpl(
     acquired.metrics,
     options.signal,
     cjkFallback,
+    regionalFormat,
   );
 }
 
@@ -155,6 +157,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     private readonly metrics: OoxmlResourceMetricsSession,
     private readonly signal?: AbortSignal,
     private readonly cjkFallback?: CjkLang,
+    private readonly regionalFormat = resolveRegionalFormat(),
     /** Slides come from this package's own parser, so their text colour
      * chains are fully resolved (issue #1989). A model source passes false
      * and keeps the 0.89.7 theme or `defaultTextColor` fallback. */
@@ -240,6 +243,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
       await renderSlideNode(canvas, presentation, 0, {
         ...options,
         cjkFallback: this.cjkFallback,
+        regionalFormat: this.regionalFormat,
         fetchImage: this.fetchImage,
         fetchMedia: this.fetchMedia,
       });

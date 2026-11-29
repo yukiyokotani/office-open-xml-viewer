@@ -1,5 +1,5 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
-import { adoptMessageHostLocale, type CjkLang } from '@silurus/ooxml-core';
+import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
 import type { PptxTextRunInfo, TablePaintedExtent } from './renderer';
 import type { TableRowHeightRule } from './types';
@@ -79,6 +79,8 @@ const slidePull = new SlidePullWorker(
 );
 
 let preflight: PresentationPreflight | null = null;
+// The worker owns one presentation and reserves its parse before replacing it.
+let regionalFormat = 'en-US';
 let cjkFallback: CjkLang | undefined;
 let preflightBuilder: PresentationPreflightBuilder | null = null;
 /** #1974 — failed slides of the loaded presentation (bounded). */
@@ -247,7 +249,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   // extraction before preflight/publication, including a zero-slide deck, so a
   // rejected font read cannot outlive parse cleanup or publish a ready result.
   // Fetch the optional collector chunk while embedded fonts load.
-  const collectorLoad = loadFontDemandCollector(sources.length > 0);
+  const collectorLoad = loadFontDemandCollector(sources.length > 0, request.regionalFormat);
   void collectorLoad.catch(() => undefined);
   const embedded = await loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes);
   embeddedFontFaces = embedded.faces;
@@ -255,6 +257,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   embeddedFontAuthoredFamilies = embedded.authoredFamilies;
   embeddedFontTuples = embedded.tuples;
   cjkFallback = request.cjkFallback;
+  regionalFormat = request.regionalFormat;
   // Font-source subset loading is library policy keyed to the slide model
   // alone, as in main mode. Registering an optional renderer does not widen it:
   // math runs and region maps yield 'all', chart labels are collected from the
@@ -376,7 +379,6 @@ function executeArchiveFromNew(
 
 self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
   const request = event.data;
-  adoptMessageHostLocale(request);
   if (isWorkerSvgDecodeResponse(request)) {
     svgDecodeClient.accept(request);
     return;
@@ -471,6 +473,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           threeD: renderers.threeD,
           regionMap: renderers.regionMap,
           chartEx: renderers.chartEx,
+          regionalFormat,
           tiff: renderers.tiff,
         }, (run) => runs.push(run));
         return { bitmap: canvas.transferToImageBitmap(), runs };
@@ -523,6 +526,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           threeD: renderers.threeD,
           regionMap: renderers.regionMap,
           chartEx: renderers.chartEx,
+          regionalFormat,
           tiff: renderers.tiff,
         }, (run) => runs.push(run));
         return runs;

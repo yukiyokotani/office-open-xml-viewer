@@ -206,18 +206,25 @@ impl DataStyles {
                 continue;
             };
             let (code, general, divisor) = section_code(node, kind)?;
-            let has_number_symbols = matches!(
+            let paints_localized_fields = matches!(
                 kind,
                 DataKind::Number | DataKind::Percentage | DataKind::Currency
             ) || (matches!(kind, DataKind::Date | DataKind::Time)
                 && node.children().any(|child| {
-                    xml::is(child, NS_NUMBER, "seconds")
-                        && attr_u32(child, "decimal-places")
-                            .is_ok_and(|places| places.is_some_and(|places| places > 0))
+                    if child.tag_name().namespace() != Some(NS_NUMBER) {
+                        return false;
+                    }
+                    match child.tag_name().name() {
+                        "month" => attr(child, "textual") == Some("true"),
+                        "day-of-week" => true,
+                        "seconds" => attr_u32(child, "decimal-places")
+                            .is_ok_and(|places| places.is_some_and(|places| places > 0)),
+                        _ => false,
+                    }
                 }));
             // ODF Part 3 §§19.342, 19.350–19.351. Keep the style locale
             // with the numeric section through style:map composition.
-            let locale = if has_number_symbols && !code.is_empty() {
+            let locale = if paints_localized_fields && !code.is_empty() {
                 number_locale(node)
             } else {
                 None

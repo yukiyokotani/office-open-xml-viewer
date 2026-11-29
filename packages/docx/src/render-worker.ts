@@ -32,7 +32,6 @@ import {
 } from '@silurus/ooxml-core';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
-import { adoptMessageHostLocale } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
   HARD_MAX_RAW_PART_CACHE_BYTES,
@@ -145,6 +144,8 @@ let renderers: LoadedWorkerRenderers = {};
 /** This document's font-source session (LoadOptions.fonts) in self.fonts. */
 let fontSourceSession: DocxLoadedFontSources['session'] | null = null;
 /** The unscoped substitutions it loaded, painted by chart text. */
+// The worker owns one document session. An accepted parse replaces its tag.
+let regionalFormat = 'en-US';
 let chartFontSubstitutionsOfDoc: Readonly<Record<string, string>> | undefined;
 let embeddedFontFaces: FontFace[] = [];
 let fontDiagnostics: readonly LayoutDiagnostic[] = [];
@@ -200,7 +201,6 @@ const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteNormalLine |
 
 self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
   const req = e.data;
-  adoptMessageHostLocale(req);
   if (isWorkerSvgDecodeResponse(req)) {
     svgDecodeClient.accept(req);
     return;
@@ -538,6 +538,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         officeFontFaces = officeFaces;
         fontSourceSession = loadedSources?.session ?? null;
+        regionalFormat = req.regionalFormat;
         chartFontSubstitutionsOfDoc = chartFontSubstitutions(loadedSources?.loaded);
         // Metafile pictures paint their text with the served faces too, and
         // load the scalars it paints before they play.
@@ -679,6 +680,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         threeD: renderers.threeD,
         regionMap: renderers.regionMap,
         chartEx: renderers.chartEx,
+        regionalFormat,
         tiff: renderers.tiff,
         chartFontSubstitutions: chartFontSubstitutionsOfDoc,
       });

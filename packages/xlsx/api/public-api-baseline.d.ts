@@ -1509,6 +1509,7 @@ interface LoadOptions__emitterCollision1 {
     fonts?: readonly FontSource[];
     useGoogleFonts?: boolean;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
@@ -1999,6 +2000,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export type RenderViewportToBitmapOptions = Omit<XlsxRenderViewportOptions, 'onTextRun'> & {
     width: number;
     height: number;

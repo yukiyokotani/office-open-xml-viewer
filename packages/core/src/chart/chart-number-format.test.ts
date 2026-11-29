@@ -302,23 +302,3 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
     });
   });
 });
-
-// Intentional difference from pre-#2346 worker output: main-mode parity. A
-// worker realm's own navigator (en-US here) is not the page's locale; the
-// worker paints what the main thread (fr-FR) paints for the same page.
-describe('built-in short dates: worker mode paints what main mode paints', () => {
-  it('uses the main-thread locale a worker adopted, not the worker realm\'s navigator (main-mode parity)', async () => {
-    vi.resetModules();
-    vi.stubGlobal('navigator', { language: 'en-US' });
-    try {
-      const { adoptHostLocale } = await import('../number-symbols');
-      const { formatLocalizedExcelShortDate } = await import('./chart-number-format');
-      expect(formatLocalizedExcelShortDate(45_659, false)).toBe('1/2/2025');
-      adoptHostLocale('fr-FR');
-      expect(formatLocalizedExcelShortDate(45_659, false)).toBe('02/01/2025');
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
-});

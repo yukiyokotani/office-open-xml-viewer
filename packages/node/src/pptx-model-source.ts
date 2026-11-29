@@ -20,6 +20,7 @@ export async function openPptxSource(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenPptxPresentationOptions,
   wasmModule: () => WebAssembly.Module,
+  regionalFormat: string,
 ): Promise<PptxPresentationSessionImpl> {
   const acquired = await acquirePptxInput(buffer, options, wasmModule);
   // The ordinary session's media method is required. Fill the selected
@@ -35,7 +36,7 @@ export async function openPptxSource(
   }) as unknown as PptxNodeArchive;
   return new PptxPresentationSessionImpl(
     acquired.closeArchive, archive, acquired.bootstrap,
-    acquired.metrics, options.signal, resolveCjkFallback(options.cjkFallback),
+    acquired.metrics, options.signal, resolveCjkFallback(options.cjkFallback), regionalFormat,
     // A model source's slides have no proven parsed colour chain; input the
     // source declined went through the built-in parser and keeps it.
     acquired.parsedTextChain,

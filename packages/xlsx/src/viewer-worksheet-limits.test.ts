@@ -138,6 +138,7 @@ describe('self-loading viewers forward xlsxWorksheetLimits (#1917)', () => {
       fonts: [sentinel('fonts')],
       useGoogleFonts: false,
       cjkFallback: 'sc',
+      regionalFormat: 'de-DE',
       maxZipEntryBytes: 1234,
       resourceLimits: { maxArchiveEntries: 7 },
       xlsxWorksheetLimits: RAISED,

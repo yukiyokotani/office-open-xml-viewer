@@ -376,7 +376,7 @@ function renderHistogramChart(
   const source = chart.series[0];
   if (!source) return;
   const plan = planHistogramBins(source.values, chart.chartexHistogramBinning ?? {}, source.valFormatCode,
-    chart.date1904 === true);
+    chart.date1904 === true, chart.regionalFormat);
   if (plan.kind === 'tooManyInputPoints') {
     rejectOversizedCanvasChart(ctx, rect, MAX_CANVAS_CHART_POINTS + 1);
     return;
@@ -485,7 +485,7 @@ function renderWaterfallChart(
   const wrappedCategories = cats.slice(0, n).map(category =>
     wrapMeasuredText(
       ctx,
-      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), chart.categoriesNumeric),
+      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), chart.categoriesNumeric, chart.regionalFormat),
       Math.max(1, estimatedSlotW - 8),
     )
   );
@@ -742,7 +742,7 @@ function renderWaterfallChart(
 
     const rawVal = bar.hasValue ? vals[i] as number : 0;
     const label = resolveChartExLabel(
-      chart, series, i, localizedCategoryText(cats[i] ?? '', chart.categoriesNumeric), rawVal,
+      chart, series, i, localizedCategoryText(cats[i] ?? '', chart.categoriesNumeric, chart.regionalFormat), rawVal,
       { visible: chart.showDataLabels, showVal: true, showCatName: false },
       labelOverrides,
       !bar.hasValue,
@@ -886,7 +886,7 @@ function renderFunnelChart(
   if (!chart.catAxisHidden) {
     for (let index = 0; index < Math.min(n, chart.categories.length); index++) {
       labelW = Math.max(labelW, measureAuthoredTextWidth(
-        ctx, localizedCategoryText(chart.categories[index], chart.categoriesNumeric),
+        ctx, localizedCategoryText(chart.categories[index], chart.categoriesNumeric, chart.regionalFormat),
       ));
     }
     if (chart.categories.length > 0) labelW += 10;
@@ -952,7 +952,7 @@ function renderFunnelChart(
     else paintBody(ctx);
     const rawCategory = chart.categories[index];
     const category = rawCategory == null
-      ? rawCategory : localizedCategoryText(rawCategory, chart.categoriesNumeric);
+      ? rawCategory : localizedCategoryText(rawCategory, chart.categoriesNumeric, chart.regionalFormat);
     if (!chart.catAxisHidden && category != null) {
       ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#595959';
       ctx.textAlign = 'right';
@@ -1817,7 +1817,7 @@ function renderBoxWhiskerChart(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       // `chart.categories` mirrors `box.categories`, and so does its provenance.
-      const label = localizedCategoryText(cats[ci], chart.categoriesNumeric);
+      const label = localizedCategoryText(cats[ci], chart.categoriesNumeric, chart.regionalFormat);
       fillAuthoredText(ctx, label, categoryCenterX, py0 + ph + catTickLabelGap, axisLabelLineHeightPx(catFontPx));
     }
   }
@@ -1891,7 +1891,7 @@ function renderSunburstChart(
     rejectOversizedCanvasChart(ctx, r, MAX_CANVAS_CHART_POINTS + 1);
     return;
   }
-  const root = buildSunburstTree(sb.rows, false, chart.categoriesNumeric);
+  const root = buildSunburstTree(sb.rows, false, chart.categoriesNumeric, chart.regionalFormat);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const labelOverrides = indexPointOverrides(series?.dataLabelOverrides);
@@ -2227,7 +2227,7 @@ function renderTreemapChart(
   }
   // A treemap data point remains a distinct tile even when its terminal label
   // repeats. Only parent path components are grouping keys.
-  const root = buildSunburstTree(treemap.rows, true, chart.categoriesNumeric);
+  const root = buildSunburstTree(treemap.rows, true, chart.categoriesNumeric, chart.regionalFormat);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const legendPaints = root.children.map(node =>

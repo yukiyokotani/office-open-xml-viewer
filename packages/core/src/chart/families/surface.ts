@@ -575,7 +575,7 @@ export function renderSurfaceChart(
   const bandLabels = Array.from({ length: bandCount }, (_, index) => {
     const lower = surfaceMin + index * step;
     const upper = Math.min(surfaceMax, lower + step);
-    return `${formatChartVal(lower)}-${formatChartVal(upper)}`;
+    return `${formatChartVal(lower, chart.regionalFormat)}-${formatChartVal(upper, chart.regionalFormat)}`;
   });
   const legendChart: ChartModel = {
     ...chart,
@@ -1396,7 +1396,7 @@ export function renderSurfaceChart(
     ctx.textAlign = anchor.textAlign;
     fillAuthoredText(
       ctx,
-      localizedCategoryText(categories[column] ?? '', categoriesNumeric),
+      localizedCategoryText(categories[column] ?? '', categoriesNumeric, chart.regionalFormat),
       point.x,
       point.y + categoryLabelOffsetPx(8, chart.catAxisLabelOffsetPercent),
       axisLabelLineHeightPx(catFontPx),
@@ -1491,7 +1491,7 @@ export function renderSurfaceChart(
         const point = projection.project(valueAxisX, toValueY(value), nearDepth);
         fillAuthoredText(
           ctx,
-          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat')),
+          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat),
           point.x + (left ? -6 : 6),
           point.y,
           axisLabelLineHeightPx(valFontPx),

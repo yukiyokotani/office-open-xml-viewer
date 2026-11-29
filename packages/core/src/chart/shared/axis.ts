@@ -371,6 +371,7 @@ export function formatPrimaryValueAxisTick(
     percentStacked ? (chart.valAxisFormatCode ?? '0%') : chart.valAxisFormatCode,
     chart.date1904,
     chartFormatSections(chart, 'valAxisFormat'),
+    chart.regionalFormat,
   );
 }
 
@@ -388,12 +389,13 @@ export function formatAxisTickWithUnits(
   units: ChartDisplayUnits | null | undefined,
   /** Section metadata for `formatCode` ({@link formatChartValWithCode}). */
   formatSections?: ChartFormatSections,
+  regionalFormat?: string,
 ): string {
-  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatSections);
+  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatSections, regionalFormat);
 }
 
 
-function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
+function automaticDisplayUnitLabel(units: ChartDisplayUnits, regionalFormat?: string): string {
   const names: Record<string, string> = {
     hundreds: 'Hundreds',
     thousands: 'Thousands',
@@ -405,7 +407,7 @@ function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
     billions: 'Billions',
     trillions: 'Trillions',
   };
-  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor);
+  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor, regionalFormat);
 }
 
 
@@ -430,7 +432,7 @@ export function drawChartDisplayUnitLabels(
   for (const { units, vertical, fallbackX, fallbackY, axis } of entries) {
     const label = units?.label;
     if (!units || !label) continue;
-    const text = label.text ?? automaticDisplayUnitLabel(units);
+    const text = label.text ?? automaticDisplayUnitLabel(units, chart.regionalFormat);
     const chartText = chart.chartTextStyle;
     const fontPx = chartTextFontSizePx(
       label.fontSizeHpt ?? axis.size ?? chartText?.fontSizeHpt,

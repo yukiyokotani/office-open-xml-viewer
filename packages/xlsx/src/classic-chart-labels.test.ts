@@ -43,7 +43,7 @@ function classicChart(
   </c:plotArea></c:chart></c:chartSpace>`;
 }
 
-function paint(xml: string) {
+function paint(xml: string, regionalFormat?: string) {
   const archive = new XlsxArchive(classicChartXlsxBytes(xml), undefined, undefined, undefined);
   try {
     archive.parse();
@@ -78,7 +78,7 @@ function paint(xml: string) {
       const ctx = new Proxy(state, {
         get: (target, key) => Reflect.get(target, key) ?? (() => undefined),
       }) as unknown as CanvasRenderingContext2D;
-      renderChart(ctx, unit.worksheet.charts[0].chart, RECT, 4 / 3);
+      renderChart(ctx, unit.worksheet.charts[0].chart, RECT, 4 / 3, undefined, undefined, undefined, undefined, undefined, regionalFormat);
       return { textCalls, seriesPoints, columns, categoryAxis };
     }
     throw new Error('worksheet did not finish');
@@ -146,4 +146,18 @@ it.each([undefined, 'square'])('paints the entire equation and R² for position-
   expect(labels.map(call => call.x)).toEqual([RECT.w / 8, RECT.w / 8]);
   expect(labels[0].y).toBeCloseTo(RECT.h / 4 + 4.8);
   expect(labels[1].y - labels[0].y).toBeCloseTo(12.8);
+});
+
+
+it('paints chart axis numbers using the supplied regional format', () => {
+  const xml = classicChart([1234.5, 5678.9], [1, 2]).replace('formatCode="General"', 'formatCode="#,##0.00"');
+  expect(paint(xml, 'de-DE').textCalls.map(call => call.text)).toContain('1.234,50');
+  expect(paint(xml, 'fr-FR').textCalls.map(call => call.text)).toContain('1\u202f234,50');
+});
+
+
+it('paints a date axis using the section locale instead of the workbook locale', () => {
+  const xml = classicChart([46_351, 46_352], [1, 2], { dateUnits: dateUnits(1) })
+    .replace('formatCode="General"', 'formatCode="[$-fr-FR]dddd"');
+  expect(paint(xml, 'de-DE').textCalls.map(call => call.text)).toEqual(expect.arrayContaining(['mercredi', 'jeudi']));
 });

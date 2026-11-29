@@ -89,6 +89,7 @@ const ZIP = { name: 'maxZipEntryBytes', type: 'number', def: 'resource policy de
 const FONTS = { name: 'fonts', type: 'readonly FontSource[]', def: '[] (offline)', desc: 'Ordered application font sources for authored and script-fallback families the host lacks, built with googleFonts({ baseUrl?, substitutions?, additionalFamilies? }), fontCssApi({ urlTemplate, … }), fontCss({ url }), fontFiles({ faces }) or fontResolver(fn) from @silurus/ooxml or the docx, xlsx and pptx entries. A FontSource is opaque: only values those factories returned are accepted. googleFonts({ additionalFamilies }) adds Google families outside the preset catalog, family → CSS2 axis query. googleFonts({ baseUrl }) sends the stylesheet requests to that Google-compatible origin (an origin only in 0.90: no path); redirects are followed and the font file URLs in the returned CSS are used as given, so for network isolation the mirror must control both. fontResolver runs on the main thread in both modes, for authenticated or private services that return URLs or bytes; it receives family names (authoredFamilies and fallbackFamilies), never document text, and answers each family with all its faces, like an @font-face stylesheet; in worker mode the page also fetches the URLs it returns and sends the worker the bytes. Sources are consulted per family in option order: the first source that has a face for a family claims it, and a failed stylesheet, resolver or face keeps the host fallback with a console.warn and never retries another source. Faces register under names private to the document in the painting realm (main thread or render worker, identically), so two open documents never paint with each other\'s faces, and for every source only the unicode-range subsets the document paints are fetched and loaded. The library fetches font files itself with fetch() (with the source\'s credentials; fontResolver URLs from the page with same-origin credentials, in both modes), so DOCX can read each face\'s line metrics. An installed authored face is never displaced. Cross-origin fonts need CORS; a CSP needs connect-src for stylesheet origins, and both connect-src and font-src for font file origins (for Google Fonts: connect-src fonts.googleapis.com and fonts.gstatic.com, font-src fonts.gstatic.com). A factory input beyond a fixed limit throws OoxmlError(\'font-source-limit\'); a limit reached while loading fails only the families concerned, with a console.warn. Off by default: no network request is made without a source.', emphasis: 'Off by default: no network request is made without a source.', detailsHref: 'https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md', detailsLabel: 'Font sources guide' };
 const GFONTS_DEPRECATED = { name: 'useGoogleFonts', type: 'boolean', def: 'false', desc: 'Deprecated alias of fonts: [googleFonts()], warned once per JavaScript realm. From 0.91.0 it is ignored with the same warning (no web fonts, never an error). false is a no-op that still warns. When fonts is also given, fonts wins and the key adds nothing (still warned, never an error).', emphasis: 'Deprecated alias of fonts: [googleFonts()]' };
 const CJK_FALLBACK = { name: 'cjkFallback', type: "'auto' | 'sc' | 'tc' | 'hk' | 'jp' | 'kr'", def: "'auto'", desc: 'Regional preference used when Han text reaches font fallback and the document has not already identified a region. The requested font remains first; recognized regional CJK font names, an East Asian run language where available, and unambiguous Kana or Hangul take priority. Auto snapshots HTML lang, then navigator.languages and navigator.language; otherwise JP. Hans or Hant selects SC or TC; without an explicit script, HK/MO selects HK, TW selects TC, and bare zh selects SC. An explicit value makes the regional choice independent of the host locale, but does not download fonts or by itself guarantee pixel-identical output across different font environments.' };
+const REGIONAL_FORMAT = { name: 'regionalFormat', type: "'auto' | BCP 47 language tag", def: "'auto'", desc: 'Regional settings for number separators, built-in short dates, system date and time formats, and names in untagged date codes. Applies to spreadsheet cells and chart text. Auto snapshots the first valid navigator.languages tag, then navigator.language, then the Intl default. HTML lang describes page content and guides CJK font fallback. Invalid explicit tags throw TypeError at load.' };
 const PASSWORD = { name: 'password', type: 'string', def: 'undefined', desc: 'Password for an Agile-encrypted OOXML file. Available on self-loading Viewer constructors and headless load(); borrowed fromDocument(), fromPresentation(), and fromWorkbook() factories omit load-only options because their engine is already loaded.', emphasis: 'Available on self-loading Viewer constructors and headless load()' };
 const DPR = { name: 'dpr', type: 'number', def: 'devicePixelRatio', desc: 'Device pixel ratio for the backing store (crispness on HiDPI).' };
 const WASM_URL = { name: 'wasmUrl', type: 'string | URL', def: 'bundled asset', desc: 'Override the URL the parser worker fetches the WebAssembly module from. By default each format resolves the `*_parser_bg.wasm` asset that ships next to its bundle (relative to the module URL); set this to serve it from a CDN or a self-hosted path instead (a relative value resolves against the document base URL, which honours `<base href>`). Pointing it at a mismatched or missing file makes load() reject when the worker instantiates it.', emphasis: 'Override the URL the parser worker fetches the WebAssembly module from.' };
@@ -323,6 +324,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         DPR,
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -386,7 +388,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'PptxPresentation',
       ctor: 'await PptxPresentation.load(source, options?)',
       note: 'Headless engine — parse once, render any slide into any canvas you supply (scroll views, thumbnail grids, master–detail).',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_PPT, ODP, MODE, ...PPTX_PROGRESSIVE_OPTIONS],
+      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_PPT, ODP, MODE, ...PPTX_PROGRESSIVE_OPTIONS],
       methods: [
         { sig: 'static load(source, options?): Promise<PptxPresentation>', desc: 'Parse a deck from a URL or ArrayBuffer. With progressiveLayout, resolve when the opening slide is paintable.' },
         { sig: 'get slideCount(): number', desc: 'Total slides.' },
@@ -445,6 +447,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         ENABLE_HYPERLINKS,
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         ON_SCALE_CHANGE,
         WASM_URL,
@@ -504,6 +507,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         DPR,
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -566,7 +570,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'DocxDocument',
       ctor: 'await DocxDocument.load(source, options?)',
       note: 'Headless engine — render any page into any canvas you supply.',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_DOC, ODT, MODE, ...DOCX_LAYOUT_VIEW_OPTIONS, DOCX_FOOTNOTE_CONTINUATION, DOCX_PROGRESSIVE_LAYOUT, DOCX_SLICE_LAYOUT, DOCX_LAYOUT_PROGRESS, DOCX_LAYOUT_PARTIAL, DOCX_LAYOUT_COMPLETE],
+      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_DOC, ODT, MODE, ...DOCX_LAYOUT_VIEW_OPTIONS, DOCX_FOOTNOTE_CONTINUATION, DOCX_PROGRESSIVE_LAYOUT, DOCX_SLICE_LAYOUT, DOCX_LAYOUT_PROGRESS, DOCX_LAYOUT_PARTIAL, DOCX_LAYOUT_COMPLETE],
       methods: [
         { sig: 'static load(source, options?): Promise<DocxDocument>', desc: 'Parse a document from a URL or ArrayBuffer. With progressiveLayout, resolve when the opening pages are paintable while pagination continues in the background.' },
         { sig: 'get comments(): readonly Readonly<DocComment>[]', desc: 'Immutable detached comments and replies stored in the document.' },
@@ -623,6 +627,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         ENABLE_HYPERLINKS,
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         ON_SCALE_CHANGE,
         WASM_URL,
@@ -694,6 +699,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'How hidden / very-hidden sheets (`<sheet state>`, §18.2.19) appear in the tab bar. `show` renders a tab like any other; `skip` hides the tab (`display:none`) and makes sequential navigation jump over it; `dim` renders the tab at reduced opacity. Mirrors pptx `hiddenSlideMode`.' },
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -781,6 +787,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'onViewportChange', type: '(offset: XlsxViewportOffset) => void', desc: 'Called with the clamped logical CSS-pixel offset after the active viewport moves. Horizontal x is measured from column A independently of browser RTL scrollLeft conventions. In worker mode it also fires once when a lagging frame lands and moves the cell geometry that getCellViewportRect() reports.' },
         FONTS, GFONTS_DEPRECATED,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         ZIP,
@@ -847,7 +854,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'XlsxWorkbook',
       ctor: 'await XlsxWorkbook.load(source, options?)',
       note: 'Headless engine — parse once, render any sheet viewport into any canvas you supply.',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, XLSX_WORKSHEET_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_XLS, ODS, MODE],
+      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, XLSX_WORKSHEET_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_XLS, ODS, MODE],
       methods: [
         { sig: 'static load(source, options?): Promise<XlsxWorkbook>', desc: 'Parse a workbook from a URL or ArrayBuffer.' },
         { sig: 'get sheetNames(): string[]', desc: 'Names of all sheets.' },

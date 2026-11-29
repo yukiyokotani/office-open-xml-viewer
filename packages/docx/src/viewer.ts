@@ -315,6 +315,7 @@ export class DocxViewer implements ZoomableViewer {
           fonts: this._opts.fonts,
           allowFootnoteContinuation: this._opts.allowFootnoteContinuation,
           cjkFallback: this._opts.cjkFallback,
+          regionalFormat: this._opts.regionalFormat,
           maxZipEntryBytes: this._opts.maxZipEntryBytes,
           resourceLimits: this._opts.resourceLimits,
           debug: this._opts.debug,
