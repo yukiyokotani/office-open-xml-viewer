@@ -217,6 +217,17 @@ describe('issue #1006 — tab-led lines wrap; continuation re-anchors at text-le
     expect(lines[1].startX).toBeCloseTo(0, 3);
   });
 
+  it.each([
+    { text: 'A\tB', tabStops: [], width: 41, positions: [0, 20] },
+    { text: 'A\tB\tC', tabStops: [{ pos: px(40), algn: 'l' }], width: 81, positions: [0, 40, 60] },
+  ])('uses zero advance after the last reachable stop with defTabSz=0 ($text)', ({ text, tabStops, width, positions }) => {
+    // One extra space would overflow either box. Painted positions also
+    // verify that the reachable stop still advances the pen.
+    const { lines } = renderLines(body([run(text)], { defTabSz: 0, tabStops }), width);
+    expect(lines.map((line) => line.text)).toEqual([text.replaceAll('\t', '')]);
+    expect(lines[0].runs.map((r) => Math.round(r.x))).toEqual(positions);
+  });
+
   it('a right-aligned tab cell that FITS never wraps (preserves the demo "22%" invariant)', () => {
     // "ab"<tab>"value", right stop @200, tight budget 220. The cell ends AT 200,
     // so it fits; a tab-blind "jump-then-add" budget would compute 300 and wrongly
