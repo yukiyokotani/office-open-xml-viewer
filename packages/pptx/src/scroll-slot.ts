@@ -2,6 +2,7 @@ import type { CanvasLoadingIndicator, StaticCanvasRenderDispatcher } from '@silu
 import type { ReadOnlyCommentMarginGeometry } from '@silurus/ooxml-core/internal/read-only-comment-decoration';
 import type { PptxElementBounds } from './element-selection';
 import type { PresentationHandle } from './presentation-handle';
+import type { TableExtents } from './table-hit-extents';
 
 /** One mounted slide. `canvas` is the drawn slide; `textLayer` the optional
  *  per-slide selection overlay (both render modes — IX6 ships the worker's run
@@ -33,6 +34,9 @@ export interface PptxScrollSlot {
   dispatcher: StaticCanvasRenderDispatcher;
   /** Interactive media handle for the canvas currently mounted in this slot. */
   presentationHandle: PresentationHandle | null;
+  /** Table extents of the render this slot shows, committed with its
+   *  pixels and cleared when the slot is reset (table-hit-extents.ts). */
+  tableExtents: { slide: number; extents: TableExtents | undefined } | undefined;
   /** Whether this slot currently owns or awaits an interactive media handle. */
   mediaInteractive: boolean;
   /** Per-slot paint generation across static and interactive canvas ownership. */

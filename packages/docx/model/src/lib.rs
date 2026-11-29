@@ -430,12 +430,6 @@ pub struct NoteLayoutSettingsWire {
     pub footnote_continuation_separator: Option<NoteSeparatorMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator: Option<NoteSeparatorMark>,
-    /// Ordinary DOCX producer only: the effective paragraph of a document-
-    /// listed (§17.11.3/.9) separator story whose one paragraph holds its
-    /// §17.11.23/§17.11.1 mark run, or is bare and empty. Present with a
-    /// matching Short/Full/None mark above. Layout measures inherited and
-    /// authored spacing and line facts (§17.3.1.33); no pPr does not mean zero
-    /// or a fixed gap. Missing and unsupported stories retain the fallback.
     /// word-note-vml-host-paragraph: the empty Normal-style paragraph
     /// appended to the end of the main story that hosts the absolutely
     /// positioned VML shapes of the referenced footnotes and endnotes (its
@@ -446,6 +440,12 @@ pub struct NoteLayoutSettingsWire {
     /// note order. Only notes referenced from the main story contribute.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub note_shapes: Vec<NoteShapeGroupWire>,
+    /// Ordinary DOCX producer only: the effective paragraph of a document-
+    /// listed (§17.11.3/.9) separator story whose one paragraph holds its
+    /// §17.11.23/§17.11.1 mark run, or is bare and empty. Present with a
+    /// matching Short/Full/None mark above. Layout measures inherited and
+    /// authored spacing and line facts (§17.3.1.33); no pPr does not mean zero
+    /// or a fixed gap. Missing and unsupported stories retain the fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footnote_separator_paragraph: Option<Box<DocParagraph>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2525,8 +2525,9 @@ pub struct ShapeRun {
     /// normalized to the shared core vocabulary (core `src/types/common.ts`
     /// `autoFit`): "none" (`<a:noAutofit/>`, fixed box — overflowing text is
     /// clipped except Word's stacked WordArt overflow), "sp" (`<a:spAutoFit/>`, box grows to text), or
-    /// "norm" (`<a:normAutofit/>`, text shrinks to fit). Absent ⇒ None (renderer
-    /// treats as the spec default: overflow visible / no clip).
+    /// "norm" (`<a:normAutofit/>`, text shrinks to fit). A bodyPr without an
+    /// auto-fit child is "none" (§21.1.2.1.2 implies noAutofit); None only
+    /// without a bodyPr.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_autofit: Option<String>,
     /// ECMA-376 §21.1.2.1.1 bodyPr@wrap: preserve the authored wrapping policy.
@@ -2914,6 +2915,34 @@ pub struct RunFontFacts {
     pub lang_bidi: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kerning: Option<f64>,
 }
@@ -2970,6 +2999,9 @@ pub struct UnderlineTypographyWire {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TypographyLanguagesWire {
+    /// ECMA-376 §17.3.2.20 w:lang/@w:val (non-East-Asian, non-cs text).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub val: Option<String>,
     pub east_asia: Option<String>,
     pub bidi: Option<String>,
 }
@@ -3123,6 +3155,34 @@ pub struct FieldRun {
     pub lang_bidi: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     pub background: Option<String>,
     /// "super" | "sub" | None
     pub vert_align: Option<String>,
@@ -3328,6 +3388,34 @@ pub struct TextRun {
     /// Resolved ECMA-376 §17.3.2.20 w:lang/@w:eastAsia.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     /// ECMA-376 §17.3.2.34 `<w:snapToGrid>` — run participation in the section
     /// character grid. `Some(false)` opts this run out; `None` inherits.
     #[serde(skip_serializing_if = "Option::is_none")]

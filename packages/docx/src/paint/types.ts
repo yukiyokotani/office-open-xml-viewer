@@ -95,6 +95,10 @@ export interface CanvasPaintContext {
   /** A text-box story paints its page-owned anchored drawings itself, in its
    * host frame (WORD_STORY_VML_PAGE_POSITION); its blocks skip them. */
   readonly omitPageOwnedAnchoredDrawings?: boolean;
+  /** WORD_CELL_CONTENT_CLIP: the cell content clip, in the coordinates of
+   * the paragraph being painted, for a cell paragraph whose VML pictures or
+   * anchored drawings paint outside it. Never inherited by nested stories. */
+  readonly cellContentClip?: LayoutRect;
   /** Layout measurement's reference-advance decisions (core
    * reference-advances.ts): a retained shorthand layout measured at the
    * reference em is drawn there under a linear scale, so the shaped glyph

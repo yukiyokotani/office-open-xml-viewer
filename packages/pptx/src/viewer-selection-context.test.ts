@@ -255,6 +255,20 @@ describe('PptxViewer selection context', () => {
     mounted.viewer.destroy();
   });
 
+  it('discards a hit started before a same-slide render commits', async () => {
+    const { engine, viewer, wrapper } = await mount();
+    let resolveHit!: (context: PptxElementContext | null) => void;
+    const hit = new Promise<PptxElementContext | null>((resolve) => { resolveHit = resolve; });
+    engine.getElementContextAt = vi.fn(() => hit);
+    wrapper.dispatch('click', { button: 0, clientX: 100, clientY: 100, defaultPrevented: false });
+
+    await viewer.setScale(2);
+    resolveHit(elementContext('old-render'));
+    await hit;
+    expect(viewer.getSelectionContext()).toBeNull();
+    viewer.destroy();
+  });
+
   it('invalidates focus and pending hits across reload and slide ABA navigation', async () => {
     const mounted = await mount('main', 2);
     const resolvers: Array<(value: PptxElementContext | null) => void> = [];

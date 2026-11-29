@@ -55,6 +55,7 @@ export function createCanonicalCanvasPaintResourceHandlers(
   chartEx?: ChartExRenderer,
   /** `ChartModel.fontSubstitutions` of the document's loaded font sources. */
   chartFontSubstitutions?: Readonly<Record<string, string>>,
+  regionalFormat?: string,
 ): CanvasPaintResourceHandlers {
   return Object.freeze({
   image(resource, bounds, ctx, coverageBounds) {
@@ -76,6 +77,7 @@ export function createCanonicalCanvasPaintResourceHandlers(
       regionMap,
       chartImageLookup,
       chartEx,
+      regionalFormat,
     );
   },
   math(resource, bounds, ctx) {

@@ -2,7 +2,7 @@ import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-pr
 import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
 import { wordNumberingSpaceSuffixUsesArial, wordNumberingSuffixAcceptsCoincidentListTab } from './line-compatibility.js';
-import { nextTabStop, type TextLayoutService, type TextShapeResult } from './text.js';
+import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import { allowsReferenceFontMetric, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
@@ -111,7 +111,7 @@ export function shapeNumberingMarkerText(
   clusterGeometry = true,
 ): NumberingMarkerTextLayout | null {
   if (!service) return null;
-  const shape = service.shape({
+  const request: { -readonly [K in keyof TextShapeRequest]: TextShapeRequest[K] } = {
     text,
     fontSizePt: input.fontSizePt * scale,
     fonts: input.fonts,
@@ -125,7 +125,14 @@ export function shapeNumberingMarkerText(
     kerning: input.kerning ?? false,
     measure: true,
     clusterGeometry,
-  });
+  };
+  // Language facts join the request only where the marker names them, so an
+  // untagged marker keeps its request shape.
+  if (input.language !== undefined) request.language = input.language;
+  if (input.complexScriptLanguage !== undefined) request.complexScriptLanguage = input.complexScriptLanguage;
+  if (input.canvasEastAsiaLanguage !== undefined) request.canvasEastAsiaLanguage = input.canvasEastAsiaLanguage;
+  if (input.scriptClassLanguage !== undefined) request.scriptClassLanguage = input.scriptClassLanguage;
+  const shape = service.shape(request);
   const metrics = indexedFontMetrics(service.fontMetrics ?? service.localMetrics ?? {});
   let ascentPt = 0;
   let descentPt = 0;

@@ -1,5 +1,21 @@
 import { Canvas } from 'skia-canvas';
 import { afterEach, expect, it, vi } from 'vitest';
+
+const languageCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@silurus/ooxml-core/internal/canvas-language', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@silurus/ooxml-core/internal/canvas-language')>();
+  return {
+    ...original,
+    selectCanvasLanguage: (...args: Parameters<typeof original.selectCanvasLanguage>) => {
+      languageCalls.count += 1;
+      return original.selectCanvasLanguage(...args);
+    },
+    restoreCanvasLanguage: (...args: Parameters<typeof original.restoreCanvasLanguage>) => {
+      languageCalls.count += 1;
+      return original.restoreCanvasLanguage(...args);
+    },
+  };
+});
 import { acquireCanvasGlyphContours } from './native-glyph-contours.js';
 import type { GlyphContourRequest } from './layout/text.js';
 
@@ -19,6 +35,16 @@ it('acquires diagonal glyph edges without pixel-staircase dash arclength', () =>
     const q = contour[(i+1)%contour.length]!;
     return Math.abs(p.x-q.x) > 3 && Math.abs(p.y-q.y) > 10;
   }))).toBe(true);
+});
+
+it('selects and restores no Canvas language for an untagged span', () => {
+  vi.stubGlobal('OffscreenCanvas', Canvas);
+  languageCalls.count = 0;
+  acquireCanvasGlyphContours(request);
+  expect(languageCalls.count).toBe(0);
+  acquireCanvasGlyphContours({...request, spans: [{...request.spans[0]!,
+    fontRoute: {...request.spans[0]!.fontRoute, lang: 'ja-jp'}}]});
+  expect(languageCalls.count).toBeGreaterThan(0);
 });
 
 it('releases its bounded surface on contour-work failure and reports unresolvable ink', () => {
@@ -66,4 +92,32 @@ it('uses the acquired native base on its owned contour surface and disposes it',
   expect(directions.length).toBeGreaterThan(0);
   expect(directions.every(direction => direction === 'rtl')).toBe(true);
   expect(surfaces.every(surface => surface.width === 1 && surface.height === 1)).toBe(true);
+});
+
+it('keeps the route language across the reference-em draw when save() resets it', () => {
+  const drawn: string[] = [];
+  class ChromeCanvas {
+    width: number; height: number;
+    constructor(w: number, h: number) { this.width = w; this.height = h; }
+    getContext() {
+      const saved: string[] = [];
+      const context = {
+        lang: 'inherit', font: '', letterSpacing: '0px', fillStyle: '', textAlign: '', textBaseline: '', direction: 'ltr',
+        scale() {}, translate() {},
+        // Chrome resets lang on the state that stays active; restore() brings the saved one back.
+        save() { saved.push(context.lang); context.lang = 'inherit'; },
+        restore() { context.lang = saved.pop() ?? 'inherit'; },
+        fillText() { drawn.push(context.lang); },
+        getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      };
+      return context;
+    }
+  }
+  vi.stubGlobal('OffscreenCanvas', ChromeCanvas);
+  const advances = { plan: (font: string) => ({ font, scale: 0.5 }) } as never;
+  acquireCanvasGlyphContours({
+    ...request, spans: [{ ...request.spans[0]!, fontRoute: { ...request.spans[0]!.fontRoute, lang: 'sr-rs' } }],
+  }, advances);
+  expect(drawn.length).toBeGreaterThan(0);
+  expect(drawn.every(lang => lang === 'sr-rs')).toBe(true);
 });

@@ -113,7 +113,7 @@ self.onmessage = async (
         // Fetch the optional collector chunk while the archive opens, off
         // the critical path (observed so an open failure leaves no rejection).
         const collectorLoad = typeof request.collectFontDemand === 'string' && !request.progressiveLayout
-          ? importFontDemandCollector(request.collectFontDemand) : undefined;
+          ? importFontDemandCollector(request.collectFontDemand, request.regionalFormat) : undefined;
         void collectorLoad?.catch(() => undefined);
         const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(request.resourcePolicy);
         const bootstrap = host.run(() => {

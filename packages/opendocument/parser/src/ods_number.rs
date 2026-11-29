@@ -121,6 +121,8 @@ pub struct FormatCode {
     pub code: String,
     /// Per numeric section, in code order (the text section excluded).
     pub divisors: Vec<f64>,
+    /// Per numeric section, in code order. An absent tag uses the host.
+    pub locales: Vec<Option<String>>,
 }
 
 impl FormatCode {
@@ -128,24 +130,24 @@ impl FormatCode {
         Self {
             code: code.into(),
             divisors: Vec::new(),
+            locales: Vec::new(),
         }
     }
 
     /// Whether this is the plain standard (General) format.
     pub fn is_general(&self) -> bool {
+        self.is_unscaled_general() && self.locales.is_empty()
+    }
+
+    pub fn is_unscaled_general(&self) -> bool {
         self.code == "General" && self.divisors.is_empty()
     }
 
-    /// The code and section divisors for a chart axis or data label
-    /// (`ChartModel::*_format_code` / `*_format_divisors`): the chart
-    /// formatter divides each section exactly as the cell formatter does.
-    pub fn chart_format(&self) -> (String, Option<Vec<f64>>) {
-        let divisors = self
-            .divisors
-            .iter()
-            .any(|d| *d != 1.0)
-            .then(|| self.divisors.clone());
-        (literal_code(&self.code), divisors)
+    /// The metadata for a chart format remains separate from its code.
+    pub fn chart_format(self) -> (Option<String>, Option<Vec<f64>>, Vec<Option<String>>) {
+        let code = (!self.is_unscaled_general()).then(|| literal_code(&self.code));
+        let divisors = (!self.divisors.is_empty()).then_some(self.divisors);
+        (code, divisors, self.locales)
     }
 }
 
@@ -168,6 +170,7 @@ struct Section {
     code: String,
     /// §19.346 `number:display-factor` of the style's number (1: none).
     divisor: f64,
+    locale: Option<String>,
     /// `style:map` children: (condition, applied style name).
     maps: Vec<(String, String)>,
     /// `number:volatile` and other attributes are irrelevant here.
@@ -203,6 +206,29 @@ impl DataStyles {
                 continue;
             };
             let (code, general, divisor) = section_code(node, kind)?;
+            let paints_localized_fields = matches!(
+                kind,
+                DataKind::Number | DataKind::Percentage | DataKind::Currency
+            ) || (matches!(kind, DataKind::Date | DataKind::Time)
+                && node.children().any(|child| {
+                    if child.tag_name().namespace() != Some(NS_NUMBER) {
+                        return false;
+                    }
+                    match child.tag_name().name() {
+                        "month" => attr(child, "textual") == Some("true"),
+                        "day-of-week" => true,
+                        "seconds" => attr_u32(child, "decimal-places")
+                            .is_ok_and(|places| places.is_some_and(|places| places > 0)),
+                        _ => false,
+                    }
+                }));
+            // ODF Part 3 §§19.342, 19.350–19.351. Keep the style locale
+            // with the numeric section through style:map composition.
+            let locale = if paints_localized_fields && !code.is_empty() {
+                number_locale(node)
+            } else {
+                None
+            };
             let maps = node
                 .children()
                 .filter(|n| xml::is(*n, NS_STYLE, "map"))
@@ -220,6 +246,7 @@ impl DataStyles {
                     kind,
                     code,
                     divisor,
+                    locale,
                     maps,
                     general,
                 },
@@ -270,6 +297,11 @@ impl DataStyles {
                 } else {
                     section.code.clone()
                 },
+                locales: section
+                    .locale
+                    .clone()
+                    .map(|locale| vec![Some(locale)])
+                    .unwrap_or_default(),
                 divisors: if section.kind != DataKind::Text && section.divisor != 1.0 {
                     vec![section.divisor]
                 } else {
@@ -294,6 +326,9 @@ impl DataStyles {
         if format.divisors.iter().all(|d| *d == 1.0) {
             format.divisors.clear();
         }
+        if format.locales.iter().all(Option::is_none) {
+            format.locales.clear();
+        }
         self.resolved
             .insert(name.to_string(), (format.clone(), section.kind));
         Ok(Some((format, section.kind)))
@@ -301,15 +336,15 @@ impl DataStyles {
 
     /// Whether `name` is the plain "General" number style.
     pub fn is_general(&self, name: &str) -> bool {
-        self.sections
-            .get(name)
-            .is_some_and(|s| s.general && s.maps.is_empty() && s.divisor == 1.0)
+        self.sections.get(name).is_some_and(|s| {
+            s.general && s.locale.is_none() && s.maps.is_empty() && s.divisor == 1.0
+        })
     }
 
     fn compose(&self, base: &Section) -> Result<FormatCode, String> {
         let mapped = |name: &str| -> Option<&Section> { self.sections.get(name) };
-        // (condition, code, divisor) of each numeric map target.
-        let mut numeric: Vec<(String, String, f64)> = Vec::new();
+        // (condition, code, divisor, locale) of each numeric map target.
+        let mut numeric: Vec<(String, String, f64, Option<String>)> = Vec::new();
         // The text section: the last text map's code, borrowed so that many
         // maps to one large text style copy nothing.
         let mut text: Option<&str> = None;
@@ -331,36 +366,41 @@ impl DataStyles {
             };
             // A section is spelled out: the built-in markers stand for a
             // whole code only.
-            numeric.push((condition, literal_code(&section.code), section.divisor));
+            numeric.push((
+                condition,
+                literal_code(&section.code),
+                section.divisor,
+                section.locale.clone(),
+            ));
         }
         let base_code = if base.kind == DataKind::Text {
             text.get_or_insert(base.code.as_str());
             // Numbers no map matches show in the standard format.
-            ("General".to_string(), 1.0)
+            ("General".to_string(), 1.0, None)
         } else {
-            (literal_code(&base.code), base.divisor)
+            (literal_code(&base.code), base.divisor, base.locale.clone())
         };
-        let conditions: Vec<&str> = numeric.iter().map(|(c, _, _)| c.as_str()).collect();
-        let mut sections: Vec<(String, f64)> = Vec::new();
+        let conditions: Vec<&str> = numeric.iter().map(|(c, _, _, _)| c.as_str()).collect();
+        let mut sections: Vec<(String, f64, Option<String>)> = Vec::new();
         match conditions.as_slice() {
             // §16.3 conditions LibreOffice writes for sign-dependent formats.
             ["[>0]", "[<0]", "[=0]"] => {
-                for (_, code, divisor) in &numeric {
-                    sections.push((code.clone(), *divisor));
+                for (_, code, divisor, locale) in &numeric {
+                    sections.push((code.clone(), *divisor, locale.clone()));
                 }
             }
             ["[>=0]"] => {
-                sections.push((numeric[0].1.clone(), numeric[0].2));
+                sections.push((numeric[0].1.clone(), numeric[0].2, numeric[0].3.clone()));
                 sections.push(base_code);
             }
             ["[>0]", "[<0]"] => {
-                sections.push((numeric[0].1.clone(), numeric[0].2));
-                sections.push((numeric[1].1.clone(), numeric[1].2));
+                sections.push((numeric[0].1.clone(), numeric[0].2, numeric[0].3.clone()));
+                sections.push((numeric[1].1.clone(), numeric[1].2, numeric[1].3.clone()));
                 sections.push(base_code);
             }
             _ => {
-                for (condition, code, divisor) in &numeric {
-                    sections.push((format!("{condition}{code}"), *divisor));
+                for (condition, code, divisor, locale) in &numeric {
+                    sections.push((format!("{condition}{code}"), *divisor, locale.clone()));
                 }
                 sections.push(base_code);
             }
@@ -368,29 +408,23 @@ impl DataStyles {
         if sections.len() > MAX_NUMERIC_SECTIONS {
             return Err(crate::error::resource("number format section"));
         }
-        if let Some(text) = text {
+        if text.is_some() {
             while sections.len() < MAX_NUMERIC_SECTIONS {
                 let first = sections
                     .first()
                     .cloned()
-                    .unwrap_or_else(|| ("General".into(), 1.0));
+                    .unwrap_or_else(|| ("General".into(), 1.0, None));
                 sections.push(first);
             }
-            let divisors = sections.iter().map(|(_, d)| *d).collect();
-            let mut codes: Vec<String> = sections.into_iter().map(|(c, _)| c).collect();
-            codes.push(text.to_string());
-            return Ok(FormatCode {
-                code: codes.join(";"),
-                divisors,
-            });
+        }
+        let mut codes: Vec<&str> = sections.iter().map(|(code, _, _)| code.as_str()).collect();
+        if let Some(text) = text {
+            codes.push(text);
         }
         Ok(FormatCode {
-            code: sections
-                .iter()
-                .map(|(c, _)| c.as_str())
-                .collect::<Vec<_>>()
-                .join(";"),
-            divisors: sections.iter().map(|(_, d)| *d).collect(),
+            code: codes.join(";"),
+            divisors: sections.iter().map(|(_, divisor, _)| *divisor).collect(),
+            locales: sections.into_iter().map(|(_, _, locale)| locale).collect(),
         })
     }
 }
@@ -452,6 +486,26 @@ fn literal(text: &str) -> String {
 
 fn attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attribute((NS_NUMBER, name))
+}
+
+/// The ISO language and region subtags of an ODF data style.
+fn number_locale(node: roxmltree::Node<'_, '_>) -> Option<String> {
+    let language = attr(node, "language")
+        .map(str::trim)
+        .filter(|s| (2..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic()));
+    let country = attr(node, "country").map(str::trim).filter(|s| {
+        (s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+            || (s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
+    });
+    match (language, country) {
+        (None, None) => None,
+        (Some(language), None) => Some(language.to_ascii_lowercase()),
+        (language, Some(country)) => Some(format!(
+            "{}-{}",
+            language.unwrap_or_default().to_ascii_lowercase(),
+            country.to_ascii_uppercase()
+        )),
+    }
 }
 
 /// A digit count of a data-style element (`number:decimal-places`,
@@ -904,6 +958,19 @@ fn section_code(
 mod tests {
     use super::*;
 
+    #[test]
+    fn keeps_each_mapped_number_style_locale_with_its_section() {
+        let mut data = codes(concat!(
+            r#"<number:number-style style:name="P" number:language="de" number:country="DE"><number:number number:decimal-places="1"/></number:number-style>"#,
+            r#"<number:number-style style:name="N" number:language="fr" number:country="CA"><number:number number:decimal-places="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="P"/></number:number-style>"#,
+            r#"<number:number-style style:name="L" number:language="en" number:country="US"><number:number number:decimal-places="0" number:min-integer-digits="1024"/></number:number-style>"#,
+        ));
+        let (mapped, _) = data.code("N").unwrap();
+        assert_eq!(mapped.code, "#.0;#.0");
+        assert_eq!(mapped.locales, [Some("de-DE".into()), Some("fr-CA".into())]);
+        assert_eq!(data.code("L").unwrap().0.code, "0".repeat(MAX_CODE_CHARS));
+    }
+
     fn codes(styles: &str) -> DataStyles {
         let xml = format!(
             r##"<office:automatic-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="{NS_STYLE}" xmlns:number="{NS_NUMBER}" xmlns:fo="{NS_FO}" xmlns:loext="{NS_LOEXT}">{styles}</office:automatic-styles>"##
@@ -1082,20 +1149,26 @@ mod tests {
             (k.code.as_str(), k.divisors.as_slice()),
             ("0.0", &[1000.0][..])
         );
-        assert_eq!(k.chart_format(), ("0.0".into(), Some(vec![1000.0])));
+        assert_eq!(
+            k.chart_format(),
+            (Some("0.0".into()), Some(vec![1000.0]), vec![])
+        );
         let (ten, _) = data.code("TEN").unwrap();
         assert_eq!(
             (ten.code.as_str(), ten.divisors.as_slice()),
             ("0", &[10.0][..])
         );
         // Charts divide by any factor, as cells do.
-        assert_eq!(ten.chart_format(), ("0".into(), Some(vec![10.0])));
+        assert_eq!(
+            ten.chart_format(),
+            (Some("0".into()), Some(vec![10.0]), vec![])
+        );
         let (general, _) = data.code("G").unwrap();
         assert_eq!(general.divisors, [2000.0]);
         // A General code keeps its factor on chart axes and labels.
         assert_eq!(
             general.chart_format(),
-            ("General".into(), Some(vec![2000.0]))
+            (Some("General".into()), Some(vec![2000.0]), vec![])
         );
         assert!(!data.is_general("G"));
         // A coloured General is a format of its own; bright green is the
