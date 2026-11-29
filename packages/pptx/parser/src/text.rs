@@ -480,7 +480,12 @@ impl LevelTab {
     fn read(p_pr: roxmltree::Node<'_, '_>) -> Self {
         // ECMA-376 §21.1.2.2.7 (defTabSz) and §21.1.2.2.13 (tab):
         // both coordinates accept EMU integers and ST_UniversalMeasure.
-        let def_tab_sz = p_pr.attribute("defTabSz").and_then(coordinate32_to_emu);
+        // A negative interval names no grid: treat it as not authored so a
+        // lower tier (or the 1-inch default) still applies. 0 is authored.
+        let def_tab_sz = p_pr
+            .attribute("defTabSz")
+            .and_then(coordinate32_to_emu)
+            .filter(|&v| v >= 0);
         let tab_stops = child(p_pr, "tabLst").map(|list| {
             // CT_TextTabStopList allows 32 stops. Bound the list before it is
             // copied into each paragraph that inherits this style.
