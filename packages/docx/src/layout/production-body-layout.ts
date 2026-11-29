@@ -165,7 +165,7 @@ import type {
   LayoutStoryBlock,
   LayoutTableBlock,
 } from './layout-source-store.js';
-import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
+import type { ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import { retainedTableFromPassMemo, retainedTablePassKey, retainTableInPassMemo } from './retained-table-pass-cache.js';
 import { collectBodyFrameGroups, prepareBodyFrameMetadata } from './frame.js';
@@ -213,7 +213,7 @@ export function createProductionBodyLayoutRuntime(
 const FOOTNOTE_SEPARATOR_GAP_PT = 6;
 const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
 
-function hasPagePositionedStoryAnchor(paragraph: ParagraphAcquisitionInput): boolean {
+function hasPagePositionedStoryAnchor(paragraph: ParagraphLayoutSource): boolean {
   return paragraph.runs.some((run) =>
     'anchorAcquisitionInput' in run && run.anchorAcquisitionInput?.storyPagePosition === true);
 }
