@@ -3334,6 +3334,9 @@ function openConcreteBodyLayoutSession(
     endnote: noteSettings?.endnoteNumbering ?? { format: wordNoteNumberFormat('endnote', undefined), start: 1 },
   };
   const sectionNumbering = noteSettings?.sectionNoteNumbering;
+  // §17.11.19 eachPage uses the reference-page map chosen by pagination
+  // convergence, shared by the body marks and the acquired note stories.
+  const footnoteNumbering = fieldAcquisitionContextOf(services).footnoteNumbering;
   const numbered = (kind: 'footnote' | 'endnote', notes: typeof sourceFootnotes) => buildSectionedNoteNumbers(
     notes,
     source.blocks.body,
@@ -3341,6 +3344,8 @@ function openConcreteBodyLayoutSession(
     // A section without its own sectPr entry (an omitted final body sectPr)
     // takes the defaults, never the previous section's numbering.
     (sectionIndex) => sectionNumbering?.[sectionIndex]?.[kind] ?? documentNumbering[kind],
+    undefined,
+    kind === 'footnote' ? footnoteNumbering : undefined,
   );
   const footnoteNumbers = numbered('footnote', sourceFootnotes);
   const endnoteNumbers = numbered('endnote', sourceEndnotes);
@@ -3431,6 +3436,7 @@ function openConcreteBodyLayoutSession(
 
   const session: BodyLayoutSession = {
     hasPaginationFields: source.hasPaginationFields,
+    eachPageFootnoteNumbers: footnoteNumbers.eachPageValues,
     measureParagraph(
       request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['measureParagraph']>> {

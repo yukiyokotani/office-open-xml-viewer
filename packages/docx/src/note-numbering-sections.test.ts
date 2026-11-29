@@ -8,6 +8,7 @@ import { layoutDocument } from './document-layout.js';
 import { formatCustomNoteNumber } from './line-breaker/text-runs.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, PaintNode } from './layout/types.js';
+import { createFootnoteNumberingPagination } from './layout/note-reference-ownership.js';
 
 // ECMA-376 §17.11.4/.5/.11/.12 note numbering through a parsed package:
 // section-wide overrides (§17.11.5/.11), numRestart (§17.11.19), custom
@@ -258,5 +259,199 @@ describe('section-aware note numbering', () => {
     const largest = '<w:numStart w:val="65535"/>';
     expect(render({ kind: 'endnote', sectionPr: [largest, largest] }).join('').startsWith('m'.repeat(65)))
       .toBe(true);
+  });
+});
+
+const PAGE_GEOMETRY = '<w:pgSz w:w="12240" w:h="15840"/>'
+  + '<w:pgMar w:top="720" w:right="1440" w:bottom="720" w:left="1440" w:header="360" w:footer="360" w:gutter="0"/>';
+const footnoteRef = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
+const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+const referenceParagraph = (id: number, breakAfter = false) =>
+  `<w:p><w:r><w:t>P${id}</w:t></w:r>${footnoteRef(id)}${breakAfter ? pageBreak : ''}</w:p>`;
+const sectPr = (footnotePr: string, type = 'nextPage') =>
+  `<w:sectPr>${footnotePr ? `<w:footnotePr>${footnotePr}</w:footnotePr>` : ''}<w:type w:val="${type}"/>${PAGE_GEOMETRY}</w:sectPr>`;
+
+/** Six footnote references, two per page (hard page breaks), optional
+ * document-wide (settings.xml) and section footnotePr children. */
+function pagedControl(documentPr: string, sectionPr = ''): DocxDocumentModel {
+  const paragraphs = [1, 2, 3, 4, 5, 6].map((id) => referenceParagraph(id, id % 2 === 0 && id < 6)).join('');
+  return footnotePackage(paragraphs + sectPr(sectionPr), documentPr);
+}
+
+function footnotePackage(body: string, documentPr = '', noteCount = 6): DocxDocumentModel {
+  const notes = Array.from({ length: noteCount }, (_, index) => index + 1).map((id) => `<w:footnote w:id="${id}"><w:p><w:r><w:footnoteRef/></w:r>`
+    + `<w:r><w:t>N${id}</w:t></w:r></w:p></w:footnote>`).join('');
+  const parts = new Map<string, string>([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
+      + '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>'],
+    ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="d" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="n" Type="${R}/footnotes" Target="footnotes.xml"/><Relationship Id="s" Type="${R}/settings" Target="settings.xml"/></Relationships>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${W}"><w:footnotePr>${documentPr}</w:footnotePr>`
+      + '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>'],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`],
+    ['word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${notes}</w:footnotes>`],
+  ]);
+  const archive = new DocxArchive(storeZip(new Map([...parts].map(([name, xml]) => [name, encode(xml)]))));
+  try {
+    return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
+  } finally {
+    archive.free();
+  }
+}
+
+/** Body reference labels and in-note number labels, per page. */
+function pagedReferences(model: DocxDocumentModel) {
+  const layout = layoutDocument(model, createLayoutServices(model, { measureContext: context }), { currentDateMs: 0 });
+  const collect = (nodes: readonly PaintNode[], labels = new Map<string, string>(), noteId?: string) => {
+    for (const node of nodes) {
+      if (node.kind === 'paragraph') {
+        for (const line of node.lines) for (const placement of line.placements) {
+          if (placement.kind === 'text' && placement.noteReference && placement.text.length > 0) {
+            const id = noteId ?? placement.noteReference.id;
+            labels.set(id, (labels.get(id) ?? '') + placement.text);
+          }
+        }
+      } else if (node.kind === 'note') {
+        collect(node.story.blocks, labels, node.source.storyInstance);
+      }
+    }
+    return labels;
+  };
+  return layout.pages.map((page) => ({ body: collect(page.layers.body), notes: collect(page.layers.notes) }));
+}
+
+function pagedLabels(model: DocxDocumentModel): Array<{ body: string[]; notes: string[] }> {
+  return pagedReferences(model).map(({ body, notes }) => ({ body: [...body.values()], notes: [...notes.values()] }));
+}
+
+describe('numRestart eachPage (pagination fixed point)', () => {
+  const eachPage = '<w:numRestart w:val="eachPage"/>';
+
+  it.each([1, 0])('settles a lowerRoman page cycle from numStart %i', (start) => {
+    // The second reference fits on page 1 as "i". As "ii" it wraps and
+    // moves to page 2, where restarting the count would make it fit again.
+    const body = referenceParagraph(1) + `<w:p><w:r><w:t>aaaa aaaaaaa</w:t></w:r>${footnoteRef(2)}</w:p>`
+      + `<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/><w:numStart w:val="${start}"/>${eachPage}</w:footnotePr>`
+      + '<w:pgSz w:w="1260" w:h="1620"/>'
+      + '<w:pgMar w:top="200" w:right="200" w:bottom="200" w:left="200" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';
+    const model = footnotePackage(body, '', 2);
+    for (let run = 0; run < 2; run++) {
+      expect(pagedLabels(model)).toEqual([
+        { body: ['i'], notes: ['i'] },
+        { body: ['ii'], notes: ['ii'] },
+      ]);
+    }
+  });
+
+  it('keeps page-local ordinals outside a dense lowerRoman pagination cycle', () => {
+    let noteId = 0;
+    let state = 1;
+    const next = (range: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor(state / 0x100000000 * range);
+    };
+    const paragraphs = Array.from({ length: 48 }, (_, paragraph) => {
+      const runs = Array.from({ length: paragraph % 3 === 0 ? 2 : 3 }, () => {
+        const words = Array.from({ length: 2 + next(5) }, () => 'a'.repeat(1 + next(7))).join(' ');
+        return `<w:r><w:t xml:space="preserve">${words} </w:t></w:r>${footnoteRef(++noteId)}`;
+      });
+      return `<w:p>${runs.join('')}</w:p>`;
+    }).join('');
+    const body = paragraphs
+      + `<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>${eachPage}</w:footnotePr>`
+      + '<w:pgSz w:w="2600" w:h="3200"/>'
+      + '<w:pgMar w:top="150" w:right="150" w:bottom="150" w:left="150" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';
+    // These are the only references that cross page boundaries in the cycle.
+    const oscillatingIds = ['63', '68', '92'];
+    const romanOrdinals = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
+    const pages = pagedReferences(footnotePackage(body, '', noteId));
+    expect(pages.length).toBeGreaterThan(20);
+    expect(pages.flatMap((page) => [...page.body.keys()])).toEqual(
+      Array.from({ length: noteId }, (_, index) => String(index + 1)),
+    );
+    for (const page of pages) {
+      expect(page.notes).toEqual(page.body);
+      if (oscillatingIds.some((id) => page.body.has(id))) continue;
+      expect([...page.body.values()]).toEqual(romanOrdinals.slice(0, page.body.size));
+    }
+  });
+
+  it('holds applied labels with two repagination passes left and keeps tracking actual pages', () => {
+    const numbering = createFootnoteNumberingPagination();
+    const numbers = new Map([['1', 1], ['2', 1]]);
+    const observe = (secondPage: number, passesRemaining: number) => numbering.observe({
+      pages: [0, secondPage].map((pageIndex, index) => ({
+        pageIndex,
+        layers: { body: [{ kind: 'text', noteReference: { kind: 'footnote', id: String(index + 1) } }] },
+      })),
+    }, numbers, secondPage, passesRemaining);
+
+    observe(1, 4);
+    observe(2, 3);
+    expect(numbering.feedback?.pinnedNumbers.size).toBe(0);
+    observe(0, 2);
+    expect(numbering.feedback?.pages.get('2')).toBe(0);
+    expect(numbering.feedback?.pinnedNumbers).toEqual(new Map([['2', 1]]));
+    observe(1, 1);
+    expect(numbering.feedback?.pages.get('2')).toBe(1);
+    expect(numbering.feedback?.pinnedNumbers.size).toBe(0);
+  });
+
+  it('restarts footnote numbering on every page, in references and notes', () => {
+    expect(pagedLabels(pagedControl('', eachPage))).toEqual([
+      { body: ['1', '2'], notes: ['1', '2'] },
+      { body: ['1', '2'], notes: ['1', '2'] },
+      { body: ['1', '2'], notes: ['1', '2'] },
+    ]);
+  });
+
+  it('numbers each page from 1 in the section format, whatever numStart (word-each-page-note-numbering)', () => {
+    expect(pagedLabels(pagedControl('', `<w:numFmt w:val="lowerRoman"/><w:numStart w:val="3"/>${eachPage}`))
+      .map((page) => page.body)).toEqual([['i', 'ii'], ['i', 'ii'], ['i', 'ii']]);
+    expect(pagedLabels(pagedControl('', `<w:numFmt w:val="upperLetter"/><w:numStart w:val="0"/>${eachPage}`))
+      .map((page) => page.body)).toEqual([['A', 'B'], ['A', 'B'], ['A', 'B']]);
+  });
+
+  it.each([
+    // Two eachPage sections share page 2: their page count goes on.
+    ['eachPage then eachPage', eachPage, eachPage, [['1', '2'], ['1', '2', '3'], ['1']]],
+    // numStart does not number eachPage notes.
+    ['eachPage (numStart 5) then eachPage', `<w:numStart w:val="5"/>${eachPage}`, eachPage, [['1', '2'], ['1', '2', '3'], ['1']]],
+    // A continuous section goes on with the count of all earlier notes.
+    ['eachPage then continuous', eachPage, '', [['1', '2'], ['1', '4', '5'], ['6']]],
+  ] as const)('numbers %s sections sharing a page', (_name, first, second, expected) => {
+    const body = referenceParagraph(1) + referenceParagraph(2, true) + referenceParagraph(3)
+      + `<w:p><w:pPr>${sectPr(first)}</w:pPr></w:p>`
+      + referenceParagraph(4) + referenceParagraph(5, true) + referenceParagraph(6)
+      + sectPr(second, 'continuous');
+    expect(pagedLabels(footnotePackage(body)).map((page) => page.body)).toEqual(expected);
+  });
+
+  it('ignores a document-wide eachPage in settings.xml (word-section-note-numbering)', () => {
+    expect(pagedLabels(pagedControl(eachPage)).map((page) => page.body)).toEqual([['1', '2'], ['3', '4'], ['5', '6']]);
+  });
+
+  it('restarts an eachPage section where it begins on a page it shares', () => {
+    // Section 1 numbers continuously over pages 1-2; section 2 (eachPage)
+    // begins on page 2 after a continuous break (kept on the page in
+    // compatibility mode 15, WORD_CONTINUOUS_SECTION_FOOTNOTE_PAGE).
+    const body = referenceParagraph(1) + referenceParagraph(2, true) + referenceParagraph(3)
+      + `<w:p><w:pPr>${sectPr('')}</w:pPr></w:p>`
+      + referenceParagraph(4) + referenceParagraph(5, true) + referenceParagraph(6)
+      + sectPr(eachPage, 'continuous');
+    expect(pagedLabels(footnotePackage(body))).toEqual([
+      { body: ['1', '2'], notes: ['1', '2'] },
+      { body: ['3', '1', '2'], notes: ['3', '1', '2'] },
+      { body: ['1'], notes: ['1'] },
+    ]);
+  });
+
+  it('keeps continuous numbering without eachPage', () => {
+    expect(pagedLabels(pagedControl('')).map((page) => page.body)).toEqual([['1', '2'], ['3', '4'], ['5', '6']]);
   });
 });

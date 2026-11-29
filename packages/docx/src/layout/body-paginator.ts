@@ -113,6 +113,8 @@ import {
 import { noteSeparatorOccurrence } from './reserved-note-separators.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import {
+  createFootnoteNumberingPagination,
+  type FootnoteNumberingFeedback,
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
@@ -5272,6 +5274,8 @@ type ReserveRepaginationCarry = Readonly<{
   anchorPlan: ReturnType<typeof pageAnchorDestinationPlan>;
   /** The pass needed the page-scoped table floor proof (#2012). */
   pageScopedFloorProof: boolean;
+  /** §17.11.19 eachPage: numbering inputs for the next pass. */
+  footnoteNumbering?: FootnoteNumberingFeedback;
 }>;
 
 /** An unseeded run's second anchor pass, already advanced while the first
@@ -6282,6 +6286,10 @@ export function* paginateBodySteps(
           },
         }
       : undefined;
+    const numbering = input.noteLayoutSettings;
+    const footnoteEachPage = numbering?.footnoteNumbering?.restart === 'eachPage'
+      || (numbering?.sectionNoteNumbering ?? []).some((section) => section.footnote.restart === 'eachPage');
+    const footnoteNumbering = footnoteEachPage ? createFootnoteNumberingPagination() : undefined;
     let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
       input, services, options, [], publisher,
     );
@@ -6297,6 +6305,7 @@ export function* paginateBodySteps(
       // one is built.
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
+        footnoteNumbering: footnoteNumbering?.feedback,
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -6308,6 +6317,7 @@ export function* paginateBodySteps(
         const iterationServices = createFieldAcquisitionServicesView(services, {
           totalPages: contexts.length,
           resolveDestinationPage: (pageIndex) => contexts[pageIndex],
+          ...(carried.footnoteNumbering ? { footnoteNumbering: carried.footnoteNumbering } : {}),
         });
         const refine = function* (pageScoped: boolean) {
           let observed = reserves;
@@ -6348,8 +6358,13 @@ export function* paginateBodySteps(
           return yield* refine(true);
         }
       },
-      identity: (pass) => paginationFieldPageContexts(pass.layout),
-      requiresConvergence: seed.session.hasPaginationFields,
+      identity: (pass, reserves, passesRemaining) => {
+        const fields = paginationFieldPageContexts(pass.layout);
+        return footnoteNumbering
+          ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
+          : fields;
+      },
+      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
       limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
