@@ -59,10 +59,12 @@ describe('DOCX metafile text demand in the browser', () => {
     if (!browser) return;
     server = await createServer({
       configFile: new URL('../vite.config.ts', import.meta.url).pathname,
-      server: { host: '127.0.0.1', port: 6687, strictPort: true },
+      server: { host: '127.0.0.1', port: 0 },
       logLevel: 'error',
     });
     await server.listen();
+    const address = server.httpServer?.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback TCP listener');
     const context = await browser.newContext();
     page = await context.newPage();
     await page.addInitScript(() => { (window as unknown as { __OOXML_MODEL_SOURCES__: boolean }).__OOXML_MODEL_SOURCES__ = true; });
@@ -78,7 +80,7 @@ describe('DOCX metafile text demand in the browser', () => {
       }
       return route.fulfill({ contentType: 'font/ttf', body: FONT });
     });
-    await page.goto('http://127.0.0.1:6687/metafile-demand.html');
+    await page.goto(`http://127.0.0.1:${address.port}/metafile-demand.html`);
     await page.addScriptTag({ type: 'module', content: `
       import * as api from '/src/index.ts';
       window.metafileDemandTest = api;
