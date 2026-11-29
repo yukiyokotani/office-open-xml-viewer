@@ -20,13 +20,10 @@ type EffectiveFramePr = FramePr & Readonly<{ __anchorLock?: boolean }>;
 
 export interface BodyFrameGroup<Paragraph extends ParagraphLayoutSource = ParagraphLayoutSource> {
   readonly id: string;
-  /** The member that registers the frame, carries its admission and decides
-   * its page: the first member laid out in flow. A vanished mark that joins
-   * the next paragraph (isSwallowedHiddenParagraph) never owns a frame other
-   * members share. */
   readonly owner: Paragraph;
-  /** Every member is such a vanished mark: the group forms no frame, as an
-   * empty vanished framed mark forms none (WORD_ANCHOR_HOST_NO_LINE_METRIC). */
+  /** Every member is a vanished mark that joins the next paragraph
+   * (isSwallowedHiddenParagraph): the group forms no frame, as an empty
+   * vanished framed mark forms none (WORD_ANCHOR_HOST_NO_LINE_METRIC). */
   readonly vanished: boolean;
   readonly members: readonly Paragraph[];
   readonly sourceIndices: readonly number[];
@@ -105,11 +102,10 @@ export function collectBodyFrameGroups(
       sourceIndices.push(next);
       next += 1;
     }
-    const owner = members.find((member) => !isSwallowedHiddenParagraph(member));
     const group = Object.freeze({
       id: `${identity}:${index}`,
-      owner: owner ?? element,
-      vanished: owner === undefined,
+      owner: element,
+      vanished: members.every((member) => isSwallowedHiddenParagraph(member)),
       members: Object.freeze(members),
       sourceIndices: Object.freeze(sourceIndices),
       framePr: element.framePr,

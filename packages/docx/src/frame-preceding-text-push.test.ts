@@ -200,6 +200,32 @@ describe('text-anchored frames before a vanished float-only mark (WORD_ANCHOR_HO
   });
 });
 
+describe('a shared text frame whose first member is a vanished float-only mark', () => {
+  it('moves the whole frame, the vanished member included, to the next page', () => {
+    // A 100pt body: four 20pt lines, then a 40pt notBeside frame of two
+    // members. It does not fit below the lines: the frame, its vanished
+    // first member's picture and the paragraph after it move to page 2.
+    const picture = {
+      type: 'image', imagePath: 'word/media/p.png', mimeType: 'image/png', widthPt: 10, heightPt: 10,
+      anchor: true, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+      anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'paragraph', wrapMode: 'none',
+    } as unknown as DocParagraph['runs'][number];
+    const shared = frame(100, 0, { h: 40, hRule: 'exact' });
+    const pages = layoutBodyModel([
+      para('L1'), para('L2'), para('L3'), para('L4'),
+      { ...para('', shared), runs: [picture], markVanish: true } as BodyElement,
+      para('F', shared),
+      para('A'),
+    ], section(140), makeCtx()).pages;
+    const pageWith = (predicate: (node: PaintNode) => boolean) =>
+      pages.findIndex((page) => page.layers.body.some(predicate));
+    const pictureHost = pageWith((node) => node.kind === 'paragraph' && node.drawings.length > 0);
+    expect(pageWith((node) => textOf(node) === 'F')).toBe(1);
+    expect(pictureHost).toBe(1);
+    expect(pageWith((node) => textOf(node) === 'A')).toBe(1);
+  });
+});
+
 describe('a frame group made only of vanished float-only marks', () => {
   it('classifies the group once, not once per member', async () => {
     const { collectBodyFrameGroups } = await import('./layout/frame.js');

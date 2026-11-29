@@ -1743,7 +1743,7 @@ function measureBodyParagraphEntry(
       layout: flowless ? flowlessMarkLayout(member.fragment) : member.fragment,
       // The catalogued projection preserves the §17.3.1.11 authored
       // exclusion height; see WORD_LOWERED_DROP_CAP_ANCHOR_LEADING.
-      blockExtentPt: flowless ? 0 : dropCapAnchorLeadingPt,
+      blockExtentPt: dropCapAnchorLeadingPt,
       fragmentation: Object.freeze({ kind: 'indivisible' as const }),
       placement: Object.freeze({
         coordinateSpace: 'logical-body' as const,
@@ -1764,8 +1764,7 @@ function measureBodyParagraphEntry(
             ]),
           }
         : {}),
-      // A vanished member never decides the frame's page; its owner does.
-      ...(!absoluteVertical && !flowless
+      ...(!absoluteVertical
         ? {
             relocationBlockExtentPt: Math.max(0, box.y + box.h - request.location.cursorPt.yPt),
           }
