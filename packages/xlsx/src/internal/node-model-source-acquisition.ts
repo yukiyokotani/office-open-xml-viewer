@@ -60,6 +60,7 @@ export function acquireXlsxSessionFromArchive(
       usage,
       metrics,
       worksheetPolicy,
+      internalLimitScale: resourceOptions.policy.internalLimitScale,
       closeArchive: () => owned.closeArchive(),
     };
   } catch (error) {

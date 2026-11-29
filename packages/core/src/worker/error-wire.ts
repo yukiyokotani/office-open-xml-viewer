@@ -126,6 +126,7 @@ type KnownPairRule = Readonly<{
   stage: OoxmlErrorStage;
   part: 'required' | 'forbidden' | 'optional';
   configurable?: false;
+  scalable?: boolean;
 }>;
 
 const KNOWN_PAIR_RULES = new Map<string, KnownPairRule>([
@@ -144,12 +145,12 @@ const KNOWN_PAIR_RULES = new Map<string, KnownPairRule>([
   ['chart-style-formats:entries', { stage: 'parsing', part: 'required', configurable: false }],
   ['chart-custom-number-formats:entries', { stage: 'parsing', part: 'required', configurable: false }],
   ['chart-number-format-bytes:bytes', { stage: 'parsing', part: 'required', configurable: false }],
-  ['xml-tree:depth', { stage: 'parsing', part: 'optional', configurable: false }],
+  ['xml-tree:depth', { stage: 'parsing', part: 'optional', configurable: false, scalable: false }],
   ['worksheet-row:projected-bytes', { stage: 'parsing', part: 'optional', configurable: false }],
   ['worksheet-shell:projected-bytes', { stage: 'parsing', part: 'optional', configurable: false }],
   ['theme-style-reparse:bytes', { stage: 'parsing', part: 'forbidden', configurable: false }],
-  ['style-inheritance:depth', { stage: 'parsing', part: 'required', configurable: false }],
-  ['complex-field:depth', { stage: 'parsing', part: 'forbidden', configurable: false }],
+  ['style-inheritance:depth', { stage: 'parsing', part: 'required', configurable: false, scalable: false }],
+  ['complex-field:depth', { stage: 'parsing', part: 'forbidden', configurable: false, scalable: false }],
 ]);
 const KNOWN_RESOURCES = new Set(
   [...KNOWN_PAIR_RULES.keys()].map((pair) => pair.slice(0, pair.indexOf(':'))),
@@ -169,6 +170,8 @@ function isViolation(value: unknown): value is OoxmlResourceViolation {
     !isNonNegativeSafeInteger(data.limit) ||
     !isNonNegativeSafeInteger(data.observed) ||
     typeof data.configurable !== 'boolean' ||
+    typeof data.scalable !== 'boolean' ||
+    (data.configurable && data.scalable) ||
     !isUsage(data.usage)
   ) {
     return false;
@@ -193,6 +196,7 @@ function isResourceLimitDetails(value: unknown): value is OoxmlResourceLimitErro
   }
   if (details.stage !== rule.stage) return false;
   if (rule.configurable === false && violation.configurable !== false) return false;
+  if (rule.scalable !== undefined && violation.scalable !== rule.scalable) return false;
   if (rule.part === 'required') return violation.part !== undefined;
   if (rule.part === 'forbidden') return violation.part === undefined;
   return true;
@@ -226,6 +230,7 @@ function detailsForWire(
       limit: violation.limit,
       observed: violation.observed,
       configurable: violation.configurable,
+      scalable: violation.scalable,
       usage: usageForWire(violation.usage),
     },
   };

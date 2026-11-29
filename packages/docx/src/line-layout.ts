@@ -54,6 +54,7 @@ export function layoutLines(
   cjkClosingMarkHang?: CjkClosingMarkHang,
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
+  internalLimitScale?: number,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -111,6 +112,7 @@ export function layoutLines(
   cjkClosingMarkHang?: CjkClosingMarkHang,
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
+  internalLimitScale = 1,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -161,6 +163,7 @@ export function layoutLines(
       cjkClosingMarkHang,
       bidiOrdering,
       lineEdgeRules,
+      internalLimitScale,
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -188,6 +191,7 @@ export function layoutLines(
       ),
       wrapCtx.resolveLineAdvances,
       wrapCtx.probeTrailingLeading,
+      internalLimitScale,
     );
     const advances = wrapCtx.resolveLineAdvances?.(lines);
     return lines.map((line, index) => ({
@@ -217,7 +221,7 @@ export function layoutLines(
       ? justifiedCompression.lineEndIdeographicSpaceHangs
       : justifiedCompression,
     ...(lineFit ? { lineFit } : {}),
-    ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), passContext,
+    ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
   });
 }
 

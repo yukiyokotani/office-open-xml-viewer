@@ -76,7 +76,7 @@ const descriptor: ModelSourceModuleDescriptor = {
   moduleUrl: 'https://example.test/source.mjs',
   config: {},
 };
-const resourcePolicy = { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1 };
+const resourcePolicy = { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1 , internalLimitScale: 1};
 
 /** A source archive without resource_usage / to_markdown that asks for host layout. */
 function sourceArchive(font: typeof CALIBRI_11 | undefined) {

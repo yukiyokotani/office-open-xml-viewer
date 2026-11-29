@@ -22,7 +22,7 @@ export async function openXlsxSource(
 class SourceXlsxWorkbookSession extends XlsxWorkbookSessionImpl {
   constructor(acquired: XlsxNodeAcquisition, signal: AbortSignal | undefined) {
     super(acquired.closeArchive, acquired.archive as XlsxNodeArchive,
-      acquired.workbookIndex, acquired.metrics, acquired.usage, signal, acquired.worksheetPolicy);
+      acquired.workbookIndex, acquired.metrics, acquired.usage, signal, acquired.worksheetPolicy, acquired.internalLimitScale);
     const policy = acquired.worksheetPolicy;
     this.pull = new SourcePullWorker(
       () => acquired.archive,

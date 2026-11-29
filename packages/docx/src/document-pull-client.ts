@@ -7,6 +7,7 @@ import {
   pullWithCreditRetry,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { BodyElement, DocxDocumentModel } from './types.js';
 import {
@@ -28,6 +29,7 @@ type DocumentUnit =
   | { readonly kind: 'complete'; readonly document: DocxDocumentModel };
 
 export interface MaterializeDocumentPullOptions {
+  readonly internalLimitScale?: number;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   /**
@@ -58,7 +60,7 @@ export async function materializeDocumentPullSession(
 ): Promise<DocxDocumentModel> {
   const body: BodyElement[] = [];
   return drainDocumentPullSession(transport, identity, options, {
-    acceptBody: (unitBody) => { body.push(...unitBody); },
+    acceptBody: (unitBody) => { for (const element of unitBody) body.push(element); },
     complete: (document) => {
       document.body = body;
       return document;
@@ -77,7 +79,7 @@ export async function materializeDocumentPullLayoutSession(
 ): Promise<LayoutSourceStore> {
   const ownedBody: BodyElement[] = [];
   return drainDocumentPullSession(transport, identity, options, {
-    acceptBody: (body) => { ownedBody.push(...body); },
+    acceptBody: (body) => { for (const element of body) ownedBody.push(element); },
     complete: (document) => {
       document.body = ownedBody;
       return layoutSourceStoreFromOwnedModel(document);
@@ -151,9 +153,10 @@ async function drainDocumentPullSession<TResult>(
   options: MaterializeDocumentPullOptions,
   accumulator: DocumentPullAccumulator<TResult>,
 ): Promise<TResult> {
+  const maxByteCredit = scaleWasmByteCredit(MAX_DOCUMENT_UNIT_BYTES, options.internalLimitScale);
   const session = new BoundedPullSession(transport, {
     ...identity,
-    maxByteCredit: MAX_DOCUMENT_UNIT_BYTES,
+    maxByteCredit,
     timeoutMs: options.timeoutMs,
   });
   try {
@@ -161,7 +164,7 @@ async function drainDocumentPullSession<TResult>(
       const chunk = await pullWithCreditRetry(
         session,
         DOCX_INITIAL_BODY_PULL_BYTES,
-        MAX_DOCUMENT_UNIT_BYTES,
+        maxByteCredit,
         options.signal,
       );
       try {

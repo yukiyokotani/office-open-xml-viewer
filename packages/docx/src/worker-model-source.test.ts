@@ -69,7 +69,7 @@ describe('DOCX parse worker with a model source', () => {
     vi.stubGlobal('self', harness.scope);
     await import('./worker-source.js');
     const dispatch = harness.scope.onmessage!;
-    const policy = { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1 };
+    const policy = { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1 , internalLimitScale: 1};
     const parse = (id: number, extra: object = { source, sourceOwnerUrl: './internal/worker-document-source.js' }) => dispatch({
       data: { type: 'parse', id, data: new ArrayBuffer(3), resourcePolicy: policy, ...extra },
     } as MessageEvent);

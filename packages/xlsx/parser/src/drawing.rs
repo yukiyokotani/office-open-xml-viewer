@@ -2207,7 +2207,7 @@ mod drawing_lifetime_tests {
         // Repeat relationships must remain legal within a distinct-entry ZIP
         // budget. Bound the lifetime, without changing inflation accounting.
         let mut archive =
-            crate::open_workbook_package(data, None, Some(distinct_bytes), None).unwrap();
+            crate::open_workbook_package(data, None, Some(distinct_bytes), None, None).unwrap();
         COUNTS.with(|counts| counts.set((0, 0, 0)));
         let actual = crate::parse_sheet_native_in(&mut archive, 0, "Sheet1").unwrap();
         assert_eq!(actual, expected, "empty drawings preserve exact JSON");

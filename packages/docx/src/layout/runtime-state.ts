@@ -78,6 +78,7 @@ const privateResourceLookups = new WeakMap<object, ImmutableResourceLookup<unkno
 type LayoutServicesRuntimeOwner = object;
 
 const layoutServicesRuntimeOwners = new WeakMap<object, LayoutServicesRuntimeOwner>();
+const layoutLimitScales = new WeakMap<LayoutServicesRuntimeOwner, number>();
 const bodyLayoutKernels = new WeakMap<LayoutServicesRuntimeOwner, BodyLayoutKernel>();
 const layoutSourceStores = new WeakMap<LayoutServicesRuntimeOwner, LayoutSourceStore>();
 const verticalGlyphMeasurementServices = new WeakMap<
@@ -291,6 +292,15 @@ function layoutServicesRuntimeOwner(
   return resolved;
 }
 
+export function attachLayoutLimitScale(services: LayoutServices, scale: number): void {
+  layoutLimitScales.set(layoutServicesRuntimeOwner(services, true)!, scale);
+}
+
+export function layoutLimitScaleOf(services: LayoutServices | undefined): number {
+  const owner = services && layoutServicesRuntimeOwners.get(services.text);
+  return (owner && layoutLimitScales.get(owner)) ?? 1;
+}
+
 export function attachBodyLayoutKernel(
   services: LayoutServices,
   kernel: BodyLayoutKernel,
@@ -453,12 +463,13 @@ export function createParagraphAcquisitionCacheServicesView(
   services: LayoutServices,
 ): LayoutServices {
   const view = createLayoutServicesRuntimeView(services);
-  const workBudget = createPaginationWorkBudget(layoutSourceStoreOf(services));
+  const scale = layoutLimitScaleOf(services);
+  const workBudget = createPaginationWorkBudget(layoutSourceStoreOf(services), scale);
   paragraphAcquisitionCaches.set(view, createParagraphAcquisitionRuntimeCache(workBudget));
-  headerFooterLayoutCaches.set(view, createHeaderFooterLayoutCache(() => workBudget.noteMiss()));
+  headerFooterLayoutCaches.set(view, createHeaderFooterLayoutCache(() => workBudget.noteMiss(), scale));
   // Endnotes always continue independently of the footnote display option.
   // Every pagination scope owns the same aggregate ledger for both kinds.
-  footnoteAcquisitionWorkBudgets.set(view, createFootnoteAcquisitionWorkBudget());
+  footnoteAcquisitionWorkBudgets.set(view, createFootnoteAcquisitionWorkBudget(scale));
   return view;
 }
 

@@ -43,6 +43,7 @@ import {
 import {
   attachBodyLayoutKernel,
   attachLayoutSourceStore,
+  attachLayoutLimitScale,
   attachTextAdvancePlanner,
 } from './layout/runtime-state.js';
 
@@ -113,6 +114,7 @@ export async function prepareMainThreadNativeRouteMetrics(
 export function createLayoutServices(
   input: DocxDocumentModel | LayoutSourceStore,
   options: {
+    readonly internalLimitScale?: number;
     readonly localMetrics?: Readonly<Record<string, ResolvedFontMetric>>;
     readonly fontMetrics?: Readonly<Record<string, ResolvedFontMetric>>;
     readonly fontSubstitutes?: readonly FontSubstitution[];
@@ -334,6 +336,7 @@ export function createLayoutServices(
   // including caller-supplied or decoded embedded font metrics.
   const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
   attachLayoutSourceStore(services, source);
+  attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
   if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
   attachBodyLayoutKernel(
     services,

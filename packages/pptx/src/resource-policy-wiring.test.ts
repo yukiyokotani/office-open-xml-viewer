@@ -40,6 +40,7 @@ describe('PptxPresentation resource-policy wiring', () => {
       maxArchiveEntryBytes: null,
       maxTotalInflatedBytes: 512,
       maxArchiveEntries: 18,
+      internalLimitScale: 4,
     } as const;
 
     await (

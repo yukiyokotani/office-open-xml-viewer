@@ -1,3 +1,4 @@
+import { layoutLimitScaleOf } from './runtime-state.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/native-unit-contract.js';
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
@@ -7282,7 +7283,7 @@ export function acquireParagraphResult(
           // Counterfactual work has its own size-weighted aggregate budget;
           // neither cache misses nor the convergence-pass guard bound this loop.
           // Projections here acquire only lines, never drawing/textbox stories.
-          const referenceWork = createParagraphAnchorReferenceWorkBudget(paragraph);
+          const referenceWork = createParagraphAnchorReferenceWorkBudget(paragraph, layoutLimitScaleOf(options.environment.layoutServices));
           const seedOwned = canonicalOwnedExclusions(layout, occurrenceIds);
           const hostReferences = (lines: ParagraphLayout['lines']) => {
             const references = new Map<string, AnchorLineReference>();

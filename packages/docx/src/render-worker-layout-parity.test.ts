@@ -506,8 +506,8 @@ describe('render worker canonical layout parity', () => {
     attachDocumentLayoutRuntime(document, 10);
 
     await (document as unknown as {
-      _parse(buffer: ArrayBuffer, max?: number, google?: boolean): Promise<void>;
-    })._parse(new ArrayBuffer(1), undefined, false);
+      _parse(buffer: ArrayBuffer, policy: typeof DEFAULT_OOXML_RESOURCE_LIMITS): Promise<void>;
+    })._parse(new ArrayBuffer(1), DEFAULT_OOXML_RESOURCE_LIMITS);
 
     expect(requests[0]?.type).toBe('parse');
     expect(document.mode).toBe('main');

@@ -51,9 +51,8 @@ import {
 import {
   deserializeWorkerError,
   disposeRejectedLoad,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   HARD_MAX_PPTX_CACHED_SLIDES,
+  scaleInternalLimit,
   HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
   normalizeLoadResourceOptions,
   OoxmlResourceMetricsSession,
@@ -368,10 +367,7 @@ export class PptxPresentation {
    *  common compact preflight in either render mode. */
   private _slidePartIndex: Map<string, number> | null = null;
   /** One bounded retained-byte owner shared by images and media. */
-  private readonly _rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly _rawParts: BoundedRawPartCache;
   /** This deck's font-source session (`LoadOptions.fonts`) in
    *  `document.fonts` (main mode only — in worker mode the worker owns its own
    *  session and terminates with its FontFaceSet). Released in {@link destroy}
@@ -418,7 +414,8 @@ export class PptxPresentation {
   private _chartEx: ChartExRenderer | undefined;
   private _tiff: TiffRenderer | undefined;
 
-  private constructor(worker: Worker, mode: 'main' | 'worker', wasmUrlOverride?: string | URL) {
+  private constructor(worker: Worker, mode: 'main' | 'worker', wasmUrlOverride?: string | URL, internalLimitScale = 1) {
+    this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this._worker = worker;
     this._mode = mode;
     this._bridge = new WorkerBridge<
@@ -519,7 +516,7 @@ export class PptxPresentation {
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     let pres: PptxPresentation | undefined;
     try {
-      pres = new PptxPresentation(worker, mode, opts.wasmUrl);
+      pres = new PptxPresentation(worker, mode, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(
@@ -690,6 +687,7 @@ export class PptxPresentation {
     const embeddedFontLoad = loadEmbeddedFonts(
       bootstrap.embeddedFonts,
       (path) => this.getFontBytes(path),
+      resourcePolicy.internalLimitScale,
     ).then((loaded) => {
       if (this._destroyed) unregisterEmbeddedFonts(loaded.faces);
       else {
@@ -751,8 +749,8 @@ export class PptxPresentation {
     this._availableSlideCount = this._preflight.slideCount;
     this._slides = new PptxSlideRepository({
       slideCount: this._preflight.slideCount,
-      maxCachedSlides: HARD_MAX_PPTX_CACHED_SLIDES,
-      maxCachedStructuralBytes: HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
+      maxCachedSlides: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDES, resourcePolicy.internalLimitScale),
+      maxCachedStructuralBytes: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES, resourcePolicy.internalLimitScale),
       loadSlide: async (slideIndex) => {
         if (slideIndex === 0 && openingSlide) {
           const slide = openingSlide;
@@ -797,6 +795,7 @@ export class PptxPresentation {
     const embeddedFontLoad = loadEmbeddedFonts(
       bootstrap.embeddedFonts,
       (path) => this.getFontBytes(path),
+      resourcePolicy.internalLimitScale,
     ).then((loaded) => {
       if (this._destroyed) unregisterEmbeddedFonts(loaded.faces);
       else {
@@ -809,18 +808,18 @@ export class PptxPresentation {
     // Preflight can outlast a font failure. Observe it immediately while keeping
     // the original rejection for the authoritative await below.
     void embeddedFontLoad.catch(() => undefined);
-    this._slidePullClient = this._createSlidePullClient(bootstrap.slideCount, timeoutMs, onUsage);
+    this._slidePullClient = this._createSlidePullClient(bootstrap.slideCount, timeoutMs, onUsage, resourcePolicy.internalLimitScale);
     this._slides = new PptxSlideRepository({
       slideCount: bootstrap.slideCount,
-      maxCachedSlides: HARD_MAX_PPTX_CACHED_SLIDES,
-      maxCachedStructuralBytes: HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
+      maxCachedSlides: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDES, resourcePolicy.internalLimitScale),
+      maxCachedStructuralBytes: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES, resourcePolicy.internalLimitScale),
       loadSlide: async (slideIndex) => {
         const slide = await this._slidePullClient?.load(slideIndex, true, timeoutMs);
         if (!slide) throw new Error('PPTX slide pull client is unavailable');
         return slide;
       },
     });
-    const builder = new PresentationPreflightBuilder(bootstrap, { cjkFallback: this._cjkFallback, collectFontDemand: collectFontDemand ? await loadFontDemandCollector(true, this._regionalFormat) : undefined });
+    const builder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: resourcePolicy.internalLimitScale, cjkFallback: this._cjkFallback, collectFontDemand: collectFontDemand ? await loadFontDemandCollector(true, this._regionalFormat) : undefined });
     const ensureFonts = async (): Promise<void> => {
       await embeddedFontLoad;
       if (!fonts) return;
@@ -902,9 +901,11 @@ export class PptxPresentation {
     slideCount: number,
     timeoutMs: number | undefined,
     onUsage: ((usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot) => void) | undefined,
+    internalLimitScale: number,
   ): PptxSlidePullClient {
     return new PptxSlidePullClient({
       slideCount,
+      internalLimitScale,
       transport: this._bridge.transport(isPptxSlidePullResponse),
       open: async (slideIndex, identity, operationTimeoutMs) => {
         await this._bridge.request(
