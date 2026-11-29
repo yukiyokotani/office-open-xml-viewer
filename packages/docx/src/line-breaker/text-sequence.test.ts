@@ -235,10 +235,16 @@ describe('text sequences across §17.3.2.20 language seams', () => {
     expect(languages(pair.get(0))).toBeUndefined();
   });
 
-  it('keeps the languages of symbol-encoded runs as sequence boundaries', () => {
-    const symbol = (text: string, lang: string) => run(text, lang, { fontFamily: 'Symbol' });
-    expect(sequences([symbol('a', 'sr-rs'), symbol('b', 'en-us')]).size).toBe(0);
-    expect(sequences([symbol('a', 'sr-rs'), symbol('b', 'sr-rs')]).get(0)?.run.text).toBe('ab');
+  it('keeps only the raw w:eastAsia of symbol-encoded runs as a sequence boundary', () => {
+    const symbol = (text: string, lang: string | undefined, extra: Record<string, unknown> = {}) =>
+      run(text, lang, { fontFamily: 'Symbol', ...extra });
+    // Symbol conversion reads w:eastAsia alone (§17.3.2.26), so it still splits.
+    expect(sequences([symbol('a', undefined, { langEastAsia: 'ja-jp' }),
+      symbol('b', undefined, { langEastAsia: 'zh-cn' })]).size).toBe(0);
+    expect(sequences([symbol('a', undefined, { langEastAsia: 'ja-jp' }),
+      symbol('b', undefined, { langEastAsia: 'ja-jp' })]).get(0)?.run.text).toBe('ab');
+    // Any other language seam is a range of one sequence, as for ordinary text.
+    expect(sequences([symbol('a', 'sr-rs'), symbol('b', 'en-us')]).get(0)?.run.text).toBe('ab');
   });
 
   it('segments a sequence at most once, and only when a seam may fall inside a cluster', () => {

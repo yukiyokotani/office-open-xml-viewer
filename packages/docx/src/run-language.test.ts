@@ -870,6 +870,28 @@ describe('linear and allocation-free paths around language ranges', () => {
     expect(lines({ lang: 'ar-sa', langEastAsia: 'ar-sa', langEastAsiaAutomatic: true })).toEqual(untagged);
   });
 
+  it('wraps as untagged text where a symbol font sits only in an unused slot and w:lang tags one run', () => {
+    const lines = (extra: Record<string, unknown>) => {
+      const service = createTextLayoutService({
+        fonts: createFontResolver([]),
+        measurer: { fingerprint: 'symbol-slot', measure: request => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+      });
+      const runs = [
+        layoutRun('abc', { fontFamilyCs: 'Symbol', ...extra }),
+        layoutRun('defg', { fontFamilyCs: 'Symbol' }),
+      ] as unknown as Runs;
+      const ctx = { font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
+        measureText: (text: string) => ({ width: [...text].length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+          actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) } as unknown as CanvasRenderingContext2D;
+      return layoutLines(ctx, buildSegments(runs, environment(service)), 18, 0, 1).map(line => line.segments
+        .map(segment => ('text' in segment ? segment.text : '')).join(''));
+    };
+    const untagged = lines({});
+    expect(untagged).toEqual(['abc', 'def', 'g']);
+    expect(lines({ lang: 'en-us' })).toEqual(untagged);
+    expect(lines({ lang: 'en-us', langBidi: 'ar-sa' })).toEqual(untagged);
+  });
+
   it('scans a hinted scoped sequence once when every token lies inside one language range', () => {
     const scopeWork = (count: number, hint?: 'eastAsia') => {
       const scoped = createTextLayoutService({
