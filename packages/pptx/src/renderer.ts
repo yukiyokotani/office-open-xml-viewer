@@ -8123,9 +8123,31 @@ export function renderTableWithLayoutMemo(
   // positions for absent/0/1, with 12pt spcPts and 50% spcPct before or
   // after. A second paragraph does receive spcAft as an interior gap. Keep the
   // Office table-cell rule in both measurement and paint.
-  const tableTextBody = (body: TextBody): TextBody => body.spcFirstLastPara
-    ? { ...body, spcFirstLastPara: false }
-    : body;
+  //
+  // PowerPoint also ignores bodyPr@numCol (ECMA-376 §21.1.2.1.1) inside
+  // a:tc: a PowerPoint for Mac control (20pt Arial, zero insets, numCol="2"
+  // spcCol="0") lays four short lines out in one column at the cell's left
+  // edge, rows 24/96/24, both under a 24pt and under a 54pt a:tr@h that two
+  // columns would fill, and wraps "mango lemon grape melon" in a 3in cell
+  // at the full cell width (mango lemon grape / melon, rows 24/48/24),
+  // identical to the same cell without numCol. pptx-021 slide 8 (W2,
+  // numCol="2", "c1" a:br "c2", Windows and Mac) agrees: rows 24/48/24, both
+  // lines in the first column. A table cell is therefore measured and
+  // painted as one column at its full width. Tables whose row heights come
+  // from another producer's model (fixedUnlessSlack, OpenDocument) keep
+  // their columns: no control covers them.
+  const producerFixedRows = el.rowHeightRule === 'fixedUnlessSlack'
+    || rc.tableRowHeightRule === 'fixedUnlessSlack';
+  const tableTextBody = (body: TextBody): TextBody => {
+    const oneColumn = !producerFixedRows && (body.numCol ?? 1) > 1;
+    return body.spcFirstLastPara || oneColumn
+      ? {
+          ...body,
+          ...(body.spcFirstLastPara ? { spcFirstLastPara: false } : {}),
+          ...(oneColumn ? { numCol: 1 } : {}),
+        }
+      : body;
+  };
 
   // Convert col widths to pixels.
   const colWidths = el.cols.map(c => emuToPx(c, scale));
@@ -8162,13 +8184,9 @@ export function renderTableWithLayoutMemo(
   // overflowing into the next row is the worse failure, because it breaks
   // the layout.
   //
-  // A multi-column body (bodyPr@numCol > 1, ECMA-376 §21.1.2.1.1) grows its
-  // row like a one-column body: measureOnly stacks every line, laid out at
-  // the column width, and the grown row then holds them in one column, which
-  // is how paint flows lines that fit (numCol collapses to one column). The
-  // pptx-021 slide 8 control W2 (numCol="2", "c1" a:br "c2", Windows and Mac
-  // PowerPoint) exports rows 24/48/24 with both lines stacked in the first
-  // column: the column count takes no part in row sizing.
+  // A multi-column body (bodyPr@numCol > 1) grows its row like any other:
+  // tableTextBody lays a PowerPoint table cell out as one column at its full
+  // width (see there), for sizing and paint alike.
   //
   // These cells keep the earlier rule, which grew a positive row only
   // when the frame extent exceeded the row sum, measured an omitted-lnSpc
@@ -8200,7 +8218,7 @@ export function renderTableWithLayoutMemo(
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
-    el.rowHeightRule === 'fixedUnlessSlack' || rc.tableRowHeightRule === 'fixedUnlessSlack'
+    producerFixedRows
     || !isHorizontalCellVert(body.vert)
     || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
     || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));

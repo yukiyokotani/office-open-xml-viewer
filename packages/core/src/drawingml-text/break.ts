@@ -814,10 +814,13 @@ export function breakDrawingMlText<T>(
           // one with identical styles), so no style seam keeps it whole.
           // A line-leading tab whose stop lies inside the box is a fitting
           // unit like a grapheme: C11 (`abc / \td / ef`) keeps one glyph
-          // after it, and pptx-021 slide 5 (`AA\tBBB` in a 75 pt cell, the
-          // default 72 pt stop) leaves the tab alone on its line when not
-          // even the first glyph after the stop fits (`AA / \t / BBB`, the
-          // same in Windows and Mac PowerPoint).
+          // after it, and when not even the first glyph after the stop fits
+          // the tab stays alone on its line and the following words wrap
+          // as a normal line: pptx-021 slide 5 (`AA\tBBB` in 75 pt table
+          // cells, default 72 pt stop, Windows and Mac PowerPoint) and the
+          // PowerPoint for Mac control9 (text box S1, default grid:
+          // AA / \t / BBB; text box S2 and table cell T1, explicit 72 pt
+          // stop, and T2, default grid: AA / \t / BBB CC).
           split = Math.max(start + 1, fit);
         }
       }

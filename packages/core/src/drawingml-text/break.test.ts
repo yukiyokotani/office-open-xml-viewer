@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breakDrawingMlText, type DrawingMlInputRun } from './index.js';
+import { breakDrawingMlText, type DrawingMlInputRun, type DrawingMlTabStop } from './index.js';
 
 // Synthetic advances keep the test independent of the host Canvas fonts. Cases
 // C00–C11 come from matched Office wrap controls: identical `a:txBody` runs,
@@ -20,13 +20,14 @@ import { breakDrawingMlText, type DrawingMlInputRun } from './index.js';
 const measure = (value: string): number =>
   [...value].reduce((width, ch) => width + (/\p{Script=Han}/u.test(ch) || ch === '、' ? 20 : 10), 0);
 
-function lines(parts: readonly string[], width: number, defaultTabSize = 72): string[] {
+function lines(parts: readonly string[], width: number, defaultTabSize = 72, tabStops: DrawingMlTabStop[] = []): string[] {
   const runs: DrawingMlInputRun<string>[] = parts.map((text) => ({ type: 'text', text, style: 'same' }));
   return breakDrawingMlText(runs, {
     maxWidth: width,
     measureText: measure,
     sameStyle: (a, b) => a === b,
     defaultTabSize,
+    tabStops,
   }).map((line) => line.segments.map((segment) => segment.type === 'text'
     ? segment.text : segment.type === 'tab' ? '\t' : '').join('').replace(/ +$/u, ''));
 }
@@ -77,10 +78,17 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
     expect(lines(['abc\tdef'], 85)).toEqual(['abc', '\td', 'ef']);
   });
 
-  it('leaves a fitting tab alone on its line when no glyph after its stop fits (pptx-021 slide 5)', () => {
-    // PowerPoint (Windows and Mac): `AA\tBBB` in a 75 pt cell, default 72 pt
-    // stop, paints AA / (tab) / BBB.
+  it('leaves a fitting tab alone on its line when no glyph after its stop fits (pptx-021 slide 5, control9)', () => {
+    // A 75 pt box whose 72 pt stop leaves no room for a glyph. PowerPoint
+    // paints AA / (tab) / BBB: pptx-021 slide 5 table cells (Windows and
+    // Mac) and the control9 text box S1 (Mac), default grid.
     expect(lines(['aa\tbbb'], 75)).toEqual(['aa', '\t', 'bbb']);
+    // control9 S2 (text box, explicit 72 pt left stop): AA / (tab) / BBB CC,
+    // the words after the tab wrapping together as a normal line. The
+    // default grid gives the same lines (control9 table cell T2).
+    const stop: DrawingMlTabStop[] = [{ pos: 72, algn: 'l' }];
+    expect(lines(['aa\tbbb cc'], 75, 72, stop)).toEqual(['aa', '\t', 'bbb cc']);
+    expect(lines(['aa\tbbb cc'], 75)).toEqual(['aa', '\t', 'bbb cc']);
     // A stop beyond the box still carries its next cell.
     expect(lines(['aa\tbbb'], 60)).toEqual(['aa', '\tbbb']);
   });
