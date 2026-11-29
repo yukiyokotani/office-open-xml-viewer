@@ -376,6 +376,11 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     footnoteContinuationSeparatorStory?: DocParagraph[];
     endnoteSeparatorStory?: DocParagraph[];
     endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Earlier parser wire supplied a single effective paragraph per role. */
+    footnoteSeparatorParagraph?: DocParagraph;
+    footnoteContinuationSeparatorParagraph?: DocParagraph;
+    endnoteSeparatorParagraph?: DocParagraph;
+    endnoteContinuationSeparatorParagraph?: DocParagraph;
     /** Producer extension only (not WordprocessingML); see
      * ReservedNoteSeparatorsInput. */
     reservedSeparators?: ReservedNoteSeparatorsInput;
@@ -511,6 +516,18 @@ function reservedNoteSeparatorsInput(
     ? value : { ...value, footnote, endnote } };
 }
 
+/** Read one separator role from either parser wire representation. */
+export function selectedNoteSeparatorStory(
+  settings: InternalDocxDocumentModel['__noteLayoutSettings'],
+  kind: 'footnote' | 'endnote',
+  role: 'separator' | 'continuationSeparator',
+): readonly DocParagraph[] | undefined {
+  const key = role === 'separator' ? `${kind}Separator` as const : `${kind}ContinuationSeparator` as const;
+  const story = settings?.[`${key}Story`];
+  const paragraph = settings?.[`${key}Paragraph`];
+  return story ?? (paragraph === undefined ? undefined : [paragraph]);
+}
+
 /** Ordinary DOCX effective separator paragraphs (both note kinds). Each enters
  * only beside its own Short/Full/None mark; the closed shape is validated once at
  * normalization (layout/selected-note-separators). Automatic paragraph spacing
@@ -527,12 +544,14 @@ function selectedNoteSeparatorParagraphsInput(
       ? paragraph
       : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing) });
   };
-  const separator = resolve(settings?.footnoteSeparatorStory, settings?.footnoteSeparator);
+  const separator = resolve(selectedNoteSeparatorStory(settings, 'footnote', 'separator'), settings?.footnoteSeparator);
   const continuationSeparator = resolve(
-    settings?.footnoteContinuationSeparatorStory, settings?.footnoteContinuationSeparator,
+    selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator'), settings?.footnoteContinuationSeparator,
   );
-  const endnoteSeparator = resolve(settings?.endnoteSeparatorStory, settings?.endnoteSeparator);
-  const endnoteContinuationSeparator = resolve(settings?.endnoteContinuationSeparatorStory, settings?.endnoteContinuationSeparator);
+  const endnoteSeparator = resolve(selectedNoteSeparatorStory(settings, 'endnote', 'separator'), settings?.endnoteSeparator);
+  const endnoteContinuationSeparator = resolve(
+    selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator'), settings?.endnoteContinuationSeparator,
+  );
   return {
     ...(endnoteSeparator || endnoteContinuationSeparator ? { endnoteSeparatorParagraphs: {
       ...(endnoteSeparator ? { separator: endnoteSeparator } : {}),
