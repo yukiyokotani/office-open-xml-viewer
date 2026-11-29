@@ -160,12 +160,14 @@ export function resolveStateParagraphLayoutContext(
 export function withTableCellStory(
   state: BodyAcquisitionState,
   cellFlowsHorizontally: boolean,
+  rotatedCell = false,
 ): BodyAcquisitionState {
   return {
     ...state,
     storyContext: enterTableCellStoryContext(
       state.storyContext ?? BODY_STORY_CONTEXT,
       cellFlowsHorizontally,
+      rotatedCell,
     ),
   };
 }

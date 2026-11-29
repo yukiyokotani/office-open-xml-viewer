@@ -2,7 +2,7 @@ import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js
 import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/native-unit-contract.js';
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
-import { LIBREOFFICE_FONT_LINE_BOX, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, docxCompatProfileKey, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -28,7 +28,7 @@ import {
   authoredReferenceVerticalMetric,
   mayUseAuthoredReferenceVerticalMetric,
 } from '../line-breaker/font-metrics.js';
-import { referenceFontDecorationMetrics } from '../reference-font-line-metrics.js';
+import { referenceFontDecorationMetrics, referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { shadowInkBounds } from './vml-shadow.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
@@ -4080,6 +4080,7 @@ function planMeasuredLines(
   /** `word-section-tblrv-line-strip`: lines reflected across their block band. */
   blockReflectedLines = false,
   underlineOverSide = false,
+  nonHorizontalContainerFlow = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
@@ -4118,6 +4119,13 @@ function planMeasuredLines(
     && !keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]);
   const specifiedParagraph = specifiedTextParagraphIsHomogeneous(paragraph,
     context.lineGrid.active || !compat.specifiedTextLineBoxMode15);
+  // WORD_EXACT_LINE_BASELINE covers Word line boxes; a LibreOffice producer's
+  // paragraph keeps them only where keepsWordLineBoxes says so. Decided once
+  // per paragraph, outside the line loop.
+  const exactLineBaselinePt = wordExactLineBaselineOffsetPt(context.lineSpacing);
+  const exactWordLineBoxes = exactLineBaselinePt !== undefined
+    && (textService?.libreOfficeLineBoxes !== true
+      || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
   return retainPhysicalLines(measured.lines.map((measuredLine, lineIndex) => {
     const raw = measuredLine.layout;
     // The measured allocation's first-line marker union (paragraph-measure.ts):
@@ -4127,36 +4135,49 @@ function planMeasuredLines(
     const specified = specifiedParagraph
       ? specifiedTextLineMetrics(raw, context, paragraph, compat, verticalPageFrame,
           paragraphMarkShapeInput,
-          markerAscentPt === undefined ? undefined : Math.max(markerAscentPt, raw.ascent) + raw.descent)
+          markerAscentPt === undefined ? undefined : Math.max(markerAscentPt, raw.ascent) + raw.descent,
+          nonHorizontalContainerFlow)
       : null;
-    // Windows Word 16.0 #1885 controls (exact 18pt; Latin and MS Mincho base
-    // text; 3-10pt guides raised 0-19pt): a ruby line keeps the four-fifths
-    // exact partition of WORD_SPECIFIED_TEXT_LINE_BOX, within its 12-30pt
-    // evidence interval; the guide may overhang the line top.
-    const exactRubyLine = !specified && measuredRubyLine(raw)
-      && context.lineSpacing?.rule === 'exact' && context.lineSpacing.value >= 12
-      && context.lineSpacing.value <= 30
-      && compat.specifiedTextLineBoxMode15
-      && !context.lineGrid.active && raw.topY === undefined;
-    // WORD_INLINE_OBJECT_EXACT_LINE: an exact line holding an inline picture or
-    // drawing shape keeps the same four-fifths baseline; the object (moved by
-    // its run's position) stands on that baseline instead of lowering it, and
-    // a DrawingML picture is clipped to the line box. Clipping belongs to the
-    // line class, whichever rule (ruby, text or object) selected the baseline.
+    // WORD_INLINE_OBJECT_EXACT_LINE: an exact line holding an inline picture,
+    // chart or drawing shape keeps the same four-fifths baseline; the object
+    // (moved by its run's position) stands on that baseline instead of
+    // lowering it, and a DrawingML picture or chart is clipped to the line
+    // box. Clipping belongs to the line class, whichever rule (ruby, text or
+    // object) selected the baseline.
+    const horizontalExactWordLine = exactWordLineBoxes && !verticalPageFrame && !nonHorizontalContainerFlow
+      && raw.wrapAffected !== true
+      && !raw.segments.some((segment) => 'math' in segment);
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
-      wrapOrigin: raw.topY !== undefined,
+      wrapOrigin: verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true,
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-        && segment.inlinePicture === true),
+        && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
     });
-    // Table cells and text boxes leave a DrawingML picture unclipped.
+    // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
-    const exactObjectLine = !specified && !exactRubyLine && exactObjectClass;
+    // WORD_EXACT_LINE_BASELINE: an exact line's baseline sits four fifths down
+    // a horizontal line. Preserve the existing partition for float-conditioned
+    // lines (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
+    // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
+    // (`__lineExtraAbove` below, else the centred box); only their
+    // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.
+    // A line holding inline math (outside WORD_INLINE_OBJECT_EXACT_LINE's
+    // measured class) keeps the rules it had: the object rule when the line
+    // also holds a picture or shape, the four-fifths ruby partition of
+    // the measured ruby class (WORD_RUBY_LINE_ASCENT, exact 12-30pt, mode 15,
+    // no grid, no float), and otherwise the centred box.
+    const measuredExactRubyLine = context.lineSpacing?.rule === 'exact'
+      && context.lineSpacing.value >= 12 && context.lineSpacing.value <= 30
+      && compat.specifiedTextLineBoxMode15 && !context.lineGrid.active
+      && raw.topY === undefined && measuredRubyLine(raw);
+    const exactBaselinePt = (!specified && (exactObjectClass || measuredExactRubyLine)) || horizontalExactWordLine
+      ? exactLineBaselinePt : undefined;
     // In a vertical section the upright object hangs from the exact line's
     // top instead of standing on its baseline.
     const exactObjectHangs = wordInlineObjectExactLineHangsFromTop(exactObjectClass, verticalPageFrame);
-    // Under atLeast the added leading falls before the line, which keeps its
-    // own descent above the bottom (atLeast 18pt, the same controls).
+    // WORD_RUBY_LINE_ASCENT: under atLeast a ruby line's added leading falls
+    // before the line, which keeps its own descent above the bottom.
+    void WORD_RUBY_LINE_ASCENT;
     const atLeastRubyLine = !specified && measuredRubyLine(raw)
       && context.lineSpacing?.rule === 'atLeast'
       && compat.specifiedTextLineBoxMode15
@@ -4178,11 +4199,11 @@ function planMeasuredLines(
         : context.lineSpacing!.rule === 'auto'
           ? measuredLine.topYPt + measuredLine.advancePt * 4 / 5
           : measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
+      : exactBaselinePt !== undefined
+      ? measuredLine.topYPt + exactBaselinePt
       : specified
       ? measuredLine.topYPt + specified.baselineOffsetPt
-      : exactRubyLine || exactObjectLine
-        ? measuredLine.topYPt + context.lineSpacing!.value * 4 / 5
-        : atLeastRubyLine
+      : atLeastRubyLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
           : plannedBaselinePt(measuredLine, context, libreOfficeLines);
     const objectTopOffsetPt = (heightPt: number, positionPt: number | undefined, clipped = false): number => {
@@ -4265,8 +4286,10 @@ function planMeasuredLines(
           const ruleGeometry = ruleFont && ((ruleFont.source === 'local'
               && ruleFont.resourceIdentity?.startsWith('office-local:') === true)
             || (ruleFont.source === 'native' && ruleFont.installedFamily === true)
-            || (mayUseAuthoredReferenceVerticalMetric(ruleFont) && authoredReferenceVerticalMetric(ruleFont)))
-            ? referenceFontDecorationMetrics(ruleFont.requestedFamily, ruleFont.weight, ruleFont.style)
+            || (mayUseAuthoredReferenceVerticalMetric(ruleFont)
+              && authoredReferenceVerticalMetric(ruleFont, undefined, 'word', referenceFontFormatOf(textService))))
+            ? referenceFontDecorationMetrics(ruleFont.requestedFamily, ruleFont.weight, ruleFont.style,
+              referenceFontFormatOf(textService))
             : undefined;
           underline = {
             base: selectedMetric('M'),
@@ -4352,17 +4375,20 @@ function planMeasuredLines(
         const inlineObjectOrigin = (sourceRun as {
           readonly inlineObjectOrigin?: 'drawingml' | 'vmlStaticTextbox';
         } | undefined)?.inlineObjectOrigin;
-        const exactClipped = !image.chart && exactObjectClips
-          && wordInlineObjectExactLineClips(inlineObjectOrigin);
+        // A chart is a DrawingML graphic frame (§21.2.2.27 in wp:inline).
+        const exactClipped = exactObjectClips && (image.chart
+          ? horizontalExactWordLine : wordInlineObjectExactLineClips(inlineObjectOrigin));
         // Only a cell paragraph (a nested source path) has a cell clip to escape.
         const escapesCellClip = source.path.length > 1 && wordCellContentClipEscapesInlinePicture({
           chart: Boolean(image.chart),
           listLabel: image.listLabel !== undefined,
           inlineObjectOrigin,
         });
-        const topOffsetPt = labelTopPt ?? (image.chart ? -image.heightPt - (image.positionPt ?? 0)
+        // Charts use the host run's position in the measured exact-line class.
+        const topOffsetPt = labelTopPt ?? (image.chart
+          ? -image.heightPt - ((horizontalExactWordLine ? image.chartPositionPt : image.positionPt) ?? 0)
           : objectTopOffsetPt(image.heightPt, image.positionPt, exactClipped)) + effectTopPt;
-        const clipToLine = !image.chart && (image.clipToLine || exactClipped);
+        const clipToLine = exactClipped || (!image.chart && image.clipToLine === true);
         if (image.unavailableResourceKind) {
           segments.push({
             kind: 'unavailable-resource',
@@ -5970,6 +5996,8 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
+  const paragraphEnvironment: ParagraphMeasurementEnvironment = verticalMode
+    ? { ...options.environment, nonHorizontalContainerFlow: true } : options.environment;
   const contentBounds: LayoutRect = verticalMode ? {
     xPt: -rect.heightPt / 2,
     yPt: -rect.widthPt / 2,
@@ -6108,7 +6136,7 @@ export function acquireShapeTextBoxLayout(
         ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
       },
       measurer: options.measurer,
-      environment: options.environment,
+      environment: paragraphEnvironment,
       exclusions: [],
     });
     yPt += child.advancePt - child.spacing.afterPt;
@@ -6820,6 +6848,7 @@ function paragraphAcquisitionKey(
         : layoutServices?.text.acquireProjectableNativeUnits !== undefined,
       environment.verticalCJK ?? null,
       lineOnly ? null : environment.verticalPageFrame ?? null,
+      lineOnly ? null : environment.nonHorizontalContainerFlow ?? null,
       // The profile owns acquired kerning, justified-compression, manual-break
       // expansion (decimal order model) and numbering-indent decisions.
       docxCompatProfileKey(compatOf(environment)),
@@ -7696,6 +7725,7 @@ function projectAcquiredParagraphLines(
         options.environment.pageWritingMode,
         linesBlockReflected(options.environment),
       ),
+    options.environment.nonHorizontalContainerFlow,
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);

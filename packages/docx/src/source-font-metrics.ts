@@ -58,9 +58,10 @@ export const displayFamily = (family: string) => family.trim().replace(/^(['"])(
  * host-font-line-metrics.ts: leading above the baseline, Canvas descent
  * below), sized only where the measured face is proven to draw. A CSS normal
  * line shows neither the OS/2 code pages nor usWin, so the face's Far East
- * class is unknown: a family the catalogue lists with any Far East (or
- * unknown) profile is declined, as for installed faces, and the metric
- * carries no class. */
+ * class is unknown and the metric carries no class. Keep the existing
+ * decline for unrestricted Far East or unknown profiles. Format-specific
+ * evidence describes the pinned font's tables and does not identify the
+ * resource that a source or application registered under the same name. */
 export function measuredMetric(
   served: string,
   line: LocalFontNormalLine | null | undefined, ownership: ServedFaceLine,

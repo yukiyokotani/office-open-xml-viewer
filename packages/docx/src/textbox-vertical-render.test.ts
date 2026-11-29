@@ -269,6 +269,19 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(NEAR(norm(lat!.angleDeg), 90), `Latin @${lat!.angleDeg}`).toBe(true);
   });
 
+  it.each(['vert', 'vert270', 'eaVert'] as const)('%s keeps the centered exact-line box', (mode) => {
+    const { ctx } = makeMatrixCtx();
+    const shape = richTextbox([{ text: CJK, fontSizePt: 11, fontFamily: 'NotInMetrics' }], mode);
+    Object.assign(shape.textBlocks![0]!, { lineSpacingRule: 'exact', lineSpacingVal: 20 });
+    const box = acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, ctx, 1, {})!;
+    const [paragraph] = box.story.blocks;
+    if (paragraph?.kind !== 'paragraph') throw new Error('Expected text box paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.advancePt).toBe(20);
+    // 11pt mock font with an 80/20 ascent/descent split, centered in 20pt.
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo((20 - 11) / 2 + 8.8, 8);
+  });
+
   it.each(['wordArtVert', 'wordArtVertRtl'])(
     '%s: Word keeps Latin sideways, CJK upright and columns left-to-right',
     (mode) => {

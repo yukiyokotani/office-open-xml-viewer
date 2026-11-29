@@ -128,6 +128,7 @@ export interface PageDependentTableBlockRequest {
   readonly ownership: TableFragmentOwnership;
   readonly page: TableFragmentPageContext;
   readonly acquired: ParagraphLayout | TableLayout;
+  readonly rotatedCell?: true;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -608,6 +609,7 @@ function rowForOccurrence(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { rotatedCell: true } : {}),
             }),
           }
         : block),
@@ -1134,6 +1136,7 @@ function rowPagePlacement(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { rotatedCell: true } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1547,6 +1550,7 @@ function finalFrameRow(
             ownership,
             page: context.page,
             acquired: block.layout,
+            ...(cell.verticalText ? { rotatedCell: true } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };

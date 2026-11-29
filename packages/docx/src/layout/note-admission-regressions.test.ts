@@ -157,7 +157,7 @@ function assertLinearRecovery(results: readonly { work: number }[]) {
 }
 
 // Layout digests include the revised separator strokes. The admission digests
-// omit those strokes and match origin/main (f2309d4d9673d32321fa854fc4092bad294f360d)
+// omit those strokes and match origin/main (d8c172fcc1603741e63aee0b2434de78fc7676a4)
 // byte for byte, including reference labels, source cuts and table clip geometry.
 const ordinaryLayouts = [
   { kind: 'footnote', continuation: false, shape: 'unequal-tables',
@@ -194,8 +194,8 @@ const ordinaryLayouts = [
     digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
     admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
   { kind: 'endnote', continuation: false, shape: 'three-heads',
-    digest: '7f62be8396aaef3670a1eb565aff1f9b38a798bd5506fec2a03729c378dc8ef6',
-    admissionDigest: 'e783e5e7965ada518cc29ea7d4273e30c5a44c9ee9bfdea1d7c1664eb0590440' },
+    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
+    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
   { kind: 'endnote', continuation: true, shape: 'unequal-tables',
     digest: '4c5b0961c7024335f465d23215c0585a05038ac6402e0bb938bd75e12707d23d',
     admissionDigest: '37a1e0247e1a414ec44706c2ae01a4f1eb4a42c2e5ea67a543787de54cd8c69c' },
@@ -209,8 +209,8 @@ const ordinaryLayouts = [
     digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
     admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
   { kind: 'endnote', continuation: true, shape: 'three-heads',
-    digest: '7f62be8396aaef3670a1eb565aff1f9b38a798bd5506fec2a03729c378dc8ef6',
-    admissionDigest: 'e783e5e7965ada518cc29ea7d4273e30c5a44c9ee9bfdea1d7c1664eb0590440' },
+    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
+    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
 ] as const;
 
 describe('reviewed note admission regressions', () => {

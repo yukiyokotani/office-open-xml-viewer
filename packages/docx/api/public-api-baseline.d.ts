@@ -1754,6 +1754,9 @@ export interface FieldRun {
     fieldType: string;
     instruction: string;
     fallbackText: string;
+    isLink?: boolean;
+    hyperlink?: string | null;
+    hyperlinkAnchor?: string | null;
     bold: boolean;
     italic: boolean;
     underline: boolean;
