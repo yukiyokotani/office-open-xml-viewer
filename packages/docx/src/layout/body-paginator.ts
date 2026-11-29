@@ -2340,14 +2340,18 @@ function* paginateBodyPassSteps(
             ? !bandHasFootnotes(activeFootnoteBandId())
             : !hasFootnoteReferenceOnPage(state.flow.pageIndex);
           const overflow = recoveryAllowed('footnote', [id]) && !hasFootnoteReferenceOnPage(state.flow.pageIndex);
-          partition = (overflow ? null : acquireCarriedNote(id, cursor, capacityPt, opensBand,
-            continuationNoticeFor(location, location.availableBounds.widthPt)))
-            // The first unit of the note that opens the band fits the page
-            // but not with the continuation notice after it: the page
-            // prints the unit without the notice (admitPageStartNotes).
-            ?? (overflow || !opensBand ? null : acquireCarriedNote(id, cursor, capacityPt, opensBand))
-            ?? (overflow ? acquireCarriedNote(id, cursor, capacityPt, opensBand,
-              continuationNoticeFor(location, location.availableBounds.widthPt), 'overflow') : null);
+          const notice = continuationNoticeFor(location, location.availableBounds.widthPt);
+          partition = acquireCarriedNote(id, cursor, capacityPt, opensBand, notice)
+            // A part of the note fits the room left, but none with the
+            // continuation notice after it. No note before it on the page
+            // is cut (it would have left no room), so the page prints no
+            // notice: the notice takes no part in whether this note
+            // continues here, and the part is kept without it
+            // (admitPageStartNotes). A row of a table the note holds is such
+            // a part under note overflow recovery.
+            ?? (notice ? acquireCarriedNote(id, cursor, capacityPt, opensBand) : null)
+            // Last, the unit no page's note area holds, with its full ink.
+            ?? (overflow ? acquireCarriedNote(id, cursor, capacityPt, opensBand, notice, 'overflow') : null);
         } catch (error) {
           if (notePolicy?.recover(error)) continue;
           throw error;
@@ -2451,7 +2455,9 @@ function* paginateBodyPassSteps(
    *   - Only if that cuts a note does the page print the document's
    *     continuation notice: the band is then planned once more with the
    *     notice's room taken at its end, the first note cut carrying it. A
-   *     page that cuts no note reserves nothing for it.
+   *     page that cuts no note reserves nothing for it, and the notice
+   *     takes no part in which notes start: the plan with it is kept only
+   *     when the same notes are on the page and the band still fits it.
    *   - Every note cut, and every note not on the page, continues on the
    *     next page in band order, where it is carried (1). While a note that
    *     has not started waits there, no later note starts on this page
@@ -2469,8 +2475,10 @@ function* paginateBodyPassSteps(
    * with the continuation separator. Library policy: a note whose first
    * unit does not fit starts on the next page, although its reference
    * stays; the band lies over the start's boxes where the first units need
-   * the room; and where the notice does not fit the page after the band's
-   * first unit, that unit is printed without it.
+   * the room; and where the notice's room would keep a note from starting
+   * or put the band past the page, the page cuts its notes without
+   * printing it (as a carried note is kept without it,
+   * placePendingFootnoteContinuations).
    *
    * Not decided here: notes that cannot continue (continuation off) are
    * placed whole on the page, over the boxes; a page-wide note area
@@ -2612,10 +2620,12 @@ function* paginateBodyPassSteps(
       const noticeLayout = continuationNoticeFor(acquisitionLocation(state), inlineExtentPt, false, owned)?.() ?? null;
       if (noticeLayout) {
         const noticed = plan(noticeLayout);
-        // The band's first note is on the page whatever its first unit
-        // takes; where the notice does not fit the page after it, the page
-        // prints that unit without the notice rather than past its edge.
-        if (noticed.fitsPage || !planned.fitsPage) planned = noticed;
+        // The notice takes no part in which notes start on the page: where
+        // its room would keep a note from starting, or would put the first
+        // unit of the band's first note past the page's edge, the page
+        // keeps the plan made without it and prints no notice.
+        if (noticed.onPage === planned.onPage && noticed.cutsNote
+          && (noticed.fitsPage || !planned.fitsPage)) planned = noticed;
       }
     }
     const { partitions } = planned;

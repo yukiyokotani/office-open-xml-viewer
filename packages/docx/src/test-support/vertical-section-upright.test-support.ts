@@ -99,6 +99,9 @@ export type Stories = Readonly<{
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
    * through the model's reserved footnote stories. */
   continuationNotice?: boolean;
+  /** Supplies the same reserved separator stories as `continuationNotice`
+   * does, without the notice. */
+  reservedSeparators?: boolean;
 }>;
 /** A run referring to footnote `id` (1 to `Stories.footnoteCount`). */
 export const footnoteReference = (id: number) =>
@@ -271,7 +274,7 @@ export function layOutPages(
   } finally {
     archive.free();
   }
-  if (stories?.continuationNotice) {
+  if (stories?.continuationNotice || stories?.reservedSeparators) {
     const run = { text: '', bold: false, italic: false, underline: false, strikethrough: false,
       fontSize: 10.5, color: null, fontFamily: 'serif', isLink: false, background: null,
       vertAlign: null, hyperlink: null };
@@ -284,7 +287,8 @@ export function layOutPages(
     const settings = model as unknown as { __noteLayoutSettings?: Record<string, unknown> };
     settings.__noteLayoutSettings = { ...settings.__noteLayoutSettings, reservedSeparators: { footnote: {
       separator: rule('short'), continuationSeparator: rule('full'),
-      continuationNotice: { paragraph: { paragraph: noticeParagraph, contentMark: { run } } },
+      continuationNotice: stories.continuationNotice
+        ? { paragraph: { paragraph: noticeParagraph, contentMark: { run } } } : {},
     } } };
   }
   const layout = layoutDocument(

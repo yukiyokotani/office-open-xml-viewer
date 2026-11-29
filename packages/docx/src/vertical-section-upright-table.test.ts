@@ -883,6 +883,39 @@ describe('upright block table of a vertical section', () => {
       expect(starts[1]).toBeGreaterThan(starts[0]!);
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a carried table row that the notice does not fit after on the page (%s)', (direction) => {
+      // A 430 pt-wide page-start table refers to a note of two 440 pt table
+      // rows and a paragraph, in a document with a continuation notice. A
+      // row and the separator fit a page's block extent, the notice after
+      // them does not: each page keeps its row without the notice.
+      const pages = layOutNoted(direction, [refer(widened(table(2, 40), 430), 1, 1), P], 1,
+        { footnote: table(2, 440) + paragraph('note'), continueFootnotes: true, continuationNotice: true });
+      expect(pages.slice(0, 2).map((page) => page.noteIds)).toEqual([['1'], ['1']]);
+      expect(pages.slice(0, 2).map((page) => page.notices)).toEqual([0, 0]);
+      pages.forEach(expectNotesOnPage);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(1);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('starts the same notes on a page whether or not the document has a notice (%s)', (direction) => {
+      // Twenty-four notes referred to by a 430 pt-wide page-start table,
+      // the last of two lines, the others of one. The page holds the first
+      // line of all of them, and not the notice after them: the notice does
+      // not print, and it keeps no note from starting.
+      const references = Array.from({ length: 24 }, (_, at) => footnoteReference(at + 1)).join('');
+      const noted = widened(table(2, 40), 430).replace('</w:p>', `${references}</w:p>`);
+      const footnotes = Array.from({ length: 24 }, (_, at) => paragraph('note').repeat(at === 23 ? 2 : 1));
+      const layOutWith = (notice: boolean) => layOutNoted(direction, [noted, P], 1, {
+        footnote: '', footnotes, continueFootnotes: true,
+        ...(notice ? { continuationNotice: true } : { reservedSeparators: true }),
+      });
+      const [plain, noticed] = [layOutWith(false), layOutWith(true)];
+      expect(plain[0]!.noteIds).toHaveLength(24);
+      expect(noticed.map((page) => page.noteIds)).toEqual(plain.map((page) => page.noteIds));
+      expect(noticed[0]!.notices).toBe(0);
+      noticed.forEach(expectNotesOnPage);
+      expect(noticed.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(25);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('starts on the next page the notes whose first lines the page cannot hold (%s)', (direction) => {
       // Library policy: a 430 pt-wide table first on its page refers to
       // thirty one-line notes. The page's block extent holds the separator
