@@ -39,11 +39,11 @@ function renderCell(column: number, spacing = 0, firstIndent = indent) {
     vertAlign: null, measuredWidth: 0,
   };
   let result: string[] = [];
-  const retained = acquireRetainedTable(table, [column], column, { yPt: 0 },
+  const retained = acquireRetainedTable(table, { widthsPt: [column] }, column, { yPt: 0 },
     { story: 'body', storyInstance: 'body', path: [0] }, {
       layoutServices: () => ({}) as LayoutServices,
       tableFormat: () => format,
-      resolveColumns: () => [],
+      resolveColumns: () => ({ widthsPt: [] }),
       createCellState: (state) => state,
       acquireParagraph: (_state, _paragraph, width) => {
         result = layoutLines(ctx, [text], width, firstIndent, 1)
