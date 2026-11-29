@@ -10052,6 +10052,7 @@ fn parse_run_inner(
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
+                    ruby_base_continuation: false,
                     revision: revision.cloned(),
                     rtl,
                     cs: cs_toggle,
