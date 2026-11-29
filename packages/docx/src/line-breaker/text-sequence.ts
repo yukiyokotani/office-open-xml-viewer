@@ -157,7 +157,7 @@ function languageKey(run: SequenceRun): string {
   const western = forced ? undefined : canvasLanguageTag(run.lang);
   if (western === undefined && run.langEastAsia === undefined && run.langBidi === undefined
     && run.langScriptClass === undefined) return '';
-  // An automatic axis (§17.3.2.20 element presence) changes shaping only
+  // An automatic axis (§17.3.2.20, named empty) changes shaping only
   // through the Canvas language its slot would select (scriptSlotLanguage):
   // it withholds a tag that would otherwise name a language, and a script-class
   // language outranks both axes. The flag enters the key only then.

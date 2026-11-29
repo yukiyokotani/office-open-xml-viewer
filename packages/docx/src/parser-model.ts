@@ -162,7 +162,7 @@ export interface InternalRunSlotMetadata {
   /** The one language of all the text where the source resolved it by its
    * own script classification (ODF 1.3 Part 3 §20.358); empty: none. */
   langScriptClass?: string;
-  /** Element-presence automatic axes (layout/text.ts canvasLanguageAxes). */
+  /** Axes named empty at the deepest level naming them (layout/text.ts canvasLanguageAxes). */
   langEastAsiaAutomatic?: boolean;
   langBidiAutomatic?: boolean;
 }
