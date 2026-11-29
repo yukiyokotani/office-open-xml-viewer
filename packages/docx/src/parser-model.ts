@@ -2293,7 +2293,9 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
         element.runs.forEach((run, index) => {
           if (run.type !== 'text' || !run.noteRef || run.noteRef.id.length === 0) return;
           const key = `${run.noteRef.kind}:${run.noteRef.id}`;
-          references.set(key, [...(references.get(key) ?? []), revisions[index] ?? null]);
+          const list = references.get(key);
+          if (list) list.push(revisions[index] ?? null);
+          else references.set(key, [revisions[index] ?? null]);
         });
       } else if (element.type === 'table') {
         for (const row of element.rows) for (const cell of row.cells) visitReferences(cell.content);
