@@ -4,8 +4,8 @@
 //! policy, accounting, usage snapshots, and poison state live in `resource`.
 
 use crate::resource::{
-    self, OoxmlFormat, ResourceGovernor, ResourceScope, HARD_MAX_ARCHIVE_ENTRIES,
-    HARD_MAX_CENTRAL_DIRECTORY_BYTES,
+    self, HardResourceLimitKind, OoxmlFormat, ResourceGovernor, ResourceScope,
+    HARD_MAX_ARCHIVE_ENTRIES, HARD_MAX_CENTRAL_DIRECTORY_BYTES,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -805,9 +805,10 @@ fn inspect_central_directory(
 
     resource::observe_archive_metadata(directory.entry_count, 0)
         .map_err(CandidateError::Rejected)?;
-    if directory.entry_count > HARD_MAX_ARCHIVE_ENTRIES {
+    let entry_limit = HardResourceLimitKind::ArchiveEntries.limit(HARD_MAX_ARCHIVE_ENTRIES);
+    if directory.entry_count > entry_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard entry-count limit of {HARD_MAX_ARCHIVE_ENTRIES}"
+            "ZIP archive exceeds hard entry-count limit of {entry_limit}"
         )));
     }
     let fixed_metadata_bytes = directory
@@ -816,9 +817,11 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(fixed_metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if fixed_metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    let metadata_limit =
+        HardResourceLimitKind::ArchiveCentralDirectoryBytes.limit(HARD_MAX_CENTRAL_DIRECTORY_BYTES);
+    if fixed_metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 
@@ -827,9 +830,9 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    if metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 

@@ -41,6 +41,7 @@ export async function openPptxSource(
     // source declined went through the built-in parser and keeps it.
     acquired.parsedTextChain,
     acquired.tableRowHeightRule,
+    acquired.internalLimitScale,
   );
 }
 

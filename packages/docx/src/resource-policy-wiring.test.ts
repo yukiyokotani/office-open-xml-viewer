@@ -38,6 +38,7 @@ describe('DocxDocument resource-policy wiring', () => {
       maxArchiveEntryBytes: 64,
       maxTotalInflatedBytes: 512,
       maxArchiveEntries: 17,
+      internalLimitScale: 4,
     } as const;
 
     await (

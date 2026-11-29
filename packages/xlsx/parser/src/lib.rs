@@ -278,6 +278,7 @@ fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -286,13 +287,17 @@ fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<XlsxZip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Xlsx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Xlsx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| XlsxZip {
         session,
@@ -315,12 +320,14 @@ fn open_workbook_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<XlsxZip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -1231,6 +1238,7 @@ fn parse_xlsx_inner_with_limits(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
+        None,
         None,
     )?;
     archive.run_operation("parse", |archive| {
@@ -4175,7 +4183,10 @@ fn serialize_cursor_preview(
         Some(reporter),
         HardResourceLimitKind::WorksheetJsonBytes,
         Some(part),
-        HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        reporter.limit(
+            HardResourceLimitKind::WorksheetJsonBytes,
+            HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        ),
         "worksheet preview JSON exceeds its hard ceiling",
     )
 }
@@ -4280,7 +4291,7 @@ fn serialize_cursor_finished(
         limit_reporter,
         HardResourceLimitKind::WorksheetJsonBytes,
         part,
-        HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES),
         "worksheet JSON exceeds its hard ceiling",
     )
 }
@@ -4288,6 +4299,23 @@ fn serialize_cursor_finished(
 // independent hard 64 MiB transport/shell cap (configurable:false). They measure
 // envelope bytes, not the worksheet graph, so the adjustable maxJsonBytes policy
 // is never passed to them.
+
+impl XlsxArchive {
+    pub fn new(
+        data: Vec<u8>,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+    ) -> Result<Self, JsValue> {
+        Self::new_with_internal_limit_scale(
+            data,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
+}
 
 #[wasm_bindgen]
 impl XlsxArchive {
@@ -4303,11 +4331,12 @@ impl XlsxArchive {
     /// the `Cursor` could own its backing store, transiently doubling WASM
     /// linear memory to ~2x the file size during construction.
     #[wasm_bindgen(constructor)]
-    pub fn new(
+    pub fn new_with_internal_limit_scale(
         data: Vec<u8>,
         max_archive_entry_bytes: Option<u64>,
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
     ) -> Result<XlsxArchive, JsValue> {
         console_error_panic_hook::set_once();
         let archive = open_workbook_package(
@@ -4315,6 +4344,7 @@ impl XlsxArchive {
             max_archive_entry_bytes,
             max_total_inflated_bytes,
             max_archive_entries,
+            internal_limit_scale,
         )
         .map_err(|error| JsValue::from_str(&error))?;
         Ok(XlsxArchive {
@@ -4937,6 +4967,7 @@ fn to_markdown_impl_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     archive.run_operation("markdown", to_markdown_from_archive)
 }
@@ -4963,7 +4994,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
             serde_json::from_slice(&sheet_json).map_err(|e| e.to_string())?;
         // Comments are retained for the end of the document, so they share
         // the budget every later table is checked against.
-        let table_budget = MAX_XLSX_MARKDOWN_BYTES.saturating_sub(review_comments.len() as u64);
+        let table_budget = xlsx_markdown_limit().saturating_sub(review_comments.len() as u64);
         let rendered =
             markdown::render_sheet(&sheet, &shared.shared_strings, &mut out, table_budget);
         if let Err(observed) = rendered {
@@ -4972,7 +5003,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
         }
         // Comments are appended after every table; charge them to the same
         // budget as they are written, so they cannot accumulate past it.
-        let comment_budget = MAX_XLSX_MARKDOWN_BYTES.saturating_sub(out.len() as u64);
+        let comment_budget = xlsx_markdown_limit().saturating_sub(out.len() as u64);
         if let Err(observed) = markdown::render_sheet_comments(
             &sheet,
             &mut review_comments,
@@ -4984,7 +5015,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
         }
     }
     let total = (out.len() as u64).saturating_add(review_comments.len() as u64);
-    if total > MAX_XLSX_MARKDOWN_BYTES {
+    if total > xlsx_markdown_limit() {
         return Err(markdown_limit_error(archive, total));
     }
     out.push_str(&review_comments);
@@ -4994,7 +5025,10 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
 /// Markdown output ceiling, matching the DOCX and PPTX markdown hard ceilings.
 /// Implementation resource policy: a projection larger than this fails with a
 /// typed `xlsx-markdown:bytes` violation instead of exhausting WASM memory.
-const MAX_XLSX_MARKDOWN_BYTES: u64 = ooxml_common::resource::HARD_MAX_PPTX_MARKDOWN_BYTES;
+fn xlsx_markdown_limit() -> u64 {
+    HardResourceLimitKind::XlsxMarkdownBytes
+        .limit(ooxml_common::resource::HARD_MAX_PPTX_MARKDOWN_BYTES)
+}
 
 fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
     let reported = archive
@@ -5004,14 +5038,17 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
             reporter.observe_hard_limit(
                 HardResourceLimitKind::XlsxMarkdownBytes,
                 None,
-                MAX_XLSX_MARKDOWN_BYTES,
+                xlsx_markdown_limit(),
                 observed,
             )
         });
     match reported {
         Err(error) => error,
         Ok(()) => {
-            format!("xlsx markdown projection exceeds {MAX_XLSX_MARKDOWN_BYTES} bytes ({observed})")
+            format!(
+                "xlsx markdown projection exceeds {} bytes ({observed})",
+                xlsx_markdown_limit()
+            )
         }
     }
 }
@@ -5022,7 +5059,7 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
 /// the WASM `parse_sheet`, then decodes the JSON bytes to a `String` — so the
 /// native and WASM paths can never drift.
 pub fn parse_sheet_native(data: &[u8], sheet_index: u32, name: &str) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5034,7 +5071,7 @@ pub fn parse_sheet_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
@@ -5058,7 +5095,7 @@ pub fn parse_sheet_model_native(
     sheet_index: u32,
     name: &str,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5070,7 +5107,7 @@ pub fn parse_sheet_model_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
@@ -8306,7 +8343,7 @@ mod rb7_partial_degradation_tests {
             };
             assert_rejected(
                 "archive",
-                open_workbook_package(bytes.to_vec(), None, None, None)
+                open_workbook_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );
@@ -8468,7 +8505,7 @@ mod rb7_partial_degradation_tests {
         let violation = &json["details"]["violation"];
         assert_eq!(violation["resource"], "xlsx-markdown");
         assert_eq!(violation["metric"], "bytes");
-        assert_eq!(violation["limit"], MAX_XLSX_MARKDOWN_BYTES);
+        assert_eq!(violation["limit"], xlsx_markdown_limit());
 
         // Review comments are charged to the same budget as they accumulate
         // across sheets, before the final copy.

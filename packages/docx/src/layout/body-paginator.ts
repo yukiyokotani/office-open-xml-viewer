@@ -1,9 +1,11 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
+import { layoutLimitScaleOf } from './runtime-state.js';
 import {
   NoteOverflowPolicy, NoteOverflowRecoveryRequired, attachNoteOverflowPolicy,
   noteOverflowPolicyOf, noteOverflowAllowed,
 } from './note-overflow-policy.js';
 import { NoteRecoveryProgress, noteSourceAdvanced } from './note-recovery-progress.js';
-import { MAX_BODY_LAYOUT_PAGES } from './resource-budgets.js';
+import { bodyLayoutPageLimit } from './resource-budgets.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './compat-profile.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type {
@@ -148,6 +150,7 @@ import {
 } from './source-key.js';
 import {
   convergeHeaderFooterReserveSteps,
+  DEFAULT_RESERVE_PASS_LIMIT,
   headerStoryBodyReserveExtentPt,
   headerFooterOverflowReservePt,
   reservedBodyInterval,
@@ -1184,6 +1187,7 @@ function* paginateBodyPassSteps(
   observer?: BodyPaginationPassObserver,
   anchorLineDeferrals: AnchorLineDeferrals | null = null,
 ): PaginationSteps<BodyPaginationPassResult> {
+  const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   const kernel = bodyLayoutKernelOf(services);
   if (!kernel) throw new Error('Body layout kernel is not attached to the supplied services');
   const owners = ownerMap(input);
@@ -1543,9 +1547,9 @@ function* paginateBodyPassSteps(
     suppressFirstParagraphSpaceBefore = false,
     skipPageAnchorPrescan = false,
   ): Generator<number, void, void> {
-    if (transition.state.pageIndex >= MAX_BODY_LAYOUT_PAGES) {
+    if (transition.state.pageIndex >= maxPages) {
       noteProgress.assertProgress();
-      throw new Error(`Document page budget exceeded (${MAX_BODY_LAYOUT_PAGES} pages)`);
+      throw new Error(`Document page budget exceeded (${maxPages} pages)`);
     }
     const previousPageIndex = state.flow.pageIndex;
     if (transition.state.pageIndex !== previousPageIndex) {
@@ -3681,8 +3685,8 @@ function* paginateBodyPassSteps(
             throw new Error('Table overflow requires a finite positive page extent');
           }
           const minimumContinuationPages = Math.ceil(hiddenOverflowPt / maxPageExtentPt);
-          if (state.flow.pageIndex + minimumContinuationPages >= MAX_BODY_LAYOUT_PAGES) {
-            throw new Error(`Document page budget exceeded (${MAX_BODY_LAYOUT_PAGES} pages)`);
+          if (state.flow.pageIndex + minimumContinuationPages >= maxPages) {
+            throw new Error(`Document page budget exceeded (${maxPages} pages)`);
           }
           // Only the final hidden-occupancy page can later receive a body
           // reference and replay. Its source resumes after this accepted table,
@@ -5322,7 +5326,11 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // observe the line, retest it with exactly the anchors confirmed before it,
   // prove the deferral, apply it. Anchor tests on later pages wait for the
   // pages before them, so the budget grows with the anchors, not a constant.
-  let anchorPassLimit = ANCHOR_PASS_BASE_LIMIT + 4 * pageOwnedAnchorCount;
+  const internalLimitScale = layoutLimitScaleOf(services);
+  const anchorPassAllowance = (anchorCount: number) => scaleInternalLimit(
+    ANCHOR_PASS_BASE_LIMIT + 4 * anchorCount, internalLimitScale,
+  );
+  let anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount);
   // A carry-free pass may change from the first page that holds a carried
   // paragraph-relative drawing (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP).
   // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH carries likewise change their page.
@@ -5824,7 +5832,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   if (hostPlan.size > 0) {
     const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout));
     for (const [key, destination] of hostPlan) carriedPlan.set(key, destination);
-    anchorPassLimit = ANCHOR_PASS_BASE_LIMIT + 4 * (pageOwnedAnchorCount + hostPlan.size);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size);
     try {
       carried = yield* converge(carriedPlan, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
     } catch (error) {
@@ -5844,7 +5852,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // Every round adds a plan entry (a carry or a frame-run deferral) that is
   // never re-added; the cap is an operational guard against an unbounded run
   // of deferrals, reported like the anchor solver's own pass limit.
-  const roundLimit = ANCHOR_PASS_BASE_LIMIT + 4 * carried.frameObservations.length;
+  const roundLimit = anchorPassAllowance(carried.frameObservations.length);
   for (let round = 0; ; round += 1) {
     const next = frameCarryPlan(carried, applied, everCarried);
     if (next === null) {
@@ -5859,8 +5867,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     }
     const frameEntries = [...next.values()]
       .filter((destination) => destination.kind === 'frame' || destination.kind === 'frame-deferral').length;
-    anchorPassLimit = ANCHOR_PASS_BASE_LIMIT
-      + 4 * (pageOwnedAnchorCount + hostPlan.size + frameEntries);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size + frameEntries);
     try {
       carried = yield* converge(next, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
       applied = convergedPlan;
@@ -6234,6 +6241,7 @@ export function* paginateBodySteps(
   // Every convergence pass and its field-acquisition service views share this
   // private memo, while a later variant/document pagination starts fresh.
   services = createParagraphAcquisitionCacheServicesView(services);
+  const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   const policy = new NoteOverflowPolicy();
   attachNoteOverflowPolicy(services, policy);
   // Recovery is one transaction through composition and final validation.
@@ -6309,7 +6317,7 @@ export function* paginateBodySteps(
           // original hard miss ledger. Completed-pass exact reserve, field and anchor
           // convergence remains unchanged. A fixed small retry cap would reject
           // documents with many independent first/default section boundaries.
-          for (let refinement = 0; refinement < MAX_BODY_LAYOUT_PAGES; refinement++) {
+          for (let refinement = 0; refinement < maxPages; refinement++) {
             const fingerprint = JSON.stringify(observed);
             if (openingObservations.has(fingerprint)) throw new LayoutInvariantError('NON_CONVERGENCE', 'Opened page reserve observations did not converge');
             openingObservations.add(fingerprint);
@@ -6342,6 +6350,7 @@ export function* paginateBodySteps(
       },
       identity: (pass) => paginationFieldPageContexts(pass.layout),
       requiresConvergence: seed.session.hasPaginationFields,
+      limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
     const converged = (yield* convergence).result;

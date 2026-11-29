@@ -10,7 +10,7 @@ import { PptxPresentation } from './presentation.js';
 const resourcePolicy = {
   maxArchiveEntryBytes: null,
   maxTotalInflatedBytes: null,
-  maxArchiveEntries: null,
+  maxArchiveEntries: null, internalLimitScale: 1,
 } as const;
 
 const identity = { sessionId: 1, operationId: 1, generation: 1 } as const;

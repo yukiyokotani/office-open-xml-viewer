@@ -138,7 +138,7 @@ export async function loadDocxModelSource(
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     try {
-      publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl]) as DocxDocument;
+      publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale]) as DocxDocument;
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
@@ -231,6 +231,7 @@ export async function loadDocxModelSource(
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
+          resourceOptions.policy.internalLimitScale,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
@@ -267,6 +268,7 @@ export async function loadDocxModelSource(
         const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
         const serviceOptions = {
+          internalLimitScale: resourceOptions.policy.internalLimitScale,
           allowFootnoteContinuation: doc._allowFootnoteContinuation,
           fontMetrics: embeddedMetrics,
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),

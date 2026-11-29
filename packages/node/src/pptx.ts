@@ -9,8 +9,6 @@ import type { Presentation, Slide, TableRowHeightRule } from '@silurus/ooxml-ppt
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   type PullSessionCommand,
   type PullSessionResponse,
   type OoxmlResourceMetricsSession,
@@ -123,6 +121,9 @@ async function openPptxPresentationImpl(
     options.signal,
     cjkFallback,
     regionalFormat,
+    true,
+    undefined,
+    acquired.internalLimitScale,
   );
 }
 
@@ -145,10 +146,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     this.getPartInternal(path, mimeType, (archive) => archive.extract_image(path));
   private readonly fetchMedia = (path: string): Promise<Blob> =>
     this.getPartInternal(path, 'application/octet-stream', (archive) => archive.extract_media(path));
-  private readonly rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly rawParts: BoundedRawPartCache;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -165,7 +163,9 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     /** Row sizing of the source option that claimed the input, applied to
      * every table of the slides (applyTableRowHeightRule). */
     private readonly tableRowHeightRule: TableRowHeightRule | undefined = undefined,
+    internalLimitScale = 1,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this.slideCount = bootstrap.slideCount;
     this.slideWidth = bootstrap.slideWidth;
     this.slideHeight = bootstrap.slideHeight;
@@ -178,11 +178,12 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
       () => undefined,
     );
     this.slideClient = new PptxSlidePullClient({
+      internalLimitScale,
       slideCount: this.slideCount,
       transport: this.transport,
       open: async (slideIndex, identity) => {
         this.slidePull.reserveOpen(identity);
-        await this.slidePull.open(slideIndex, identity);
+        await this.slidePull.open(slideIndex, identity, internalLimitScale);
       },
       onUsage: (usage) => {
         this.usage = usage;

@@ -11,6 +11,7 @@ export type DelimitedTextParseRequest = {
   readonly id: number;
   readonly data: ArrayBuffer;
   readonly options: ResolvedDelimitedTextOptions;
+  readonly internalLimitScale?: number;
   readonly worksheetPolicy?: NormalizedXlsxWorksheetPolicy;
   /** Validated `LoadOptions.fonts` descriptors (plain, structured-clone
    * safe data). The render worker re-validates them and runs the same demand

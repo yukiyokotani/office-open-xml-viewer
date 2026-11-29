@@ -162,14 +162,14 @@ describe('openModelSourceModule', () => {
       export async function openModelSource(_bytes, _config, _signal, _transfer, context) {
         return { archive: { kind: 'x', context, frozen: Object.isFrozen(context) && Object.isFrozen(context.resourcePolicy) }, close() {} };
       }`);
-    const resourcePolicy = { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3, extra: 'dropped' };
+    const resourcePolicy = { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3, internalLimitScale: 1, extra: 'dropped' };
     const opened = await openModelSourceModule(
       descriptor(url, {}), new Uint8Array(), (value) => value as { context: unknown; frozen: boolean },
       undefined, [], { resourcePolicy },
     );
     expect(opened.archive.frozen).toBe(true);
     expect(opened.archive.context).toEqual({
-      resourcePolicy: { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3 },
+      resourcePolicy: { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3 , internalLimitScale: 1},
     });
     await expect(openModelSourceModule(
       descriptor(url, {}), new Uint8Array(), (value) => value,

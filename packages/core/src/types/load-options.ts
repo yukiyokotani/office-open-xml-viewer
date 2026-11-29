@@ -28,6 +28,15 @@ export interface OoxmlResourceLimits {
    * hard ceiling remains active.
    */
   maxArchiveEntries?: OoxmlResourceLimit;
+  /**
+   * Multiplier for internal work, byte, and count ceilings. A safe integer
+   * from 1 to 1024, defaulting to 1 in the browser and Node.
+   *
+   * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+   * higher values in isolated backends with their own timeouts and process
+   * recycling. Recursion and nesting depth ceilings stay fixed.
+   */
+  internalLimitScale?: number;
 }
 
 /**
@@ -55,7 +64,7 @@ export interface XlsxWorksheetLimits {
   /**
    * Maximum retained cell records for one worksheet. This counts records, not
    * grid coordinates or unique indexes. Delimited-text parsing counts every
-   * parsed field, including blanks; its fixed 64 MiB input limit is separate.
+   * parsed field, including blanks. The separate input ceiling defaults to 64 MiB.
    */
   maxCells?: number;
   /**

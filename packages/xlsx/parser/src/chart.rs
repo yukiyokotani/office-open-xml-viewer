@@ -51,13 +51,25 @@ impl ChartNumberFormatCache {
                         && is_x_ns(node.tag_name().namespace())
                 })
             });
+        let style_limit = reporter.limit(
+            HardResourceLimitKind::ChartStyleFormats,
+            MAX_CHART_STYLE_FORMATS as u64,
+        );
+        let format_limit = reporter.limit(
+            HardResourceLimitKind::ChartCustomNumberFormats,
+            MAX_CHART_CUSTOM_NUMBER_FORMATS as u64,
+        );
+        let byte_limit = reporter.limit(
+            HardResourceLimitKind::ChartNumberFormatBytes,
+            MAX_CHART_NUMBER_FORMAT_BYTES as u64,
+        );
         let mut style_num_fmt_ids = Vec::new();
         for (index, xf) in style_formats.enumerate() {
-            if index >= MAX_CHART_STYLE_FORMATS {
+            if index as u64 >= style_limit {
                 reporter.observe_hard_limit(
                     HardResourceLimitKind::ChartStyleFormats,
                     Some("xl/styles.xml"),
-                    MAX_CHART_STYLE_FORMATS as u64,
+                    style_limit,
                     index as u64 + 1,
                 )?;
             }
@@ -68,7 +80,7 @@ impl ChartNumberFormatCache {
         }
 
         let mut custom_num_formats = HashMap::new();
-        let mut remaining_bytes = MAX_CHART_NUMBER_FORMAT_BYTES;
+        let mut remaining_bytes = byte_limit;
         if let Some(num_fmts) = document.descendants().find(|node| {
             node.is_element()
                 && node.tag_name().name() == "numFmts"
@@ -83,11 +95,11 @@ impl ChartNumberFormatCache {
                 })
                 .enumerate()
             {
-                if index >= MAX_CHART_CUSTOM_NUMBER_FORMATS {
+                if index as u64 >= format_limit {
                     reporter.observe_hard_limit(
                         HardResourceLimitKind::ChartCustomNumberFormats,
                         Some("xl/styles.xml"),
-                        MAX_CHART_CUSTOM_NUMBER_FORMATS as u64,
+                        format_limit,
                         index as u64 + 1,
                     )?;
                 }
@@ -100,16 +112,15 @@ impl ChartNumberFormatCache {
                 let Some(code) = num_fmt.attribute("formatCode") else {
                     continue;
                 };
-                if code.len() > remaining_bytes {
+                if code.len() as u64 > remaining_bytes {
                     reporter.observe_hard_limit(
                         HardResourceLimitKind::ChartNumberFormatBytes,
                         Some("xl/styles.xml"),
-                        MAX_CHART_NUMBER_FORMAT_BYTES as u64,
-                        (MAX_CHART_NUMBER_FORMAT_BYTES - remaining_bytes) as u64
-                            + code.len() as u64,
+                        byte_limit,
+                        (byte_limit - remaining_bytes).saturating_add(code.len() as u64),
                     )?;
                 }
-                remaining_bytes -= code.len();
+                remaining_bytes -= code.len() as u64;
                 custom_num_formats.insert(id, code.to_string());
             }
         }

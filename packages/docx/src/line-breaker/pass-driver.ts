@@ -1,7 +1,8 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import { sourceCursorEnd } from './source-cursor.js';
 import type { LineOrderResolver } from '../bidi-line.js';
 import type { BidiTabOrderPolicy } from './tabs.js';
-import { createPrefixWorkBudget } from './prefix-work-budget.js';
+import { createPrefixWorkBudget, PREFIX_WORK_LIMIT_UTF16 } from './prefix-work-budget.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { TabStop } from '../types';
 import type { KinsokuRules } from '@silurus/ooxml-core';
@@ -114,6 +115,7 @@ export interface LineBreakerPassInput {
    * available width less its reserve (absent: the whole width; paint still
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
   readonly lineFit?: LineFitWidth;
+  readonly internalLimitScale?: number;
   readonly passContext: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -417,7 +419,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     ...input,
     lineEdgeRules,
     paragraphFirstIndent: input.firstIndent,
-    reservePrefixWork: createPrefixWorkBudget(),
+    reservePrefixWork: createPrefixWorkBudget(scaleInternalLimit(PREFIX_WORK_LIMIT_UTF16, input.internalLimitScale)),
     probeHeights,
     probeFloors,
     probeLeadings: passContext.probeLeadings ?? null,

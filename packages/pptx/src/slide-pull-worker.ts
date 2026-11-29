@@ -12,6 +12,7 @@ import {
   type PullSessionCommand,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { Slide } from './types.js';
 import {
@@ -76,7 +77,7 @@ export class SlidePullWorker {
     return this.pendingOpens.size;
   }
 
-  async open(slideIndex: number, identity: PullSessionIdentity<number>): Promise<void> {
+  async open(slideIndex: number, identity: PullSessionIdentity<number>, internalLimitScale = 1): Promise<void> {
     this.assertReady();
     if (this.resourceFailure) throw this.resourceFailure;
     if (!Number.isSafeInteger(slideIndex) || slideIndex < 0) {
@@ -87,6 +88,7 @@ export class SlidePullWorker {
       throw new Error('slide pull session open reservation is stale or missing');
     }
 
+    const maxByteCredit = scaleWasmByteCredit(HARD_MAX_PPTX_SLIDE_JSON_BYTES, internalLimitScale);
     let completeOperation!: () => void;
     const completion = new Promise<void>((resolve) => { completeOperation = resolve; });
     const started = this.operationTail.then(() => this.coordinator.enqueue(async () => {
@@ -95,7 +97,7 @@ export class SlidePullWorker {
       let terminalPending = false;
       const host = new PullSessionHost<ArrayBuffer, number>({
         ...identity,
-        maxByteCredit: HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+        maxByteCredit,
         coordinator: this.coordinator,
         driver: {
           pull: (byteCredit) => {
@@ -111,7 +113,7 @@ export class SlidePullWorker {
               const insufficient = normalizePullSessionInsufficientCreditError(
                 error,
                 byteCredit,
-                HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+                maxByteCredit,
               );
               if (insufficient) throw insufficient;
               this.latchResourceFailure(error);

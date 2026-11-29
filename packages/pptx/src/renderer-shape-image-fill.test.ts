@@ -384,7 +384,7 @@ it.each([
   new OoxmlResourceLimitError('equation resource limit', {
     stage: 'parsing', violation: {
       format: 'pptx', operation: 'parse-slide', resource: 'xml-tree', metric: 'depth',
-      limit: 1, observed: 2, configurable: false,
+      limit: 1, observed: 2, configurable: false, scalable: true,
       usage: { archiveEntryCount: 1, declaredInflatedBytes: 2,
         distinctInflatedBytes: 2, operationInflatedBytes: 2 },
     },

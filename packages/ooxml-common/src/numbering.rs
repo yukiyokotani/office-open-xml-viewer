@@ -23,6 +23,10 @@ pub enum CounterError {
 #[doc(hidden)]
 pub const MAX_MARKER_BYTES: usize = 64 * 1024;
 
+fn marker_byte_limit() -> usize {
+    crate::resource::HardResourceLimitKind::NumberingMarkerBytes.limit_usize(MAX_MARKER_BYTES)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TemplatePart {
     Literal(String),
@@ -50,7 +54,7 @@ impl NumberingTemplate {
             return Err(CounterError::InvalidTemplate);
         }
         let template = Self { parts };
-        if template.literal_bytes()? > MAX_MARKER_BYTES {
+        if template.literal_bytes()? > marker_byte_limit() {
             return Err(CounterError::OutputTooLarge);
         }
         Ok(template)
@@ -75,22 +79,20 @@ impl NumberingTemplate {
         mut format_at: impl FnMut(u8) -> &'a str,
     ) -> Result<String, CounterError> {
         let mut output = String::new();
+        let limit = marker_byte_limit();
         for part in &self.parts {
             match part {
                 TemplatePart::Literal(value) => {
-                    if value.len() > MAX_MARKER_BYTES.saturating_sub(output.len()) {
+                    if value.len() > limit.saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(value);
                 }
                 TemplatePart::Counter(level) => {
-                    let value = format::format_counter_bounded(
-                        value_at(*level),
-                        format_at(*level),
-                        MAX_MARKER_BYTES,
-                    )
-                    .map_err(|()| CounterError::OutputTooLarge)?;
-                    if value.len() > MAX_MARKER_BYTES.saturating_sub(output.len()) {
+                    let value =
+                        format::format_counter_bounded(value_at(*level), format_at(*level), limit)
+                            .map_err(|()| CounterError::OutputTooLarge)?;
+                    if value.len() > limit.saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(&value);
@@ -272,6 +274,7 @@ where
         mut start_at: impl FnMut(u32) -> u32,
         effective_level: impl FnMut(u32) -> Option<LevelFacts<'a>>,
     ) -> String {
+        let limit = marker_byte_limit();
         self.resolve_text_with_formatter(
             identity,
             level,
@@ -281,7 +284,7 @@ where
                 format::format_counter_within(
                     live.unwrap_or_else(|| start_at(index)),
                     format,
-                    MAX_MARKER_BYTES,
+                    limit,
                 )
             },
         )
@@ -304,6 +307,7 @@ where
             return format!("{counter}.");
         };
         let mut text = current.text.to_owned();
+        let limit = marker_byte_limit() as u64;
         let mut highest = Some(level);
         while let Some(ancestor) = highest.and_then(|hi| deepest_placeholder(&text, hi)) {
             let live = if ancestor == level {
@@ -335,9 +339,8 @@ where
             // value in a repeating alphabet (`w:start`/`w:startOverride` are
             // uncapped ST_DecimalNumber values) or a level text repeating one
             // placeholder many times would otherwise multiply into gigabytes.
-            // Crossing MAX_MARKER_BYTES fails the parse with a typed hard-limit
+            // Crossing the marker byte limit fails the parse with a typed hard-limit
             // violation rather than truncating the marker.
-            let limit = MAX_MARKER_BYTES as u64;
             // A counter whose own rendering already exceeds the budget is
             // reported as one byte over it (its exact size is never built).
             let observed = match &rendered {
@@ -349,11 +352,13 @@ where
                 None => limit + 1,
             };
             let Some(rendered) = rendered.filter(|_| observed <= limit) else {
-                let _ = crate::resource::observe_hard_limit(
+                let _ = crate::resource::observe_clamped_limit(
+                    None,
                     crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                     None,
                     limit,
                     observed,
+                    crate::resource::MAX_WASM_LIMIT_WITH_PROBE,
                 );
                 return String::new();
             };
@@ -362,12 +367,14 @@ where
         }
         // Literal level text without placeholders never enters the loop; the
         // retained marker obeys the same ceiling.
-        if text.len() > MAX_MARKER_BYTES {
-            let _ = crate::resource::observe_hard_limit(
+        if text.len() as u64 > limit {
+            let _ = crate::resource::observe_clamped_limit(
+                None,
                 crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                 None,
-                MAX_MARKER_BYTES as u64,
+                limit,
                 text.len() as u64,
+                crate::resource::MAX_WASM_LIMIT_WITH_PROBE,
             );
             return String::new();
         }
