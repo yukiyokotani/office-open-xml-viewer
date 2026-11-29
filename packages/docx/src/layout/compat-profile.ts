@@ -134,6 +134,11 @@ export interface DocxCompatProfile {
    */
   readonly specifiedTextLineBoxMode15: boolean;
   /**
+   * Four-fifths axis for exact text lines in upright vertical sections.
+   * @compatRule word-vertical-line-centred-box
+   */
+  readonly verticalExactLineAxisMode15: boolean;
+  /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
    */
@@ -305,6 +310,7 @@ export function buildDocxCompatProfile(
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
     specifiedTextLineBoxMode: mode14 || mode15,
     specifiedTextLineBoxMode15: mode15,
+    verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,

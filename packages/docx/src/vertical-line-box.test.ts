@@ -105,6 +105,7 @@ function layoutBody(
   body: readonly BodyElement[],
   textDirection?: string,
   sectionExtra: Partial<SectionProps> = {},
+  settings?: DocxDocumentModel['settings'],
 ) {
   const section = {
     pageWidth: 600, pageHeight: 800,
@@ -114,7 +115,7 @@ function layoutBody(
     ...sectionExtra,
   } as SectionProps;
   const document = {
-    section, body,
+    section, body, settings,
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: {},
@@ -238,10 +239,24 @@ describe('vertical line box (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
     expect(tbLrV.bounds.yPt + tbLrV.advancePt - tbLrV.baselinePt).toBeCloseTo(single / 2, 6);
   });
 
-  it.each(['tbRl', 'tbLrV'])('seats the %s axis four fifths down an exact strip', (direction) => {
-    const line = layoutParagraph([{ text: 'あ' }], direction, { rule: 'exact', value: 24, explicit: true }).lines[0]!;
-    expect(line.advancePt).toBe(24);
-    expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(19.2, 6);
+  it.each([
+    { direction: 'tbRl', compatibilityMode: 15, axisPt: 20 },
+    { direction: 'tbLrV', compatibilityMode: 15, axisPt: 20 },
+    { direction: 'tbRl', compatibilityMode: 14, axisPt: 12.5 },
+    { direction: 'tbLrV', compatibilityMode: undefined, axisPt: 12.5 },
+  ])('places the exact $direction axis in compatibility mode $compatibilityMode', ({
+    direction, compatibilityMode, axisPt,
+  }) => {
+    const page = layoutBody(
+      [paragraphOf([{ text: 'あ' }], { rule: 'exact', value: 25, explicit: true })],
+      direction,
+      { docGridType: 'lines', docGridLinePitch: 18 },
+      compatibilityMode === undefined ? undefined : { compatibilityMode },
+    );
+    const node = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+    const line = node.lines[0]!;
+    expect(line.advancePt).toBe(25);
+    expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(axisPt, 6);
   });
 
   it('puts an atLeast minimum before the line in strip order', () => {

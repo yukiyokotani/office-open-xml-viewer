@@ -4161,8 +4161,11 @@ function planMeasuredLines(
     // lowering it, and a DrawingML picture or chart is clipped to the line
     // box. Clipping belongs to the line class, whichever rule (ruby, text or
     // object) selected the baseline.
+    // The vertical four-fifths override was measured in mode 15. Outside
+    // that scope, retain the line box's own axis (ECMA-376 §17.3.1.33
+    // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
-      && (!verticalPageFrame || flow.verticalCJK === true)
+      && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
       && raw.wrapAffected !== true
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
