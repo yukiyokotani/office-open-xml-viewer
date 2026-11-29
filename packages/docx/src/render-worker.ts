@@ -34,8 +34,6 @@ import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-pa
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -164,10 +162,7 @@ function releaseRetainedFonts(): void {
   try { sources?.release(); } catch {}
   try { unregisterEmbeddedFonts(embedded); } catch {}
 }
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 
 const rawPost = (
   msg: unknown,
@@ -280,6 +275,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       // Cached blobs belong to the previous document; serving them after a
       // re-parse would silently return the wrong file's image.
       rawParts.clear();
+      rawParts = BoundedRawPartCache.forPackage(req.resourcePolicy.internalLimitScale);
       const requestedRenderers = await loadWorkerRenderers(req.renderers);
       if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
       renderers = requestedRenderers;
@@ -307,9 +303,9 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         }
       } else {
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         host.run(() => {
-          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
           host.setArchive(archive);
         });
       }
@@ -319,14 +315,14 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         operationId: documentGeneration,
         generation: documentGeneration,
       };
-      documentPull.open(identity);
+      documentPull.open(identity, req.resourcePolicy.internalLimitScale);
       let pulledModels: Awaited<ReturnType<typeof materializeDocumentPullOwnedModelsSession>>;
       let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
       try {
         pulledModels = await materializeDocumentPullOwnedModelsSession(
           createLocalDocumentPullTransport(documentPull),
           identity,
-          { onUsage: (usage) => { resourceUsage = usage; } },
+          { internalLimitScale: req.resourcePolicy.internalLimitScale, onUsage: (usage) => { resourceUsage = usage; } },
         );
       } finally {
         if (requestedGeneration === parseGeneration) {
@@ -392,7 +388,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           operationId: documentGeneration,
           generation: documentGeneration,
         };
-        fallbackPull.open(fallbackIdentity);
+        fallbackPull.open(fallbackIdentity, req.resourcePolicy.internalLimitScale);
         post({
           type: 'mainThreadVerticalFallback',
           id,
@@ -454,7 +450,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
               throw new Error('render-worker parse was superseded');
             }
             return executeArchive((loaded) => loaded.extract_image(p));
-          });
+          }, req.resourcePolicy.internalLimitScale);
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         }
         let officeFonts = await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(model, { fontDemand: fontSources.length > 0, cjkFallback: req.cjkFallback }).filter((request) =>
@@ -488,6 +484,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           : undefined;
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         const serviceOptions = {
+          internalLimitScale: req.resourcePolicy.internalLimitScale,
           ...(languageMeasuring
             // The context measures for the one service set made below.
             ? { measureContext: languageMeasuring.context, exclusiveMeasureContext: true,

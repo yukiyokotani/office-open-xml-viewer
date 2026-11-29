@@ -63,6 +63,7 @@ interface XlsxArchiveConstructor {
     maxArchiveEntryBytes?: bigint | null,
     maxTotalInflatedBytes?: bigint | null,
     maxArchiveEntries?: bigint | null,
+    internalLimitScale?: number | null,
   ): XlsxNodeArchive;
 }
 
@@ -76,6 +77,7 @@ export interface XlsxNodeAcquisition {
   readonly workbookIndex: ParsedWorkbook;
   readonly usage: OoxmlResourceUsageSnapshot | undefined;
   readonly metrics: OoxmlResourceMetricsSession;
+  readonly internalLimitScale: number;
   /** Normalized, deeply frozen worksheet policy captured at acquisition. */
   readonly worksheetPolicy: NormalizedXlsxWorksheetPolicy;
   closeArchive(): void;
@@ -117,10 +119,10 @@ export async function acquireXlsxNodeSession(
   let handle: WasmArchiveHandle<XlsxNodeArchive> | undefined;
   try {
     throwIfAborted(options.signal, ABORT_MESSAGE);
-    const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(resourceOptions.policy);
+    const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(resourceOptions.policy);
     const Archive = (xlsxWasm as unknown as { XlsxArchive: XlsxArchiveConstructor }).XlsxArchive;
     handle = await formatRuntime(wasmModule).open(
-      () => new Archive(bytes, maxEntry, maxTotal, maxEntries),
+      () => new Archive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale),
       {
         signal: options.signal,
         abortError: () => createAbortError(ABORT_MESSAGE),
@@ -143,6 +145,7 @@ export async function acquireXlsxNodeSession(
       workbookIndex,
       usage,
       metrics,
+      internalLimitScale,
       worksheetPolicy,
       closeArchive: () => handle?.close((current: XlsxNodeArchive) => current.free()),
     };

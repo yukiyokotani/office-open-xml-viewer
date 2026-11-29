@@ -211,7 +211,9 @@ fn serialize_json_with_limit_impl<T: Serialize>(
     let configurable = policy && limit <= REPRESENTATION_LIMIT;
     let cap = limit.min(REPRESENTATION_LIMIT);
     let observe = |reporter: &PackageLimitReporter, observed: u64| {
-        if configurable {
+        if limit > REPRESENTATION_LIMIT {
+            reporter.observe_representation_limit(kind, part, cap, observed)
+        } else if configurable {
             reporter.observe_policy_limit(kind, part, cap, observed)
         } else {
             reporter.observe_hard_limit(kind, part, cap, observed)

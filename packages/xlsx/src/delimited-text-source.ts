@@ -1,12 +1,13 @@
 import {
-  DELIMITED_TEXT_MAX_SOURCE_BYTES,
+  delimitedTextSourceByteLimit,
   assertDelimitedTextSourceBytes,
 } from './delimited-text.js';
 
 /** Read a fetched delimited-text body without ever retaining an unbounded
  * response. `Content-Length` rejects early when available; the stream count is
  * authoritative because responses may be compressed or misdeclare length. */
-export async function readDelimitedTextResponse(response: Response): Promise<ArrayBuffer> {
+export async function readDelimitedTextResponse(response: Response, internalLimitScale = 1): Promise<ArrayBuffer> {
+  const limit = delimitedTextSourceByteLimit(internalLimitScale);
   const contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase();
   const rawContentLength = response.headers.get('content-length');
   // Fetch exposes decoded body chunks while Content-Length describes the
@@ -17,9 +18,9 @@ export async function readDelimitedTextResponse(response: Response): Promise<Arr
     && /^\d+$/.test(rawContentLength.trim())
   ) {
     const declaredBytes = Number(rawContentLength);
-    if (declaredBytes > DELIMITED_TEXT_MAX_SOURCE_BYTES) {
+    if (declaredBytes > limit) {
       await response.body?.cancel().catch(() => undefined);
-      assertDelimitedTextSourceBytes(declaredBytes);
+      assertDelimitedTextSourceBytes(declaredBytes, internalLimitScale);
     }
   }
 
@@ -34,9 +35,9 @@ export async function readDelimitedTextResponse(response: Response): Promise<Arr
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      if (value.byteLength > DELIMITED_TEXT_MAX_SOURCE_BYTES - byteLength) {
+      if (value.byteLength > limit - byteLength) {
         await reader.cancel().catch(() => undefined);
-        assertDelimitedTextSourceBytes(DELIMITED_TEXT_MAX_SOURCE_BYTES + 1);
+        assertDelimitedTextSourceBytes(limit + 1, internalLimitScale);
       }
       chunks.push(value);
       byteLength += value.byteLength;

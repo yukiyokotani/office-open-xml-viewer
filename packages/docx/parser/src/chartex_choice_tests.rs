@@ -103,7 +103,7 @@ fn compatibility_package(run: &str, root_attrs: &str) -> Vec<u8> {
     ])
 }
 fn outcome(data: &[u8], streaming: bool) -> serde_json::Value {
-    let mut zip = parser::open_document_package(data.to_vec(), None, None, None).unwrap();
+    let mut zip = parser::open_document_package(data.to_vec(), None, None, None, None).unwrap();
     let result = zip.run_operation(
         "matrix",
         if streaming {

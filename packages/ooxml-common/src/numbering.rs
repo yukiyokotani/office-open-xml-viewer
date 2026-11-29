@@ -23,6 +23,10 @@ pub enum CounterError {
 #[doc(hidden)]
 pub const MAX_MARKER_BYTES: usize = 64 * 1024;
 
+fn marker_byte_limit() -> usize {
+    crate::resource::HardResourceLimitKind::NumberingMarkerBytes.limit_usize(MAX_MARKER_BYTES)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TemplatePart {
     Literal(String),
@@ -50,7 +54,7 @@ impl NumberingTemplate {
             return Err(CounterError::InvalidTemplate);
         }
         let template = Self { parts };
-        if template.literal_bytes()? > MAX_MARKER_BYTES {
+        if template.literal_bytes()? > marker_byte_limit() {
             return Err(CounterError::OutputTooLarge);
         }
         Ok(template)
@@ -78,7 +82,7 @@ impl NumberingTemplate {
         for part in &self.parts {
             match part {
                 TemplatePart::Literal(value) => {
-                    if value.len() > MAX_MARKER_BYTES.saturating_sub(output.len()) {
+                    if value.len() > marker_byte_limit().saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(value);
@@ -87,10 +91,10 @@ impl NumberingTemplate {
                     let value = format::format_counter_bounded(
                         value_at(*level),
                         format_at(*level),
-                        MAX_MARKER_BYTES,
+                        marker_byte_limit(),
                     )
                     .map_err(|()| CounterError::OutputTooLarge)?;
-                    if value.len() > MAX_MARKER_BYTES.saturating_sub(output.len()) {
+                    if value.len() > marker_byte_limit().saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(&value);
@@ -281,7 +285,7 @@ where
                 format::format_counter_within(
                     live.unwrap_or_else(|| start_at(index)),
                     format,
-                    MAX_MARKER_BYTES,
+                    marker_byte_limit(),
                 )
             },
         )
@@ -335,9 +339,9 @@ where
             // value in a repeating alphabet (`w:start`/`w:startOverride` are
             // uncapped ST_DecimalNumber values) or a level text repeating one
             // placeholder many times would otherwise multiply into gigabytes.
-            // Crossing MAX_MARKER_BYTES fails the parse with a typed hard-limit
+            // Crossing marker_byte_limit() fails the parse with a typed hard-limit
             // violation rather than truncating the marker.
-            let limit = MAX_MARKER_BYTES as u64;
+            let limit = marker_byte_limit() as u64;
             // A counter whose own rendering already exceeds the budget is
             // reported as one byte over it (its exact size is never built).
             let observed = match &rendered {
@@ -362,11 +366,11 @@ where
         }
         // Literal level text without placeholders never enters the loop; the
         // retained marker obeys the same ceiling.
-        if text.len() > MAX_MARKER_BYTES {
+        if text.len() > marker_byte_limit() {
             let _ = crate::resource::observe_hard_limit(
                 crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                 None,
-                MAX_MARKER_BYTES as u64,
+                marker_byte_limit() as u64,
                 text.len() as u64,
             );
             return String::new();

@@ -99,7 +99,7 @@ describe('PPTX display-sized picture decode', () => {
         stage: 'decompression', violation: {
           format: 'pptx', operation: 'extract-image', resource: 'archive-entry',
           metric: 'actual-inflated-bytes', part: 'ppt/media/limit.png',
-          limit: 1, observed: 2, configurable: true,
+          limit: 1, observed: 2, configurable: true, scalable: false,
           usage: { archiveEntryCount: 1, declaredInflatedBytes: 2,
             distinctInflatedBytes: 2, operationInflatedBytes: 2 },
         },

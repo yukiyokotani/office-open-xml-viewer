@@ -481,6 +481,10 @@ pub enum EffectFill {
 // Resource policy shared with core/image/pixel-budget.ts, not schema limits.
 const MAX_IMAGE_EFFECT_STEPS: usize = 16;
 const MAX_IMAGE_EFFECT_LOOKUP_WORK: u64 = 1 << 27;
+
+fn image_effect_work_limit() -> u64 {
+    crate::resource::HardResourceLimitKind::ImageEffectWork.limit(MAX_IMAGE_EFFECT_LOOKUP_WORK)
+}
 #[derive(Default)]
 struct EffectParseContext {
     active: std::collections::HashSet<roxmltree::NodeId>,
@@ -505,6 +509,7 @@ impl EffectParseContext {
             });
             return false;
         }
+        // Keep the recursive recipe walk's stack depth fixed.
         if self.active.len() >= MAX_IMAGE_EFFECT_STEPS {
             self.failure = Some(BlipEffect::EffectCountLimit {
                 observed: MAX_IMAGE_EFFECT_STEPS + 1,
@@ -519,13 +524,13 @@ impl EffectParseContext {
             return false;
         }
         self.work = self.work.saturating_add(units);
-        if self.work.saturating_add(self.lookup_work) > MAX_IMAGE_EFFECT_LOOKUP_WORK
-            || crate::resource::charge_image_effect_work(units, MAX_IMAGE_EFFECT_LOOKUP_WORK)
-                .is_err()
+        let work_limit = image_effect_work_limit();
+        if crate::resource::charge_image_effect_work(units, MAX_IMAGE_EFFECT_LOOKUP_WORK).is_err()
+            || self.work.saturating_add(self.lookup_work) > work_limit
         {
             self.failure = Some(BlipEffect::Definitions {
                 containers: Vec::new(),
-                work: MAX_IMAGE_EFFECT_LOOKUP_WORK + 1,
+                work: work_limit + 1,
             });
             return false;
         }
@@ -980,6 +985,7 @@ fn complete_named_effects(
     let mut refs = BTreeSet::new();
     collect(effects, &mut names, &mut refs);
     let mut containers = Vec::new();
+    let work_limit = image_effect_work_limit();
     let mut work: u64 = 0;
     if crate::resource::assert_healthy().is_err() {
         return;
@@ -1000,7 +1006,7 @@ fn complete_named_effects(
             if work
                 .saturating_add(context.work)
                 .saturating_add(context.lookup_work)
-                > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                > work_limit
             {
                 break;
             }
@@ -1022,7 +1028,7 @@ fn complete_named_effects(
                 if work
                     .saturating_add(context.work)
                     .saturating_add(context.lookup_work)
-                    > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                    > work_limit
                 {
                     break;
                 }
@@ -1033,9 +1039,9 @@ fn complete_named_effects(
             || work
                 .saturating_add(context.work)
                 .saturating_add(context.lookup_work)
-                > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                > work_limit
         {
-            work = MAX_IMAGE_EFFECT_LOOKUP_WORK + 1;
+            work = work_limit + 1;
             break;
         }
         if let Some(target) = target {

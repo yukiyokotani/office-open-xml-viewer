@@ -140,7 +140,7 @@ try {
           <tbody>
             <tr><td><a href="#ooxml-error"><code>OoxmlError</code></a></td><td>A typed input failure, including encryption, container admission or unsupported source content.</td><td>Ask for a password, enable the experimental legacy add-on or request conversion, or reject the file according to <code>error.code</code>.</td></tr>
             <tr><td><a href="#unsupported-content"><code>code === 'unsupported-content'</code></a></td><td>A configured source cannot represent this input.</td><td>Offer conversion; inspect <code>error.details</code> for its format and stable reason.</td></tr>
-            <tr><td><a href="#ooxml-resource-limit-error"><code>OoxmlResourceLimitError</code></a></td><td>A measured package or format resource crossed a limit.</td><td>Show “too large or complex to preview.” Only suggest changing configuration when <code>configurable</code> is <code>true</code>.</td></tr>
+            <tr><td><a href="#ooxml-resource-limit-error"><code>OoxmlResourceLimitError</code></a></td><td>A measured package or format resource crossed a limit.</td><td>Show “too large or complex to preview.” Use <code>configurable</code> and <code>scalable</code> to identify which setting applies.</td></tr>
             <tr><td><a href="#decoded-image-limit-error"><code>OoxmlDecodedImageLimitError</code></a></td><td>Decoded raster demand crossed the configured aggregate budget or a hard decode safety ceiling.</td><td>For an aggregate crossing, lower the display scale or adjust <code>imageResources</code>; for a hard source crossing, explain that the image is too large to preview.</td></tr>
             <tr><td><a href="#tiff-decode-error"><code>TiffDecodeError</code></a></td><td>A configured TIFF codec received malformed input, an unsupported class, or failed during bitmap handoff.</td><td>Explain that the document contains a TIFF image that cannot be previewed.</td></tr>
             <tr><td><a href="#parser-crashed"><code>code === 'parser-crashed'</code></a></td><td>The WebAssembly parser trapped; the exact underlying cause is unavailable.</td><td>Show a generic processing failure, retain diagnostics, and do not label it as OOM.</td></tr>
@@ -187,9 +187,10 @@ try {
         <div><code>operation</code><span>The library operation that was stopped.</span></div>
         <div><code>resource</code><span>The measured resource family, such as an archive entry, XML tree or worksheet row.</span></div>
         <div><code>metric</code><span>How the resource was measured: bytes, count, depth or another documented axis.</span></div>
-        <div><code>limit</code><span>The ceiling for this metric.</span></div>
+        <div><code>limit</code><span>The effective ceiling for this metric.</span></div>
         <div><code>observed</code><span>The value seen when the operation was rejected; it is not necessarily a complete-file total.</span></div>
-        <div><code>configurable</code><span><code>true</code> means a public resource setting can change it. <code>false</code> means the hard ceiling cannot be disabled.</span></div>
+        <div><code>configurable</code><span><code>true</code> means a dedicated public option controls this limit.</span></div>
+        <div><code>scalable</code><span><code>true</code> means <code>resourceLimits.internalLimitScale</code> applies to this ceiling.</span></div>
         <div><code>usage</code><span>A content-free archive usage snapshot captured at failure time.</span></div>
         <div><code>part?</code><span>An optional package-part identifier when one is available.</span></div>
       </div>
@@ -199,7 +200,8 @@ try {
       </div>
       <div class="decision-callout">
         <p><strong>If <code>configurable</code> is true</strong><span>Review the measured metric and your application’s expected files before raising the corresponding <code>resourceLimits</code> value. Do not retry automatically with no limit.</span></p>
-        <p><strong>If <code>configurable</code> is false</strong><span>The current library version will not process this resource. Ask for a smaller or simplified file instead of suggesting a configuration change.</span></p>
+        <p><strong>If <code>scalable</code> is true</strong><span>Isolated backends with their own timeouts and process recycling can raise <code>resourceLimits.internalLimitScale</code> from its default of 1 up to 1024. Higher values accept additional CPU, memory and out-of-memory risk.</span></p>
+        <p><strong>If both flags are false</strong><span>Ask for a smaller or simplified file. Recursion and nesting depth ceilings are fixed.</span></p>
       </div>
       <p class="note"><strong>The compressed upload size cannot predict the inflated size.</strong> Limits are enforced while package parts are inspected and decompressed. These counters reduce predictable memory risk, but do not measure or guarantee peak JavaScript, Canvas, image-decoder or WebAssembly memory. Worker mode can improve failure containment, but it is not a separate process or strict memory sandbox.</p>
     </section>

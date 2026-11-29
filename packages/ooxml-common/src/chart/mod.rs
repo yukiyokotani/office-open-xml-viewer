@@ -69,6 +69,14 @@ const MAX_CHART_STYLE_ROLE_SLOTS: usize = 8_192;
 /// is 1,048,576 rows. Rejecting wider sparse caches prevents an XML attribute
 /// or point index from requesting an unbounded WASM allocation.
 const MAX_CHART_CACHE_POINTS: usize = 1_048_576;
+
+fn chart_cache_points_limit() -> usize {
+    // Downstream dense caches allocate Vec<String> and Vec<Option<f64>>.
+    let element_size = std::mem::size_of::<String>().max(std::mem::size_of::<Option<f64>>());
+    crate::resource::HardResourceLimitKind::ChartCachePoints
+        .limit_usize(MAX_CHART_CACHE_POINTS)
+        .min(i32::MAX as usize / element_size)
+}
 /// Classic plot groups are renderer work items even when they contain no
 /// series. Keep public/wire planning aligned with the synchronous Canvas
 /// availability ceiling before allocating the ordered group vector.
@@ -240,8 +248,9 @@ const MAX_CLASSIC_CHART_CACHE_SLOTS: usize = 4 * MAX_CHART_CACHE_POINTS;
 /// schema's two per series are charged at their plus/minus vector cost.
 /// `Err` carries the crossed limit and the observed (saturated) count.
 fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64)> {
-    let single = MAX_CHART_CACHE_POINTS as u64;
-    let total_limit = MAX_CLASSIC_CHART_CACHE_SLOTS as u64;
+    let single = chart_cache_points_limit() as u64;
+    let total_limit = crate::resource::HardResourceLimitKind::ChartCachePoints
+        .limit(MAX_CLASSIC_CHART_CACHE_SLOTS as u64);
     let parse = |value: Option<&str>| value.and_then(|v| v.trim().parse::<u64>().ok());
     let mut total = 0u64;
     for node in root.descendants().filter(Node::is_element) {
@@ -294,25 +303,37 @@ fn classic_cache_preparse(root: Node) -> Result<(), (u64, u64)> {
     Ok(())
 }
 
+fn chartex_bytes_limit() -> u64 {
+    use crate::resource::{HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_BYTES};
+    HardResourceLimitKind::ChartexAllocationBytes
+        .limit(HARD_MAX_CHARTEX_ALLOCATION_BYTES)
+        .min(i32::MAX as u64)
+}
+
+fn chartex_elements_limit() -> u64 {
+    use crate::resource::{HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS};
+    HardResourceLimitKind::ChartexAllocationElements.limit(HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS)
+}
+
 /// Parse a Microsoft chartEx part into the shared wire model.
 pub fn parse_chartex_part(root: Node, context: &ChartParseContext<'_>) -> Option<ChartModel> {
     use crate::resource::{
         observe_hard_limit, HardResourceLimitKind, HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-        HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS,
     };
 
+    let byte_limit = chartex_bytes_limit();
     match chartex_preparse_lower_bound(root) {
         Ok(_) => {}
         Err(violation) => {
             let (kind, limit, observed) = match violation {
                 ChartexPreparseViolation::Elements(observed) => (
                     HardResourceLimitKind::ChartexAllocationElements,
-                    HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS,
+                    chartex_elements_limit(),
                     observed,
                 ),
                 ChartexPreparseViolation::Bytes(observed) => (
                     HardResourceLimitKind::ChartexAllocationBytes,
-                    HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+                    byte_limit,
                     observed,
                 ),
             };
@@ -339,14 +360,14 @@ pub fn parse_chartex_part(root: Node, context: &ChartParseContext<'_>) -> Option
             let _ = reporter.observe_hard_limit(
                 HardResourceLimitKind::ChartexAllocationBytes,
                 None,
-                HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+                byte_limit,
                 observed,
             );
         } else {
             let _ = observe_hard_limit(
                 HardResourceLimitKind::ChartexAllocationBytes,
                 None,
-                HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+                byte_limit,
                 observed,
             );
         }
@@ -366,18 +387,18 @@ pub fn parse_chartex_part(root: Node, context: &ChartParseContext<'_>) -> Option
             reporter.observe_hard_limit(
                 HardResourceLimitKind::ChartexAllocationBytes,
                 None,
-                HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+                byte_limit,
                 retained,
             )
         } else {
             observe_hard_limit(
                 HardResourceLimitKind::ChartexAllocationBytes,
                 None,
-                HARD_MAX_CHARTEX_ALLOCATION_BYTES,
+                byte_limit,
                 retained,
             )
         };
-    if result.is_err() || retained > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if result.is_err() || retained > byte_limit {
         return None;
     }
     canonical.project(context.host)

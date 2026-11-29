@@ -118,6 +118,11 @@ impl<R: BufRead> BoundedXmlReader<R> {
     pub fn new(source: R, event_limit: usize, label: &'static str) -> Self {
         let mut reader = NsReader::from_reader(EventBudgetReader::new(source, event_limit));
         reader.config_mut().trim_text(false);
+        let namespace_limit = crate::resource::HardResourceLimitKind::XmlNamespaceDeclarations
+            .limit_usize(reader.resolver().max_declarations_per_element());
+        reader
+            .resolver_mut()
+            .set_max_declarations_per_element(namespace_limit);
         Self {
             reader,
             // Grows to the largest event actually read. `event_limit` is a

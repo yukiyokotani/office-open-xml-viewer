@@ -107,7 +107,7 @@ async function loadWorker(variant: 'parser' | 'model-source' | 'odp-source' = 'p
   await dispatch({ kind: 'init', wasmUrl: 'x' });
   await dispatch({
     kind: 'parse', id: 100, buffer: new ArrayBuffer(1),
-    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     ...(variant !== 'parser' ? {
       source: { protocol: 'ooxml-model-source-module/v2', target: 'pptx', moduleUrl: 'x', config: {} },
       sourceOwnerUrl: new URL('./test-support/worker-source-owner.ts', import.meta.url).href,

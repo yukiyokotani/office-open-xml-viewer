@@ -359,7 +359,7 @@ fn inject_moved_element_namespaces(
         element,
         element_context,
         processed_parent_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
         "worksheet",
     )
     .map_err(|error| {
@@ -395,7 +395,7 @@ fn streamed_choice_is_understood(
         choice,
         context,
         &worksheet_understands_ns,
-        STREAMED_XML_CONTEXT_BYTES,
+        HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
         "worksheet",
     )
     .map_err(|error| {
@@ -563,10 +563,15 @@ fn derive_streamed_namespace_context(
     inherited: &Rc<StreamedNamespaceContext>,
     part: Option<&str>,
 ) -> Result<Rc<StreamedNamespaceContext>, WorksheetProjectorError> {
-    StreamedNamespaceContext::derive(element, inherited, STREAMED_XML_CONTEXT_BYTES, "worksheet")
-        .map_err(|error| {
-            map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part)
-        })
+    StreamedNamespaceContext::derive(
+        element,
+        inherited,
+        HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
+        "worksheet",
+    )
+    .map_err(|error| {
+        map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part)
+    })
 }
 
 struct StreamedElementIdentity<'a> {
@@ -639,7 +644,7 @@ fn classify_streamed_element<R>(
         element,
         &inherited,
         namespace_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
         "worksheet",
     )
     .map_err(|error| {
@@ -1053,9 +1058,11 @@ where
             source,
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             None,
         )
     }
@@ -1745,9 +1752,11 @@ where
             BufReader::new(entry),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
         );
@@ -1774,9 +1783,11 @@ where
             BufReader::new(source),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
         );
@@ -1814,9 +1825,11 @@ fn stream_worksheet_rows_with_part(
         Cursor::new(xml.as_bytes()),
         shared_strings,
         theme_colors,
-        STREAMED_XML_EVENT_BYTES,
-        STREAMED_ROW_PROJECTION_BYTES,
-        STREAMED_WORKSHEET_SHELL_BYTES,
+        HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+        HardResourceLimitKind::WorksheetRowProjectionBytes
+            .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+        HardResourceLimitKind::WorksheetShellProjectionBytes
+            .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
         part.map(str::to_string),
     );
     drain_worksheet_projector(projector, visit_row)

@@ -145,7 +145,10 @@ fn pptx_slide_xml_limit() -> u64 {
 /// Keeping this wrapper PPTX-local prevents an uncalibrated node ceiling from
 /// changing DOCX/XLSX's shared `parse_guarded` compatibility behavior.
 fn parse_preflighted_pptx_xml(xml: &str) -> Result<roxmltree::Document<'_>, GuardedParseError> {
-    parse_preflighted_pptx_xml_with_limit(xml, pptx_internal_limits().xml_dom_complexity)
+    parse_preflighted_pptx_xml_with_limit(
+        xml,
+        HardResourceLimitKind::XmlDomComplexity.limit(pptx_internal_limits().xml_dom_complexity),
+    )
 }
 
 fn parse_preflighted_pptx_xml_with_limit(
@@ -410,7 +413,10 @@ fn observe_shared_cache_candidate<T: serde::Serialize>(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedDependencyProjectionBytes,
         part,
-        limits.shared_dependency_projection_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedDependencyProjectionBytes,
+            limits.shared_dependency_projection_bytes,
+        ),
         candidate,
     )?;
 
@@ -429,13 +435,19 @@ fn observe_shared_cache_candidate<T: serde::Serialize>(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedCacheEntries,
         part,
-        limits.shared_cache_entries,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedCacheEntries,
+            limits.shared_cache_entries,
+        ),
         projected_entries,
     )?;
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedCacheProjectionBytes,
         part,
-        limits.shared_cache_projection_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedCacheProjectionBytes,
+            limits.shared_cache_projection_bytes,
+        ),
         projected_bytes,
     )?;
 
@@ -494,7 +506,10 @@ fn serialize_presentation_bootstrap(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxBootstrapJsonBytes,
         Some("ppt/presentation.xml"),
-        limits.bootstrap_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxBootstrapJsonBytes,
+            limits.bootstrap_json_bytes,
+        ),
         projected_json_bytes,
     )?;
 
@@ -520,7 +535,10 @@ fn serialize_presentation_bootstrap(
         reporter.observe_hard_limit(
             HardResourceLimitKind::PptxBootstrapJsonBytes,
             Some("ppt/presentation.xml"),
-            limits.bootstrap_json_bytes,
+            reporter.limit(
+                HardResourceLimitKind::PptxBootstrapJsonBytes,
+                limits.bootstrap_json_bytes,
+            ),
             next_projection,
         )?;
         slides.push(BootstrapSlide {
@@ -548,11 +566,31 @@ fn serialize_presentation_bootstrap(
         Some(reporter),
         HardResourceLimitKind::PptxBootstrapJsonBytes,
         Some("ppt/presentation.xml"),
-        limits.bootstrap_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxBootstrapJsonBytes,
+            limits.bootstrap_json_bytes,
+        ),
         "presentation bootstrap JSON exceeds its hard ceiling",
     )?;
     debug_assert_eq!(bytes.len() as u64, projected_json_bytes);
     Ok(bytes)
+}
+
+impl PptxArchive {
+    pub fn new(
+        data: Vec<u8>,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+    ) -> Result<Self, JsValue> {
+        Self::new_with_internal_limit_scale(
+            data,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
 }
 
 #[cfg_attr(feature = "wasm-entry", wasm_bindgen)]
@@ -576,11 +614,12 @@ impl PptxArchive {
     /// the `Cursor` could own its backing store, transiently doubling WASM
     /// linear memory to ~2x the file size during construction.
     #[cfg_attr(feature = "wasm-entry", wasm_bindgen(constructor))]
-    pub fn new(
+    pub fn new_with_internal_limit_scale(
         data: Vec<u8>,
         max_archive_entry_bytes: Option<u64>,
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
     ) -> Result<PptxArchive, JsValue> {
         console_error_panic_hook::set_once();
         let archive = open_presentation_package(
@@ -588,6 +627,7 @@ impl PptxArchive {
             max_archive_entry_bytes,
             max_total_inflated_bytes,
             max_archive_entries,
+            internal_limit_scale,
         )
         .map_err(|error| JsValue::from_str(&error))?;
         Ok(PptxArchive {
@@ -966,7 +1006,11 @@ impl PptxZip {
     }
 
     fn read_font_part(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.read_font_part_with_limit(path, HARD_MAX_EMBEDDED_FONT_BYTES)
+        let limit = HardResourceLimitKind::EmbeddedFontBytes.effective(
+            HARD_MAX_EMBEDDED_FONT_BYTES,
+            self.session.internal_limit_scale(),
+        );
+        self.read_font_part_with_limit(path, limit.min(i32::MAX as u64 - 1))
     }
 
     fn read_font_part_with_limit(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -1011,14 +1055,18 @@ fn read_bounded_pptx_xml(
     complexity_limit: u64,
 ) -> Result<String, String> {
     const SCRATCH_BYTES: usize = 8 * 1024;
+    let operation = zip.operation()?;
+    let mut stream = operation.open_entry(path)?;
+    let reporter = stream.limit_reporter()?;
+    // Leave room for the EOF probe in a wasm32 Vec allocation.
+    let limit_u64 = reporter.limit(kind, limit_u64).min(i32::MAX as u64 - 1);
+    let complexity_limit =
+        reporter.limit(HardResourceLimitKind::XmlDomComplexity, complexity_limit);
     let limit = usize::try_from(limit_u64)
         .map_err(|_| "PPTX XML ceiling does not fit this target".to_string())?;
     let retained_cap = limit
         .checked_add(1)
         .ok_or_else(|| "PPTX XML ceiling overflow".to_string())?;
-    let operation = zip.operation()?;
-    let mut stream = operation.open_entry(path)?;
-    let reporter = stream.limit_reporter()?;
     let mut bytes = Vec::with_capacity(retained_cap.min(SCRATCH_BYTES));
     let mut scratch = [0u8; SCRATCH_BYTES];
     while bytes.len() < retained_cap {
@@ -1454,8 +1502,10 @@ fn parse_embedded_font_refs(
         return Vec::new();
     };
     let relationships = parse_opc_rels(rels_xml);
-    let content_types_node_limit =
-        u32::try_from(pptx_internal_limits().xml_dom_complexity).unwrap_or(u32::MAX);
+    let content_types_node_limit = u32::try_from(
+        HardResourceLimitKind::XmlDomComplexity.limit(pptx_internal_limits().xml_dom_complexity),
+    )
+    .unwrap_or(u32::MAX);
     let content_types = read_zip_str(zip, "[Content_Types].xml")
         .ok()
         .and_then(|xml| PackageContentTypes::parse_with_node_limit(&xml, content_types_node_limit))
@@ -1656,7 +1706,8 @@ fn parse_slide(
     // poisons the operation even when the part also has a content error.
     let doc = parse_preflighted_pptx_xml_with_limit(
         xml,
-        pptx_internal_limits().slide_xml_dom_complexity,
+        HardResourceLimitKind::XmlDomComplexity
+            .limit(pptx_internal_limits().slide_xml_dom_complexity),
     )?;
     let root = doc.root_element(); // <p:sld>
     let hidden = slide_is_hidden(root);
@@ -2249,6 +2300,7 @@ fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -2257,13 +2309,17 @@ fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<PptxZip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Pptx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Pptx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| PptxZip {
         session,
@@ -2305,12 +2361,14 @@ fn open_presentation_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<PptxZip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -2344,6 +2402,7 @@ fn parse_presentation_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation(operation, |zip| {
         parse_presentation(zip).map_err(|e| e.to_string())
@@ -2363,6 +2422,7 @@ fn render_markdown_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation("markdown", |zip| {
         let mut shared = bootstrap_presentation(zip).map_err(|error| error.to_string())?;
@@ -2375,7 +2435,10 @@ fn render_markdown_from_shared(
     zip: &mut PptxZip,
 ) -> Result<String, String> {
     let reporter = zip.operation()?.limit_reporter()?;
-    let limit = pptx_internal_limits().markdown_bytes;
+    let limit = reporter.limit(
+        HardResourceLimitKind::PptxMarkdownBytes,
+        pptx_internal_limits().markdown_bytes,
+    );
     let (mut output, mut review_comments) = MarkdownWriter::shared(limit);
     let mut has_comments = false;
     for index in 0..shared.slide_descriptors.len() {
@@ -2590,7 +2653,7 @@ fn bootstrap_presentation(
             reporter.observe_hard_limit(
                 HardResourceLimitKind::PptxBootstrapSlides,
                 Some("ppt/presentation.xml"),
-                bootstrap_limits.bootstrap_slides,
+                HardResourceLimitKind::PptxBootstrapSlides.limit(bootstrap_limits.bootstrap_slides),
                 observed,
             )?;
             let index = slide_descriptors.len();
@@ -2652,7 +2715,8 @@ fn bootstrap_presentation(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxBootstrapProjectionBytes,
         Some("ppt/presentation.xml"),
-        bootstrap_limits.bootstrap_projection_bytes,
+        HardResourceLimitKind::PptxBootstrapProjectionBytes
+            .limit(bootstrap_limits.bootstrap_projection_bytes),
         bootstrap_projection,
     )?;
 
@@ -2729,7 +2793,10 @@ fn produce_slide_unit(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxMaterializedSlideJsonBytes,
         produced.slide.part_name.as_deref(),
-        pptx_internal_limits().materialized_slide_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxMaterializedSlideJsonBytes,
+            pptx_internal_limits().materialized_slide_json_bytes,
+        ),
         projected,
     )?;
     shared.materialized_slide_json_bytes = projected;
@@ -2746,7 +2813,10 @@ fn measure_slide_json(slide: &Slide, reporter: &PackageLimitReporter) -> Result<
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSlideJsonBytes,
         slide.part_name.as_deref(),
-        pptx_slide_json_limit(),
+        reporter.limit(
+            HardResourceLimitKind::PptxSlideJsonBytes,
+            pptx_slide_json_limit(),
+        ),
         json_bytes,
     )?;
     Ok(json_bytes)
@@ -2758,7 +2828,10 @@ fn serialize_slide_json(slide: &Slide, reporter: &PackageLimitReporter) -> Resul
         Some(reporter),
         HardResourceLimitKind::PptxSlideJsonBytes,
         slide.part_name.as_deref(),
-        pptx_slide_json_limit(),
+        reporter.limit(
+            HardResourceLimitKind::PptxSlideJsonBytes,
+            pptx_slide_json_limit(),
+        ),
         "slide JSON exceeds its hard ceiling",
     )
 }
@@ -13867,6 +13940,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn internal_limit_scale_admits_complex_slide_but_keeps_xml_depth_fixed() {
+        let payload = "<x:item/>".repeat(HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY as usize);
+        let slide = |payload: &str| {
+            format!(
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree><p:extLst><p:ext uri="urn:test"><x:payload xmlns:x="urn:test">{payload}</x:payload></p:ext></p:extLst></p:cSld></p:sld>"#
+            )
+        };
+        let data = build_three_slide_deck(0, &slide(&payload));
+        let mut standard =
+            PptxArchive::new_with_internal_limit_scale(data.clone(), None, None, None, Some(1))
+                .unwrap();
+        let error = standard.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap_err();
+        assert!(error.contains(r#""resource":"xml-dom""#), "{error}");
+        assert!(error.contains(r#""scalable":true"#), "{error}");
+        assert!(error.contains(r#""limit":262144"#), "{error}");
+        let mut raised =
+            PptxArchive::new_with_internal_limit_scale(data, None, None, None, Some(2)).unwrap();
+        let bytes = raised.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap();
+        let parsed: Slide = serde_json::from_slice(&bytes).unwrap();
+        assert!(parsed.parse_error.is_none(), "{:?}", parsed.parse_error);
+
+        let nested = format!("{}{}", "<x:n>".repeat(256), "</x:n>".repeat(256));
+        let mut deep = PptxArchive::new_with_internal_limit_scale(
+            build_three_slide_deck(0, &slide(&nested)),
+            None,
+            None,
+            None,
+            Some(1024),
+        )
+        .unwrap();
+        let error = deep.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap_err();
+        assert!(error.contains(r#""resource":"xml-tree""#), "{error}");
+        assert!(error.contains(r#""scalable":false"#), "{error}");
+    }
+
     mod lexical_depth_cases {
         include!("../../../ooxml-common/tests/support/lexical_depth_cases.rs");
     }
@@ -14746,7 +14855,7 @@ mod tests {
             };
             assert_rejected(
                 "archive",
-                open_presentation_package(bytes.to_vec(), None, None, None)
+                open_presentation_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );

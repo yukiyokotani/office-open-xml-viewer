@@ -61,6 +61,7 @@ function resourceLimitError(
         limit,
         observed: Math.min(observed, limit + 1),
         configurable,
+        scalable: false,
         // Renderer-only failures do not have access to the package session's
         // inflation counters. Keep those independent measurements explicit
         // rather than fabricating package usage from worksheet model data.

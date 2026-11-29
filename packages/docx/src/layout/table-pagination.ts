@@ -1,3 +1,4 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import {
   blockNeedsPageOrigin,
   hasPagePlacedContent,
@@ -17,7 +18,7 @@ import {
 } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
-import { paragraphAcquisitionCacheOf } from './runtime-state.js';
+import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import type { StoryPageFrames } from './story-page-frames.js';
 import { sliceParagraphLayout } from './paragraph.js';
@@ -959,7 +960,7 @@ function layoutNestedWholeAt(
       step,
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1196,7 +1197,7 @@ function placeRowNestedContent(
       },
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value.row;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1264,7 +1265,7 @@ function resolveFinalFrameChild<R extends Readonly<{ placement: ResolvedFloating
       },
       stateOf: (pass) => JSON.stringify(pass.origin),
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value.resolution;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1594,7 +1595,7 @@ function finalFrameRow(
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality/cycle detection determines
       // correctness and no last candidate is accepted on exhaustion.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value;
     return {
       row: result.candidate,
@@ -2368,8 +2369,8 @@ type FragmentPass = Readonly<{
   cut: ReadonlyMap<number, TableRowLayoutInput>;
 }>;
 
-/** Selection passes of one fragment; a resource guard only. */
-const FRAGMENT_TRACK_PASS_LIMIT = 16;
+/** Default budget for one table geometry convergence. */
+const TABLE_CONVERGENCE_PASS_LIMIT = 16;
 
 /**
  * The next fragment of a paginated table (library policy for the rows'
@@ -2410,6 +2411,7 @@ export function takeTableFragment(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
+  const passLimit = scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services));
   let hints: ReadonlyMap<number, FragmentPositionHint> = new Map();
   for (let pass = 1; ; pass += 1) {
     const taken = takeTableFragmentPass(source, cursor, context, hints);
@@ -2420,7 +2422,7 @@ export function takeTableFragment(
     if ([...taken.used].every(([position, key]) => position >= keys.length || keys[position] === key)) {
       return taken.result;
     }
-    if (pass >= FRAGMENT_TRACK_PASS_LIMIT) {
+    if (pass >= passLimit) {
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',
         `table fragment row tracks did not converge (${pass} passes)`,

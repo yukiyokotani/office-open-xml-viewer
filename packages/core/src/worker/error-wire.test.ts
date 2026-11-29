@@ -37,7 +37,7 @@ describe('worker error wire', () => {
   });
 
   const rustError =
-    'OOXML_RESOURCE_LIMIT:{"code":"ooxml-resource-limit","details":{"stage":"decompression","violation":{"format":"xlsx","operation":"parse","resource":"archive-entry","part":"xl/worksheets/sheet1.xml","metric":"actual-inflated-bytes","limit":5,"observed":6,"configurable":true,"usage":{"archiveEntryCount":1,"declaredInflatedBytes":6,"largestInflatedEntryBytes":6,"distinctInflatedBytes":6,"operationInflatedBytes":6}}}}';
+    'OOXML_RESOURCE_LIMIT:{"code":"ooxml-resource-limit","details":{"stage":"decompression","violation":{"format":"xlsx","operation":"parse","resource":"archive-entry","part":"xl/worksheets/sheet1.xml","metric":"actual-inflated-bytes","limit":5,"observed":6,"configurable":true,"scalable":false,"usage":{"archiveEntryCount":1,"declaredInflatedBytes":6,"largestInflatedEntryBytes":6,"distinctInflatedBytes":6,"operationInflatedBytes":6}}}}';
 
   it.each([
     {
@@ -63,7 +63,7 @@ describe('worker error wire', () => {
       violation: {
         format: 'docx', operation: 'parse', resource, metric,
         ...(part === undefined ? {} : { part }),
-        limit, observed, configurable: false, usage: USAGE,
+        limit, observed, configurable: false, scalable: true, usage: USAGE,
       },
     };
     const envelope = `OOXML_RESOURCE_LIMIT:${JSON.stringify({ code: 'ooxml-resource-limit', details })}`;
@@ -92,7 +92,7 @@ describe('worker error wire', () => {
       metric: 'actual-inflated-bytes',
       limit: 5,
       observed: 6,
-      configurable: true,
+      configurable: true, scalable: false,
       usage: expect.objectContaining({ largestInflatedEntryBytes: 6 }),
     });
   });
@@ -105,7 +105,7 @@ describe('worker error wire', () => {
       const details = {
         stage: 'parsing',
         violation: { format: 'pptx', operation: 'parse', resource: 'chartex-allocation',
-          metric, limit, observed: limit + 1, configurable: false, usage: USAGE },
+          metric, limit, observed: limit + 1, configurable: false, scalable: true, usage: USAGE },
       };
       const message = () => `OOXML_RESOURCE_LIMIT:${JSON.stringify({ code: 'ooxml-resource-limit', details })}`;
       const restored = deserializeWorkerError(structuredClone(serializeWorkerError(new Error(message()))));
@@ -129,7 +129,7 @@ describe('worker error wire', () => {
         stage: 'parsing',
         violation: { format: 'xlsx', operation: 'parse', resource,
           part: 'xl/styles.xml', metric, limit: 1, observed: 2,
-          configurable: false, usage: USAGE },
+          configurable: false, scalable: true, usage: USAGE },
       };
       const message = () => new Error(`OOXML_RESOURCE_LIMIT:${JSON.stringify({ code: 'ooxml-resource-limit', details })}`);
       const restored = deserializeWorkerError(structuredClone(serializeWorkerError(message())));
@@ -453,7 +453,7 @@ describe('worker error wire', () => {
         metric: 'projected-bytes',
         limit: 1,
         observed: 2,
-        configurable: false,
+        configurable: false, scalable: true,
         usage: USAGE,
       },
     });
@@ -494,6 +494,7 @@ describe('worker error wire', () => {
         limit: 20_000,
         observed: 20_001,
         configurable,
+        scalable: !configurable,
         usage: { ...USAGE, archiveEntryCount: 20_001 },
       },
     });
@@ -513,7 +514,7 @@ describe('worker error wire', () => {
         metric: 'central-directory-bytes',
         limit: 16 * 1024 * 1024,
         observed: 16 * 1024 * 1024 + 1,
-        configurable: false,
+        configurable: false, scalable: true,
         usage: USAGE,
       },
     });
@@ -538,7 +539,7 @@ describe('worker error wire', () => {
         part: 'xl/worksheets/sheet1.xml',
         limit: 8 * 1024 * 1024,
         observed: 8 * 1024 * 1024 + 1,
-        configurable: false,
+        configurable: false, scalable: true,
         usage: USAGE,
       },
     });
@@ -553,6 +554,24 @@ describe('worker error wire', () => {
         configurable: false,
       },
     });
+  });
+
+  it('rejects invalid scaling flags on fixed nesting ceilings', () => {
+    const details = {
+      stage: 'parsing',
+      violation: {
+        format: 'docx', operation: 'parse', resource: 'xml-tree', metric: 'depth',
+        limit: 256, observed: 257, configurable: false, scalable: false, usage: USAGE,
+      },
+    };
+    const parse = () => parseResourceLimitError(
+      'OOXML_RESOURCE_LIMIT:' + JSON.stringify({ code: 'ooxml-resource-limit', details }),
+    );
+    expect(parse()?.details.violation.scalable).toBe(false);
+    details.violation.scalable = true;
+    expect(parse()).toBeUndefined();
+    Object.assign(details.violation, { scalable: 'false' });
+    expect(parse()).toBeUndefined();
   });
 
   it('preserves a non-configurable hard per-entry violation', () => {
@@ -604,7 +623,7 @@ describe('worker error wire', () => {
             part: 'ppt/slides/slide1.xml',
             limit: 5,
             observed: 6,
-            configurable: true,
+            configurable: true, scalable: false,
             usage: USAGE,
           },
         },
@@ -620,7 +639,7 @@ describe('worker error wire', () => {
         metric: 'bytes',
         limit: 1,
         observed: 2,
-        configurable: false,
+        configurable: false, scalable: true,
         usage: USAGE,
       },
     });
@@ -738,7 +757,7 @@ it('preserves source rejection metadata from separately bundled error classes wi
 it('keeps measured resource errors distinct when a source owner bundles another error class', () => {
   const original = new OoxmlResourceLimitError('quota', { stage: 'container', violation: {
     format: 'docx', operation: 'open', resource: 'archive', metric: 'entry-count',
-    limit: 0, observed: 1, configurable: true, usage: USAGE,
+    limit: 0, observed: 1, configurable: true, scalable: false, usage: USAGE,
   } });
   class SourceBundleQuota extends Error {
     readonly code = 'ooxml-resource-limit';
