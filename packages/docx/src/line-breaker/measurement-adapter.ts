@@ -264,7 +264,12 @@ export class LineMeasurementAdapter {
       registeredLatinPieceText: undefined,
       ...(physicalUnit ? { joinRegisteredLatinSlots: true } : {}),
     });
-    if (physicalUnit && !(joined.spans.length === 1 && joined.spans[0]?.semanticSlotSpans)) return 0;
+    // An admitted join is one span, or one per applied-language stretch
+    // where the pieces cross language ranges whose applied languages differ
+    // (text.ts; adopted alike in segment-builder.ts): every span carries the
+    // slot proof and each later one starts at a language seam.
+    if (physicalUnit && !(joined.spans.length > 0 && joined.spans.every((span, index) => span.semanticSlotSpans
+      && (index === 0 || span.languageSeamBefore)))) return 0;
     return (joined.advancePt - measure(l).advancePt - measure(r).advancePt) * charScaleFactor(right);
   }
 

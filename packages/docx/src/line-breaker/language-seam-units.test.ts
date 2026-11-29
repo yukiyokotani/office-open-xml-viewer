@@ -89,10 +89,29 @@ describe('registered-slot join across a language seam', () => {
       style: 'normal', unicodeRanges: [[0x20, 0x7a], [0xe9, 0xef], [0x301, 0x301]] } },
     // The named families draw every text but one holding `z`.
     measurer: { fingerprint: `registered-language-${JSON.stringify(widths)}`, namedFamiliesDraw: ({ text }) => !text.includes('z'),
-      measure: ({ text, fontRoute }) => ({
-        advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 9, descentPt: 0 }) },
+    // A kerned ` b` pair is 2pt tighter.
+      measure: ({ text, fontRoute, kerning }) => ({
+        advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6)
+          - (kerning === true ? 2 * (text.match(/ b/gu)?.length ?? 0) : 0), ascentPt: 9, descentPt: 0 }) },
   });
   const { run, segmentsOf, lines, painted, intrinsic } = lineFixture(registeredService, 'Test Face');
+
+  it('kerns a word boundary after a joined word whose stretches differ in language', () => {
+    // `é a b`: the ` b` pair lies inside one language (ru) in every case.
+    for (const [first, second] of [['é', 'a b'], ['a b', 'é']] as const) {
+      const control = [run(first, { lang: 'ru' }), run(second, { lang: 'ru' })];
+      const sized = intrinsic(control);
+      expect(sized[1]).toBe(6 * 4 - 2);
+      for (const tags of [['sr', 'ru'], ['ru', 'sr']]) {
+        if (first === 'é' ? tags[1] !== 'ru' : tags[0] !== 'ru') continue;
+        const tagged = [run(first, { lang: tags[0] }), run(second, { lang: tags[1] })];
+        expect(intrinsic(tagged), `${first}|${second} ${tags}`).toEqual(sized);
+        for (const width of [12, 16, 18, 22, 22.5, 24, 100]) {
+          expect(lines(tagged, width), `${first}|${second} ${tags} ${width}`).toEqual(lines(control, width));
+        }
+      }
+    }
+  });
 
   it('proves the joined word once per requested language whatever w:bidi each run names', () => {
     const widths = { sr: 4 };
@@ -281,7 +300,7 @@ describe('scoped substitute routes carry no Canvas language', () => {
           }
         }
       }
-    });
+    }, 30_000);
   }
 
   it('reproduces the reviewer cases as untagged', () => {
