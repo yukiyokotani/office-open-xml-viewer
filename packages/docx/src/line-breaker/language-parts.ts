@@ -136,7 +136,9 @@ export function slicedLanguageRoute(
   return {
     textShapeRequest: {
       ...sliced,
-      canvasLanguagePin: single ? { group: pin.group, route: pin.route, lang } : { ...pin, lang },
+      canvasLanguagePin: single
+        ? { group: pin.group, route: pin.route, lang, ...(pin.scoped ? { scoped: true as const } : {}) }
+        : { ...pin, lang },
     },
     ...(route && (lang ?? undefined) !== route.lang
       ? { fontRoute: canvasFontRouteWithLanguage(canvasFontRouteFaces(route), lang ?? undefined) } : {}),
@@ -183,18 +185,19 @@ export function joinedPieceRequest(
   let lp = left.canvasLanguagePin;
   let rp = right.canvasLanguagePin;
   if (lp === rp || (!lp?.parts && !rp?.parts && lp?.lang === rp?.lang
-    && lp?.group === rp?.group && lp?.route === rp?.route)) return { ...left, text };
+    && lp?.group === rp?.group && lp?.route === rp?.route && lp?.scoped === rp?.scoped)) return { ...left, text };
   if (!lp !== !rp) {
     // Only reached for text naming a language on one side of the seam.
     const pin = (lp ?? rp)!;
     const route = seamPiece.fontRoute;
     if (!route || route.lang !== undefined || pin.route !== route.fingerprint
       || !seamPiece.script || pin.group !== languageSlotGroup(seamPiece.script)) return undefined;
-    const withheld: CanvasLanguagePin = { group: pin.group, route: pin.route, lang: null };
+    const withheld: CanvasLanguagePin = { group: pin.group, route: pin.route, lang: null,
+      ...(pin.scoped ? { scoped: true as const } : {}) };
     if (lp) rp = withheld;
     else lp = withheld;
   }
-  if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route) return undefined;
+  if (!lp || !rp || lp.group !== rp.group || lp.route !== rp.route || lp.scoped !== rp.scoped) return undefined;
   const start = left.substituteContext?.offset ?? 0;
   const seam = start + left.text.length;
   const end = seam + right.text.length;
@@ -203,7 +206,7 @@ export function joinedPieceRequest(
     text,
     languageRanges: left.languageRanges ?? right.languageRanges,
     canvasLanguagePin: { group: lp.group, route: lp.route, lang: canvasLanguagePinAt(lp, start),
-      parts: [...pinPartsIn(lp, start, seam), ...pinPartsIn(rp, seam, end)] },
+      parts: [...pinPartsIn(lp, start, seam), ...pinPartsIn(rp, seam, end)], ...(lp.scoped ? { scoped: true as const } : {}) },
   };
 }
 

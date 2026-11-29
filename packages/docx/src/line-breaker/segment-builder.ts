@@ -1880,7 +1880,7 @@ function withPieceFace(request: TextShapeRequest): TextShapeRequest {
  * decisions, one per span, including a withheld one. */
 function withAcquiredRouteLanguage(
   request: TextShapeRequest,
-  spans: readonly Pick<TextShapeSpan, 'script' | 'fontRoute' | 'end'>[],
+  spans: readonly Pick<TextShapeSpan, 'script' | 'fontRoute' | 'end' | 'substituteScope'>[],
 ): TextShapeRequest {
   const span = spans[0]!;
   // Text naming no language takes no slot-language or tag work.
@@ -1894,6 +1894,7 @@ function withAcquiredRouteLanguage(
     // The route the decision was proved on, without its language.
     route: canvasFontRouteFaces(span.fontRoute).fingerprint,
     lang: span.fontRoute.lang ?? null,
+    ...(spans.every((part) => part.substituteScope === true) ? { scoped: true as const } : {}),
     ...(spans.length > 1 ? { parts: Object.freeze(spans.map((part) => Object.freeze({
       end: offset + part.end, lang: part.fontRoute.lang ?? null,
     }))) } : {}),

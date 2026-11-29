@@ -153,3 +153,49 @@ describe('scoped merge across a language seam', () => {
     expect(lines(tagged, 24, widths)).toEqual(['بب\u{10EC3}\u{10EC3}ب', 'ب']);
   });
 });
+
+describe('scoped merge whose kept route cannot carry the admitted language', () => {
+  // Two authored families resolve to one scoped substitute with different
+  // named fallback lists: the ascii slot's route draws only ب.
+  const { run, segmentsOf, lines, painted } = lineFixture((widths) => createTextLayoutService({
+    fonts: createFontResolver([
+      { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+      { requestedFamily: 'Scoped B', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+    ], {
+      scriptScopedFamilies: {
+        'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+        'scoped b': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+      },
+      nativeFamilyLists: { 'Scoped A': '"Named A", serif', 'Scoped B': '"Named B", serif' },
+    }),
+    measurer: { fingerprint: `scoped-route-language-${JSON.stringify(widths)}`,
+      namedFamiliesDraw: ({ text, fontRoute }) => fontRoute.familyList.includes('"Named A"') ? /^ب+$/u.test(text) : true,
+      measure: ({ text, fontRoute }) => ({
+        advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6), ascentPt: 8, descentPt: 2 }) },
+  }), 'Scoped A');
+  // ب then U+10EC3: the kept route (Named A) does not draw the joined text.
+  const text = 'بب\u{10EC3}\u{10EC3}';
+  const slots = { fontFamilyEastAsia: 'Scoped B' };
+
+  it('joins as untagged text with the language withheld, so lines and draws equal untagged', () => {
+    // Arabic forms would be narrower (3pt); withheld, every advance is 6pt.
+    const widths = { ar: 3 };
+    for (const width of [12, 18, 24]) {
+      const untagged = lines([run(text, slots)], width, widths);
+      const tagged = [run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })];
+      expect(lines(tagged, width, widths), `${width}`).toEqual(untagged);
+      // Across a run seam too, as the same two runs without languages
+      // (where the admitted advances agree: the second run's languages
+      // are carried, which may fit differently by design).
+      expect(lines([run(text.slice(0, 2), { ...slots, lang: 'ar', langEastAsia: 'ar' }),
+        run(text.slice(2), { ...slots, lang: 'ar-EG', langEastAsia: 'ar' })], width))
+        .toEqual(lines([run(text.slice(0, 2), slots), run(text.slice(2), slots)], width));
+      expect(painted(tagged, width, widths)).toEqual(painted([run(text, slots)], width, widths));
+    }
+    const [segment, ...rest] = segmentsOf([run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })], widths);
+    expect(rest).toEqual([]);
+    expect(segment!.fontRoute?.lang).toBeUndefined();
+    expect(painted([run(text, { ...slots, lang: 'ar', langEastAsia: 'ar' })], 24, widths))
+      .toEqual([[[text, undefined, 24]]]);
+  });
+});

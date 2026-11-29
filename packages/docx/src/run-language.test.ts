@@ -551,7 +551,7 @@ describe('text service: language ranges of one text sequence', () => {
       .toEqual([['ب', 'ar'], ['\u{10EC3}', 'ur'], ['ب', 'ar']]);
   });
 
-  it('carries an admitted language across a scoped merge only where the kept route draws the joined text', () => {
+  it('carries an admitted language across a scoped merge only where the kept route draws the joined text, withholding it elsewhere', () => {
     // Two authored families resolve to one registered substitute but keep
     // different named fallback lists, so the spans lie on different routes.
     const oracleCalls: [string, string][] = [];
@@ -582,14 +582,17 @@ describe('text service: language ranges of one text sequence', () => {
       text: '\u0628\u{10EC3}', fontSizePt: 10, clusterGeometry: false as const,
       fonts: { ascii: 'Scoped A', eastAsia: 'Scoped B' }, language: 'ar', eastAsiaLanguage: 'ar',
     };
-    const split = scoped('Named B').shape(request).spans;
-    expect(split.map(span => [span.text, span.fontRoute.lang])).toEqual([['\u0628', 'ar'], ['\u{10EC3}', 'ar']]);
-    expect(split[0]!.fontRoute.fingerprint).not.toBe(split[1]!.fontRoute.fingerprint);
+    // The kept (first) route does not draw the joined text: the text is one
+    // span as untagged, on the kept route, with the language withheld.
+    const joined = scoped('Named B').shape(request).spans;
+    expect(joined.map(span => [span.text, span.fontRoute.lang])).toEqual([[request.text, undefined]]);
+    expect(joined[0]!.fontRoute.familyList).toContain('"Named A"');
     // The joined text was put to the kept (first) route's oracle.
     expect(oracleCalls.some(([text, list]) => text === request.text && list.includes('"Named A"'))).toBe(true);
     // Untagged, the same text keeps the existing joining-safe merge.
-    expect(scoped('Named B').shape({ ...request, language: undefined, eastAsiaLanguage: undefined }).spans
-      .map(span => [span.text, span.fontRoute.lang])).toEqual([[request.text, undefined]]);
+    const untagged = scoped('Named B').shape({ ...request, language: undefined, eastAsiaLanguage: undefined }).spans;
+    expect(untagged.map(span => [span.text, span.fontRoute.fingerprint]))
+      .toEqual(joined.map(span => [span.text, span.fontRoute.fingerprint]));
     // Admitted on one route only, the languages differ and stay apart.
     expect(scoped('Named B').shape({ ...request, fonts: { ascii: 'Scoped B', eastAsia: 'Scoped A' } }).spans
       .map(span => [span.text, span.fontRoute.lang])).toEqual([['\u0628', 'ar'], ['\u{10EC3}', undefined]]);
