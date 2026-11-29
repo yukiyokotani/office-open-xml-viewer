@@ -91,6 +91,24 @@ it('retains paragraph one-mark refusal when the separate edge view permits the f
   expect(result[0]!.segments.flatMap(piece => 'text' in piece ? [piece.text] : []).join('')).toBe('あい');
 });
 
+it('still retracts a custom line-end prohibition in printable ASCII', () => {
+  const ctx = { measureText: (text: string) => ({
+    width: text.length * 10, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+  }) } as unknown as CanvasRenderingContext2D;
+  const split = (lineEndForbidden: Set<number>) => {
+    const segments: LayoutTextSeg[] = ['ABx', 'CD'].map(text => ({
+      text, fontSize: 10, fontFamily: 'UnregisteredTestFace', bold: false, italic: false,
+      underline: false, strikethrough: false, color: null, vertAlign: null, measuredWidth: 0,
+    }));
+    const rules = { ...DEFAULT_KINSOKU_RULES, lineEndForbidden };
+    return layoutLines(ctx, segments, 30, 0, 1, [], undefined, {}, 0, rules)
+      .map(line => line.segments.flatMap(piece => 'text' in piece ? [piece.text] : []).join(''));
+  };
+  expect(split(new Set())).toEqual(['ABx', 'CD']);
+  expect(split(new Set([0x78]))).toEqual(['AB', 'xCD']);
+  expect(split(new Set())).toEqual(['ABx', 'CD']);
+});
+
 it('keeps the OFF intrinsic atom and max-content widths with an active bounded edge exception', () => {
   const run: DocxTextRun = { text: 'あ。い', fontSize: 10, fontFamily: 'UnregisteredTestFace',
     bold: false, italic: false, underline: false, strikethrough: false,

@@ -1152,6 +1152,7 @@ export function performFlush(
   // provide a zero-position reference; tabs do not contribute vertical
   // metrics. The fixed drop-cap path intentionally keeps its paint-only
   // lowering and therefore opts out of this normalization.
+  let verticalPositioned = false;
   for (const segment of breakerState.currentLine) {
     if ('isTab' in segment) continue;
     const position = 'text' in segment && segment.positionExtendsLineBox !== false
@@ -1162,6 +1163,8 @@ export function performFlush(
       breakerState.uniformPositionEligible = false;
       continue;
     }
+    if (position !== 0 && (segment.verticalRun === true || segment.tateChuYoko === true
+      || segment.verticalFrameRun === 'upright')) verticalPositioned = true;
     breakerState.firstPositioned ??= segment;
     const first = breakerState.firstPositioned;
     breakerState.uniformPositionEligible &&= segment.text.length > 0
@@ -1192,10 +1195,7 @@ export function performFlush(
   // WORD_VERTICAL_LINE_CENTRED_BOX: a vertical line whose every item shares
   // one position keeps its glyphs on the unmoved axis; a raise larger than
   // the tail half extends the tail by the excess, a lowering adds nothing.
-  const verticalUniformPx = linePositionReferencePt !== 0
-    && breakerState.currentLine.some((segment) => 'text' in segment
-      && (segment.verticalRun === true || segment.tateChuYoko === true
-      || segment.verticalFrameRun === 'upright'))
+  const verticalUniformPx = linePositionReferencePt !== 0 && verticalPositioned
     ? linePositionReferencePt * scale : 0;
   const unmovedDescent = breakerState.lineSignedDescent + verticalUniformPx;
   // Both sides are restored from their signed values: a raise or lowering
@@ -1252,10 +1252,6 @@ export function performFlush(
   // WORD_VERTICAL_LINE_CENTRED_BOX: the extent a w:position adds to a vertical
   // line is not multiplied by an automatic multiple; the multiple applies to
   // the single line.
-  const verticalPositioned = breakerState.currentLine.some((segment) => 'text' in segment
-    && (segment.verticalRun === true || segment.tateChuYoko === true
-      || segment.verticalFrameRun === 'upright')
-    && (segment.position ?? 0) !== 0 && segment.positionExtendsLineBox !== false);
   const verticalSinglePx = breakerState.lineIntendedSingle;
   const verticalPositionAuto = verticalPositioned && verticalSinglePx > 0
     && asc + desc > verticalSinglePx
@@ -1516,7 +1512,8 @@ export function performAddToLine(
   // A refused WORD_JUSTIFIED_INTERWORD_COMPRESSION unit ends with its last
   // member, however that member reaches the line (a space after an ideograph
   // bypasses the compression path), so later units stay eligible.
-  const before = captureLineAdmission(breakerState);
+  const admission = breakerState.mayRetractLine
+    ? captureLineAdmission(breakerState, h, asc, desc) : undefined;
   const penBeforePx = breakerState.currentWidth;
   if (breakerState.justifiedUnitEnd === s) breakerState.justifiedUnitEnd = undefined;
   let committedWidth = w;
@@ -1692,11 +1689,13 @@ export function performAddToLine(
           );
     // WORD_VERTICAL_LINE_CENTRED_BOX: a vertical run's single line adds its
     // measured fraction of the em to the horizontal design single line.
-    const verticalLine = Boolean(ts.verticalRun || ts.tateChuYoko || ts.verticalFrameRun);
-    const verticalSingle = (horizontalPx: number) => verticalLine
-      ? wordVerticalSingleLinePx(horizontalPx, intendedEm, verticalFarEastClass(ts), scale) : horizontalPx;
-    const designIntended = horizontalDesignIntended > 0
-      ? verticalSingle(horizontalDesignIntended) : 0;
+    let designIntended = horizontalDesignIntended > 0 ? horizontalDesignIntended : 0;
+    let nativeIntended = nativeRatio == null ? 0 : nativeRatio * intendedEm;
+    if (ts.verticalRun || ts.tateChuYoko || ts.verticalFrameRun) {
+      const farEast = verticalFarEastClass(ts);
+      if (designIntended > 0) designIntended = wordVerticalSingleLinePx(designIntended, intendedEm, farEast, scale);
+      if (nativeRatio != null) nativeIntended = wordVerticalSingleLinePx(nativeIntended, intendedEm, farEast, scale);
+    }
     // WORD_VERTICAL_LINE_CENTRED_BOX: on a line grid a vertical line of text
     // without East Asian characters takes whole cells from its design single
     // line in either code-page class.
@@ -1704,8 +1703,7 @@ export function performAddToLine(
       && (ts.resolvedLatinGridCellAllocation === true || Boolean(ts.verticalRun || ts.tateChuYoko))) {
       breakerState.lineLatinGridCountSingle = Math.max(breakerState.lineLatinGridCountSingle, designIntended);
     }
-    const intended = Math.max(designIntended,
-      nativeRatio == null ? 0 : verticalSingle(nativeRatio * intendedEm));
+    const intended = Math.max(designIntended, nativeIntended);
     if (intended > breakerState.lineIntendedSingle) breakerState.lineIntendedSingle = intended;
     if (paintsInlineInk && intended > breakerState.lineVisibleIntendedSingle) {
       breakerState.lineVisibleIntendedSingle = intended;
@@ -1722,7 +1720,7 @@ export function performAddToLine(
   }
   if (segGridCount > breakerState.lineGridCountSingle)
     breakerState.lineGridCountSingle = segGridCount;
-  recordLineAdmission(breakerState, before, penBeforePx, h, asc, desc);
+  if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
@@ -1758,7 +1756,7 @@ export function performSegNaturalAdvance(
     scale,
     condensedNaturalClusters(operationState, s, s.text),
   ) + leadingAutoSpacePx(operationState, s)
-    + rubyPieceWideningPx(s, performRubyCell(operationState, s));
+    + (s.rubyGroup ? rubyPieceWideningPx(s, performRubyCell(operationState, s)) : 0);
 }
 
 /** WORD_RUBY_ALIGN_PLACEMENT: the one cell geometry of the ruby run `s` is a
@@ -2548,8 +2546,8 @@ export function performTextSegmentBox(
   ) + leadingAutoSpacePx(operationState, s);
   // WORD_RUBY_ALIGN_PLACEMENT: the run's one cell geometry; a piece advances
   // by its share of the widening to a longer guide.
-  const rubyCell = performRubyCell(operationState, s);
-  width += rubyPieceWideningPx(s, rubyCell);
+  const rubyCell = s.rubyGroup ? performRubyCell(operationState, s) : undefined;
+  width += rubyCell ? rubyPieceWideningPx(s, rubyCell) : 0;
   s.snapGridNaturalWidthPx = width;
   // The seam pair with the preceding piece (WORD_KERNED_SPACE_PAIRS; for
   // max-content also the separator pair of registered physical units, whose
@@ -3081,7 +3079,8 @@ export function performRetractLineEndForbidden(
   next: LayoutTextSeg,
   admits: (retractedAdvancePx: number) => boolean,
 ): CrossRunKinsokuRetraction {
-  return retractLineEndForbidden(kinsokuLine(operationState), next, admits);
+  return operationState.breakerState.mayRetractLine
+    ? retractLineEndForbidden(kinsokuLine(operationState), next, admits) : { kind: 'none' };
 }
 
 export function performKeepLeadingKinsokuWithCurrentLine(

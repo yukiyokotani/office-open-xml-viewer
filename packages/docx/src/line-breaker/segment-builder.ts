@@ -289,10 +289,10 @@ export function appendTextPiece(
   // Splitting on word boundaries would lose the association, so attach
   // the annotation only to the first emitted segment.
   const baseRuby = r.ruby;
-  const rubyAlign = acquiredValue(acquiredTypography?.ruby?.align, undefined);
+  const rubyAlign = baseRuby ? acquiredValue(acquiredTypography?.ruby?.align, undefined) : undefined;
   // §17.3.3.24: each w:rt run keeps its own properties; the guide is shaped
   // run by run when the runs spell the guide text.
-  const authoredGuideRuns = acquiredTypography?.ruby?.guideRuns;
+  const authoredGuideRuns = baseRuby ? acquiredTypography?.ruby?.guideRuns : undefined;
   const guideRuns = baseRuby && authoredGuideRuns && authoredGuideRuns.length > 0
     && authoredGuideRuns.map((guideRun) => guideRun.text).join('') === baseRuby.text
     ? authoredGuideRuns.map((guideRun) => ({
@@ -323,7 +323,8 @@ export function appendTextPiece(
   // one cell, created with the base's first run. §17.3.3.25: a later
   // w:rubyBase run (rubyBaseContinuation) joins the cell the run before it
   // belongs to.
-  const previousSegment = segs.at(-1);
+  const continuation = !ruby && 'rubyBaseContinuation' in r && r.rubyBaseContinuation;
+  const previousSegment = continuation ? segs.at(-1) : undefined;
   const rubyGroup: RubyGroup | undefined = ruby
     ? {
       ruby,
@@ -331,7 +332,7 @@ export function appendTextPiece(
       ...(environment.paragraphRtl === true ? { baseRtl: true } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }
-    : 'rubyBaseContinuation' in r && r.rubyBaseContinuation && previousSegment && 'text' in previousSegment
+    : previousSegment && 'text' in previousSegment
       ? rubyCellOf(previousSegment) : undefined;
   const revision = r.revision;
   const rtl = r.rtl === true ? true : undefined;
@@ -718,18 +719,25 @@ export function finalizeBuiltSegments(
   // boundaries use the complete displayed text, irrespective of font/run seams.
   // This acquires opportunities, without splitting or merging shaped segments.
   // Atomic cells and external-link syntax have their own owners below.
-  const rubyOwnedRuns = new Set(segs.filter(segment => 'text' in segment && rubyCellOf(segment))
-    .map(segment => segment.sourceRunIndex));
+  let rubyOwnedRuns: Set<number | undefined> | undefined;
+  for (const segment of segs) {
+    if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
+  }
   for (let start = 0; start < segs.length;) {
     const ordinary = (s: LayoutSeg): s is LayoutTextSeg => 'text' in s
       && s.hyperlink?.kind !== 'external' && s.fitTextRegionIndex === undefined
-      && !rubyCellOf(s) && !s.tateChuYoko && !rubyOwnedRuns.has(s.sourceRunIndex);
+      && !rubyCellOf(s) && !s.tateChuYoko && !rubyOwnedRuns?.has(s.sourceRunIndex);
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
     const group: LayoutTextSeg[] = [];
-    while (end < segs.length && ordinary(segs[end]!)) group.push(segs[end++] as LayoutTextSeg);
-    const text = group.map(segment => segment.text).join('');
-    if (text.includes('-')) {
+    let hasHyphen = false;
+    while (end < segs.length && ordinary(segs[end]!)) {
+      const segment = segs[end++] as LayoutTextSeg;
+      group.push(segment);
+      hasHyphen ||= segment.text.includes('-');
+    }
+    if (hasHyphen) {
+      const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
       let boundaryIndex = 0;
       // Authored noBreakHyphen owns its whole extended grapheme. Its XML
