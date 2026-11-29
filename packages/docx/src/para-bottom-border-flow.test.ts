@@ -303,6 +303,73 @@ describe('a bottom paragraph border reserves flow so following content clears it
     expect(await secondY(true) - await secondY(false)).toBeCloseTo(2 * SPACE_PT + WIDTH_PT, 3);
   });
 
+  it('paints continuous sides and shading through the whole between band', async () => {
+    const edge = { style: 'single', color: BORDER_COLOR, width: 3, space: 4 };
+    const borders = { top: edge, bottom: edge, left: edge, right: edge, between: edge };
+    const shading = 'ffeecc';
+    const model = docOf(
+      { ...para('First', borders), shading },
+      { ...para('Second', borders), shading },
+    );
+    const { canvas, fillRects, strokedPaths } = makeRecordingCanvas();
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: PAGE_WIDTH });
+
+    const fills = fillRects.filter((fill) => fill.fillStyle === `#${shading}`);
+    expect(fills).toHaveLength(2);
+    const joinY = fills[0]!.y + fills[0]!.h;
+    expect(fills[1]!.y).toBeCloseTo(joinY, 6);
+    const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
+    const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
+    expect(horizontal).toHaveLength(3);
+    // The rule stays four points from the first paragraph's end to its near edge.
+    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY + 4, 6);
+    const sides = rules.filter(({ points: [from, to] }) => from!.x === to!.x)
+      .sort((a, b) => a.points[0]!.x - b.points[0]!.x || a.points[0]!.y - b.points[0]!.y);
+    expect(sides).toHaveLength(4);
+    for (const [first, second] of [[sides[0]!, sides[1]!], [sides[2]!, sides[3]!]]) {
+      expect(first.points[0]!.x).toBe(second.points[0]!.x);
+      expect(first.points[1]!.y).toBeCloseTo(joinY, 6);
+      expect(second.points[0]!.y).toBeCloseTo(joinY, 6);
+      expect(second.points[1]!.y).toBeGreaterThan(horizontal[1]!.points[0]!.y + 1.5 + 4);
+    }
+  });
+
+  it('joins the sides to the full top and bottom single strokes', async () => {
+    const edge = { style: 'single', color: BORDER_COLOR, width: 3, space: 4 };
+    const { canvas, strokedPaths } = makeRecordingCanvas();
+    await renderDocumentToCanvas(docOf(para('Box', { top: edge, bottom: edge, left: edge, right: edge })),
+      canvas, 0, { dpr: 1, width: PAGE_WIDTH });
+
+    const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
+    const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
+    const vertical = rules.filter(({ points: [from, to] }) => from!.x === to!.x);
+    expect(horizontal).toHaveLength(2);
+    expect(vertical).toHaveLength(2);
+    const top = Math.min(...horizontal.map(({ points, lineWidth }) => points[0]!.y - lineWidth / 2));
+    const bottom = Math.max(...horizontal.map(({ points, lineWidth }) => points[0]!.y + lineWidth / 2));
+    for (const { points: [from, to] } of vertical) {
+      expect(from!.y).toBeCloseTo(top, 6);
+      expect(to!.y).toBeCloseTo(bottom, 6);
+    }
+  });
+
+  it('extends double side rails to the outer top and bottom rails', async () => {
+    const edge = { style: 'double', color: BORDER_COLOR, width: 3, space: 4 };
+    const { canvas, fillRects } = makeRecordingCanvas();
+    await renderDocumentToCanvas(docOf(para('Box', { top: edge, bottom: edge, left: edge, right: edge })),
+      canvas, 0, { dpr: 1, width: PAGE_WIDTH });
+
+    const rails = fillRects.filter((fill) => fill.fillStyle === `#${BORDER_COLOR}`);
+    const horizontal = rails.filter(({ w, h }) => w > h).sort((a, b) => a.y - b.y);
+    const vertical = rails.filter(({ w, h }) => h > w);
+    expect(horizontal).toHaveLength(4);
+    expect(vertical).toHaveLength(4);
+    for (const side of vertical) {
+      expect(side.y).toBeLessThan(horizontal[0]!.y + horizontal[0]!.h);
+      expect(side.y + side.h).toBeGreaterThan(horizontal[3]!.y);
+    }
+  });
+
   it('a bordered paragraph inside a table cell measures as tall as it paints (B2 single measurer)', async () => {
     // Retained table acquisition must include the paragraph's trailing advance
     // max(spaceAfter, bottom-border extent). Omitting it sizes the row

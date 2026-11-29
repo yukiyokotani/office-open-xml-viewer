@@ -43,8 +43,8 @@ export function wordParagraphBorderThicknessPt(style: string, width: number): nu
   }
 }
 
-/** How far a paragraph border's strokes lie outside the border box (text ±
- * `w:space`): its whole thickness. */
+/** The whole painted band reserved for a logical top, between or bottom
+ * paragraph border. */
 export function paragraphBorderStrokeOutsetPt(edge: ParaBorderEdge): number {
   return wordParagraphBorderThicknessPt(edge.style, edge.width ?? 0);
 }
@@ -85,6 +85,13 @@ export function bottomBorderExtentPt(
   const bottom = borders.bottom;
   if (!bottom || bottom.style === 'none') return 0;
   return (bottom.space ?? 0) + paragraphBorderStrokeOutsetPt(bottom);
+}
+
+/** Positioned frames retain the text gap plus the centered stroke's authored half-width. */
+export function frameBottomBorderExtentPt(borders: ParagraphBorders | null | undefined): number {
+  const bottom = borders?.bottom;
+  if (!bottom || bottom.style === 'none') return 0;
+  return (bottom.space ?? 0) + (bottom.width ?? 0) / 2;
 }
 
 /** Reserve the painted outer edge of a visible top paragraph border above its

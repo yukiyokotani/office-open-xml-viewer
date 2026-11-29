@@ -145,7 +145,7 @@ import {
   type PageDependentTableBlockRequest,
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
-import { bottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
+import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt } from './body-pagination-compatibility.js';
 import { wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
@@ -215,7 +215,7 @@ const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
 
 /** A visible §17.3.1.42 top border owns space above the first line in every
  * paragraph container. Page/cell-start suppression removes authored w:before,
- * never the border's own spacing or outer half-stroke. */
+ * never the border's own spacing or stroke band. */
 function paragraphContextWithTopBorder<T extends { readonly spaceBeforePt: number }>(
   context: T,
   paragraph: { readonly borders?: DocParagraph['borders'] },
@@ -3731,7 +3731,7 @@ function resolveFrameBox(
     inputs: group.members,
     borderEdges,
     borderExtentsPt: group.members.map((paragraph, index) =>
-      borderEdges[index]?.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders)),
+      borderEdges[index]?.bottom === 'none' ? 0 : frameBottomBorderExtentPt(paragraph.borders)),
     measurer,
     environment,
     containerShading: state.containerShading,
