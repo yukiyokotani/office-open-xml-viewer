@@ -3442,6 +3442,13 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['measureParagraph']>> {
       return measureBodyParagraphEntry(sessionDependencies, request);
     },
+    measureLeadingColumnBreakLine(line, sourceRef, location) {
+      const candidate = { ...state };
+      applyBodyAcquisitionLocationTo(services, candidate, location);
+      return acquireBodyParagraphAtLocation(
+        candidate, line, sourceRef, location, location.availableBounds.widthPt, true,
+      ).layout.advancePt;
+    },
     measureTable(
       request: Parameters<NonNullable<BodyLayoutSession['measureTable']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['measureTable']>> {

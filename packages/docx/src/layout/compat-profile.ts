@@ -64,6 +64,11 @@ export interface DocxCompatProfile {
    * @compatRule word-fixed-paragraph-spacing-additive-gap
    */
   readonly additiveParagraphGap: boolean;
+  /**
+   * Mode-15 continuous section depth includes a fitted leading column-break line.
+   * @compatRule word-leading-column-break-section-depth
+   */
+  readonly leadingColumnBreakLine: boolean;
 
   // Tables.
   /**
@@ -319,6 +324,7 @@ export function buildDocxCompatProfile(
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,
     additiveParagraphGap: flag(settings?.doNotUseHtmlParagraphAutoSpacing),
+    leadingColumnBreakLine: mode15,
     tableOriginMeasuredMode: measuredMode,
     tableOriginPlacementMode: omitted || measuredMode,
     tableMode15Geometry: mode15,

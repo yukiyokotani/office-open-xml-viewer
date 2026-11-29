@@ -690,7 +690,7 @@ pub(super) fn project(
                 same_paragraph_as_previous,
                 page_break_before: page_break_before.then_some(true),
             },
-            Block::ColumnBreak => BodyElement::ColumnBreak,
+            Block::ColumnBreak => BodyElement::ColumnBreak { leading_line: None },
         };
         budget.push(body, element)?;
     }

@@ -1,3 +1,4 @@
+import type { LayoutParagraphBlock } from './layout-source-store.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type { LayoutOptions } from './options.js';
 import type {
@@ -348,6 +349,11 @@ export interface BodyLayoutSession {
   /** Automatic eachPage footnote numbers applied by this pass, for cycle recovery. */
   readonly eachPageFootnoteNumbers?: ReadonlyMap<string, number>;
   measureParagraph(request: BodyParagraphAcquisitionInput): AcquiredParagraphBlock;
+  measureLeadingColumnBreakLine?(
+    line: LayoutParagraphBlock,
+    source: SourceRef,
+    location: BodyAcquisitionLocation,
+  ): number;
   measureTable(request: BodyTableAcquisitionInput): AcquiredTableBlock;
   /** B1 story acquisition. Optional only for synthetic body-only kernels. */
   layoutStory?(request: StoryLayoutAcquisitionInput): StoryLayout;

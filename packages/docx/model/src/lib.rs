@@ -1263,13 +1263,17 @@ pub enum BodyElement {
         #[serde(rename = "__pageBreakBefore", skip_serializing_if = "Option::is_none")]
         page_break_before: Option<bool>,
     },
-    /// ECMA-376 §17.3.1.20 `<w:br w:type="column"/>` — force the following
+    /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the
     /// first column of the next page when already in the last column). Hoisted
     /// to the body level (mirroring `PageBreak`) so the paginator can act on it
     /// without inspecting runs mid-paragraph. In a single-column section it
     /// behaves like a page break.
-    ColumnBreak,
+    ColumnBreak {
+        /// The outgoing blank line of a leading direct-run break.
+        #[serde(rename = "__leadingLine", skip_serializing_if = "Option::is_none")]
+        leading_line: Option<Box<DocParagraph>>,
+    },
     /// ECMA-376 §17.6.x — a section boundary in the body. A `<w:sectPr>` carried
     /// in a paragraph's `pPr` (or a loose mid-body `<w:sectPr>`) defines the
     /// section that ENDS at that point; the FINAL section is the body-level

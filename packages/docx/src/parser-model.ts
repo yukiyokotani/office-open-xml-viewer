@@ -1334,6 +1334,15 @@ function isSwallowedHiddenBodyParagraph(paragraph: Readonly<DocParagraph>): bool
   return !paragraphHasUnavailableDrawing(paragraph) && isSwallowedHiddenParagraph(paragraph);
 }
 
+type InternalColumnBreak = Extract<BodyElement, { type: 'columnBreak' }> & {
+  __leadingLine?: DocParagraph;
+};
+const leadingColumnBreakLines = new WeakMap<InternalColumnBreak, DocParagraph>();
+
+export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagraph | undefined {
+  return leadingColumnBreakLines.get(element) ?? element.__leadingLine;
+}
+
 function bodyLayoutSequenceInput(
   body: readonly BodyElement[],
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
@@ -1395,10 +1404,14 @@ function bodyLayoutSequenceInput(
       return Object.freeze({ kind: 'authored-break' as const, source, break: 'pageBreakBefore' as const });
     }
     if (element.type === 'pageBreak' || element.type === 'columnBreak') {
+      const line = element.type === 'columnBreak' ? leadingColumnBreakLine(element) : undefined;
       return Object.freeze({
         kind: 'authored-break' as const,
         source,
         break: element.type === 'pageBreak' ? 'page' as const : 'column' as const,
+        ...(line
+          ? { leadingLine: { ...paragraphAcquisitionInput(line, source), type: 'paragraph' as const } }
+          : {}),
         ...(element.type === 'pageBreak' && element.origin !== undefined
           ? { origin: element.origin }
           : {}),
@@ -2735,6 +2748,15 @@ function normalizeInternalDocumentModelWithOwnership(
         return { ...row, cells };
       });
       return tableChanged ? { ...element, rows } as BodyElement : element;
+    }
+    if (element.type === 'columnBreak') {
+      const wire = element as InternalColumnBreak;
+      const line = wire.__leadingLine;
+      if (!line) return element;
+      if (consumeOwned) delete wire.__leadingLine;
+      const columnBreak = consumeOwned ? element : { type: 'columnBreak' as const };
+      leadingColumnBreakLines.set(columnBreak, line);
+      return columnBreak;
     }
     if (element.type !== 'sectionBreak') return element;
     const elementIndex = path.at(-1) ?? 0;

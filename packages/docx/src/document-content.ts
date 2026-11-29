@@ -11,6 +11,7 @@ import type {
   ShapeText,
 } from './types.js';
 import {
+  leadingColumnBreakLine,
   numberingMarkerShapeInput,
   paragraphMarkShapeInput,
   inlineObjectShapeInput,
@@ -329,6 +330,9 @@ function* bodyUsages(body: readonly BodyElement[], collection: FontCollection): 
       yield* paragraphUsages(element, collection);
     } else if (element.type === 'table') {
       yield* tableUsages(element, collection);
+    } else if (element.type === 'columnBreak') {
+      const line = leadingColumnBreakLine(element);
+      if (line) yield* paragraphUsages(line, collection);
     } else if (element.type === 'sectionBreak') {
       // Non-final sections keep their resolved header/footer stories on the
       // marker; the top-level sets represent only the final section.

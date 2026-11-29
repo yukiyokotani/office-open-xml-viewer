@@ -5882,6 +5882,82 @@ impl Default for StoryFlow {
     }
 }
 
+/// Acquire the ordinary leading column-break case from its direct run.
+/// The authored break font controls this line independently of pPr/rPr.
+fn leading_column_break_line(
+    node: roxmltree::Node,
+    paragraph: &DocParagraph,
+    style_map: &StyleMap,
+    theme: &ThemeColors,
+) -> Option<DocParagraph> {
+    if paragraph.page_break_before
+        || paragraph.keep_next
+        || paragraph.keep_lines
+        || paragraph.mark_vanish
+        || paragraph.frame_pr.is_some()
+        || paragraph.numbering.is_some()
+        || paragraph.borders.is_some()
+        || paragraph.shading.is_some()
+        || paragraph.space_before != 0.0
+        || paragraph.space_after != 0.0
+        || paragraph.before_autospacing == Some(true)
+        || paragraph.after_autospacing == Some(true)
+    {
+        return None;
+    }
+    let [DocRun::Break {
+        break_type: BreakType::Column,
+    }, DocRun::Text(text), ..] = paragraph.runs.as_slice()
+    else {
+        return None;
+    };
+    if text.text.trim().is_empty() {
+        return None;
+    }
+    // The retained break token identifies its kind, but not which run
+    // authored it. Only the verified leading direct-run form is admitted.
+    let run = node
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .find(|child| {
+            !matches!(
+                child.tag_name().name(),
+                "pPr" | "bookmarkStart" | "bookmarkEnd"
+            )
+        })?;
+    if !is_w_ns(run.tag_name().namespace()) || run.tag_name().name() != "r" {
+        return None;
+    }
+    let first = run
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .find(|child| child.tag_name().name() != "rPr")?;
+    if !is_w_ns(first.tag_name().namespace())
+        || first.tag_name().name() != "br"
+        || attr_w(first, "type").as_deref() != Some("column")
+    {
+        return None;
+    }
+    let style_id = child_w(node, "pPr")
+        .and_then(|ppr| child_w(ppr, "pStyle"))
+        .and_then(|style| attr_w(style, "val"));
+    let (_, base_run) = style_map.resolve_para_cond(style_id.as_deref(), None, None);
+    let fmt = run_formatting(child_w(run, "rPr"), &base_run, style_map);
+    if fmt.vanish == Some(true) {
+        return None;
+    }
+    let fonts = resolved_run_font_facts(&fmt, theme);
+    Some(DocParagraph {
+        alignment: paragraph.alignment.clone(),
+        default_font_size: fonts.font_size,
+        default_font_family: fonts.font_family.clone(),
+        default_font_family_east_asia: fonts.font_family_east_asia.clone(),
+        paragraph_mark_font_facts: Some(fonts),
+        line_spacing: paragraph.line_spacing.clone(),
+        ..DocParagraph::default()
+    })
+}
+
 /// Cross-block semantic state for one WordprocessingML story. Complex fields
 /// can span paragraphs (§17.16.18), and section ordinals are assigned in story
 /// order, so neither belongs to a temporary per-block DOM arena.
@@ -5922,6 +5998,7 @@ impl BodyParseCursor {
         };
         match block_name {
             "p" => {
+                let starts_in_field = self.field.top().is_some();
                 let mut result = parse_paragraph_with_diagnostics(
                     child,
                     style_map,
@@ -6007,8 +6084,14 @@ impl BodyParseCursor {
                         push_section_break(&mut output);
                     }
                     _ => {
-                        // Column breaks, alone or not, keep their paragraph mark
-                        // (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN) in the shared splitter.
+                        let mut leading_line = if starts_in_field {
+                            None
+                        } else {
+                            leading_column_break_line(child, &result, style_map, theme)
+                                .map(Box::new)
+                        };
+                        // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
+                        // and the outgoing line preserve separate line ownership.
                         for piece in split_para_on_page_breaks(result, split_pg_break_and_para_mark)
                         {
                             match piece {
@@ -6030,7 +6113,9 @@ impl BodyParseCursor {
                                     same_paragraph_as_previous: None,
                                     page_break_before: Some(true),
                                 }),
-                                ParaPiece::ColumnBreak => output.push(BodyElement::ColumnBreak),
+                                ParaPiece::ColumnBreak => output.push(BodyElement::ColumnBreak {
+                                    leading_line: leading_line.take(),
+                                }),
                             }
                         }
                         push_section_break(&mut output);
@@ -29350,7 +29435,7 @@ mod column_tests {
         // The break, then the paragraph mark's empty line at the top of the
         // next column (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN).
         assert_eq!(body.len(), 2);
-        assert!(matches!(body[0], BodyElement::ColumnBreak));
+        assert!(matches!(body[0], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[1], BodyElement::Paragraph(p) if p.runs.is_empty()));
     }
 
@@ -29369,7 +29454,7 @@ mod column_tests {
                 ..
             }
         ));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(
             matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty() && !p.page_break_before)
         );
@@ -29410,7 +29495,7 @@ mod column_tests {
             r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:br w:type="column"/></w:r><w:commentRangeEnd w:id="0"/></w:p>"#,
         ] {
             let body = body_from(xml);
-            assert!(matches!(body[0], BodyElement::ColumnBreak), "{xml}");
+            assert!(matches!(body[0], BodyElement::ColumnBreak { .. }), "{xml}");
             let BodyElement::Paragraph(mark) = &body[1] else {
                 panic!("mark paragraph expected for {xml}");
             };
@@ -29448,7 +29533,10 @@ mod column_tests {
             .comment_marks
             .iter()
             .all(|comment| comment.run_index as usize <= mark.runs.len()));
-        assert!(matches!(body[body.len() - 2], BodyElement::ColumnBreak));
+        assert!(matches!(
+            body[body.len() - 2],
+            BodyElement::ColumnBreak { .. }
+        ));
     }
 
     #[test]
@@ -29458,7 +29546,7 @@ mod column_tests {
         );
         assert_eq!(body.len(), 3);
         assert!(matches!(&body[0], BodyElement::Paragraph(p) if !p.runs.is_empty()));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty()));
     }
 
@@ -29474,7 +29562,7 @@ mod column_tests {
         // Para("before"), ColumnBreak, Para("after").
         assert_eq!(body.len(), 3);
         assert!(matches!(body[0], BodyElement::Paragraph(_)));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
     }
 
@@ -29503,7 +29591,7 @@ mod column_tests {
         assert_eq!(wire["sameParagraphAsPrevious"], true);
         assert!(wire.get("same_paragraph_as_previous").is_none());
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
-        assert!(matches!(body[3], BodyElement::ColumnBreak));
+        assert!(matches!(body[3], BodyElement::ColumnBreak { .. }));
         assert!(matches!(body[4], BodyElement::Paragraph(_)));
     }
 
@@ -29563,20 +29651,24 @@ mod column_tests {
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
     }
 
-    /// The leading-break rule preserves the break KIND: a paragraph that opens with a
-    /// `<w:br w:type="column"/>` yields ColumnBreak, Para(...) — not PageBreak.
+    /// A plain leading column break preserves its own font for the depth
+    /// of the outgoing column and keeps the following text in its own piece.
     #[test]
     fn leading_column_break_in_paragraph_emits_column_break() {
         let body = body_from(
             r#"<w:p>
-                 <w:r><w:br w:type="column"/></w:r>
+                 <w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr>
+                 <w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:br w:type="column"/></w:r>
                  <w:r><w:t>next-col</w:t></w:r>
                </w:p>"#,
         );
-        // ColumnBreak, Para(next-col).
         assert_eq!(body.len(), 2);
-        assert!(matches!(body[0], BodyElement::ColumnBreak));
-        assert!(matches!(body[1], BodyElement::Paragraph(_)));
+        assert!(
+            matches!(&body[0], BodyElement::ColumnBreak { leading_line: Some(line) }
+            if line.runs.is_empty() && line.default_font_size == Some(20.0))
+        );
+        assert!(matches!(&body[1], BodyElement::Paragraph(paragraph)
+            if paragraph.default_font_size == Some(10.0)));
     }
 
     /// A leading `<w:lastRenderedPageBreak/>` (Word's ignored layout hint, not a hard
@@ -29749,7 +29841,7 @@ mod column_tests {
         // PageBreak (synthetic, kept), Para(body).
         assert_eq!(body.len(), 5);
         assert!(matches!(body[0], BodyElement::Paragraph(_)));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty()));
         assert!(matches!(body[3], BodyElement::PageBreak { .. }));
         assert!(matches!(body[4], BodyElement::Paragraph(_)));

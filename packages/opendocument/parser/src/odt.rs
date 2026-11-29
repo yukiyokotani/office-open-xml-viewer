@@ -1610,7 +1610,9 @@ impl<'a> Reader<'a> {
                         paragraph,
                     ))));
                     if collected.column_break_after {
-                        out.push(Finished::Element(BodyElement::ColumnBreak));
+                        out.push(Finished::Element(BodyElement::ColumnBreak {
+                            leading_line: None,
+                        }));
                         column_pending = true;
                     }
                 }
@@ -1646,7 +1648,9 @@ impl<'a> Reader<'a> {
                     out.push(Finished::Element(BodyElement::Table(Box::new(table))));
                 }
                 Block::ColumnBreak => {
-                    out.push(Finished::Element(BodyElement::ColumnBreak));
+                    out.push(Finished::Element(BodyElement::ColumnBreak {
+                        leading_line: None,
+                    }));
                     column_pending = true;
                 }
                 Block::Section(index) => out.push(Finished::Section(index)),
