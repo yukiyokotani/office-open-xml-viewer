@@ -2998,12 +2998,10 @@ function* paginateBodyPassSteps(
             inkless: wordInklessMarkBlock(block, options.showTrackedChanges),
             undecoratedMark: isUndecoratedInklessMark(acquired.layout, wordMarkOnlyViewBlock(block, options.showTrackedChanges)),
           });
-          // Flowless marks of the keep set so far, at their flow positions:
-          // pagination acquires their drawings before the blocks after them.
-          let previousMember: BodyParagraphSourceInput | null = block;
-          const precedingFlowlessMarks: Readonly<{
-            input: BodyParagraphSourceInput; location: BodyAcquisitionLocation;
-          }>[] = [];
+          // WORD_ANCHOR_HOST_NO_LINE_METRIC: flowless marks in the keep set
+          // are acquired into this look-ahead, each once, so the members
+          // after them are measured against their drawings.
+          let lookahead: ReturnType<NonNullable<typeof session.openFollowingBlockLookahead>> | undefined;
           for (let nextIndex = entryIndex + 1; nextIndex < input.sequence.length; nextIndex += 1) {
             const nextEntry = input.sequence[nextIndex]!;
             if (nextEntry.kind === 'consume-source') continue;
@@ -3012,35 +3010,27 @@ function* paginateBodyPassSteps(
               ? nextEntry
               : nextEntry.block;
             if (nextBlock.kind === 'paragraph' && nextBlock.pageBreakBefore) break;
-            // Each member is measured where the keep set places it, after
-            // the members before it, with the spacing placement gives it.
-            const memberSpacing = nextBlock.kind === 'paragraph'
-              ? paragraphEntrySpacing(previousMember, nextBlock) : undefined;
-            if (memberSpacing && !(nextBlock.kind === 'paragraph' && nextBlock.textFrameMember)) {
-              keepSetExtentPt -= memberSpacing.overlap;
-            }
-            const followingLocation = locationAfter(location, keepSetExtentPt);
-            const following = session.measureFollowingBlock({
+            const following = (lookahead ?? session).measureFollowingBlock({
               input: nextBlock,
-              location: followingLocation,
-              availableInlineExtentPt: followingLocation.availableBounds.widthPt,
-              ...(memberSpacing?.suppressBefore ? { suppressSpaceBefore: true } : {}),
-              ...(precedingFlowlessMarks.length > 0
-                ? { precedingFlowlessMarks: Object.freeze([...precedingFlowlessMarks]) } : {}),
+              location,
+              availableInlineExtentPt: location.availableBounds.widthPt,
             });
-            // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark joins what
-            // follows it, so the keep set continues through it.
+            // A flowless mark joins what follows it, with no extent: the keep
+            // set continues through it.
             const flowlessMember = nextBlock.kind === 'paragraph' && isFlowlessMark(nextBlock);
             if (flowlessMember) {
-              precedingFlowlessMarks.push(Object.freeze({ input: nextBlock, location: followingLocation }));
+              lookahead ??= session.openFollowingBlockLookahead?.();
+              lookahead?.acquireFlowlessMark({
+                input: nextBlock,
+                location,
+                availableInlineExtentPt: location.availableBounds.widthPt,
+                suppressSpaceBefore: true,
+                continuation: Object.freeze({ boundary: null }),
+              });
             }
             const continues = nextBlock.kind === 'paragraph'
               && (flowlessMember || nextBlock.keepNext || bridgeSuccessor);
             if (!flowlessMember) bridgeSuccessor = false;
-            // Placement's previous paragraph: a flowless mark or a text-frame
-            // member leaves it, a table clears it.
-            if (nextBlock.kind !== 'paragraph') previousMember = null;
-            else if (!flowlessMember && !nextBlock.textFrameMember) previousMember = nextBlock;
             // A proven anchor-line deferral on a line this keep set must hold
             // ends the page above it, like an overflow
             // (word-page-anchor-line-deferral).

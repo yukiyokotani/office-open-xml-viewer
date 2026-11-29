@@ -257,17 +257,16 @@ export interface FollowingBodyBlockMeasurementInput {
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
-  /** The paragraph's space before is folded into the previous paragraph's
-   * space after, as placement folds it (paragraphGapAdjustment). */
-  readonly suppressSpaceBefore?: boolean;
-  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: flowless marks (isFlowlessMark)
-   * between the current block and this one, at their flow positions.
-   * Pagination acquires their drawings before this block, so the
-   * measurement sees their wrap. */
-  readonly precedingFlowlessMarks?: readonly Readonly<{
-    input: BodyParagraphAcquisitionInput['input'];
-    location: BodyAcquisitionLocation;
-  }>[];
+}
+
+/** One look-ahead over the blocks after the current one. Committed state is
+ * untouched; drawings acquired into it are seen by its later measurements. */
+export interface FollowingBlockLookahead {
+  measureFollowingBlock(request: FollowingBodyBlockMeasurementInput): FollowingBodyBlockMeasurement;
+  /** WORD_ANCHOR_HOST_NO_LINE_METRIC: acquire the drawings of a flowless
+   * mark (isFlowlessMark), as pagination acquires them before the blocks
+   * after it. Each mark is acquired once. */
+  acquireFlowlessMark(request: BodyParagraphAcquisitionInput): void;
 }
 
 export interface FollowingBodyBlockMeasurement {
@@ -351,6 +350,9 @@ export interface BodyLayoutSession {
   /** B1 note acquisition. Optional only for synthetic body-only kernels. */
   layoutNotes?(request: NoteLayoutAcquisitionInput): readonly NoteLayout[];
   measureFollowingBlock(request: FollowingBodyBlockMeasurementInput): FollowingBodyBlockMeasurement;
+  /** A look-ahead that can acquire flowless marks; a kernel without one
+   * measures following blocks against committed state only. */
+  openFollowingBlockLookahead?(): FollowingBlockLookahead;
   prescanPageAnchors?(request: PageAnchorPrescanInput): BodyFlowRegistryDeltaPt | null;
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;

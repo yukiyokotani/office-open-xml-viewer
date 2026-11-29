@@ -111,6 +111,19 @@ describe('a vanished paragraph mark that anchors only a floating VML shape', () 
   });
 });
 
+describe('a vanished framed paragraph mark that anchors only a floating VML shape', () => {
+  it('paints no list marker, border or shading of its own, and still paints the shape', () => {
+    const decoration = '<w:framePr w:w="2000" w:h="400" w:hAnchor="page" w:vAnchor="page" w:x="1440" w:y="7200"/>'
+      + '<w:pBdr><w:top w:val="single" w:sz="8" w:space="1" w:color="FF0000"/></w:pBdr>'
+      + '<w:shd w:val="clear" w:fill="FFFF00"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    const empty = observe('', decoration);
+    const anchored = observe(VML_RECT, decoration);
+    expect(empty.painted).toEqual(['text:After']);
+    expect(anchored.painted).toEqual(empty.painted);
+    expect(anchored.drawings).toBe(empty.drawings + 1);
+  });
+});
+
 describe('a paragraph that holds only a floating shape and has a bar tab stop', () => {
   const barTab = '<w:tabs><w:tab w:val="bar" w:pos="2880"/></w:tabs>';
   it.each([['a vanished', true], ['an ordinary', false]])('paints no bar-tab rule with %s mark, as its empty paragraph', (_kind, vanish) => {

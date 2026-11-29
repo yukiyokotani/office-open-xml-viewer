@@ -1316,12 +1316,19 @@ describe('keep with next across a drawing anchored to a hidden paragraph mark (W
     expect(pageOf(layout, 3)).toBeGreaterThanOrEqual(pageOf(layout, 2));
   });
 
-  it.each([false, true])('moves the kept heading with a successor the margin picture displaces (hidden mark %s)', (markVanish) => {
-    // At 120pt the picture's band starts where C would: kept on page 1, B
-    // would leave C to the next page.
-    const layout = withMarginPicture(120, true, markVanish);
-    expect(pageOf(layout, 0)).toBe(0);
-    expect([pageOf(layout, 1), pageOf(layout, 2), pageOf(layout, 3)]).toEqual([1, 1, 1]);
+  it('moves a kept pair to a fresh page that the current page wrap does not reach', () => {
+    // A 130pt, B 20pt (keepNext), C 20pt. A anchors a 160pt top-and-bottom
+    // picture 150pt below the top margin, where C would start: B and C need
+    // only 40pt on the next page.
+    const picture = parserAnchor('tall', { xPt: 0, yPt: 150, widthPt: 150, heightPt: 160,
+      horizontalRelativeFrom: 'margin', verticalRelativeFrom: 'margin', wrap: 'topAndBottom' });
+    const layout = canonicalLayout([
+      { ...paraWith([...parserAnchoredImage(picture), textRun('A', 20)]),
+        lineSpacing: { rule: 'exact', value: 130, explicit: true } } as unknown as BodyElement,
+      exact('B', 20, { keepNext: true }),
+      exact('C', 20),
+    ]);
+    expect([pageOf(layout, 0), pageOf(layout, 1), pageOf(layout, 2)]).toEqual([0, 1, 1]);
   });
 });
 

@@ -1677,7 +1677,11 @@ function measureBodyParagraphEntry(
   setBodyAcquisitionLocation(services, state, sessionState, request.location);
   const paragraph = sourceElement(dependencies.source, request.input.source);
   if (paragraph.type !== 'paragraph') throw new Error('Paragraph source kind mismatch');
-  if (paragraph.framePr) {
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark forms no frame of its
+  // own (§17.3.1.11): it paints nothing but its drawings, as an empty
+  // vanished framed mark paints nothing.
+  const flowless = isFlowlessMark(request.input);
+  if (paragraph.framePr && !flowless) {
     if (request.continuation.boundary !== null) {
       throw new Error('Body frame acquisition cannot continue across flow regions');
     }
@@ -1818,7 +1822,6 @@ function measureBodyParagraphEntry(
   const { measured } = acquired;
   // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark (isFlowlessMark) is
   // acquired as any paragraph, its drawings included; its line takes no flow.
-  const flowless = isFlowlessMark(request.input);
   const layout = flowless ? flowlessMarkLayout(acquired.layout) : acquired.layout;
   const markOnLineGrid =
     measured.markOnly && resolveBodyParagraphLayoutContext(candidate, paragraph).lineGrid.active;
@@ -2203,17 +2206,14 @@ function flowlessMarkLayout(layout: ParagraphLayout): ParagraphLayout {
   });
 }
 
-/** WORD_ANCHOR_HOST_NO_LINE_METRIC: a scratch session in which the drawings of
- * the flowless marks before a measured block are acquired as pagination
- * acquires them (at their flow positions, before the block), so a look-ahead
- * measures the block against their wrap. Committed state is untouched. */
-function withPrecedingFlowlessMarks(
+/** A look-ahead session over a scratch copy of the body acquisition state:
+ * flowless marks acquired into it register their drawings there, once, and
+ * its following-block measurements see them. Committed state is untouched. */
+function openFollowingBodyBlockLookahead(
   context: BodySessionDependencies,
-  request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
-): BodySessionDependencies {
-  const marks = request.precedingFlowlessMarks ?? [];
-  if (marks.length === 0) return context;
-  const scratch: BodySessionDependencies = {
+): ReturnType<NonNullable<BodyLayoutSession['openFollowingBlockLookahead']>> {
+  let scratch: BodySessionDependencies | undefined;
+  const scratchContext = (): BodySessionDependencies => scratch ??= {
     ...context,
     state: {
       ...context.state,
@@ -2224,24 +2224,22 @@ function withPrecedingFlowlessMarks(
     },
     sessionState: { ...context.sessionState },
   };
-  for (const mark of marks) {
-    const acquired = measureBodyParagraphEntry(scratch, {
-      input: mark.input,
-      location: mark.location,
-      availableInlineExtentPt: mark.location.availableBounds.widthPt,
-      suppressSpaceBefore: true,
-      continuation: Object.freeze({ boundary: null }),
-    });
-    if (acquired.flowRegistryDelta) commitBodyFlowRegistryDelta(scratch, acquired.flowRegistryDelta);
-  }
-  return scratch;
+  return Object.freeze({
+    measureFollowingBlock: (request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0]) =>
+      measureFollowingBodyBlock(scratch ?? context, request),
+    acquireFlowlessMark: (request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0]) => {
+      if (!isFlowlessMark(request.input)) throw new Error('Look-ahead acquisition requires a flowless mark');
+      const target = scratchContext();
+      const acquired = measureBodyParagraphEntry(target, request);
+      if (acquired.flowRegistryDelta) commitBodyFlowRegistryDelta(target, acquired.flowRegistryDelta);
+    },
+  });
 }
 
 function measureFollowingBodyBlock(
-  sessionContext: BodySessionDependencies,
+  context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
 ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
-  const context = withPrecedingFlowlessMarks(sessionContext, request);
   const {
     dependencies,
     services,
@@ -2313,7 +2311,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      flowless || request.suppressSpaceBefore === true,
+      flowless,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
@@ -3303,6 +3301,9 @@ function openConcreteBodyLayoutSession(
       request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
       return measureFollowingBodyBlock(sessionDependencies, request);
+    },
+    openFollowingBlockLookahead() {
+      return openFollowingBodyBlockLookahead(sessionDependencies);
     },
     prescanPageAnchors(
       request: Parameters<NonNullable<BodyLayoutSession['prescanPageAnchors']>>[0],
