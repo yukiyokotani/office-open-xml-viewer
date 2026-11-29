@@ -2715,9 +2715,8 @@ fn parse_comments_with_extended(
 
 /// Parse word/footnotes.xml or word/endnotes.xml into a list of notes, each
 /// carrying its full block-level content (ECMA-376 §17.11.2 / §17.11.10).
-/// Excludes the reserved entries — separator (id="-1") and
-/// continuationSeparator (id="0") — and any note declared
-/// `w:type="separator" | "continuationSeparator" | "continuationNotice"`.
+/// Retains the selected separator and continuation separator separately
+/// from numbered notes, excluding all special notes from numbering.
 /// Note content is parsed with the document's styles + numbering so the
 /// FootnoteText/EndnoteText style and the `<w:footnoteRef/>` auto-number marker
 /// resolve correctly; the note part's own relationships supply media.
@@ -2749,7 +2748,9 @@ fn parse_notes(
         return Default::default();
     };
     let mut out = Vec::new();
-    let mut selected_stories = SelectedNoteSeparators::default();
+    let mut separator = None;
+    let mut note_shapes = Vec::new();
+    let mut continuation_separator = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
     }) {
@@ -2762,49 +2763,23 @@ fn parse_notes(
             note_type.as_deref(),
             Some("separator") | Some("continuationSeparator") | Some("continuationNotice")
         );
-        // ECMA-376 §17.11.3/.9: only document-listed special stories load.
-        // Absence is not a selected empty paragraph: leave metadata absent so
-        // the existing default-rule policy applies. Normal numbered notes do
-        // not require this list and continue through the ordinary note path.
-        let selected = !special_references.is_empty()
-            && (is_special || (id == "-1" && note_type.is_none()))
-            && note_id_value(&id).is_some_and(|value| special_references.contains(&value));
-        // ECMA-376 §17.11.1/.23: selected stories define their marker kind.
-        // Observed Word behavior: an explicitly empty story prints without the
-        // default rule; a missing reserved story still uses it. Limit the
-        // empty case to a single bare paragraph, as observed in Word controls.
-        // Every supported selected story keeps its effective paragraph for
-        // line measurement, including bare stories with inherited properties.
-        // §17.11.3/.9 selected separators are paragraph stories even when
-        // they author no pPr: their line height still inherits from styles.
-        // Prefer retained paragraph metrics over the absent-story scalar fallback.
-        let mut story = || {
-            selected_note_separator_paragraph(
-                n,
-                style_map,
-                num_map,
-                &local_media_map,
-                &local_chart_map,
-                &local_rel_map,
-                theme,
-            )
-            .map_or_else(
-                || (reserved_note_separator_mark(n), None),
-                |(mark, paragraph)| (Some(mark), Some(Box::new(paragraph))),
-            )
+        let role = match note_type.as_deref() {
+            Some("separator") => Some((&mut separator, "-1")),
+            Some("continuationSeparator") => Some((&mut continuation_separator, "0")),
+            None if id == "-1" => Some((&mut separator, "-1")),
+            _ => None,
         };
-        if selected && note_type.as_deref() == Some("continuationSeparator") {
-            (
-                selected_stories.continuation_separator,
-                selected_stories.continuation_separator_paragraph,
-            ) = story();
-        } else if selected
-            && (note_type.as_deref() == Some("separator") || (id == "-1" && note_type.is_none()))
-        {
-            (
-                selected_stories.separator,
-                selected_stories.separator_paragraph,
-            ) = story();
+        if let Some((slot, implicit_id)) = role {
+            if let Some(value) = note_id_value(&id) {
+                // ECMA-376 §17.11.3/.9 lists special stories by ID. The
+                // word-note-separator-off-grid controls also load the typed
+                // conventional -1/0 stories without a listing. An explicit
+                // selection takes precedence when both definitions exist.
+                let implicit = slot.is_none() && note_type.is_some() && value == implicit_id;
+                if special_references.contains(&value) || implicit {
+                    *slot = Some(n);
+                }
+            }
         }
         if id.is_empty() || id == "-1" || id == "0" || is_special {
             continue;
@@ -2835,18 +2810,47 @@ fn parse_notes(
             } else {
                 Vec::new()
             };
-            selected_stories
-                .note_shapes
-                .push(crate::types::NoteShapeGroupWire {
-                    kind: element_name.to_string(),
-                    id: id.clone(),
-                    runs,
-                    run_revisions,
-                });
+            note_shapes.push(crate::types::NoteShapeGroupWire {
+                kind: element_name.to_string(),
+                id: id.clone(),
+                runs,
+                run_revisions,
+            });
         }
         out.push(crate::types::DocxNote { id, content });
     }
-    (out, selected_stories)
+    // §17.11.1/.23: the selected story defines the mark. A bare paragraph
+    // keeps its inherited line metrics and contributes no rule ink.
+    let mut story = |node| {
+        let Some(node) = node else {
+            return (None, None);
+        };
+        selected_note_separator_paragraph(
+            node,
+            style_map,
+            num_map,
+            &local_media_map,
+            &local_chart_map,
+            &local_rel_map,
+            theme,
+        )
+        .map_or_else(
+            || (reserved_note_separator_mark(node), None),
+            |(mark, paragraph)| (Some(mark), Some(Box::new(paragraph))),
+        )
+    };
+    let (separator, separator_paragraph) = story(separator);
+    let (continuation_separator, continuation_separator_paragraph) = story(continuation_separator);
+    (
+        out,
+        SelectedNoteSeparators {
+            separator,
+            continuation_separator,
+            separator_paragraph,
+            continuation_separator_paragraph,
+            note_shapes,
+        },
+    )
 }
 
 /// Whether a run is an absolutely positioned VML drawing (shape, picture or
@@ -2988,7 +2992,7 @@ struct SelectedNoteSeparators {
     continuation_separator_paragraph: Option<Box<DocParagraph>>,
 }
 
-/// The closed single-paragraph class of a listed story (§17.11.3/.9):
+/// The closed single-paragraph class of a selected separator story:
 /// a bare empty `w:p`, or a paragraph holding optional `w:pPr` and one run
 /// of optional `w:rPr` plus one
 /// §17.11.23/§17.11.1 mark. Its effective paragraph (style cascade, §17.3.1.33
@@ -3048,18 +3052,20 @@ fn selected_note_separator_paragraph(
     } else {
         return None;
     };
-    let parsed = parse_paragraph_with_diagnostics(
-        paragraph,
-        style_map,
-        num_map,
-        media_map,
-        chart_map,
-        rel_map,
-        theme,
-        None,
-        &mut FieldState::default(),
-        &mut Vec::new(),
-    );
+    let parsed = num_map.with_isolated_counters(|num_map| {
+        parse_paragraph_with_diagnostics(
+            paragraph,
+            style_map,
+            num_map,
+            media_map,
+            chart_map,
+            rel_map,
+            theme,
+            None,
+            &mut FieldState::default(),
+            &mut Vec::new(),
+        )
+    });
     if !parsed.runs.is_empty()
         || parsed.numbering.is_some()
         || parsed.frame_pr.is_some()
@@ -3238,21 +3244,19 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn projects_only_document_listed_special_stories_without_losing_numbered_notes() {
+    fn projects_listed_and_conventional_special_stories_without_losing_numbered_notes() {
         use crate::types::NoteSeparatorMark::{Full, Short};
-        for (properties, foot, continuation, end) in [
-            (None, None, None, None),
+        for (properties, foot, end) in [
+            (None, None, None),
             (
                 Some(
                     r#"<w:footnotePr><w:footnote w:id="42"/><w:footnote w:id="0"/></w:footnotePr>"#,
                 ),
                 Some(Short),
-                Some(Full),
                 None,
             ),
             (
                 Some(r#"<w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
-                None,
                 None,
                 Some(Full),
             ),
@@ -3260,7 +3264,6 @@ mod note_separator_tests {
                 Some(
                     r#"<w:footnotePr><x:footnote w:id="42"/><w:compat><w:footnote w:id="0"/></w:compat></w:footnotePr><w:compat><w:endnotePr><w:endnote w:id="42"/></w:endnotePr></w:compat>"#,
                 ),
-                None,
                 None,
                 None,
             ),
@@ -3273,11 +3276,69 @@ mod note_separator_tests {
             let settings = document.note_layout_settings.unwrap_or_default();
             assert_eq!(settings.footnote_separator, foot, "{properties:?}");
             assert_eq!(
-                settings.footnote_continuation_separator, continuation,
+                settings.footnote_continuation_separator,
+                Some(Full),
                 "{properties:?}"
             );
             assert_eq!(settings.endnote_separator, end, "{properties:?}");
+            assert_eq!(
+                settings.endnote_continuation_separator,
+                Some(Short),
+                "{properties:?}"
+            );
         }
+    }
+
+    #[test]
+    fn listed_separator_takes_precedence_over_conventional_id_in_either_order() {
+        use crate::types::NoteSeparatorMark::Full;
+        let implicit = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+        let listed = r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
+        for stories in [format!("{implicit}{listed}"), format!("{listed}{implicit}")] {
+            let document = selected_note_package(
+                Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
+                crate::xml_util::W_NS,
+                "42",
+                Some(&stories),
+            );
+            assert_eq!(
+                document.note_layout_settings.unwrap().footnote_separator,
+                Some(Full)
+            );
+        }
+    }
+
+    #[test]
+    fn rejecting_a_numbered_separator_preserves_live_list_counters() {
+        let namespace = crate::xml_util::W_NS;
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{namespace}">
+                <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            </w:numbering>"#
+        );
+        let media = HashMap::new();
+        let mut numbers = NumberingMap::parse(&numbering, &media);
+        assert_eq!(numbers.advance(1, 0), 1);
+        let separator = format!(
+            r#"<w:footnote xmlns:w="{namespace}" w:type="separator" w:id="-1">
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+                    <w:r><w:separator/></w:r>
+                </w:p>
+            </w:footnote>"#
+        );
+        let separator = roxmltree::Document::parse(&separator).unwrap();
+        assert!(selected_note_separator_paragraph(
+            separator.root_element(),
+            &StyleMap::parse(""),
+            &mut numbers,
+            &media,
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+        )
+        .is_none());
+        assert_eq!(numbers.advance(1, 0), 2);
     }
 
     #[test]

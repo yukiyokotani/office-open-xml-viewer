@@ -440,8 +440,8 @@ pub struct NoteLayoutSettingsWire {
     /// note order. Only notes referenced from the main story contribute.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub note_shapes: Vec<NoteShapeGroupWire>,
-    /// Ordinary DOCX producer only: the effective paragraph of a document-
-    /// listed (§17.11.3/.9) separator story whose one paragraph holds its
+    /// Ordinary DOCX producer only: the effective paragraph of a selected
+    /// separator story whose one paragraph holds its
     /// §17.11.23/§17.11.1 mark run, or is bare and empty. Present with a
     /// matching Short/Full/None mark above. Layout measures inherited and
     /// authored spacing and line facts (§17.3.1.33); no pPr does not mean zero

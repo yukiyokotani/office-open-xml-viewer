@@ -366,7 +366,7 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
       /** Each moved run's revision, aligned with runs. */
       __runRevisions?: readonly unknown[];
     }>[];
-    /** Ordinary DOCX producer only: effective paragraphs of listed separator
+    /** Ordinary DOCX producer only: effective paragraphs of selected separator
      * stories; see SelectedNoteSeparatorParagraphsInput. */
     footnoteSeparatorParagraph?: DocParagraph;
     footnoteContinuationSeparatorParagraph?: DocParagraph;
