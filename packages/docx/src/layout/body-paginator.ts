@@ -1317,19 +1317,16 @@ function* paginateBodyPassSteps(
   // WORD_FOOTNOTE_BENEATH_TEXT: the sections whose footnotes follow the text.
   // A document position (another producer) applies to every section.
   const sectionFootnotePositions = input.noteLayoutSettings?.sectionFootnotePositions;
-  const documentBeneathText = sectionFootnotePositions === undefined
-    && input.noteLayoutSettings?.footnotePosition === 'beneathText';
-  {
+  const documentPosition = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
+  if (sectionFootnotePositions !== undefined || documentPosition !== 'pageBottom') {
     const sections = [input.initialSection, ...input.sequence.flatMap((entry) =>
       entry.kind === 'begin-section' ? [entry.section] : [])];
-    const documentPosition = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
     const positions = new Map(sections.map((section, index) => [section.sectionOccurrenceId,
       sectionFootnotePositions === undefined ? documentPosition : sectionFootnotePositions[index] ?? 'pageBottom']));
     sessionFootnotePositions.set(session, positions);
-    if (sectionFootnotePositions || documentBeneathText) {
-      sessionBeneathTextSections.set(session, new Set([...positions].flatMap(([id, position]) =>
-        position === 'beneathText' ? [id] : [])));
-    }
+    const beneathText = new Set([...positions].flatMap(([id, position]) =>
+      position === 'beneathText' ? [id] : []));
+    if (beneathText.size > 0) sessionBeneathTextSections.set(session, beneathText);
   }
   reserveSession = session;
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
@@ -6033,35 +6030,28 @@ function composeBodyPaginationResult(
   // diagnosed with the position of the section holding its reference (a
   // continued note keeps its reference's section from an earlier page).
   const positions = sessionFootnotePositions.get(pass.session);
-  const referenceSections = new Map<string, string>();
-  for (const page of pageStories.pages) {
-    const regionOf = (flowDomainId: string) => page.sectionRegions
-      .find((region) => region.flowDomainIds.includes(flowDomainId))?.sectionOccurrenceId;
-    const visit = (node: PaintNode, sectionOccurrenceId: string | undefined) => {
-      if (node.kind === 'paragraph') {
-        for (const line of node.lines) {
-          for (const placement of line.placements) {
-            const reference = 'noteReference' in placement ? placement.noteReference : undefined;
-            if (reference?.kind === 'footnote' && sectionOccurrenceId !== undefined && !referenceSections.has(reference.id)) {
-              referenceSections.set(reference.id, sectionOccurrenceId);
-            }
-          }
-        }
-      } else if (node.kind === 'table') {
-        for (const row of node.rows) for (const cell of row.cells) {
-          for (const block of cell.blocks) visit(block.layout, sectionOccurrenceId);
+  const unsupportedPositions = new Set<string>();
+  const unsupported = (position: string) => position !== 'pageBottom' && position !== 'beneathText';
+  if (positions && [...positions.values()].some(unsupported) && pass.footnoteLayoutsByPage.size > 0) {
+    const referenceSections = new Map<string, string>();
+    for (const page of pageStories.pages) {
+      const sectionByFlow = new Map(page.sectionRegions.flatMap((region) =>
+        region.flowDomainIds.map((id) => [id, region.sectionOccurrenceId] as const)));
+      for (const block of page.layers.body) {
+        const section = sectionByFlow.get(block.flowDomainId);
+        if (section === undefined || (block.kind !== 'paragraph' && block.kind !== 'table')) continue;
+        for (const id of footnoteIdsInRetainedSlice(block)) {
+          if (!referenceSections.has(id)) referenceSections.set(id, section);
         }
       }
-    };
-    for (const node of page.layers.body) visit(node, regionOf(node.flowDomainId));
-  }
-  const unsupportedPositions = new Set<string>();
-  for (const page of pageStories.pages) {
-    for (const note of page.layers.notes) {
-      if (note.kind !== 'note' || note.source.story !== 'footnote') continue;
-      const section = referenceSections.get(note.source.storyInstance) ?? page.sectionRegions.at(-1)?.sectionOccurrenceId;
-      const position = (section && positions?.get(section)) ?? noteLayoutSettings.footnotePosition;
-      if (position !== 'pageBottom' && position !== 'beneathText') unsupportedPositions.add(position);
+    }
+    for (const page of pageStories.pages) {
+      for (const note of page.layers.notes) {
+        if (note.kind !== 'note' || note.source.story !== 'footnote') continue;
+        const section = referenceSections.get(note.source.storyInstance) ?? page.sectionRegions.at(-1)?.sectionOccurrenceId;
+        const position = (section && positions.get(section)) ?? noteLayoutSettings.footnotePosition;
+        if (unsupported(position)) unsupportedPositions.add(position);
+      }
     }
   }
   if (beneathTextColumnBandFallbacks.has(pass.session)) unsupportedPositions.add('beneathText');
