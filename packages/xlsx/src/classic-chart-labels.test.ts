@@ -154,3 +154,10 @@ it('paints chart axis numbers using the supplied regional format', () => {
   expect(paint(xml, 'de-DE').textCalls.map(call => call.text)).toContain('1.234,50');
   expect(paint(xml, 'fr-FR').textCalls.map(call => call.text)).toContain('1\u202f234,50');
 });
+
+
+it('paints a date axis using the section locale instead of the workbook locale', () => {
+  const xml = classicChart([46_351, 46_352], [1, 2], { dateUnits: dateUnits(1) })
+    .replace('formatCode="General"', 'formatCode="[$-fr-FR]dddd"');
+  expect(paint(xml, 'de-DE').textCalls.map(call => call.text)).toEqual(expect.arrayContaining(['mercredi', 'jeudi']));
+});

@@ -45,6 +45,7 @@ export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()
   const pending: unknown[] = [chart];
   const seen = new Set<object>();
   const formatArrays = new Set<unknown[]>();
+  const formatCodes = new Set<string>();
   while (pending.length) {
     const value = pending.pop();
     if (value === null || typeof value !== 'object' || seen.has(value) || ArrayBuffer.isView(value)) continue;
@@ -65,8 +66,18 @@ export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()
         if (CHART_FACE_KEY.test(key)) continue;
         texts.push(child);
         if (!formatArray && !FORMAT_KEY.test(key)) continue;
-        for (const section of splitFormatSections(child)) {
-          if (isDateFormatSection(section)) texts.push(...excelDateTimeSectionNameTexts(section));
+        const sectionLocales = CHART_SECTION_FORMAT_KEY.test(key)
+          ? formatSectionLocales(record, `__${key.slice(0, -4)}Locales`)
+          : undefined;
+        if (!sectionLocales?.length) {
+          if (formatCodes.has(child)) continue;
+          formatCodes.add(child);
+        }
+        const sections = splitFormatSections(child);
+        for (const [index, section] of sections.entries()) {
+          if (isDateFormatSection(section)) {
+            texts.push(...excelDateTimeSectionNameTexts(section, locale, sectionLocales?.[index]));
+          }
         }
       } else if (child !== null && typeof child === 'object') {
         if (Array.isArray(child) && /^__(?:catAxisFormat|valAxisFormat|format|percentFormat)Locales$/.test(key)) {
@@ -116,6 +127,7 @@ const METAFILE_PATH = /\.(?:wmf|emf|wmz|emz)$/i;
 /** Keys holding a §18.8.30 format code: every ChartModel code field
  * (`*FormatCode`, `*FormatCodes`, `formatCode` of a number-format object). */
 const FORMAT_KEY = /format/i;
+const CHART_SECTION_FORMAT_KEY = /^(?:catAxisFormat|valAxisFormat|format|percentFormat)Code$/;
 
 /** Keys naming a face (core chart-font-sources CHART_FACE_KEY): not painted. */
 const CHART_FACE_KEY = /^(?:fontFace|[A-Za-z]+FontFace|themeMajorFontLatin|themeMinorFontLatin)$/;

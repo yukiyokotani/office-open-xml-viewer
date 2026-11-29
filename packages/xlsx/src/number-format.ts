@@ -581,16 +581,18 @@ export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs
   let complete = true;
   const separatorTexts = numberSymbolTexts(numberFormatSymbols(undefined, regionalFormat));
   const ofCode = new Map<string, readonly string[]>();
-  const codeTexts = (code: string): readonly string[] => {
-    let texts = ofCode.get(code);
+  const codeTexts = (code: string, locales?: ReturnType<typeof formatSectionLocales>): readonly string[] => {
+    let texts = locales?.length ? undefined : ofCode.get(code);
     if (!texts) {
       // `.` and `,` in the code paint the regional format's separators.
       const list = [code, ...separatorTexts];
-      for (const section of splitFormatSections(code)) {
-        if (isDateFormatSection(section)) list.push(...excelDateTimeSectionNameTexts(section));
+      for (const [index, section] of splitFormatSections(code).entries()) {
+        const locale = locales?.[index];
+        if (locale) list.push(...numberSymbolTexts(numberFormatSymbols(locale, regionalFormat)));
+        if (isDateFormatSection(section)) list.push(...excelDateTimeSectionNameTexts(section, regionalFormat, locale));
       }
       texts = Object.freeze(list);
-      ofCode.set(code, texts);
+      if (!locales?.length) ofCode.set(code, texts);
     }
     return texts;
   };
@@ -613,18 +615,15 @@ export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs
   };
   const ofLocalizedFormat = new Map<NumFmt, readonly string[]>();
   const formatTexts = (format: NumFmt | undefined, id: number): readonly string[] => {
-    const texts = format?.formatCode ? codeTexts(format.formatCode) : builtinTexts(id);
+    if (!format?.formatCode) return builtinTexts(id);
     const locales = formatSectionLocales(format);
-    if (!format || !locales?.length) return texts;
-    let localized = ofLocalizedFormat.get(format);
-    if (!localized) {
-      localized = Object.freeze([
-        ...texts,
-        ...locales.flatMap(locale => locale ? numberSymbolTexts(numberFormatSymbols(locale, regionalFormat)) : []),
-      ]);
-      ofLocalizedFormat.set(format, localized);
+    if (!locales?.length) return codeTexts(format.formatCode);
+    let texts = ofLocalizedFormat.get(format);
+    if (!texts) {
+      texts = codeTexts(format.formatCode, locales);
+      ofLocalizedFormat.set(format, texts);
     }
-    return localized;
+    return texts;
   };
   const cellXfs = (styles.cellXfs ?? []).map((xf) => {
     const id = xf.numFmtId ?? 0;

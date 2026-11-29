@@ -73,26 +73,28 @@ export function formatSectionLocales(
   return Array.isArray(locales) ? locales : undefined;
 }
 
-let localeParts: { key: string | undefined; language: string } | undefined;
+let localeParts: { key: string; language: string } | undefined;
 
-/** A language tag uses Intl's default for that language. A country-only
- * ODF style uses the fallback language (ODF Part 3 §19.351). Standalone calls default to
- * the calling realm’s regional format. */
-export function numberFormatSymbols(locale?: string | null, fallback = resolveRegionalFormat()): NumberSymbols {
-  if (!locale) return numberSymbols(fallback);
-  // Intl.NumberFormat resolves a bare language via the locale's default
-  // region (e.g. fr → fr-FR), independently of the host.
-  if (!locale.startsWith('-')) return numberSymbols(locale);
+/** A country-only ODF style uses the document's language (ODF Part 3 §19.351).
+ * Intl resolves a bare language using that language's default region. */
+export function resolveFormatSectionLocale(locale: string | null | undefined, fallback: string): string {
+  if (!locale) return fallback;
+  if (!locale.startsWith('-')) return locale;
   if (!localeParts || localeParts.key !== fallback) {
     let language = 'en';
     try {
-      language = new Intl.Locale(fallback).language;
+      language = new Intl.Locale(fallback).language ?? language;
     } catch {
-      // Use the default language for an invalid host tag.
+      // Use the default language for an invalid fallback tag.
     }
     localeParts = { key: fallback, language };
   }
-  return numberSymbols(localeParts.language + locale);
+  return localeParts.language + locale;
+}
+
+/** Standalone calls default to the calling realm’s regional format. */
+export function numberFormatSymbols(locale?: string | null, fallback = resolveRegionalFormat()): NumberSymbols {
+  return numberSymbols(resolveFormatSectionLocale(locale, fallback));
 }
 
 /** Group an ASCII integer digit run in threes with `group`. */

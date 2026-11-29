@@ -109,6 +109,38 @@ describe('ODS through the XLSX Node session', () => {
       .rejects.toThrow(TypeError);
   });
 
+  it('preserves an authored date language and uses the document locale when absent', async () => {
+    const dateFields = '<number:day-of-week number:style="long"/><number:text> </number:text>'
+      + '<number:month number:textual="true" number:style="long"/>';
+    const dateStyle = (name: string, locale: string) =>
+      `<number:date-style style:name="${name}" ${locale}>${dateFields}</number:date-style>`
+      + `<style:style style:name="ce${name}" style:family="table-cell" style:data-style-name="${name}"/>`;
+    const dateCell = (name: string) =>
+      `<table:table-cell table:style-name="ce${name}" office:value-type="date" office:date-value="2026-11-25"/>`;
+    const { text, workbook } = await open(buildOdsFixture({
+      automaticStyles: dateStyle('Tagged', 'number:language="fr"') + dateStyle('Untagged', ''),
+      body: '<table:table table:name="Dates"><table:table-row>'
+        + dateCell('Tagged') + dateCell('Untagged') + '</table:table-row></table:table>',
+    }), 'de-DE');
+    expect(text(0, 1, 1)).toBe('mercredi novembre');
+    expect(text(0, 1, 2)).toBe('Mittwoch November');
+    const formats = workbook.workbookIndex.styles.numFmts ?? [];
+    expect(formats).toContainEqual(expect.objectContaining({ __sectionLocales: ['fr'] }));
+    expect(formats.every(format => !format.formatCode?.includes('[$-fr'))).toBe(true);
+  });
+
+  it('uses English names for a country-only date style with an undetermined document language', async () => {
+    const { text } = await open(buildOdsFixture({
+      automaticStyles: '<number:date-style style:name="D" number:country="CA">'
+        + '<number:month number:textual="true" number:style="long"/></number:date-style>'
+        + '<style:style style:name="ce" style:family="table-cell" style:data-style-name="D"/>',
+      body: '<table:table table:name="Dates"><table:table-row>'
+        + '<table:table-cell table:style-name="ce" office:value-type="date" office:date-value="2026-11-25"/>'
+        + '</table:table-row></table:table>',
+    }), 'und');
+    expect(text(0, 1, 1)).toBe('November');
+  });
+
   it('displays every value type through its data style, with huge repeats kept as runs', async () => {
     const cellStyles = ['N2', 'P1', 'D1', 'T1', 'C1']
       .map(n => `<style:style style:name="ce${n}" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="${n}"/>`).join('');
