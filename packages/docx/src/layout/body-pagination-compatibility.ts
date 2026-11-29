@@ -38,7 +38,7 @@ export const WORD_CONTINUOUS_SECTION_MARK_SPACING = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
   },
-  description: 'The retained body input projects the established continuous-section empty-mark spacing behavior into one mutually exclusive role before pagination. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #595, where Word and LibreOffice agree; no ECMA-376 or Microsoft note covers it.',
+  description: 'ECMA-376 §17.6.22 defines continuous section starts and §17.3.1.33 defines paragraph spacing. Neither defines empty section-mark height. Windows Word for Microsoft 365 (mode 15) border-matrix and section-matrix controls collapse the plain empty paragraph carrying sectPr even with positive space-before and zero space-after. The preceding paragraph keeps its spacing and full bottom-border reservation. The mark collapses at a continuous transition between horizontal sections with the same physical page size, from one column to one or two, with an empty or visible preceding paragraph and with unequal before margins. A nonzero mark space-after can affect incoming paragraph spacing and retains the existing path. Other modes, incompatible page frames, and paragraphs with authored decorations or other flow controls retain the previous section-mark rules.',
 });
 
 export const WORD_CONTEXTUAL_SPACING_PER_SIDE = defineCompatibilityRule({
@@ -498,6 +498,8 @@ export function wordEmptyKeepNextBridgesSuccessor(input: Readonly<{
 export function wordContinuousSectionRole(
   sequence: readonly BodyLayoutSequenceEntryFor<Readonly<{ startType: string }>>[],
   index: number,
+  compat: Pick<DocxCompatProfile, 'continuousSectionCollapsesSpacedMark' | 'additiveParagraphGap'>,
+  sharesHorizontalPage: boolean,
 ): BodyParagraphSourceInput['continuousSectionRole'] {
   const entry = sequence[index];
   if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return undefined;
@@ -506,8 +508,18 @@ export function wordContinuousSectionRole(
   const suppressBefore = entry.block.inkless === true
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
-  if (suppressBefore && entry.block.spaceBeforePt === 0) return 'collapse-mark';
-  if (suppressBefore) return 'suppress-before';
+  if (suppressBefore) {
+    const mark = entry.block;
+    const collapsesSpacedMark = compat.continuousSectionCollapsesSpacedMark
+      && !compat.additiveParagraphGap
+      && sharesHorizontalPage
+      && mark.plainEmptyMark === true
+      && mark.spaceBeforePt > 0
+      && mark.spaceAfterPt === 0
+      && !mark.pageBreakBefore && !mark.keepNext && !mark.keepLines
+      && !mark.contextualSpacing;
+    return mark.spaceBeforePt === 0 || collapsesSpacedMark ? 'collapse-mark' : 'suppress-before';
+  }
   return entry.block.inkless === true
     && next?.kind === 'body-block'
     && next.block.kind === 'paragraph'

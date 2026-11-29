@@ -129,8 +129,14 @@ describe('DocxCompatProfile', () => {
   it('reproduces every previous gate expression', () => {
     for (const settings of settingsCases()) {
       const profile = buildDocxCompatProfile(settings);
-      const { latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang, ...booleans } = profile;
+      const {
+        latinInterwordXavgFloor: _xavg,
+        cjkClosingMarkHangProfile: _hang,
+        continuousSectionCollapsesSpacedMark,
+        ...booleans
+      } = profile;
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
+      expect(continuousSectionCollapsesSpacedMark).toBe(settings.compatibilityMode === 15);
       expect(Object.isFrozen(profile)).toBe(true);
       for (const explicit of [false, true]) {
         expect(wordLatinInterwordXavgFloorApplies(profile, explicit), JSON.stringify(settings))

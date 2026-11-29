@@ -47,6 +47,8 @@ export interface DocxCompatProfile {
    * @compatRule word-continuous-section-footnote-page
    */
   readonly continuousSectionKeepsFootnotePage: boolean;
+  /** @compatRule word-continuous-section-mark-spacing */
+  readonly continuousSectionCollapsesSpacedMark: boolean;
   /**
    * `w:compat/w:footnoteLayoutLikeWW8` was authored true.
    * @compatSetting ECMA-376 Part 4 §14.8.3.20
@@ -290,6 +292,7 @@ export function buildDocxCompatProfile(
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     continuousSectionKeepsFootnotePage: mode15,
+    continuousSectionCollapsesSpacedMark: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,
     additiveParagraphGap: flag(settings?.doNotUseHtmlParagraphAutoSpacing),

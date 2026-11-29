@@ -2984,6 +2984,7 @@ function* paginateBodyPassSteps(
               : nextEntry.block;
             let suppressSpaceBefore = false;
             if (nextBlock.kind === 'paragraph') {
+              if (nextBlock.continuousSectionRole === 'collapse-mark') continue;
               if (nextBlock.pageBreakBefore) break;
               const previousAfterPt = previousKeepParagraph.spaceAfterPt;
               const suppressBefore = nextBlock.continuousSectionRole === 'suppress-before';

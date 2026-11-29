@@ -1151,6 +1151,11 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       return [anchorOccurrenceKey(source, acquisition.occurrenceId)];
     }),
   )]);
+  const plainEmptyMark = paragraph.runs.length === 0 && !paragraphHasUnavailableDrawing(paragraph)
+    && !paragraph.borders && !paragraph.shading && !paragraph.numbering && !paragraph.framePr
+    && !paragraph.bookmarks?.length && !paragraph.commentMarks?.length
+    && paragraph.outlineLevel === undefined && !paragraph.endsAtHardBreak
+    && !paragraph.beforeAutospacing && !paragraph.afterAutospacing;
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
@@ -1166,6 +1171,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
     inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
+    ...(plainEmptyMark ? { plainEmptyMark: true as const } : {}),
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),

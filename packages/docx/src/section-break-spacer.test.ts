@@ -66,7 +66,7 @@ const MATCHING_SECTION_GEOMETRY = {
   headerDistance: 4, footerDistance: 4,
 };
 
-function docOf(body: BodyElement[]): DocxDocumentModel {
+function docOf(body: BodyElement[], compatibilityMode?: number): DocxDocumentModel {
   const section: SectionProps = {
     ...MATCHING_SECTION_GEOMETRY, titlePage: false, evenAndOddHeaders: false,
     // The final section (containing B) starts CONTINUOUS so the section break is
@@ -77,15 +77,16 @@ function docOf(body: BodyElement[]): DocxDocumentModel {
   return {
     section,
     body,
+    settings: compatibilityMode === undefined ? undefined : { compatibilityMode },
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: { 'Times New Roman': 'roman' },
   } as unknown as DocxDocumentModel;
 }
 
-async function baselineOf(body: BodyElement[], text: string): Promise<number> {
+async function baselineOf(body: BodyElement[], text: string, compatibilityMode?: number): Promise<number> {
   const { canvas, calls } = makeRecordingCanvas();
-  await renderDocumentToCanvas(docOf(body), canvas, 0, { dpr: 1, width: 400 });
+  await renderDocumentToCanvas(docOf(body, compatibilityMode), canvas, 0, { dpr: 1, width: 400 });
   const c = calls.find((k) => k.text === text);
   expect(c, `expected to paint ${text}`).toBeDefined();
   return (c as Call).y;
@@ -175,7 +176,7 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
   // NEW-a (isCollapsedContinuousSpacer): a continuous-section spacer with NO
   // space-before of its own renders NO paragraph-mark line box (sample-12 — Word
   // shows ONE blank line, not two, and the heading sits ~24pt higher). A spacer
-  // WITH a space-before keeps its box (sample-13). Reconstructed from Word's output.
+  // WITH a space-before keeps its box when compatibility mode is omitted.
   it('a zero-before continuous spacer drops its mark line; a non-zero-before one keeps it', async () => {
     const collapse: BodyElement[] = [
       para('A') as unknown as BodyElement,
@@ -218,5 +219,49 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     // A's 40pt space-after is dropped at the section-break run, so B does NOT move
     // down — it stays within rounding of the no-after case.
     expect(bBigAfter - bNoAfter).toBeCloseTo(0, 1);
+  });
+});
+
+describe('mode 15 plain continuous section marks with space-before', () => {
+  it.each([5, 22, 40])('collapses the section mark with %ipt before and keeps the heading border and the ordinary blank line', async (markBefore) => {
+    type Paragraph = Extract<BodyElement, { type: 'paragraph' }>;
+    const exact = (text: string, before = 0, after = 0): Paragraph => ({
+      ...para(text, before, after),
+      type: 'paragraph',
+      lineSpacing: { rule: 'exact', value: 12 },
+    });
+    const heading: Paragraph = {
+      ...exact('Heading', 0, 20),
+      borders: {
+        top: null, left: null, right: null, between: null,
+        bottom: { style: 'single', space: 10, width: 0.5, color: '000000' },
+      },
+    };
+    const sectionBreak = {
+      type: 'sectionBreak', kind: 'nextPage', geom: MATCHING_SECTION_GEOMETRY,
+    } as BodyElement;
+    const body = (endMark: Paragraph): BodyElement[] => [
+      heading, exact('', 22), endMark, sectionBreak, exact('Marker', 10),
+    ];
+    const probe = async (blocks: BodyElement[], mode: number) =>
+      await baselineOf(blocks, 'Marker', mode) - await baselineOf(blocks, 'Heading', mode);
+
+    // Word's exact-line controls measure 66.48pt for the 66.5pt ideal gap.
+    const mark = exact('', markBefore);
+    expect(await probe(body(mark), 15)).toBeCloseTo(66.5, 1);
+    expect(await probe(body(mark), 14)).toBeCloseTo(78.5, 1);
+    expect(await probe(body({ ...mark, shading: 'cccccc' }), 15)).toBeCloseTo(78.5, 1);
+    expect(await probe(body({ ...mark, spaceAfter: 12 }), 15)).toBeGreaterThan(66.5);
+  });
+
+  it('keeps a heading that fits before a collapsed section mark at the page bottom', async () => {
+    const body: BodyElement[] = [
+      { ...para('Filler'), type: 'paragraph', lineSpacing: { rule: 'exact', value: 560 } },
+      { ...para('Heading'), type: 'paragraph', keepNext: true, lineSpacing: { rule: 'exact', value: 12 } },
+      { ...para('', 22), type: 'paragraph', lineSpacing: { rule: 'exact', value: 12 } },
+      { type: 'sectionBreak', kind: 'nextPage', geom: MATCHING_SECTION_GEOMETRY } as BodyElement,
+      { ...para('Marker'), type: 'paragraph', lineSpacing: { rule: 'exact', value: 12 } },
+    ];
+    expect(await baselineOf(body, 'Heading', 15)).toBeGreaterThan(570);
   });
 });

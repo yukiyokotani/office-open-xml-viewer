@@ -374,6 +374,32 @@ describe('canonical body layout input', () => {
     ]);
   });
 
+  it('collapses a spaced section mark only between matching horizontal page frames', () => {
+    const roles = (incoming: Partial<SectionProps>) => {
+      const outgoing = finalSection();
+      const geometry = finalSection({ sectionStart: 'continuous', ...incoming });
+      const document = {
+        body: [
+          { ...paragraph('', 22), runs: [] },
+          { type: 'sectionBreak', kind: 'nextPage', geom: outgoing } as BodyElement,
+          paragraph('Next'),
+        ],
+        section: geometry,
+        settings: { compatibilityMode: 15 },
+        headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as DocxDocumentModel;
+      return createBodyLayoutInput(document).sequence.flatMap((entry) =>
+        entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+          ? [entry.block.continuousSectionRole]
+          : []);
+    };
+    expect(roles({})).toEqual(['collapse-mark', undefined]);
+    expect(roles({ pageWidth: 500 })).toEqual(['suppress-before', undefined]);
+    expect(roles({ textDirection: 'tbRl' })).toEqual(['suppress-before', undefined]);
+  });
+
   it('projects mutually exclusive collapsed-mark and drop-previous-after roles', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {

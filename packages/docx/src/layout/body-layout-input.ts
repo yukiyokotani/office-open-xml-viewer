@@ -14,6 +14,7 @@ import {
 } from './context.js';
 import type { SectionStartType, AuthoredBreak } from './paginator.js';
 import type { DocxCompatProfile } from './compat-profile.js';
+import { sectionWritingMode } from './coordinate-space.js';
 import { snapshotPlainData } from './plain-data.js';
 import {
   projectPageBackgroundLayoutInput,
@@ -153,6 +154,8 @@ export interface BodyParagraphSourceInput {
   readonly styleId: string | null;
   /** Source-level visibility used only for pagination look-ahead across unmeasured blocks. */
   readonly inkless?: boolean;
+  /** An empty mark with no paragraph decoration or content to retain at a section boundary. */
+  readonly plainEmptyMark?: true;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
   /** Mutually exclusive Word/LibreOffice section-mark spacing interop role. */
@@ -432,6 +435,17 @@ function sectionInput(
   });
 }
 
+function sectionsShareHorizontalPage(
+  previous: BodySectionLayoutInput,
+  next: BodySectionLayoutInput,
+): boolean {
+  if (sectionWritingMode(previous.context) !== 'horizontal-tb'
+    || sectionWritingMode(next.context) !== 'horizontal-tb') return false;
+  const a = sectionOwnerPhysicalPageExtent(previous.context, previous.pageLayout);
+  const b = sectionOwnerPhysicalPageExtent(next.context, next.pageLayout);
+  return a.widthPt === b.widthPt && a.heightPt === b.heightPt;
+}
+
 export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): BodyLayoutInput {
   const sections = new Map(acquired.sectionIndex.occurrences.map((occurrence) => [
     occurrence.sectionOccurrenceId,
@@ -448,13 +462,13 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     )),
   );
   const hiddenPageBreaks = wordHiddenParagraphPageBreakEntries(acquired.sequence);
-  // The spacing role depends only on the authored section start type, already
-  // present in the acquisition sequence. Resolve section owners and roles in
-  // one pass so no second body-sized sequence is retained transiently.
+  // Resolve section owners and spacing roles in the same pass.
+  let previousSection = initialSection;
   const sequence: BodyLayoutSequenceEntry[] = acquired.sequence.map((entry, index) => {
     if (entry.kind === 'begin-section') {
       const section = sections.get(entry.section.sectionOccurrenceId);
       if (!section) throw new Error(`Missing body section owner: ${entry.section.sectionOccurrenceId}`);
+      previousSection = section;
       return Object.freeze({ ...entry, section });
     }
     if (entry.kind === 'consume-source') {
@@ -463,7 +477,14 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
         : entry;
     }
     if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
-    const continuousSectionRole = wordContinuousSectionRole(acquired.sequence, index);
+    const next = acquired.sequence[index + 1];
+    const nextSection = acquired.compat.continuousSectionCollapsesSpacedMark
+      && entry.block.plainEmptyMark && entry.block.spaceBeforePt > 0
+      && next?.kind === 'begin-section' && next.section.startType === 'continuous'
+      ? sections.get(next.section.sectionOccurrenceId)
+      : undefined;
+    const continuousSectionRole = wordContinuousSectionRole(acquired.sequence, index, acquired.compat,
+      nextSection !== undefined && sectionsShareHorizontalPage(previousSection, nextSection));
     if (continuousSectionRole === undefined) return entry;
     return Object.freeze({
       ...entry,
