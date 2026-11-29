@@ -13,9 +13,9 @@ import { compatProfile } from '../test-support/compat-environment.test-support.j
 // The line-break invariant of language-parts.ts at the joins the text
 // service makes across §17.3.2.26 font slots: a registered-slot join
 // (one physical Latin face over ascii and highAnsi). Text without languages joins
-// there into one span and so one segment; different applied languages keep
-// the stretches' shaping apart (Canvas shapes one string in one `lang`), but
-// must not make the joined text two segments, which the line breaker would
+// there into one span and so one segment; a joined word crossing a
+// requested-language seam carries no Canvas language (bounded policy), so it
+// is exactly that untagged span, never two segments the line breaker would
 // fit and split differently.
 
 // Advances per glyph: `widths` by the applied Canvas language (6pt otherwise).
@@ -79,6 +79,11 @@ function lineFixture(service: (widths: Record<string, number>) => TextLayoutServ
   return { run, segmentsOf, lines, painted, intrinsic };
 }
 
+// Bounded policy (language-parts.ts): a registered-slot word that crosses a
+// requested-language seam carries no Canvas language. Such a word is one
+// span, laid out, kerned and painted (lang inherit) exactly as the same
+// text without languages; a join requesting one language is proved once
+// over the whole word.
 describe('registered-slot join across a language seam', () => {
   const identity = 'embedded:public-latin-language';
   const registeredService = (widths: Record<string, number>) => createTextLayoutService({
@@ -89,31 +94,121 @@ describe('registered-slot join across a language seam', () => {
       style: 'normal', unicodeRanges: [[0x20, 0x7a], [0xe9, 0xef], [0x301, 0x301]] } },
     // The named families draw every text but one holding `z`.
     measurer: { fingerprint: `registered-language-${JSON.stringify(widths)}`, namedFamiliesDraw: ({ text }) => !text.includes('z'),
-    // A kerned ` b` pair is 2pt tighter.
+      // A kerned ` b` pair is 2pt tighter.
       measure: ({ text, fontRoute, kerning }) => ({
         advancePt: [...text].length * (widths[fontRoute.lang ?? ''] ?? 6)
           - (kerning === true ? 2 * (text.match(/ b/gu)?.length ?? 0) : 0), ascentPt: 9, descentPt: 0 }) },
   });
-  const { run, segmentsOf, lines, painted, intrinsic } = lineFixture(registeredService, 'Test Face');
+  const registered = lineFixture(registeredService, 'Test Face');
+  const { run, segmentsOf, lines, painted, intrinsic } = registered;
+  // Admitted forms are narrower here, so an applied language would show.
+  const narrow = { 'en-us': 5, 'fr-fr': 4, sr: 4, ru: 4 };
+  const expectUntagged = (fixture: typeof registered, tagged: DocRun[], untagged: DocRun[], label: string,
+    widths: Record<string, number> = narrow) => {
+    expect(fixture.intrinsic(tagged, widths), label)
+      .toEqual(fixture.intrinsic(untagged, widths));
+    for (const width of [12, 16, 18, 22, 22.5, 24, 30, 100]) {
+      expect(fixture.lines(tagged, width, widths), `${label} ${width}`).toEqual(fixture.lines(untagged, width, widths));
+      const drawn = fixture.painted(tagged, width, widths);
+      expect(drawn, `${label} ${width}`).toEqual(fixture.painted(untagged, width, widths));
+      expect(drawn.flat().every(([, lang]) => lang === undefined), `${label} ${width}`).toBe(true);
+    }
+  };
 
-  it('kerns a word boundary after a joined word whose stretches differ in language', () => {
-    // `é a b`: the ` b` pair lies inside one language (ru) in every case.
-    for (const [first, second] of [['é', 'a b'], ['a b', 'é']] as const) {
-      const control = [run(first, { lang: 'ru' }), run(second, { lang: 'ru' })];
-      const sized = intrinsic(control);
-      expect(sized[1]).toBe(6 * 4 - 2);
-      for (const tags of [['sr', 'ru'], ['ru', 'sr']]) {
-        if (first === 'é' ? tags[1] !== 'ru' : tags[0] !== 'ru') continue;
-        const tagged = [run(first, { lang: tags[0] }), run(second, { lang: tags[1] })];
-        expect(intrinsic(tagged), `${first}|${second} ${tags}`).toEqual(sized);
-        for (const width of [12, 16, 18, 22, 22.5, 24, 100]) {
-          expect(lines(tagged, width), `${first}|${second} ${tags} ${width}`).toEqual(lines(control, width));
-        }
+  it('lays out a word crossing a requested-language seam exactly as untagged text', () => {
+    const text = 'abcéééé';
+    for (let cut = 1; cut < text.length; cut += 1) {
+      const untagged = [run(text.slice(0, cut)), run(text.slice(cut))];
+      for (const [first, second] of [['en-US', 'fr-FR'], ['sr', 'ru'], [undefined, 'fr-FR'], ['fr-FR', undefined]]) {
+        expectUntagged(registered, [run(text.slice(0, cut), first ? { lang: first } : {}),
+          run(text.slice(cut), second ? { lang: second } : {})], untagged, `${cut} ${first} ${second}`);
+      }
+    }
+    // One segment, one span over both slots, drawn as one inherit string.
+    const [joined, ...rest] = segmentsOf([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'fr-FR' })], narrow);
+    expect(rest).toEqual([]);
+    expect(joined!.semanticSlotSpans?.map(slot => [slot.start, slot.end, slot.script]))
+      .toEqual([[0, 3, 'ascii'], [3, 7, 'highAnsi']]);
+    expect(joined!.textShapeRequest?.canvasLanguagePin?.parts).toBeUndefined();
+    expect(painted([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'fr-FR' })], 100, narrow))
+      .toEqual([[['abcéééé', undefined, 42]]]);
+  });
+
+  it('withholds the language of a word whose ranges request different languages, before any range join', () => {
+    // ru / sr / ru: the two `z` ranges withhold alike, but the word still
+    // crosses a requested-language seam.
+    const tagged = [run('é', { lang: 'ru' }), run('z', { lang: 'sr' }), run('z', { lang: 'ru' })];
+    const untagged = [run('é'), run('z'), run('z')];
+    expect(painted(tagged, 100, narrow)).toEqual([[['ézz', undefined, 18]]]);
+    expectUntagged(registered, tagged, untagged, 'ézz');
+  });
+
+  it('kerns the next word boundary as untagged text', () => {
+    // 6pt glyphs in every language: `éa ` crosses the seam (withheld), and
+    // `bz` is withheld by the oracle, so the ` b` pair is that of untagged text.
+    for (const [first, second, tags] of [['é', 'a bz', ['sr', 'ru']], ['az bz', 'é', ['ru', 'sr']]] as const) {
+      const untagged = [run(first), run(second)];
+      const tagged = [run(first, { lang: tags[0] }), run(second, { lang: tags[1] })];
+      expect(intrinsic(untagged)[1]).toBe(6 * (first + second).length - 2);
+      expectUntagged(registered, tagged, untagged, `${first}|${second}`, {});
+    }
+  });
+
+  it('keeps a combining mark joined to its base across a language seam', () => {
+    for (const [first, second] of [['e\u0301', 'é'], ['T', '\u0301é'], ['e\u0301', 'éé']]) {
+      const untagged = [run(first), run(second)];
+      for (const tags of [['sr', 'ru'], ['en-US', 'fr-FR']]) {
+        expectUntagged(registered, [run(first, { lang: tags[0] }), run(second, { lang: tags[1] })], untagged,
+          `${first}|${second} ${tags}`, {});
       }
     }
   });
 
-  it('proves the joined word once per requested language whatever w:bidi each run names', () => {
+  it('keeps a combining mark joined to its base across a language seam on an ordinary route', () => {
+    // A local face without registered cmap proof: no slot join, the mark's
+    // span continues its base (breakBefore false) and a language unit
+    // shaped again as its own piece keeps that protection.
+    const ordinary = lineFixture(() => createTextLayoutService({
+      fonts: createFontResolver([{ requestedFamily: 'Local Face', resolvedFamily: 'Local Face', source: 'local' }]),
+      measurer: { fingerprint: 'ordinary-mark-language', namedFamiliesDraw: () => true,
+        measure: ({ text }) => ({ advancePt: [...text].length * 6, ascentPt: 9, descentPt: 0 }) },
+    }), 'Local Face');
+    for (const [first, second] of [['e\u0301', 'é'], ['é', 'é'], ['e\u0301', 'éé']]) {
+      const untagged = [ordinary.run(first), ordinary.run(second)];
+      for (const tags of [['sr', 'ru'], ['ru', 'sr']]) {
+        const tagged = [ordinary.run(first, { lang: tags[0] }), ordinary.run(second, { lang: tags[1] })];
+        const label = `${first}|${second} ${tags}`;
+        expect(ordinary.intrinsic(tagged), label).toEqual(ordinary.intrinsic(untagged));
+        for (const width of [6, 12, 18, 24, 100]) {
+          expect(ordinary.lines(tagged, width), `${label} ${width}`).toEqual(ordinary.lines(untagged, width));
+        }
+      }
+    }
+    expect(ordinary.lines([ordinary.run('e\u0301', { lang: 'sr' }), ordinary.run('é', { lang: 'ru' })], 12))
+      .toEqual(['e\u0301', 'é']);
+  });
+
+  it('joins a word of any number of language stretches as one withheld span without a spread call', () => {
+    // 135,000 one-character stretches alternating en-US and fr-FR: more than
+    // one spread call can pass as arguments on a default stack.
+    const count = 135_000;
+    const text = 'a'.repeat(count / 2) + 'é'.repeat(count / 2);
+    const languageRanges = Array.from({ length: count }, (_, index) => ({
+      end: index + 1, language: index % 2 === 0 ? 'en-US' : 'fr-FR' }));
+    const shaped = registeredService({}).shape({
+      text, fontSizePt: 10, fonts: { ascii: 'Test Face', highAnsi: 'Test Face' }, kerning: true,
+      joinRegisteredLatinSlots: true, measure: false, clusterGeometry: false,
+      substituteContext: { text, offset: 0 }, languageRanges,
+    });
+    expect(shaped.spans.map(span => [span.text.length, span.fontRoute.lang, span.semanticSlotSpans?.length]))
+      .toEqual([[count, undefined, 2]]);
+  });
+
+  it('proves a word requesting one language once, admitted or withheld as one', () => {
+    // Admitted: one French string over both slots.
+    expect(painted([run('abc', { lang: 'fr-FR' }), run('éééé', { lang: 'fr-FR' })], 100, narrow))
+      .toEqual([[['abcéééé', 'fr-fr', 28]]]);
+    // Withheld by its `z`, whatever w:bidi (unused by these slots) each run names.
     const widths = { sr: 4 };
     for (const [first, second] of [['z', 'é'], ['é', 'z']] as const) {
       const same = painted([run(first, { lang: 'sr', langBidi: 'he' }), run(second, { lang: 'sr', langBidi: 'he' })], 100, widths);
@@ -143,87 +238,6 @@ describe('registered-slot join across a language seam', () => {
         expect(intrinsic(runs(bidi), widths), label).toEqual(sized);
       }
     }
-    // Different requested languages are still proved apart.
-    expect(painted([run('z', { lang: 'ru' }), run('é', { lang: 'sr' })], 100, widths))
-      .toEqual([[['z', undefined, 6], ['é', 'sr', 4]]]);
-  });
-
-  it('sizes each joined word of several language stretches by its own decisions', () => {
-    // abc (5pt en-US) + ééé (4pt fr-FR) = 27pt, twice, with a French space.
-    const widths = { 'en-us': 5, 'fr-fr': 4 };
-    const word = () => [run('abc', { lang: 'en-US' }), run('ééé', { lang: 'fr-FR' })];
-    expect(intrinsic([...word(), run(' ', { lang: 'fr-FR' }), ...word()], widths)).toEqual([27, 27 + 4 + 27]);
-    expect(intrinsic([...word(), run(' ', { lang: 'en-US' }), ...word()], widths)).toEqual([27, 27 + 5 + 27]);
-  });
-
-  it('joins a word of any number of language stretches without a spread call', () => {
-    // 135,000 one-character stretches alternating en-US and fr-FR: more than
-    // one spread call can pass as arguments on a default stack.
-    const count = 135_000;
-    const text = 'a'.repeat(count / 2) + 'é'.repeat(count / 2);
-    const languageRanges = Array.from({ length: count }, (_, index) => ({
-      end: index + 1, language: index % 2 === 0 ? 'en-US' : 'fr-FR' }));
-    const shaped = registeredService({}).shape({
-      text, fontSizePt: 10, fonts: { ascii: 'Test Face', highAnsi: 'Test Face' }, kerning: true,
-      joinRegisteredLatinSlots: true, measure: false, clusterGeometry: false,
-      substituteContext: { text, offset: 0 }, languageRanges,
-    });
-    expect(shaped.spans).toHaveLength(count);
-    expect(shaped.spans.every((span, index) => span.semanticSlotSpans && (index === 0) !== (span.languageSeamBefore === true)))
-      .toBe(true);
-  });
-
-  it('wraps as untagged text where the applied languages of the joined word differ', () => {
-    const untagged = lines([run('abc'), run('éééé')], 18);
-    expect(untagged).toEqual(['abc', 'ééé', 'é']);
-    expect(lines([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'en-US' })], 18)).toEqual(untagged);
-    expect(lines([run('abc'), run('éééé', { lang: 'fr-FR' })], 18)).toEqual(untagged);
-    expect(lines([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'fr-FR' })], 18)).toEqual(untagged);
-    // One segment holding both stretches, its slots those of the joined text.
-    const [joined, ...rest] = segmentsOf([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'fr-FR' })]);
-    expect(rest).toEqual([]);
-    expect(joined!.semanticSlotSpans?.map(slot => [slot.start, slot.end, slot.script]))
-      .toEqual([[0, 3, 'ascii'], [3, 7, 'highAnsi']]);
-    expect(joined!.textShapeRequest?.canvasLanguagePin?.parts?.map(part => part.lang)).toEqual(['en-us', 'fr-fr']);
-    // Each stretch is drawn in its own language.
-    expect(painted([run('abc', { lang: 'en-US' }), run('éééé', { lang: 'fr-FR' })], 18))
-      .toEqual([[['abc', 'en-us', 18]], [['ééé', 'fr-fr', 18]], [['é', 'fr-fr', 6]]]);
-  });
-
-  it('breaks at every language seam of joined words exactly as untagged text', () => {
-    const text = 'abcéééé ab';
-    for (let cut = 1; cut < text.length; cut += 1) {
-      for (const width of [12, 18, 24, 30]) {
-        const untagged = lines([run(text.slice(0, cut)), run(text.slice(cut))], width);
-        for (const [first, second] of [[undefined, 'fr-FR'], ['en-US', 'fr-FR'], ['fr-FR', undefined]]) {
-          expect(lines([run(text.slice(0, cut), first ? { lang: first } : {}),
-            run(text.slice(cut), second ? { lang: second } : {})], width), `${cut} ${width} ${first} ${second}`)
-            .toEqual(untagged);
-        }
-      }
-    }
-  });
-
-  it('keeps a registered grapheme joined across a language seam inside it', () => {
-    // The cluster takes its base's language (text-sequence.ts) and the word
-    // its separator: one segment, as without the seam, drawn per language.
-    const untagged = segmentsOf([run('T'), run('\u0301 ab')]);
-    const tagged = segmentsOf([run('T', { lang: 'en-US' }), run('\u0301 ab', { lang: 'fr-FR' })]);
-    expect(tagged.map(s => [s.text, s.semanticSlotSpans?.length])).toEqual(untagged.map(s => [s.text, s.semanticSlotSpans?.length]));
-    expect(painted([run('T', { lang: 'en-US' }), run('\u0301 ab', { lang: 'fr-FR' })], 12).flat().map(([t, lang]) => [t, lang]))
-      .toEqual([['T\u0301', 'en-us'], [' ', 'fr-fr'], ['ab', 'fr-fr']]);
-  });
-
-  it('fits the joined word by its admitted advances while its opportunities stay those of the untagged text', () => {
-    // French forms are narrower here (4pt): abc (18) + éééé (16) = 34.
-    const widths = { 'fr-fr': 4 };
-    expect(lines([run('abc'), run('éééé')], 30, widths)).toEqual(['abcéé', 'éé']);
-    const tagged = [run('abc'), run('éééé', { lang: 'fr-FR' })];
-    // The word is still one emergency-split unit: cut where the admitted
-    // advances fill the line, not at the seam.
-    expect(lines(tagged, 30, widths)).toEqual(['abcééé', 'é']);
-    expect(lines(tagged, 34, widths)).toEqual(['abcéééé']);
-    expect(painted(tagged, 30, widths)).toEqual([[['abc', undefined, 18], ['ééé', 'fr-fr', 12]], [['é', 'fr-fr', 4]]]);
   });
 });
 

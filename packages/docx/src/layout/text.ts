@@ -906,15 +906,6 @@ export interface TextShapeSpan extends GlyphMeasurement {
    * §17.3.2.20 language was admitted; `font.route` is the same route without
    * one (the identity of the resolved faces and their line metrics). */
   readonly fontRoute: CanvasFontRoute;
-  /** The span continues the preceding one in a unit that the same text
-   * without §17.3.2.20 languages shapes as one span (a registered-slot
-   * join; a scoped merge carries no language, so it never holds a seam); the
-   * two are shaped apart only because the Canvas languages applied to them
-   * differ, which one string cannot carry. The
-   * builder keeps such spans one segment (segment-builder.ts
-   * languageSpanUnits), so a language never adds a segment boundary. Set only
-   * on text naming a language. */
-  readonly languageSeamBefore?: true;
 }
 
 export interface TextShapeResult extends GlyphMeasurement {
@@ -2367,8 +2358,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // registered physical-unit admission below. Scoped text carries no
     // Canvas language (appliedLanguage above), so it merges exactly as text
     // without languages does.
-    // (A registered-slot join below may mark a language seam on its stretches.)
-    const merged: (ResolvedGroup & { languageSeamBefore?: true })[] = [];
+    const merged: ResolvedGroup[] = [];
     for (const group of ranged) {
       const previous = merged.at(-1);
       if (previous && previous.substituteScript && group.substituteScript
@@ -2469,72 +2459,38 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           && group.font.source === face.source && group.font.resourceIdentity === face.resourceIdentity
           && group.font.resolvedFamily === face.resolvedFamily
           && group.font.weight === face.weight && group.font.style === face.style
-          && group.font.route.fingerprint === face.route.fingerprint)
-        // A grapheme is never split by a language seam (the sequence gives
-        // a crossing cluster its base's language), so it joins in one.
-        && (!crossing || joinLatin || merged.every(group => appliedLanguage?.(group) === appliedLanguage?.(first)))) {
+          && group.font.route.fingerprint === face.route.fingerprint)) {
         const semanticSlotSpans = Object.freeze(slots.map(group => Object.freeze({
           start: group.start, end: group.end, script: group.script, font: group.font,
         })));
-        // The joined unit is one piece of text: its language is decided on
-        // the whole of it (range by range where it crosses ranges). Canvas
-        // shapes one string in one language, so a joined piece crossing
-        // ranges whose applied languages differ is shaped as one span per
-        // applied-language stretch, each one physical string over the slots
-        // it holds (its semanticSlotSpans, rebased to it). The piece stays
-        // one unit for the line breaker either way (segment-builder.ts
-        // emitResolvedTextSegment), exactly as without the seams; only
-        // the advances are those of the stretches.
-        const stretches: ResolvedGroup[] = [];
+        // The joined unit is one physical string on one route across its
+        // slots, and Canvas shapes one string in one language, so its
+        // language is decided once, for the whole of it.
+        //
+        // Bounded policy: a registered-slot word that crosses a
+        // requested-language seam carries no Canvas language
+        // (language-parts.ts). Where its text requests different (canonical)
+        // Canvas languages, or retains different decisions, no one language
+        // stands for it and per-stretch shaping would split the physical
+        // string, so its language is withheld: it shapes, measures, breaks
+        // and paints exactly as the same text without languages (one span,
+        // lang inherit). Text requesting one language is proved once over
+        // the whole unit (a retained decision stands), admitted or withheld
+        // as one. Requests are read per original range group
+        // (resolvedGroups), before any join of withheld ranges.
+        let applied: { lang: string | undefined } | undefined;
         if (crossing && appliedLanguage) {
-          // The admitted join is one physical string on one route across
-          // its slots, so the coverage proof belongs to its contiguous text
-          // requesting one (canonical) Canvas language, not to the per-slot
-          // fragments decided above: an axis these slots do not read (w:bidi,
-          // w:eastAsia) must not change which text is proved together. A
-          // retained decision (canvasLanguagePin) stands as before.
-          for (let from = 0; from < merged.length;) {
-            const head = merged[from]!;
-            let to = from;
-            if (!pinCovers(head)) {
-              const requested = requestedLanguage(head);
-              let text = head.text;
-              while (to + 1 < merged.length && !pinCovers(merged[to + 1]!)
-                && requestedLanguage(merged[to + 1]!) === requested) {
-                to += 1;
-                text += merged[to]!.text;
-              }
-              const applied = { lang: provedLanguage(head, text) };
-              for (let index = from; index <= to; index += 1) merged[index] = { ...merged[index]!, applied };
-            }
-            from = to + 1;
-          }
-          for (const group of merged) {
-            const previous = stretches.at(-1);
-            if (previous && appliedLanguage?.(previous) === appliedLanguage?.(group)) {
-              stretches[stretches.length - 1] = { ...previous, text: previous.text + group.text, end: group.end, range: group.range };
-            } else {
-              stretches.push(group);
-            }
-          }
+          const decision = (group: ResolvedGroup): string => pinCovers(group)
+            ? `p${canvasLanguagePinAt(pin!, context.offset + group.start) ?? ''}`
+            : `r${requestedLanguage(group) ?? ''}`;
+          const groups = resolvedGroups as ResolvedGroup[];
+          const head = decision(groups[0]!);
+          applied = { lang: !groups.every(group => decision(group) === head) ? undefined
+            : pinCovers(groups[0]!) ? canvasLanguagePinAt(pin!, context.offset + groups[0]!.start) ?? undefined
+              : provedLanguage(first, request.text) };
         }
-        if (stretches.length > 1) {
-          // Replaced in place one stretch at a time: a piece may hold any
-          // number of stretches (one per one-character run), more than one
-          // spread call can pass as arguments.
-          merged.length = 0;
-          for (let index = 0; index < stretches.length; index += 1) {
-            const stretch = stretches[index]!;
-            merged.push({ ...stretch,
-              semanticSlotSpans: sliceSemanticSlotSpans(semanticSlotSpans, stretch.start, stretch.end),
-              ...(index > 0 ? { languageSeamBefore: true as const } : {}) });
-          }
-        } else {
-          merged.splice(0, merged.length, { ...first, text: request.text, end: request.text.length,
-            // The decision of the one stretch, as the proof above made it
-            // (not `first`'s, taken before that proof replaced the entries).
-            applied: crossing ? merged[0]!.applied : undefined, semanticSlotSpans });
-        }
+        merged.splice(0, merged.length, { ...first, text: request.text, end: request.text.length,
+          applied, semanticSlotSpans });
       }
     }
 

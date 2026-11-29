@@ -45,6 +45,17 @@ import type { SequenceLanguageRange } from './text-sequence.js';
  *   layout/text.ts): its spans, segments, lines, intrinsic widths and draws
  *   (lang inherit) are those of the same text without languages, and its
  *   piece retains no decision (segment-builder.ts withAcquiredRouteLanguage).
+ * - a registered-slot word that crosses a requested-language seam carries
+ *   no Canvas language. A registered-slot join (one physical face across
+ *   the ascii and highAnsi slots, TextShapeRequest.joinRegisteredLatinSlots
+ *   or joinRegisteredGrapheme) is one string on one route; where its text
+ *   requests different canonical Canvas languages (or retains different
+ *   decisions), no one language stands for it and shaping it per stretch
+ *   would split that string, so its language is withheld (the gate is the
+ *   join in layout/text.ts): it is one span, shaped, broken, measured,
+ *   kerned at its word boundaries and painted (lang inherit) exactly as the
+ *   same text without languages. A join requesting one language is proved
+ *   once over the whole unit, admitted or withheld as one.
  *
  * Every function returns at once for a segment without stretches (all text
  * of a document without languages).

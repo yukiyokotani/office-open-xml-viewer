@@ -457,8 +457,8 @@ describe('text service: §17.3.2.20 language per font slot', () => {
     for (const tags of [{ language: 'ar', eastAsiaLanguage: 'ur' }, { language: 'ar', eastAsiaLanguage: 'ar' },
       { complexScriptLanguage: 'ar-SA' }, { scriptClassLanguage: 'ar' }]) {
       const tagged = scoped.shape({ ...request, ...tags });
-      expect(tagged.spans.map(span => [span.text, span.fontRoute, span.languageSeamBefore]), JSON.stringify(tags))
-        .toEqual(untagged.spans.map(span => [span.text, span.fontRoute, span.languageSeamBefore]));
+      expect(tagged.spans.map(span => [span.text, span.fontRoute]), JSON.stringify(tags))
+        .toEqual(untagged.spans.map(span => [span.text, span.fontRoute]));
       expect(tagged.advancePt).toBe(untagged.advancePt);
     }
   });
@@ -571,8 +571,8 @@ describe('text service: language ranges of one text sequence', () => {
           { eastAsiaLanguage: 'ar-SA', canvasEastAsiaLanguage: null }]) {
           oracleCalls.length = 0;
           const tagged = service.shape({ ...request, ...tags });
-          expect(tagged.spans.map(span => [span.text, span.fontRoute, span.languageSeamBefore]), JSON.stringify(tags))
-            .toEqual(untagged.spans.map(span => [span.text, span.fontRoute, span.languageSeamBefore]));
+          expect(tagged.spans.map(span => [span.text, span.fontRoute]), JSON.stringify(tags))
+            .toEqual(untagged.spans.map(span => [span.text, span.fontRoute]));
           expect(tagged.advancePt).toBe(untagged.advancePt);
           expect(oracleCalls).toEqual([]);
         }

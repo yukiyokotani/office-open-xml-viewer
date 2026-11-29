@@ -1369,6 +1369,11 @@ interface SegmentEmissionState {
   reduced: boolean;
   firstSeg: boolean;
   gluePending: boolean;
+  /** The next emitted segment is a language unit shaped again as its own
+   * piece whose first span continued the preceding text (a grapheme
+   * extension, TextShapeSpan.breakBefore false): it keeps that protection,
+   * as the span itself would. Consumed by that emission. */
+  unitContinuesPrevious?: boolean;
   /** The run's display text around the emitted pieces, with a cursor. The
    * text service decides a script-scoped substitute's scope over this whole
    * contiguous context, not over one word (core fontSubstituteScriptScope). */
@@ -1522,24 +1527,22 @@ function shapeLanguageRanges(emissionState: SegmentEmissionState, cs: boolean): 
   })));
 }
 
-/** The spans of a shaped piece that crosses language ranges or holds a
- * language seam (TextShapeSpan.languageSeamBefore), grouped into the units it
- * is emitted as: spans the same text without languages shapes as one span
- * are one unit. Those are consecutive spans of a piece crossing ranges which
- * differ in the applied Canvas language alone (one font slot, one scope
- * decision, the same faces), and spans the text service marks as shaped
- * apart for their languages alone (a registered-slot join across slots).
- * Each entry is the index past the unit's last span. (Pieces of text without
- * languages are emitted span by span and never come here.) */
-function languageSpanUnits(spans: readonly TextShapeSpan[], crossing: boolean): readonly number[] {
+/** The spans of a shaped piece that crosses language ranges, grouped into
+ * the units it is emitted as: spans the same text without languages shapes
+ * as one span are one unit. Those are consecutive spans which differ in the
+ * applied Canvas language alone (one font slot, one scope decision, the same
+ * faces). (A registered-slot join is always one span, text.ts.) Each entry
+ * is the index past the unit's last span. (Pieces of text without languages
+ * are emitted span by span and never come here.) */
+function languageSpanUnits(spans: readonly TextShapeSpan[]): readonly number[] {
   const ends: number[] = [];
   for (let index = 0; index < spans.length; index += 1) {
     const previous = spans[index - 1];
     const span = spans[index]!;
-    if (previous && (span.languageSeamBefore === true || (crossing && previous.script === span.script
+    if (previous && previous.script === span.script
       && previous.substituteScope === span.substituteScope && span.breakBefore !== false
       && !previous.semanticSlotSpans && !span.semanticSlotSpans
-      && canvasFontRouteFaces(previous.fontRoute).fingerprint === canvasFontRouteFaces(span.fontRoute).fingerprint))) {
+      && canvasFontRouteFaces(previous.fontRoute).fingerprint === canvasFontRouteFaces(span.fontRoute).fingerprint) {
       ends[ends.length - 1] = index + 1;
     } else {
       ends.push(index + 1);
@@ -1664,8 +1667,7 @@ function pushSegmentPiece(
   const textShapeRequest = shaped && shaped.spans.length > 0
     && (unpinnedTextShapeRequest.language !== undefined || unpinnedTextShapeRequest.eastAsiaLanguage !== undefined || unpinnedTextShapeRequest.complexScriptLanguage !== undefined || unpinnedTextShapeRequest.scriptClassLanguage !== undefined || unpinnedTextShapeRequest.canvasEastAsiaLanguage !== undefined || unpinnedTextShapeRequest.languageRanges !== undefined)
     && (shaped.spans.length === 1
-      || ((emissionState.crossesLanguageRanges || shaped.spans.some((span) => span.languageSeamBefore))
-        && languageSpanUnits(shaped.spans, emissionState.crossesLanguageRanges).length === 1))
+      || (emissionState.crossesLanguageRanges && languageSpanUnits(shaped.spans).length === 1))
     ? withPieceFace(withAcquiredRouteLanguage(unpinnedTextShapeRequest, shaped.spans)) : unpinnedTextShapeRequest;
   const punctuationCompressions =
     compressCharacterWhitespace && documentCharacterCompressionApplies
@@ -1904,27 +1906,6 @@ function withAcquiredRouteLanguage(
   }) });
 }
 
-/** The semantic slots of an adopted registered-slot piece shaped as one span
- * per applied-language stretch (each span's slots rebased to it): the slots
- * of the whole piece, those of the same text without the seams. */
-function pieceSemanticSlotSpans(spans: readonly TextShapeSpan[]): NonNullable<TextShapeSpan['semanticSlotSpans']> {
-  const slots: NonNullable<TextShapeSpan['semanticSlotSpans']>[number][] = [];
-  for (const span of spans) {
-    for (const slot of span.semanticSlotSpans!) {
-      const start = span.start + slot.start;
-      const end = span.start + slot.end;
-      const previous = slots.at(-1);
-      // A slot a stretch seam cuts is one slot again.
-      if (previous && previous.end === start && previous.script === slot.script && previous.font === slot.font) {
-        slots[slots.length - 1] = Object.freeze({ ...previous, end });
-      } else {
-        slots.push(Object.freeze({ ...slot, start, end }));
-      }
-    }
-  }
-  return Object.freeze(slots);
-}
-
 interface ResolvedSegmentFrame {
   readonly text: string;
   readonly cs: boolean;
@@ -1990,8 +1971,6 @@ function emitResolvedTextSegment(
   } = frame;
   let textShapeRequest = initialTextShapeRequest;
   let shaped = initialShape;
-  // Whether `shaped` is an adopted registered-slot piece (one unit).
-  let joinedPiece = false;
   // One physical grapheme or single-seam Latin word piece retains semantic slots.
   // Both ordinary slots use the same allocation policy only in the explicit
   // absence of character grid, spacing/scaling and atomic/transformed units.
@@ -2000,10 +1979,8 @@ function emitResolvedTextSegment(
   // ranges that differ in the applied language alone are one unit, never a
   // slot seam.
   // (Text naming no language holds no language seam: no span scan.)
-  const spanUnits = shaped && shaped.spans.length > 1 && (emissionState.crossesLanguageRanges
-    || ((textShapeRequest.canvasLanguagePin !== undefined || textShapeRequestNamesLanguage(textShapeRequest))
-      && shaped.spans.some((span) => span.languageSeamBefore)))
-    ? languageSpanUnits(shaped.spans, emissionState.crossesLanguageRanges) : undefined;
+  const spanUnits = shaped && shaped.spans.length > 1 && emissionState.crossesLanguageRanges
+    ? languageSpanUnits(shaped.spans) : undefined;
   const severalUnits = shaped !== undefined && shaped.spans.length > 1
     && (spanUnits === undefined || spanUnits.length > 1);
   const hasSlotSeam = !authoritativeSpan && severalUnits;
@@ -2035,16 +2012,10 @@ function emitResolvedTextSegment(
       ...(joinGrapheme ? { joinRegisteredGrapheme: true } : { joinRegisteredLatinSlots: true }),
     });
     const compound = environment.layoutServices?.text.shape(compoundRequest);
-    // A piece crossing language ranges whose applied languages differ is
-    // adopted as one span per applied-language stretch (text.ts), still one
-    // unit: the segment the same text without the seams is, so its fitting,
-    // break opportunities and emergency splits are those of that text, and
-    // its stretches are retained as the request's language parts
-    // (withAcquiredRouteLanguage) for measurement and paint.
-    if (compound && compound.spans.length > 0 && compound.spans.every((span, index) => span.semanticSlotSpans
-      && (index === 0 || span.languageSeamBefore))) {
+    // A join is one span in one language state, also where the piece
+    // crosses language ranges (text.ts bounded policy).
+    if (compound?.spans.length === 1 && compound.spans[0]?.semanticSlotSpans) {
       shaped = compound;
-      joinedPiece = true;
       textShapeRequest = compoundRequest.joinRegisteredLatinSlots === true
         ? Object.freeze({ ...compoundRequest, registeredLatinPieceText: text })
         : compoundRequest;
@@ -2059,7 +2030,7 @@ function emitResolvedTextSegment(
   // as the multi-span loop below would push it (context given, no cursor move).
   // Cross-word pair probes still require their own whole face/cmap proof.
   // Any decline falls through to that unchanged loop with the original shape.
-  const markBody = !authoritativeSpan && !joinedPiece && uniformAllocation && !cs && shaped && severalUnits
+  const markBody = !authoritativeSpan && uniformAllocation && !cs && shaped && severalUnits
     ? /^([A-Za-z]\p{M}+)( +)$/u.exec(text) : null;
   const tailSpan = markBody ? shaped!.spans[shaped!.spans.length - 1] : undefined;
   if (markBody && tailSpan && registeredLatinMarkGraphemeCandidate(markBody[1]!)
@@ -2086,14 +2057,14 @@ function emitResolvedTextSegment(
       return;
     }
   }
-  // (A compound adoption above replaced `shaped` by its one unit.)
-  const units = shaped && shaped.spans.length > 1 && !joinedPiece ? spanUnits : undefined;
+  // (A compound adoption above replaced `shaped` by its one span.)
+  const units = shaped && shaped.spans.length > 1 ? spanUnits : undefined;
   // A piece of one unit takes its first span's slot axis, as the one span
   // the same text without languages shapes into does.
-  const resolvedAxisDiffers = joinedPiece || units?.length === 1
+  const resolvedAxisDiffers = units?.length === 1
     ? (shaped!.spans[0]!.script === 'complexScript') !== cs
     : shaped?.spans.some((span) => (span.script === 'complexScript') !== cs) ?? false;
-  if (shaped && !joinedPiece
+  if (shaped
     && ((shaped.spans.length > 1 && (units === undefined || units.length > 1)) || resolvedAxisDiffers)) {
     for (let unitIndex = 0, spanIndex = 0; spanIndex < shaped.spans.length; unitIndex += 1) {
       const span = shaped.spans[spanIndex]!;
@@ -2116,12 +2087,15 @@ function emitResolvedTextSegment(
           characterSpacingControlCompresses(grapheme, environment.characterSpacingControl),
         );
       // A unit of several spans (applied languages alone differ) is shaped
-      // again as its own piece, which is then that one unit.
+      // again as its own piece, which is then that one unit; it keeps its
+      // first span's break protection.
+      if (last !== span && span.breakBefore === false) emissionState.unitContinuesPrevious = true;
       pushSegmentPiece(
         emissionState, unitText, spanCs, spanFamily, last === span ? span : undefined,
         compressedSpan, mappedSymbolUnicode,
         sliceTextShapeRequest(textShapeRequest, span.start, last.end).substituteContext,
       );
+      emissionState.unitContinuesPrevious = false;
     }
     return;
   }
@@ -2221,13 +2195,15 @@ function emitResolvedTextSegment(
   const widthBalanceGridDeltaFactor = compatOf(environment).balanceSingleByteDoubleByteWidth
     ? wordBalancedLinesAndCharsGridDeltaFactor(text, resolvedScript)
     : undefined;
+  // (Read once and cleared: only the first emission of a reshaped unit.)
+  const unitContinuesPrevious = emissionState.unitContinuesPrevious === true;
+  if (unitContinuesPrevious) emissionState.unitContinuesPrevious = false;
   segs.push({
     text,
     script: resolvedScript,
     ...(r.spaceAdvancePt !== undefined ? { spaceAdvancePt: r.spaceAdvancePt } : {}),
     ...(r.listLabel !== undefined ? { listLabel: r.listLabel } : {}),
-    ...(resolvedSpan?.semanticSlotSpans ? { semanticSlotSpans: joinedPiece && shaped!.spans.length > 1
-      ? pieceSemanticSlotSpans(shaped!.spans) : resolvedSpan.semanticSlotSpans } : {}),
+    ...(resolvedSpan?.semanticSlotSpans ? { semanticSlotSpans: resolvedSpan.semanticSlotSpans } : {}),
     ...(widthBalanceGridDeltaFactor !== undefined
       ? {
           // §17.15.3.3 defines the SBCS:DBCS width ratio as 1:2; the
@@ -2291,12 +2267,12 @@ function emitResolvedTextSegment(
       ? withPieceFace(withAcquiredRouteLanguage(textShapeRequest, shaped!.spans)) : textShapeRequest,
     ...(resolvedSpan?.substituteScope !== undefined
       ? { substituteScope: resolvedSpan.substituteScope } : {}),
-    breakBefore: resolvedSpan?.breakBefore ?? authoritativeSpan?.breakBefore ?? true,
+    breakBefore: unitContinuesPrevious ? false : resolvedSpan?.breakBefore ?? authoritativeSpan?.breakBefore ?? true,
     smallCaps: emissionState.reduced,
     joinPrev:
       (emissionState.firstSeg && (r.noBreakBefore === true || joinPreviousRun)) ||
       emissionState.gluePending ||
-      authoritativeSpan?.breakBefore === false
+      authoritativeSpan?.breakBefore === false || unitContinuesPrevious
         ? true
         : undefined,
     hardJoinPrev:
