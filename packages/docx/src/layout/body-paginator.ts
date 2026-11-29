@@ -2563,7 +2563,8 @@ function* paginateBodyPassSteps(
   };
   let incomingTailSourceIds = new Set<string>();
   let modernIncomingCount = 0;
-  const createModernController = (sources: readonly PageNoteSource[]) => {
+  const createModernController = (sources: readonly PageNoteSource[],
+    behind?: ConstructorParameters<typeof PageNoteController>[6]) => {
     const location = mode15NoteOwner ?? acquisitionLocation(state);
     const pageIndex = state.flow.pageIndex;
     const section = location.section;
@@ -2575,7 +2576,7 @@ function* paginateBodyPassSteps(
     const continuingPage = sources[0]?.cursor != null;
     const build = (queue: readonly PageNoteSource[], capacityPt: number, balanced: boolean,
       retainAllHeads?: boolean): PageNoteFlow => {
-      const recovery = recoveryAllowed('footnote', queue.map(source => source.id));
+      const recovery = behind?.recovery === true || recoveryAllowed('footnote', queue.map(source => source.id));
       let separatorAdvancePt: number | undefined;
       let overflowNoticeRetained = false;
       const acquire = (source: PageNoteSource, columnIndex: number, firstInColumn: boolean, availablePt: number) => {
@@ -2647,7 +2648,7 @@ function* paginateBodyPassSteps(
     incomingTailSourceIds = new Set(sources.map(source => source.id));
     return new PageNoteController(sources, maximumPt, build, services.allowFootnoteContinuation === true,
       ids => recoveryAllowed('footnote', ids),
-      (ids, error) => { throw new NoteOverflowRecoveryRequired('footnote', ids, error); });
+      (ids, error) => { throw new NoteOverflowRecoveryRequired('footnote', ids, error); }, behind);
   };
   modernFootnoteAdmission = (ids, mandatoryUnit) => {
     if (!pageLocalNotes || ids.length === 0) return undefined;
@@ -2673,11 +2674,24 @@ function* paginateBodyPassSteps(
     // prefix cannot reach this page, and a reference the page discovers
     // queues behind them either way, so the plan and every trial of it are
     // those of the whole queue. Its work is then in the notes the page
-    // reaches, not in the queue (#2377).
+    // reaches, not in the queue (#2377). The notes behind the prefix still
+    // count where the whole queue does: a recovery permission of any of
+    // them makes the page's flow unbalanced, they join an evaluation-limit
+    // failure, and the page records its query of each (recoveryAllowed),
+    // once per note: a later page cannot lower the first query page.
+    const queued = pendingFootnotes.takeUnvisited().map(note => note.id);
+    if (queued.length > 0) recoveryAllowed('footnote', queued);
+    const open = pendingFootnotes.snapshot();
+    const permitted = (notePolicy?.permittedSince(0) ?? []).flatMap(({ kind, id }) =>
+      kind === 'footnote' && pendingFootnotes.waitedAt(open, id) ? [id] : []);
     for (let count = Math.min(pendingFootnotes.size, 16); ; count = Math.min(pendingFootnotes.size, count * 4)) {
       modernIncomingCount = count;
-      noteController = createModernController(Object.freeze(
-        Array.from({ length: count }, (_, index) => pendingFootnotes.at(index)!)));
+      const sources = Object.freeze(Array.from({ length: count }, (_, index) => pendingFootnotes.at(index)!));
+      const inPrefix = new Set(sources.map(source => source.id));
+      noteController = createModernController(sources, Object.freeze({
+        recovery: permitted.some(id => !inPrefix.has(id)),
+        ids: () => pendingFootnotes.entries(open).slice(count).map(note => note.id),
+      }));
       if (count === pendingFootnotes.size || noteController.area.progress.sourceIndex < count) break;
     }
     if (noteController.area.chunks.length === 0) {

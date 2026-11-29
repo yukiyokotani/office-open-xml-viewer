@@ -28,6 +28,8 @@ export class PendingNoteQueue<Cursor> {
   /** The index in `back` each id was last pushed at. An index at or past
    * `back.length`, or holding another id, is stale (`restore`). */
   private readonly backIndexById = new Map<string, number>();
+  /** The end of `back` that `takeUnvisited` last read to. */
+  private visited = 0;
 
   get size(): number { return this.front.length + this.back.length - this.head; }
 
@@ -62,6 +64,17 @@ export class PendingNoteQueue<Cursor> {
     this.front = snapshot.front;
     this.head = snapshot.head;
     this.back.length = snapshot.end;
+    this.visited = Math.min(this.visited, snapshot.end);
+  }
+
+  /** The notes queued behind every other since the last call (or since the
+   * restore that dropped them) that are still in the queue. Each entry is
+   * returned once, so a caller visiting every waiting note on each page
+   * does work in the notes, not in notes × pages. */
+  takeUnvisited(): PendingNote<Cursor>[] {
+    const unvisited = this.back.slice(Math.max(this.head, this.visited));
+    this.visited = this.back.length;
+    return unvisited;
   }
 
   /** Whether the note `id` waited in the queue as it was at `snapshot`

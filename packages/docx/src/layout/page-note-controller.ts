@@ -19,6 +19,8 @@ interface NoteAreaSearch {
   readonly outcomes: Map<number, boolean>;
 }
 
+const NOTHING_BEHIND = Object.freeze({ recovery: false, ids: () => Object.freeze([]) });
+
 /** A single live page's note-space transaction. No preceding page or body
  * prefix is retained here. Trial acceptance is grounded by actual committed
  * reference occurrences, never speculative shaping or a source flag. Trials
@@ -47,6 +49,10 @@ export class PageNoteController {
     private readonly allowContinuation: boolean,
     private readonly recoveryAllowed: (ids: readonly string[]) => boolean = () => false,
     private readonly capacityFailure: (ids: readonly string[], error: Error) => never = (_ids, error) => { throw error; },
+    /** The waiting notes queued behind `sources`, which the page cannot
+     * reach: whether any holds a recovery permission, and their ids. They
+     * count wherever the whole queue does (`committed`, `evaluate`). */
+    private readonly behind: Readonly<{ recovery: boolean; ids: () => readonly string[] }> = NOTHING_BEHIND,
   ) {
     this.sources = sources;
     this.incoming = new Set(sources.map(source => source.id));
@@ -123,7 +129,7 @@ export class PageNoteController {
     // The builder uses unbalanced recovery flow for the entire queue,
     // including incoming tails. Once every body reference commits, another
     // trial would only repartition that recovered source to balance it.
-    if (this.recoveryAllowed(this.sources.map(source => source.id))) {
+    if (this.behind.recovery || this.recoveryAllowed(this.sources.map(source => source.id))) {
       this.search = undefined;
       return;
     }
@@ -156,7 +162,7 @@ export class PageNoteController {
   private evaluate(capacityPt: number, balanced: boolean): PageNoteFlow {
     // Resource policy, shared by all reference groups on this one page. Work
     // credits are not restored when body/source state rolls back.
-    if (++this.evaluations > 1024) this.capacityFailure(this.sources.map(source => source.id),
+    if (++this.evaluations > 1024) this.capacityFailure([...this.sources.map(source => source.id), ...this.behind.ids()],
       new Error('Page note planning exceeded its operational evaluation limit'));
     return this.build(this.sources, capacityPt, balanced);
   }

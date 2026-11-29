@@ -41,4 +41,18 @@ describe('PendingNoteQueue', () => {
     queue.restore(Object.freeze({ ...later, end: later.end - 1 }));
     expect(queue.waitedAt(queue.snapshot(), 'b')).toBe(false);
   });
+
+  it('returns each waiting note queued behind the others once', () => {
+    const queue = new PendingNoteQueue<number>();
+    queue.push({ id: 'a', cursor: 0 });
+    queue.push({ id: 'b', cursor: 0 });
+    const open = queue.snapshot();
+    expect(queue.takeUnvisited().map((note) => note.id)).toEqual(['a', 'b']);
+    expect(queue.takeUnvisited()).toEqual([]);
+    queue.push({ id: 'c', cursor: 0 });
+    queue.restore(open);
+    queue.push({ id: 'd', cursor: 0 });
+    queue.replacePrefix(1, []);
+    expect(queue.takeUnvisited().map((note) => note.id)).toEqual(['d']);
+  });
 });
