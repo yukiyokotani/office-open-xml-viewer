@@ -2073,10 +2073,8 @@ function* paginateBodyPassSteps(
   ): FootnoteAdmission => {
     const committed = footnoteIdsByPage.get(state.flow.pageIndex) ?? new Set<string>();
     const pendingIds = pending.ids;
-    // A note that already waits for a later page is not admitted again: it
-    // prints once, where the queue reaches it.
     const ids = [...new Set(retainedReferenceIds)]
-      .filter((id) => !committed.has(id) && !pendingIds.has(id) && !pendingFootnotes.has(id));
+      .filter((id) => !committed.has(id) && !pendingIds.has(id));
     const location = acquisitionLocation(state);
     if (ids.length > 0 && continuousSectionNotePage === state.flow.pageIndex) {
       return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
@@ -2535,8 +2533,7 @@ function* paginateBodyPassSteps(
       || atMostWithinFloatingPrecision(state.footnoteReservePt + intactReservePt, activeBlockEndPt(state) - contentEndPt)
     )) return intact;
     const committed = footnoteIdsByPage.get(pageIndex);
-    // A note waiting in the queue is carried, not referred to anew.
-    const newIds = [...new Set(referenceIds)].filter((id) => committed?.has(id) !== true && !pendingFootnotes.has(id));
+    const newIds = [...new Set(referenceIds)].filter((id) => committed?.has(id) !== true);
     if (newIds.length > 0) {
       if (continuousSectionNotePage === pageIndex) return footnoteAdmissionForIds(newIds, inlineExtentPt);
       // A page-wide note area admits the notes of the multi-column

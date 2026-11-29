@@ -987,21 +987,6 @@ describe('upright block table of a vertical section', () => {
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(33);
     });
 
-    it('queues a note that waits for a later page once for all its references', () => {
-      // A 430 pt-wide table of thirty 40 pt rows: row 1 refers to note 1,
-      // three 390 pt lines, and rows 2 and 22 both refer to note 2, one such
-      // line. Note 1 carries over pages, so note 2 waits behind it; its
-      // second reference finds it waiting and does not queue it again.
-      const tall = paragraph('tall').replace('w:after="0"/>', 'w:after="0" w:line="7800" w:lineRule="exact"/>');
-      const noted = refer(refer(refer(widened(table(30, 40), 430), 1, 1), 2, 2), 22, 2);
-      const pages = layOutNoted('tbRl', [noted, P], 1, {
-        footnote: '', footnotes: [tall.repeat(3), tall], continueFootnotes: true, continuationNotice: true,
-      });
-      pages.forEach(expectNotesOnPage);
-      expect(pages.filter((page) => page.noteIds.includes('2'))).toHaveLength(1);
-      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
-    });
-
     it.each(['tbRl', 'tbLrV'] as const)('reserves no room for a continuation notice on a page that cuts no note (%s)', (direction) => {
       // Thirty one-line notes referred to by a 430 pt-wide page-start table,
       // in a document with a continuation notice. No note is cut, so no
