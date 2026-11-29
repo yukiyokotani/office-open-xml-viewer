@@ -3,8 +3,6 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
 import { nativeRouteMetricKey } from './layout/font-service.js';
 import type { DocRun, DocxDocumentModel } from './types.js';
-import { docxNativeRoutePrimaryAdmitted } from './native-route-line-metrics.js';
-import { documentReferenceFontFormat } from './reference-font-line-metrics.js';
 
 function run(text: string, fields: Partial<Record<string, unknown>> = {}): DocRun {
   return {
@@ -14,16 +12,6 @@ function run(text: string, fields: Partial<Record<string, unknown>> = {}): DocRu
 }
 
 describe('native route enumeration', () => {
-  it.each([
-    ['Word', {}, true],
-    ['LibreOffice', { __libreOfficeLineBoxes: true }, false],
-    ['LibreOffice grid', { __plainFontLineBoxes: true }, false],
-  ] as const)('uses the %s producer format for the painting fallback', (_producer, settings, admitsRestricted) => {
-    const format = documentReferenceFontFormat(settings);
-    expect(docxNativeRoutePrimaryAdmitted('Noto Sans', format)).toBe(admitsRestricted);
-    expect(docxNativeRoutePrimaryAdmitted('Arial', format)).toBe(true);
-    expect(docxNativeRoutePrimaryAdmitted('Noto Sans JP', format)).toBe(false);
-  });
   it('enumerates every native family list layout requests, per language, slot and tuple', () => {
     const runs = [
       run('Latin text'),

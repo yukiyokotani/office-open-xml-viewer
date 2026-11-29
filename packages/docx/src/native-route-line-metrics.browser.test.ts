@@ -58,9 +58,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       const route = plain.text.resolve({ fonts: { ascii: absent }, slot: 'ascii', weight: 400, style: 'normal' });
       const prepared = await api.measureDocxNativeRouteLines([{
         familyList: route.route.familyList, weight: 400, style: 'normal',
-      }], true, 'docx');
+      }], true);
       const line = prepared.lines[0];
-      const admitted = api.admitDocxNativeRouteLines(prepared.lines, document.fonts, 'docx');
+      const admitted = api.admitDocxNativeRouteLines(prepared.lines, document.fonts);
       const measured = api.createLayoutServices(model, { measureContext: ctx, nativeRouteMetrics: admitted });
       const values = ['ABC', '漢字', 'ABC漢字', 'e\u0301', '\u0905\u0915', '\u2764\ufe0f'].map(text => {
         const run = { type: 'text' as const, text, fontFamily: absent, fontFamilyHighAnsi: absent,
