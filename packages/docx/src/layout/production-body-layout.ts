@@ -151,7 +151,7 @@ import {
   type PageDependentTableBlockRequest,
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
-import { bottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
+import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
@@ -226,7 +226,7 @@ function hasPagePositionedStoryAnchor(paragraph: ParagraphLayoutSource): boolean
 
 /** A visible §17.3.1.42 top border owns space above the first line in every
  * paragraph container. Page/cell-start suppression removes authored w:before,
- * never the border's own spacing or outer half-stroke. */
+ * never the border's own spacing or stroke band. */
 function paragraphContextWithTopBorder<T extends { readonly spaceBeforePt: number }>(
   context: T,
   paragraph: { readonly borders?: DocParagraph['borders'] },
@@ -375,12 +375,11 @@ function buildMeasureState(
             },
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
-            trailingExtentPt: Math.max(
-              context.spaceAfterPt,
+            // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
+            trailingExtentPt: context.spaceAfterPt + (
               paragraphBorderEdges?.bottom === 'none'
                 ? 0
-                : bottomBorderExtentPt(paragraph.borders),
-            ),
+                : bottomBorderExtentPt(paragraph.borders)),
             continuesFromPrevious: false,
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
@@ -660,10 +659,9 @@ function acquireBodyParagraphAtLocation(
       anchorCollisions: retainedAnchorCollisions ?? paragraphAnchorCollisions(state.floats),
       containerShading: state.containerShading,
       paragraphBorderEdges: edges,
-      trailingExtentPt: Math.max(
-        context.spaceAfterPt,
-        edges.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders),
-      ),
+      // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
+      trailingExtentPt: context.spaceAfterPt + (
+        edges.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders)),
       continuesFromPrevious: continuation.boundary !== null,
       ...(continuation.sourceRangeStart === undefined
         ? {}
@@ -1327,10 +1325,9 @@ function layoutBodyStory(
         anchorCollisions: paragraphAnchorCollisions(candidate.floats),
         containerShading: candidate.containerShading,
         paragraphBorderEdges: borderEdges,
-        trailingExtentPt: Math.max(
-          context.spaceAfterPt,
-          borderEdges.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders),
-        ),
+        // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
+        trailingExtentPt: context.spaceAfterPt + (
+          borderEdges.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders)),
         continuesFromPrevious: continuing,
         ...(continuation?.sourceRangeStart === undefined ? {} : { sourceRangeStart: continuation.sourceRangeStart }),
         // A story laid out without a page bottom (a text box or note band)
@@ -4037,7 +4034,7 @@ function resolveFrameBox(
     inputs: group.members,
     borderEdges,
     borderExtentsPt: group.members.map((paragraph, index) =>
-      borderEdges[index]?.bottom === 'none' ? 0 : bottomBorderExtentPt(paragraph.borders)),
+      borderEdges[index]?.bottom === 'none' ? 0 : frameBottomBorderExtentPt(paragraph.borders)),
     measurer,
     environment,
     containerShading: state.containerShading,
