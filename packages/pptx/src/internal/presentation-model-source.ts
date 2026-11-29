@@ -32,6 +32,7 @@ type MutablePresentation = {
   _parsedTextChain: boolean;
   _tableRowHeightRule: TableRowHeightRule | undefined;
   _tableCellTextColumns: 'single' | undefined;
+  _loneTabAtLeftStop: boolean;
   _preflight: {
     fontPreloadNames: readonly (string | null)[];
     fontPreloadFacts?: PptxFontDemandFacts;
@@ -121,6 +122,8 @@ export async function loadPptxModelSource(
         // PowerPoint's one-column table cells are a PPTX parser rule: every
         // model source keeps its cells' authored text columns.
         state._tableCellTextColumns = undefined;
+        // So is PowerPoint's lone-tab line break (pptx-021, control9).
+        state._loneTabAtLeftStop = false;
         warnUnserializableRenderers(opts, mode, renderers);
         const progressive = opts.progressiveLayout ? {
           onProgress: opts.onLayoutProgress,

@@ -296,9 +296,12 @@ export async function renderSlideNode(
         skipMediaControls: true,
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),
-        // Parsed PPTX slides: the parser's colour chain and PowerPoint's
-        // one-column table cells; a model source keeps the authored columns.
-        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true, tableCellTextColumns: 'single' as const } : {}),
+        // Parsed PPTX slides: the parser's colour chain, PowerPoint's
+        // one-column table cells and lone-tab line break; a model source
+        // keeps the authored columns and the earlier tab partition.
+        ...(isParsedPptxSlide(slide)
+          ? { parsedTextChain: true, tableCellTextColumns: 'single' as const, loneTabAtLeftStop: true }
+          : {}),
       },
     );
   };

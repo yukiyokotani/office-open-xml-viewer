@@ -76,9 +76,11 @@ export interface DrawingMlBreakOptions<T> {
    * A line-leading tab that reaches a left stop (a positive default grid or
    * an explicit left stop) but leaves no room for the first glyph after it
    * stays alone on its line, and the following words wrap as a normal line.
-   * PowerPoint evidence only (pptx-021 slide 5, control9); without it such a
-   * tab carries its next cell, as before. Excel keeps that until an Excel
-   * control measures the case.
+   * PowerPoint evidence only (pptx-021 slide 5, control9): the PowerPoint
+   * renderer passes it for PPTX parser input only. Without it such a tab
+   * carries its next cell, as before: Excel, and presentations from model
+   * sources or caller models, keep that until a control of theirs measures
+   * the case.
    */
   loneTabAtLeftStop?: boolean;
 }

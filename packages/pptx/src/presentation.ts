@@ -325,6 +325,9 @@ export class PptxPresentation {
    *  PPTX parser path lays cells out as one column; a model source keeps the
    *  authored columns. */
   private _tableCellTextColumns: TableCellTextColumns | undefined = 'single';
+  /** Lone-tab line breaking (RenderContext.loneTabAtLeftStop): PPTX parser
+   *  input only. */
+  private _loneTabAtLeftStop = true;
   /** Painted table extensions of recently displayed slides (hit testing). */
   private _tableHitExtentsStore?: RecentTableExtents;
 
@@ -1388,6 +1391,7 @@ export class PptxPresentation {
             parsedTextChain: this._parsedTextChain,
             tableRowHeightRule: this._tableRowHeightRule,
             tableCellTextColumns: this._tableCellTextColumns,
+            loneTabAtLeftStop: this._loneTabAtLeftStop,
             cjkFallback: this._cjkFallback,
             majorFont: compact.majorFont,
             minorFont: compact.minorFont,

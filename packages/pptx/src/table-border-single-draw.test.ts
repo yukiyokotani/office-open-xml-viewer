@@ -1471,8 +1471,9 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(mixed.slice(0, -2).every((merge) => !merge.earlierRule)).toBe(true);
   });
 
-  // This package's PPTX parser paths set tableCellTextColumns 'single'.
-  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single' } as const;
+  // This package's PPTX parser paths set tableCellTextColumns 'single' and
+  // loneTabAtLeftStop.
+  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single', loneTabAtLeftStop: true } as const;
 
   it('lays a multi-column cell of PPTX parser input out as one column at its full width', () => {
     // numCol=2 is ignored in a PowerPoint table cell (control9 N2): four

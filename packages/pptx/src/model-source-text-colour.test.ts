@@ -6,11 +6,11 @@ import type { ModelSource } from '@silurus/ooxml-core';
 // parser have that proven chain; a caller-supplied model source keeps the
 // 0.89.7 theme or `defaultTextColor` fallback, so white default text on a dark
 // slide does not turn invisible.
-const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string }> }));
+const rendered = vi.hoisted(() => ({ opts: [] as Array<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string; loneTabAtLeftStop?: boolean }> }));
 vi.mock('./renderer', async (importOriginal) => ({
   ...await importOriginal<typeof import('./renderer')>(),
   renderSlideWithEmbeddedFonts: async (...args: unknown[]) => {
-    rendered.opts.push(args[4] as { parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string });
+    rendered.opts.push(args[4] as { parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string; loneTabAtLeftStop?: boolean });
   },
 }));
 const posted = vi.hoisted(() => ({ messages: [] as Array<Record<string, unknown>> }));
@@ -63,7 +63,7 @@ const sourceOptions = (variant: Variant, source: ModelSource<'pptx'>) =>
     : variant === 'odp' ? { odp: source }
       : variant === 'both' ? { legacyPpt: source, odp: source } : {};
 
-async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string } | undefined> {
+async function renderOptionsFor(variant: Variant): Promise<{ parsedTextChain?: boolean; tableRowHeightRule?: string; tableCellTextColumns?: string; loneTabAtLeftStop?: boolean } | undefined> {
   G.Worker = SilentWorker;
   G.location = { href: 'http://localhost/' };
   const proto = PptxPresentation.prototype as unknown as Internals;
@@ -144,6 +144,18 @@ describe('table cell text-column provenance', () => {
 
   it.each(['model-source', 'odp', 'both'] as const)('keeps the authored columns for a %s load', async (variant) => {
     expect((await renderOptionsFor(variant))?.tableCellTextColumns).toBeUndefined();
+  });
+});
+
+describe('lone-tab line break provenance', () => {
+  // A tab that reaches its stop with no room after it stays alone on its
+  // line for PPTX parser input only (pptx-021 slide 5, control9).
+  it('enables the lone-tab break for the parser', async () => {
+    expect((await renderOptionsFor('parser'))?.loneTabAtLeftStop).toBe(true);
+  });
+
+  it.each(['model-source', 'odp', 'both'] as const)('keeps the earlier tab partition for a %s load', async (variant) => {
+    expect((await renderOptionsFor(variant))?.loneTabAtLeftStop).toBe(false);
   });
 });
 
