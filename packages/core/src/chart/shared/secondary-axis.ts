@@ -7,7 +7,7 @@ import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, cha
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
-import { formatCategoryLabel } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { catAxisReversed, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
@@ -282,7 +282,7 @@ export function drawSecondaryValueAxis(
             sec.formatCode ?? null,
             date1904,
             sec.displayUnits,
-            sec.formatDivisors,
+            chartFormatSections(sec),
           ),
           side === 'left' ? axX - 14 : axX + 14,
           gy,
@@ -424,7 +424,7 @@ export function drawSecondaryCategoryAxis(
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
-        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, axis.formatDivisors, categoryNumericAt(categories, categoriesNumeric, index)),
+        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index)),
         px0 + anchor.fraction * pw,
         py0 - labelGap,
         axisLabelLineHeightPx(fontPx),
@@ -487,7 +487,7 @@ export function secondaryCategoryLabelExtraH(
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const labels: string[] = [];
   for (let index = 0; index < categories.length; index += labelSkip) {
-    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, axis.formatDivisors, categoryNumericAt(categories, categoriesNumeric, index)));
+    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index)));
   }
   return authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx));
 }

@@ -7,7 +7,7 @@ import type { RichDataLabelOptions } from '../rich-data-label.js';
 import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
 import { effectiveDataLabelLabel } from '../data-label-content.js';
-import { formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
 import type { ChartLabelSource } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartTextFontSizePx } from '../layout.js';
@@ -116,7 +116,7 @@ export function drawSeriesDataLabels(
       bubbleSize: s.bubbleSizes?.[i] ?? undefined,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });
@@ -622,9 +622,9 @@ export function drawCategoryDataLabels(
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       percentRatio: percentRatioAt?.(ci),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       percentFormatCode: ovr?.formatCode ?? seriesDef?.percentFormatCode,
-      percentFormatDivisors: ovr?.formatCode != null ? null : seriesDef?.percentFormatDivisors,
+      percentFormatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef, 'percentFormat'),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });

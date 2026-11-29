@@ -5,7 +5,10 @@ import {
   formatLocalizedExcelShortDate,
   groupDigits,
   hostNumberSymbols,
+  numberFormatSymbols,
   numberSymbolTexts,
+  formatSectionLocales,
+  type NumberSymbols,
   localizedExcelShortDateTexts,
   isDateFormatSection,
   isExcelDisplayDateSerial,
@@ -43,6 +46,10 @@ export interface FormattedCell {
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
+  /** Decimal symbol for the width-dependent forms of an authored General. */
+  generalDecimal?: string;
+  /** Value of a composed General section after sign and scale handling. */
+  generalValue?: number;
 }
 
 /** A conditional-format number format: a dxf's id and code, with the
@@ -128,7 +135,7 @@ export function formatCellValueWithColor(
   // A matched differential format replaces the id/code pair. An absent CF
   // code implies its built-in format, rather than inheriting the base code.
   const effectiveFmt = cfNumFmt ? cfNumFmt.formatCode : styleFmt;
-  const divisors = cfNumFmt ? cfNumFmt.sectionDivisors : styleNumFmt?.sectionDivisors;
+  const effectiveNumFmt = cfNumFmt ?? styleNumFmt;
 
   // Non-numeric cells still need to honour the 4th format section (text).
   // §18.8.30: format sections are positive;negative;zero;text. An empty text
@@ -148,7 +155,10 @@ export function formatCellValueWithColor(
   // cached values the producing application saved together are authoritative.
   // A formula cell without a cached value is rendered like any other empty
   // cell, regardless of which function it calls.
-  return applyFormat(cell.value.number, effectiveFmtId, effectiveFmt, date1904, divisors);
+  return applyFormat(
+    cell.value.number, effectiveFmtId, effectiveFmt, date1904,
+    effectiveNumFmt?.sectionDivisors, formatSectionLocales(effectiveNumFmt),
+  );
 }
 
 /** The divisor of numeric section `index`: a finite positive factor, else 1. */
@@ -398,6 +408,10 @@ function generalForBudget(value: DecimalDigits, budget: number): string | null {
  * form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps the shortest form).
  */
 export function formatGeneralNumber(num: number, fits?: (text: string) => boolean): string | null {
+  return generalNumberWithDecimal(num, hostNumberSymbols().decimal, fits);
+}
+
+function generalNumberWithDecimal(num: number, decimal: string, fits?: (text: string) => boolean): string | null {
   if (!Number.isFinite(num)) return String(num);
   if (num === 0) return !fits || fits('0') ? '0' : null; // canonicalizes -0 to "0"
   const sign = num < 0 ? '-' : '';
@@ -407,9 +421,7 @@ export function formatGeneralNumber(num: number, fits?: (text: string) => boolea
     const body = generalForBudget(value, budget);
     if (body === null || body === previous) continue;
     previous = body;
-    // General paints the host locale's decimal separator, as a code's `.`
-    // does; the exponent mark stays `E`.
-    const text = sign + body.replace('.', hostNumberSymbols().decimal);
+    const text = sign + body.replace('.', decimal);
     if (!fits || fits(text)) return text;
   }
   return null;
@@ -434,15 +446,13 @@ export function fitGeneralNumber(
 ): FormattedCell {
   if (cell.value.type !== 'number' || !formatted.general || fits(formatted.text)) return formatted;
   let shortest: string | null = null;
-  const text = formatGeneralNumber(cell.value.number, (candidate) => {
+  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? hostNumberSymbols().decimal, (candidate) => {
     shortest = candidate;
     return fits(candidate);
   });
   const shown = text ?? shortest;
   if (shown === null) return formatted;
-  return formatted.color === undefined
-    ? { text: shown, general: true }
-    : { text: shown, color: formatted.color, general: true };
+  return { ...formatted, text: shown };
 }
 
 /**
@@ -462,7 +472,7 @@ export function cellDisplayTexts(
   const formatted = formatCellValueWithColor(cell, styles, cfNumFmt, date1904);
   if (cell.value.type !== 'number' || !formatted.general) return [formatted.text];
   const forms: string[] = [];
-  formatGeneralNumber(cell.value.number, (candidate) => {
+  generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? hostNumberSymbols().decimal, (candidate) => {
     forms.push(candidate);
     return false;
   });
@@ -475,6 +485,7 @@ function applyFormat(
   formatCode: string | null,
   date1904 = false,
   divisors?: readonly number[],
+  locales?: ReturnType<typeof formatSectionLocales>,
 ): FormattedCell {
   // Built-in 14 is Excel's locale-sensitive short-date format rather than a
   // file-authored pattern. Use the host application's UI locale, while keeping
@@ -491,14 +502,15 @@ function applyFormat(
     const divisor = sectionDivisor(divisors, 0);
     // Width fitting re-derives the General forms from the cell's own value,
     // so only an undivided General stays fittable.
-    return divisor === 1
-      ? { text: formatGeneralText(num), general: true }
-      : { text: formatGeneralText(num / divisor) };
+    const decimal = numberFormatSymbols(locales?.[0]).decimal;
+    const text = generalNumberWithDecimal(num / divisor, decimal) ?? '';
+    if (divisor !== 1) return { text };
+    return locales?.[0] ? { text, general: true, generalDecimal: decimal } : { text, general: true };
   }
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
   // code (including a differential format layered by §18.8.15) takes precedence
   // over that fallback, even when its numFmtId also names a built-in format.
-  if (formatCode) return applyFormatCode(num, formatCode, date1904, divisors);
+  if (formatCode) return applyFormatCode(num, formatCode, date1904, divisors, locales);
   const builtinFmt = BUILTIN_DATE_FMT[numFmtId];
   if (builtinFmt) return dateFormattedCell(formatExcelDateTime(num, builtinFmt, date1904), num, date1904);
   // Built-in numeric numFmtIds without an explicit formatCode. Route the ones
@@ -553,10 +565,10 @@ export interface NumberFormatPaintTexts {
  * {@link formatCellValueWithColor} resolves them.
  */
 export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs' | 'dxfs'>): NumberFormatPaintTexts {
-  const codeOf = new Map<number, string>();
+  const formatOf = new Map<number, NumFmt>();
   for (const format of styles.numFmts ?? []) {
-    if (format.formatCode !== null && format.formatCode !== undefined && !codeOf.has(format.numFmtId)) {
-      codeOf.set(format.numFmtId, format.formatCode);
+    if (format.formatCode !== null && format.formatCode !== undefined && !formatOf.has(format.numFmtId)) {
+      formatOf.set(format.numFmtId, format);
     }
   }
   let complete = true;
@@ -591,15 +603,28 @@ export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs
     }
     return texts;
   };
+  const ofLocalizedFormat = new Map<NumFmt, readonly string[]>();
+  const formatTexts = (format: NumFmt | undefined, id: number): readonly string[] => {
+    const texts = format?.formatCode ? codeTexts(format.formatCode) : builtinTexts(id);
+    const locales = formatSectionLocales(format);
+    if (!format || !locales?.length) return texts;
+    let localized = ofLocalizedFormat.get(format);
+    if (!localized) {
+      localized = Object.freeze([
+        ...texts,
+        ...locales.flatMap(locale => locale ? numberSymbolTexts(numberFormatSymbols(locale)) : []),
+      ]);
+      ofLocalizedFormat.set(format, localized);
+    }
+    return localized;
+  };
   const cellXfs = (styles.cellXfs ?? []).map((xf) => {
     const id = xf.numFmtId ?? 0;
-    const code = codeOf.get(id);
-    return code ? codeTexts(code) : builtinTexts(id);
+    return formatTexts(formatOf.get(id), id);
   });
   const dxfs: string[] = [];
   for (const dxf of styles.dxfs ?? []) {
-    if (!dxf.numFmt) continue;
-    dxfs.push(...(dxf.numFmt.formatCode ? codeTexts(dxf.numFmt.formatCode) : builtinTexts(dxf.numFmt.numFmtId)));
+    if (dxf.numFmt) dxfs.push(...formatTexts(dxf.numFmt, dxf.numFmt.numFmtId));
   }
   return Object.freeze({ cellXfs: Object.freeze(cellXfs), dxfs: Object.freeze(dxfs), complete });
 }
@@ -795,12 +820,6 @@ function lexSection(body: string): LexedSection {
 
 // ── Numeric rendering primitives ────────────────────────────────────────────
 
-/** Group an integer digit string in threes with the host locale's group
- * separator: `,` in a code stands for it (§18.8.30; core number-symbols). */
-function groupThousands(intDigits: string): string {
-  return groupDigits(intDigits, hostNumberSymbols().group);
-}
-
 /**
  * Fill an integer digit string into an integer placeholder template, right to
  * left, per §18.8.30 `0`/`#`/`?` semantics:
@@ -808,9 +827,9 @@ function groupThousands(intDigits: string): string {
  *    out on the left);
  *  - `0` positions with no digit show `0`; `?` positions show a space; `#`
  *    positions show nothing.
- * Grouping commas are applied to the emitted digit run when `grouping` is set.
+ * When `group` is set, it separates the digits in groups of three.
  */
-function fillIntegerTemplate(intDigits: string, phString: string, grouping: boolean): string {
+function fillIntegerTemplate(intDigits: string, phString: string, group: string | null): string {
   const placeholders = phString.split('');
   const digits = intDigits.split('');
   const out: string[] = [];
@@ -827,8 +846,8 @@ function fillIntegerTemplate(intDigits: string, phString: string, grouping: bool
   // Any remaining (higher-order) digits spill out to the left.
   while (di >= 0) { out.unshift(digits[di]); emitted.unshift(digits[di]); di--; }
 
-  if (grouping) {
-    const grouped = groupThousands(emitted.join(''));
+  if (group) {
+    const grouped = groupDigits(emitted.join(''), group);
     // Re-attach any leading `?` spaces that preceded the digit run.
     const leadSpaces = out.length - emitted.length > 0 ? out.slice(0, out.length - emitted.length).join('') : '';
     return leadSpaces + grouped;
@@ -881,7 +900,7 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
  */
-function renderNumericSection(num: number, body: string, useMagnitude: boolean): string {
+function renderNumericSection(num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols): string {
   const lex = lexSection(body);
 
   let value = useMagnitude ? Math.abs(num) : num;
@@ -960,11 +979,11 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean):
     // consistent across sections); `toFixed` would round the binary double down.
     const mantStr = roundDecimalHalfUp(mantissa, decCount);
     const [mInt, mFrac = ''] = mantStr.split('.');
-    const intText = fillIntegerTemplate(mInt, lex.intSpec, false);
+    const intText = fillIntegerTemplate(mInt, lex.intSpec, null);
     const fracText = fillFractionText(mFrac, lex.fracSpec);
     const expSign = e < 0 ? '-' : (lex.exp.plus ? '+' : '');
     const expText = 'E' + expSign + String(Math.abs(e)).padStart(lex.exp.width, '0');
-    return sign + assembleFixed(lex, intText, fracText, expText);
+    return sign + assembleFixed(lex, intText, fracText, expText, symbols.decimal);
   }
 
   // ── Plain fixed-point section ─────────────────────────────────────────────
@@ -978,10 +997,10 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean):
   // when there is no fraction to lead with a bare dot.
   const forcesLeadingZero = /[0]/.test(lex.intSpec) || (lex.intSpec === '' && false);
   if (intDigits === '' && forcesLeadingZero) intDigits = '0';
-  const intText = fillIntegerTemplate(intDigits, lex.intSpec, lex.grouping);
+  const intText = fillIntegerTemplate(intDigits, lex.intSpec, lex.grouping ? symbols.group : null);
   const fracText = fillFractionText(fracDigits, lex.fracSpec);
 
-  return sign + assembleFixed(lex, intText, fracText, '');
+  return sign + assembleFixed(lex, intText, fracText, '', symbols.decimal);
 }
 
 /**
@@ -990,7 +1009,7 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean):
  * literals (the `-` in a phone mask, the `(` `)` around accounting negatives)
  * land at their original positions.
  */
-function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string): string {
+function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string, decimal: string): string {
   // Split the pre-rendered integer text back across the intph placeholder
   // positions. We fill from the right: the last intph gets the last char of
   // intText, earlier ones the preceding chars, and the very first intph
@@ -1030,8 +1049,7 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     if (p.kind === 'lit') out += p.text;
     else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
-    // `.` in a code stands for the host locale's decimal separator (§18.8.30).
-    else if (p.kind === 'dot') out += showDot ? hostNumberSymbols().decimal : '';
+    else if (p.kind === 'dot') out += showDot ? decimal : '';
     else if (p.kind === 'percent') out += '%';
     else if (p.kind === 'exp') out += expText;
   }
@@ -1050,6 +1068,7 @@ function applyFormatCode(
   formatCode: string,
   date1904 = false,
   divisors?: readonly number[],
+  locales?: ReturnType<typeof formatSectionLocales>,
 ): FormattedCell {
   let num = value;
   // Positional (positive;negative;zero) or condition-driven selection, the
@@ -1059,10 +1078,13 @@ function applyFormatCode(
   // No criterion met and no else → Excel shows "#" across the cell.
   if (selected === 'none') return { text: '#' };
   const { section: chosen, useMagnitude } = selected;
+  const locale = locales?.[selected.index];
+  const symbols = numberFormatSymbols(locale);
 
   // An OpenDocument display factor (ODF 1.3 Part 3 §19.346) divides the
   // value once its section is chosen on the undivided value.
-  num /= sectionDivisor(divisors, selected.index);
+  const divisor = sectionDivisor(divisors, selected.index);
+  num /= divisor;
   // Date/time is a property of the selected section (§18.8.30): `0.00;h:mm`
   // formats a positive value as a number and only a negative one as a time.
   const serial = useMagnitude ? Math.abs(num) : num;
@@ -1071,13 +1093,20 @@ function applyFormatCode(
   // General between the section's literals (§18.8.30).
   const general = generalSectionAffixes(chosen.body);
   if (general) {
+    if (locale && divisor === 1 && chosen.body.trim().toLowerCase() === 'general') {
+      const text = generalNumberWithDecimal(serial, symbols.decimal) ?? '';
+      return {
+        text, general: true, generalDecimal: symbols.decimal, generalValue: serial,
+        ...(chosen.color ? { color: chosen.color } : {}),
+      };
+    }
     const scaled = general.percent ? serial * 100 : serial;
     // A lone section carries no sign of its own: the minus leads it.
-    const text = (scaled < 0 ? '-' : '') + general.prefix + formatGeneralText(Math.abs(scaled)) + general.suffix;
+    const text = (scaled < 0 ? '-' : '') + general.prefix + (generalNumberWithDecimal(Math.abs(scaled), symbols.decimal) ?? '') + general.suffix;
     return chosen.color ? { text, color: chosen.color } : { text };
   }
   const formatted = isDateFormatSection(chosen.body)
-    ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904), serial, date1904)
-    : { text: renderNumericSection(num, chosen.body, useMagnitude) };
+    ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, symbols), serial, date1904)
+    : { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
   return chosen.color ? { ...formatted, color: chosen.color } : formatted;
 }

@@ -2,7 +2,7 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
-import { formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
@@ -144,7 +144,7 @@ export function measureChartDataTable(
   ctx.font = chartFontCss(fontPx, face, table.fontBold ?? false, table.fontItalic ?? false);
   const seriesCategoryFormat = chart.series.find(series => series.catFormatCode)?.catFormatCode;
   const categoryFormat = seriesCategoryFormat ?? chart.catAxisFormatCode;
-  const categoryDivisors = seriesCategoryFormat == null ? chart.catAxisFormatDivisors : null;
+  const categoryDivisors = seriesCategoryFormat == null ? chartFormatSections(chart, 'catAxisFormat') : null;
   const categoryBuiltinId = chart.series
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);

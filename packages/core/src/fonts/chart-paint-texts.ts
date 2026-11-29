@@ -1,5 +1,5 @@
 import { localizedExcelShortDateTexts } from '../chart/chart-number-format.js';
-import { hostLocale, hostNumberSymbols, numberSymbolTexts } from '../number-symbols.js';
+import { formatSectionLocales, hostLocale, hostNumberSymbols, numberFormatSymbols, numberSymbolTexts } from '../number-symbols.js';
 import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
 
 /**
@@ -66,10 +66,15 @@ export function chartPaintTexts(chart: unknown, locale?: string): readonly strin
         texts.push(child);
         if (!formatArray && !FORMAT_KEY.test(key)) continue;
         for (const section of splitFormatSections(child)) {
-          if (!isDateFormatSection(section)) continue;
-          texts.push(...excelDateTimeSectionNameTexts(section));
+          if (isDateFormatSection(section)) texts.push(...excelDateTimeSectionNameTexts(section));
         }
       } else if (child !== null && typeof child === 'object') {
+        if (Array.isArray(child) && /^__(?:catAxisFormat|valAxisFormat|format|percentFormat)Locales$/.test(key)) {
+          for (const tag of formatSectionLocales(record, key) ?? []) {
+            if (tag) texts.push(...numberSymbolTexts(numberFormatSymbols(tag, locale)));
+          }
+          continue;
+        }
         if (Array.isArray(child) && FORMAT_KEY.test(key)) formatArrays.add(child);
         pending.push(child);
       }

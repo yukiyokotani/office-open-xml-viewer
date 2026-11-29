@@ -272,8 +272,8 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
     try {
       return {
         // No code: the raw string, whose `.` is localized for a numeric list only.
-        numericRaw: formatCategoryLabel('1.2', null, false, null, true),
-        textRaw: formatCategoryLabel('1.2', null),
+        numericRaw: formatCategoryLabel('1.500', null, false, null, true),
+        textRaw: formatCategoryLabel('1.500', null, false, null, false),
         unknownRaw: formatCategoryLabel('1.2', null, false, null, undefined),
         // Not a number, or nothing to repaint.
         numericListText: formatCategoryLabel('v1.2', null, false, null, true),
@@ -290,14 +290,14 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
 
   it('fr-FR', () => {
     expect(labels('fr-FR')).toEqual({
-      numericRaw: '1,2', textRaw: '1.2', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
+      numericRaw: '1,500', textRaw: '1.500', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
       numericCode: '1,20', textCode: '1,20',
     });
   });
 
   it('en-US is unchanged whatever the provenance', () => {
     expect(labels('en-US')).toEqual({
-      numericRaw: '1.2', textRaw: '1.2', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
+      numericRaw: '1.500', textRaw: '1.500', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
       numericCode: '1.20', textCode: '1.20',
     });
   });

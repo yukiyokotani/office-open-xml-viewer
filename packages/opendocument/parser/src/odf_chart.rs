@@ -21,7 +21,7 @@ use crate::budget::{self, Scope};
 use crate::odf_props::{
     self, get, get_element, hex_color, length_pt, percent, Style, StyleStore, NS_CHART,
 };
-use crate::ods_number::DataStyles;
+use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
@@ -85,7 +85,7 @@ pub trait RangeResolver {
     }
     /// The number format of the first cell of a range, as a format code and
     /// its section divisors; `None` for General or an unreadable range.
-    fn format(&self, _address: &str) -> Option<(String, Option<Vec<f64>>)> {
+    fn format(&self, _address: &str) -> Option<FormatCode> {
         None
     }
 }
@@ -707,7 +707,7 @@ impl Reader<'_> {
     /// The number format of the cells a range names (its first cell): what
     /// `chart:link-data-style-to-source` links an axis or a label to
     /// (§20.35).
-    fn source_format(&self, address: Option<&str>) -> Option<(String, Option<Vec<f64>>)> {
+    fn source_format(&self, address: Option<&str>) -> Option<FormatCode> {
         let first = crate::odf_text::split_addresses(address?)
             .into_iter()
             .next()?;
@@ -1039,12 +1039,11 @@ impl Reader<'_> {
                     .find_map(|s| s.data_style.as_deref())
                     .and_then(|name| data.code(name))
                     .filter(|(format, _)| !format.is_general())
-                    .map(|(format, _)| format.chart_format())
+                    .map(|(format, _)| format)
             };
-            let (format_code, format_divisors) = match format_code {
-                Some((code, divisors)) => (Some(code), divisors),
-                None => (None, None),
-            };
+            let (format_code, format_divisors, format_locales) = format_code
+                .map(FormatCode::chart_format)
+                .unwrap_or_default();
             // 0 for the dimension's first axis, 1 for its second.
             let order = seen.iter().filter(|d| **d == dimension).count();
             if seen.len() < 16 {
@@ -1079,6 +1078,7 @@ impl Reader<'_> {
                     model.cat_axis_log_base = (prop("logarithmic") == Some("true")).then_some(10.0);
                     model.cat_axis_format_code = format_code;
                     model.cat_axis_format_divisors = format_divisors;
+                    model.cat_axis_format_locales = format_locales;
                     if let Some(rotation) = get(&chain, "chart:style:rotation-angle")
                         .and_then(|v| v.parse::<f64>().ok())
                         .filter(|r| *r != 0.0)
@@ -1131,6 +1131,7 @@ impl Reader<'_> {
                     model.val_axis_log_base = (prop("logarithmic") == Some("true")).then_some(10.0);
                     model.val_axis_format_code = format_code;
                     model.val_axis_format_divisors = format_divisors;
+                    model.val_axis_format_locales = format_locales;
                     model.bar_gap_width = number("gap-width").map(|v| v.round() as i32);
                     model.bar_overlap = number("overlap").map(|v| v.round() as i32);
                     if let Some((text, font)) = title {
@@ -1168,6 +1169,7 @@ impl Reader<'_> {
                         "lineColor": paint.line,
                         "formatCode": format_code,
                         "formatDivisors": format_divisors,
+                        "__formatLocales": format_locales,
                         "orientation": (prop("reverse-direction") == Some("true")).then_some("maxMin"),
                         "logBase": (prop("logarithmic") == Some("true")).then_some(10.0),
                         "tickLabelPos": (!labels).then_some("none"),
@@ -1611,28 +1613,31 @@ impl Reader<'_> {
                 .find_map(|s| s.data_style.as_deref())
                 .and_then(|name| data.code(name))
                 .filter(|(format, _)| !format.is_general())
-                .map(|(format, _)| format.chart_format())
+                .map(|(format, _)| format)
         };
-        let (format_code, format_divisors) = match format_code {
-            Some((code, divisors)) => (Some(code), divisors),
-            None => (None, None),
-        };
+        let (format_code, format_divisors, format_locales) = format_code
+            .map(FormatCode::chart_format)
+            .unwrap_or_default();
         // §19.511: the percentage of a label has its own data style, never
         // the value's; without one LibreOffice shows whole percents.
-        let (percent_format_code, percent_format_divisors) = match show_percent.then(|| {
-            chain
-                .iter()
-                .find_map(|s| s.percentage_data_style.as_deref())
-                .and_then(|name| data.code(name))
-                .filter(|(format, _)| !format.is_general())
-                .map_or_else(
-                    || ("0%".to_string(), None),
-                    |(format, _)| format.chart_format(),
-                )
-        }) {
-            Some((code, divisors)) => (Some(code), divisors),
-            None => (None, None),
-        };
+        let (percent_format_code, percent_format_divisors, percent_format_locales) = show_percent
+            .then(|| {
+                chain
+                    .iter()
+                    .find_map(|s| s.percentage_data_style.as_deref())
+                    .and_then(|name| data.code(name))
+                    .map_or_else(
+                        || FormatCode::plain("0%"),
+                        |(mut format, _)| {
+                            if format.is_unscaled_general() {
+                                format.code = "0%".into();
+                            }
+                            format
+                        },
+                    )
+                    .chart_format()
+            })
+            .unwrap_or_default();
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
@@ -1660,8 +1665,10 @@ impl Reader<'_> {
             separator,
             format_code,
             format_divisors,
+            format_locales,
             percent_format_code,
             percent_format_divisors,
+            percent_format_locales,
             ..ChartSeriesDataLabels::default()
         })
     }
@@ -2027,8 +2034,8 @@ mod tests {
             fn cells(&self, address: &str) -> Result<Option<Vec<SourceCell>>, String> {
                 Fixed.cells(address)
             }
-            fn format(&self, address: &str) -> Option<(String, Option<Vec<f64>>)> {
-                (address == "Sheet1.P2:Sheet1.P3").then(|| ("0%".to_string(), None))
+            fn format(&self, address: &str) -> Option<FormatCode> {
+                (address == "Sheet1.P2:Sheet1.P3").then(|| FormatCode::plain("0%"))
             }
         }
         let styles = concat!(
@@ -2066,8 +2073,8 @@ mod tests {
             fn cells(&self, address: &str) -> Result<Option<Vec<SourceCell>>, String> {
                 Fixed.cells(address)
             }
-            fn format(&self, address: &str) -> Option<(String, Option<Vec<f64>>)> {
-                Some((address.to_string(), None))
+            fn format(&self, address: &str) -> Option<FormatCode> {
+                Some(FormatCode::plain(address))
             }
         }
         let styles = r##"<style:style style:name="linked" style:family="chart"><style:chart-properties chart:link-data-style-to-source="true"/></style:style>"##;
@@ -2330,12 +2337,12 @@ mod tests {
     }
 
     #[test]
-    fn display_factors_reach_chart_axes_and_labels() {
+    fn number_style_metadata_reaches_chart_axes_and_labels() {
         let number = r##"xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0""##;
         let styles = format!(
             concat!(
-                r##"<number:number-style {number} style:name="N10"><number:number number:decimal-places="0" number:min-integer-digits="1" number:display-factor="10"/></number:number-style>"##,
-                r##"<number:number-style {number} style:name="GK"><number:number number:display-factor="1000"/></number:number-style>"##,
+                r##"<number:number-style {number} style:name="N10" number:language="fr"><number:number number:decimal-places="0" number:min-integer-digits="1" number:display-factor="10"/></number:number-style>"##,
+                r##"<number:number-style {number} style:name="GK" number:language="de" number:country="DE"><number:number number:display-factor="1000"/></number:number-style>"##,
                 r##"<style:style style:name="ay" style:family="chart" style:data-style-name="N10"><style:chart-properties chart:link-data-style-to-source="false"/></style:style>"##,
                 r##"<style:style style:name="s1" style:family="chart" style:data-style-name="GK"><style:chart-properties chart:data-label-number="value" chart:link-data-style-to-source="false"/></style:style>"##,
             ),
@@ -2350,9 +2357,11 @@ mod tests {
         // Any factor, not only powers of 1000, divides as in cells.
         assert_eq!(model.val_axis_format_code.as_deref(), Some("0"));
         assert_eq!(model.val_axis_format_divisors, Some(vec![10.0]));
+        assert_eq!(model.val_axis_format_locales, [Some("fr".into())]);
         // A General code keeps its factor.
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert_eq!(labels.format_code.as_deref(), Some("General"));
         assert_eq!(labels.format_divisors, Some(vec![1000.0]));
+        assert_eq!(labels.format_locales, [Some("de-DE".into())]);
     }
 }

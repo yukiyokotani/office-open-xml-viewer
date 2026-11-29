@@ -24,7 +24,7 @@ import {
 import { niceStep, planLinearValueAxis } from './axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from './axis-style.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
-import { formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
 import { extendDerivedCategories } from './derived-category-labels.js';
 import { resolveCategoryGapWidthPercent } from './category-spacing.js';
 import { planHistogramBins } from './histogram-binning.js';
@@ -485,7 +485,7 @@ function renderWaterfallChart(
   const wrappedCategories = cats.slice(0, n).map(category =>
     wrapMeasuredText(
       ctx,
-      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, chart.categoriesNumeric),
+      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), chart.categoriesNumeric),
       Math.max(1, estimatedSlotW - 8),
     )
   );

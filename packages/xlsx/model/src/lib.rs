@@ -2233,6 +2233,9 @@ pub struct NumFmt {
     /// emitted by the SpreadsheetML parser) means no section divides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub section_divisors: Vec<f64>,
+    /// Internal locale metadata for separators, in numeric section order.
+    #[serde(rename = "__sectionLocales", skip_serializing_if = "Vec::is_empty")]
+    pub section_locales: Vec<Option<String>>,
 }
 
 #[derive(Debug, Serialize)]

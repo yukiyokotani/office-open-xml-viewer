@@ -16,7 +16,7 @@ import {
 } from '../layout.js';
 import { automaticSurfaceMajorUnit, MAX_AXIS_TICKS } from '../axis-scale.js';
 import { axisLineWidthPx, resolveGridline, isCrossBetween } from '../axis-style.js';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { chartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 
 import {
   categoryMinorGridlineFractions,
@@ -1491,7 +1491,7 @@ export function renderSurfaceChart(
         const point = projection.project(valueAxisX, toValueY(value), nearDepth);
         fillAuthoredText(
           ctx,
-          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chart.valAxisFormatDivisors),
+          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat')),
           point.x + (left ? -6 : 6),
           point.y,
           axisLabelLineHeightPx(valFontPx),

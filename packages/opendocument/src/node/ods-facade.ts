@@ -4,7 +4,7 @@ export { materializeXlsxWorkbook } from '../../../node/src/index.ts';
 export type { NodeCanvasFactory } from '../../../node/src/render.ts';
 export { installImageBitmapShim, installOffscreenCanvasShim } from '../../../node/src/render.ts';
 export { renderWorksheetViewport } from '../../../xlsx/src/render-orchestrator.ts';
-export { formatCellValue } from '../../../xlsx/src/number-format.ts';
+export { fitGeneralNumber, formatCellValue, formatCellValueWithColor } from '../../../xlsx/src/number-format.ts';
 export { resolveSharedStrings } from '../../../xlsx/src/shared-strings.ts';
 import type { NodeCanvasFactory } from '../../../node/src/render.ts';
 import { loadSkiaForTests } from '../../../node/src/test-imports.ts';
