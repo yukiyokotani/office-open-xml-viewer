@@ -545,6 +545,15 @@ fn parse_level_def(
 }
 
 impl NumberingMap {
+    /// Resolve formatting for separator candidates without advancing a
+    /// numbered story's counters, even if a candidate is rejected.
+    pub(crate) fn with_isolated_counters<T>(&mut self, resolve: impl FnOnce(&mut Self) -> T) -> T {
+        let counters = std::mem::take(&mut self.counters);
+        let result = resolve(self);
+        self.counters = counters;
+        result
+    }
+
     /// Resolve every picture bullet's natural size from its media part.
     pub fn resolve_picture_bullet_natural_sizes(
         &mut self,
