@@ -345,6 +345,8 @@ export interface LineNumberGlyphMetrics {
 
 export interface BodyLayoutSession {
   readonly hasPaginationFields: boolean;
+  /** Automatic eachPage footnote numbers applied by this pass, for cycle recovery. */
+  readonly eachPageFootnoteNumbers?: ReadonlyMap<string, number>;
   measureParagraph(request: BodyParagraphAcquisitionInput): AcquiredParagraphBlock;
   measureTable(request: BodyTableAcquisitionInput): AcquiredTableBlock;
   /** B1 story acquisition. Optional only for synthetic body-only kernels. */

@@ -8,6 +8,7 @@ import { layoutDocument } from './document-layout.js';
 import { formatCustomNoteNumber } from './line-breaker/text-runs.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, PaintNode } from './layout/types.js';
+import { createFootnoteNumberingPagination } from './layout/note-reference-ownership.js';
 
 // ECMA-376 §17.11.4/.5/.11/.12 note numbering through a parsed package:
 // section-wide overrides (§17.11.5/.11), numRestart (§17.11.19), custom
@@ -304,28 +305,28 @@ function footnotePackage(body: string, documentPr = '', noteCount = 6): DocxDocu
 }
 
 /** Body reference labels and in-note number labels, per page. */
-function pagedLabels(model: DocxDocumentModel): Array<{ body: string[]; notes: string[] }> {
+function pagedReferences(model: DocxDocumentModel) {
   const layout = layoutDocument(model, createLayoutServices(model, { measureContext: context }), { currentDateMs: 0 });
-  return layout.pages.map((page) => {
-    const collect = (nodes: readonly PaintNode[], out: string[]) => {
-      for (const node of nodes) {
-        if (node.kind === 'paragraph') {
-          const labels = new Map<string, string>();
-          for (const line of node.lines) for (const placement of line.placements) {
-            if (placement.kind === 'text' && placement.noteReference && placement.text.length > 0) {
-              const { id } = placement.noteReference;
-              labels.set(id, (labels.get(id) ?? '') + placement.text);
-            }
+  const collect = (nodes: readonly PaintNode[], labels = new Map<string, string>(), noteId?: string) => {
+    for (const node of nodes) {
+      if (node.kind === 'paragraph') {
+        for (const line of node.lines) for (const placement of line.placements) {
+          if (placement.kind === 'text' && placement.noteReference && placement.text.length > 0) {
+            const id = noteId ?? placement.noteReference.id;
+            labels.set(id, (labels.get(id) ?? '') + placement.text);
           }
-          out.push(...labels.values());
-        } else if (node.kind === 'note') {
-          collect(node.story.blocks, out);
         }
+      } else if (node.kind === 'note') {
+        collect(node.story.blocks, labels, node.source.storyInstance);
       }
-      return out;
-    };
-    return { body: collect(page.layers.body, []), notes: collect(page.layers.notes, []) };
-  });
+    }
+    return labels;
+  };
+  return layout.pages.map((page) => ({ body: collect(page.layers.body), notes: collect(page.layers.notes) }));
+}
+
+function pagedLabels(model: DocxDocumentModel): Array<{ body: string[]; notes: string[] }> {
+  return pagedReferences(model).map(({ body, notes }) => ({ body: [...body.values()], notes: [...notes.values()] }));
 }
 
 describe('numRestart eachPage (pagination fixed point)', () => {
@@ -345,6 +346,60 @@ describe('numRestart eachPage (pagination fixed point)', () => {
         { body: ['ii'], notes: ['ii'] },
       ]);
     }
+  });
+
+  it('keeps page-local ordinals outside a dense lowerRoman pagination cycle', () => {
+    let noteId = 0;
+    let state = 1;
+    const next = (range: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor(state / 0x100000000 * range);
+    };
+    const paragraphs = Array.from({ length: 48 }, (_, paragraph) => {
+      const runs = Array.from({ length: paragraph % 3 === 0 ? 2 : 3 }, () => {
+        const words = Array.from({ length: 2 + next(5) }, () => 'a'.repeat(1 + next(7))).join(' ');
+        return `<w:r><w:t xml:space="preserve">${words} </w:t></w:r>${footnoteRef(++noteId)}`;
+      });
+      return `<w:p>${runs.join('')}</w:p>`;
+    }).join('');
+    const body = paragraphs
+      + `<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>${eachPage}</w:footnotePr>`
+      + '<w:pgSz w:w="2600" w:h="3200"/>'
+      + '<w:pgMar w:top="150" w:right="150" w:bottom="150" w:left="150" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';
+    // These are the only references that cross page boundaries in the cycle.
+    const oscillatingIds = ['63', '68', '92'];
+    const romanOrdinals = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
+    const pages = pagedReferences(footnotePackage(body, '', noteId));
+    expect(pages.length).toBeGreaterThan(20);
+    expect(pages.flatMap((page) => [...page.body.keys()])).toEqual(
+      Array.from({ length: noteId }, (_, index) => String(index + 1)),
+    );
+    for (const page of pages) {
+      expect(page.notes).toEqual(page.body);
+      if (oscillatingIds.some((id) => page.body.has(id))) continue;
+      expect([...page.body.values()]).toEqual(romanOrdinals.slice(0, page.body.size));
+    }
+  });
+
+  it('holds applied labels with two repagination passes left and keeps tracking actual pages', () => {
+    const numbering = createFootnoteNumberingPagination();
+    const numbers = new Map([['1', 1], ['2', 1]]);
+    const observe = (secondPage: number, passesRemaining: number) => numbering.observe({
+      pages: [0, secondPage].map((pageIndex, index) => ({
+        pageIndex,
+        layers: { body: [{ kind: 'text', noteReference: { kind: 'footnote', id: String(index + 1) } }] },
+      })),
+    }, numbers, secondPage, passesRemaining);
+
+    observe(1, 4);
+    observe(2, 3);
+    expect(numbering.feedback?.pinnedNumbers.size).toBe(0);
+    observe(0, 2);
+    expect(numbering.feedback?.pages.get('2')).toBe(0);
+    expect(numbering.feedback?.pinnedNumbers).toEqual(new Map([['2', 1]]));
+    observe(1, 1);
+    expect(numbering.feedback?.pages.get('2')).toBe(1);
+    expect(numbering.feedback?.pinnedNumbers.size).toBe(0);
   });
 
   it('restarts footnote numbering on every page, in references and notes', () => {

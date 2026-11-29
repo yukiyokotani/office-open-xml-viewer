@@ -47,6 +47,13 @@ export interface SectionNoteNumberingRule {
  * (customMarkFollows): no automatic value is ever negative. */
 export const CUSTOM_NOTE_MARK = -1;
 
+function nextPageNoteOrdinal(counts: Map<number, number>, page: number | undefined): number | undefined {
+  if (page === undefined) return undefined;
+  const ordinal = (counts.get(page) ?? 0) + 1;
+  counts.set(page, ordinal);
+  return ordinal;
+}
+
 /** Display values and formats of automatic notes in first-reference order.
  * Each reference takes the rule of the section that holds it (§17.11.5/.11
  * over §17.11.4/.12): the first automatic note starts at numStart, and a
@@ -60,13 +67,13 @@ export function buildSectionedNoteNumbers(
   kind: 'footnote' | 'endnote',
   ruleFor: (sectionIndex: number) => SectionNoteNumberingRule,
   customReferenceIds: ReadonlySet<string> = new Set(noteReferenceIdsInDocumentOrder(elements, kind, true)),
-  /** §17.11.19 eachPage: the page of each reference; absent before the
-   * first pagination iteration, when eachPage numbers continue. */
-  referencePage?: (id: string) => number | undefined,
-): Readonly<{ values: Map<string, number>; formats: Map<string, string> }> {
+  /** Absent on the first pass, when eachPage numbering continues. */
+  pageNumbering?: FootnoteNumberingFeedback,
+): Readonly<{ values: Map<string, number>; formats: Map<string, string>; eachPageValues: Map<string, number> }> {
   const values = new Map<string, number>();
   const formats = new Map<string, string>();
-  if (!notes) return { values, formats };
+  const eachPageValues = new Map<string, number>();
+  if (!notes) return { values, formats, eachPageValues };
   const available = new Set(notes.map((note) => note.id));
   // WORD_EACH_PAGE_NOTE_NUMBERING: one running count advances for every
   // automatic note and numbers notes of continuous sections; it restarts at
@@ -88,11 +95,11 @@ export function buildSectionedNoteNumbers(
       const rule = ruleFor(sectionIndex);
       counter = counter === undefined || (rule.restart === 'eachSect' && sectionIndex !== previousSection)
         ? rule.start : counter + 1;
-      const page = rule.restart === 'eachPage' ? referencePage?.(ref.id) : undefined;
       let value = counter;
-      if (page !== undefined) {
-        value = (pageCounts.get(page) ?? 0) + 1;
-        pageCounts.set(page, value);
+      if (rule.restart === 'eachPage') {
+        const ordinal = nextPageNoteOrdinal(pageCounts, pageNumbering?.pages.get(ref.id));
+        value = pageNumbering?.pinnedNumbers.get(ref.id) ?? ordinal ?? counter;
+        eachPageValues.set(ref.id, value);
       }
       values.set(ref.id, value);
       formats.set(ref.id, rule.format);
@@ -108,14 +115,14 @@ export function buildSectionedNoteNumbers(
     }
   };
   visit(elements, true);
-  return { values, formats };
+  return { values, formats, eachPageValues };
 }
 
 /** The first physical page of each footnote reference in the laid-out main
  * story, including its tables and text boxes, for §17.11.19 eachPage numbering. */
 export function footnoteReferencePages(
   layout: Readonly<{ pages: readonly Readonly<{ pageIndex: number; layers: Readonly<{ body: readonly unknown[] }> }>[] }>,
-): ReadonlyMap<string, number> {
+): Map<string, number> {
   const pages = new Map<string, number>();
   const visit = (node: unknown, pageIndex: number): void => {
     if (node === null || typeof node !== 'object') return;
@@ -137,79 +144,122 @@ export function footnoteReferencePages(
   return pages;
 }
 
-/** §17.11.19 makes the label depend on the reference page, but does not
- * resolve a cycle where the label width moves the reference. In that case
- * keep the numbering inputs from an observed layout. Prefer the phase with
- * more pages, then the one that places references farther forward overall,
- * to favor spreading notes over packing them together. The reference and
- * its note retain the same label, which may differ from their final
- * page-local ordinal. Physical placement, fields and reserves continue to
- * settle. */
+export interface FootnoteNumberingFeedback {
+  readonly pages: ReadonlyMap<string, number>;
+  readonly pinnedNumbers: ReadonlyMap<string, number>;
+}
+
+type FootnoteNumberingObservation = Readonly<{
+  pages: ReadonlyMap<string, number>;
+  pageCount: number;
+  referencePageTotal: number;
+  numbers: ReadonlyMap<string, number>;
+}>;
+
+/** §17.11.19 makes the label depend on the reference page. If label widths
+ * make pagination cycle, keep the moving references' labels from the phase
+ * with more pages, then the one with references farther forward overall.
+ * The other marks use physical page counts. If a pinned mark still
+ * oscillates by changing neighboring ordinals, stop counting that mark
+ * toward the other labels on pages it visits. */
 export function createFootnoteNumberingPagination() {
   const seen = new Map<string, { index: number; changes: number }>();
-  const history: {
-    pageCount: number;
-    referencePageTotal: number;
-    appliedPages: ReadonlyMap<string, number> | undefined;
-  }[] = [];
-  let pages: ReadonlyMap<string, number> | undefined;
+  const history: FootnoteNumberingObservation[] = [];
+  const excludedFromCounts = new Set<string>();
+  let cyclePins: ReadonlyMap<string, number> = new Map();
+  let feedback: FootnoteNumberingFeedback | undefined;
+  let frozenNumbers: ReadonlyMap<string, number> | undefined;
   let changes = 0;
-  let pinned = false;
+  let generation = 0;
   return {
-    get pages() { return pages; },
+    get feedback() { return feedback; },
     observe(
       layout: Parameters<typeof footnoteReferencePages>[0],
+      numbers: ReadonlyMap<string, number> = new Map(),
       otherFeedback: unknown,
       passesRemaining: number,
     ) {
-      if (!pinned) {
-        const actual = footnoteReferencePages(layout);
-        const previous = pages;
-        let changed = previous?.size !== actual.size;
+      const pages = footnoteReferencePages(layout);
+      for (const id of pages.keys()) {
+        if (!numbers.has(id) || excludedFromCounts.has(id)) pages.delete(id);
+      }
+      if (!frozenNumbers) {
+        const previous = feedback?.pages;
+        let changed = previous?.size !== pages.size;
         let referencePageTotal = 0;
-        for (const [id, page] of actual) {
+        for (const [id, page] of pages) {
           changed ||= previous?.get(id) !== page;
           referencePageTotal += page;
         }
         if (previous && changed) changes++;
-        const observation = { pageCount: layout.pages.length, referencePageTotal, appliedPages: previous };
-        const state = stableFingerprint('footnote-numbering-pagination', [otherFeedback, Object.fromEntries(actual)]);
+        const observation = { pages, pageCount: layout.pages.length, referencePageTotal, numbers };
+        const state = stableFingerprint('footnote-numbering-pagination', [otherFeedback, Object.fromEntries(pages)]);
         const lastSeenAt = seen.get(state);
-        // A matching full feedback state distinguishes a cycle from a
-        // reference moving while PAGE/NUMPAGES or the reserves still settle.
-        // Check for note movement anywhere in the cycle, including when the
-        // pass closing it kept the same note pages as its immediate predecessor.
-        // Keep one confirming pass in reserve if note pages have been moving.
-        if (lastSeenAt && lastSeenAt.changes !== changes) {
-          // Changing inputs can take one pass to update reserves and a
-          // second to confirm them. With less budget keep the current inputs.
-          if (passesRemaining >= 2) {
-            let preferred = observation;
-            for (let index = lastSeenAt.index + 1; index < history.length; index++) {
-              const candidate = history[index]!;
-              if (candidate.appliedPages && (candidate.pageCount > preferred.pageCount
-                || (candidate.pageCount === preferred.pageCount && candidate.referencePageTotal > preferred.referencePageTotal))) {
-                preferred = candidate;
-              }
+        const cycle = lastSeenAt && lastSeenAt.changes !== changes;
+        // Hold the applied labels with two passes left so reserves can
+        // update once and then be confirmed without a further width change.
+        if (changes > 0 && passesRemaining <= 2) {
+          frozenNumbers = numbers;
+        } else if (cycle) {
+          let preferred: FootnoteNumberingObservation = observation;
+          const moving = new Set<string>();
+          // The closing phase repeats the first phase's observed pages.
+          // Comparing against that map also picks up disappearing references.
+          for (let index = lastSeenAt.index + 1; index < history.length; index++) {
+            const candidate = history[index]!;
+            if (candidate.pageCount > preferred.pageCount
+              || (candidate.pageCount === preferred.pageCount && candidate.referencePageTotal > preferred.referencePageTotal)) {
+              preferred = candidate;
             }
-            pages = preferred.appliedPages;
+            for (const [id, page] of candidate.pages) {
+              if (pages.get(id) !== page) moving.add(id);
+            }
+            for (const id of pages.keys()) {
+              if (!candidate.pages.has(id)) moving.add(id);
+            }
           }
-          pinned = true;
-        } else if (changes > 0 && passesRemaining === 1) {
-          pinned = true;
+          const pinnedNumbers = new Map(cyclePins);
+          for (const id of moving) {
+            if (pinnedNumbers.has(id)) {
+              // A pinned mark can still move if it changes the following
+              // marks' numbers. Remove its contribution to that feedback.
+              excludedFromCounts.add(id);
+              pages.delete(id);
+            } else {
+              const number = preferred.numbers.get(id) ?? numbers.get(id);
+              if (number !== undefined) pinnedNumbers.set(id, number);
+            }
+          }
+          cyclePins = pinnedNumbers;
+          seen.clear();
+          history.length = 0;
+          generation++;
+          // Seed the new cycle history with the outgoing state that the
+          // solver will record for this pass. Its applied numbers predate
+          // the new pins, so leave it out of the phase history.
+          const outgoing = stableFingerprint('footnote-numbering-pagination', [otherFeedback, Object.fromEntries(pages)]);
+          seen.set(outgoing, { index: -1, changes });
         } else {
           seen.set(state, { index: history.length, changes });
           history.push(observation);
-          pages = actual;
-        }
-        if (pinned) {
-          seen.clear();
-          history.length = 0;
         }
       }
-      // Pinning changes the transition. Give it a distinct identity so the
-      // solver can confirm it even if an earlier unpinned state had this map.
-      return { pinned, pages: Object.fromEntries(pages ?? []) };
+      if (frozenNumbers) {
+        seen.clear();
+        history.length = 0;
+        // The labels stay fixed as fields and reserves settle. Compare them
+        // with current page ordinals in source order and pin only mismatches.
+        const pinnedNumbers = new Map(cyclePins);
+        const counts = new Map<number, number>();
+        for (const [id, number] of frozenNumbers) {
+          const ordinal = nextPageNoteOrdinal(counts, pages.get(id));
+          if (number !== ordinal) pinnedNumbers.set(id, number);
+        }
+        feedback = { pages, pinnedNumbers };
+        return { generation, frozen: true };
+      }
+      feedback = { pages, pinnedNumbers: cyclePins };
+      return { generation, frozen: false, pages: Object.fromEntries(pages) };
     },
   };
 }

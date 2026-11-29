@@ -112,6 +112,7 @@ import { noteSeparatorOccurrence } from './reserved-note-separators.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import {
   createFootnoteNumberingPagination,
+  type FootnoteNumberingFeedback,
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
@@ -5267,8 +5268,8 @@ type ReserveRepaginationCarry = Readonly<{
   anchorPlan: ReturnType<typeof pageAnchorDestinationPlan>;
   /** The pass needed the page-scoped table floor proof (#2012). */
   pageScopedFloorProof: boolean;
-  /** §17.11.19 eachPage: reference pages used for numbering on the next pass. */
-  footnoteReferencePages?: ReadonlyMap<string, number>;
+  /** §17.11.19 eachPage: numbering inputs for the next pass. */
+  footnoteNumbering?: FootnoteNumberingFeedback;
 }>;
 
 /** An unseeded run's second anchor pass, already advanced while the first
@@ -6292,7 +6293,7 @@ export function* paginateBodySteps(
       // one is built.
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
-        footnoteReferencePages: footnoteNumbering?.pages,
+        footnoteNumbering: footnoteNumbering?.feedback,
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -6304,7 +6305,7 @@ export function* paginateBodySteps(
         const iterationServices = createFieldAcquisitionServicesView(services, {
           totalPages: contexts.length,
           resolveDestinationPage: (pageIndex) => contexts[pageIndex],
-          ...(carried.footnoteReferencePages ? { footnoteReferencePages: carried.footnoteReferencePages } : {}),
+          ...(carried.footnoteNumbering ? { footnoteNumbering: carried.footnoteNumbering } : {}),
         });
         const refine = function* (pageScoped: boolean) {
           let observed = reserves;
@@ -6348,7 +6349,7 @@ export function* paginateBodySteps(
       identity: (pass, reserves, passesRemaining) => {
         const fields = paginationFieldPageContexts(pass.layout);
         return footnoteNumbering
-          ? [fields, footnoteNumbering.observe(pass.layout, [fields, reserves], passesRemaining)]
+          ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;
       },
       requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,

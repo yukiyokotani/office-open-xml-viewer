@@ -1,3 +1,4 @@
+import type { FootnoteNumberingFeedback } from './note-reference-ownership.js';
 import { attachNoteOverflowPolicy, noteOverflowPolicyOf, attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import type { LayoutServices } from './types.js';
 import type { PaintResourceRegistry } from './types.js';
@@ -406,9 +407,8 @@ export interface FieldAcquisitionContext {
   readonly resolveDestinationPage?: (
     physicalPageIndex: number,
   ) => PageFieldAcquisitionContext | undefined;
-  /** §17.11.19 eachPage: physical reference pages used to number footnotes.
-   * Normally from the previous pass, or pinned during cycle recovery. */
-  readonly footnoteReferencePages?: ReadonlyMap<string, number>;
+  /** §17.11.19 eachPage: observed reference pages and cycle recovery labels. */
+  readonly footnoteNumbering?: FootnoteNumberingFeedback;
 }
 
 export interface PageFieldAcquisitionContext {

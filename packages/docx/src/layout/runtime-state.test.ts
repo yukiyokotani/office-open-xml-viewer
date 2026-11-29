@@ -22,7 +22,7 @@ import type { LayoutServices } from './types.js';
 
 const fieldAcquisitionContractIsReduced: Exclude<
   keyof FieldAcquisitionContext,
-  'totalPages' | 'resolveDestinationPage' | 'footnoteReferencePages'
+  'totalPages' | 'resolveDestinationPage' | 'footnoteNumbering'
 > extends never ? true : false = true;
 
 function attachUnusedKernel(services: LayoutServices): void {
