@@ -29,7 +29,11 @@ const WP = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordproce
  * `properties`) holding `content`: the top of the following text, every
  * text piece painted, the paragraph decoration painted and the drawings. */
 function observe(content: string, properties = '', inCell = false, vanish = true) {
-  const paragraphs = `<w:p><w:pPr>${properties}${vanish ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:pPr>${content}</w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>`;
+  return observeParagraphs(`<w:p><w:pPr>${properties}${vanish ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:pPr>${content}</w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>`, inCell);
+}
+
+/** {@link observe} over the given body paragraphs, the last of them `After`. */
+function observeParagraphs(paragraphs: string, inCell = false) {
   const body = inCell
     ? '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${paragraphs}</w:tc></w:tr></w:tbl><w:p/>`
@@ -81,8 +85,10 @@ function observe(content: string, properties = '', inCell = false, vanish = true
     for (const [key, entry] of Object.entries(record)) if (key !== 'paintOrder') visit(entry);
   };
   visit(layout.pages[0]);
+  const after = textRunsForPage(layout, 0, { scale: 1 }).find((run) => run.text === 'After')!;
   return {
-    top: textRunsForPage(layout, 0, { scale: 1 }).find((run) => run.text === 'After')!.y,
+    top: after.y,
+    left: after.x,
     painted,
     drawings: layout.pages.flatMap((page) => page.layers.paintOrder.filter((entry) => entry.kind === 'drawing')).length,
   };
@@ -121,6 +127,20 @@ describe('a vanished framed paragraph mark that anchors only a floating VML shap
     expect(empty.painted).toEqual(['text:After']);
     expect(anchored.painted).toEqual(empty.painted);
     expect(anchored.drawings).toBe(empty.drawings + 1);
+  });
+});
+
+describe('a vanished float-only mark in a text frame other paragraphs share', () => {
+  it('keeps the shared frame and its wrap', () => {
+    const frame = '<w:framePr w:w="2000" w:hAnchor="margin" w:vAnchor="margin" w:x="0" w:y="-200" w:wrap="around"/>';
+    const after = '<w:p><w:r><w:t>After</w:t></w:r></w:p>';
+    const member = `<w:p><w:pPr>${frame}</w:pPr><w:r><w:t>Framed text</w:t></w:r></w:p>`;
+    const visible = observeParagraphs(`<w:p><w:pPr>${frame}</w:pPr></w:p>${member}${after}`);
+    const anchored = observeParagraphs(`<w:p><w:pPr>${frame}<w:rPr><w:vanish/></w:rPr></w:pPr>${VML_RECT}</w:p>${member}${after}`);
+    // The following text wraps beside the frame, as with a visible mark.
+    expect(anchored.left).toBe(visible.left);
+    expect(anchored.left).toBeGreaterThan(100);
+    expect(anchored.drawings).toBe(visible.drawings + 1);
   });
 });
 

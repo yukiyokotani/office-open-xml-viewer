@@ -93,7 +93,7 @@ import type {
   SelectedNoteSeparatorDefinitionInput,
 } from './body-layout-input.js';
 import { isFlowlessMark, isPageObjectSource } from './body-layout-input.js';
-import { withoutParagraphDecoration } from './paragraph-visibility.js';
+import { isSwallowedHiddenParagraph, withoutParagraphDecoration } from './paragraph-visibility.js';
 import {
   sectionBodyInsetPt as bodyMarginInsetPt,
   physicalSectionGeometry,
@@ -1677,11 +1677,14 @@ function measureBodyParagraphEntry(
   setBodyAcquisitionLocation(services, state, sessionState, request.location);
   const paragraph = sourceElement(dependencies.source, request.input.source);
   if (paragraph.type !== 'paragraph') throw new Error('Paragraph source kind mismatch');
-  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark forms no frame of its
-  // own (§17.3.1.11): it paints nothing but its drawings, as an empty
-  // vanished framed mark paints nothing.
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: a flowless mark paints nothing of its
+  // own, only its drawings. Inside a frame (§17.3.1.11) that other paragraphs
+  // share it stays a member, so the shared frame and its wrap stay; a frame
+  // of vanished marks only is no frame, as an empty vanished framed mark.
   const flowless = isFlowlessMark(request.input);
-  if (paragraph.framePr && !flowless) {
+  const vanishedFrame = flowless && paragraph.framePr !== undefined && paragraph.framePr !== null
+    && (bodyFrameGroupFor(paragraph)?.members.every((member) => isSwallowedHiddenParagraph(member)) ?? true);
+  if (paragraph.framePr && !vanishedFrame) {
     if (request.continuation.boundary !== null) {
       throw new Error('Body frame acquisition cannot continue across flow regions');
     }
@@ -1737,7 +1740,7 @@ function measureBodyParagraphEntry(
       }),
     });
     return Object.freeze({
-      layout: member.fragment,
+      layout: flowless ? flowlessMarkLayout(member.fragment) : member.fragment,
       // The catalogued projection preserves the §17.3.1.11 authored
       // exclusion height; see WORD_LOWERED_DROP_CAP_ANCHOR_LEADING.
       blockExtentPt: dropCapAnchorLeadingPt,
