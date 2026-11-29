@@ -2531,7 +2531,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           }
         } else {
           merged.splice(0, merged.length, { ...first, text: request.text, end: request.text.length,
-            applied: crossing ? first.applied : undefined, semanticSlotSpans });
+            // The decision of the one stretch, as the proof above made it
+            // (not `first`'s, taken before that proof replaced the entries).
+            applied: crossing ? merged[0]!.applied : undefined, semanticSlotSpans });
         }
       }
     }

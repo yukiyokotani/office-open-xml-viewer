@@ -104,6 +104,26 @@ describe('registered-slot join across a language seam', () => {
           `${first}${second} ${bidi}`).toEqual(same);
       }
     }
+    // Three runs, `z` in each position, under every w:bidi assignment: the
+    // draws and intrinsic widths of the uniform-w:bidi control.
+    for (const texts of [['é', 'é', 'z'], ['é', 'z', 'é'], ['z', 'é', 'é']]) {
+      const runs = (bidi: readonly string[]) => texts.map((text, index) => run(text, { lang: 'sr', langBidi: bidi[index] }));
+      const control = runs(['he', 'he', 'he']);
+      const drawn = painted(control, 100, widths);
+      const sized = intrinsic(control, widths);
+      // One slot seam joins (one draw, proved with its `z`); `ézé` has two
+      // seams and keeps its slots apart (registeredLatinSingleSeamCandidate).
+      if (texts[1] !== 'z') {
+        expect(drawn).toEqual([[[texts.join(''), undefined, 18]]]);
+        expect(sized).toEqual([18, 18]);
+      }
+      for (const bidi of [['he', 'ar', 'he'], ['ar', 'he', 'he'], ['he', 'he', 'ar'], ['ar', 'ar', 'he'],
+        ['ar', 'he', 'ar'], ['he', 'ar', 'ar']]) {
+        const label = `${texts.join('')} ${bidi}`;
+        expect(painted(runs(bidi), 100, widths), label).toEqual(drawn);
+        expect(intrinsic(runs(bidi), widths), label).toEqual(sized);
+      }
+    }
     // Different requested languages are still proved apart.
     expect(painted([run('z', { lang: 'ru' }), run('é', { lang: 'sr' })], 100, widths))
       .toEqual([[['z', undefined, 6], ['é', 'sr', 4]]]);
