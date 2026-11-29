@@ -303,8 +303,8 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell, rotatedCell) => ({
-        ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), rotatedCell),
+      createCellState: (state, contentWidthPt, cell, verticalMode) => ({
+        ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
         contentW: contentWidthPt,
@@ -1059,6 +1059,7 @@ function layoutBodyStory(
       containers: [],
       lineNumberingEligible: false,
       ...(request.container.quarterTurned ? { quarterTurned: true } : {}),
+      ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a
       // header and a footnote (blk-0898-cjk-kincell); footers, endnotes, note
@@ -3158,7 +3159,7 @@ function reacquireBodyTableBlock(
     ...withTableCellStory(
       tableCellOwnerState(state),
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
-      request.rotatedCell,
+      request.verticalCellMode,
     ),
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,

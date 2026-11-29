@@ -136,6 +136,11 @@ export interface DocxCompatProfile {
    */
   readonly specifiedTextLineBoxMode15: boolean;
   /**
+   * Four-fifths axis for exact text lines in upright vertical sections.
+   * @compatRule word-vertical-line-centred-box
+   */
+  readonly verticalExactLineAxisMode15: boolean;
+  /**
    * Compatibility mode 15: a wrapping float beside the trailing grid line
    * leaves its grid page-edge relief.
    * @compatRule word-grid-line-content-fit-admission
@@ -326,6 +331,7 @@ export function buildDocxCompatProfile(
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
     specifiedTextLineBoxMode: mode14 || mode15,
     specifiedTextLineBoxMode15: mode15,
+    verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,

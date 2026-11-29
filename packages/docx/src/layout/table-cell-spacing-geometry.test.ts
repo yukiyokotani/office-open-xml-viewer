@@ -98,9 +98,9 @@ function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
 beforeAll(async () => { await init({ module_or_path: await readFile(new URL('../wasm/docx_parser_bg.wasm', import.meta.url)) }); });
 const right = (rect: { xPt: number; widthPt: number }) => rect.xPt + rect.widthPt;
 const bottom = (rect: { yPt: number; heightPt: number }) => rect.yPt + rect.heightPt;
-// Pin the rendered placement, including the new exact-line baselines. The
-// rest of the retained geometry, including contentClipBounds, must be
-// byte-identical to the origin/main merge parent (794f07fb7) for these inputs.
+// Pin placement against the #2333 merge parent (7dfc9776d). The second
+// digest excludes exact-line baseline coordinates so it also guards table,
+// border, and clip geometry independently of text placement.
 function withoutExactBaselineCoordinates(key: string, value: unknown): unknown {
   if (key === 'baselinePt') return undefined;
   if ((key === 'origin' || key === 'highlightBounds') && value && typeof value === 'object' && 'yPt' in value) {
@@ -269,7 +269,7 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
   it.each([
     ['tbRl', (18.4 - 10) / 2 + 8],
     ['btLr', (18.4 - 10) / 2 + 8],
-    ['tbRlV', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2], // The upright frame has a symmetric line box.
     ['lrTbV', 18.4 * 0.8], // This direction currently lays out horizontally.
   ])('keeps the exact-line baseline appropriate for a %s cell', (cellTextDirection, offset) => {
     const table = geometry({ cellTextDirection });
@@ -279,13 +279,16 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
     expect(line!.advancePt).toBeCloseTo(18.4, 8);
     expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
   });
-  it('keeps the rotated exact-line baseline when resolving a PAGE field', () => {
-    const table = geometry({ cellTextDirection: 'tbRl', pageField: true });
+  it.each([
+    ['tbRl', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2],
+  ])('keeps the %s exact-line baseline when resolving a PAGE field', (cellTextDirection, offset) => {
+    const table = geometry({ cellTextDirection, pageField: true });
     const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
     if (paragraph.kind !== 'paragraph') throw new Error('Expected cell paragraph');
     const [line] = paragraph.lines;
     expect(line!.placements).toContainEqual(expect.objectContaining({ kind: 'text', text: '1' }));
-    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo((18.4 - 10) / 2 + 8, 8);
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
   });
   it.each(['row', 'exception'] as const)('pins placement and preserves table geometry with uniform %s spacing', (spacingScope) => {
     expect(geometry({ spacingScope }).flowBounds.heightPt).toBeCloseTo(66.8, 8);
