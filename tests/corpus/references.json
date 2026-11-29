@@ -583,6 +583,14 @@
     "source": "b022ec88fd0bcd20c72696e32c3a9cbffb0347a6cf4e442ad6040c4e22074631",
     "pdf": "5c597f9508bc010ba66b88803fca41ae7d6cf959e3a338438f6696a8deb9b1bb"
   },
+  "docx-074-vertical-section-tables.mac.pdf": {
+    "source": "1a770bbcfc3c63ab450dc0a8ae9c77558fcdae498414026905da81b72dfc94f6",
+    "pdf": "3fa9bc7d344de2b20c0d4ab7b1bbab141ca6f1953421e475f2dbee7f0abf89d4"
+  },
+  "docx-074-vertical-section-tables.win.pdf": {
+    "source": "1a770bbcfc3c63ab450dc0a8ae9c77558fcdae498414026905da81b72dfc94f6",
+    "pdf": "31cf309275443c481b742851a03ac15fe9b51b4f996543205fe54fb97d052d40"
+  },
   "docx-075-run-language-inheritance.mac.pdf": {
     "source": "a05cea21a92d908ecb1d6b4bd93411cd56200b9d65be6baa8b022c52fac0ea07",
     "pdf": "f2befc8081c6522884f0708d21fb2f0cc49696a601d768499146fcaa44ad62ef"
