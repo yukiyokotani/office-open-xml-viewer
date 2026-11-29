@@ -173,6 +173,7 @@ import type {
   LayoutRect,
   LayoutServices,
   NoteLayout,
+  NoteSeparatorLayout,
   PaintNode,
   ParagraphLayout,
   SourceRef,
@@ -1856,6 +1857,11 @@ function* paginateBodyPassSteps(
   // reference lies on a page that could not hold its first line and could
   // not move, admitPageStartNotes).
   const pendingFootnoteContinuations = new Map<string, FootnoteCursor | null>();
+  /** Whether a note that has not started waits for the next page. */
+  const deferredNoteHeadPending = (): boolean => {
+    for (const cursor of pendingFootnoteContinuations.values()) if (cursor === null) return true;
+    return false;
+  };
   let noteController: PageNoteController | undefined;
   let mode15NoteOwner: BodyAcquisitionLocation | undefined;
   // The normative WW8 override keeps only reference-free following text on
@@ -2064,6 +2070,13 @@ function* paginateBodyPassSteps(
       .filter((id) => !committed.has(id) && !pendingIds.has(id));
     const location = acquisitionLocation(state);
     if (ids.length > 0 && continuousSectionNotePage === state.flow.pageIndex) {
+      return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
+        continuations: Object.freeze([]), reservePt: Number.MAX_VALUE });
+    }
+    // Notes start in reference order: while a note that has not started
+    // waits for the next page (admitPageStartNotes), no later note starts
+    // on this one. Its reference moves to the next page with it.
+    if (ids.length > 0 && deferredNoteHeadPending()) {
       return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
         continuations: Object.freeze([]), reservePt: Number.MAX_VALUE });
     }
@@ -2323,12 +2336,18 @@ function* paginateBodyPassSteps(
       let partition: FootnotePartition | null;
       for (;;) {
         try {
-          partition = acquireCarriedNote(id, cursor, capacityPt,
-            perColumnFootnoteBands()
-              ? !bandHasFootnotes(activeFootnoteBandId())
-              : !hasFootnoteReferenceOnPage(state.flow.pageIndex),
-            continuationNoticeFor(location, location.availableBounds.widthPt),
-            recoveryAllowed('footnote', [id]) && !hasFootnoteReferenceOnPage(state.flow.pageIndex) ? 'overflow' : undefined);
+          const opensBand = perColumnFootnoteBands()
+            ? !bandHasFootnotes(activeFootnoteBandId())
+            : !hasFootnoteReferenceOnPage(state.flow.pageIndex);
+          const overflow = recoveryAllowed('footnote', [id]) && !hasFootnoteReferenceOnPage(state.flow.pageIndex);
+          partition = (overflow ? null : acquireCarriedNote(id, cursor, capacityPt, opensBand,
+            continuationNoticeFor(location, location.availableBounds.widthPt)))
+            // The first unit of the note that opens the band fits the page
+            // but not with the continuation notice after it: the page
+            // prints the unit without the notice (admitPageStartNotes).
+            ?? (overflow || !opensBand ? null : acquireCarriedNote(id, cursor, capacityPt, opensBand))
+            ?? (overflow ? acquireCarriedNote(id, cursor, capacityPt, opensBand,
+              continuationNoticeFor(location, location.availableBounds.widthPt), 'overflow') : null);
         } catch (error) {
           if (notePolicy?.recover(error)) continue;
           throw error;
@@ -2418,26 +2437,40 @@ function* paginateBodyPassSteps(
    * Procedure:
    *   - Notes that all fit whole in the room past the boxes are placed
    *     whole; nothing else changes.
-   *   - Otherwise the page cuts notes, so the continuation notice, when the
-   *     document has one, takes its room once, at the end of the band.
-   *   - In band order, a note is on the page while its first unit (its
-   *     first line or table row, with the separator it carries) fits the
-   *     page's block extent after the first units before it and the notice.
-   *     The first note of the band always is: a unit taller than a page's
-   *     whole note area has no page that holds it.
+   *   - A note's first unit is the least a cut keeps of it: its first line
+   *     or, where it starts with a table, that table's first row, with the
+   *     separator the note carries. A note the partitioner divides only
+   *     under note overflow recovery (one that holds a table) is granted
+   *     that recovery when the page cannot place it whole past the boxes.
+   *   - In band order, a note is on the page while its first unit fits the
+   *     page's block extent after the first units before it. The first note
+   *     of the band always is: a unit taller than a page's whole note area
+   *     has no page that holds it.
    *   - In band order, each note on the page takes the largest part that
-   *     leaves the notes after it their first units. The first one cut
-   *     carries the notice, which the band's last note ends with.
+   *     leaves the notes after it their first units.
+   *   - Only if that cuts a note does the page print the document's
+   *     continuation notice: the band is then planned once more with the
+   *     notice's room taken at its end, the first note cut carrying it. A
+   *     page that cuts no note reserves nothing for it.
    *   - Every note cut, and every note not on the page, continues on the
-   *     next page in band order, where it is carried (1).
+   *     next page in band order, where it is carried (1). While a note that
+   *     has not started waits there, no later note starts on this page
+   *     (footnoteAdmissionForIds): a later reference that can move moves
+   *     behind it.
+   *
+   * Only first units and the parts the page keeps are laid out, never the
+   * whole of what is left of a note, so a note carried over the pages of a
+   * continued table costs work linear in its length.
    *
    * So no line of the band lies outside the page; a note starts on the page
    * of its reference whenever its first unit fits the note area left by the
-   * first units before it; and a page that cuts a note ends with the notice
-   * and is followed by a band that opens with the continuation separator.
-   * Library policy: a note whose first unit does not fit starts on the next
-   * page, although its reference stays; and the band lies over the start's
-   * boxes where the first units need the room.
+   * first units before it; notes start in reference order; and a page that
+   * cuts a note ends with the notice and is followed by a band that opens
+   * with the continuation separator. Library policy: a note whose first
+   * unit does not fit starts on the next page, although its reference
+   * stays; the band lies over the start's boxes where the first units need
+   * the room; and where the notice does not fit the page after the band's
+   * first unit, that unit is printed without it.
    *
    * Not decided here: notes that cannot continue (continuation off) are
    * placed whole on the page, over the boxes; a page-wide note area
@@ -2500,46 +2533,92 @@ function* paginateBodyPassSteps(
         cut: ((capacityPt, notice, extent) => partitionFootnote(note, null, capacityPt, notice, extent)) as Cut,
       })),
     ];
-    // What is left of each note, and its first unit.
-    const sizes: Array<Readonly<{ wholePt: number; firstPt: number }>> = [];
+    // The first unit of each note: what a cut of it keeps at least. Only
+    // that unit is laid out here, and below only the part the page keeps,
+    // never the whole of what is left of a note.
+    const firstUnitsPt: number[] = [];
+    // The notes with no unit to cut at (a story the partitioner divides
+    // only once note overflow recovery is granted, such as one with a
+    // table): the whole note stands for its first unit.
+    const undivided: string[] = [];
     for (const item of items) {
-      const whole = item.cut(Number.MAX_VALUE);
-      // A note that cannot be laid out to its end here keeps the band as it is.
-      if (!whole || whole.nextCursor) return intact;
       const first = item.cut(Number.MAX_VALUE, undefined, 'minimum');
-      sizes.push({
-        wholePt: whole.fragment.advancePt,
-        firstPt: first?.nextCursor ? first.fragment.advancePt : whole.fragment.advancePt,
+      if (first) { firstUnitsPt.push(first.fragment.advancePt); continue; }
+      const whole = item.cursor === null ? item.cut(Number.MAX_VALUE) : null;
+      // A note that cannot be laid out here keeps the band as it is.
+      if (!whole || whole.nextCursor) return intact;
+      firstUnitsPt.push(whole.fragment.advancePt);
+      undivided.push(item.id);
+    }
+    // Notes not started wait in the queue ahead of these (a band this
+    // procedure does not own): none of these starts before them.
+    const waitsBehindQueue = !owned && deferredNoteHeadPending();
+    const plan = (noticeLayout: NoteSeparatorLayout | null) => {
+      const noticePt = noticeLayout?.advancePt ?? 0;
+      let onPage = 0;
+      let onPageFirstUnitsPt = 0;
+      for (const firstPt of waitsBehindQueue ? [] : firstUnitsPt) {
+        if (onPage > 0 && !atMostWithinFloatingPrecision(onPageFirstUnitsPt + firstPt + noticePt, pageRoomPt)) break;
+        onPageFirstUnitsPt += firstPt;
+        onPage += 1;
+      }
+      const areaPt = Math.min(pageRoomPt, Math.max(pastStartPt, onPageFirstUnitsPt + noticePt));
+      let usedPt = 0;
+      let laterFirstUnitsPt = onPageFirstUnitsPt;
+      let forced = false;
+      let notice: ContinuationNoticeProvider | undefined = noticeLayout ? () => noticeLayout : undefined;
+      const partitions = items.map((item, index): FootnotePartition | null => {
+        if (index >= onPage) return null;
+        const firstPt = firstUnitsPt[index]!;
+        laterFirstUnitsPt -= firstPt;
+        const capacityPt = Math.max(firstPt, areaPt - noticePt - usedPt - Math.max(0, laterFirstUnitsPt));
+        let partition = item.cut(capacityPt, notice, 'largest-with-reserved-notice')
+          ?? item.cut(Number.MAX_VALUE, undefined, 'minimum');
+        if (!partition) {
+          // No unit to cut at and no room for the whole note.
+          forced = true;
+          partition = item.cut(Number.MAX_VALUE);
+        }
+        if (!partition) throw new Error('A page-start note lost its first unit');
+        // One continuation notice per page band.
+        if (partition.fragment.trailing) notice = undefined;
+        usedPt += partition.fragment.advancePt - (partition.fragment.trailing?.advancePt ?? 0);
+        return partition;
       });
+      return {
+        partitions, onPage, forced,
+        fitsPage: atMostWithinFloatingPrecision(
+          partitions.reduce((sum, partition) => sum + (partition?.fragment.advancePt ?? 0), 0), pageRoomPt),
+        overStart: !atMostWithinFloatingPrecision(areaPt, pastStartPt),
+        cutsNote: partitions.some((partition) => partition?.nextCursor != null),
+      };
+    };
+    let planned = plan(null);
+    // A note with no unit to cut at that the page cannot place whole past
+    // the start's boxes is divided like any note the page cannot hold: note
+    // overflow recovery is asked for it, the page is laid out again, and
+    // its first unit is then its first row or line.
+    if (planned.forced || planned.overStart || planned.cutsNote || planned.onPage < items.length) {
+      const unrecovered = undivided.filter((id) => !recoveryAllowed('footnote', [id]));
+      if (unrecovered.length > 0) {
+        throw new NoteOverflowRecoveryRequired('footnote', unrecovered,
+          new NoteCapacityExceededError('footnote', pageIndex, band));
+      }
     }
-    const cuts = !atMostWithinFloatingPrecision(sizes.reduce((sum, size) => sum + size.wholePt, 0), pastStartPt);
-    // A band added to one that already ends with the notice reserves no other.
-    const noticeLayout = cuts ? continuationNoticeFor(acquisitionLocation(state), inlineExtentPt, false, owned)?.() ?? null : null;
-    const noticePt = noticeLayout?.advancePt ?? 0;
-    let onPage = 0;
-    let firstUnitsPt = 0;
-    for (const size of sizes) {
-      if (onPage > 0 && !atMostWithinFloatingPrecision(firstUnitsPt + size.firstPt + noticePt, pageRoomPt)) break;
-      firstUnitsPt += size.firstPt;
-      onPage += 1;
+    // Only a page that cuts a note prints the continuation notice, and only
+    // then does the notice take room: the band is planned again with it.
+    if (planned.cutsNote) {
+      // A band added to one that already ends with the notice reserves no other.
+      const noticeLayout = continuationNoticeFor(acquisitionLocation(state), inlineExtentPt, false, owned)?.() ?? null;
+      if (noticeLayout) {
+        const noticed = plan(noticeLayout);
+        // The band's first note is on the page whatever its first unit
+        // takes; where the notice does not fit the page after it, the page
+        // prints that unit without the notice rather than past its edge.
+        if (noticed.fitsPage || !planned.fitsPage) planned = noticed;
+      }
     }
-    const areaPt = Math.min(pageRoomPt, Math.max(pastStartPt, firstUnitsPt + noticePt));
-    let usedPt = 0;
-    let notice: ContinuationNoticeProvider | undefined = noticeLayout ? () => noticeLayout : undefined;
-    const partitions = items.map((item, index): FootnotePartition | null => {
-      if (index >= onPage) return null;
-      const size = sizes[index]!;
-      const laterFirstUnitsPt = sizes.slice(index + 1, onPage).reduce((sum, later) => sum + later.firstPt, 0);
-      const capacityPt = Math.max(size.firstPt, areaPt - noticePt - usedPt - laterFirstUnitsPt);
-      const partition = (atMostWithinFloatingPrecision(size.wholePt, capacityPt) ? item.cut(Number.MAX_VALUE) : null)
-        ?? item.cut(capacityPt, notice, 'largest-with-reserved-notice')
-        ?? item.cut(Number.MAX_VALUE, undefined, 'minimum');
-      if (!partition) throw new Error('A page-start note lost its first unit');
-      // One continuation notice per page band.
-      if (partition.fragment.trailing) notice = undefined;
-      usedPt += partition.fragment.advancePt - (partition.fragment.trailing?.advancePt ?? 0);
-      return partition;
-    });
+    const { partitions } = planned;
     const layouts: NoteLayout[] = [];
     const continuations: Array<Readonly<{ id: string; cursor: FootnoteCursor | null }>> = [];
     items.forEach((item, index) => {
