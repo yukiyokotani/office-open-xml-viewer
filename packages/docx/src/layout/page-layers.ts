@@ -1,6 +1,7 @@
 import { isStoryPagePositionedDrawing } from './story-page-anchors.js';
 import type {
   DrawingLayout,
+  LayoutRect,
   Matrix2DData,
   PageLayerId,
   PageLayerRoot,
@@ -41,6 +42,7 @@ interface DrawingCandidate {
   readonly owner?: ParagraphLayout;
   readonly textBoxes: readonly TextBoxLayout[];
   readonly frames: readonly PagePaintFrame[];
+  readonly hostParagraphClip?: LayoutRect;
   readonly layoutTranslationPt: PointPt;
   readonly encounterOrder: number;
   readonly root: PageLayerRoot;
@@ -120,11 +122,9 @@ function visitAnchoredDrawings(
     return;
   }
   if (node.kind === 'paragraph') {
-    const paragraphFrames = node.clipBounds
-      ? Object.freeze([...frames, clipFrame(node.clipBounds)])
-      : frames;
     for (const drawing of node.drawings) {
       if (!drawing.anchorLayer) continue;
+      const pagePositioned = isStoryPagePositionedDrawing(drawing);
       candidates.push(Object.freeze({
         drawing,
         owner: node,
@@ -133,8 +133,9 @@ function visitAnchoredDrawings(
         // note shape carried by a table cell paragraph) is resolved in the
         // page frame: none of its table, cell or paragraph clips and
         // transforms (a rotated cell included) apply to it.
-        frames: Object.freeze(isStoryPagePositionedDrawing(drawing) ? [] : [...paragraphFrames]),
-        layoutTranslationPt: Object.freeze(isStoryPagePositionedDrawing(drawing)
+        frames: Object.freeze(pagePositioned ? [] : [...frames]),
+        ...(!pagePositioned && node.clipBounds ? { hostParagraphClip: node.clipBounds } : {}),
+        layoutTranslationPt: Object.freeze(pagePositioned
           ? { xPt: 0, yPt: 0 } : { ...layoutTranslationPt }),
         encounterOrder: candidates.length,
         root,
@@ -270,6 +271,7 @@ function drawingPaintEntry(candidate: DrawingCandidate): PagePaintDrawingEntry {
     ...(candidate.owner ? { ownerNodeId: candidate.owner.id } : {}),
     textBoxes: candidate.textBoxes,
     frames: candidate.frames,
+    ...(candidate.hostParagraphClip ? { hostParagraphClip: candidate.hostParagraphClip } : {}),
     layoutTranslationPt: candidate.layoutTranslationPt,
   });
 }

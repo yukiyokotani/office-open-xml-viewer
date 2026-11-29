@@ -1230,6 +1230,8 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly textBoxes: readonly TextBoxLayout[];
   /** Plain-data Canvas frames from the root to the anchor encounter. */
   readonly frames: readonly PagePaintFrame[];
+  /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
+  readonly hostParagraphClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }

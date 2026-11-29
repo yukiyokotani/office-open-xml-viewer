@@ -8,8 +8,12 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import { storeZip } from './conformance/generate.js';
+import { paintLayoutPageContent } from './paint/canvas-page.js';
+import { hitTestDocxElementContext } from './element-context.js';
+import { createPaintResourceRegistry } from './layout/paint-resources.js';
 import { paintTextBoxLayout } from './paint/canvas-text.js';
 import { elementGeometryForPage } from './layout/text-index.js';
+import { buildPageLayers } from './layout/page-layers.js';
 
 // word-story-anchor-inline: a wp:anchor inside a text box, footnote or
 // endnote story lays out like a wp:inline of the same extent, whatever its
@@ -92,6 +96,16 @@ function picture(placement: Placement): string {
     + `<wp:posOffset>${(page ? 420 : 300) * EMU}</wp:posOffset></wp:positionH>`
     + `<wp:positionV relativeFrom="${page ? 'page' : 'paragraph'}"><wp:posOffset>${(page ? 640 : 0) * EMU}</wp:posOffset></wp:positionV>`
     + `${extent}${wrap}<wp:docPr id="2" name="d"/>${graphic}</wp:anchor></w:drawing></w:r>`;
+}
+
+function inlineBox(story: string, width = 100, height = 20): string {
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">`
+    + `<wp:extent cx="${width * EMU}" cy="${height * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="7" name="tb"/>`
+    + `<a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/>`
+    + `<a:ext cx="${width * EMU}" cy="${height * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>`
+    + `<wps:txbx><w:txbxContent><w:p>${story}</w:p></w:txbxContent></wps:txbx>`
+    + '<wps:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></wps:bodyPr>'
+    + '</wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
 }
 
 function docx(story: Story, placement: Placement): Uint8Array {
@@ -310,13 +324,8 @@ describe('word-story-vml-page-position', () => {
   });
 });
 
-/** Device boxes of the filled paths a text box paints (identity base frame). */
-function paintedFills(
-  story: Story,
-  placement: Placement,
-  /** Paint the drawings as another producer's page-owned drawings. */
-  withoutStoryFlag = false,
-): Array<{ xPt: number; yPt: number; clipped: boolean }> {
+/** Device boxes of the 40pt filled paths, in an identity base frame. */
+function filledPaths(paint: (context: Parameters<typeof paintTextBoxLayout>[1]) => void) {
   type M = { a: number; b: number; c: number; d: number; e: number; f: number };
   let m: M = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
   let clipped = false;
@@ -365,18 +374,64 @@ function paintedFills(
     get: (target, key: string) => methods[key] ?? target[key] ?? (() => undefined),
     set: (target, key: string, value) => { target[key] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  const page = layOut(story, placement);
-  for (const node of page.layers.body) {
-    if (node.kind !== 'paragraph') continue;
-    for (const textBox of node.textBoxes) {
-      const painted = withoutStoryFlag
-        ? JSON.parse(JSON.stringify(textBox, (key, value) => key === 'storyPagePosition' ? undefined : value)) as typeof textBox
-        : textBox;
-      paintTextBoxLayout(painted, { ctx, scale: 1, dpr: 1, resources: { paint: () => {} } });
-    }
-  }
+  paint({ ctx, scale: 1, dpr: 1, resources: { paint: () => {} } });
   return fills;
 }
+
+function paintedFills(story: Story, placement: Placement, withoutStoryFlag = false) {
+  const page = layOut(story, placement);
+  return filledPaths((context) => {
+    for (const node of page.layers.body) {
+      if (node.kind !== 'paragraph') continue;
+      for (const textBox of node.textBoxes) {
+        const painted = withoutStoryFlag
+          ? JSON.parse(JSON.stringify(textBox, (key, value) => key === 'storyPagePosition' ? undefined : value)) as typeof textBox
+          : textBox;
+        paintTextBoxLayout(painted, context);
+      }
+    }
+  });
+}
+
+function clippedBoxDocument(clip: 'cell' | 'paragraph' | 'anchored paragraph') {
+  const rect = vmlRect('vml-text-square').replace('margin-left:300pt', 'margin-left:100pt');
+  const line = '<w:p><w:pPr><w:spacing w:line="200" w:lineRule="exact"/></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>';
+  const host = `<w:p>${inlineBox(rect, 200, 100)}</w:p>`;
+  const table = '<w:tbl><w:tblPr><w:tblInd w:w="1440" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+    + '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="4000"/></w:tblGrid>'
+    + `<w:tr><w:tc>${text('First')}</w:tc><w:tc>${host}</w:tc></w:tr></w:tbl>`;
+  variant = clip === 'anchored paragraph' ? { storyRuns: rect }
+    : { body: line.repeat(3) + (clip === 'cell' ? table : host) };
+  try {
+    const layout = layOutDocument(clip === 'anchored paragraph' ? 'drawingml-textbox' : 'body', 'inline');
+    if (clip === 'cell') return layout;
+    // Apply a retained paragraph clip at the host paragraph, independently
+    // of the cell-content clip exercised by the table fixture.
+    const page = layout.pages[0]!;
+    const layers = buildPageLayers(page.layers.roots.map((root) => {
+      const { node } = root;
+      return node.kind === 'paragraph' && node.textBoxes.length
+        ? { ...root, node: { ...node, clipBounds: { ...node.flowBounds, xPt: 200 } } }
+        : root;
+    }));
+    return { ...layout, pages: [{ ...page, layers }] };
+  } finally {
+    variant = {};
+  }
+}
+
+describe.each(['cell', 'paragraph', 'anchored paragraph'] as const)('text box with a %s clip', (clip) => {
+  it('paints at the page position outside the host clip', () => {
+    const page = clippedBoxDocument(clip).pages[0]!;
+    expect(filledPaths((context) => paintLayoutPageContent(page, context)))
+      .toEqual([{ xPt: 100, yPt: 36, clipped: false }]);
+  });
+
+  it('hits the page-positioned shape outside the host clip', () => {
+    expect(hitTestDocxElementContext(clippedBoxDocument(clip), 0, { xPt: 101, yPt: 37 }, createPaintResourceRegistry([])))
+      .toMatchObject({ elementType: 'shape', source: { story: 'textbox' } });
+  });
+});
 
 describe('word-story-vml-page-position in tables, rotated boxes and aligned shapes', () => {
   const expected = [{ xPt: 300, yPt: 36, clipped: false }];
@@ -545,13 +600,6 @@ describe('word-note-vml-host-paragraph formatting and story shape indexing', () 
   });
 
   it('hits a story shape painted over an image that follows its inline text box', () => {
-    const inlineBox = (story: string) => `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">`
-      + `<wp:extent cx="${100 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="7" name="tb"/>`
-      + `<a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/>`
-      + `<a:ext cx="${100 * EMU}" cy="${20 * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>`
-      + `<wps:txbx><w:txbxContent><w:p>${story}</w:p></w:txbxContent></wps:txbx>`
-      + '<wps:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></wps:bodyPr>'
-      + '</wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
     const entriesFor = (story: string) => {
       variant = { body: `<w:p>${inlineBox(story)}${picture('inline')}</w:p>` };
       try {

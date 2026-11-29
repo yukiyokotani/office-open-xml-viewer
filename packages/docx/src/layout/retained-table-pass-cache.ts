@@ -34,6 +34,8 @@ import type { LayoutServices } from './types.js';
  * - `replaced`: fields table acquisition never reads from the outer state
  *   (cell states replace `floats`, `floatParaSeq`, `y` and the page-start
  *   prescan set; `frozenAnchorFrames` is consulted only by body paragraphs).
+ * - `anchor`: inputs used only to position retained anchors. Acquisitions
+ *   with anchors anywhere in their graph are excluded from the memo.
  *
  * Only acquisitions whose graph is reusable across pages are stored (the same
  * proof the within-session reuse relies on: no PAGE-field text and no anchored
@@ -44,7 +46,7 @@ import type { LayoutServices } from './types.js';
  * execution. After changing the provider, start a new layout; local ordering
  * invalidation does not revise whole retained tables or within-pass records.
  */
-type FieldClass = 'value' | 'identity' | 'session' | 'replaced';
+type FieldClass = 'value' | 'identity' | 'session' | 'replaced' | 'anchor';
 
 const BODY_ACQUISITION_STATE_FIELDS: Readonly<Record<keyof BodyAcquisitionState, FieldClass>> = {
   ctx: 'identity',
@@ -75,7 +77,7 @@ const BODY_ACQUISITION_STATE_FIELDS: Readonly<Record<keyof BodyAcquisitionState,
   cellHostFlowPageTranslationPt: 'value',
   cellParagraphAnchorReferenceDeltaPt: 'value',
   textBoxStoryHostFrames: 'value',
-  storyColumnFrame: 'value',
+  storyColumnFrame: 'anchor',
   retainedTablesBySourceIndex: 'session',
   uprightPhysicalTable: 'value',
   kinsoku: 'identity',
@@ -117,7 +119,7 @@ export function retainedTablePassKey(
   const parts: unknown[] = [sourceIndex, contentWidthPt];
   for (const field of FIELD_NAMES) {
     const kind = BODY_ACQUISITION_STATE_FIELDS[field];
-    if (kind === 'session' || kind === 'replaced') continue;
+    if (kind === 'session' || kind === 'replaced' || kind === 'anchor') continue;
     const value = state[field];
     if (kind === 'identity') {
       parts.push(value === undefined || value === null

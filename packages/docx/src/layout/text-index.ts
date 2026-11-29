@@ -390,6 +390,7 @@ function visitTextBox(
   textBox: TextBoxLayout,
   projection: NodeProjection,
   context: ProjectionContext,
+  storyAnchorClips = projection.clips,
 ): void {
   if (context.emittedTextBoxes.has(textBox.id)) return;
   context.emittedTextBoxes.add(textBox.id);
@@ -408,16 +409,17 @@ function visitTextBox(
   // has them, otherwise to its clip bounds.
   const textBoxProjection = withClip(transformedProjection, textBox.clipBounds, textBox.clipRects);
   // WORD_STORY_VML_PAGE_POSITION: the story's page-positioned VML shapes are
-  // indexed in the box's host frame, as paint draws them (outside the box's
-  // transform and clip); the story's own visit skips them.
+  // indexed in the box's host frame, as paint draws them. They bypass the
+  // box's transform and the host paragraph's clips. The story visit skips them.
   // Index order follows paint order: behind-text shapes, the story, then the
   // other shapes, each in stacking order.
   const anchors = storyPagePositionedAnchors(textBox.story.blocks);
   for (const { drawing } of anchors) context.hostFrameDrawings.add(drawing.id);
+  const anchorProjection = { ...projection, clips: storyAnchorClips };
   const visitAnchors = (behindDoc: boolean) => {
     for (const { owner, drawing } of anchors) {
       if ((drawing.anchorLayer?.behindDoc === true) !== behindDoc) continue;
-      visitDrawing(new Map(owner.textBoxes.map((box) => [box.id, box])), drawing, projection, context);
+      visitDrawing(new Map(owner.textBoxes.map((box) => [box.id, box])), drawing, anchorProjection, context);
     }
   };
   visitAnchors(true);
@@ -432,9 +434,15 @@ function visitDrawing(
   drawing: DrawingLayout,
   projection: NodeProjection,
   context: ProjectionContext,
+  storyAnchorClips?: readonly ElementClipGeometry[],
 ): void {
   const textBoxes = drawingTextBoxes(textBoxesById, drawing);
-  const ownedProjection = drawingOwnedContentProjection(drawing, projection, context);
+  const retainedEntry = context.drawingEntries.get(drawing.id);
+  const promoted = retainedEntry?.rootNodeId === projection.rootNodeId ? retainedEntry : undefined;
+  const drawingProjection = promoted ? projectionForEntry(context, promoted) : projection;
+  const ownedProjection = drawingOwnedContentProjection(
+    drawing, withClip(drawingProjection, promoted?.hostParagraphClip),
+  );
   collectDrawingRasterPaintOccurrences(drawing, ownedProjection, context);
   if (context.collectDrawings && !context.emittedDrawings.has(drawing.id)) {
     context.emittedDrawings.add(drawing.id);
@@ -448,23 +456,14 @@ function visitDrawing(
     }));
   }
   for (const textBox of textBoxes) {
-    visitTextBox(textBox, ownedProjection, context);
+    visitTextBox(textBox, ownedProjection, context, promoted ? drawingProjection.clips : storyAnchorClips);
   }
 }
 
 function drawingOwnedContentProjection(
   drawing: DrawingLayout,
-  projection: NodeProjection,
-  context: ProjectionContext,
+  drawingProjection: NodeProjection,
 ): NodeProjection {
-  const retainedEntry = context.drawingEntries.get(drawing.id);
-  let drawingProjection = projection;
-  if (
-    retainedEntry
-    && retainedEntry.rootNodeId === projection.rootNodeId
-  ) {
-    drawingProjection = projectionForEntry(context, retainedEntry);
-  }
   const translation = drawingProjection.layoutTranslationPt;
   const undoX = drawing.anchorLayer?.horizontalOwnership === 'page'
     ? -translation.xPt : 0;
@@ -640,7 +639,7 @@ function visitParagraph(
         // for copy; floating stories keep their separate reading-order policy.
         if (retained.kind === 'drawing') {
           const drawing = inlineTextDrawings.get(retained.drawingId);
-          if (drawing) visitDrawing(textBoxesById, drawing, inlineDrawingProjection(drawing), context);
+          if (drawing) visitDrawing(textBoxesById, drawing, inlineDrawingProjection(drawing), context, projection.clips);
         }
         // A tab or an inline object occupies its run's place on the line:
         // readers that mark a range of source runs (comments) cover it, and
@@ -773,7 +772,7 @@ function visitParagraph(
   for (const entry of elementsInPaintOrder) {
     if (entry.kind === 'drawing') {
       if (context.hostFrameDrawings.has(entry.drawing.id)) continue;
-      visitDrawing(textBoxesById, entry.drawing, inlineDrawingProjection(entry.drawing), context);
+      visitDrawing(textBoxesById, entry.drawing, inlineDrawingProjection(entry.drawing), context, projection.clips);
       continue;
     }
     if (!context.collectDrawings) continue;
@@ -791,7 +790,7 @@ function visitParagraph(
   }
   for (const textBox of paragraph.textBoxes) {
     if (!ownedTextBoxIds.has(textBox.id)) {
-      visitTextBox(textBox, clippedProjection, context);
+      visitTextBox(textBox, clippedProjection, context, projection.clips);
     }
   }
 }
