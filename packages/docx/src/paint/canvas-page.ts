@@ -225,7 +225,7 @@ function paintDrawingEntry(
       enteredFrames += 1;
       applyPaintFrame(retainedFrame, context.ctx);
     }
-    paintDrawingWithOwnedTextBoxes(entry.node, entry.textBoxes, drawingContext);
+    paintDrawingWithOwnedTextBoxes(entry.node, entry.textBoxes, drawingContext, entry.hostParagraphClip);
   } finally {
     while (enteredFrames > 0) {
       context.ctx.restore();

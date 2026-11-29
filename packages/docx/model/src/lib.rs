@@ -370,6 +370,27 @@ pub struct PageLayoutSettingsWire {
     pub print_two_on_one: Option<bool>,
 }
 
+/// word-note-vml-host-paragraph: the shapes one note gives up, with their
+/// anchor host characters.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct NoteShapeGroupWire {
+    /// "footnote" | "endnote".
+    pub kind: String,
+    /// The note's `@w:id`.
+    pub id: String,
+    pub runs: Vec<DocRun>,
+    /// Each moved run's revision, aligned with `runs` (empty when none has
+    /// one), carried into the host paragraph's run revisions.
+    #[serde(
+        rename = "__runRevisions",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub run_revisions: Vec<Option<RunRevision>>,
+}
+
 #[derive(Serialize, Debug, Clone, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -424,6 +445,16 @@ pub struct NoteLayoutSettingsWire {
     pub footnote_continuation_separator: Option<NoteSeparatorMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator: Option<NoteSeparatorMark>,
+    /// word-note-vml-host-paragraph: the empty Normal-style paragraph
+    /// appended to the end of the main story that hosts the absolutely
+    /// positioned VML shapes of the referenced footnotes and endnotes (its
+    /// runs are empty; `note_shapes` holds the shapes by note).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_shape_host_paragraph: Option<Box<DocParagraph>>,
+    /// The absolutely positioned VML shapes each note gives up, in part and
+    /// note order. Only notes referenced from the main story contribute.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_shapes: Vec<NoteShapeGroupWire>,
     /// Word DOCX footnote continuations reuse the ordinary separator for an
     /// unlisted role or a plain continuation mark with an optional caption.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2219,6 +2250,16 @@ pub struct AnchorAcquisitionWire {
     pub wrap: AnchorWrapWire,
     pub behavior: AnchorBehaviorWire,
     pub group: Option<AnchorGroupWire>,
+    /// word-story-vml-page-position: a text-box story's text- or
+    /// line-relative wrapping VML shape stays at or below the page's top
+    /// margin. Serialized only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_top_margin_floor: bool,
+    /// word-story-vml-page-position: a text-box or note story's VML shape
+    /// placed from the page origin; its text box paints and indexes it in
+    /// the box's host frame. Serialized only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_page_position: bool,
 }
 
 /// VML §19.1.2.18 facts. Absolute offsets remain points; fractional offsets

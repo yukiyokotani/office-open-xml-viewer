@@ -249,6 +249,10 @@ export interface DrawingLayout extends LayoutNodeBase {
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
+    /** A DOCX text-box story's VML shape placed from the page origin
+     * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
+     * the box's host frame, outside the box's transform and clip. */
+    storyPagePosition?: true;
   }>;
   readonly textBoxIds?: readonly LayoutNodeId[];
 }
@@ -1228,6 +1232,8 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly textBoxes: readonly TextBoxLayout[];
   /** Plain-data Canvas frames from the root to the anchor encounter. */
   readonly frames: readonly PagePaintFrame[];
+  /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
+  readonly hostParagraphClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }
