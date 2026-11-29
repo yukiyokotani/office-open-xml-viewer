@@ -136,19 +136,15 @@ function codePointEndingAt(line: readonly LineItem[], point: LinePoint): number 
   return undefined;
 }
 
-/** The grapheme cluster that would lead the next line broken at `point`,
- * `next` being the text after the line. */
-function clusterLeadingAt(line: readonly LineItem[], point: LinePoint, next: string): string | undefined {
+/** First scalar after `point`. Kinsoku classifies it and UAX #29 uses it
+ * with the preceding context to decide whether the boundary cuts a cluster. */
+function codePointLeadingAt(line: readonly LineItem[], point: LinePoint, next: string): number | undefined {
   for (let index = point.index, offset = point.offset; index < line.length; index += 1, offset = 0) {
     const item = line[index];
     if (!isText(item)) return undefined;
-    if (offset < item.text.length) {
-      const end = boundariesOf(item).find((bound) => bound > offset) ?? item.text.length;
-      return item.text.slice(offset, end);
-    }
+    if (offset < item.text.length) return item.text.codePointAt(offset);
   }
-  const end = graphemeClusterOffsets(next).find((bound) => bound > 0) ?? next.length;
-  return next.slice(0, end);
+  return next.codePointAt(0);
 }
 
 /** The end of the line's text before item `index`, through as many text
@@ -199,9 +195,9 @@ export function lineClusterContinuation(line: readonly LineItem[], segment: Layo
  * text after it continues the cluster before it: a variation selector or a
  * combining mark in a run of its own stays with its base. Boundaries inside
  * an item are that item's cluster boundaries already. */
-function splitsCluster(line: readonly LineItem[], point: LinePoint, lead: string | undefined): boolean {
-  if (point.offset > 0 || lead === undefined) return false;
-  return clusterContinuation(() => textBefore(line, point.index), lead) > 0;
+function splitsCluster(line: readonly LineItem[], point: LinePoint, lead: number | undefined): boolean {
+  if (point.offset > 0 || lead === undefined || lead < 0x300) return false;
+  return continuationOf(textBefore(line, point.index), String.fromCodePoint(lead)) > 0;
 }
 
 const WHITESPACE_RE = /\s/u;
@@ -245,13 +241,12 @@ function lineRetractionPoint(
     // opens with a mark of the line's last character).
     const end = codePointEndingAt(line, point);
     if ((end === undefined || !kinsoku.lineEndForbidden.has(end))
-      && !splitsCluster(line, point, clusterLeadingAt(line, point, next))) return 'none';
+      && !splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
   }
   for (; point && point.index >= breakerState.kinsokuBlockedLength; point = previousPoint(line, point)) {
-    const leadCluster = clusterLeadingAt(line, point, next);
-    const lead = leadCluster?.codePointAt(0);
+    const lead = codePointLeadingAt(line, point, next);
     const end = codePointEndingAt(line, point);
-    if (splitsCluster(line, point, leadCluster)) continue;
+    if (splitsCluster(line, point, lead)) continue;
     if (lead !== undefined
       && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
     if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
@@ -382,7 +377,7 @@ export function retractLineEndForbidden(
   const end = { index: line.length, offset: 0 };
   // A mark is never parted from its base, whatever fits and whether or not
   // kinsoku applies; an opener stays when the move does not fit.
-  const cutsCluster = splitsCluster(line, end, clusterLeadingAt(line, end, next.text));
+  const cutsCluster = splitsCluster(line, end, codePointLeadingAt(line, end, next.text));
   if (!kinsoku.enabled && !cutsCluster) return { kind: 'none' };
   const point = lineRetractionPoint(context.breakerState, kinsoku, next.text, false);
   if (typeof point === 'string') return { kind: 'none' };

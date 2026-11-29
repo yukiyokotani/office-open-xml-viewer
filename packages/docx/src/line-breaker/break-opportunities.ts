@@ -1956,17 +1956,21 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // the source-protection step then moves the break to the cluster start
   // without the line edge being checked again. Text whose every code point
   // is a cluster of its own takes the code-point path unchanged.
-  const clusterStarts = [0, ...graphemeClusterOffsets(s.text)];
-  const clusters = clusterStarts.length === allChars.length ? undefined
-    : clusterStarts.map((start, index) => s.text.slice(start, clusterStarts[index + 1]));
-  // Code points before each cluster, and after the last.
-  const codePointsBefore = clusters ? [0] : undefined;
-  for (const cluster of clusters ?? []) codePointsBefore!.push(codePointsBefore!.at(-1)! + [...cluster].length);
   const kinsokuSplit = (split: number, minimum: number): number => {
-    if (!clusters || !codePointsBefore) return kinsokuAdjustedSplit(allChars, split, kinsoku, minimum);
-    // The clusters that end at or before the split.
-    let whole = 0;
-    while (whole < clusters.length && codePointsBefore[whole + 1]! <= split) whole += 1;
+    if (split <= 0 || split >= allChars.length) return split;
+    // Retraction only looks left and inspects the first scalar at the break.
+    // Include that scalar so the window's end cannot invent a boundary at
+    // the candidate (e.g. just before a variation selector).
+    const window = allChars.slice(0, split + 1).join('');
+    const clusterStarts = [0, ...graphemeClusterOffsets(window)];
+    if (clusterStarts.length === split + 1) return kinsokuAdjustedSplit(allChars, split, kinsoku, minimum);
+    const clusters = clusterStarts.map((start, index) => window.slice(start, clusterStarts[index + 1]));
+    // The last cluster reaches into the lookahead scalar.
+    const whole = clusters.length - 1;
+    const codePointsBefore = [0];
+    for (let index = 0; index < whole; index += 1) {
+      codePointsBefore.push(codePointsBefore[index]! + [...clusters[index]!].length);
+    }
     return codePointsBefore[kinsokuAdjustedSplit(clusters, whole, kinsoku, minimum)]!;
   };
   const proposedPrefixFor = (split: number, extensions: boolean): string => {

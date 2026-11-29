@@ -17,6 +17,12 @@ export function rubyCellOf(segment: Pick<LayoutTextSeg, 'rubyGroup'>): RubyGroup
   return segment.rubyGroup;
 }
 
+/** Lines that use the upright guide geometry (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). */
+export function rubyUsesVerticalLine(segment: LayoutTextSeg): boolean {
+  return segment.verticalRun === true || segment.tateChuYoko === true
+    || segment.verticalFrameRun === 'upright';
+}
+
 /** WORD_RUBY_ALIGN_PLACEMENT, §17.3.2.14: the unit a segment is admitted,
  * kept and taken back with. A ruby cell and a fitText region are each
  * indivisible, so where they share a segment neither can leave the other:

@@ -97,8 +97,8 @@ export interface StoryContext {
   readonly lineNumberingEligible: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
   readonly quarterTurned?: boolean;
-  /** The quarter-turned text-box story keeps East Asian glyphs upright. */
-  readonly uprightFrame?: true;
+  /** Line metrics of a vertical bodyPr text box. */
+  readonly verticalFrameLines?: 'rotated' | 'upright';
   /** The story is the content of a table cell whose §17.4.72 textDirection
    * turns it (WORD_VERTICAL_LINE_CENTRED_BOX frame lines): tbRlV keeps East
    * Asian glyphs upright, tbRl and btLr turn every glyph. */
@@ -146,6 +146,9 @@ export function enterTableCellStoryContext(
       ? { kind: 'tableCell', nonHorizontalFlow: true } : { kind: 'tableCell' }],
     lineNumberingEligible: false,
     ...(parent.quarterTurned ? { quarterTurned: true } : {}),
+    // The text box turns the table as a whole, with the cell's own text
+    // direction taking precedence over that projection.
+    ...(parent.verticalFrameLines ? { verticalFrameLines: 'rotated' as const } : {}),
     // `word-header-footer-off-line-grid`: a cell of header/footer-hosted
     // content is header/footer content too.
     ...(parent.headerFooterHosted ? { headerFooterHosted: true as const } : {}),

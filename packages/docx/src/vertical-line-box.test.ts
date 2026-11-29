@@ -341,6 +341,18 @@ describe('ruby alignment (WORD_RUBY_ALIGN_PLACEMENT)', () => {
 });
 
 describe('review regressions', () => {
+  it('keeps horizontal ruby on the line baseline when its base is raised', () => {
+    const ruby = { text: 'かんじ', fontSizePt: 5, hpsRaisePt: 9 };
+    const line = layoutParagraph([
+      { text: '前' }, { text: '漢字', ruby, position: 4 }, { text: '後' },
+    ], 'lrTb').lines[0]!;
+    expect(line.advancePt).toBeCloseTo(16);
+    expect(line.baselinePt).toBeCloseTo(74);
+    const base = textPlacements(line).find((entry) => entry.ruby)!;
+    expect(base.paintOps[0]!.offset.yPt).toBeCloseTo(-4);
+    for (const op of base.ruby!.paintOps) expect(op.origin.yPt).toBeCloseTo(65);
+  });
+
   it.each([undefined, 'tbRl'])('widens a split base to its longer guide (%s)', (direction) => {
     const ruby = { text: '\u3042\u3044\u3046\u3048\u304a\u304b\u304d', fontSizePt: 5, hpsRaisePt: 9, align: 'left' };
     const line = layoutParagraph([{ text: '\u6f22A', ruby }, { text: '\u5f8c' }], direction).lines[0]!;
@@ -374,13 +386,6 @@ describe('review regressions', () => {
     expect(starts[1]! - starts[0]!).toBeCloseTo(starts[2]! - starts[1]!, 6);
     expect(starts[0]! - placement.origin.xPt).toBeCloseTo(0, 6);
     expect(starts[2]! + 5 - placement.origin.xPt).toBeCloseTo(40, 6);
-  });
-
-  it('keeps the guide hpsRaise from a raised base', () => {
-    const ruby = { text: '\u304b', fontSizePt: 5, hpsRaisePt: 9 };
-    const line = layoutParagraph([{ text: '\u524d' }, { text: '\u6f22', ruby, position: 6 }], 'tbRl').lines[0]!;
-    const op = textPlacements(line).find((entry) => entry.ruby)!.ruby!.paintOps[0]!;
-    expect(op.origin.yPt).toBeCloseTo(line.baselinePt - 6 - 9, 6);
   });
 
   it('plans the guide of a tate-chu-yoko run upright', () => {
@@ -417,16 +422,14 @@ describe('ruby cell geometry (WORD_RUBY_ALIGN_PLACEMENT, review round 2)', () =>
   const lineOf = (lines: readonly LineLayout[], text: string) =>
     lines.findIndex((line) => textPlacements(line).some((entry) => entry.text.includes(text)));
 
-  it.each([undefined, 'tbRl'])('reserves the guide of a raised base inside its line (%s)', (direction) => {
+  it.each(['tbRl', 'tbLrV'])('reserves the guide of a raised base inside its %s line', (direction) => {
     const ruby = { text: 'か', fontSizePt: 5, hpsRaisePt: 9 };
     const line = layoutParagraph([{ text: '前' }, { text: '漢', ruby, position: 6 }], direction).lines[0]!;
     const op = guideOf(line).ruby!.paintOps[0]!;
     // The guide stands hpsRaise from its raised base.
     expect(op.origin.yPt).toBeCloseTo(line.baselinePt - 6 - 9, 6);
-    // Its head extent: the 5pt em box above the baseline horizontally, half
-    // its vertical single line beyond the axis vertically.
-    const headPt = direction ? twips(5 + 5 / 30 * 1.3) / 2 : 5;
-    expect(op.origin.yPt - headPt).toBeGreaterThanOrEqual(line.bounds.yPt - 1e-6);
+    // The head reaches half the guide's vertical single line from its axis.
+    const headPt = twips(5 + 5 / 30 * 1.3) / 2;
     expect(op.origin.yPt - headPt).toBeCloseTo(line.bounds.yPt, 6);
   });
 

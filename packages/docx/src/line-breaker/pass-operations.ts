@@ -75,7 +75,7 @@ import {
   segmentIntendedSingleLinePx,
 } from './font-routes.js';
 import { rubyAscentReservePx } from './ruby-metrics.js';
-import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx } from './ruby-cell.js';
+import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
@@ -1764,8 +1764,7 @@ export function performRubyCell(
   const first = group.pieces[0]!;
   const ruby = group.ruby;
   const rubyPx = ruby.fontSizePt * scale;
-  const verticalLine = first.verticalRun === true || first.tateChuYoko === true
-    || first.verticalFrameRun === 'upright';
+  const verticalLine = rubyUsesVerticalLine(first);
   // A later piece's automatic East Asian gap lies inside the base
   // (WORD_EAST_ASIAN_AUTO_SPACE); the first piece takes none.
   const naturalBasePx = (piece: LayoutTextSeg) => segAdvanceWidth(
@@ -2666,7 +2665,8 @@ export function performTextSegmentBox(
     // of its own vertical single line toward the head
     // (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). The guide stands on its own base,
     // which w:position moves (§17.3.2.24).
-    const basePositionPx = s.positionExtendsLineBox === false ? 0 : (s.position ?? 0) * scale;
+    const basePositionPx = verticalLineRun && s.positionExtendsLineBox !== false
+      ? (s.position ?? 0) * scale : 0;
     ascent = s.ruby.hpsRaisePt != null
       ? Math.max(ascent, basePositionPx + rubyCell.raisePx + rubyCell.headPx)
       : ascent + rubyCell.raisePx;

@@ -21,7 +21,7 @@ import {
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
-import type { DocumentLayout } from './layout/types.js';
+import type { DocumentLayout, TextBoxLayout } from './layout/types.js';
 import type { ShapeRun, ShapeText, ShapeTextRun } from './types';
 
 // ECMA-376 §20.1.10.83 ST_TextVerticalType — a DrawingML text-box body direction
@@ -896,4 +896,45 @@ describe('public textBlocks frames (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
       expect(Math.abs(b.devX - a.devX)).toBeCloseTo(Math.round((10 + 10 / 30) * 20) / 20, 5);
     },
   );
+});
+
+it.each([
+  ['wordArtVert', 10, 8],
+  ['wordArtVertRtl', 10, 8],
+  ['vert', 10.35, 8.175],
+] as const)('uses the %s line box in both text-box paths', (mode, advance, baseline) => {
+  const { ctx } = makeMatrixCtx();
+  const run = (text: string): ShapeTextRun => ({ text, fontSizePt: 10, fontFamily: 'NotInMetrics' });
+  const para = (runs: unknown[]) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs,
+  });
+  const blocks = ['A', 'B'].map((text): ShapeText => ({
+    text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
+  }));
+  const shape = { ...richTextbox([], mode), textBlocks: blocks, widthPt: 200, heightPt: 100 };
+  const completeShape = { ...shape, textBoxContent: blocks.map(({ text }) => para([{
+    type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+    bold: false, italic: false, underline: false, strikethrough: false,
+  }])) };
+  const { document } = normalizeInternalDocumentModel({
+    section: { pageWidth: 300, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0,
+      marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+    body: [para([completeShape])],
+    headers: { default: null, first: null, even: null },
+    footers: { default: null, first: null, even: null },
+    fontFamilyClasses: {},
+  } as unknown as import('./types.js').DocxDocumentModel);
+  const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+  const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+  const checkGeometry = (box: TextBoxLayout) => {
+    const lines = box.story.blocks.flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line.advancePt).toBeCloseTo(advance, 6);
+      expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(baseline, 6);
+    }
+  };
+  checkGeometry(acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, ctx, 1)!);
+  checkGeometry(host.textBoxes[0]!);
 });

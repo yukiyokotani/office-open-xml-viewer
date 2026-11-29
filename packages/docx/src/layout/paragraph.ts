@@ -2,7 +2,7 @@ import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js
 import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/native-unit-contract.js';
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
-import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx } from '../line-breaker/ruby-cell.js';
+import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, docxCompatProfileKey, type DocxCompatProfile } from './compat-profile.js';
 import {
@@ -2271,9 +2271,7 @@ export function planLine(input: PlanLineInput): LineLayout {
               origin: {
                 xPt: operation.origin.xPt + xPt
                   + (widthPt - segment.measuredWidthPt) / 2,
-                // The guide stands hpsRaise from its own base, which a run
-                // position may have moved off the line's baseline.
-                yPt: operation.origin.yPt + line.baselinePt + baselineOffsetPt,
+                yPt: operation.origin.yPt + line.baselinePt,
               },
             })),
           },
@@ -2834,10 +2832,14 @@ function textPlacement(
     ? rubyCellOf(segment)?.cell : undefined;
   const rubyScale = rubyCell?.scale ?? 1;
   const rubyOriginsPx = rubyCell ? rubyGuideOriginsPx(rubyPieces ?? [segment], rubyCell) : [];
+  const baselineOffsetPt = retainedBaselineOffsetPt(segment);
+  // The vertical guide follows its positioned base. Horizontal guides
+  // retain their placement relative to the line baseline.
+  const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
   const rubyPaintOps: RetainedGlyphPaintOperation[] = rubyCell
     ? rubyCell.units.map((unit, index) => ({
         text: unit.text,
-        origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: -rubyCell.raisePx / rubyScale },
+        origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
         advancePt: unit.advancePx / rubyScale,
         fontRoute: unit.fontRoute,
         fontSizePt: segment.ruby!.fontSizePt,
@@ -2855,7 +2857,6 @@ function textPlacement(
         } } : {}),
       }))
     : [];
-  const baselineOffsetPt = retainedBaselineOffsetPt(segment);
   const sourceEnd = sourceOffset + logicalTextSegmentLength(segment);
   return {
     kind: 'text',
@@ -6031,14 +6032,15 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
+  // The vert2 line-box controls cover vert/vert270/eaVert/mongolianVert.
+  // Stacked WordArt (§20.1.10.83) uses the turned frame for projection.
+  const verticalFrameLines = !verticalMode || stackedWordArt ? undefined
+    : verticalMode === 'eaVert' || verticalMode === 'mongolianVert' ? 'upright' : 'rotated';
   const paragraphEnvironment: ParagraphMeasurementEnvironment = verticalMode
     ? {
         ...options.environment,
         nonHorizontalContainerFlow: true,
-        // WORD_VERTICAL_LINE_CENTRED_BOX: the quarter-turned frame's lines.
-        ...(!stackedWordArt && {
-          verticalFrameLines: verticalMode === 'eaVert' || verticalMode === 'mongolianVert' ? 'upright' : 'rotated',
-        }),
+        verticalFrameLines,
       }
     : options.environment;
   const contentBounds: LayoutRect = verticalMode ? {
@@ -6092,8 +6094,7 @@ export function acquireShapeTextBoxLayout(
       bounds: innerBounds,
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
-      ...(!stackedWordArt && (verticalMode === 'eaVert' || verticalMode === 'mongolianVert')
-        ? { uprightEastAsian: true } : {}),
+      ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
       ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
     },
