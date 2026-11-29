@@ -492,7 +492,9 @@ fn visit_retained_paragraphs<'a>(
                 push_headers(headers, &mut pending, budget)?;
                 push_headers(footers, &mut pending, budget)?;
             }
-            RetainedBlock::Body(BodyElement::PageBreak { .. } | BodyElement::ColumnBreak) => {}
+            RetainedBlock::Body(
+                BodyElement::PageBreak { .. } | BodyElement::ColumnBreak { .. },
+            ) => {}
         }
     }
     Ok(false)

@@ -193,7 +193,19 @@ export const WORD_COLUMN_BREAK_MARK_NEXT_COLUMN = defineCompatibilityRule({
     version: '16.0.20527',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.3.1 br type="column" restarts the text in the next column but does not say where the paragraph mark after a terminal break goes (Part 4 §14.8.3.38 splitPgBreakAndParaMark covers only page breaks). Windows Word 16.0.20527 controls (a two-column continuous section, Times New Roman 11pt; compatibility modes 14 and 15, splitPgBreakAndParaMark absent and present) put a paragraph mark that follows a column break on its own empty line at the top of the next column: a paragraph holding only a column break pushes the next column\'s text down by one 12pt mark line (13.8pt), and a text paragraph ending with a column break by one 11pt mark line (12.65pt). Mode 15 and splitPgBreakAndParaMark (in mode 14 and 15) leave this unchanged: the setting governs page-break marks only. A paragraph that starts with a column break keeps no line before the break in the previous column (12pt and 20pt break runs, space before or after, an exact 30pt line, a bookmark before the break), as already laid out. The parser therefore keeps the mark of a terminal column break as an empty paragraph after the column break, with the same ownership rules as the §14.8.3.38 page-break mark; the pageBreakBefore (§17.3.1.23) of a paragraph that starts with a column break stays that paragraph property, applied before the break and satisfied by an empty page start. DOC sources share this normalizer.',
+  description: 'ECMA-376 §17.3.3.1 br type="column" restarts the text in the next column but does not say where the paragraph mark after a terminal break goes (Part 4 §14.8.3.38 splitPgBreakAndParaMark covers only page breaks). Windows Word 16.0.20527 controls (a two-column continuous section, Times New Roman 11pt; compatibility modes 14 and 15, splitPgBreakAndParaMark absent and present) put a paragraph mark that follows a column break on its own empty line at the top of the next column: a paragraph holding only a column break pushes the next column\'s text down by one 12pt mark line (13.8pt), and a text paragraph ending with a column break by one 11pt mark line (12.65pt). Mode 15 and splitPgBreakAndParaMark (in mode 14 and 15) leave this unchanged: the setting governs page-break marks only. The leading-break controls preserve the next column’s starting text position. The parser therefore keeps the mark of a terminal column break as an empty paragraph after the column break, with the same ownership rules as the §14.8.3.38 page-break mark; the pageBreakBefore (§17.3.1.23) of a paragraph that starts with a column break stays that paragraph property, applied before the break and satisfied by an empty page start. DOC sources share this normalizer.',
+});
+
+export const WORD_LEADING_COLUMN_BREAK_SECTION_DEPTH = defineCompatibilityRule({
+  id: 'word-leading-column-break-section-depth',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'leading-column-break-section-depth',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 places the next character after a column break and §17.18.77 describes continuous section balancing. Windows Word mode-15 off-grid controls show that when a plain text paragraph opens with a same-page column break, an inkless line counts toward the outgoing column depth at a continuous section boundary. Changing the break run from 10 to 20pt moves that boundary by about 11.5pt even with the opposite sizes on the terminal paragraph mark. Exact 12pt spacing contributes 12pt. The next column starts at its original position. Layout uses the resolved break run for a fitted line in horizontal mode-15 body columns.',
 });
 
 export const WORD_GRID_LINE_CONTENT_FIT_ADMISSION = defineCompatibilityRule({

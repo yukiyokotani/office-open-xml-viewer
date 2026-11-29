@@ -66,6 +66,7 @@ import {
   applyAuthoredBreak,
   beginSection,
   createPageFlowState,
+  followingColumnIndex,
   placeFlowNode,
   UnsupportedPageFlowTransitionError,
 } from './paginator.js';
@@ -2774,6 +2775,30 @@ function* paginateBodyPassSteps(
     if (entry.kind === 'authored-break') {
       previousParagraph = null;
       const pageIndexBeforeBreak = state.flow.pageIndex;
+      const region = activeRegion(state);
+      if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
+        && session.measureLeadingColumnBreakLine
+        && followingColumnIndex(state.flow) !== undefined
+        && region.writingMode === 'horizontal-tb' && region.section.grid.kind === 'none') {
+        const location = acquisitionLocation(state);
+        const extent = session.measureLeadingColumnBreakLine(entry.leadingLine, entry.source, location);
+        // The speculative balancing target may already end at the cursor.
+        // Admission uses the physical region and its active note reserve.
+        const blockEnd = state.flow.cursorBlockPt + extent;
+        if (blockEnd <= region.blockEndPt - state.footnoteReservePt) {
+          // The outgoing line affects a following continuous boundary.
+          // Neither the outgoing cursor nor the next column's start moves.
+          state = Object.freeze({
+            ...state,
+            flow: Object.freeze({
+              ...state.flow,
+              leadingBreakColumnEdgePt: Math.max(
+                state.flow.leadingBreakColumnEdgePt ?? 0, blockEnd,
+              ),
+            }),
+          });
+        }
+      }
       yield* commitTransition(
         keptHostFloatEndsPage
           ? advanceToPage(state.flow, state.flow.section, 'explicit-break')

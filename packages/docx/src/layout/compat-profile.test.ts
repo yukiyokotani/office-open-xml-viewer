@@ -26,6 +26,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
     additiveParagraphGap: s.doNotUseHtmlParagraphAutoSpacing === true,
+    leadingColumnBreakLine: mode === 15,
     tableOriginMeasuredMode: mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableOriginPlacementMode: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableMode15Geometry: mode === 15,

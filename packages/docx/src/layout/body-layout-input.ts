@@ -22,6 +22,7 @@ import {
   type PageBackgroundLayoutInput,
 } from './page-background.js';
 import type { DeepReadonly, LayoutDiagnostic, SourceRef } from './types.js';
+import type { LayoutParagraphBlock } from './layout-source-store.js';
 import {
   wordContinuousSectionRole,
   wordHiddenParagraphPageBreakEntries,
@@ -211,6 +212,8 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       origin?: 'authored' | 'coverPageSynthetic';
       parity?: 'odd' | 'even';
       sameSourceParagraphAsPrevious?: boolean;
+      /** Measurement input for the inkless line preceding a leading column break. */
+      leadingLine?: LayoutParagraphBlock;
     }>
   | Readonly<{ kind: 'begin-section'; source: SourceRef; section: TSection }>
   | Readonly<{
