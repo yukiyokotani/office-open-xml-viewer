@@ -360,9 +360,13 @@ export function contentResolutionIntrinsicWidths(input: TableColumnLayoutInput):
   // The nested table holds its content at least and, unconstrained, the
   // width it resolves to; a percentage of its container asks for nothing.
   const minWidthPt = resolved.minimums.reduce((sum, width) => sum + width, 0);
-  return Object.freeze({ minWidthPt, maxWidthPt: Math.max(minWidthPt,
-    input.tablePreferredWidthRelative === true ? contentResolutionDesiredWidthPt(resolved)
-      : input.tablePreferredWidthPt ?? contentResolutionDesiredWidthPt(resolved)) });
+  const maxWidthPt = Math.max(minWidthPt, input.tablePreferredWidthRelative === true
+    ? contentResolutionDesiredWidthPt(resolved)
+    : input.tablePreferredWidthPt ?? contentResolutionDesiredWidthPt(resolved));
+  // Percentages that exhaust the table may have no finite unconstrained
+  // width. Use the grid-based intrinsic interval so a containing noWrap
+  // cell can still measure the nested table as an unbroken piece of content.
+  return Number.isFinite(maxWidthPt) ? Object.freeze({ minWidthPt, maxWidthPt }) : null;
 }
 
 /**
@@ -668,21 +672,20 @@ interface ContentResolutionColumns {
 
 /**
  * WORD_AUTOFIT_CONTENT_RESOLUTION (table-compatibility.ts): the column
- * facts, or null outside the rule: rows that skip or fail to fill the grid,
+ * structure, or null outside the rule: rows that skip or fail to fill the grid,
  * columns covered only by spans, and spans with noWrap or percentage
- * preferences or crossing a percentage column. When percentages exhaust
- * the table width, distribution trims their shares to retain other minima.
+ * preferences or crossing a percentage column.
  */
-function contentResolutionColumns(
+function contentResolutionStructure(
   input: TableColumnLayoutInput,
-  columnCount: number,
-): ContentResolutionColumns | null {
-  if (input.contentResolution !== true || input.layout !== 'autofit' || columnCount === 0) return null;
-  const minimums = new Array<number>(columnCount).fill(0);
-  const contentMaximums = new Array<number>(columnCount).fill(0);
+  // Every row must fill the same grid, so the first row suffices to size it
+  // for the early admission check.
+  columnCount = Math.max(input.gridWidthsPt.length,
+    input.rows[0]?.cells.reduce((sum, cell) => sum + cell.columnSpan, 0) ?? 0),
+) {
+  if (input.layout !== 'autofit' || columnCount === 0) return null;
   const dxa = new Array<number | null>(columnCount).fill(null);
   const fractions = new Array<number>(columnCount).fill(0);
-  const insets = new Array<number>(columnCount).fill(0);
   const hasUnspannedCell = new Array<boolean>(columnCount).fill(false);
   let protectedColumns = false;
   const spans: TableColumnCellConstraint[] = [];
@@ -702,10 +705,6 @@ function contentResolutionColumns(
       }
       const column = cell.columnStart;
       hasUnspannedCell[column] = true;
-      const minimumPt = finiteNonNegative(cell.minContentWidthPt);
-      insets[column] = Math.max(insets[column]!, finiteNonNegative(cell.horizontalMarginsPt));
-      minimums[column] = Math.max(minimums[column]!, minimumPt);
-      contentMaximums[column] = Math.max(contentMaximums[column]!, minimumPt, finiteNonNegative(cell.maxContentWidthPt));
       if (cell.preferredWidth?.kind === 'dxa') {
         dxa[column] = Math.max(dxa[column] ?? 0, finiteNonNegative(cell.preferredWidth.value));
       } else if (cell.preferredWidth?.kind === 'pct') {
@@ -717,6 +716,42 @@ function contentResolutionColumns(
   // Without one in every column, use the grid-based solver.
   if (hasUnspannedCell.includes(false)) return null;
   const kinds = dxa.map((width, column) => (width !== null ? 'dxa' : fractions[column]! > 0 ? 'pct' : 'auto'));
+  // §17.4.29 protects dxa noWrap widths until other cells reach their minima.
+  // Percentage shares are assigned first here, so let the grid-based solver
+  // handle tables where those shares can compete with a protected width.
+  if (protectedColumns && kinds.includes('pct')) return null;
+  for (const cell of spans) {
+    if (kinds.slice(cell.columnStart, cell.columnStart + cell.columnSpan).includes('pct')) return null;
+  }
+  return { kinds, dxa, fractions, spans, protectedColumns };
+}
+
+/** Reject structural fallbacks before acquiring cell intrinsic widths. */
+export function hasContentResolutionStructure(input: TableColumnLayoutInput): boolean {
+  return contentResolutionStructure(input) !== null;
+}
+
+function contentResolutionColumns(
+  input: TableColumnLayoutInput,
+  columnCount: number,
+): ContentResolutionColumns | null {
+  if (input.contentResolution !== true) return null;
+  const structure = contentResolutionStructure(input, columnCount);
+  if (!structure) return null;
+  const { kinds, dxa, fractions, spans, protectedColumns } = structure;
+  const minimums = new Array<number>(columnCount).fill(0);
+  const contentMaximums = new Array<number>(columnCount).fill(0);
+  const insets = new Array<number>(columnCount).fill(0);
+  for (const row of input.rows) {
+    for (const cell of row.cells) {
+      if (cell.columnSpan !== 1) continue;
+      const column = cell.columnStart;
+      const minimumPt = finiteNonNegative(cell.minContentWidthPt);
+      insets[column] = Math.max(insets[column]!, finiteNonNegative(cell.horizontalMarginsPt));
+      minimums[column] = Math.max(minimums[column]!, minimumPt);
+      contentMaximums[column] = Math.max(contentMaximums[column]!, minimumPt, finiteNonNegative(cell.maxContentWidthPt));
+    }
+  }
   const maximums = kinds.map((kind, column) => (kind === 'dxa'
     ? Math.max(dxa[column]!, minimums[column]!)
     : contentMaximums[column]!));
@@ -725,7 +760,6 @@ function contentResolutionColumns(
   for (const cell of spans) {
     const start = cell.columnStart;
     const end = start + cell.columnSpan;
-    if (kinds.slice(start, end).includes('pct')) return null;
     // A preferred width beyond the spanned columns goes to the last of them.
     if (cell.preferredWidth?.kind === 'dxa') {
       const excessPt = finiteNonNegative(cell.preferredWidth.value) - spanSum(maximums, start, cell.columnSpan);

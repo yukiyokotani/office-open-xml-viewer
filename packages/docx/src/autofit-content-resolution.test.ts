@@ -1,12 +1,13 @@
 /// <reference types="node" />
 
 import { readFile } from 'node:fs/promises';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 import type { DocxDocumentModel } from './types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
+import * as intrinsicWidths from './layout/intrinsic-width.js';
 import { storeZip } from './conformance/generate.js';
 
 // WORD_AUTOFIT_CONTENT_RESOLUTION. The controls are A4 pages with 465.3 pt
@@ -399,6 +400,19 @@ describe('AutoFit column widths from content and preferred widths', () => {
       expectWidths(columns(table(AUTO, [72, 108], [noWrap(SHORT, 72) + cell(TWO, 108)])).outer, [72, 108]);
     });
 
+    it.each<[string, number, string, Width, number]>([
+      ['absolute', 15, dxa(400), '80%', 250],
+      ['absolute', 14, dxa(400), '80%', 250],
+      ['automatic', 15, AUTO, '80%', 315.3],
+      ['relative', 15, pct(100), '70%', 315.3],
+    ])('keeps main’s noWrap width beside a percentage cell with %s tblW (mode %i)',
+      (_name, mode, tableWidth, cellWidth, expectedFirst) => {
+        const body = table(tableWidth, [72, 108], [cell('a', cellWidth) + noWrap(SHORT, 150)]);
+        const [first, second] = columns(body, mode).outer;
+        expect(first).toBeCloseTo(expectedFirst, 6);
+        expect(second).toBeCloseTo(150, 6);
+      });
+
     it('keeps an absolute table width past the text width', () => {
       expectWidths(columns(row(dxa(600), [TWO, 72], [TWO, 108])).outer, [240, 360]);
       // A share of the text width is held to it.
@@ -409,6 +423,28 @@ describe('AutoFit column widths from content and preferred widths', () => {
 
   describe('outside the rule', () => {
     const below = row(dxa(150), [TWO, 72], [TWO, 108]);
+
+    it('measures a ragged AutoFit table only once per layout pass', () => {
+      const body = table(AUTO, [60, 80], [cell('abc', 60) + cell('def', 80), cell('ghijk', 60)]);
+      const measure = vi.spyOn(intrinsicWidths, 'measureTableCellIntrinsicWidths');
+      try {
+        expect(columns(body).outer).toEqual([60, 80]);
+        expect(measure).toHaveBeenCalledTimes(3);
+      } finally {
+        measure.mockRestore();
+      }
+    });
+
+    it('keeps nested columns measurable when percentage cells exhaust the width', () => {
+      const inner = row(AUTO, ['A', '100%'], ['one two three four', 100]);
+      const body = table(AUTO, [200, 100], [cell('A', null, '<w:noWrap/>', inner) + cell('B')]);
+      const { outer, nested } = columns(body);
+      expect(nested).toHaveLength(2);
+      for (const width of [...outer, ...nested]) {
+        expect(width).toBeGreaterThan(0);
+        expect(Number.isFinite(width)).toBe(true);
+      }
+    });
 
     it.each([
       ['auto', AUTO],

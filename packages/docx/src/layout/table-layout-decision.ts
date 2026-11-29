@@ -6,6 +6,7 @@ import { wordFixedOccupiedGridInput,
   wordNonleadingIndentScope, wordUniformSpacedTableBorderPt, wordSpacedTableTranslationPt, wordTableEffectiveIndentPt, wordTableMarginHangScope, wordTableOriginTranslationPt,
   type WordTableMarginHangScope } from './table-compatibility.js';
 import { isVerticalTextDirection } from './section-orientation.js';
+import { hasContentResolutionStructure } from './table-columns.js';
 
 export interface TableDecisionEnvironment {
   /** Document compatibility profile; only its table facts are read here. */
@@ -546,7 +547,8 @@ export function decideLogicalTable(
     && format.ordinaryFlow && format.positioning == null && format.outerEdgeIndent !== true
     && !rowOverrides && !gridSkips
     && format.rows.every((row) => row.cellSpacingPt === 0
-      && row.cells.every((cell) => cell.dxaHorizontalMarginsOnly === true));
+      && row.cells.every((cell) => cell.dxaHorizontalMarginsOnly === true))
+    && hasContentResolutionStructure(input);
   const extensions: MemberScopeExtensions = Object.freeze({ marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry,
     spacedPreferredSized: preferredSized, contentResolution });
   const logical = memberContext(table, source, origin, measuredOrigin, contentWidthPt, environment,
