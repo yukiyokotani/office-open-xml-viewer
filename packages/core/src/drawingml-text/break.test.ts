@@ -77,6 +77,14 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
     expect(lines(['abc\tdef'], 85)).toEqual(['abc', '\td', 'ef']);
   });
 
+  it('leaves a fitting tab alone on its line when no glyph after its stop fits (pptx-021 slide 5)', () => {
+    // PowerPoint (Windows and Mac): `AA\tBBB` in a 75 pt cell, default 72 pt
+    // stop, paints AA / (tab) / BBB.
+    expect(lines(['aa\tbbb'], 75)).toEqual(['aa', '\t', 'bbb']);
+    // A stop beyond the box still carries its next cell.
+    expect(lines(['aa\tbbb'], 60)).toEqual(['aa', '\tbbb']);
+  });
+
   it('puts a display equation on its own line between text runs', () => {
     const result = breakDrawingMlText<string>([
       { type: 'text', text: 'before', style: 'same' },

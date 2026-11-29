@@ -1385,7 +1385,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {
-    // A two-column body (numCol=2) keeps the earlier rule. Its runs
+    // A cell of a fixedUnlessSlack table keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's
     // red tcTxStyle colour. The earlier rule measured with the black
     // default, so the pairs stay separate segments and do not kern (the
@@ -1396,7 +1396,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       { type: 'text', text: 'V ', fontSize: 20, fontFamily: 'Arial' },
     ]).flat();
     const textBody = {
-      verticalAnchor: 't', numCol: 2, spcCol: 0,
+      verticalAnchor: 't',
       paragraphs: [{
         alignment: 'l', marL: 0, marR: 0, indent: 0,
         spaceBefore: null, spaceAfter: null, spaceLine: null,
@@ -1406,7 +1406,8 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
       wrap: 'square', vert: 'horz', autoFit: 'none',
     } as unknown as TextBody;
-    const t = tableOf([[cell({ textBody, textColor: 'FF0000', borderB: ln() })]], [80 * EMU]);
+    const t = tableOf([[cell({ textBody, textColor: 'FF0000', borderB: ln() })]], [40 * EMU]);
+    t.rowHeightRule = 'fixedUnlessSlack';
     t.height = 200 * EMU; // frame slack: the earlier rule measures the cell
     const strokes = render(t);
     expect(horizontalAt(strokes, 80)).toHaveLength(1);
@@ -1470,20 +1471,81 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(mixed.slice(0, -2).every((merge) => !merge.earlierRule)).toBe(true);
   });
 
-  it('keeps a multi-column cell on the earlier rule, painting into its columns', () => {
-    // numCol=2 flows four 21.6pt lines into two columns of a 54pt row
-    // (two lines and the 7.2pt insets fit one column); a stacked measure
-    // would ask for 93.6pt.
+  it('grows a multi-column cell like a one-column cell, its lines stacked', () => {
+    // numCol=2 no longer keeps the earlier rule: four 21.6pt lines and the
+    // 7.2pt insets grow the 54pt row to the stacked 93.6pt, and the grown
+    // row holds them in the first column.
     const textBody = { ...lines(4), numCol: 2 } as TextBody;
     const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
     t.rows[0].height = 54 * EMU;
     t.height = 74 * EMU;
     const { ctx, strokes, texts } = makeRecordingCtx();
     renderTable(ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
-    expect(horizontalAt(strokes, 54)).toHaveLength(1);
-    const y = (text: string) => texts.find((entry) => entry.text === text)?.y;
-    expect(y('l2')).toBe(y('l0'));
-    expect(y('l3')).toBe(y('l1'));
+    expect(horizontalAt(strokes, 54)).toHaveLength(0);
+    expect(horizontalAt(strokes, 93.6)).toHaveLength(1);
+    const y = (text: string) => texts.find((entry) => entry.text === text)?.y ?? NaN;
+    expect(y('l1')).toBeGreaterThan(y('l0'));
+    expect(y('l2')).toBeGreaterThan(y('l1'));
+    expect(y('l3')).toBeGreaterThan(y('l2'));
+  });
+
+  describe('public corpus pptx-021 (Windows and Mac PowerPoint)', () => {
+    // Every table: a:tr@h 24pt x3, frame 72pt, zero margins, 20pt text,
+    // exact 24pt leading. Edges are the bottom borders of the three rows.
+    const exact24 = (runs: unknown[], body: Partial<TextBody> = {}): TextBody => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: { type: 'pts', val: 24 },
+        runs, bullet: { type: 'none' }, eaLnBrk: true, tabStops: [],
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+      ...body,
+    } as unknown as TextBody);
+    const text = (value: string) => ({ type: 'text', text: value, fontSize: 20, fontFamily: 'Arial' });
+    const renderMiddle = (middle: TextBody, width: number) => {
+      const label = exact24([text('X')]);
+      const t = tableOf([
+        [cell({ textBody: label, borderB: ln() })],
+        [cell({ textBody: middle, borderB: ln() })],
+        [cell({ textBody: label, borderB: ln() })],
+      ], [width * EMU]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.height = 72 * EMU;
+      const recording = makeRecordingCtx();
+      renderTable(recording.ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
+      const edges = recording.strokes
+        .filter((st) => Math.abs(st.y1 - st.y2) < 0.5)
+        .map((st) => Math.floor(st.y1)); // strokes sit on half-pixel centres
+      return { edges, texts: recording.texts };
+    };
+
+    it('grows a numCol="2" cell to its stacked lines: rows 24/48/24 (slide 8, W2)', () => {
+      const middle = exact24([text('c1'), { type: 'break' }, text('c2')], { numCol: 2, spcCol: 6 * EMU } as Partial<TextBody>);
+      const { edges, texts } = renderMiddle(middle, 216);
+      expect(edges).toEqual([24, 72, 96]);
+      // Both lines in the first column, one 24pt line box apart.
+      const c1 = texts.find((entry) => entry.text === 'c1')!;
+      const c2 = texts.find((entry) => entry.text === 'c2')!;
+      expect(c2.y - c1.y).toBeCloseTo(24, 5);
+    });
+
+    it('wraps a tab that reaches its stop but leaves no room for a glyph: rows 24/72/24 (slide 5, D and D2)', () => {
+      // A 75pt cell: AA, then the tab to the default 72pt stop, then BBB.
+      // PowerPoint paints AA / (the tab alone) / BBB; with and without
+      // spAutoFit in the cell bodyPr.
+      for (const autoFit of ['none', 'sp']) {
+        const { edges, texts } = renderMiddle(exact24([text('AA\tBBB')], { autoFit } as Partial<TextBody>), 75);
+        expect(edges, autoFit).toEqual([24, 96, 120]);
+        const aa = texts.find((entry) => entry.text.startsWith('AA'))!;
+        const bbb = texts.find((entry) => entry.text === 'BBB')!;
+        expect(aa.text, autoFit).toBe('AA');
+        // BBB sits two line boxes below AA: the tab holds the line between.
+        expect(bbb.y - aa.y, autoFit).toBeCloseTo(48, 5);
+      }
+    });
   });
 
   it('keeps row-major order for interacting merges on the earlier rule', () => {

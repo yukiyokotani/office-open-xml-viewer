@@ -798,8 +798,9 @@ export function breakDrawingMlText<T>(
         while (split < end && !isSpace(atoms[split]) && atoms[split].type !== 'tab') split++;
       }
       if (split === 0) {
-        if (atoms[start].type === 'tab' && fit <= start + 1) {
-          // A stop beyond the box still carries its next cell. A CJK cell
+        if (atoms[start].type === 'tab' && fit <= start) {
+          // A stop beyond the box (the tab alone does not fit) still
+          // carries its next cell. A CJK cell
           // contributes at least one glyph; an indivisible Latin cell stays
           // together. The painter can clamp an explicit off-box stop.
           split = start + 1;
@@ -811,6 +812,12 @@ export function breakDrawingMlText<T>(
           // Overwide word: grapheme-safe emergency break. PowerPoint control
           // E06 also splits a Latin word that spans a font seam (C01 splits
           // one with identical styles), so no style seam keeps it whole.
+          // A line-leading tab whose stop lies inside the box is a fitting
+          // unit like a grapheme: C11 (`abc / \td / ef`) keeps one glyph
+          // after it, and pptx-021 slide 5 (`AA\tBBB` in a 75 pt cell, the
+          // default 72 pt stop) leaves the tab alone on its line when not
+          // even the first glyph after the stop fits (`AA / \t / BBB`, the
+          // same in Windows and Mac PowerPoint).
           split = Math.max(start + 1, fit);
         }
       }

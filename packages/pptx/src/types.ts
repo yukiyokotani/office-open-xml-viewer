@@ -590,9 +590,12 @@ export interface TableElement {
  * line keeps its line box and may take the resolved font's design box.
  *
  * Cells whose text is not effectively horizontal (rotated, stacked or
- * unknown `vert`), warped (`prstTxWarp` other than textNoShape), set in
- * several columns (`numCol` > 1) or holding an equation object follow
- * `fixedUnlessSlack` in every table, and shrink-to-fit cells never grow a row.
+ * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
+ * holding an equation object follow `fixedUnlessSlack` in every table,
+ * and shrink-to-fit cells never grow a row. A cell set in several
+ * columns (`numCol` > 1) grows its row like a one-column cell, its lines
+ * stacked: PowerPoint ignores the column count when it sizes the row
+ * (public corpus pptx-021 slide 8, rows 24/48/24 for two stacked lines).
  *
  * Precedence: a model source option may set a rule for every table of its
  * slides (the `odp` option sets `fixedUnlessSlack`). That rule wins over the

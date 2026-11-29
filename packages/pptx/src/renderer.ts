@@ -8162,6 +8162,14 @@ export function renderTableWithLayoutMemo(
   // overflowing into the next row is the worse failure, because it breaks
   // the layout.
   //
+  // A multi-column body (bodyPr@numCol > 1, ECMA-376 §21.1.2.1.1) grows its
+  // row like a one-column body: measureOnly stacks every line, laid out at
+  // the column width, and the grown row then holds them in one column, which
+  // is how paint flows lines that fit (numCol collapses to one column). The
+  // pptx-021 slide 8 control W2 (numCol="2", "c1" a:br "c2", Windows and Mac
+  // PowerPoint) exports rows 24/48/24 with both lines stacked in the first
+  // column: the column count takes no part in row sizing.
+  //
   // These cells keep the earlier rule, which grew a positive row only
   // when the frame extent exceeded the row sum, measured an omitted-lnSpc
   // line of a positive row by its glyph size, and spread a merged cell's
@@ -8181,9 +8189,6 @@ export function renderTableWithLayoutMemo(
   //   style:row-height (fixed, OpenDocument 1.3 Part 3 §20.348) or
   //   style:min-row-height, and LibreOffice's growth of either is not
   //   measured here;
-  // - a multi-column body (numCol > 1, ECMA-376 §21.1.2.1.1): measureOnly
-  //   stacks every line in one column, while paint flows the lines into the
-  //   columns, so the stacked sum is not the height the cell needs;
   // - a warped body (a:prstTxWarp other than textNoShape, ECMA-376
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
@@ -8197,7 +8202,6 @@ export function renderTableWithLayoutMemo(
   const keepsEarlierRule = (body: TextBody): boolean =>
     el.rowHeightRule === 'fixedUnlessSlack' || rc.tableRowHeightRule === 'fixedUnlessSlack'
     || !isHorizontalCellVert(body.vert)
-    || (body.numCol ?? 1) > 1
     || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
     || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
 
