@@ -2282,24 +2282,63 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // withheld, exactly as for the same text without languages: it shapes,
     // segments, breaks, measures and paints as untagged text (lang inherit).
     // This is the one gate; ordinary routes keep their language decisions.
+    const pinCovers = (group: ResolvedGroup): boolean => pin !== undefined
+      && pin.group === languageSlotGroup(group.script) && pin.route === group.font.route.fingerprint;
+    const requestedLanguage = (group: ResolvedGroup): string | undefined =>
+      scriptSlotLanguage(crossing ? crossing.ranges[group.range!]! : request, group.script);
+    // The named-family proof of `text` drawn as `group` draws it.
+    const provedLanguage = (group: ResolvedGroup, text: string): string | undefined => {
+      const slotLang = requestedLanguage(group);
+      return slotLang !== undefined && input.measurer.namedFamiliesDraw?.({
+        text: request.verticalForms ? withVerticalForms(text) : text,
+        fontRoute: group.font.route, weight: group.font.weight, style: group.font.style,
+      }) === true ? slotLang : undefined;
+    };
     const appliedLanguage = !languageAware ? undefined : (group: ResolvedGroup): string | undefined => {
       if (group.applied) return group.applied.lang;
       let lang: string | undefined;
       if (group.substituteScript) {
         lang = undefined;
-      } else if (pin !== undefined && pin.group === languageSlotGroup(group.script)
-        && pin.route === group.font.route.fingerprint) {
-        lang = canvasLanguagePinAt(pin, context.offset + group.start) ?? undefined;
+      } else if (pinCovers(group)) {
+        lang = canvasLanguagePinAt(pin!, context.offset + group.start) ?? undefined;
       } else {
-        const slotLang = scriptSlotLanguage(crossing ? crossing.ranges[group.range!]! : request, group.script);
-        lang = slotLang !== undefined && input.measurer.namedFamiliesDraw?.({
-          text: request.verticalForms ? withVerticalForms(group.text) : group.text,
-          fontRoute: group.font.route, weight: group.font.weight, style: group.font.style,
-        }) === true ? slotLang : undefined;
+        lang = provedLanguage(group, group.text);
       }
       group.applied = { lang };
       return lang;
     };
+    // Text crossing language ranges was grouped range by range, but the
+    // coverage proof belongs to the text that requests one Canvas language
+    // on one route, not to a raw range: an axis the slot does not read
+    // (w:bidi or w:eastAsia on Western text, w:val on complex-script text)
+    // must not change which text is proved together. Contiguous groups of
+    // one slot, route and face that request the same (canonical) Canvas
+    // language are proved once, as one text, and share that decision.
+    if (crossing && appliedLanguage) {
+      const groups = resolvedGroups as ResolvedGroup[];
+      for (let first = 0; first < groups.length;) {
+        const head = groups[first]!;
+        let last = first;
+        if (!head.substituteScript && !pinCovers(head)) {
+          const requested = requestedLanguage(head);
+          let text = head.text;
+          while (last + 1 < groups.length) {
+            const next = groups[last + 1]!;
+            if (next.substituteScript || next.script !== head.script
+              || next.font.route.fingerprint !== head.font.route.fingerprint
+              || next.font.weight !== head.font.weight || next.font.style !== head.font.style
+              || pinCovers(next) || requestedLanguage(next) !== requested) break;
+            text += next.text;
+            last += 1;
+          }
+          if (last > first) {
+            const applied = { lang: provedLanguage(head, text) };
+            for (let index = first; index <= last; index += 1) groups[index]!.applied = applied;
+          }
+        }
+        first = last + 1;
+      }
+    }
     // Text crossing language ranges was grouped range by range. Ranges of
     // one slot that select the same faces and apply the same Canvas language
     // (admitted or withheld alike) are one span again: the seam between them

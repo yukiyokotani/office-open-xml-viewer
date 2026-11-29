@@ -661,6 +661,64 @@ describe('text service: language ranges of one text sequence', () => {
   });
 });
 
+describe('text service: one coverage proof per requested Canvas language', () => {
+  // The named families draw no `z` (nor Arabic `ا`): text holding one is
+  // withheld, and the proof is of the whole text requesting a language.
+  const proved: string[] = [];
+  const service = createTextLayoutService({
+    fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
+    measurer: {
+      fingerprint: 'proof-per-request',
+      namedFamiliesDraw: ({ text }) => { proved.push(text); return !/[z\u0627]/u.test(text); },
+      measure: (request) => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }),
+    },
+  });
+  const fonts = { ascii: 'Face', highAnsi: 'Face', eastAsia: 'Face', complexScript: 'Face' };
+  const shaped = (pieces: readonly (readonly [string, Record<string, unknown>])[], extra: Record<string, unknown> = {}) => {
+    const text = pieces.map(([piece]) => piece).join('');
+    let end = 0;
+    const languageRanges = pieces.map(([piece, fields]) => ({ end: (end += piece.length), ...fields }));
+    proved.length = 0;
+    return service.shape({ text, fontSizePt: 10, fonts, clusterGeometry: false, substituteContext: { text, offset: 0 },
+      ...extra, ...pieces[0]![1], languageRanges }).spans.map(span => [span.text, span.fontRoute.lang]);
+  };
+
+  it('proves Western text by its w:val whatever w:bidi each range names', () => {
+    for (const [first, second] of [['ab', 'z'], ['z', 'ab']] as const) {
+      const same = shaped([[first, { language: 'sr', complexScriptLanguage: 'he' }],
+        [second, { language: 'sr', complexScriptLanguage: 'he' }]]);
+      expect(same).toEqual([[first + second, undefined]]);
+      expect(proved).toEqual([first + second]);
+      for (const bidi of [['he', 'ar'], ['ar', 'he'], [undefined, 'ar']]) {
+        expect(shaped([[first, { language: 'sr', complexScriptLanguage: bidi[0] }],
+          [second, { language: 'sr', complexScriptLanguage: bidi[1] }]]), JSON.stringify(bidi)).toEqual(same);
+        expect(proved).toEqual([first + second]);
+      }
+    }
+  });
+
+  it('proves Western text by its w:val whatever w:eastAsia each range names', () => {
+    for (const [first, second] of [['ab', 'z'], ['z', 'ab']] as const) {
+      expect(shaped([[first, { language: 'sr', eastAsiaLanguage: 'ja-jp' }],
+        [second, { language: 'sr', eastAsiaLanguage: 'zh-cn' }]])).toEqual([[first + second, undefined]]);
+      expect(proved).toEqual([first + second]);
+    }
+  });
+
+  it('proves complex-script text by its w:bidi whatever w:val each range names', () => {
+    for (const [first, second] of [['\u0633\u0644', '\u0627'], ['\u0627', '\u0633\u0644']] as const) {
+      expect(shaped([[first, { language: 'sr', complexScriptLanguage: 'ar-sa' }],
+        [second, { language: 'ru', complexScriptLanguage: 'ar-sa' }]], { complexScript: true }))
+        .toEqual([[first + second, undefined]]);
+      expect(proved).toEqual([first + second]);
+    }
+  });
+
+  it('still proves text requesting different Canvas languages apart', () => {
+    expect(shaped([['ab', { language: 'sr' }], ['z', { language: 'ru' }]])).toEqual([['ab', 'sr'], ['z', undefined]]);
+  });
+});
+
 describe('linear and allocation-free paths around language ranges', () => {
   const layoutRun = (text: string, extra: Record<string, unknown> = {}) => ({
     type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,

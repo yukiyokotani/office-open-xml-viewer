@@ -267,3 +267,58 @@ describe('scoped substitute routes carry no Canvas language', () => {
     expect(lines([run(text, { lang: 'ar-SA', langEastAsia: 'ur-PK' })], 12, widths)).toEqual(['بب', '\u{10EC3}\u{10EC3}', 'بب']);
   });
 });
+
+// The intrinsic run merge (intrinsic-width.ts mergeCompatibleTextSegments)
+// reads the applied Canvas language state, not the raw §17.3.2.20 fields:
+// pieces whose applied language is the same (withheld alike, by a scoped
+// route or by the oracle) merge exactly as untagged text, so a contextual
+// pair across the space is charged as it is without the seam.
+describe('intrinsic merge by the applied language state', () => {
+  // 6pt per glyph, less 2pt for each contextual pair `x x` across a space.
+  const contextual = (pair: RegExp) => ({ text, fontRoute }: { text: string; fontRoute: { lang?: string } }) => ({
+    advancePt: [...text].length * (fontRoute.lang === 'admitted-narrow' ? 5 : 6) - 2 * (text.match(pair)?.length ?? 0),
+    ascentPt: 8, descentPt: 2 });
+  const scoped = lineFixture(() => createTextLayoutService({
+    fonts: createFontResolver([
+      { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+    ], { scriptScopedFamilies: { 'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
+    measurer: { fingerprint: 'intrinsic-scoped-contextual', namedFamiliesDraw: () => true,
+      measure: contextual(/ب ب/gu) },
+  }), 'Scoped A');
+  let admits = false;
+  const ordinary = lineFixture(() => createTextLayoutService({
+    fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
+    measurer: { fingerprint: `intrinsic-ordinary-contextual-${admits}`, namedFamiliesDraw: () => admits,
+      measure: contextual(/a a/gu) },
+  }), 'Face');
+  const plain = { kerning: null };
+
+  it('merges scoped pieces whose Canvas language is withheld exactly as untagged', () => {
+    const { run, intrinsic } = scoped;
+    expect(intrinsic([run('ب', plain), run('ب بب', plain)])).toEqual([12, 28]);
+    expect(intrinsic([run('ب', { ...plain, lang: 'ar' }), run('ب بب', { ...plain, lang: 'ur' })])).toEqual([12, 28]);
+    expect(intrinsic([run('ب', { ...plain, lang: 'ar' }), run('ب بب', { ...plain, lang: 'ar' })])).toEqual([12, 28]);
+    expect(intrinsic([run('ب', { ...plain, lang: 'ar' }), run('ب بب', plain)])).toEqual([12, 28]);
+  });
+
+  it('merges ordinary pieces whose Canvas language the oracle withholds exactly as untagged', () => {
+    const { run, intrinsic } = ordinary;
+    admits = false;
+    expect(intrinsic([run('a', plain), run('a aa', plain)])).toEqual([12, 28]);
+    expect(intrinsic([run('a', { ...plain, lang: 'sr-RS' }), run('a aa', { ...plain, lang: 'ru-RU' })])).toEqual([12, 28]);
+    expect(intrinsic([run('a', { ...plain, lang: 'sr-RS' }), run('a aa', plain)])).toEqual([12, 28]);
+  });
+
+  it('keeps pieces apart whose admitted Canvas languages differ', () => {
+    const { run, intrinsic } = ordinary;
+    admits = true;
+    try {
+      // Canvas shapes one string in one `lang`: no pair crosses the seam.
+      expect(intrinsic([run('a', { ...plain, lang: 'sr-RS' }), run('a aa', { ...plain, lang: 'ru-RU' })])).toEqual([12, 30]);
+      // One admitted language: merged as untagged text.
+      expect(intrinsic([run('a', { ...plain, lang: 'sr-RS' }), run('a aa', { ...plain, lang: 'sr-RS' })])).toEqual([12, 28]);
+    } finally {
+      admits = false;
+    }
+  });
+});
