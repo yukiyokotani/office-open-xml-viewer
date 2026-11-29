@@ -63,9 +63,9 @@ async function freshRealm(control: (sentinel: (typeof SENTINELS)[number]) => Par
   }
   vi.stubGlobal('OffscreenCanvas', RecordingOffscreenCanvas);
   vi.resetModules();
-  const module = await import('./native-route-line-metrics.js');
+  const metrics = await import('./native-route-line-metrics.js');
   const controlMeasurements = () => fonts.filter((font) => !font.includes('Route')).length;
-  return { owned: module.nativeRouteClusterOwned, controlMeasurements };
+  return { owned: metrics.nativeRouteClusterOwned, controlMeasurements };
 }
 
 describe('the realm native line-metric proof (the path of every document)', () => {

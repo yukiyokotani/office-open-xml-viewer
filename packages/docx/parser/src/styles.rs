@@ -642,7 +642,9 @@ pub(crate) const MAX_CANVAS_LANGUAGE_TAG_UNITS: usize = 64;
 fn canvas_language_tag_spelling(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_CANVAS_LANGUAGE_TAG_UNITS
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// The largest number of distinct styles any one `basedOn` chain applies,
@@ -3548,7 +3550,8 @@ mod tests {
             assert!(fmt.lang_element_set_here);
             assert_eq!(fmt.lang, None, "{val:?}");
         }
-        let fmt = run_fmt_from("<w:lang w:val=\"KO-kr\" w:eastAsia=\"\u{212A}o-KR\" w:bidi=\"AR-sa\"/>");
+        let fmt =
+            run_fmt_from("<w:lang w:val=\"KO-kr\" w:eastAsia=\"\u{212A}o-KR\" w:bidi=\"AR-sa\"/>");
         assert_eq!(fmt.lang.as_deref(), Some("ko-kr"));
         // The other attributes fold ASCII only: the non-ASCII letter stays
         // for the renderer's tag function to reject.

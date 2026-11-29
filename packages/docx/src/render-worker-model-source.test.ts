@@ -268,7 +268,7 @@ describe('DOCX render worker with a model source', () => {
   });
 
   it.each([
-    ['ODT script class naming none', { type: 'text', text: 'a', langScriptClass: '', langEastAsia: 'ja-jp' }],
+    ['script class naming none', { type: 'text', text: 'a', langScriptClass: '', langEastAsia: 'ja-jp' }],
     ['automatic East Asian axis', { type: 'text', text: 'a', langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }],
   ])('keeps a document whose only language facts shaping suppresses in the worker: %s', async (_label, run) => {
     const actual = await vi.importActual<typeof import('./vertical-render-capability.js')>('./vertical-render-capability.js');
