@@ -168,3 +168,61 @@ describe('text-anchored frames and the content before them', () => {
     ]);
   });
 });
+
+describe('text-anchored frames before a vanished float-only mark (WORD_ANCHOR_HOST_NO_LINE_METRIC)', () => {
+  // A paragraph-relative wrapNone picture: the vanished mark holding it
+  // joins the next paragraph and takes no flow.
+  const picture = {
+    type: 'image', imagePath: 'word/media/p.png', mimeType: 'image/png', widthPt: 10, heightPt: 10,
+    anchor: true, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+    anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'paragraph', wrapMode: 'none',
+  } as unknown as DocParagraph['runs'][number];
+  const vanished = (runs: DocParagraph['runs']): BodyElement => ({ ...para(''), runs, markVanish: true } as BodyElement);
+
+  it('moves the frame with the visible paragraph it anchors to, as after an empty vanished mark', () => {
+    // A 100pt body: four 20pt lines, then a 20pt notBeside frame with 10pt
+    // vSpace. The visible paragraph after the vanished mark does not fit
+    // below the frame: frame and paragraph move to page 2 together.
+    const body = (mark: BodyElement) => [
+      para('L1'), para('L2'), para('L3'), para('L4'),
+      para('F', frame(100, 10, { h: 20, hRule: 'exact' })),
+      mark,
+      para('A'),
+    ];
+    const tops = (mark: BodyElement) => layoutBodyModel(body(mark), section(140), makeCtx()).pages
+      .map((page) => Object.fromEntries(page.layers.body
+        .filter((node) => node.kind === 'paragraph' && textOf(node) !== '')
+        .map((node) => [textOf(node), node.kind === 'paragraph' ? node.lines[0]!.bounds.yPt : 0])));
+    const empty = tops(vanished([]));
+    const anchored = tops(vanished([picture]));
+    expect(anchored).toEqual(empty);
+    expect(anchored[1]).toMatchObject({ F: 20, A: 50 });
+  });
+});
+
+describe('a frame group made only of vanished float-only marks', () => {
+  it('classifies the group once, not once per member', async () => {
+    const { collectBodyFrameGroups } = await import('./layout/frame.js');
+    const picture = {
+      type: 'image', imagePath: 'word/media/p.png', mimeType: 'image/png', widthPt: 10, heightPt: 10,
+      anchor: true, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+      anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'paragraph', wrapMode: 'none',
+    };
+    // Count every read of a member's run list while grouping.
+    const reads = (count: number) => {
+      let runReads = 0;
+      const body = Array.from({ length: count }, () => {
+        const paragraph = { ...para('', frame(100, 0)), markVanish: true } as unknown as Record<string, unknown>;
+        const runs = [picture];
+        Object.defineProperty(paragraph, 'runs', { get: () => { runReads += 1; return runs; }, enumerable: true });
+        return paragraph as unknown as BodyElement;
+      });
+      const groups = collectBodyFrameGroups(body);
+      const group = groups.get(body[0] as never)!;
+      expect(group.vanished).toBe(true);
+      for (const member of body) expect(groups.get(member as never)?.vanished).toBe(true);
+      return runReads;
+    };
+    expect(reads(128)).toBeLessThanOrEqual(2 * reads(64));
+  });
+});

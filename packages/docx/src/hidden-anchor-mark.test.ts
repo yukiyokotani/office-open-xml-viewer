@@ -142,6 +142,15 @@ describe('a vanished float-only mark in a text frame other paragraphs share', ()
     expect(anchored.left).toBeGreaterThan(100);
     expect(anchored.drawings).toBe(visible.drawings + 1);
   });
+
+  it('keeps the shared frame when its first member is an empty vanished mark', () => {
+    const frame = '<w:framePr w:w="2000" w:hAnchor="margin" w:vAnchor="margin" w:x="0" w:y="-200" w:wrap="around"/>';
+    const after = '<w:p><w:r><w:t>After</w:t></w:r></w:p>';
+    const member = `<w:p><w:pPr>${frame}</w:pPr><w:r><w:t>Framed text</w:t></w:r></w:p>`;
+    const visible = observeParagraphs(`<w:p><w:pPr>${frame}</w:pPr></w:p>${member}${after}`);
+    const empty = observeParagraphs(`<w:p><w:pPr>${frame}<w:rPr><w:vanish/></w:rPr></w:pPr></w:p>${member}${after}`);
+    expect(empty.left).toBe(visible.left);
+  });
 });
 
 describe('a paragraph that holds only a floating shape and has a bar tab stop', () => {

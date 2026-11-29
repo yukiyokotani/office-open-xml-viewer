@@ -3249,7 +3249,9 @@ function* paginateBodyPassSteps(
         // against the pre-acceptance page state; plans of rejected later
         // reference lines are never committed.
         const plannedNotes = notePlans?.admissionThrough(selected.fragment.lines.length);
-        if (pendingFrameRun && cursor.boundary === null) {
+        // A flowless mark joins the next paragraph: the frames' anchor
+        // paragraph is the next one laid out in flow.
+        if (pendingFrameRun && cursor.boundary === null && !flowless) {
           const at = acquisitionLocation(state);
           frameAnchorObservations.push(Object.freeze({
             ...pendingFrameRun,

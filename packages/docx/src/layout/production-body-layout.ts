@@ -93,7 +93,7 @@ import type {
   SelectedNoteSeparatorDefinitionInput,
 } from './body-layout-input.js';
 import { isFlowlessMark, isPageObjectSource } from './body-layout-input.js';
-import { isSwallowedHiddenParagraph, withoutParagraphDecoration } from './paragraph-visibility.js';
+import { withoutParagraphDecoration } from './paragraph-visibility.js';
 import {
   sectionBodyInsetPt as bodyMarginInsetPt,
   physicalSectionGeometry,
@@ -1683,7 +1683,7 @@ function measureBodyParagraphEntry(
   // of vanished marks only is no frame, as an empty vanished framed mark.
   const flowless = isFlowlessMark(request.input);
   const vanishedFrame = flowless && paragraph.framePr !== undefined && paragraph.framePr !== null
-    && (bodyFrameGroupFor(paragraph)?.members.every((member) => isSwallowedHiddenParagraph(member)) ?? true);
+    && (bodyFrameGroupFor(paragraph)?.vanished ?? true);
   if (paragraph.framePr && !vanishedFrame) {
     if (request.continuation.boundary !== null) {
       throw new Error('Body frame acquisition cannot continue across flow regions');
@@ -1743,7 +1743,7 @@ function measureBodyParagraphEntry(
       layout: flowless ? flowlessMarkLayout(member.fragment) : member.fragment,
       // The catalogued projection preserves the §17.3.1.11 authored
       // exclusion height; see WORD_LOWERED_DROP_CAP_ANCHOR_LEADING.
-      blockExtentPt: dropCapAnchorLeadingPt,
+      blockExtentPt: flowless ? 0 : dropCapAnchorLeadingPt,
       fragmentation: Object.freeze({ kind: 'indivisible' as const }),
       placement: Object.freeze({
         coordinateSpace: 'logical-body' as const,
@@ -1764,7 +1764,8 @@ function measureBodyParagraphEntry(
             ]),
           }
         : {}),
-      ...(!absoluteVertical
+      // A vanished member never decides the frame's page; its owner does.
+      ...(!absoluteVertical && !flowless
         ? {
             relocationBlockExtentPt: Math.max(0, box.y + box.h - request.location.cursorPt.yPt),
           }
