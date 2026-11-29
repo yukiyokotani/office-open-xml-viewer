@@ -12,9 +12,8 @@ import originMain from './category-separators.origin-main.json';
 // Scope guard for #2346 on chart category text (chart-number-format.ts
 // `localizedCategoryText`): separators only. For one representative chart per
 // paint-site class,
-// - en-US paints exactly what origin/main painted before this change: every
-//   label, position and font equals the frozen capture in
-//   category-separators.origin-main.json;
+// - en-US matches the frozen origin/main capture, with day-spaced date
+//   ticks for the four half-day major interval cases (#2369);
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
 // - authored text (no numbers, no formats) paints under fr-FR exactly what
@@ -429,43 +428,37 @@ const sites: Site[] = [
     fr: ['1,5', '2.5'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'line date axis with fractional serial ticks',
+    name: 'line date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'line', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'column date axis with fractional serial ticks',
+    name: 'column date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'clusteredColumn', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'area date axis with fractional serial ticks',
+    name: 'area date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'area', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    name: 'stock date axis with fractional serial ticks',
+    name: 'stock date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'stock', categories: ['45658', '45659'], catAxisIsDate: true,
@@ -476,8 +469,8 @@ const sites: Site[] = [
         series({ name: 'Close', values: [10, 12] }),
       ],
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
     // plotVisOnly leaves no shared list (its only label is hidden) and
@@ -623,9 +616,9 @@ const sites: Site[] = [
   },
 ];
 
-/** `tests/fixtures`-style frozen output: what origin/main painted for every
- * site above under en-US, before this change existed. See the file's
- * `capturedFrom`. To capture again, copy this test file into a checkout of
+/** `tests/fixtures`-style frozen output under en-US. The file's
+ * `capturedFrom` records the source and the date tick correction.
+ * To capture again, copy this test file into a checkout of
  * the revision to freeze and run it with `CHART_CATEGORY_FIXTURE_OUT=<path>`
  * (that revision ignores `categoriesNumeric`). */
 const records = (labels: Label[]) => labels.map(entry => [entry.text, entry.x, entry.y, entry.align, entry.baseline, entry.font]);
@@ -648,7 +641,7 @@ describe('chart category text: separators only (#2346)', () => {
     it(site.name, () => {
       const en = inLocale('en-US', () => render(site.chart)).labels;
       const fr = inLocale('fr-FR', () => render(site.chart)).labels;
-      // en-US: every label, its position and its font are origin/main's.
+      // en-US: compare every label, position and font with the fixture.
       expect(records(en)).toEqual((originMain.sites as Record<string, unknown>)[site.name]);
       const categoryLabels = new Set(site.en);
       expect(en.map(entry => entry.text).filter(text => categoryLabels.has(text))).toEqual(site.en);

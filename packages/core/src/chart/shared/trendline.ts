@@ -178,16 +178,18 @@ function drawTrendlineLabel(
   ctx.fillStyle = color ? `#${color}` : '#595959';
   const maxTextWidth = Math.max(0, boxRect.w - insets.left - insets.right);
   const maxTextHeight = Math.max(0, boxRect.h - insets.top - insets.bottom);
-  const automaticNaturalBlockFits = placement.automatic
+  const usesNaturalSize = placement.automatic
+    || (tl.labelManualLayout?.w == null && tl.labelManualLayout?.h == null);
+  const naturalBlockFits = usesNaturalSize
     && rotated.radians === 0
     && placement.w === rotated.w
     && placement.h === rotated.h
-    && (tl.labelTextWrap == null || tl.labelTextWrap === 'none');
-  // When the automatic box was measured from these exact generated lines,
-  // preserve them directly. Re-fitting an exact two-line body through a
-  // floating-point height division could floor 1.999… to one line and drop
-  // the authored R² output even though the measured box had room for both.
-  const displayLines = rich ? [] : hasTextBody && !automaticNaturalBlockFits
+    && (tl.labelTextWrap == null || tl.labelTextWrap === 'none'
+      || (!tl.labelText && tl.labelTextWrap === 'square'));
+  // CT_ManualLayout allows x/y without w/h, so a manually positioned box can
+  // also have the exact measured size. Preserve those lines directly: removing
+  // insets can round an exact width or height down and trigger elision or clipping.
+  const displayLines = rich ? [] : hasTextBody && !naturalBlockFits
     ? fitStyledDataLabelLines(
         joinLabelText(labelLines.flatMap((line, index) => index === 0 ? [line] : ['\n', line])),
         maxTextWidth, maxTextHeight, lineHeight,
@@ -217,7 +219,7 @@ function drawTrendlineLabel(
         + (boxRect.h - (rich?.height ?? displayLines.length * lineHeight)
           + insets.top - insets.bottom) / 2
       : boxRect.y + insets.top;
-  const completeLines = placement.automatic
+  const completeLines = placement.automatic || naturalBlockFits
     ? displayLines.length
     : Math.min(displayLines.length, Math.floor(maxTextHeight / lineHeight));
   if (rotated.radians !== 0) {
@@ -234,7 +236,7 @@ function drawTrendlineLabel(
     && (tl.labelFontHidden === true || tl.labelFontColor == null))) {
     for (let index = 0; index < completeLines; index++) {
       ctx.fillText(
-        hasTextBody && textStyle.textWrap === 'none'
+        naturalBlockFits || (hasTextBody && textStyle.textWrap === 'none')
           ? displayLines[index]
           : elideToWidth(ctx, displayLines[index], Math.max(0, maxTextWidth || naturalTextWidth)),
         textX,
