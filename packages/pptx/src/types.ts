@@ -73,8 +73,6 @@ export type Bullet = CoreBullet | BlipBullet;
  * variant narrow `bullet` with {@link asBullet} / a `type === 'blip'` check.
  */
 export interface Paragraph extends CoreParagraph {
-  /** Stops from the nearest authored tabLst in the paragraph's style cascade. */
-  tabStops: CoreParagraph['tabStops'];
   /** Inline MCE alternatives for complete selected run ranges [start, end).
    * Part 3 §§9.3–9.4 selects a whole branch. Library recovery substitutes its
    * authored plain-text preview once if any equation in that range fails.
