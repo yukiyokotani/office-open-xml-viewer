@@ -882,8 +882,11 @@ mod private_typography_wire_tests {
             </w:ruby></w:r><w:r><w:t>後</w:t></w:r>"#,
             &styles,
         );
-        let runs: Vec<serde_json::Value> = paragraph.runs.iter()
-            .map(|run| serde_json::to_value(run).expect("run serializes")).collect();
+        let runs: Vec<serde_json::Value> = paragraph
+            .runs
+            .iter()
+            .map(|run| serde_json::to_value(run).expect("run serializes"))
+            .collect();
         assert_eq!(runs.len(), 3);
         assert!(runs[0]["ruby"].is_object());
         assert!(runs[0].get("__rubyBaseContinuation").is_none());
@@ -944,7 +947,8 @@ mod private_typography_wire_tests {
             </w:ruby></w:r>"#,
             &styles,
         );
-        let runs = &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
+        let runs =
+            &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
         assert_eq!(runs[0]["rtl"], false);
         assert_eq!(runs[0]["cs"], false);
         assert_eq!(runs[0]["fontHint"], "eastAsia");
@@ -968,7 +972,8 @@ mod private_typography_wire_tests {
             </w:ruby></w:r>"#,
             &styles,
         );
-        let runs = &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
+        let runs =
+            &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
         assert_eq!(runs[0]["boldCs"], true);
         assert_eq!(runs[0]["italicCs"], true);
         assert_eq!(runs[0]["bold"], false);
