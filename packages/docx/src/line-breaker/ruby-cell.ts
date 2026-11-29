@@ -2,7 +2,7 @@ import { canvasFontString, graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { verticalDrawMode } from '../vertical-text.js';
 import { runDisplayOrder } from '../bidi-line.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
-import { independentTextShapeRequest } from '../layout/text.js';
+import { rubyGuideShapeRequest } from '../layout/text.js';
 import {
   WORD_RUBY_ALIGN_PLACEMENT,
   wordArabicTextKerned,
@@ -307,7 +307,7 @@ function guideShapes(
     measure = true,
   ): GuideShape =>
     service.shape({
-      ...independentTextShapeRequest(request, text),
+      ...rubyGuideShapeRequest(request, text),
       // The guide run's faces are resolved, theme references included, and
       // its slots are selected by its own script controls, not the base's.
       ...(face ? {
