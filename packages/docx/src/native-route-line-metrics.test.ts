@@ -17,7 +17,7 @@ describe('native route enumeration', () => {
   it.each([
     ['Word', {}, true],
     ['LibreOffice', { __libreOfficeLineBoxes: true }, false],
-    ['ODT grid', { __plainFontLineBoxes: true }, false],
+    ['LibreOffice grid', { __plainFontLineBoxes: true }, false],
   ] as const)('uses the %s producer format for the painting fallback', (_producer, settings, admitsRestricted) => {
     const format = documentReferenceFontFormat(settings);
     expect(docxNativeRoutePrimaryAdmitted('Noto Sans', format)).toBe(admitsRestricted);
