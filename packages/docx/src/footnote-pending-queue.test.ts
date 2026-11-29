@@ -1,0 +1,169 @@
+import { readFile } from 'node:fs/promises';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { PendingNoteQueue } from './layout/pending-note-queue.js';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+import { storeZip } from './conformance/generate.js';
+import { normalizeInternalDocumentModel, type InternalDocxDocumentModel } from './parser-model.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { footnoteIdsInRetainedSlice } from './layout/note-reference-ownership.js';
+import { layoutDocument } from './document-layout.js';
+import type { DocxDocumentModel } from './types.js';
+import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+// Exact authored line heights isolate admission and source ownership. These
+// synthetic glyph metrics are not an Office pagination or font-fidelity oracle.
+// No separator story is authored, so the band is the library's 6pt
+// missing-story policy.
+const context = {
+  font: '10px Arial', letterSpacing: '0px', fontKerning: 'none',
+  measureText: (text: string) => ({
+    width: [...text].length * 6,
+    fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+    actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+  }),
+} as unknown as CanvasRenderingContext2D;
+
+/** `referenceLines[i]` is the body line (0-based) that references note i+1;
+ * every reference opens the first line unless stated. */
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+function parse(body: string, footnotes: string, settings?: string): DocxDocumentModel {
+  const settingsPart = settings === undefined ? [] : [
+    ['word/settings.xml', `<w:settings xmlns:w="${W}">${settings}</w:settings>`] as const,
+  ];
+  const files = new Map([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+      + ['document.main', 'footnotes', ...(settingsPart.length ? ['settings'] : [])].map(type =>
+        `<Override PartName="/word/${type.split('.')[0]}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`).join('') + '</Types>'],
+    ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="${R}/footnotes" Target="footnotes.xml"/>`
+      + (settingsPart.length ? `<Relationship Id="settings" Type="${R}/settings" Target="settings.xml"/>` : '') + '</Relationships>'],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`],
+    ['word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${footnotes}</w:footnotes>`],
+    ...settingsPart,
+  ]);
+  const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
+  try {
+    return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
+  } finally {
+    archive.free();
+  }
+}
+
+function text(block: PaintNode): string {
+  return block.kind === 'paragraph'
+    ? block.lines.flatMap(line => line.placements.filter(run => run.kind === 'text').map(run => run.text)).join('')
+    : '';
+}
+
+function notesByPage(layout: DocumentLayout): string[][] {
+  return layout.pages.map(page => notesOnPage(page).map(note => note.story.blocks.map(text).join('')));
+}
+
+function bodyByPage(layout: DocumentLayout): string[][] {
+  return layout.pages.map(page => page.layers.body.map(text));
+}
+
+function notesOnPage(page: DocumentLayout['pages'][number]): NoteLayout[] {
+  return page.layers.notes.filter((node): node is NoteLayout => node.kind === 'note');
+}
+
+function render(model: DocxDocumentModel, continuation = true): DocumentLayout {
+  return layoutDocument(model, createLayoutServices(model, {
+    measureContext: context, allowFootnoteContinuation: continuation,
+  }), { currentDateMs: 0 });
+}
+
+const sequence = (prefix: string, count: number) => Array.from({ length: count }, (_, index) =>
+  prefix + String(index + 1).padStart(2, '0')).join('');
+
+const run = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`;
+const ref = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
+const exactLine = (runs: string, heightPt = 18) => '<w:p><w:pPr>'
+  + `<w:spacing w:before="0" w:after="0" w:line="${heightPt * 20}" w:lineRule="exact"/>`
+  + '<w:widowControl w:val="0"/></w:pPr>' + runs + '</w:p>';
+const a4Geometry = '<w:pgSz w:w="11906" w:h="16838"/>'
+  + '<w:pgMar w:top="1200" w:bottom="1600" w:left="800" w:right="1800"/>';
+
+const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+const noteXml = (id: number, content: string) => `<w:footnote w:id="${id}">${content}</w:footnote>`;
+const tableXml = (rows: string[][], cellWidthPt: number) => {
+  const cellTwips = cellWidthPt * 20;
+  return `<w:tbl><w:tblPr><w:tblW w:w="${rows[0]!.length * cellTwips}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>`
+    + '<w:tblGrid>' + rows[0]!.map(() => `<w:gridCol w:w="${cellTwips}"/>`).join('') + '</w:tblGrid>'
+    + rows.map(row => '<w:tr><w:trPr><w:trHeight w:val="800" w:hRule="exact"/></w:trPr>'
+      + row.map(p => `<w:tc><w:tcPr><w:tcW w:w="${cellTwips}" w:type="dxa"/></w:tcPr>${p}</w:tc>`).join('')
+      + '</w:tr>').join('') + '</w:tbl>';
+};
+
+
+// Note 2 starts beside note 1, whose tail fills the following pages; note 2's
+// tail waits behind it when a later line refers to note 2 again.
+it('prints a waiting footnote tail once when its note is referenced again (#2384)', () => {
+  const body = exactLine(run('A') + ref(1)) + exactLine(run('B') + ref(2))
+    + Array.from({ length: 40 }, (_, i) => exactLine(run(`C${i + 1}`) + (i === 30 ? ref(2) : ''))).join('')
+    + `<w:sectPr>${a4Geometry}</w:sectPr>`;
+  const one = Array.from({ length: 6 }, (_, i) => exactLine(run(`L${i + 1}`), 390)).join('');
+  const layout = render(parse(body, noteXml(1, one) + noteXml(2, exactLine(run('H'), 200) + exactLine(run('T'), 390))));
+  const placements = layout.pages.flatMap(page => notesOnPage(page)
+    .filter(note => note.source.storyInstance === '2').map(note => note.story.blocks.map(text).join('')));
+  expect(placements.join('')).toBe('HT');
+});
+
+// Each page refers to several notes whose short heads fit on it and whose
+// tall tails wait for later pages, one tail a page, so the queue grows by a
+// few notes a page. With `twoColumns`, a two-column mode 15 section follows
+// on a new page and its page-wide note area takes the waiting queue.
+function growingQueue(count: number, twoColumns: boolean) {
+  const body = Array.from({ length: count }, (_, i) => exactLine(run(`B${i + 2}`) + ref(i + 2))
+    + Array.from({ length: 3 }, () => exactLine(run('x'))).join('')).join('')
+    + (twoColumns
+      ? `<w:p><w:pPr><w:sectPr>${a4Geometry}</w:sectPr></w:pPr></w:p>` + exactLine(run('Next'))
+        + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`
+      : `<w:sectPr>${a4Geometry}</w:sectPr>`);
+  const notes = Array.from({ length: count }, (_, i) => noteXml(i + 2,
+    exactLine(run(`H${i + 2}`), 10) + exactLine(run(`T${i + 2}`), 390) + exactLine(run(`U${i + 2}`), 390))).join('');
+  return parse(body, notes, twoColumns ? mode15 : undefined);
+}
+
+it.each([
+  { name: 'a one-column band', twoColumns: false },
+  { name: 'a page-wide mode 15 note area', twoColumns: true },
+])('works the waiting note queue from its front in $name (#2377)', ({ twoColumns }) => {
+  const reads: number[] = [];
+  for (const count of [20, 40, 80]) {
+    const at = vi.spyOn(PendingNoteQueue.prototype, 'at');
+    const layout = render(growingQueue(count, twoColumns));
+    reads.push(at.mock.calls.length);
+    at.mockRestore();
+    // Every note prints whole, once.
+    for (let id = 2; id < count + 2; id += 1) {
+      expect(layout.pages.flatMap(page => notesOnPage(page).filter(note => note.source.storyInstance === String(id))
+        .map(note => note.story.blocks.map(text).join(''))).join('')).toBe(`H${id}T${id}U${id}`);
+    }
+    if (twoColumns) expect(layout.pages.filter(page => page.section.columns.length === 2).length).toBeGreaterThan(count / 4);
+  }
+  // Queue reads grow with the notes (twice), not with notes × pages (four
+  // times).
+  expect(reads[2]! / reads[1]!).toBeLessThan(2.6);
+}, 60_000);
+
+// A tail the page's own trial queued is not a note waiting from a closed
+// page: the table that refers to it is laid out again with its note.
+it('keeps a table whose own long footnote fits on its page with that note (#2384)', () => {
+  const body = exactLine(run('Intro'))
+    + tableXml([[exactLine(run('Cell') + ref(1))], [exactLine(run('Second'))]], 200)
+    + exactLine(run('After'))
+    + `<w:sectPr>${a4Geometry}<w:cols w:num="2"/><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>`;
+  const note = Array.from({ length: 60 }, (_, i) => `<w:p>${run(`N${i + 1}`)}</w:p>`).join('');
+  const layout = render(parse(body, noteXml(1, note), mode15));
+  const first = layout.pages[0]!;
+  expect(notesOnPage(first).map(n => n.story.blocks.map(text).join('')).join(''))
+    .toBe(Array.from({ length: 60 }, (_, i) => `N${i + 1}`).join(''));
+  expect(first.layers.body.some(block => block.kind === 'table')).toBe(true);
+});
