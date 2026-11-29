@@ -1523,18 +1523,12 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        // The local names are independent of the namespace prefix. Reuse the
-        // existing sectPr descendant walk, and skip field checks entirely for
-        // the common no-field block. A begin and its instrText may occur in
-        // different projected blocks; either token independently opts in.
+        // Skip field checks for the common no-field block. A begin and its
+        // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        if (block.local_name == "p"
-            && child_w(root, "pPr")
-                .and_then(|properties| child_w(properties, "sectPr"))
-                .is_some())
-            || block.local_name == "sectPr"
-        {
+        if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
+            section_note_numbering.push(section_note_numbering_wire(sect_pr));
         }
 
         sequence_facts.push(match block.local_name.as_str() {
@@ -1559,9 +1553,6 @@ fn preflight_document_body(
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
                 ref_instructions.observe_node(node);
-            }
-            if is_body_section_properties(node) {
-                section_note_numbering.push(section_note_numbering_wire(node));
             }
             if is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "sectPr" {
                 merge_section_refs(node, &environment.rel_map, &mut running_refs);
@@ -1846,9 +1837,9 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     let mut environment = environment;
     attach_section_note_numbering(
         &mut environment.note_layout_settings,
-        body_node
-            .descendants()
-            .filter(|node| is_body_section_properties(*node))
+        body_children_with_cover_breaks(body_node)
+            .into_iter()
+            .filter_map(|(block, _)| body_block_section_properties(block))
             .map(section_note_numbering_wire)
             .collect(),
     );
@@ -3538,6 +3529,31 @@ mod note_separator_tests {
     }
 
     #[test]
+    fn fixed_story_process_content_requires_an_ignorable_namespace() {
+        let story = r#"<w:footnote w:id="2" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:y="urn:foreign">
+            <x:wrapper mc:ProcessContent="x:*"><w:p><w:r><w:t>Hidden</w:t></w:r></w:p></x:wrapper>
+            <w:customXml mc:Ignorable="y" mc:ProcessContent="y:wrapper">
+                <x:wrapper><w:p><w:r><w:t>Visible</w:t></w:r></w:p></x:wrapper>
+            </w:customXml>
+        </w:footnote>"#;
+        let document = selected_note_package(None, crate::xml_util::W_NS, "42", Some(story));
+        let note = document
+            .footnotes
+            .iter()
+            .find(|note| note.id == "2")
+            .unwrap();
+        let [BodyElement::Paragraph(paragraph)] = note.content.as_slice() else {
+            panic!(
+                "expected only the exposed paragraph, got {:?}",
+                note.content
+            );
+        };
+        assert!(
+            matches!(paragraph.runs.as_slice(), [DocRun::Text(text)] if text.text == "Visible")
+        );
+    }
+
+    #[test]
     fn reads_the_section_footnote_position() {
         let xml = format!(
             r#"<w:sectPr xmlns:w="{}"><w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr></w:sectPr>"#,
@@ -4304,14 +4320,20 @@ fn section_note_numbering_wire(sect_pr: roxmltree::Node) -> crate::types::Sectio
     }
 }
 
-/// A body `w:sectPr` (paragraph-level or final), not a tracked former one.
-fn is_body_section_properties(node: roxmltree::Node) -> bool {
-    node.is_element()
-        && is_w_ns(node.tag_name().namespace())
-        && node.tag_name().name() == "sectPr"
-        && !node
-            .parent()
-            .is_some_and(|parent| parent.tag_name().name() == "sectPrChange")
+/// §17.6.17–18: inspect one logical body block, in the same order as
+/// SectionBreak emission. Only the paragraph mark or a top-level sectPr
+/// owns section-wide note numbering.
+fn body_block_section_properties<'a, 'input>(
+    block: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    if !is_w_ns(block.tag_name().namespace()) {
+        return None;
+    }
+    match block.tag_name().name() {
+        "p" => child_w(block, "pPr").and_then(|properties| child_w(properties, "sectPr")),
+        "sectPr" => Some(block),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -5114,11 +5136,9 @@ fn body_children_with_cover_breaks<'a, 'input>(
 /// A story's block-level children after markup compatibility and transparent
 /// wrappers, in document order (a top-level block content control is
 /// returned as is for its Cover Pages handling; inside one, nested controls
-/// are flattened). ECMA-376 Part 3
-/// §9.3 selects the branch of an `mc:AlternateContent`; an element of a
-/// namespace the parser does not understand is removed when it is ignorable
-/// (§10.1) unless `mc:ProcessContent` names it, whose children are processed
-/// in its place (§10.2), and is otherwise not a block; a block-level
+/// are flattened). ECMA-376 Part 3 §9.3 selects the branch of an
+/// `mc:AlternateContent`. An unsupported wrapper contributes its children
+/// when named by a valid `mc:ProcessContent` declaration (§§7.3, 9.2); a block-level
 /// `w:customXml` (§17.5.1.6) holds blocks. A row-less table is no block (see
 /// `table_has_rows`): skipping it here, as the streamed projector does, keeps
 /// it out of the Cover Pages tail, the §17.4.37 sequence and the REF passes.
@@ -5179,15 +5199,15 @@ fn story_block_children<'a, 'input>(
     out
 }
 
-/// Whether an `mc:ProcessContent` declaration in scope names this element
-/// (ECMA-376 Part 3 §10.2): its children are processed in its place.
+/// Part 3 §§7.3, 9.2: a ProcessContent name pair must refer to a namespace
+/// declared ignorable at the declaration itself or an ancestor.
 fn mce_processes_content(node: roxmltree::Node<'_, '_>) -> bool {
     let (Some(namespace), local) = (node.tag_name().namespace(), node.tag_name().name()) else {
         return false;
     };
     node.ancestors()
         .filter(|ancestor| ancestor.is_element())
-        .any(|ancestor| {
+        .find(|ancestor| {
             ancestor
                 .attribute((ooxml_common::bounded_xml::MCE_NS, "ProcessContent"))
                 .into_iter()
@@ -5197,6 +5217,20 @@ fn mce_processes_content(node: roxmltree::Node<'_, '_>) -> bool {
                         ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
                             && (name_local == "*" || name_local == local)
                     })
+                })
+        })
+        .is_some_and(|declaration| {
+            declaration
+                .ancestors()
+                .filter(roxmltree::Node::is_element)
+                .any(|ancestor| {
+                    ancestor
+                        .attribute((ooxml_common::bounded_xml::MCE_NS, "Ignorable"))
+                        .into_iter()
+                        .flat_map(str::split_whitespace)
+                        .any(|prefix| {
+                            ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
+                        })
                 })
         })
 }
@@ -5554,8 +5588,7 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
-                let paragraph_sect_pr =
-                    child_w(child, "pPr").and_then(|ppr| child_w(ppr, "sectPr"));
+                let paragraph_sect_pr = body_block_section_properties(child);
                 let mut push_section_break = |output: &mut Vec<BodyElement>| {
                     if let Some(sect_pr) = paragraph_sect_pr {
                         output.push(section_break_element(
@@ -7833,6 +7866,8 @@ struct FieldFrame {
     /// Formatting from the first non-empty cached-result run. ECMA-376
     /// §17.16.4.3 requires `\* MERGEFORMAT` updates to reuse this structure.
     result_fmt: Option<RunFmt>,
+    /// Enclosing hyperlink of the first non-empty cached-result run.
+    result_link: Option<HyperlinkTarget>,
     /// Fallback text captured between `separate` and `end`.
     fallback: String,
     /// True when we recompute this field (PAGE/NUMPAGES) and swallow its cached result.
@@ -7957,6 +7992,7 @@ impl FieldState {
 
 /// §17.16.22 hyperlink target threaded to the runs inside the link:
 /// `href` is the resolved external URL, `anchor` the §17.16.23 bookmark.
+#[derive(Clone)]
 struct HyperlinkTarget {
     href: Option<String>,
     anchor: Option<String>,
@@ -8009,8 +8045,7 @@ fn parse_para_content(
                     comment_marks,
                     complex_field_boundaries,
                     field,
-                    link.map(|link| link.href.clone()),
-                    link.and_then(|link| link.anchor.clone()),
+                    link,
                     preserve_comment_boundary,
                     revision,
                     depth,
@@ -8156,7 +8191,9 @@ fn parse_para_content(
                     }
                 }
                 let fallback = extract_text_from_runs(child);
-                runs.push(make_field_run(&instr, &fmt, &fallback, theme, revision));
+                runs.push(make_field_run(
+                    &instr, &fmt, &fallback, theme, revision, link,
+                ));
             }
             "oMath" => {
                 let nodes = crate::math::parse_omath_nodes(child);
@@ -8350,6 +8387,7 @@ fn end_complex_field(
     base_run: &RunFmt,
     theme: &ThemeColors,
     revision: Option<&RunRevision>,
+    link: Option<&HyperlinkTarget>,
     runs: &mut Vec<DocRun>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
 ) {
@@ -8386,6 +8424,11 @@ fn end_complex_field(
                 &fallback,
                 theme,
                 revision,
+                if frame.result_fmt.is_some() {
+                    frame.result_link.as_ref()
+                } else {
+                    link
+                },
             ));
         } else if frame.past_separate && !frame.legacy_checkbox_nested {
             complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
@@ -8409,12 +8452,7 @@ fn handle_run_in_para(
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     field: &mut FieldState,
-    // Outer None = not inside a hyperlink. Some(None) = hyperlink without URL. Some(Some(url)) = hyperlink with URL.
-    link_href: Option<Option<String>>,
-    // §17.16.23 `w:anchor` — internal bookmark target, threaded alongside
-    // `link_href`. `None` when the enclosing `<w:hyperlink>` has no anchor (or
-    // the run is not inside a hyperlink at all).
-    link_anchor: Option<String>,
+    link: Option<&HyperlinkTarget>,
     // Keep the first visible text produced by this run distinct from its
     // predecessor when a zero-width comment anchor occupies that boundary.
     preserve_comment_boundary: bool,
@@ -8422,6 +8460,8 @@ fn handle_run_in_para(
     depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
+    let link_href = link.map(|link| link.href.clone());
+    let link_anchor = link.and_then(|link| link.anchor.clone());
     // ECMA-376 §17.3.2.25 allows any combination of run content, while
     // §17.16.18 gives fldChar its position in that parent run. Word may serialize
     // the complete begin/instruction/separate/result/end sequence in one CT_R,
@@ -8505,6 +8545,7 @@ fn handle_run_in_para(
                         base_run,
                         theme,
                         revision,
+                        link,
                         runs,
                         complex_field_boundaries,
                     ),
@@ -8550,6 +8591,7 @@ fn handle_run_in_para(
                             frame.fallback.push_str(text);
                             if frame.result_fmt.is_none() {
                                 frame.result_fmt = Some(cached_result_fmt);
+                                frame.result_link = link.cloned();
                             }
                         }
                     }
@@ -8612,6 +8654,7 @@ fn handle_run_in_para(
                 frame.fallback.push_str(&swallowed);
                 if frame.result_fmt.is_none() {
                     frame.result_fmt = Some(cached_result_fmt);
+                    frame.result_link = link.cloned();
                 }
             }
         }
@@ -8986,12 +9029,16 @@ fn make_field_run(
     fallback: &str,
     theme: &ThemeColors,
     revision: Option<&RunRevision>,
+    link: Option<&HyperlinkTarget>,
 ) -> DocRun {
     let field_type = classify_field(instr);
     DocRun::Field(Box::new(FieldRun {
         field_type,
         instruction: instr.trim().to_string(),
         fallback_text: fallback.to_string(),
+        is_link: link.is_some(),
+        hyperlink: link.and_then(|target| target.href.clone()),
+        hyperlink_anchor: link.and_then(|target| target.anchor.clone()),
         bold: fmt.bold.unwrap_or(false),
         italic: fmt.italic.unwrap_or(false),
         underline: fmt.underline.unwrap_or(false),
@@ -9114,6 +9161,7 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.border == b.border
         && a.vert_align == b.vert_align
         && a.hyperlink == b.hyperlink
+        && a.hyperlink_anchor == b.hyperlink_anchor
         && a.all_caps == b.all_caps
         && a.small_caps == b.small_caps
         && a.double_strikethrough == b.double_strikethrough
@@ -36697,6 +36745,39 @@ mod streamed_body_equivalence_tests {
     }
 
     #[test]
+    fn note_numbering_follows_emitted_body_sections() {
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:x="urn:unsupported"><w:body>
+                <w:tbl><w:tr><w:tc><w:p><w:pPr><w:sectPr/></w:pPr></w:p></w:tc></w:tr></w:tbl>
+                <mc:AlternateContent>
+                    <mc:Choice Requires="x"><w:p><w:pPr><w:sectPr/></w:pPr></w:p></mc:Choice>
+                    <mc:Fallback><w:p/></mc:Fallback>
+                </mc:AlternateContent>
+                <w:p><w:pPr><w:sectPr/></w:pPr></w:p>
+                <w:p/>
+                <w:sectPr><w:footnotePr><w:numFmt w:val="lowerLetter"/><w:numRestart w:val="eachSect"/></w:footnotePr></w:sectPr>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let data = build_docx(&xml);
+        for parser in [parse, parse_streamed] {
+            let document = parse_with(&data, parser);
+            let numbering = document
+                .note_layout_settings
+                .unwrap()
+                .section_note_numbering;
+            let [first, final_section] = numbering.as_slice() else {
+                panic!("expected two body sections, got {numbering:?}");
+            };
+            assert!(first.footnote.is_none());
+            let final_footnote = final_section.footnote.as_ref().unwrap();
+            assert_eq!(final_footnote.format.as_deref(), Some("lowerLetter"));
+            assert_eq!(final_footnote.restart.as_deref(), Some("eachSect"));
+        }
+    }
+
+    #[test]
     fn two_pass_body_matches_compatibility_model_for_cross_block_state() {
         let w = wordprocessingml::TRANSITIONAL;
         let r = relationships::TRANSITIONAL;
@@ -38585,6 +38666,42 @@ mod hyperlink_content_tests {
                 ("GONE".into(), true, link.clone(), Some("deletion".into())),
                 ("TAG".into(), true, link.clone(), None),
                 ("PLAIN".into(), false, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn hyperlink_keeps_simple_and_complex_field_results_linked() {
+        let paragraph = parse_p(
+            r#"<w:hyperlink w:anchor="target">
+                <w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>
+                <w:r><w:fldChar w:fldCharType="begin"/><w:instrText>NUMPAGES</w:instrText>
+                    <w:fldChar w:fldCharType="separate"/><w:t>2</w:t><w:fldChar w:fldCharType="end"/></w:r>
+            </w:hyperlink>"#,
+        );
+        let [DocRun::Field(page), DocRun::Field(num_pages)] = paragraph.runs.as_slice() else {
+            panic!("expected two field results, got {:?}", paragraph.runs);
+        };
+        for (field, fallback) in [(page, "1"), (num_pages, "2")] {
+            assert_eq!(field.fallback_text, fallback);
+            let wire = serde_json::to_value(field).unwrap();
+            assert_eq!(wire["hyperlinkAnchor"], "target");
+        }
+    }
+
+    #[test]
+    fn hyperlink_child_does_not_merge_across_bookmark_targets() {
+        let paragraph = parse_p(
+            r#"<w:hyperlink w:anchor="first"><w:r><w:t>left</w:t></w:r></w:hyperlink>
+            <w:hyperlink w:anchor="second"><w:smartTag w:uri="u" w:element="e">
+                <w:r><w:noBreakHyphen/><w:t>right</w:t></w:r>
+            </w:smartTag></w:hyperlink>"#,
+        );
+        assert_eq!(
+            texts(&paragraph),
+            vec![
+                ("left".into(), true, Some("first".into()), None),
+                ("-right".into(), true, Some("second".into()), None),
             ]
         );
     }

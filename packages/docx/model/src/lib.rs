@@ -3135,6 +3135,13 @@ pub struct FieldRun {
     pub instruction: String,
     /// fallback text captured between fldChar separate and end (shown if field_type is "other")
     pub fallback_text: String,
+    /// §17.16.22 hyperlink enclosing the visible field result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_link: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_anchor: Option<String>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,

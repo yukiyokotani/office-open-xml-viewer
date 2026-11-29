@@ -649,7 +649,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'shading', 'styleId',
       ],
       'DocTableCell': ['marginBottom', 'marginLeft', 'marginRight', 'marginTop'],
-      'FieldRun<type=field>': ['highlight'],
+      // Text and field runs accept the same nullable hyperlink inputs.
+      'FieldRun<type=field>': ['highlight', 'hyperlink', 'hyperlinkAnchor'],
       'ImageRun(ts Pick)': ['srcRect'],
       'ImageRun<type=image>': [
         'anchorXAlign', 'anchorXRelativeFrom', 'anchorYAlign', 'anchorYRelativeFrom', 'srcRect',
