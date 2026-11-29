@@ -6,6 +6,7 @@ import {
   pullWithCreditRetry,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { Slide } from './types.js';
 
@@ -13,6 +14,7 @@ export const PPTX_INITIAL_SLIDE_PULL_BYTES = 1024 * 1024;
 
 export interface PptxSlidePullClientOptions {
   readonly slideCount: number;
+  readonly internalLimitScale?: number;
   readonly generation?: number;
   readonly transport: WorkerBridgeTransport<PullSessionResponse<ArrayBuffer, number>>;
   readonly open: (
@@ -53,9 +55,10 @@ export class PptxSlidePullClient {
       operationId: sessionId,
       generation: this.options.generation ?? 1,
     };
+    const maxByteCredit = scaleWasmByteCredit(HARD_MAX_PPTX_SLIDE_JSON_BYTES, this.options.internalLimitScale);
     const session = new BoundedPullSession(this.options.transport, {
       ...identity,
-      maxByteCredit: HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+      maxByteCredit,
       timeoutMs,
     });
     this.active.add(session);
@@ -64,7 +67,7 @@ export class PptxSlidePullClient {
       const chunk = await pullWithCreditRetry(
         session,
         PPTX_INITIAL_SLIDE_PULL_BYTES,
-        HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+        maxByteCredit,
       );
       try {
         const usage = chunk.usage ?? session.usageCheckpoint;

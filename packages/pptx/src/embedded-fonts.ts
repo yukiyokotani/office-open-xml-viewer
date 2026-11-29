@@ -6,7 +6,7 @@ import {
   type EmbeddedFontFace,
   type OfficeFontFallbackRequest,
 } from '@silurus/ooxml-core';
-import { parseResourceLimitError } from '@silurus/ooxml-core/worker';
+import { HARD_MAX_EMBEDDED_FONT_BYTES, parseResourceLimitError, scaleWasmByteCredit } from '@silurus/ooxml-core/worker';
 import type { PptxEmbeddedFontRef } from './worker-protocol';
 
 export interface LoadedPptxEmbeddedFonts {
@@ -42,6 +42,7 @@ function normalizedFamily(value: string): string {
 export async function loadEmbeddedFonts(
   refs: readonly PptxEmbeddedFontRef[],
   fetchFontBytes: (partPath: string) => Promise<Uint8Array>,
+  internalLimitScale = 1,
 ): Promise<LoadedPptxEmbeddedFonts> {
   if (refs.length === 0) return {
     faces: [],
@@ -62,6 +63,7 @@ export async function loadEmbeddedFonts(
   const loaded: FontFace[] = [];
   const held = new Set<FontFace>();
   const batchSize = 2;
+  const maxFontBytes = scaleWasmByteCredit(HARD_MAX_EMBEDDED_FONT_BYTES, internalLimitScale);
   try {
     for (let offset = 0; offset < refs.length; offset += batchSize) {
       const faces = await Promise.all(refs.slice(offset, offset + batchSize).map(
@@ -86,7 +88,7 @@ export async function loadEmbeddedFonts(
       ));
       const loadable = faces.filter((face): face is EmbeddedFontFace => face !== null);
       if (loadable.length === 0) continue;
-      for (const face of await registerEmbeddedFonts(loadable)) {
+      for (const face of await registerEmbeddedFonts(loadable, maxFontBytes)) {
         if (held.has(face)) {
           // A content-identical face retained by an earlier batch needs no second
           // holder from this presentation. Balance that registry retain now.

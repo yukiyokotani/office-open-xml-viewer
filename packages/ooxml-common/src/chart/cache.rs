@@ -1696,13 +1696,14 @@ pub(super) fn parse_chart_group_data_labels(d_lbls: Node) -> Option<ChartSeriesD
 pub(super) fn chart_group_separator_projection_within_budget(
     entries: impl IntoIterator<Item = (usize, usize)>,
 ) -> bool {
+    let point_limit = chart_cache_points_limit();
     entries
         .into_iter()
         .try_fold(0usize, |total, (separator_scalars, owned_series)| {
             separator_scalars
                 .checked_mul(owned_series)
                 .and_then(|projected| total.checked_add(projected))
-                .filter(|next| *next <= MAX_CHART_CACHE_POINTS)
+                .filter(|next| *next <= point_limit)
         })
         .is_some()
 }
@@ -2127,10 +2128,7 @@ pub(super) fn collect_multi_level_str_cache(
         .unwrap_or(0);
     let point_count = authored_count.max(max_index);
     let total_slots = point_count.checked_mul(levels.len())?;
-    if point_count == 0
-        || point_count > MAX_CHART_CACHE_POINTS
-        || total_slots > MAX_CHART_CACHE_POINTS
-    {
+    if point_count == 0 || total_slots > chart_cache_points_limit() {
         return None;
     }
 

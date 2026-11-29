@@ -176,6 +176,7 @@ export function worksheetLimitError(
         limit,
         observed: Math.min(observed, limit + 1),
         configurable,
+        scalable: !configurable && resource === 'delimited-text-source',
         usage: usage ?? ZERO_RESOURCE_USAGE,
       },
     },

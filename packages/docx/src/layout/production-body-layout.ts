@@ -1,6 +1,7 @@
+import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
-import { MAX_BODY_LAYOUT_PAGES } from './resource-budgets.js';
+import { bodyLayoutPageLimit } from './resource-budgets.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
 import { registerNoteBlockAcquisition, registerNoteBlockDestination } from './note-block-acquisition.js';
 import { acquireNoteParagraphWindow, projectNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
@@ -2018,7 +2019,7 @@ function layoutBodyNotes(
     }
     if (((services.allowFootnoteContinuation === true && request.kind === 'footnote') || request.kind === 'endnote'
       || noteOverflowAllowed(services, request.kind, [id]))
-      && story.advancePt > request.section.geometry.pageHeight * MAX_BODY_LAYOUT_PAGES) {
+      && story.advancePt > request.section.geometry.pageHeight * bodyLayoutPageLimit(layoutLimitScaleOf(services))) {
       // Match the paginator's physical-page budget before retaining a source
       // that cannot finish within it. This is resource policy, not Office fit.
       throw new Error('Footnote source exceeds the document page budget');

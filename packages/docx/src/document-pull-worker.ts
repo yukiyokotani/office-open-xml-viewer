@@ -13,6 +13,7 @@ import {
   type PullSessionCommand,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { WorkerBridgeTransport } from '@silurus/ooxml-core';
 import type { BodyElement, DocxDocumentModel } from './types.js';
@@ -183,16 +184,17 @@ export class DocumentPullWorker {
     this.executeArchive = (operation) => withDocxParserErrors(() => executeArchive(operation));
   }
 
-  open(identity: PullSessionIdentity<number>): void {
+  open(identity: PullSessionIdentity<number>, internalLimitScale = 1): void {
     if (this.host) throw new Error('a DOCX document pull session is already active');
     this.executeArchive((archive) => {
       archive.open_document_cursor(identity.operationId, identity.generation);
     });
+    const maxByteCredit = scaleWasmByteCredit(MAX_DOCUMENT_UNIT_BYTES, internalLimitScale);
     let sequence = 0;
     this.identity = identity;
     this.host = new PullSessionHost<ArrayBuffer, number>({
       ...identity,
-      maxByteCredit: MAX_DOCUMENT_UNIT_BYTES,
+      maxByteCredit,
       coordinator: this.coordinator,
       driver: {
         pull: (byteCredit) => {
@@ -208,7 +210,7 @@ export class DocumentPullWorker {
             const insufficient = normalizePullSessionInsufficientCreditError(
               error,
               byteCredit,
-              MAX_DOCUMENT_UNIT_BYTES,
+              maxByteCredit,
             );
             if (insufficient) throw insufficient;
             throw error;

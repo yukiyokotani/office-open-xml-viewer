@@ -461,4 +461,34 @@ mod tests {
         assert_eq!(model.chart_fill_hidden, None);
         assert_eq!(model.chart_fill_paint_authored, Some(true));
     }
+
+    #[test]
+    fn representation_clamp_for_classic_cache_width_is_not_scalable() {
+        use crate::resource::{OoxmlFormat, ResourceGovernor};
+
+        let element_size = std::mem::size_of::<String>().max(std::mem::size_of::<Option<f64>>());
+        let cap = i32::MAX as usize / element_size;
+        let xml = format!(
+            r#"<c:numCache xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:ptCount val="{}"/></c:numCache>"#,
+            cap + 1
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        for (scale, expected_limit, scalable) in [(1, 1_048_576, true), (128, cap, false)] {
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Pptx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
+            let _scope = governor.scope("parse-chart");
+            assert!(parse_chart_part(doc.root_element(), &ChartParseContext::default()).is_none());
+            let error = governor.first_error().unwrap();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], expected_limit);
+            assert_eq!(violation["scalable"], scalable, "scale {scale}");
+        }
+    }
 }

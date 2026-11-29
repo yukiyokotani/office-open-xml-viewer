@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::io::{self, Write};
 
 use crate::package_session::PackageLimitReporter;
-use crate::resource::HardResourceLimitKind;
+use crate::resource::{observe_clamped_limit, HardResourceLimitKind};
 
 // One concrete sink adapter keeps the entire model Serialize tree shared by
 // buffer, bounded-buffer and measurement callers. Dispatch directly to each
@@ -214,7 +214,14 @@ fn serialize_json_with_limit_impl<T: Serialize>(
         if configurable {
             reporter.observe_policy_limit(kind, part, cap, observed)
         } else {
-            reporter.observe_hard_limit(kind, part, cap, observed)
+            observe_clamped_limit(
+                Some(reporter),
+                kind,
+                part,
+                cap,
+                observed,
+                REPRESENTATION_LIMIT,
+            )
         }
     };
     let bytes = match serialize_json_limited(value, cap) {

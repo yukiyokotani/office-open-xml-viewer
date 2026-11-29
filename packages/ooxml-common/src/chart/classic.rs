@@ -400,7 +400,7 @@ pub(super) fn parse_classic_impl(
             split_pos_authored: split_pos_node.is_some(),
             custom_split_indices: parse_of_pie_custom_split_with_limit(
                 node,
-                MAX_CHART_CACHE_POINTS,
+                chart_cache_points_limit(),
             ),
             second_pie_size_percent: percent("secondPieSize", 75.0).clamp(5.0, 200.0),
             gap_width_percent: percent("gapWidth", 150.0).max(0.0),

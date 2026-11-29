@@ -114,9 +114,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         }
       } else {
         if (requestedGeneration !== parseGeneration) throw supersededParseError();
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         host.run(() => {
-          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
           host.setArchive(archive);
         });
       }
@@ -126,7 +126,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         operationId: documentGeneration,
         generation: documentGeneration,
       };
-      documentPull.open(identity);
+      documentPull.open(identity, req.resourcePolicy.internalLimitScale);
       post({
         type: 'documentSessionOpened',
         id,

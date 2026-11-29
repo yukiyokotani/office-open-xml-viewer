@@ -329,13 +329,24 @@ impl PackageSession {
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
     ) -> Result<Self, String> {
+        Self::open_with_governor(
+            data,
+            name_policy,
+            ResourceGovernor::from_wasm(
+                format,
+                max_archive_entry_bytes,
+                max_total_inflated_bytes,
+                max_archive_entries,
+            ),
+        )
+    }
+
+    fn open_with_governor(
+        data: Vec<u8>,
+        name_policy: ItemNamePolicy,
+        governor: ResourceGovernor,
+    ) -> Result<Self, String> {
         let source = PackageBytes::new(data);
-        let governor = ResourceGovernor::from_wasm(
-            format,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-        );
         let _scope = governor.scope("open");
         let mut archive =
             bounded_zip::open_validated_slice_with_policy(source.as_slice(), name_policy)?;
@@ -443,7 +454,11 @@ impl PackageSession {
 
     fn remember_finalized(&mut self, operation_id: ResourceOperation) {
         self.finalized_operations.push_back(operation_id);
-        while self.finalized_operations.len() > MAX_FINALIZED_OPERATION_RECORDS {
+        let limit = HardResourceLimitKind::FinalizedPackageOperations.effective(
+            MAX_FINALIZED_OPERATION_RECORDS as u64,
+            self.governor.internal_limit_scale(),
+        );
+        while self.finalized_operations.len() as u64 > limit {
             if let Some(expired) = self.finalized_operations.pop_front() {
                 self.operations.remove(&expired);
             }
@@ -455,15 +470,19 @@ impl PackageSession {
         name: impl Into<String>,
     ) -> Result<ResourceOperation, String> {
         self.ensure_healthy()?;
+        let limit = HardResourceLimitKind::ActivePackageOperations.effective(
+            MAX_ACTIVE_OPERATIONS as u64,
+            self.governor.internal_limit_scale(),
+        ) as usize;
         if self
             .operations
             .values()
             .filter(|operation| operation.status == OperationStatus::Active)
             .count()
-            >= MAX_ACTIVE_OPERATIONS
+            >= limit
         {
             return Err(format!(
-                "package session cannot exceed {MAX_ACTIVE_OPERATIONS} active operations"
+                "package session cannot exceed {limit} active operations"
             ));
         }
         let id = self.governor.begin_operation(name);
@@ -497,9 +516,13 @@ impl PackageSession {
     ) -> Result<EntryReaderId, String> {
         self.ensure_healthy()?;
         self.assert_operation_active(operation_id)?;
-        if self.readers.len() >= HARD_MAX_ACTIVE_ENTRY_READERS {
+        let limit = HardResourceLimitKind::ActiveEntryReaders.effective(
+            HARD_MAX_ACTIVE_ENTRY_READERS as u64,
+            self.governor.internal_limit_scale(),
+        ) as usize;
+        if self.readers.len() >= limit {
             return Err(format!(
-                "package session cannot exceed {HARD_MAX_ACTIVE_ENTRY_READERS} active entry readers"
+                "package session cannot exceed {limit} active entry readers"
             ));
         }
         let metadata = self
@@ -738,7 +761,14 @@ impl PackageSession {
         limit: u64,
         observed: u64,
     ) -> Result<(), String> {
-        self.observe_limit(operation_id, kind, part, limit, observed, false)
+        self.observe_limit(
+            operation_id,
+            kind,
+            part,
+            limit,
+            observed,
+            resource::LimitBehavior::Internal,
+        )
     }
 
     fn observe_policy_limit(
@@ -749,7 +779,14 @@ impl PackageSession {
         limit: u64,
         observed: u64,
     ) -> Result<(), String> {
-        self.observe_limit(operation_id, kind, part, limit, observed, true)
+        self.observe_limit(
+            operation_id,
+            kind,
+            part,
+            limit,
+            observed,
+            resource::LimitBehavior::Public,
+        )
     }
 
     /// Single lifecycle path (healthy, active, scoped, poison convergence) for
@@ -761,16 +798,12 @@ impl PackageSession {
         part: Option<&str>,
         limit: u64,
         observed: u64,
-        configurable: bool,
+        behavior: resource::LimitBehavior,
     ) -> Result<(), String> {
         self.ensure_healthy()?;
         self.assert_operation_active(operation_id)?;
         let scope = self.governor.scope_operation(operation_id)?;
-        let result = if configurable {
-            resource::observe_policy_limit(kind, part, limit, observed)
-        } else {
-            resource::observe_hard_limit(kind, part, limit, observed)
-        };
+        let result = resource::observe_limit(kind, part, limit, observed, behavior);
         drop(scope);
         if result.is_err() {
             self.converge_poison();
@@ -838,6 +871,14 @@ impl PackageSessionHandle {
             max_total_inflated_bytes,
             max_archive_entries,
         )
+    }
+
+    pub fn open_with_governor(data: Vec<u8>, governor: ResourceGovernor) -> Result<Self, String> {
+        PackageSession::open_with_governor(data, ItemNamePolicy::Opc, governor).map(Self::new)
+    }
+
+    pub fn internal_limit_scale(&self) -> u32 {
+        self.inner.borrow().governor.internal_limit_scale()
     }
 
     /// [`Self::open`] for a ZIP container whose item names follow another
@@ -1287,6 +1328,28 @@ pub struct PackageLimitReporter {
 }
 
 impl PackageLimitReporter {
+    pub(crate) fn observe_limit(
+        &self,
+        kind: HardResourceLimitKind,
+        part: Option<&str>,
+        limit: u64,
+        observed: u64,
+        behavior: resource::LimitBehavior,
+    ) -> Result<(), String> {
+        self.handle.inner.borrow_mut().observe_limit(
+            self.operation_id,
+            kind,
+            part,
+            limit,
+            observed,
+            behavior,
+        )
+    }
+
+    pub fn limit(&self, kind: HardResourceLimitKind, base: u64) -> u64 {
+        kind.effective(base, self.handle.internal_limit_scale())
+    }
+
     pub fn observe_hard_limit(
         &self,
         kind: HardResourceLimitKind,

@@ -200,6 +200,8 @@ export interface OoxmlResourceViolation {
   readonly limit: number;
   readonly observed: number;
   readonly configurable: boolean;
+  /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+  readonly scalable: boolean;
   readonly usage: OoxmlResourceUsageSnapshot;
 }
 
@@ -226,6 +228,7 @@ export class OoxmlResourceLimitError extends Error {
       limit: source.limit,
       observed: source.observed,
       configurable: source.configurable,
+      scalable: source.scalable,
       usage: Object.freeze({
         archiveEntryCount: source.usage.archiveEntryCount,
         declaredInflatedBytes: source.usage.declaredInflatedBytes,

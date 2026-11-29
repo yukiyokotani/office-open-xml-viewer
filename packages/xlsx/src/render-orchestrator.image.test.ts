@@ -1520,7 +1520,7 @@ describe('render-pass lease: >cap prefetch never draws a closed bitmap', () => {
         stage: 'decompression', violation: {
           format: 'xlsx', operation: 'extract-image', resource: 'archive-entry',
           metric: 'actual-inflated-bytes', part: 'xl/media/limit.png',
-          limit: 1, observed: 2, configurable: true,
+          limit: 1, observed: 2, configurable: true, scalable: false,
           usage: { archiveEntryCount: 1, declaredInflatedBytes: 2,
             distinctInflatedBytes: 2, operationInflatedBytes: 2 },
         },

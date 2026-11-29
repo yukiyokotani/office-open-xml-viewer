@@ -353,13 +353,14 @@ fn inject_moved_element_namespaces(
     element: &mut quick_xml::events::BytesStart<'static>,
     element_context: &StreamedNamespaceContext,
     processed_parent_context: Option<&StreamedNamespaceContext>,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<(), WorksheetProjectorError> {
     bounded_xml::inject_missing_namespaces(
         element,
         element_context,
         processed_parent_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -387,6 +388,7 @@ fn append_projected_event(
 fn streamed_choice_is_understood(
     choice: &quick_xml::events::BytesStart<'_>,
     context: &StreamedNamespaceContext,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<bool, String> {
     use ooxml_common::mce::ChoiceRequiresClassification;
@@ -395,7 +397,7 @@ fn streamed_choice_is_understood(
         choice,
         context,
         &worksheet_understands_ns,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -561,12 +563,12 @@ fn parse_row_node(
 fn derive_streamed_namespace_context(
     element: &quick_xml::events::BytesStart<'_>,
     inherited: &Rc<StreamedNamespaceContext>,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<Rc<StreamedNamespaceContext>, WorksheetProjectorError> {
-    StreamedNamespaceContext::derive(element, inherited, STREAMED_XML_CONTEXT_BYTES, "worksheet")
-        .map_err(|error| {
-            map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part)
-        })
+    StreamedNamespaceContext::derive(element, inherited, context_limit, "worksheet").map_err(
+        |error| map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part),
+    )
 }
 
 struct StreamedElementIdentity<'a> {
@@ -582,6 +584,7 @@ fn classify_streamed_element<R>(
     identity: StreamedElementIdentity<'_>,
     frames: &mut [StreamedElementFrame],
     namespace_context: &Rc<StreamedNamespaceContext>,
+    context_limit: usize,
 ) -> Result<(StreamedElementKind, Rc<StreamedMceScope>), WorksheetProjectorError> {
     let StreamedElementIdentity {
         namespace,
@@ -639,7 +642,7 @@ fn classify_streamed_element<R>(
         element,
         &inherited,
         namespace_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -688,7 +691,8 @@ fn classify_streamed_element<R>(
                 );
             }
             *seen_choice = true;
-            !*selected_branch && streamed_choice_is_understood(element, namespace_context, part)?
+            !*selected_branch
+                && streamed_choice_is_understood(element, namespace_context, context_limit, part)?
         } else {
             if !*seen_choice {
                 return Err(WorksheetProjectorError::Xml(
@@ -1032,6 +1036,7 @@ where
     theme_colors: Option<T>,
     part: Option<String>,
     limit_reporter: Option<PackageLimitReporter>,
+    context_limit: usize,
     row_projection_limit: usize,
     shell_projection_limit: usize,
     state: WorksheetProjectorState,
@@ -1053,9 +1058,11 @@ where
             source,
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             None,
         )
     }
@@ -1111,6 +1118,8 @@ where
             theme_colors: Some(theme_colors),
             part,
             limit_reporter,
+            context_limit: HardResourceLimitKind::XmlContextBytes
+                .limit_usize(STREAMED_XML_CONTEXT_BYTES),
             row_projection_limit,
             shell_projection_limit,
             state: WorksheetProjectorState::Reading,
@@ -1243,6 +1252,7 @@ where
         let namespace_context = derive_streamed_namespace_context(
             &start,
             &inherited_namespace_context,
+            self.context_limit,
             self.part.as_deref(),
         )?;
         let reader = self
@@ -1261,6 +1271,7 @@ where
             },
             &mut self.frames,
             &namespace_context,
+            self.context_limit,
         )?;
         #[cfg(test)]
         {
@@ -1297,6 +1308,7 @@ where
                         processed_parent
                             .as_ref()
                             .map(|parent| parent.namespace_context.as_ref()),
+                        self.context_limit,
                         self.part.as_deref(),
                     )?;
                 }
@@ -1372,6 +1384,7 @@ where
         let namespace_context = derive_streamed_namespace_context(
             &empty,
             &inherited_namespace_context,
+            self.context_limit,
             self.part.as_deref(),
         )?;
         let reader = self
@@ -1390,6 +1403,7 @@ where
             },
             &mut self.frames,
             &namespace_context,
+            self.context_limit,
         )?;
         #[cfg(test)]
         {
@@ -1424,6 +1438,7 @@ where
                         processed_parent
                             .as_ref()
                             .map(|parent| parent.namespace_context.as_ref()),
+                        self.context_limit,
                         self.part.as_deref(),
                     )?;
                 }
@@ -1745,9 +1760,11 @@ where
             BufReader::new(entry),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
         );
@@ -1774,9 +1791,11 @@ where
             BufReader::new(source),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
         );
@@ -1814,9 +1833,11 @@ fn stream_worksheet_rows_with_part(
         Cursor::new(xml.as_bytes()),
         shared_strings,
         theme_colors,
-        STREAMED_XML_EVENT_BYTES,
-        STREAMED_ROW_PROJECTION_BYTES,
-        STREAMED_WORKSHEET_SHELL_BYTES,
+        HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+        HardResourceLimitKind::WorksheetRowProjectionBytes
+            .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+        HardResourceLimitKind::WorksheetShellProjectionBytes
+            .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
         part.map(str::to_string),
     );
     drain_worksheet_projector(projector, visit_row)
@@ -2772,8 +2793,14 @@ mod worksheet_streaming_tests {
         let mut exact = exact_base;
         exact.push_attribute(("pad", padding.as_str()));
         assert_eq!(exact.len() + injected_bytes, STREAMED_XML_CONTEXT_BYTES);
-        inject_moved_element_namespaces(&mut exact, &context, None, None)
-            .expect("exact escaped injection limit succeeds");
+        inject_moved_element_namespaces(
+            &mut exact,
+            &context,
+            None,
+            STREAMED_XML_CONTEXT_BYTES,
+            None,
+        )
+        .expect("exact escaped injection limit succeeds");
         assert_eq!(exact.len(), STREAMED_XML_CONTEXT_BYTES);
         assert!(String::from_utf8_lossy(exact.as_ref()).contains(r#"xmlns:f="urn:a&amp;b""#));
 
@@ -2786,8 +2813,14 @@ mod worksheet_streaming_tests {
             STREAMED_XML_CONTEXT_BYTES + 1
         );
         assert_eq!(
-            inject_moved_element_namespaces(&mut over, &context, None, None)
-                .expect_err("escaped injection limit + 1 fails before mutation"),
+            inject_moved_element_namespaces(
+                &mut over,
+                &context,
+                None,
+                STREAMED_XML_CONTEXT_BYTES,
+                None,
+            )
+            .expect_err("escaped injection limit + 1 fails before mutation"),
             WorksheetProjectorError::Limit {
                 kind: WorksheetProjectorLimitKind::XmlContextBytes,
                 part: None,

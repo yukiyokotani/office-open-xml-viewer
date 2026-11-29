@@ -1,3 +1,4 @@
+import { layoutLimitScaleOf } from './layout/runtime-state.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
@@ -754,6 +755,7 @@ export function measureParagraph(
       endsAtHardBreak: context.endsAtHardBreak,
     },
     context.lineEdgeRules,
+    layoutLimitScaleOf(environment.layoutServices),
   );
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
 

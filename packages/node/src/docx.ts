@@ -11,8 +11,6 @@ import {
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   type OoxmlResourceMetricsSession,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
@@ -147,6 +145,7 @@ export async function openDocxDocument(
     throwIfAborted(options.signal, ABORT_MESSAGE);
     const measurementCanvas = options.factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,
       // Symbol colour probes draw on this session's own canvas backend.
@@ -173,6 +172,7 @@ export async function openDocxDocument(
       acquired.metrics,
       options.signal,
       regionalFormat,
+      acquired.internalLimitScale,
     );
     acquired.metrics.observeUsage(session.resourceUsage);
     acquired.metrics.checkpoint('pagination ready');
@@ -258,10 +258,7 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
   private resourceFailure: OoxmlResourceLimitError | null = null;
   /** Page rendering and getImage() share one retained byte owner per part,
    * bounded like the PPTX session's raw-part cache. */
-  private readonly rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly rawParts: BoundedRawPartCache;
   private readonly fetchImage = (path: string, mimeType: string): Promise<Blob> =>
     this.rawParts.get(path, mimeType, () => {
       // `state` is released just before the archive: an accepted render may
@@ -285,7 +282,9 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
     private readonly metrics: OoxmlResourceMetricsSession,
     private readonly signal?: AbortSignal,
     private readonly regionalFormat = resolveRegionalFormat(),
+    internalLimitScale = 1,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this.state = { source, services };
     this.pageCount = layout.pages.length;
     this.lastResourceUsage = usage;

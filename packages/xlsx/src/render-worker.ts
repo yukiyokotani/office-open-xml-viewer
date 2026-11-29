@@ -37,8 +37,6 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
   decodeOoxmlResourceUsage,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   resourcePolicyForWasm,
   serializeWorkerError,
   loadWorkerRenderers,
@@ -167,10 +165,7 @@ let retainedSheetUsage: WorksheetCacheUsage = {
 // Fetched image *bytes* (as Blobs) keyed by zip path. Twin of the docx render
 // worker's raw cache. Cleared on re-parse so a reused worker never serves a
 // stale file's image.
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 // Keep the renderer and its orchestrator behind explicit module boundaries. The
 // production worker is flattened into one self-contained asset, and a static
 // function import can otherwise be hoisted past the initializers of shared draw
@@ -180,6 +175,8 @@ const rawParts = new BoundedRawPartCache({
 const rendererModule = import('./renderer.js');
 const orchestratorModule = import('./render-orchestrator.js');
 const delimitedTextModule = import('./delimited-text.js');
+let worksheetLimitScale = 1;
+
 const worksheetPull = new WorksheetPullWorker(
   () => source?.cursor() ?? host.archive,
   (sheetIndex, worksheet, measured, resourceUsage) => {
@@ -297,7 +294,7 @@ self.onmessage = async (e: MessageEvent<
       if (!archiveBacked) throw new Error('Worksheet is already materialized');
       if (!source) await host.ensureReady();
       if (source?.cursor() ?? host.archive) executeArchive((archive) => archive.assert_healthy());
-      await worksheetPull.open(req.sheetIndex, req.sheetName, req);
+      await worksheetPull.open(req.sheetIndex, req.sheetName, req, worksheetLimitScale);
       await worksheetPull.postOpenedSafely(
         req,
         () => post({
@@ -326,6 +323,7 @@ self.onmessage = async (e: MessageEvent<
       executeArchive((archive) => archive.assert_healthy());
     }
     if (req.type === 'parse' || req.type === 'parseDelimitedText') {
+      worksheetLimitScale = req.type === 'parse' ? req.resourcePolicy.internalLimitScale : (req.internalLimitScale ?? 1);
       // A re-parse starts a fresh document: drop any cached sheets / images so
       // we never serve stale data from a previous load. `imageCache` is now a
       // pure lookup map into the shared, per-`getImage` core caches (base raster,
@@ -365,6 +363,7 @@ self.onmessage = async (e: MessageEvent<
       dropDecodedBitmapCache(getImage);
       dropSvgImageCache(getImage);
       rawParts.clear();
+      rawParts = BoundedRawPartCache.forPackage(worksheetLimitScale);
       if (requestPolicy) worksheetPolicy = requestPolicy;
       renderers = await loadWorkerRenderers(req.renderers);
       if (req.type === 'parseDelimitedText') {
@@ -373,7 +372,7 @@ self.onmessage = async (e: MessageEvent<
         host.disposeArchive();
         archiveBacked = false;
         const { parseDelimitedWorksheet } = await delimitedTextModule;
-        const parsed = parseDelimitedWorksheet(req.data, req.options, worksheetPolicy);
+        const parsed = parseDelimitedWorksheet(req.data, req.options, worksheetPolicy, worksheetLimitScale);
         bindWorksheetPolicy(parsed.worksheet, worksheetPolicy);
         bindCellFontLanguage(parsed.worksheet, japaneseCellFonts);
         const measured = measureWorksheet(parsed.worksheet, worksheetPolicy);
@@ -433,13 +432,13 @@ self.onmessage = async (e: MessageEvent<
           () => owner.resourceUsage(),
         );
       } else {
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         // Keep construction and parse in the same host.run as the ordinary
         // OOXML worker on main. Both operations share one trap boundary.
         bootstrap = readXlsxArchiveBootstrap(
           () => host.run(() => {
             const archive = new XlsxArchive(
-              new Uint8Array(req.data), maxEntry, maxTotal, maxEntries,
+              new Uint8Array(req.data), maxEntry, maxTotal, maxEntries, internalLimitScale,
             );
             host.setArchive(archive);
             archive.set_worksheet_limits(...xlsxWorksheetPolicyForWasm(worksheetPolicy));
