@@ -1,3 +1,4 @@
+import { localizedCategoryText } from './chart-number-format.js';
 import { rgbToHsl, hslToRgb } from '../shape/color-space.js';
 import type {
   ChartModel,
@@ -290,9 +291,9 @@ function drawLegend(
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   const formatCode = chart.series[0]?.valFormatCode ?? null;
-  fillAuthoredText(ctx, formatChartValWithCode(scale.min, formatCode, chart.date1904), bx, by + barH + 2, fontPx + 2);
+  fillAuthoredText(ctx, formatChartValWithCode(scale.min, formatCode, chart.date1904, undefined, chart.regionalFormat), bx, by + barH + 2, fontPx + 2);
   ctx.textAlign = 'right';
-  fillAuthoredText(ctx, formatChartValWithCode(scale.max, formatCode, chart.date1904), bx + barW, by + barH + 2, fontPx + 2);
+  fillAuthoredText(ctx, formatChartValWithCode(scale.max, formatCode, chart.date1904, undefined, chart.regionalFormat), bx + barW, by + barH + 2, fontPx + 2);
 }
 
 /** Legend height for authored breaks in the series name (stacked above the
@@ -306,8 +307,8 @@ function regionMapLegendHeight(chart: ChartModel, scale: ColorScale, ptToPx: num
   const formatCode = chart.series[0]?.valFormatCode ?? null;
   const nameLines = name ? authoredLineCount(name) : 0;
   const valueLines = Math.max(
-    authoredLineCount(formatChartValWithCode(scale.min, formatCode, chart.date1904)),
-    authoredLineCount(formatChartValWithCode(scale.max, formatCode, chart.date1904)),
+    authoredLineCount(formatChartValWithCode(scale.min, formatCode, chart.date1904, undefined, chart.regionalFormat)),
+    authoredLineCount(formatChartValWithCode(scale.max, formatCode, chart.date1904, undefined, chart.regionalFormat)),
   );
   if (nameLines <= 1 && valueLines <= 1) return baseH;
   const contentH = nameLines * (fontPx + 2) + 12 + 2 + (valueLines - 1) * (fontPx + 2) + fontPx;
@@ -470,9 +471,13 @@ export function renderRegionMapChart(
       const bounds = feature ? featureBounds.get(feature) : undefined;
       if (!feature || !bounds || !row.label) continue;
       const point = canvasPoint(feature.l);
-      const fits = measureAuthoredTextWidth(ctx, row.label) <= Math.max(0, bounds.maxX - bounds.minX - 4);
+      // The geographic lookup above keys on the label as stored; what is
+      // measured and painted follows the label list's provenance
+      // (`chart.categories` mirrors the row labels).
+      const label = localizedCategoryText(row.label, chart.categoriesNumeric, chart.regionalFormat);
+      const fits = measureAuthoredTextWidth(ctx, label) <= Math.max(0, bounds.maxX - bounds.minX - 4);
       if (map.regionLabelLayout === 'showAll' || fits) {
-        fillAuthoredText(ctx, row.label, point.x, point.y, axisLabelLineHeightPx(regionLabelFontPx));
+        fillAuthoredText(ctx, label, point.x, point.y, axisLabelLineHeightPx(regionLabelFontPx));
       }
     }
   }

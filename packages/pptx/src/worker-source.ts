@@ -116,7 +116,7 @@ self.onmessage = async (
         // Fetch the optional collector chunk while the source opens, off the
         // critical path (observed so an open failure leaves no rejection).
         const collectorLoad = typeof request.collectFontDemand === 'string' && !request.progressiveLayout
-          ? importFontDemandCollector(request.collectFontDemand) : undefined;
+          ? importFontDemandCollector(request.collectFontDemand, request.regionalFormat) : undefined;
         void collectorLoad?.catch(() => undefined);
         let bootstrap: PresentationBootstrap;
         if (request.source) {

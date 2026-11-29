@@ -274,7 +274,8 @@ retained_struct!(ImageAnchor {
 retained_struct!(NumFmt {
     num_fmt_id,
     format_code,
-    section_divisors
+    section_divisors,
+    section_locales
 });
 
 impl RetainedBytes for PathCmd {

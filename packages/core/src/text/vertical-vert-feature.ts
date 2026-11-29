@@ -1,8 +1,13 @@
+import { restoreCanvasLanguage, selectCanvasLanguage } from '../internal/canvas-language.js';
+
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 interface ProbeState {
   canvas: HTMLCanvasElement;
   cache: Map<string, boolean>;
+  /** Results probed in a caller's Canvas language, apart from {@link cache}
+   * and bounded by {@link VERT_PROBE_LANGUAGE_CACHE_LIMIT}. */
+  languageCache?: Map<string, boolean>;
   epoch: number;
 }
 
@@ -175,6 +180,7 @@ function probeState(doc: Document): ProbeState {
   const invalidate = () => {
     state.epoch += 1;
     state.cache.clear();
+    state.languageCache?.clear();
   };
   doc.fonts?.addEventListener?.('loadingdone', invalidate);
   doc.fonts?.addEventListener?.('loadingerror', invalidate);
@@ -274,21 +280,30 @@ function rasterChanged(
     || changed(offFirst.metrics, offSecond.metrics, onFirst.metrics, onSecond.metrics);
 }
 
+const VERT_PROBE_LANGUAGE_CACHE_LIMIT = 4096;
+
 /**
  * Whether this main-thread canvas/font demonstrably paints a different glyph or
  * placement for `cp` after composing the OpenType `vert` feature. Results are
  * cached by code point, feature settings, and family/weight/style shorthand, and
  * invalidated whenever the document FontFaceSet completes or fails a load.
  */
-export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number): boolean {
+export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string): boolean {
   const target = canvasElementFor(ctx);
   if (target === null || typeof document === 'undefined') return false;
 
   const doc = target.ownerDocument ?? document;
   const state = probeState(doc);
   const sourceFeature = sourceFeatureSettings(target);
-  const key = `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`;
-  const cached = state.cache.get(key);
+  // `lang` is the Canvas language the caller draws this text in (HTML canvas
+  // text styles): it selects forms (locl) the probe must judge too. It is
+  // passed, never read from `ctx`, so callers without languages (XLSX, PPTX,
+  // untagged DOCX) probe and key exactly as before.
+  const key = lang === undefined
+    ? `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`
+    : `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
+  const cache = lang === undefined ? state.cache : (state.languageCache ??= new Map());
+  const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
   let supported = false;
@@ -299,6 +314,7 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number): boolean {
   const probe = state.canvas.getContext('2d', { willReadFrequently: true });
   if (probe !== null) {
     const previousFeature = state.canvas.style.fontFeatureSettings;
+    const previousLang = lang === undefined ? undefined : selectCanvasLanguage(probe, lang);
     try {
       probe.font = replaceFontSize(ctx.font, `${PROBE_FONT_PX}px`);
       probe.fillStyle = '#000';
@@ -320,12 +336,19 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number): boolean {
       supported = false;
     } finally {
       state.canvas.style.fontFeatureSettings = previousFeature;
+      if (previousLang !== undefined) restoreCanvasLanguage(probe, previousLang);
       probe.font = probe.font;
       probe.clearRect(0, 0, state.canvas.width, state.canvas.height);
       if (!wasAttached) state.canvas.remove();
     }
   }
-  state.cache.set(key, supported);
+  // Language-bearing results are bounded: their keys add the authored
+  // language to the font shorthand, and the cache outlives a viewer session.
+  // Results without a language keep the cache they always had.
+  if (lang !== undefined && cache.size >= VERT_PROBE_LANGUAGE_CACHE_LIMIT) {
+    cache.delete(cache.keys().next().value!);
+  }
+  cache.set(key, supported);
   return supported;
 }
 

@@ -7,6 +7,9 @@ import type { TiffRenderer } from '../image/tiff-contract';
 import type { OoxmlResourceMetrics } from './resource-metrics.js';
 import type { FontSource } from '../fonts/source.js';
 
+/** `'auto'` or a BCP 47 language tag. */
+export type RegionalFormat = 'auto' | (string & {});
+
 /** A positive safe-integer byte count, or `null` to disable one public limit. */
 export type OoxmlResourceLimit = number | null;
 
@@ -154,6 +157,23 @@ export interface LoadOptions {
    */
   cjkFallback?: CjkFallback;
   /**
+   * Represents the OS regional settings a spreadsheet application reads and a
+   * browser library cannot access. Selects the painted separators for `.` and
+   * `,` in number format codes and for General numbers, built-in format 14 and
+   * system date and time formats, and month and day names in untagged date codes.
+   * Applies to cells and to charts in XLSX, PPTX and DOCX.
+   *
+   * `auto` (the default) snapshots the first valid tag from navigator.languages,
+   * then navigator.language, then Intl.DateTimeFormat().resolvedOptions().locale
+   * on the loading realm before async work. Browser language preferences
+   * approximate the reader's regional settings and preserve built-in format
+   * 14's browser-language default. HTML lang describes the page's content and
+   * is used by cjkFallback. An explicit tag is canonicalized. Invalid values
+   * throw TypeError at load. Fonts, CJK fallback, hyphenation and format-code
+   * selection are independent of this setting.
+   */
+  regionalFormat?: RegionalFormat;
+  /**
    * Password for an encrypted OOXML file ([MS-OFFCRYPTO] Agile Encryption).
    *
    * Password-protected Office documents are CFB (OLE2) containers, not ZIPs.
@@ -211,6 +231,21 @@ export interface LoadOptions {
    * use the library defaults. A positive safe integer overrides a default;
    * `null` disables that configurable limit only. Limits are admission policy,
    * not guarantees of exact browser-process memory use.
+   *
+   * Limits apply per package session. When a self-loading Viewer reloads, the
+   * previous engine stays alive while the replacement engine is acquired, so
+   * the two sessions overlap and their combined peak is not bounded by these
+   * limits. The previous engine is released when the replacement is installed,
+   * which happens before the initial page, slide or sheet render; a failed
+   * acquisition keeps the previous engine, but a failed initial render does not.
+   *
+   * To choose values, open representative documents and exercise their
+   * content first (later interactions can inflate further archive entries, so
+   * the report emitted at load can be too early), then read
+   * `largestInflatedEntryBytes` (for `maxArchiveEntryBytes`) and
+   * `distinctInflatedBytes` (for `maxTotalInflatedBytes`) from the `usage` of
+   * the report that `await getResourceMetrics()` resolves to, add headroom, and
+   * confirm on the lowest-memory device supported.
    */
   resourceLimits?: OoxmlResourceLimits;
   /**

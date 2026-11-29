@@ -1060,6 +1060,22 @@ impl<'a> Reader<'a> {
         if let Some(relative) = label.relative_size {
             properties.size *= relative;
         }
+        // The label's class language. The marker is one run with one font and
+        // placement (unchanged), so per-range languages are not represented.
+        // Labels spanning several Table 22 classes whose class languages
+        // differ (`項1г`: Asian ja-JP, Latin sr-RS) carry none (the empty
+        // "names none" fact); classes naming the same canonical language
+        // (compared case-insensitively) keep it, matching the ruby-base rule.
+        // A label of one class keeps its class language. Classification is
+        // `own_text_language`'s (digits are Latin).
+        let label_language = if properties.names_language {
+            self.own_text_language(contexts, context, &label.text, class, &mut HashMap::new())?
+        } else {
+            None
+        };
+        if let Some(tag) = label_language {
+            properties.set_class_language(&tag);
+        }
         // LibreOffice paints a label without the paragraph text's
         // decorations (they belong to the text, not the label).
         let separator = match label.follow {

@@ -4,6 +4,10 @@
 
 import { excelSerialToUtcDate, isExcelDisplayDateSerial } from './excel-date';
 import { hasOwnKey } from './internal/own-key';
+import { MAX_CACHED_REGIONAL_FORMATS, resolveRegionalFormat } from './regional-format.js';
+import { numberFormatSymbols, resolveFormatSectionLocale } from './number-symbols';
+import { EXCEL_LANGUAGE_TAGS } from './excel-language-ids.js';
+import { graphemeClusterOffsets } from './text/sea-break.js';
 
 /** §18.8.30 "Specify colors": the eight named section colours (p.1787). */
 const NAMED_COLORS: Record<string, string> = {
@@ -287,6 +291,58 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+interface DateNames {
+  readonly shortMonths: readonly string[];
+  readonly longMonths: readonly string[];
+  readonly initialMonths: readonly string[];
+  readonly shortWeekdays: readonly string[];
+  readonly longWeekdays: readonly string[];
+}
+
+// Excel's English date names are stable across regions. Keep the original
+// tables, including "Sep" in en-GB where Intl may use "Sept".
+const ENGLISH_DATE_NAMES: DateNames = {
+  shortMonths: MONTH_NAMES.map(month => month.slice(0, 3)),
+  longMonths: MONTH_NAMES,
+  initialMonths: MONTH_NAMES.map(month => month[0]),
+  shortWeekdays: WEEKDAY_NAMES.map(day => day.slice(0, 3)),
+  longWeekdays: WEEKDAY_NAMES,
+};
+const dateNameCache = new Map<string, DateNames>();
+
+function dateNames(tag: string): DateNames {
+  if (/^en(?:-|$)/i.test(tag)) return ENGLISH_DATE_NAMES;
+  const cached = dateNameCache.get(tag);
+  if (cached) return cached;
+
+  // These tokens spell Gregorian fields of the Excel serial date. Keep
+  // the calendar fixed even for locales whose Intl default is different.
+  // Request each field on its own for standalone (rather than inflected) names.
+  const locales = [tag, 'en-US'];
+  const options = { timeZone: 'UTC', calendar: 'gregory' };
+  const longMonth = new Intl.DateTimeFormat(locales, { ...options, month: 'long' });
+  let names = ENGLISH_DATE_NAMES;
+  if (!/^en(?:-|$)/i.test(longMonth.resolvedOptions().locale)) {
+    const shortMonth = new Intl.DateTimeFormat(locales, { ...options, month: 'short' });
+    const shortWeekday = new Intl.DateTimeFormat(locales, { ...options, weekday: 'short' });
+    const longWeekday = new Intl.DateTimeFormat(locales, { ...options, weekday: 'long' });
+    const months = MONTH_NAMES.map((_, index) => Date.UTC(2000, index, 15));
+    const weekdays = WEEKDAY_NAMES.map((_, index) => Date.UTC(2000, 0, 2 + index));
+    const longMonths = months.map(date => longMonth.format(date));
+    names = {
+      shortMonths: months.map(date => shortMonth.format(date)),
+      longMonths,
+      initialMonths: longMonths.map(name => name.slice(0, graphemeClusterOffsets(name)[0] ?? name.length)),
+      shortWeekdays: weekdays.map(date => shortWeekday.format(date)),
+      longWeekdays: weekdays.map(date => longWeekday.format(date)),
+    };
+  }
+  // Authored formats can contain arbitrarily many distinct language tags.
+  if (dateNameCache.size === MAX_CACHED_REGIONAL_FORMATS) dateNameCache.clear();
+  dateNameCache.set(tag, names);
+  return names;
+}
+
 /** Japanese short weekday names (aaa format code, e.g. "水"). */
 const JP_WEEKDAY_SHORT = ['日', '月', '火', '水', '木', '金', '土'];
 /** Japanese long weekday names (aaaa format code, e.g. "水曜日"). */
@@ -377,8 +433,10 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
  * leap-year-bug compat and the 1904 epoch. It defaults to false so 1900-system
  * workbooks are unchanged (apart from the serial ≤ 59 leap-bug compat, which is
  * now correct in both systems).
+ * Standalone calls default to the calling realm’s regional format.
  */
-export function formatExcelDateTime(serial: number, section: string, date1904 = false): string {
+export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null): string {
+  const symbols = numberFormatSymbols(sectionLocale, regionalFormat);
   const elapsedSection = hasElapsedBracket(section);
   const subSecondDigits = fractionalSecondDigits(section);
   // Elapsed-only sections describe durations (§18.8.30), not calendar dates.
@@ -416,7 +474,10 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 
   // Take the first section (positive / no-sign section)
   const hasAmPm = hasAmPmToken(section);
-  const japaneseEra = sectionHasJapaneseLocale(section);
+  const locale = parseSectionLocale(section);
+  const japaneseEra = locale?.japaneseEra === true;
+  let names: DateNames | undefined;
+  const getNames = () => names ??= sectionDateNames(locale, regionalFormat, sectionLocale);
   let era: ReturnType<typeof resolveJpEra> | null = null;
   const getEra = (): ReturnType<typeof resolveJpEra> => era ?? (era = resolveJpEra(date));
 
@@ -458,7 +519,10 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         const fraction = kind === 's' ? /^\.(0{1,3})(?!0)/.exec(section.slice(i)) : null;
         if (fraction) {
           const digits = fraction[1].length;
-          result += '.' + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
+          // [MS-OI29500] §2.1.712(b): the fractional-seconds marker is the
+          // international decimal separator, the same symbol as numbers.
+          result += symbols.decimal
+            + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
           i += fraction[0].length;
         }
         prevWasHour = kind === 'h';
@@ -515,9 +579,9 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         if (!validCalendar) return '#';
         if      (n === 1) result += String(mo);
         else if (n === 2) result += String(mo).padStart(2, '0');
-        else if (n === 3) result += MONTH_NAMES[mo - 1].slice(0, 3);
-        else if (n === 4) result += MONTH_NAMES[mo - 1];
-        else              result += MONTH_NAMES[mo - 1][0]; // mmmmm = first letter
+        else if (n === 3) result += getNames().shortMonths[mo - 1];
+        else if (n === 4) result += getNames().longMonths[mo - 1];
+        else              result += getNames().initialMonths[mo - 1]; // mmmmm = first grapheme
       }
       prevWasHour = false;
 
@@ -527,8 +591,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       while (i < section.length && section[i].toLowerCase() === 'd') { n++; i++; }
       if      (n === 1) result += String(dy);
       else if (n === 2) result += String(dy).padStart(2, '0');
-      else if (n === 3) result += WEEKDAY_NAMES[wd].slice(0, 3);
-      else              result += WEEKDAY_NAMES[wd];
+      else if (n === 3) result += getNames().shortWeekdays[wd];
+      else              result += getNames().longWeekdays[wd];
       prevWasHour = false;
 
     } else if (ch === 'h' || ch === 'H') {
@@ -546,7 +610,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       if (fraction) {
         const digits = fraction[1].length;
         const milliseconds = elapsedSection ? absMs % 1000 : date.getUTCMilliseconds();
-        result += '.' + String(Math.floor(milliseconds / 10 ** (3 - digits))).padStart(digits, '0');
+        result += symbols.decimal
+          + String(Math.floor(milliseconds / 10 ** (3 - digits))).padStart(digits, '0');
         i += fraction[0].length;
       }
       prevWasHour = false;
@@ -630,35 +695,78 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 /**
  * Every name-table text {@link formatExcelDateTime} can paint for one date /
  * time section, beyond the section's own characters and ASCII digits: the
- * English month and weekday names (`mmm…`, `ddd…`), AM/PM and A/P, the
+ * localized month and weekday names (`mmm…`, `ddd…`), AM/PM and A/P, the
  * Japanese weekday names (`aaa`, `aaaa`), under a ja-JP locale the Japanese
  * era names (`g…`), and the quarter texts (`[Q]`, `[QQ]`). Font-source scalar demand (library policy) uses
  * it so a date cell never paints a scalar the demand left out. The token test
  * deliberately over-approximates (a quoted `"mmm"` also adds the month names):
  * a superset only loads more subsets, a missing scalar would paint a fallback.
+ * Standalone calls default to the calling realm’s regional format.
  */
-export function excelDateTimeSectionNameTexts(section: string): string[] {
+export function excelDateTimeSectionNameTexts(section: string, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null): string[] {
   const texts: string[] = [];
-  if (/m{3}/i.test(section)) texts.push(...MONTH_NAMES);
-  if (/d{3}/i.test(section)) texts.push(...WEEKDAY_NAMES);
+  const locale = parseSectionLocale(section);
+  const months = /m{3}/i.test(section);
+  const weekdays = /d{3}/i.test(section);
+  if (months || weekdays) {
+    const names = sectionDateNames(locale, regionalFormat, sectionLocale);
+    if (months) texts.push(...names.shortMonths, ...names.longMonths, ...names.initialMonths);
+    if (weekdays) texts.push(...names.shortWeekdays, ...names.longWeekdays);
+  }
   if (/a{3}/i.test(section)) texts.push(...JP_WEEKDAY_SHORT, ...JP_WEEKDAY_LONG);
   if (/[ap]/i.test(section)) texts.push('AM', 'PM', 'A', 'P');
   if (/\[QQ?\]/.test(section)) {
     texts.push('Q', ...QUARTER_ORDINALS, ' quarter', ...JP_QUARTERS);
   }
   // Under ja-JP, `g` writes an era name and `rr` (`gggee`) the long one.
-  if (/g|r{2}/i.test(section) && sectionHasJapaneseLocale(section)) {
+  if (/g|r{2}/i.test(section) && locale?.japaneseEra) {
     for (const era of JP_ERAS) texts.push(era.abbr, era.short, era.long);
   }
   return texts;
 }
 
-/** Whether era codes in a section read as the Japanese era: the section
- *  carries a `[$…-LCID]` bracket (outside quotes) whose language ID is
- *  0x0411 ja-JP. Measured in Excel (ja-JP macOS): `[$-411]` renders the
- *  Japanese era, while `[$-404]`, `[$-409]` and codes without an LCID all
- *  render `g` as nothing and `e` / `ee` / `r` / `rr` as the four-digit year. */
-function sectionHasJapaneseLocale(section: string): boolean {
+interface SectionLocale {
+  tag?: string;
+  japaneseEra: boolean;
+  legacyJapaneseNames: boolean;
+}
+
+function sectionDateNames(
+  locale: SectionLocale | undefined,
+  regionalFormat: string,
+  sectionLocale: string | null | undefined,
+): DateNames {
+  if (sectionLocale) return dateNames(resolveFormatSectionLocale(sectionLocale, regionalFormat));
+  // Existing [$-411] codes paint English mmm/dddd; aaa/aaaa paint Japanese.
+  // Keep the legacy name tokens byte-stable alongside the existing era rules.
+  return locale?.legacyJapaneseNames ? ENGLISH_DATE_NAMES : dateNames(locale?.tag ?? regionalFormat);
+}
+
+const sectionTagCache = new Map<string, string | null>();
+
+function supportedSectionTag(candidate: string): string | undefined {
+  const cached = sectionTagCache.get(candidate);
+  if (cached !== undefined) return cached ?? undefined;
+  let tag: string | undefined;
+  try {
+    tag = Intl.DateTimeFormat.supportedLocalesOf(candidate, { localeMatcher: 'lookup' })[0];
+  } catch {
+    // Unknown hexadecimal IDs and invalid tags leave the section untagged.
+  }
+  if (sectionTagCache.size === MAX_CACHED_REGIONAL_FORMATS) sectionTagCache.clear();
+  sectionTagCache.set(candidate, tag ?? null);
+  return tag;
+}
+
+/** A locale bracket outside literals. [MS-LCID] §2.2 identifies the language
+ * in the low 16 bits. Japanese eras still require LANGID 0x0411, as observed
+ * in Excel for macOS: 0x0404, 0x0409 and untagged codes use the Gregorian year.
+ * A BCP 47 tag supplies names without changing the era rules. */
+function parseSectionLocale(section: string): SectionLocale | undefined {
+  if (!section.includes('[$')) return undefined;
+  let tag: string | undefined;
+  let japaneseEra = false;
+  let legacyJapaneseNames = false;
   let i = 0;
   while (i < section.length) {
     const ch = section[i];
@@ -670,14 +778,24 @@ function sectionHasJapaneseLocale(section: string): boolean {
     } else if (ch === '[') {
       const end = section.indexOf(']', i);
       if (end < 0) break;
-      const lcid = /^\$[^-]*-([0-9a-f]+)$/i.exec(section.slice(i + 1, end));
-      if (lcid && (parseInt(lcid[1], 16) & 0xffff) === 0x0411) return true;
+      const token = /^\$[^-]*-(.+)$/.exec(section.slice(i + 1, end))?.[1];
+      if (token) {
+        const langId = /^[0-9a-f]+$/i.test(token) ? parseInt(token.slice(-4), 16) : undefined;
+        if (langId === 0x0411) japaneseEra = true;
+        if (!tag) {
+          const lcidTag = langId === undefined ? undefined : EXCEL_LANGUAGE_TAGS[langId];
+          // A bare BCP 47 language such as "de" can also look hexadecimal.
+          // Known LANGIDs take priority over the lexical BCP 47 fallback.
+          tag = supportedSectionTag(lcidTag ?? token);
+          legacyJapaneseNames = tag !== undefined && langId === 0x0411;
+        }
+      }
       i = end + 1;
     } else {
       i++;
     }
   }
-  return false;
+  return tag || japaneseEra ? { tag, japaneseEra, legacyJapaneseNames } : undefined;
 }
 
 /** Fractional seconds following an unescaped seconds token. Quoted text and

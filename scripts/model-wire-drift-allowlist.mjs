@@ -43,6 +43,11 @@ const COMMON = {
   // page-object-wire.ts, parser-model.ts, core math); they are deliberately
   // not part of the public model types. Each one is listed, so a new channel
   // needs a reviewed entry.
+  'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
@@ -61,6 +66,7 @@ const COMMON = {
   'ChartLabelBox.effectStyleIndex: ts-only': 'derived by core chart code',
   'ChartModel.fontSubstitutions: ts-only': 'derived by core chart code',
   'ChartModel.linkedChartStyleRoles: ts-only': 'derived by core chart code',
+  'ChartModel.regionalFormat: ts-only': 'attached by the chart host to the render-time view',
   'ChartModel.varyingPointChartStyleRoles: ts-only': 'derived by core chart code',
   'ChartModel.varyingPointChartStyleRolesByGroup: ts-only': 'derived by core chart code',
 
@@ -212,6 +218,10 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.italicCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langBidi: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langEastAsia: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.lang: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langScriptClass: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langEastAsiaAutomatic: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langBidiAutomatic: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.rtl: missing-in-ts': 'typography acquisition input',
     'NumberingInfo.fontFacts: missing-in-ts': 'read by parser-model.ts',
     'ShapeRun<type=shape>.textBoxContent: missing-in-ts': 'textbox acquisition input',
@@ -235,6 +245,10 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.fontHint: missing-in-ts': 'typography acquisition input',
     'TextRun<type=text>.fontSlots: missing-in-ts': 'typography acquisition input',
     'TextRun<type=text>.langEastAsia: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.lang: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langScriptClass: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langEastAsiaAutomatic: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langBidiAutomatic: missing-in-ts': 'typography acquisition input',
 
     // ---- Intentional: ShapeRun.vmlPicture projection ------------------------
     // `ShapeRun.vmlPicture` is a full Rust ImageRun; TS deliberately types it as
@@ -324,6 +338,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   xlsx: {
     ...COMMON,
+    'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page

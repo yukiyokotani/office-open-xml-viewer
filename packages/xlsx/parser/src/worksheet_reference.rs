@@ -383,6 +383,21 @@ impl WorksheetReferenceSession {
         Some(total)
     }
 
+    /// Reference cells this session may still resolve.
+    #[cfg(test)]
+    pub(crate) fn remaining_cells(&self) -> usize {
+        self.remaining_cells
+    }
+
+    /// A session with only `cells` reference cells left to resolve.
+    #[cfg(test)]
+    pub(crate) fn with_remaining_cells(cells: usize) -> Self {
+        Self {
+            remaining_cells: cells,
+            ..Self::default()
+        }
+    }
+
     fn consume_result(&mut self, cell_count: usize, string_bytes: usize) {
         self.remaining_cells -= cell_count;
         self.remaining_string_bytes -= string_bytes;

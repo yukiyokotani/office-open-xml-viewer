@@ -1042,6 +1042,7 @@ mod tests {
 
         assert_eq!(model.series[0].use_secondary_axis, None);
         assert_eq!(model.series[1].use_secondary_axis, Some(true));
+        assert_eq!(model.cat_axis_title, None);
         let top = model.secondary_cat_axis.expect("top category axis");
         assert_eq!(top.title.as_deref(), Some("Top Categories"));
         assert_eq!(top.label_alignment.as_deref(), Some("r"));
@@ -1050,6 +1051,80 @@ mod tests {
         assert_eq!(top.tick_mark_skip, Some(3));
         let right = model.secondary_val_axis.expect("right value axis");
         assert_eq!(right.max, Some(1.0));
+    }
+
+    #[test]
+    fn horizontal_bar_keeps_the_secondary_category_title_as_the_primary_fallback() {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+              <c:barChart><c:barDir val="bar"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:axId val="1"/><c:axId val="2"/></c:barChart>
+              <c:barChart><c:barDir val="bar"/><c:ser><c:idx val="1"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:axId val="3"/><c:axId val="4"/></c:barChart>
+              <c:catAx><c:axId val="1"/><c:axPos val="l"/><c:crossAx val="2"/></c:catAx>
+              <c:valAx><c:axId val="2"/><c:axPos val="b"/><c:crossAx val="1"/></c:valAx>
+              <c:catAx><c:axId val="3"/><c:axPos val="r"/><c:crossAx val="4"/><c:crosses val="max"/>
+                <c:title><c:tx><c:rich><a:p><a:r><a:t>Categories</a:t></a:r></a:p></c:rich></c:tx></c:title>
+              </c:catAx>
+              <c:valAx><c:axId val="4"/><c:axPos val="t"/><c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+            </c:plotArea></c:chart></c:chartSpace>"#,
+        );
+        let doc = chart_space_of(&xml);
+        let model = parse_chart_part(
+            doc.root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            },
+        )
+        .expect("horizontal bar chart");
+
+        assert_eq!(model.chart_type, "clusteredBarH");
+        let secondary = model.secondary_cat_axis.expect("secondary category axis");
+        assert!(!secondary.hidden);
+        assert_eq!(secondary.title.as_deref(), Some("Categories"));
+        assert_eq!(model.cat_axis_title.as_deref(), Some("Categories"));
+    }
+
+    #[test]
+    fn line_first_combo_retains_distinct_primary_column_hierarchy() {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}"><c:chart><c:plotArea>
+              <c:lineChart><c:ser><c:idx val="0"/>
+                <c:cat><c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>Secondary</c:v></c:pt></c:strLit></c:cat>
+                <c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
+              </c:ser><c:axId val="3"/><c:axId val="4"/></c:lineChart>
+              <c:barChart><c:barDir val="col"/><c:ser><c:idx val="1"/>
+                <c:cat><c:multiLvlStrRef><c:f>Sheet1!A1:B2</c:f><c:multiLvlStrCache>
+                  <c:ptCount val="2"/>
+                  <c:lvl><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:lvl>
+                  <c:lvl><c:pt idx="0"><c:v>Primary group</c:v></c:pt></c:lvl>
+                </c:multiLvlStrCache></c:multiLvlStrRef></c:cat>
+                <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+              </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+              <c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+              <c:valAx><c:axId val="2"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>
+              <c:catAx><c:axId val="3"/><c:axPos val="t"/><c:crossAx val="4"/><c:crosses val="max"/></c:catAx>
+              <c:valAx><c:axId val="4"/><c:axPos val="r"/><c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+            </c:plotArea></c:chart></c:chartSpace>"#,
+        );
+        let doc = chart_space_of(&xml);
+        let model = parse_chart_part(
+            doc.root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            },
+        )
+        .expect("combo");
+
+        assert_eq!(model.categories, ["Secondary"]);
+        assert_eq!(model.series[0].use_secondary_axis, Some(true));
+        assert_eq!(model.series[1].categories.as_ref().unwrap(), &["A", "B"]);
+        assert_eq!(
+            model.series[1].category_outer_levels.as_ref().unwrap(),
+            &[vec!["Primary group", ""]]
+        );
     }
 
     #[test]

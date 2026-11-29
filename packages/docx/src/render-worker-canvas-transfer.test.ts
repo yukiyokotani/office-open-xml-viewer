@@ -58,7 +58,7 @@ vi.mock('./document-pull-client.js', async (load) => ({
 }));
 vi.mock('./vertical-render-capability.js', async (load) => ({
   ...await load<typeof import('./vertical-render-capability.js')>(),
-  documentRequiresDomVerticalGlyphLayout: () => false,
+  documentRenderCapabilities: () => ({ requiresDomVerticalGlyphLayout: false, carriesRunLanguage: false }),
 }));
 vi.mock('./layout-source-model-adapter.js', () => ({
   layoutSourceModelAdapterFromOwnedModel: () => ({
@@ -189,6 +189,27 @@ afterEach(() => {
 });
 
 describe('DOCX render worker bitmap surface', () => {
+  it('passes the current parse request regional format to the painter', async () => {
+    const parse = (id: number, extra: Record<string, unknown>) => ({
+      type: 'parse', id, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      ...extra,
+    });
+    // A page paint in the worker realm: the painter formats a built-in short
+    // date (chart category and cell text) with the worker's document locale.
+    const painted: Array<{ date: string }> = [];
+    mocks.render.mockImplementation(async (_source, _canvas, _page, options) => {
+      const core = await import('@silurus/ooxml-core');
+      painted.push({ date: core.formatLocalizedExcelShortDate(45_659, false, (options as { regionalFormat: string }).regionalFormat) });
+    });
+    const { document, dispatch } = await loadWorker(false);
+    await dispatch(parse(101, { regionalFormat: 'en-US' }));
+    await document.renderPageToBitmap(0, { dpr: 1 });
+    await dispatch(parse(102, { regionalFormat: 'fr-FR' }));
+    await document.renderPageToBitmap(0, { dpr: 1 });
+    expect(painted.map(entry => entry.date)).toEqual(['1/2/2025', '02/01/2025']);
+  });
+
   it('retains ordinary progressive page reuse metadata after source dispatch is shared', async () => {
     const { worker, dispatch } = await loadWorker();
     await dispatch({
