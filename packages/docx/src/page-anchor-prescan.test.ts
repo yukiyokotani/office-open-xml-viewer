@@ -1324,3 +1324,55 @@ describe('keep with next across a drawing anchored to a hidden paragraph mark (W
     expect([pageOf(layout, 1), pageOf(layout, 2), pageOf(layout, 3)]).toEqual([1, 1, 1]);
   });
 });
+
+describe('a vanished paragraph mark keeps the content it carries besides floating drawings', () => {
+  it.each([false, true])('keeps a footnote reference and its note (custom mark %s)', (customMarkFollows) => {
+    const reference = { ...textRun('', 20), noteRef: { kind: 'footnote', id: '7', ...(customMarkFollows ? { customMarkFollows: true } : {}) } } as DocRun;
+    const picture = pageImageRun({ wrapMode: 'none', anchorYRelativeFrom: 'paragraph', anchorYFromPara: true });
+    const model = {
+      ...canonicalModel([
+        { ...paraWith([picture, reference]), markVanish: true } as BodyElement,
+        para({ text: 'After' }),
+      ]),
+      footnotes: [{ id: '7', content: [para({ text: 'Note', fontSize: 10 })] }],
+    } as unknown as DocxDocumentModel;
+    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    expect(layout.pages.flatMap((page) => page.layers.notes).filter((node) => node.kind === 'note')).toHaveLength(1);
+    const reference0 = sourceParagraphs(layout, 0);
+    expect(reference0.flatMap((paragraph) => paragraph.drawings)).toHaveLength(1);
+    if (!customMarkFollows) expect(retainedText(reference0)).toBe('1');
+  });
+
+  it('keeps its bookmark', () => {
+    const picture = pageImageRun({ wrapMode: 'none', anchorYRelativeFrom: 'paragraph', anchorYFromPara: true });
+    const layout = canonicalLayout([
+      { ...paraWith([picture]), markVanish: true, bookmarks: ['hidden-mark'] } as BodyElement,
+      para({ text: 'After' }),
+    ]);
+    expect(layout.pages.flatMap((page) => page.bookmarkStarts.map((bookmark) => bookmark.name)))
+      .toContain('hidden-mark');
+  });
+});
+
+describe('keep with next projects each successor with the committed spacing fold', () => {
+  it('keeps a pair that fits above a float once the shared space is folded', () => {
+    // A 160pt column: A (70pt) holds a 25pt top-and-bottom float 130pt below
+    // the top margin (page y 150-175). B (20pt, 20pt after, keepNext) sits at
+    // y 90-110 and C (20pt before) folds its space with B's after: C at
+    // 130-150 ends where the float begins, so all three fit on page 1.
+    const exact = (text: string, extra: object = {}): BodyElement => ({
+      ...para({ text }), lineSpacing: { rule: 'exact', value: 20, explicit: true }, ...extra,
+    } as unknown as BodyElement);
+    const float = parserAnchor('float', { xPt: 0, yPt: 130, widthPt: 150, heightPt: 25,
+      horizontalRelativeFrom: 'margin', verticalRelativeFrom: 'margin', wrap: 'topAndBottom' });
+    const layout = canonicalLayout([
+      { ...paraWith([...parserAnchoredImage(float), textRun('A', 20)]),
+        lineSpacing: { rule: 'exact', value: 70, explicit: true } } as unknown as BodyElement,
+      exact('B', { keepNext: true, spaceAfter: 20 }),
+      exact('C', { spaceBefore: 20 }),
+    ]);
+    const pageOf = (bodyIndex: number) => layout.pages.findIndex((page) => page.layers.body.some((node) =>
+      node.kind === 'paragraph' && node.source.path[0] === bodyIndex && node.lines.length > 0));
+    expect([pageOf(0), pageOf(1), pageOf(2)]).toEqual([0, 0, 0]);
+  });
+});

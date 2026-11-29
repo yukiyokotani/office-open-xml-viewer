@@ -257,6 +257,9 @@ export interface FollowingBodyBlockMeasurementInput {
     | BodyTableAcquisitionInput['input'];
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
+  /** The paragraph's space before is folded into the previous paragraph's
+   * space after, as placement folds it (paragraphGapAdjustment). */
+  readonly suppressSpaceBefore?: boolean;
   /** WORD_ANCHOR_HOST_NO_LINE_METRIC: flowless marks (isFlowlessMark)
    * between the current block and this one, at their flow positions.
    * Pagination acquires their drawings before this block, so the

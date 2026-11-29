@@ -1501,6 +1501,24 @@ function* paginateBodyPassSteps(
     return true;
   };
   /** First line of `layout` that a proven deferral keeps off this page. */
+  /** The spacing a paragraph takes after `previous` (§17.3.1.33 and the
+   * section-mark and flowless-mark roles): whether its space before is
+   * suppressed, and how far the cursor moves back into the previous space
+   * after. One computation for committed placement and keepNext look-ahead. */
+  const paragraphEntrySpacing = (
+    previous: BodyParagraphSourceInput | null,
+    block: BodyParagraphSourceInput,
+  ): Readonly<{ suppressBefore: boolean; overlap: number }> => {
+    if (isFlowlessMark(block)) return { suppressBefore: true, overlap: 0 };
+    const previousAfterPt = previous?.spaceAfterPt ?? 0;
+    const gap = paragraphGapAdjustment(previous, block, previousAfterPt,
+      block.continuousSectionRole === 'suppress-before' ? 0 : block.spaceBeforePt,
+      paragraphGapFoldOf(compat));
+    return {
+      suppressBefore: gap.suppressBefore,
+      overlap: block.continuousSectionRole === 'drop-previous-after' ? previousAfterPt : gap.overlap,
+    };
+  };
   const deferredAnchorLineIndex = (layout: ParagraphLayout): number | undefined => {
     if (anchorLineDeferrals === null) return undefined;
     const keysByLine = pageOwnedAnchorKeysByLine(layout);
@@ -2808,16 +2826,10 @@ function* paginateBodyPassSteps(
           entryIndex,
         );
       }
-      const previousAfterPt = previousParagraph?.spaceAfterPt ?? 0;
       const spacing = resumed?.kind === 'paragraph'
         ? { suppressBefore: resumed.suppressBefore, overlap: 0 }
-        : flowless ? { suppressBefore: true, overlap: 0 }
-        : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
-          block.continuousSectionRole === 'suppress-before' ? 0 : block.spaceBeforePt,
-          paragraphGapFoldOf(compat));
-      const spacingOverlap = block.continuousSectionRole === 'drop-previous-after' && !flowless
-        ? previousAfterPt
-        : spacing.overlap;
+        : paragraphEntrySpacing(previousParagraph, block);
+      const spacingOverlap = spacing.overlap;
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: the preceding in-flow cursor,
       // including its space after, anchors every frame member. Only the next
       // in-flow paragraph consumes that after/before overlap, once.
@@ -2988,6 +3000,7 @@ function* paginateBodyPassSteps(
           });
           // Flowless marks of the keep set so far, at their flow positions:
           // pagination acquires their drawings before the blocks after them.
+          let previousMember: BodyParagraphSourceInput | null = block;
           const precedingFlowlessMarks: Readonly<{
             input: BodyParagraphSourceInput; location: BodyAcquisitionLocation;
           }>[] = [];
@@ -3000,12 +3013,18 @@ function* paginateBodyPassSteps(
               : nextEntry.block;
             if (nextBlock.kind === 'paragraph' && nextBlock.pageBreakBefore) break;
             // Each member is measured where the keep set places it, after
-            // the members before it.
+            // the members before it, with the spacing placement gives it.
+            const memberSpacing = nextBlock.kind === 'paragraph'
+              ? paragraphEntrySpacing(previousMember, nextBlock) : undefined;
+            if (memberSpacing && !(nextBlock.kind === 'paragraph' && nextBlock.textFrameMember)) {
+              keepSetExtentPt -= memberSpacing.overlap;
+            }
             const followingLocation = locationAfter(location, keepSetExtentPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
               location: followingLocation,
               availableInlineExtentPt: followingLocation.availableBounds.widthPt,
+              ...(memberSpacing?.suppressBefore ? { suppressSpaceBefore: true } : {}),
               ...(precedingFlowlessMarks.length > 0
                 ? { precedingFlowlessMarks: Object.freeze([...precedingFlowlessMarks]) } : {}),
             });
@@ -3018,6 +3037,10 @@ function* paginateBodyPassSteps(
             const continues = nextBlock.kind === 'paragraph'
               && (flowlessMember || nextBlock.keepNext || bridgeSuccessor);
             if (!flowlessMember) bridgeSuccessor = false;
+            // Placement's previous paragraph: a flowless mark or a text-frame
+            // member leaves it, a table clears it.
+            if (nextBlock.kind !== 'paragraph') previousMember = null;
+            else if (!flowlessMember && !nextBlock.textFrameMember) previousMember = nextBlock;
             // A proven anchor-line deferral on a line this keep set must hold
             // ends the page above it, like an overflow
             // (word-page-anchor-line-deferral).

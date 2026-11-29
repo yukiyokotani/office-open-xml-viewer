@@ -11,13 +11,17 @@ import { anchorFreeRuns, hasVisibleAnchoringRun, metricVisibleRuns } from './met
  * counterpart does, its drawings still acquired (hasVisibleAnchoringRun).
  * Retained layout sources carry unavailable drawings as runs: an inline one
  * is ink here, a floating one (its anchored placeholder) is a floating
- * drawing like any other.
+ * drawing like any other. A note reference (§17.11) is content whatever its
+ * source text: the automatic mark is the note's number, and a reference
+ * with a custom mark still owns its note's placement.
  */
 export function isSwallowedHiddenParagraph(
-  paragraph: Readonly<{ markVanish?: boolean; runs?: readonly Readonly<{ type: string; text?: string; anchor?: boolean }>[] }>,
+  paragraph: Readonly<{ markVanish?: boolean; runs?: readonly Readonly<{
+    type: string; text?: string; anchor?: boolean; noteRef?: unknown;
+  }>[] }>,
 ): boolean {
   return paragraph.markVanish === true && !anchorFreeRuns(paragraph.runs ?? []).some((candidate) => (
-    candidate.type !== 'text' || (candidate.text?.length ?? 0) > 0));
+    candidate.type !== 'text' || (candidate.text?.length ?? 0) > 0 || candidate.noteRef != null));
 }
 
 export function isInklessParagraph(paragraph: Readonly<DocParagraph>): boolean {

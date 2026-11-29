@@ -2313,7 +2313,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      flowless,
+      flowless || request.suppressSpaceBefore === true,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
