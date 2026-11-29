@@ -14,7 +14,7 @@ const errors = [
   new OoxmlDecodedImageLimitError('image-effect-work', 10, 11),
   new OoxmlResourceLimitError('Archive quota', { stage: 'parsing', violation: {
     format: 'docx', operation: 'open', resource: 'archive', metric: 'entry-count', limit: 10, observed: 11,
-    configurable: false, usage: { archiveEntryCount: 11, declaredInflatedBytes: 0,
+    configurable: false, scalable: true, usage: { archiveEntryCount: 11, declaredInflatedBytes: 0,
       operationInflatedBytes: 0, distinctInflatedBytes: 0 },
   } }),
   new TiffDecodeError('Codec failed'),

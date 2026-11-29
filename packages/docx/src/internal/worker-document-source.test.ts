@@ -28,7 +28,7 @@ describe('WorkerDocumentSourceOwner', () => {
     const host = hostFor(null);
     const owner = new WorkerDocumentSourceOwner(host.value, open);
 
-    const context = { resourcePolicy: { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 2, maxArchiveEntries: 3 } };
+    const context = { resourcePolicy: { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 2, maxArchiveEntries: 3 , internalLimitScale: 1} };
     await expect(owner.openModelSource(new Uint8Array([1, 2, 3]), descriptor, transfer, context))
       .resolves.toEqual({});
     expect(open).toHaveBeenCalledExactlyOnceWith(descriptor, new Uint8Array([1, 2, 3]), transfer, context);

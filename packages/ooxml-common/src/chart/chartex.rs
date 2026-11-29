@@ -436,6 +436,7 @@ pub(super) fn parse_chartex_series_labels(
         })
         .count();
     let mut overrides = Vec::with_capacity(override_count);
+    let point_limit = chart_cache_points_limit();
     for label in labels
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "dataLabel")
@@ -450,7 +451,7 @@ pub(super) fn parse_chartex_series_labels(
         // pre-order hierarchy node. It may legitimately exceed `value_count`
         // for treemap/sunburst, but it must never resize a sparse color vector
         // from an XML attribute (e.g. idx=4294967295).
-        if index >= MAX_CHART_CACHE_POINTS {
+        if index >= point_limit {
             continue;
         }
         let tx_pr = child(label, "txPr");
@@ -546,7 +547,7 @@ pub(super) fn parse_chartex_series_labels(
         };
         if usize::try_from(idx)
             .ok()
-            .is_none_or(|index| index >= MAX_CHART_CACHE_POINTS)
+            .is_none_or(|index| index >= point_limit)
         {
             continue;
         }
@@ -728,17 +729,15 @@ impl ChartexBuild {
     }
 }
 
-#[derive(Default)]
 struct ChartexRetainedCheckpoint {
+    byte_limit: u64,
     violation: Option<u64>,
 }
 
 impl ChartexRetainedCheckpoint {
     fn observe_series(&mut self, series: &impl RetainedBytes) -> bool {
-        use crate::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES;
-
         let retained = series.heap_bytes();
-        if retained > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+        if retained > self.byte_limit {
             self.violation = Some(retained);
             false
         } else {
@@ -757,10 +756,6 @@ pub(super) enum ChartexPreparseViolation {
 /// vector is materialized. Invalid declarations saturate so increasing or
 /// corrupting a width can never make a document more likely to pass.
 pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPreparseViolation> {
-    use crate::resource::{
-        HARD_MAX_CHARTEX_ALLOCATION_BYTES, HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS,
-    };
-
     fn declared_width(level: Node) -> u64 {
         let declared = level
             .attribute("ptCount")
@@ -802,6 +797,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .unwrap_or(0)
     }
 
+    let byte_limit = chartex_bytes_limit();
     let mut lower = 0u64;
     let series_count = root
         .descendants()
@@ -809,7 +805,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         .count() as u64;
     lower = lower
         .saturating_add(series_count.saturating_mul(std::mem::size_of::<ChartSeries>() as u64));
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let box_series_count = root
@@ -825,13 +821,14 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .saturating_mul(box_series_count)
             .saturating_mul(std::mem::size_of::<String>() as u64),
     );
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let data_nodes = root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "data")
         .collect::<Vec<_>>();
+    let element_limit = chartex_elements_limit();
     for series in root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "series")
@@ -850,7 +847,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             node.is_element() && matches!(node.tag_name().name(), "numDim" | "strDim")
         }) {
             let width = dimension_width(dimension);
-            if width > HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+            if width > element_limit {
                 return Err(ChartexPreparseViolation::Elements(width));
             }
             let element = if dimension.tag_name().name() == "numDim" {
@@ -903,7 +900,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         );
     }
     lower = lower.saturating_add(inherited_run_strings.saturating_mul(series_count.max(1)));
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         Err(ChartexPreparseViolation::Bytes(lower))
     } else {
         Ok(lower)
@@ -919,7 +916,10 @@ pub(super) fn build_chartex_canonical(
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
 ) -> ChartexBuild {
-    let mut checkpoint = ChartexRetainedCheckpoint::default();
+    let mut checkpoint = ChartexRetainedCheckpoint {
+        byte_limit: chartex_bytes_limit(),
+        violation: None,
+    };
     let mut projection = ChartexProjection::default();
     let canonical = ChartexCanonical {
         model: parse_chartex_impl(
@@ -2653,7 +2653,7 @@ pub(super) fn parse_chartex_boxwhisker(
         .iter()
         .map(Vec::len)
         .fold(0usize, usize::saturating_add);
-    let mut categories = Vec::with_capacity(category_capacity);
+    let mut categories = chartex_vector_buffer(category_capacity)?;
     for pts in &per_series_points {
         for (cat, _) in pts {
             if let Some(cat) = cat {
@@ -2681,8 +2681,8 @@ pub(super) fn parse_chartex_boxwhisker(
         let name = series_names[si].to_owned();
 
         // Bin this series' raw points into the shared category order.
-        let empty_values = Vec::with_capacity(0);
-        let mut values_by_category = vec![empty_values; categories.len()];
+        let mut values_by_category = chartex_vector_buffer(categories.len())?;
+        values_by_category.resize_with(categories.len(), Vec::new);
         for (cat, v) in &per_series_points[si] {
             if one_box_per_series {
                 values_by_category[si].push(*v);
@@ -2778,7 +2778,7 @@ pub(super) fn chartex_data_cat_val_points(
             None => (None, false),
         };
     let values = chartex_number_values(data, &["val", "size"], references).unwrap_or_default();
-    let mut points = Vec::with_capacity(values.len());
+    let mut points = chartex_vector_buffer(values.len())?;
     for (index, value) in values.into_iter().enumerate() {
         let Some(value) = value.filter(|value| value.is_finite()) else {
             continue;
@@ -2807,7 +2807,7 @@ pub(super) fn chartex_data_cat_val_points(
 /// deepest level — and the `size` value at that `idx`. Returns `None` when
 /// there is no size dimension or no rows.
 pub(super) fn bounded_chartex_point_count(level: Node) -> Option<usize> {
-    let width_limit = crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS;
+    let width_limit = chartex_elements_limit();
     if let Some(declared) = attr(&level, "ptCount") {
         let count = declared.parse::<u64>().ok()?;
         if count > width_limit {
@@ -2863,7 +2863,8 @@ fn aggregate_chartex_data(
     let mut categories_are_numbers = false;
     let category_slots: Vec<Option<String>> = if let Some(level) = child(cat, "lvl") {
         let count = bounded_chartex_point_count(level)?;
-        let mut slots = vec![None; count];
+        let mut slots = chartex_vector_buffer(count)?;
+        slots.resize(count, None);
         for point in level
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -3018,8 +3019,8 @@ pub(super) fn chartex_string_levels_with_kind(
         }
         let mut output = Vec::with_capacity(levels.len());
         for (level, point_count) in levels.into_iter().zip(level_counts) {
-            let empty = ("").to_owned();
-            let mut values = vec![empty; point_count];
+            let mut values = chartex_vector_buffer(point_count)?;
+            values.resize(point_count, String::new());
             for point in level
                 .children()
                 .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -3045,20 +3046,18 @@ pub(super) fn chartex_string_levels_with_kind(
         .filter(|formula| !formula.is_empty())?;
     let formula_count = chartex_a1_range_point_count(formula);
     if let Some(count) = formula_count {
-        if u64::try_from(count).ok()? > crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+        if u64::try_from(count).ok()? > chartex_elements_limit() {
             return None;
         }
     }
     let (mut levels, numbers) = references
         .resolve_string_levels_with_kind(formula)
-        .or_else(|| formula_count.map(|count| (vec![vec![String::new(); count]], false)))?;
+        .or_else(|| formula_count.map(|_| (vec![Vec::new()], false)))?;
     let numbers = numbers && levels.len() == 1;
     levels.truncate(crate::depth::MAX_XML_DEPTH as usize);
     if let Some(count) = formula_count {
         for level in &mut levels {
-            if level.len() < count {
-                level.resize(count, String::new());
-            }
+            pad_chartex_vector(level, count, String::new())?;
         }
     }
     Some((levels, numbers))
@@ -3087,7 +3086,8 @@ pub(super) fn chartex_number_values(
         .find(|n| n.is_element() && n.tag_name().name() == "lvl")
     {
         let point_count = bounded_chartex_point_count(level)?;
-        let mut values = vec![None; point_count];
+        let mut values = chartex_vector_buffer(point_count)?;
+        values.resize(point_count, None);
         for point in level
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -3110,17 +3110,15 @@ pub(super) fn chartex_number_values(
         .filter(|formula| !formula.is_empty())?;
     let formula_count = chartex_a1_range_point_count(formula);
     if let Some(count) = formula_count {
-        if u64::try_from(count).ok()? > crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+        if u64::try_from(count).ok()? > chartex_elements_limit() {
             return None;
         }
     }
     let mut values = references
         .resolve_numbers(formula)
-        .or_else(|| formula_count.map(|count| vec![None; count]))?;
+        .or_else(|| formula_count.map(|_| Vec::new()))?;
     if let Some(count) = formula_count {
-        if values.len() < count {
-            values.resize(count, None);
-        }
+        pad_chartex_vector(&mut values, count, None)?;
     }
     Some(values)
 }
@@ -3193,6 +3191,38 @@ pub(super) fn chartex_number_format(
     references.resolve_number_format(formula)
 }
 
+// ChartEx projections can be wider than the slots of the source dimensions. Only
+// contiguous allocation representability is checked here. Retained allocation
+// work is charged independently by the ChartEx model checkpoints.
+fn check_chartex_vector_capacity<T>(count: usize) -> Option<()> {
+    use crate::resource::{observe_hard_limit, HardResourceLimitKind};
+    let bytes = (count as u64).saturating_mul(std::mem::size_of::<T>() as u64);
+    if bytes > CHARTEX_REPRESENTATION_BYTES {
+        let _ = observe_hard_limit(
+            HardResourceLimitKind::ChartexRepresentationBytes,
+            None,
+            CHARTEX_REPRESENTATION_BYTES,
+            bytes,
+        );
+        return None;
+    }
+    Some(())
+}
+
+fn chartex_vector_buffer<T>(count: usize) -> Option<Vec<T>> {
+    check_chartex_vector_capacity::<T>(count)?;
+    Some(Vec::with_capacity(count))
+}
+
+fn pad_chartex_vector<T: Clone>(values: &mut Vec<T>, count: usize, empty: T) -> Option<()> {
+    if count > values.len() {
+        check_chartex_vector_capacity::<T>(count)?;
+        values.reserve_exact(count - values.len());
+        values.resize(count, empty);
+    }
+    Some(())
+}
+
 /// The rows, and the provenance of their labels
 /// ([`chartex_string_levels_with_kind`]): `true` only for a formula-only
 /// dimension resolved to one level of numeric cells, where each row's path is
@@ -3207,7 +3237,7 @@ pub(super) fn parse_chartex_hierarchy_rows(
         .len()
         .max(levels.iter().map(Vec::len).max().unwrap_or(0));
 
-    let mut rows = Vec::with_capacity(n);
+    let mut rows = chartex_vector_buffer(n)?;
     for idx in 0..n {
         let size = sizes.get(idx).copied().flatten().unwrap_or(0.0);
         // Build path root→leaf: iterate levels from LAST (Branch/root) to FIRST
@@ -3270,10 +3300,10 @@ pub(super) fn parse_chartex_region_map(
         .unwrap_or_default();
     let values = chartex_number_values(data, &["colorVal"], references).unwrap_or_default();
     let row_count = labels.len().max(entity_ids.len()).max(values.len());
-    if row_count == 0 || row_count > MAX_CHART_CACHE_POINTS {
+    if row_count == 0 || row_count > chart_cache_points_limit() {
         return None;
     }
-    let mut rows = Vec::with_capacity(row_count);
+    let mut rows = chartex_vector_buffer(row_count)?;
     for index in 0..row_count {
         let label = (labels.get(index).map_or("", String::as_str)).to_owned();
         let entity_id = entity_ids

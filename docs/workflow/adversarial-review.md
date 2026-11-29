@@ -63,3 +63,6 @@ proven defect from a question or missing evidence. End with `PASS` only when
 no unresolved finding remains and every required command passes; otherwise
 `FAIL` with the blockers. Never pass a change on green tests alone. Fixes made
 in response go back through another round until `PASS`.
+A pre-existing difference from Office found during review is not a blocker
+and gets an issue only under the rule in
+[Git, PRs and issues](git-and-prs.md#git-prs-and-issues).

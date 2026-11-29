@@ -7,6 +7,17 @@ import {
 } from './resource-policy.js';
 
 describe('normalizeResourcePolicy', () => {
+  it.each([1, 4, 1024])('accepts an internal limit scale of %s', (internalLimitScale) => {
+    const policy = normalizeResourcePolicy({ resourceLimits: { internalLimitScale } });
+    expect(policy.internalLimitScale).toBe(internalLimitScale);
+    expect(resourcePolicyForWasm(policy)[3]).toBe(internalLimitScale);
+  });
+
+  it.each([0, 1.5, Number.NaN, 1025, null])('rejects an internal limit scale of %s', (value) => {
+    expect(() => normalizeResourcePolicy({ resourceLimits: { internalLimitScale: value as number } }))
+      .toThrow(new RangeError('resourceLimits.internalLimitScale must be a safe integer between 1 and 1024'));
+  });
+
   it('uses practical defaults when no override is supplied', () => {
     expect(normalizeResourcePolicy({})).toEqual(DEFAULT_OOXML_RESOURCE_LIMITS);
   });
@@ -20,6 +31,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: 64 * 1024 * 1024,
       maxTotalInflatedBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
       maxArchiveEntries: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries,
+      internalLimitScale: 1,
     });
   });
 
@@ -32,6 +44,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntryBytes,
       maxTotalInflatedBytes: null,
       maxArchiveEntries: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries,
+      internalLimitScale: 1,
     });
     expect(
       normalizeResourcePolicy({
@@ -41,6 +54,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: null,
       maxTotalInflatedBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
       maxArchiveEntries: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries,
+      internalLimitScale: 1,
     });
     expect(
       normalizeResourcePolicy({
@@ -50,6 +64,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntryBytes,
       maxTotalInflatedBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
       maxArchiveEntries: null,
+      internalLimitScale: 1,
     });
   });
 
@@ -86,6 +101,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: 4096,
       maxTotalInflatedBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
       maxArchiveEntries: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries,
+      internalLimitScale: 1,
     });
   });
 
@@ -117,6 +133,7 @@ describe('normalizeResourcePolicy', () => {
       maxArchiveEntryBytes: 4096,
       maxTotalInflatedBytes: DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
       maxArchiveEntries: DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries,
+      internalLimitScale: 1,
     });
   });
 
@@ -193,8 +210,9 @@ describe('resourcePolicyForWasm', () => {
         maxArchiveEntryBytes: 1024,
         maxTotalInflatedBytes: 2048,
         maxArchiveEntries: 32,
+        internalLimitScale: 1,
       }),
-    ).toEqual([1024n, 2048n, 32n]);
+    ).toEqual([1024n, 2048n, 32n, 1]);
   });
 
   it('uses zero as the internal ABI sentinel for an explicitly disabled limit', () => {
@@ -203,7 +221,8 @@ describe('resourcePolicyForWasm', () => {
         maxArchiveEntryBytes: null,
         maxTotalInflatedBytes: null,
         maxArchiveEntries: null,
+        internalLimitScale: 1,
       }),
-    ).toEqual([0n, 0n, 0n]);
+    ).toEqual([0n, 0n, 0n, 1]);
   });
 });

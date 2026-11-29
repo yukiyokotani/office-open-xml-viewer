@@ -121,7 +121,7 @@ async function worker(format: Format, entry: 'render-worker' | 'worker' | 'worke
   return { dispatch, messages, fonts, registeredFaces: () => registeredFaces };
 }
 
-const policy: { maxArchiveEntryBytes: number | null; maxTotalInflatedBytes: number | null; maxArchiveEntries: number | null } = { maxArchiveEntryBytes: null, maxTotalInflatedBytes: 4000, maxArchiveEntries: null };
+const policy: { maxArchiveEntryBytes: number | null; maxTotalInflatedBytes: number | null; maxArchiveEntries: number | null , internalLimitScale: 1} = { maxArchiveEntryBytes: null, maxTotalInflatedBytes: 4000, maxArchiveEntries: null , internalLimitScale: 1};
 const discriminant = (format: Format) => format === 'pptx' ? 'kind' : 'type';
 const parse = (format: Format, data: Uint8Array<ArrayBuffer>, resourcePolicy: typeof policy) => ({
   [discriminant(format)]: 'parse', id: 1, data: data.buffer, buffer: data.buffer,

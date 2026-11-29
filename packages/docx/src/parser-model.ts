@@ -10,9 +10,11 @@ import type {
   ReservedNoteSeparatorStoryInput,
   NoteSeparatorMark,
   NoteSeparatorInput,
+  NoteNumberingInput,
+  SectionNoteNumberingInput,
   SelectedNoteSeparatorParagraphsInput,
 } from './layout/body-layout-input.js';
-import { wordKerningApplies } from './layout/line-compatibility.js';
+import { wordKerningApplies, wordNoteNumberFormat, wordNoteNumberStartIsValid } from './layout/line-compatibility.js';
 import type {
   BodyElement,
   DocParagraph,
@@ -100,6 +102,7 @@ import type {
   BodyLayoutSequenceEntryFor,
 } from './layout/body-layout-input.js';
 import { pageObjectStorySource, projectBodyLayoutInput } from './layout/body-layout-input.js';
+import { isNoteSeparatorMarkerRun, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
 import { buildDocxCompatProfile, type DocxCompatSettingsInput } from './layout/compat-profile.js';
 import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './layout/page-background.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
@@ -190,6 +193,7 @@ function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
 
 interface InternalNoBreakHyphenWire {
   readonly __optionalHyphen?: boolean;
+  readonly __rubyBaseContinuation?: boolean;
   /** Explicit advance (pt) of each U+0020, from producers other than DOCX. */
   readonly __spaceAdvancePt?: number;
   /** The run belongs to a list label emitted as leading runs by producers
@@ -353,6 +357,17 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     footnoteNumberStart?: number;
     endnoteNumberFormat?: string;
     endnoteNumberStart?: number;
+    footnoteNumberRestart?: string;
+    endnoteNumberRestart?: string;
+    footnoteNumberCustomFormat?: string;
+    endnoteNumberCustomFormat?: string;
+    /** §17.11.5/.11 section-wide overrides, one entry per body section. */
+    sectionNoteNumbering?: readonly Readonly<{
+      footnote?: InternalNoteNumberingWire;
+      endnote?: InternalNoteNumberingWire;
+      /** §17.11.21 w:pos of the section's own footnotePr (§17.11.11). */
+      footnotePosition?: string;
+    }>[];
     footnoteSeparator?: NoteSeparatorMark;
     endnoteSeparator?: NoteSeparatorMark;
     endnoteContinuationSeparator?: NoteSeparatorMark;
@@ -366,8 +381,14 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
       /** Each moved run's revision, aligned with runs. */
       __runRevisions?: readonly unknown[];
     }>[];
-    /** Ordinary DOCX producer only: effective paragraphs of selected separator
+    footnoteContinuationUsesSeparator?: boolean;
+    /** Ordinary DOCX producer only: effective paragraphs of separator
      * stories; see SelectedNoteSeparatorParagraphsInput. */
+    footnoteSeparatorStory?: DocParagraph[];
+    footnoteContinuationSeparatorStory?: DocParagraph[];
+    endnoteSeparatorStory?: DocParagraph[];
+    endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Earlier parser wire supplied a single effective paragraph per role. */
     footnoteSeparatorParagraph?: DocParagraph;
     footnoteContinuationSeparatorParagraph?: DocParagraph;
     endnoteSeparatorParagraph?: DocParagraph;
@@ -418,15 +439,26 @@ function documentPageLayoutSettingsInput(
   }, 'DOCX page layout settings input');
 }
 
+/** Parser wire of one note properties element's numbering facts. */
+interface InternalNoteNumberingWire {
+  readonly format?: string;
+  readonly customFormat?: string;
+  readonly start?: number;
+  readonly restart?: string;
+}
+
 export interface DocumentNoteLayoutSettingsInput {
   readonly footnotePosition: string;
+  readonly sectionFootnotePositions?: readonly string[];
   readonly endnotePosition: string;
-  readonly footnoteNumbering: Readonly<{ format: string; start: number }>;
-  readonly endnoteNumbering: Readonly<{ format: string; start: number }>;
+  readonly footnoteNumbering: NoteNumberingInput;
+  readonly endnoteNumbering: NoteNumberingInput;
+  readonly sectionNoteNumbering?: readonly SectionNoteNumberingInput[];
   readonly footnoteSeparator: NoteSeparatorInput;
   readonly endnoteSeparator: NoteSeparatorInput;
   readonly endnoteContinuationSeparator: NoteSeparatorInput;
   readonly footnoteContinuationSeparator: NoteSeparatorInput;
+  readonly footnoteContinuationUsesSeparator?: true;
   readonly footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly reservedSeparators?: ReservedNoteSeparatorsInput;
@@ -497,6 +529,18 @@ function reservedNoteSeparatorsInput(
     ? value : { ...value, footnote, endnote } };
 }
 
+/** Read one separator role from either parser wire representation. */
+export function selectedNoteSeparatorStory(
+  settings: InternalDocxDocumentModel['__noteLayoutSettings'],
+  kind: 'footnote' | 'endnote',
+  role: 'separator' | 'continuationSeparator',
+): readonly DocParagraph[] | undefined {
+  const key = role === 'separator' ? `${kind}Separator` as const : `${kind}ContinuationSeparator` as const;
+  const story = settings?.[`${key}Story`];
+  const paragraph = settings?.[`${key}Paragraph`];
+  return story ?? (paragraph === undefined ? undefined : [paragraph]);
+}
+
 /** Ordinary DOCX effective separator paragraphs (both note kinds). Each enters
  * only beside its own Short/Full/None mark; the closed shape is validated once at
  * normalization (layout/selected-note-separators). Automatic paragraph spacing
@@ -506,21 +550,21 @@ function selectedNoteSeparatorParagraphsInput(
   fixedParagraphAutoSpacing: boolean,
 ): Readonly<{ footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput }> {
-  const resolve = (paragraph: DocParagraph | undefined, mark: unknown): DocParagraph | undefined => {
-    if (paragraph === undefined) return undefined;
+  const resolve = (story: readonly DocParagraph[] | undefined, mark: unknown): readonly DocParagraph[] | undefined => {
+    if (story === undefined) return undefined;
     if (mark !== 'short' && mark !== 'full' && mark !== 'none') throw new Error('Unsupported note separator story paragraph');
-    if (paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true) return paragraph;
-    return {
-      ...paragraph,
-      ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing),
-    };
+    return story.map((paragraph) => paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true
+      ? paragraph
+      : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing) });
   };
-  const separator = resolve(settings?.footnoteSeparatorParagraph, settings?.footnoteSeparator);
+  const separator = resolve(selectedNoteSeparatorStory(settings, 'footnote', 'separator'), settings?.footnoteSeparator);
   const continuationSeparator = resolve(
-    settings?.footnoteContinuationSeparatorParagraph, settings?.footnoteContinuationSeparator,
+    selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator'), settings?.footnoteContinuationSeparator,
   );
-  const endnoteSeparator = resolve(settings?.endnoteSeparatorParagraph, settings?.endnoteSeparator);
-  const endnoteContinuationSeparator = resolve(settings?.endnoteContinuationSeparatorParagraph, settings?.endnoteContinuationSeparator);
+  const endnoteSeparator = resolve(selectedNoteSeparatorStory(settings, 'endnote', 'separator'), settings?.endnoteSeparator);
+  const endnoteContinuationSeparator = resolve(
+    selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator'), settings?.endnoteContinuationSeparator,
+  );
   return {
     ...(endnoteSeparator || endnoteContinuationSeparator ? { endnoteSeparatorParagraphs: {
       ...(endnoteSeparator ? { separator: endnoteSeparator } : {}),
@@ -533,15 +577,44 @@ function selectedNoteSeparatorParagraphsInput(
   };
 }
 
-/** §17.11.17/.18 numFmt defaults to decimal and §17.11.20 numStart to 1 for
- * both note kinds when the document-wide element is absent. */
+/** Effective note numbering of one note kind: the §17.11.17/.18 numFmt
+ * (`custom:<pattern>` for a custom numFmt/@format) under Word's defaults,
+ * the §17.11.20 numStart and the §17.11.19 numRestart
+ * (WORD_NOTE_NUMBER_FORMAT_DEFAULTS). Word reads numStart as an
+ * unsignedShort; another producer keeps any safe integer. */
 function noteNumberingInput(
-  format: string | undefined,
-  start: number | undefined,
-): Readonly<{ format: string; start: number }> {
+  kind: 'footnote' | 'endnote',
+  wire: InternalNoteNumberingWire,
+  word: boolean,
+): NoteNumberingInput {
+  const start = wire.start;
+  const restart = wire.restart === 'eachSect' || (wire.restart === 'eachPage' && kind === 'footnote')
+    ? wire.restart
+    : 'continuous';
   return {
-    format: typeof format === 'string' && format.length > 0 ? format : 'decimal',
-    start: typeof start === 'number' && Number.isSafeInteger(start) ? start : 1,
+    format: wire.format === 'custom' && typeof wire.customFormat === 'string' && wire.customFormat.length > 0
+      ? `custom:${wire.customFormat}`
+      : wordNoteNumberFormat(kind, wire.format),
+    start: typeof start === 'number' && Number.isSafeInteger(start)
+      && (!word || wordNoteNumberStartIsValid(start)) ? start : 1,
+    restart,
+  };
+}
+
+/** Field-wise §17.11.5/.11 override of document-wide numbering facts. */
+function mergedNoteNumberingWire(
+  document: InternalNoteNumberingWire,
+  section: InternalNoteNumberingWire | undefined,
+): InternalNoteNumberingWire {
+  if (!section) return document;
+  const format = section.format ?? document.format;
+  return {
+    ...(format === undefined ? {} : { format }),
+    ...(section.format !== undefined
+      ? (section.customFormat === undefined ? {} : { customFormat: section.customFormat })
+      : (document.customFormat === undefined ? {} : { customFormat: document.customFormat })),
+    ...((section.start ?? document.start) === undefined ? {} : { start: section.start ?? document.start }),
+    ...((section.restart ?? document.restart) === undefined ? {} : { restart: section.restart ?? document.restart }),
   };
 }
 
@@ -549,22 +622,51 @@ function documentNoteLayoutSettingsInput(
   doc: DocxDocumentModel,
 ): DocumentNoteLayoutSettingsInput {
   const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
+  const word = (doc.settings as Readonly<{ __libreOfficeLineBoxes?: boolean }> | undefined)
+    ?.__libreOfficeLineBoxes !== true;
+  const documentWire = (kind: 'footnote' | 'endnote'): InternalNoteNumberingWire => {
+    const format = kind === 'footnote' ? settings?.footnoteNumberFormat : settings?.endnoteNumberFormat;
+    const customFormat = kind === 'footnote'
+      ? settings?.footnoteNumberCustomFormat : settings?.endnoteNumberCustomFormat;
+    const start = kind === 'footnote' ? settings?.footnoteNumberStart : settings?.endnoteNumberStart;
+    const restart = kind === 'footnote' ? settings?.footnoteNumberRestart : settings?.endnoteNumberRestart;
+    return {
+      ...(format === undefined ? {} : { format }),
+      ...(customFormat === undefined ? {} : { customFormat }),
+      ...(start === undefined ? {} : { start }),
+      ...(restart === undefined ? {} : { restart }),
+    };
+  };
+  const footnoteWire = documentWire('footnote');
+  const endnoteWire = documentWire('endnote');
+  const sectionNoteNumbering = settings?.sectionNoteNumbering?.length
+    ? settings.sectionNoteNumbering.map((section) => ({
+      footnote: noteNumberingInput('footnote', mergedNoteNumberingWire(footnoteWire, section.footnote), word),
+      endnote: noteNumberingInput('endnote', mergedNoteNumberingWire(endnoteWire, section.endnote), word),
+    }))
+    : undefined;
   return snapshotPlainData({
-    // §17.11.21/.22 defaults when document-wide w:pos is absent.
-    footnotePosition: settings?.footnotePosition ?? 'pageBottom',
+    // §17.11.21/.22 defaults when w:pos is absent. A section's own footnotePr
+    // position (§17.11.11) places its footnotes; the DOCX parser keeps no
+    // settings.xml position (WORD_FOOTNOTE_BENEATH_TEXT). The document
+    // reports the first section position other than pageBottom.
+    // The DOCX parser states section positions only; a model from another
+    // source may state one document position instead.
+    footnotePosition: settings?.footnotePosition ?? (settings?.sectionNoteNumbering ?? [])
+      .map((section) => section.footnotePosition ?? 'pageBottom')
+      .find((position) => position !== 'pageBottom') ?? 'pageBottom',
+    ...(settings?.sectionNoteNumbering?.some((section) => section.footnotePosition !== undefined) ? {
+      sectionFootnotePositions: settings.sectionNoteNumbering.map((section) => section.footnotePosition ?? 'pageBottom'),
+    } : {}),
     endnotePosition: settings?.endnotePosition ?? 'docEnd',
-    footnoteNumbering: noteNumberingInput(
-      settings?.footnoteNumberFormat,
-      settings?.footnoteNumberStart,
-    ),
-    endnoteNumbering: noteNumberingInput(
-      settings?.endnoteNumberFormat,
-      settings?.endnoteNumberStart,
-    ),
+    footnoteNumbering: noteNumberingInput('footnote', footnoteWire, word),
+    endnoteNumbering: noteNumberingInput('endnote', endnoteWire, word),
+    ...(sectionNoteNumbering ? { sectionNoteNumbering } : {}),
     footnoteSeparator: noteSeparatorInput(settings?.footnoteSeparator),
     endnoteSeparator: noteSeparatorInput(settings?.endnoteSeparator),
     endnoteContinuationSeparator: noteSeparatorInput(settings?.endnoteContinuationSeparator),
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
+    ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
     // Closed tags only here; the source-model adapter validates the complete
     // shape and normalizes these facts into canonical reserved stories.
@@ -2095,6 +2197,7 @@ export function paragraphAcquisitionInput(
         __noBreakAfter: noBreakAfter,
         __noBreakHyphenOffsets: noBreakHyphenOffsets,
         __optionalHyphen: optionalHyphen,
+        __rubyBaseContinuation: rubyBaseContinuation,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
         ...publicRun
@@ -2109,6 +2212,7 @@ export function paragraphAcquisitionInput(
       return Object.freeze({
         ...structuredClone(publicRun),
         ...(optionalHyphen === true && run.type === 'text' ? { optionalHyphen: true } : {}),
+        ...(rubyBaseContinuation === true && run.type === 'text' ? { rubyBaseContinuation: true } : {}),
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
@@ -2174,18 +2278,56 @@ export function reservedNoteSeparatorParagraphAcquisitionInput(
   }) as unknown as ParagraphAcquisitionInput;
 }
 
+/** The zero-width metrics run of a separator marker: the marker's font and
+ * size, unraised (§17.3.2.24 w:position does not lift the rule's line). */
+function separatorMarkerMetricsRun(run: DocRun): DocRun {
+  const typography = (run as Readonly<{ __typographyAcquisition?: Record<string, unknown> }>).__typographyAcquisition;
+  return {
+    ...run,
+    text: '\u200b',
+    noBreakBefore: true,
+    position: undefined,
+    ...(typography ? { __typographyAcquisition: { ...typography, positionPt: { status: 'valid', raw: '0', value: 0 } } } : {}),
+  } as unknown as DocRun;
+}
+
 /** Immutable acquisition input of an ordinary DOCX formatted separator
- * paragraph. Its single mark run carries the paragraph mark's own rPr (the
- * parser admits nothing else), so the run-free paragraph reserves exactly the
- * shared paragraph-mark line box with the paragraph's spacing and line rule. */
+ * paragraph. A run-free paragraph (no marker) reserves the paragraph-mark line
+ * box with the paragraph's spacing and line rule; a marker run is laid out in
+ * place, so the paragraph's indents and alignment position its rule. */
 export function selectedNoteSeparatorParagraphAcquisitionInput(
   paragraph: DeepReadonly<DocParagraph>,
   source: SourceRef,
+  mark: 'short' | 'full' | 'none' = 'short',
 ): ParagraphAcquisitionInput {
+  // The run-free shape, or text runs around the marker: the marker run keeps
+  // its properties as a zero-width text run (its line metrics) followed by
+  // one empty inline object of the marker's advance, where layout draws the
+  // rule; a continuation marker owns its whole line
+  // (WORD_NOTE_SEPARATOR_GEOMETRY).
+  const authored = (paragraph.runs ?? []) as readonly DocRun[];
+  const markerIndex = authored.findIndex(isNoteSeparatorMarkerRun);
+  const lineBreak = { type: 'break', breakType: 'line' } as DocRun;
+  const runs = markerIndex < 0 ? authored : authored.flatMap((run, index) => {
+    if (index !== markerIndex) return [run];
+    const fillsLine = mark === 'full';
+    return [
+      ...(fillsLine && index > 0 && authored[index - 1]?.type !== 'break' ? [lineBreak] : []),
+      {
+        type: 'shape', inline: true, widthPt: noteSeparatorMarkerAdvancePt(mark), heightPt: 0,
+        subpaths: [], fill: null, stroke: null, wrapMode: null,
+      } as unknown as DocRun,
+      // Glued to the marker object so it shares the object's line. It lends
+      // the line its font metrics, not a w:position raise: a marker formatted
+      // like its paragraph mark keeps the mark's line.
+      separatorMarkerMetricsRun(run),
+      ...(fillsLine && index < authored.length - 1 && authored[index + 1]?.type !== 'break' ? [lineBreak] : []),
+    ];
+  });
   return paragraphAcquisitionInput({
     ...(paragraph as unknown as DocParagraph),
     type: 'paragraph',
-    runs: [],
+    runs,
   } as unknown as ParagraphLayoutSource, source);
 }
 

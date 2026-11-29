@@ -61,6 +61,8 @@ export {
   normalizeLoadResourceOptions,
   normalizeResourcePolicy,
   resourcePolicyForWasm,
+  scaleInternalLimit,
+  scaleWasmByteCredit,
   type NormalizedOoxmlResourceOptions,
   type NormalizedOoxmlResourcePolicy,
 } from './resource-policy.js';

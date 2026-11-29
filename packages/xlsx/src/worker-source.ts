@@ -45,6 +45,8 @@ const host = new WasmParserHost<XlsxArchive>(init, {
 let source: WorkerWorksheetSourceOwner<XlsxArchive> | undefined;
 // Per-document worksheet policy, captured when a parse claims a new document.
 let worksheetPolicy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+let worksheetLimitScale = 1;
+
 const worksheetPull = new WorksheetPullWorker(
   () => source?.cursor() ?? host.archive,
   undefined,
@@ -92,7 +94,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       if (!source) await host.ensureReady();
       if (source?.cursor()) source.execute((archive) => archive.assert_healthy());
       else if (host.archive) host.run(() => host.archive?.assert_healthy());
-      await worksheetPull.open(req.sheetIndex, req.sheetName, req);
+      await worksheetPull.open(req.sheetIndex, req.sheetName, req, worksheetLimitScale);
       await worksheetPull.postOpenedSafely(
         req,
         () => self.postMessage({
@@ -118,6 +120,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       else host.run(() => host.archive?.assert_healthy());
     }
     if (req.type === 'parse') {
+        worksheetLimitScale = req.resourcePolicy.internalLimitScale;
       source?.closeModelSource();
       source = undefined;
       worksheetPolicy = parsePolicy ?? DEFAULT_XLSX_WORKSHEET_POLICY;
@@ -136,10 +139,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
           { resourcePolicy: req.resourcePolicy, worksheetPolicy },
         );
       } else {
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         const bytes = new Uint8Array(req.data);
         host.run(() => {
-          const opened = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const opened = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
           // Adopt first so the host owns cleanup if the setter throws/traps.
           host.setArchive(opened);
           opened.set_worksheet_limits(...xlsxWorksheetPolicyForWasm(worksheetPolicy));

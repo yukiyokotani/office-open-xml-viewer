@@ -223,7 +223,7 @@ describe('render worker canonical layout parity', () => {
       expect(note.flowDomainId).toBe(`notes:page:${page.pageIndex}`);
       const rule = note.separator[0];
       expect(rule).toBeDefined();
-      expect(rule!.to.xPt - rule!.from.xPt).toBeCloseTo(60);
+      expect(rule!.to.xPt - rule!.from.xPt).toBeCloseTo(144);
       expect(note.advancePt - note.story.advancePt).toBe(6);
       // Selection/comment boxes must move with note text into the destination
       // band, including later fragments acquired in source coordinates.
@@ -506,8 +506,8 @@ describe('render worker canonical layout parity', () => {
     attachDocumentLayoutRuntime(document, 10);
 
     await (document as unknown as {
-      _parse(buffer: ArrayBuffer, max?: number, google?: boolean): Promise<void>;
-    })._parse(new ArrayBuffer(1), undefined, false);
+      _parse(buffer: ArrayBuffer, policy: typeof DEFAULT_OOXML_RESOURCE_LIMITS): Promise<void>;
+    })._parse(new ArrayBuffer(1), DEFAULT_OOXML_RESOURCE_LIMITS);
 
     expect(requests[0]?.type).toBe('parse');
     expect(document.mode).toBe('main');

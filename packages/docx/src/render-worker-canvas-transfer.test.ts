@@ -167,7 +167,7 @@ async function loadWorker(parse = true) {
   await dispatch({ type: 'init', wasmUrl: 'x' });
   if (parse) await dispatch({
     type: 'parse', id: 100, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
   });
   const bridge = new WorkerBridge<RenderWorkerResponse>(worker, {
     correlate: (response) => ('id' in response ? response.id : undefined),
@@ -192,7 +192,7 @@ describe('DOCX render worker bitmap surface', () => {
   it('passes the current parse request regional format to the painter', async () => {
     const parse = (id: number, extra: Record<string, unknown>) => ({
       type: 'parse', id, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       ...extra,
     });
     // A page paint in the worker realm: the painter formats a built-in short
@@ -214,7 +214,7 @@ describe('DOCX render worker bitmap surface', () => {
     const { worker, dispatch } = await loadWorker();
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({
@@ -231,7 +231,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'after-publication';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'layoutPartial', forId: 101 }));
@@ -247,7 +247,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = undefined;
     await dispatch({
       type: 'parse', id: 102, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'parsedMeta', id: 102 }));
     expect(publishedFonts.every((face) => !mocks.registeredFonts.has(face))).toBe(true);
@@ -259,7 +259,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'before-publication';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'error', id: 101 }));
@@ -276,7 +276,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.nativeSentinels = null;
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'mainThreadVerticalFallback', id: 101 }));
     expect(worker.received).not.toContainEqual(expect.objectContaining({ type: 'parsedMeta', id: 101 }));
@@ -287,7 +287,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'abort';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).not.toContainEqual(expect.objectContaining({ type: 'error', id: 101 }));

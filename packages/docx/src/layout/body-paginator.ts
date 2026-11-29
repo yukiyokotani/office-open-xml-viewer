@@ -1,9 +1,11 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
+import { layoutLimitScaleOf } from './runtime-state.js';
 import {
   NoteOverflowPolicy, NoteOverflowRecoveryRequired, attachNoteOverflowPolicy,
   noteOverflowPolicyOf, noteOverflowAllowed,
 } from './note-overflow-policy.js';
 import { NoteRecoveryProgress, noteSourceAdvanced } from './note-recovery-progress.js';
-import { MAX_BODY_LAYOUT_PAGES } from './resource-budgets.js';
+import { bodyLayoutPageLimit } from './resource-budgets.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './compat-profile.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type {
@@ -112,6 +114,8 @@ import {
 import { noteSeparatorOccurrence } from './reserved-note-separators.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import {
+  createFootnoteNumberingPagination,
+  type FootnoteNumberingFeedback,
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
@@ -149,6 +153,7 @@ import {
 } from './source-key.js';
 import {
   convergeHeaderFooterReserveSteps,
+  DEFAULT_RESERVE_PASS_LIMIT,
   headerStoryBodyReserveExtentPt,
   headerFooterOverflowReservePt,
   reservedBodyInterval,
@@ -1185,6 +1190,7 @@ function* paginateBodyPassSteps(
   observer?: BodyPaginationPassObserver,
   anchorLineDeferrals: AnchorLineDeferrals | null = null,
 ): PaginationSteps<BodyPaginationPassResult> {
+  const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   const kernel = bodyLayoutKernelOf(services);
   if (!kernel) throw new Error('Body layout kernel is not attached to the supplied services');
   const owners = ownerMap(input);
@@ -1318,6 +1324,22 @@ function* paginateBodyPassSteps(
     }
   };
   if (notePolicy) sessionNotePolicies.set(session, notePolicy);
+  // WORD_FOOTNOTE_BENEATH_TEXT applies to positions acquired from sectPr.
+  // A document-wide producer position still drives fallback diagnostics.
+  const sectionFootnotePositions = input.noteLayoutSettings?.sectionFootnotePositions;
+  const documentPosition = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
+  if (sectionFootnotePositions !== undefined || documentPosition !== 'pageBottom') {
+    const sections = [input.initialSection, ...input.sequence.flatMap((entry) =>
+      entry.kind === 'begin-section' ? [entry.section] : [])];
+    const positions = new Map(sections.map((section, index) => [section.sectionOccurrenceId,
+      sectionFootnotePositions === undefined ? documentPosition : sectionFootnotePositions[index] ?? 'pageBottom']));
+    sessionFootnotePositions.set(session, positions);
+    if (sectionFootnotePositions !== undefined) {
+      const beneathText = new Set([...positions].flatMap(([id, position]) =>
+        position === 'beneathText' ? [id] : []));
+      if (beneathText.size > 0) sessionBeneathTextSections.set(session, beneathText);
+    }
+  }
   reserveSession = session;
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
   const freshPageExtent = (target: BodyPaginationState): number => {
@@ -1528,9 +1550,9 @@ function* paginateBodyPassSteps(
     suppressFirstParagraphSpaceBefore = false,
     skipPageAnchorPrescan = false,
   ): Generator<number, void, void> {
-    if (transition.state.pageIndex >= MAX_BODY_LAYOUT_PAGES) {
+    if (transition.state.pageIndex >= maxPages) {
       noteProgress.assertProgress();
-      throw new Error(`Document page budget exceeded (${MAX_BODY_LAYOUT_PAGES} pages)`);
+      throw new Error(`Document page budget exceeded (${maxPages} pages)`);
     }
     const previousPageIndex = state.flow.pageIndex;
     if (transition.state.pageIndex !== previousPageIndex) {
@@ -3716,8 +3738,8 @@ function* paginateBodyPassSteps(
             throw new Error('Table overflow requires a finite positive page extent');
           }
           const minimumContinuationPages = Math.ceil(hiddenOverflowPt / maxPageExtentPt);
-          if (state.flow.pageIndex + minimumContinuationPages >= MAX_BODY_LAYOUT_PAGES) {
-            throw new Error(`Document page budget exceeded (${MAX_BODY_LAYOUT_PAGES} pages)`);
+          if (state.flow.pageIndex + minimumContinuationPages >= maxPages) {
+            throw new Error(`Document page budget exceeded (${maxPages} pages)`);
           }
           // Only the final hidden-occupancy page can later receive a body
           // reference and replay. Its source resumes after this accepted table,
@@ -4036,11 +4058,27 @@ function layoutBandStory(
  * order. `topsPt` is each note's page-final flow top.
  */
 const sessionNotePolicies = new WeakMap<BodyLayoutSession, NoteOverflowPolicy>();
+const sessionBeneathTextSections = new WeakMap<BodyLayoutSession, ReadonlySet<string>>();
+/** The footnote position that applies in each section occurrence. */
+const sessionFootnotePositions = new WeakMap<BodyLayoutSession, ReadonlyMap<string, string>>();
+/** Sessions that kept beneathText footnotes in per-column bands at the page
+ * bottom (not laid out beneath the text). */
+const beneathTextColumnBandFallbacks = new WeakSet<BodyLayoutSession>();
+
+/** WORD_FOOTNOTE_BENEATH_TEXT: whether the page's footnotes follow its text
+ * (the section of the page's last region places them). */
+function footnotesBeneathText(page: LayoutPage, session: BodyLayoutSession): boolean {
+  const region = page.sectionRegions.at(-1);
+  return region !== undefined && sessionBeneathTextSections.get(session)?.has(region.sectionOccurrenceId) === true;
+}
 
 function footnoteStack(
   page: LayoutPage,
   notes: readonly NoteLayout[],
   policy?: NoteOverflowPolicy,
+  beneathText = false,
+  /** The page's endnotes: document-end text that beneathText footnotes follow. */
+  endnotes: readonly NoteLayout[] = [],
 ): Readonly<{ advancePt: number; targetTopPt: number; topsPt: readonly number[] }> {
   // ECMA-376 §17.11.21 defaults footnotes to the current page's bottom.
   const blockEndPt = page.sectionRegions.at(-1)?.blockEndPt
@@ -4060,13 +4098,23 @@ function footnoteStack(
       .map(node => Math.max(node.flowBounds.yPt + node.flowBounds.heightPt,
         node.flowBounds.heightPt === 0 ? node.inkBounds.yPt + node.inkBounds.heightPt : 0)),
   );
+  // WORD_FOOTNOTE_BENEATH_TEXT: beneath the deepest body content of the
+  // page, across its columns.
+  const bodyBottomPt = (): number => Math.max(
+    page.sectionRegions.at(-1)?.blockStartPt ?? Math.abs(page.section.geometry.marginTop),
+    ...page.layers.body.filter(node => node.ordinaryFlow)
+      .map(node => Math.max(node.flowBounds.yPt + node.flowBounds.heightPt,
+        node.flowBounds.heightPt === 0 ? node.inkBounds.yPt + node.inkBounds.heightPt : 0)),
+    ...endnotes.map(note => note.flowBounds.yPt + note.flowBounds.heightPt),
+  );
   if (notes.some(note => note.pageArea !== undefined)) {
     const heightPt = notes[0]!.pageArea!.heightPt;
     if (!notes.every(note => note.pageArea?.heightPt === heightPt)) {
       throw new Error('A page-wide note area must own one common reserve');
     }
-    const targetTopPt = canOverflow(notes)
-      ? Math.max(contentTopPt(notes), blockEndPt - heightPt) : blockEndPt - heightPt;
+    const targetTopPt = beneathText ? bodyBottomPt()
+      : canOverflow(notes)
+        ? Math.max(contentTopPt(notes), blockEndPt - heightPt) : blockEndPt - heightPt;
     return { advancePt: heightPt, targetTopPt,
       topsPt: Object.freeze(notes.map(note => targetTopPt + note.pageArea!.offsetPt)),
     };
@@ -4083,9 +4131,10 @@ function footnoteStack(
   const pageStack = new NoteStack();
   (pageBand === undefined ? [] : bands.get(pageBand)!).forEach((index) => (
     pageStack.append(notes[index]!.advancePt)));
-  const pageTopPt = canOverflow(pageBand === undefined ? [] : bands.get(pageBand)!.map(i => notes[i]!))
-    ? Math.max(contentTopPt(pageBand === undefined ? [] : bands.get(pageBand)!.map(i => notes[i]!)),
-      blockEndPt - pageStack.advancePt) : blockEndPt - pageStack.advancePt;
+  const pageTopPt = beneathText && pageBand !== undefined ? bodyBottomPt()
+    : canOverflow(pageBand === undefined ? [] : bands.get(pageBand)!.map(i => notes[i]!))
+      ? Math.max(contentTopPt(pageBand === undefined ? [] : bands.get(pageBand)!.map(i => notes[i]!)),
+        blockEndPt - pageStack.advancePt) : blockEndPt - pageStack.advancePt;
   const topsPt = new Array<number>(notes.length);
   let targetTopPt = pageTopPt;
   for (const [band, members] of bands) {
@@ -4093,8 +4142,9 @@ function footnoteStack(
     const stack = isPageBand ? pageStack : new NoteStack();
     if (!isPageBand) members.forEach((index) => stack.append(notes[index]!.advancePt));
     const bottomPt = isPageBand ? blockEndPt : pageTopPt;
-    const topPt = canOverflow(members.map(i => notes[i]!))
-      ? Math.max(contentTopPt(members.map(i => notes[i]!)), bottomPt - stack.advancePt) : bottomPt - stack.advancePt;
+    const topPt = isPageBand && beneathText ? pageTopPt
+      : canOverflow(members.map(i => notes[i]!))
+        ? Math.max(contentTopPt(members.map(i => notes[i]!)), bottomPt - stack.advancePt) : bottomPt - stack.advancePt;
     targetTopPt = Math.min(targetTopPt, topPt);
     members.forEach((index, order) => { topsPt[index] = stack.topAt(topPt, order); });
   }
@@ -4134,9 +4184,11 @@ function footnoteBandPlan(
   notes: readonly NoteLayout[],
   hostShifts: ReadonlyMap<string, number> | undefined,
   policy?: NoteOverflowPolicy,
+  beneathText = false,
+  endnotes: readonly NoteLayout[] = [],
 ): Readonly<Record<string, number>> | undefined {
   if (!notes.some((note) => note.story.bandDependent)) return undefined;
-  const { topsPt } = footnoteStack(page, notes, policy);
+  const { topsPt } = footnoteStack(page, notes, policy, beneathText, endnotes);
   // ast-grep-ignore: no-plain-object-string-map -- keys are library-generated note band keys.
   const plan: Record<string, number> = {};
   notes.forEach((note, index) => {
@@ -4227,6 +4279,8 @@ function headerFooterReserves(
       pass.footnoteLayoutsByPage.get(page.pageIndex) ?? [],
       pass.footnoteHostShiftsByPage.get(page.pageIndex),
       sessionNotePolicies.get(pass.session),
+      footnotesBeneathText(page, pass.session),
+      pass.endnoteLayoutsByPage.get(page.pageIndex) ?? [],
     );
     const context = pass.pageStoryContexts[pageIndex]!;
     return Object.freeze({
@@ -4437,7 +4491,12 @@ function composePageStories(
     });
     const retainedNotes = footnotesByPage.get(page.pageIndex) ?? [];
     const noteRegion = page.sectionRegions.at(-1);
-    const noteStack = footnoteStack(page, retainedNotes, sessionNotePolicies.get(session));
+    const beneathText = footnotesBeneathText(page, session);
+    if (beneathText && retainedNotes.some((note) => note.flowDomainId.includes(':band:') && note.pageArea === undefined)) {
+      beneathTextColumnBandFallbacks.add(session);
+    }
+    const noteStack = footnoteStack(page, retainedNotes, sessionNotePolicies.get(session), beneathText,
+      endnotesByPage.get(page.pageIndex) ?? []);
     const noteAdvancePt = noteStack.advancePt;
     const noteTargetTopPt = noteStack.targetTopPt;
     const notes = [
@@ -5266,6 +5325,8 @@ type ReserveRepaginationCarry = Readonly<{
   anchorPlan: ReturnType<typeof pageAnchorDestinationPlan>;
   /** The pass needed the page-scoped table floor proof (#2012). */
   pageScopedFloorProof: boolean;
+  /** §17.11.19 eachPage: numbering inputs for the next pass. */
+  footnoteNumbering?: FootnoteNumberingFeedback;
 }>;
 
 /** An unseeded run's second anchor pass, already advanced while the first
@@ -5320,7 +5381,11 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // observe the line, retest it with exactly the anchors confirmed before it,
   // prove the deferral, apply it. Anchor tests on later pages wait for the
   // pages before them, so the budget grows with the anchors, not a constant.
-  let anchorPassLimit = ANCHOR_PASS_BASE_LIMIT + 4 * pageOwnedAnchorCount;
+  const internalLimitScale = layoutLimitScaleOf(services);
+  const anchorPassAllowance = (anchorCount: number) => scaleInternalLimit(
+    ANCHOR_PASS_BASE_LIMIT + 4 * anchorCount, internalLimitScale,
+  );
+  let anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount);
   // A carry-free pass may change from the first page that holds a carried
   // paragraph-relative drawing (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP).
   // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH carries likewise change their page.
@@ -5822,7 +5887,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   if (hostPlan.size > 0) {
     const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout));
     for (const [key, destination] of hostPlan) carriedPlan.set(key, destination);
-    anchorPassLimit = ANCHOR_PASS_BASE_LIMIT + 4 * (pageOwnedAnchorCount + hostPlan.size);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size);
     try {
       carried = yield* converge(carriedPlan, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
     } catch (error) {
@@ -5842,7 +5907,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // Every round adds a plan entry (a carry or a frame-run deferral) that is
   // never re-added; the cap is an operational guard against an unbounded run
   // of deferrals, reported like the anchor solver's own pass limit.
-  const roundLimit = ANCHOR_PASS_BASE_LIMIT + 4 * carried.frameObservations.length;
+  const roundLimit = anchorPassAllowance(carried.frameObservations.length);
   for (let round = 0; ; round += 1) {
     const next = frameCarryPlan(carried, applied, everCarried);
     if (next === null) {
@@ -5857,8 +5922,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     }
     const frameEntries = [...next.values()]
       .filter((destination) => destination.kind === 'frame' || destination.kind === 'frame-deferral').length;
-    anchorPassLimit = ANCHOR_PASS_BASE_LIMIT
-      + 4 * (pageOwnedAnchorCount + hostPlan.size + frameEntries);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size + frameEntries);
     try {
       carried = yield* converge(next, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
       applied = convergedPlan;
@@ -6142,16 +6206,40 @@ function composeBodyPaginationResult(
     input.pageObjects,
     input.pageBackground?.story ?? null,
   );
-  const hasRetainedFootnotes = pageStories.pages.some((page) =>
-    page.layers.notes.some((note) => note.source.story === 'footnote'));
-  const composed = hasRetainedFootnotes && noteLayoutSettings.footnotePosition !== 'pageBottom'
-    ? appendUnsupportedNotePositionDiagnostic(
-        pageStories,
-        'footnote',
-        noteLayoutSettings.footnotePosition,
-        'pageBottom',
-      )
-    : pageStories;
+  // Section-scoped beneathText is supported outside per-column note bands.
+  // Each retained footnote is
+  // diagnosed with the position of the section holding its reference (a
+  // continued note keeps its reference's section from an earlier page).
+  const positions = sessionFootnotePositions.get(pass.session);
+  const unsupportedPositions = new Set<string>();
+  const sectionPositions = input.noteLayoutSettings?.sectionFootnotePositions;
+  const unsupported = (position: string) => position !== 'pageBottom'
+    && (position !== 'beneathText' || sectionPositions === undefined);
+  if (positions && [...positions.values()].some(unsupported) && pass.footnoteLayoutsByPage.size > 0) {
+    const referenceSections = new Map<string, string>();
+    for (const page of pageStories.pages) {
+      const sectionByFlow = new Map(page.sectionRegions.flatMap((region) =>
+        region.flowDomainIds.map((id) => [id, region.sectionOccurrenceId] as const)));
+      for (const block of page.layers.body) {
+        const section = sectionByFlow.get(block.flowDomainId);
+        if (section === undefined || (block.kind !== 'paragraph' && block.kind !== 'table')) continue;
+        for (const id of footnoteIdsInRetainedSlice(block)) {
+          if (!referenceSections.has(id)) referenceSections.set(id, section);
+        }
+      }
+    }
+    for (const page of pageStories.pages) {
+      for (const note of page.layers.notes) {
+        if (note.kind !== 'note' || note.source.story !== 'footnote') continue;
+        const section = referenceSections.get(note.source.storyInstance) ?? page.sectionRegions.at(-1)?.sectionOccurrenceId;
+        const position = (section && positions.get(section)) ?? noteLayoutSettings.footnotePosition;
+        if (unsupported(position)) unsupportedPositions.add(position);
+      }
+    }
+  }
+  if (beneathTextColumnBandFallbacks.has(pass.session)) unsupportedPositions.add('beneathText');
+  const composed = [...unsupportedPositions].reduce((layout, position) =>
+    appendUnsupportedNotePositionDiagnostic(layout, 'footnote', position, 'pageBottom'), pageStories);
   const authoredEndnoteIds = includeDocumentEndnotes
     ? [...pass.endnoteLayoutsByPage.values()].flatMap(notes => notes.map(note => note.source.storyInstance)) : [];
   const withEndnotes = authoredEndnoteIds.length > 0
@@ -6208,6 +6296,7 @@ export function* paginateBodySteps(
   // Every convergence pass and its field-acquisition service views share this
   // private memo, while a later variant/document pagination starts fresh.
   services = createParagraphAcquisitionCacheServicesView(services);
+  const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   const policy = new NoteOverflowPolicy();
   attachNoteOverflowPolicy(services, policy);
   // Recovery is one transaction through composition and final validation.
@@ -6248,6 +6337,10 @@ export function* paginateBodySteps(
           },
         }
       : undefined;
+    const numbering = input.noteLayoutSettings;
+    const footnoteEachPage = numbering?.footnoteNumbering?.restart === 'eachPage'
+      || (numbering?.sectionNoteNumbering ?? []).some((section) => section.footnote.restart === 'eachPage');
+    const footnoteNumbering = footnoteEachPage ? createFootnoteNumberingPagination() : undefined;
     let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
       input, services, options, [], publisher,
     );
@@ -6263,6 +6356,7 @@ export function* paginateBodySteps(
       // one is built.
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
+        footnoteNumbering: footnoteNumbering?.feedback,
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -6274,6 +6368,7 @@ export function* paginateBodySteps(
         const iterationServices = createFieldAcquisitionServicesView(services, {
           totalPages: contexts.length,
           resolveDestinationPage: (pageIndex) => contexts[pageIndex],
+          ...(carried.footnoteNumbering ? { footnoteNumbering: carried.footnoteNumbering } : {}),
         });
         const refine = function* (pageScoped: boolean) {
           let observed = reserves;
@@ -6283,7 +6378,7 @@ export function* paginateBodySteps(
           // original hard miss ledger. Completed-pass exact reserve, field and anchor
           // convergence remains unchanged. A fixed small retry cap would reject
           // documents with many independent first/default section boundaries.
-          for (let refinement = 0; refinement < MAX_BODY_LAYOUT_PAGES; refinement++) {
+          for (let refinement = 0; refinement < maxPages; refinement++) {
             const fingerprint = JSON.stringify(observed);
             if (openingObservations.has(fingerprint)) throw new LayoutInvariantError('NON_CONVERGENCE', 'Opened page reserve observations did not converge');
             openingObservations.add(fingerprint);
@@ -6314,8 +6409,14 @@ export function* paginateBodySteps(
           return yield* refine(true);
         }
       },
-      identity: (pass) => paginationFieldPageContexts(pass.layout),
-      requiresConvergence: seed.session.hasPaginationFields,
+      identity: (pass, reserves, passesRemaining) => {
+        const fields = paginationFieldPageContexts(pass.layout);
+        return footnoteNumbering
+          ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
+          : fields;
+      },
+      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
+      limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
     const converged = (yield* convergence).result;

@@ -38,7 +38,7 @@ function deferred<T>() {
 const resourcePolicy = {
   maxArchiveEntryBytes: null,
   maxTotalInflatedBytes: null,
-  maxArchiveEntries: null,
+  maxArchiveEntries: null, internalLimitScale: 1,
 } as const;
 class FakePptxArchive {
   constructor(_bytes: Uint8Array, _max?: bigint) {}

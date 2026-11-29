@@ -1,6 +1,7 @@
 import { paginateBodySteps } from './body-paginator.js';
 import { layoutDocumentProgressively } from './progressive.js';
 import { layoutSourceStore } from '../layout-source-model-adapter.js';
+import type { InternalDocxDocumentModel } from '../parser-model.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices } from '../layout-runtime.js';
@@ -155,32 +156,61 @@ function assertLinearRecovery(results: readonly { work: number }[]) {
   if (previous) expect(current.work).toBeLessThanOrEqual(2.9 * previous.work);
 }
 
-// SHA-256 of the complete JSON.stringify(DocumentLayout), acquired from an
-// isolated clean origin/v0.89 (cb78d8a60119ae78a3e03b126612dafe2f2d8d8a)
-// source tree with these exact synthetic models and measurement service. This
-// covers IDs, source cuts, fields, ordering and all geometry, not a summary.
-// The table digests were re-recorded when cells gained contentClipBounds
-// (word-cell-content-clip); without that field they equal the v0.89 digests.
-// The two three-heads layouts also include the four-fifths baselines of
-// their 40pt exact lines. All other retained bytes match origin/main.
+// Layout digests include the revised separator strokes. The admission digests
+// omit those strokes and match origin/main (d8c172fcc1603741e63aee0b2434de78fc7676a4)
+// byte for byte, including reference labels, source cuts and table clip geometry.
 const ordinaryLayouts = [
-  {"kind": "footnote", "continuation": false, "shape": "unequal-tables", "digest": "fe4aaf3de5f1a432da16ccbfce2b9d506479376d0d988c9e3a9304e380e5fbff"},
-  {"kind": "footnote", "continuation": false, "shape": "paragraph-balance", "digest": "1066b4d932565e4dcd66c3d37fd1afeb6968ecb3818172f5aa3e1cb3ac752ecd"},
-  {"kind": "footnote", "continuation": false, "shape": "fitting-table", "digest": "de7391029385a705633f89c1dc5034cf19fc1029fd67d0bf5526f0e96d240423"},
-  {"kind": "footnote", "continuation": true, "shape": "unequal-tables", "digest": "fe4aaf3de5f1a432da16ccbfce2b9d506479376d0d988c9e3a9304e380e5fbff"},
-  {"kind": "footnote", "continuation": true, "shape": "paragraph-balance", "digest": "1066b4d932565e4dcd66c3d37fd1afeb6968ecb3818172f5aa3e1cb3ac752ecd"},
-  {"kind": "footnote", "continuation": true, "shape": "fitting-table", "digest": "de7391029385a705633f89c1dc5034cf19fc1029fd67d0bf5526f0e96d240423"},
-  {"kind": "footnote", "continuation": true, "shape": "text-continuation", "digest": "7d20682eb418137707eebde5a71146602ae65ceee30c6921caaf2578ae379341"},
-  {"kind": "endnote", "continuation": false, "shape": "unequal-tables", "digest": "5c01310d382e6713ed97260017fd8395a5384d3a61a9ce21754e4b9d1c25a1bb"},
-  {"kind": "endnote", "continuation": false, "shape": "paragraph-balance", "digest": "a35e290ffdc3624825268111ea1b5ef5527e57b9c233fd675894ccabe1262aab"},
-  {"kind": "endnote", "continuation": false, "shape": "fitting-table", "digest": "5d11548814635d39c3e8d0e808d6dbc5a69b40cbb561c9fda60f1c7491d1a4a1"},
-  {"kind": "endnote", "continuation": false, "shape": "text-continuation", "digest": "934a6aa5d2f953d51fd253b82a9e94057dc6062f549c887c2bfeed49ee80c8c3"},
-  {"kind": "endnote", "continuation": false, "shape": "three-heads", "digest": "fde678bc551b485624c801b5b7e5fb1371fb734d94b0b919a1918634f0cbef10"},
-  {"kind": "endnote", "continuation": true, "shape": "unequal-tables", "digest": "5c01310d382e6713ed97260017fd8395a5384d3a61a9ce21754e4b9d1c25a1bb"},
-  {"kind": "endnote", "continuation": true, "shape": "paragraph-balance", "digest": "a35e290ffdc3624825268111ea1b5ef5527e57b9c233fd675894ccabe1262aab"},
-  {"kind": "endnote", "continuation": true, "shape": "fitting-table", "digest": "5d11548814635d39c3e8d0e808d6dbc5a69b40cbb561c9fda60f1c7491d1a4a1"},
-  {"kind": "endnote", "continuation": true, "shape": "text-continuation", "digest": "934a6aa5d2f953d51fd253b82a9e94057dc6062f549c887c2bfeed49ee80c8c3"},
-  {"kind": "endnote", "continuation": true, "shape": "three-heads", "digest": "fde678bc551b485624c801b5b7e5fb1371fb734d94b0b919a1918634f0cbef10"},
+  { kind: 'footnote', continuation: false, shape: 'unequal-tables',
+    digest: 'ef27e88b398cece9d5d52a1f41c5ca2e0f6129aacba27530f7c46b9a0a6e74cf',
+    admissionDigest: 'f25ba28c971fcca2ad3b52e8a4929dc4868a42957512564de421f04c4dd2ddea' },
+  { kind: 'footnote', continuation: false, shape: 'paragraph-balance',
+    digest: '767e5fa63962234a10596b837408cdd60a32945dd1c68c5018fdb4a4f37f5fea',
+    admissionDigest: 'd9199a1511c0d92c9aca6ec8810deaffcbd68ac1f2cb733e620c646170191552' },
+  { kind: 'footnote', continuation: false, shape: 'fitting-table',
+    digest: '5d7f28c1a230e685c79fe69b7a37401663892591f1f59933f5cdddc5928a8631',
+    admissionDigest: '4c38b9b51834d12436a05ae6120599dced8ff15645d1bf796a6c1a156f337902' },
+  { kind: 'footnote', continuation: true, shape: 'unequal-tables',
+    digest: 'ef27e88b398cece9d5d52a1f41c5ca2e0f6129aacba27530f7c46b9a0a6e74cf',
+    admissionDigest: 'f25ba28c971fcca2ad3b52e8a4929dc4868a42957512564de421f04c4dd2ddea' },
+  { kind: 'footnote', continuation: true, shape: 'paragraph-balance',
+    digest: '767e5fa63962234a10596b837408cdd60a32945dd1c68c5018fdb4a4f37f5fea',
+    admissionDigest: 'd9199a1511c0d92c9aca6ec8810deaffcbd68ac1f2cb733e620c646170191552' },
+  { kind: 'footnote', continuation: true, shape: 'fitting-table',
+    digest: '5d7f28c1a230e685c79fe69b7a37401663892591f1f59933f5cdddc5928a8631',
+    admissionDigest: '4c38b9b51834d12436a05ae6120599dced8ff15645d1bf796a6c1a156f337902' },
+  { kind: 'footnote', continuation: true, shape: 'text-continuation',
+    digest: 'c61f8c771da6d3a27a5fb85b5489dc65a4b680a9e7cac43f790ed58ffa6a047b',
+    admissionDigest: '9765be3f6548bcf7672ea52377194de1d946ce9fb62af925b7e02926dcf6a036' },
+  { kind: 'endnote', continuation: false, shape: 'unequal-tables',
+    digest: '4c5b0961c7024335f465d23215c0585a05038ac6402e0bb938bd75e12707d23d',
+    admissionDigest: '37a1e0247e1a414ec44706c2ae01a4f1eb4a42c2e5ea67a543787de54cd8c69c' },
+  { kind: 'endnote', continuation: false, shape: 'paragraph-balance',
+    digest: '04dcae3bdc496c330336e196a584e3143f0e22660c089f848d71d791dfcdc188',
+    admissionDigest: 'bc68dd4e35d70a062b54786c12d2b9a6171140bbae580322e002bf31f4c25eeb' },
+  { kind: 'endnote', continuation: false, shape: 'fitting-table',
+    digest: '1e75c00dd4f3536ba99ad595ef1f2e67a5135513678a4189f3de47c8014de7f7',
+    admissionDigest: '1a71cb910618a4f6098d4bc90bf128e4367ab1fe530169de5f32fbe9a3cf27c3' },
+  { kind: 'endnote', continuation: false, shape: 'text-continuation',
+    digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
+    admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
+  { kind: 'endnote', continuation: false, shape: 'three-heads',
+    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
+    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
+  { kind: 'endnote', continuation: true, shape: 'unequal-tables',
+    digest: '4c5b0961c7024335f465d23215c0585a05038ac6402e0bb938bd75e12707d23d',
+    admissionDigest: '37a1e0247e1a414ec44706c2ae01a4f1eb4a42c2e5ea67a543787de54cd8c69c' },
+  { kind: 'endnote', continuation: true, shape: 'paragraph-balance',
+    digest: '04dcae3bdc496c330336e196a584e3143f0e22660c089f848d71d791dfcdc188',
+    admissionDigest: 'bc68dd4e35d70a062b54786c12d2b9a6171140bbae580322e002bf31f4c25eeb' },
+  { kind: 'endnote', continuation: true, shape: 'fitting-table',
+    digest: '1e75c00dd4f3536ba99ad595ef1f2e67a5135513678a4189f3de47c8014de7f7',
+    admissionDigest: '1a71cb910618a4f6098d4bc90bf128e4367ab1fe530169de5f32fbe9a3cf27c3' },
+  { kind: 'endnote', continuation: true, shape: 'text-continuation',
+    digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
+    admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
+  { kind: 'endnote', continuation: true, shape: 'three-heads',
+    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
+    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
 ] as const;
 
 describe('reviewed note admission regressions', () => {
@@ -823,7 +853,7 @@ describe('reviewed note admission regressions', () => {
     expect(layout.pages.length).toBeLessThanOrEqual(4);
   });
 
-  it.each(ordinaryLayouts)('pins retained note layout ($kind, $shape, continuation $continuation)', ({ kind, shape, continuation, digest }) => {
+  it.each(ordinaryLayouts)('preserves note admission bytes ($kind, $shape, continuation $continuation)', ({ kind, shape, continuation, digest, admissionDigest }) => {
     const content = shape === 'unequal-tables'
       ? [table([paragraph('a;')]), table([paragraph('b;')]), table([paragraph('c;')])]
       : shape === 'fitting-table' ? [table([paragraph('a;'), paragraph('b;')])]
@@ -841,11 +871,19 @@ describe('reviewed note admission regressions', () => {
       reference.runs = model.endnotes.map(note => ({ ...run, noteRef: { kind, id: note.id } })) as DocParagraph['runs'];
       expected = '';
     }
-    const layout = render(model, continuation);
+    // These cases keep the baseline's decimal labels while isolating separator geometry.
+    const layoutModel: InternalDocxDocumentModel = kind === 'endnote' ? {
+      ...model,
+      __noteLayoutSettings: { ...(model as InternalDocxDocumentModel).__noteLayoutSettings, endnoteNumberFormat: 'decimal' },
+    } : model;
+    const layout = render(layoutModel, continuation);
     expectConserved(layout, shape === 'three-heads'
       ? { '7': 'head-7;tail-7;', '8': 'head-8;tail-8;', '9': 'head-9;tail-9;' } : { '7': expected }, kind);
     expect(layout.pages.length).toBeLessThanOrEqual(2);
     expect(createHash('sha256').update(JSON.stringify(layout, withoutGlyphAdvances)).digest('hex')).toBe(digest);
+    const admissionBytes = JSON.stringify(layout, (key, value) =>
+      key === 'separator' ? undefined : withoutGlyphAdvances(key, value));
+    expect(createHash('sha256').update(admissionBytes).digest('hex')).toBe(admissionDigest);
   });
 
   it.each(['footnote', 'endnote'] as const)('bounds overflow balancing for a twelve-paragraph %s', kind => {

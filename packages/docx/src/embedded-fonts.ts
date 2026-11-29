@@ -12,6 +12,9 @@ import {
 } from '@silurus/ooxml-core';
 import {
   parseResourceLimitError,
+  scaleWasmByteCredit,
+  scaleInternalLimit,
+  HARD_MAX_EMBEDDED_FONT_BYTES,
   HARD_MAX_RAW_PART_CACHE_BYTES,
   HARD_MAX_RAW_PART_CACHE_ENTRIES,
 } from '@silurus/ooxml-core/worker';
@@ -98,6 +101,7 @@ async function embeddedFamily(data: Uint8Array, authoredFamily: string): Promise
 export async function loadEmbeddedFonts(
   doc: DocxDocumentModel,
   fetchFontBytes: (partPath: string) => Promise<Uint8Array>,
+  internalLimitScale = 1,
 ): Promise<LoadedEmbeddedFonts> {
   const refs = doc.embeddedFonts;
   if (!refs || refs.length === 0) return { faces: [], metrics: {}, routes: [] };
@@ -129,7 +133,9 @@ export async function loadEmbeddedFonts(
   let retainedBytes = 0;
   // Bound attempts as well as retained faces: malformed parts must not make a
   // document with thousands of declarations trigger thousands of fetches.
-  const admittedRefCount = Math.min(uniqueRefs.length, MAX_RETAINED_FONT_FACES);
+  const maxFontBytes = scaleWasmByteCredit(HARD_MAX_EMBEDDED_FONT_BYTES, internalLimitScale);
+  const maxRetainedBytes = scaleInternalLimit(MAX_RETAINED_FONT_BYTES, internalLimitScale);
+  const admittedRefCount = Math.min(uniqueRefs.length, scaleInternalLimit(MAX_RETAINED_FONT_FACES, internalLimitScale));
   let resourceSkipped = uniqueRefs.length - admittedRefCount;
   for (let start = 0; start < admittedRefCount;
     start += MAX_CONCURRENT_FONT_OPERATIONS) {
@@ -148,8 +154,8 @@ export async function loadEmbeddedFonts(
       const ref = batch[index];
       const bytes = fetched[index];
       if (!bytes) continue;
-      if (!embeddedFontBytesAreWithinLimit(bytes)
-        || bytes.byteLength > MAX_RETAINED_FONT_BYTES - retainedBytes) {
+      if (!embeddedFontBytesAreWithinLimit(bytes, maxFontBytes)
+        || bytes.byteLength > maxRetainedBytes - retainedBytes) {
         resourceSkipped++;
         continue;
       }
@@ -256,7 +262,7 @@ export async function loadEmbeddedFonts(
   try {
     for (let start = 0; start < loadable.length; start += MAX_CONCURRENT_FONT_OPERATIONS) {
       const batch = loadable.slice(start, start + MAX_CONCURRENT_FONT_OPERATIONS);
-      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face))) {
+      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes)) {
         if (heldFaces.has(face)) unregisterEmbeddedFonts([face]);
         else { heldFaces.add(face); loadedFaces.push(face); }
       }

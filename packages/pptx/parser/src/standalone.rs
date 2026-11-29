@@ -58,6 +58,7 @@ pub fn parse_standalone_shape_part(
                         "limit": source.capacity(),
                         "observed": package.len(),
                         "configurable": false,
+                        "scalable": false,
                         "usage": ResourceUsage::default(),
                     }
                 }
@@ -154,7 +155,10 @@ fn standalone_xml_limits(zip: &mut PptxZip, xml: &str, part: Option<&str>) -> Re
             u64::from(MAX_XML_DEPTH) + 1,
         )?;
     }
-    let limit = pptx_internal_limits().xml_dom_complexity;
+    let limit = reporter.limit(
+        HardResourceLimitKind::XmlDomComplexity,
+        pptx_internal_limits().xml_dom_complexity,
+    );
     if xml_dom_complexity_exceeds(xml, limit) {
         reporter.observe_hard_limit(
             HardResourceLimitKind::XmlDomComplexity,

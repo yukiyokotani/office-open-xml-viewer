@@ -53,7 +53,7 @@ describe('worksheet retained resource measurements', () => {
       violation: {
         format: 'xlsx', operation: 'get-worksheet', resource, metric,
         ...(part === undefined ? {} : { part }),
-        limit: 10, observed: 11, configurable: true,
+        limit: 10, observed: 11, configurable: true, scalable: false,
         usage: {
           archiveEntryCount: 0, declaredInflatedBytes: 0,
           distinctInflatedBytes: 0, operationInflatedBytes: 0,

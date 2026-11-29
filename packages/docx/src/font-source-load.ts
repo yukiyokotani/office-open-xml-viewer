@@ -28,6 +28,7 @@ import {
   parseFieldFormatSwitch,
 } from '@silurus/ooxml-core';
 import { docxRenderedTextUsages } from './document-content.js';
+import { selectedNoteSeparatorStory, type InternalDocxDocumentModel } from './parser-model.js';
 import type { DocxFontFamilyPlan } from './font-demand-plan.js';
 import { servedFontLineMetrics } from './served-font-metrics.js';
 import type { DocxSourceFonts } from './source-font-metrics.js';
@@ -36,6 +37,7 @@ import type { DocxSourceFonts } from './source-font-metrics.js';
 // together, and only when sources are configured.
 export { completeDocxFontPresence, docxFontFamilyPlan } from './font-demand-plan.js';
 import { emphasisGlyph } from './layout/paragraph.js';
+import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
 import { LAYOUT_SYNTHESIZED_SCALARS } from './line-layout.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
 import type { DocxDocumentModel } from './types.js';
@@ -99,10 +101,27 @@ function docxSynthesizedPaint(doc: DocxDocumentModel): 'all' | { texts: string[]
   const literal: string[] = [];
   let verticalForms = false;
   let kashida = false;
-  const settings = (doc as { __noteLayoutSettings?: { footnoteNumberFormat?: string; endnoteNumberFormat?: string } })
-    .__noteLayoutSettings;
-  for (const format of [settings?.footnoteNumberFormat, settings?.endnoteNumberFormat]) {
+  const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
+  // Document- and section-wide note formats (a custom pattern is never ASCII
+  // by this check, so it demands every glyph).
+  for (const format of [
+    settings?.footnoteNumberFormat, settings?.endnoteNumberFormat,
+    ...(settings?.sectionNoteNumbering ?? []).flatMap((section) => [section.footnote?.format, section.endnote?.format]),
+  ]) {
     if (format !== undefined && !ASCII_NUMBER_FORMATS.has(format)) return 'all';
+  }
+  // Separator story text, and the marker measured as a zero-width text run.
+  for (const paragraph of [
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'separator') ?? [],
+    ...selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator') ?? [],
+  ]) {
+    for (const run of paragraph.runs ?? []) {
+      if (run.type === 'text') {
+        literal.push(isNoteSeparatorMarkerRun(run) ? '\u200b' : run.text);
+      }
+    }
   }
   const pending: unknown[] = [doc];
   const seen = new Set<object>();

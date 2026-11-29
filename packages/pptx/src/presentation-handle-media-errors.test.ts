@@ -198,7 +198,7 @@ describe('presentation media failure reporting', () => {
       stage: 'decompression', violation: {
         format: 'pptx', operation: 'extract-media', resource: 'archive-entry',
         metric: 'actual-inflated-bytes', part: 'ppt/media/clip.mp3',
-        limit: 1, observed: 2, configurable: true,
+        limit: 1, observed: 2, configurable: true, scalable: false,
         usage: { archiveEntryCount: 1, declaredInflatedBytes: 2,
           distinctInflatedBytes: 2, operationInflatedBytes: 2 },
       },
