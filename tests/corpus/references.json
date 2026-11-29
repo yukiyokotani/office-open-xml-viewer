@@ -527,6 +527,30 @@
     "source": "d4f2bf16379fcf431dd78a0664f46b3651bb795e2f327972aec657b2e06bd195",
     "pdf": "f3d40c45289ab4c1879be1c9624498dbb2c18fd49f1dd1d6307ef8630ef9ddd4"
   },
+  "docx-067-run-language-axes.mac.pdf": {
+    "source": "903695bbce33e0f2269fd75f8eec728b88da3d84232be57ec49d8f04002c0797",
+    "pdf": "7ebb6f8b38f05c8c959d8a3d3ce805a54b7b63f7e095b5bbdcc43958ac975544"
+  },
+  "docx-067-run-language-axes.win.pdf": {
+    "source": "903695bbce33e0f2269fd75f8eec728b88da3d84232be57ec49d8f04002c0797",
+    "pdf": "c606476843d53982b9ea7c65e7ff0693a1f1ce1057bfd14b5e6f460c75990aa8"
+  },
+  "docx-068-run-language-clusters.mac.pdf": {
+    "source": "ec8b141262d00e23d2dd3f932883fa4b530e9621bd1e4ffaed8c967583b0369e",
+    "pdf": "54c6189e5d582d5dac52153e450befbb62e440009c6c1800786d9e6898f2d78c"
+  },
+  "docx-068-run-language-clusters.win.pdf": {
+    "source": "ec8b141262d00e23d2dd3f932883fa4b530e9621bd1e4ffaed8c967583b0369e",
+    "pdf": "d361d069ab609467d5e93549e860e5c2e2b802a26192c5189ee0b3ccf85c756f"
+  },
+  "docx-069-regional-han-variants.mac.pdf": {
+    "source": "f31e219cbcf767ebb3f62c59d423e38173b3e2624c182d622ce9fdbb2d6db5d3",
+    "pdf": "d87198ca14910583dae2b26c34466623603e050cbbfb9c85777b0f4ff3c230cd"
+  },
+  "docx-069-regional-han-variants.win.pdf": {
+    "source": "f31e219cbcf767ebb3f62c59d423e38173b3e2624c182d622ce9fdbb2d6db5d3",
+    "pdf": "0b47fa86770658c985f5d28e73f41e62dc200c526521c0985d5ea58ec8fbc618"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
