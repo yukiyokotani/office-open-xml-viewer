@@ -3328,6 +3328,17 @@ function openConcreteBodyLayoutSession(
     flowRegistrySnapshot(): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
       return bodyFlowRegistrySnapshot(sessionDependencies);
     },
+    checkpointFlowRegistries() {
+      const { floatRegistry, drawingCollisionRegistry } = sessionState;
+      const length = state.floats.length;
+      const sequence = state.floatParaSeq;
+      return () => {
+        state.floats.length = length;
+        state.floatParaSeq = sequence;
+        sessionState.floatRegistry = floatRegistry;
+        sessionState.drawingCollisionRegistry = drawingCollisionRegistry;
+      };
+    },
     commitFlowRegistryDelta(
       delta: Parameters<NonNullable<BodyLayoutSession['commitFlowRegistryDelta']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['commitFlowRegistryDelta']>> {

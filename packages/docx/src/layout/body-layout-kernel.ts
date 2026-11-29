@@ -358,6 +358,8 @@ export interface BodyLayoutSession {
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
+  /** Undo tentative float and collision registrations when admission changes region. */
+  checkpointFlowRegistries?(): () => void;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
 }
 

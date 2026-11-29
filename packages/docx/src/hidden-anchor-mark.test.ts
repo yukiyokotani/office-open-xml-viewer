@@ -34,7 +34,7 @@ function observe(content: string, properties = '', inCell = false, vanish = true
 
 /** The layout of the given body paragraphs, in one table cell when `inCell`,
  * on a page `pageHeightTwips` tall with 72 pt top and bottom margins. */
-function layoutParagraphs(paragraphs: string, inCell = false, pageHeightTwips = 15840) {
+function layoutParagraphs(paragraphs: string, inCell = false, pageHeightTwips = 15840, columns = 1) {
   const body = inCell
     ? '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${paragraphs}</w:tc></w:tr></w:tbl><w:p/>`
@@ -53,7 +53,8 @@ function layoutParagraphs(paragraphs: string, inCell = false, pageHeightTwips = 
       + 'Target="https://example.invalid/picture.png" TargetMode="External"/></Relationships>')],
     ['word/numbering.xml', encode(NUMBERING)],
     ['word/document.xml', encode(`<w:document ${NS} ${WP}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="${pageHeightTwips}"/>`
-      + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>')],
+      + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/>'
+      + `<w:cols w:num="${columns}"/></w:sectPr></w:body></w:document>`)],
   ]));
   const archive = new DocxArchive(bytes);
   let parsed;
@@ -181,14 +182,19 @@ describe('a vanished paragraph mark that anchors only a floating picture whose i
   });
 });
 
-describe('a vanished float-only mark in a table cell split across pages', () => {
-  it('moves with the following paragraph and carries its drawing onto that fragment', () => {
-    const rect = VML_RECT.replace('margin-top:300pt', 'margin-top:80pt');
+describe('a vanished float-only mark at a page boundary', () => {
+  it.each([
+    { host: 'cell', relative: 'page' },
+    { host: 'body', relative: 'page' },
+    { host: 'body', relative: 'text' },
+  ])('moves its $relative-relative drawing with the following $host paragraph', ({ host, relative }) => {
+    const rect = VML_RECT.replace('margin-top:300pt', 'margin-top:80pt')
+      .replace('vertical-relative:page', `vertical-relative:${relative}`);
     const layout = layoutParagraphs(
       '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="840" w:lineRule="exact"/></w:pPr><w:r><w:t>First</w:t></w:r></w:p>'
       + `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:vanish/></w:rPr></w:pPr>${rect}</w:p>`
       + '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:t>After</w:t></w:r></w:p>',
-      true,
+      host === 'cell',
       3800,
     );
     const pageOf = (text: string) => layout.pages.findIndex((_page, index) => (
@@ -198,5 +204,33 @@ describe('a vanished float-only mark in a table cell split across pages', () => 
     expect(pageOf('First')).toBe(0);
     expect(pageOf('After')).toBe(1);
     expect(drawingsOn.slice(0, 2)).toEqual([0, 1]);
+    if (host === 'body') {
+      const drawing = layout.pages[1]!.layers.paintOrder.find((entry) => entry.kind === 'drawing');
+      expect(drawing?.node.inkBounds.yPt).toBe(relative === 'page' ? 80 : 72 + 80);
+    }
+  });
+});
+
+describe('a vanished body mark before a keep-with-next paragraph', () => {
+  it.each([1, 2])('moves both marks to the admitted region with %i column(s)', (columns) => {
+    const paragraph = (text: string, lineTwips: number, keep = '') =>
+      `<w:p><w:pPr>${keep}<w:spacing w:before="0" w:after="0" w:line="${lineTwips}" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+    const rect = VML_RECT.replace('margin-top:300pt', 'margin-top:80pt')
+      .replace('vertical-relative:page', 'vertical-relative:text');
+    const mark = `<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>${rect}</w:p>`;
+    // 26 pt remain after First. After fits alone, but the 30 pt keep set moves.
+    const layout = layoutParagraphs(paragraph('First', 400) + mark + mark
+      + paragraph('After', 300, '<w:keepNext/>') + paragraph('Last', 300), false, 3800, columns);
+    const entries = layout.pages.flatMap((page) => page.layers.paintOrder);
+    const regionOf = (text: string) => entries.find((entry) => entry.kind === 'node'
+      && entry.node.kind === 'paragraph' && entry.node.lines.some((line) =>
+        line.placements.some((placement) => placement.kind === 'text' && placement.text === text)))?.flowDomainId;
+    const destination = regionOf('After');
+    expect(destination).toBeDefined();
+    expect(destination).not.toBe(regionOf('First'));
+    expect(regionOf('Last')).toBe(destination);
+    expect(layout.pages).toHaveLength(columns === 1 ? 2 : 1);
+    expect(entries.filter((entry) => entry.kind === 'drawing').map((drawing) => drawing.flowDomainId))
+      .toEqual([destination, destination]);
   });
 });

@@ -1377,6 +1377,11 @@ function* paginateBodyPassSteps(
     const anchors: Array<Readonly<{
       kind: 'drawing'; occurrenceId: string; paragraphSource: SourceRef;
     }>> = [];
+    for (const mark of pendingMarks) {
+      mark.pageOwnedAnchorOccurrenceIds?.forEach((occurrenceId) => anchors.push(
+        Object.freeze({ kind: 'drawing', occurrenceId, paragraphSource: mark.source }),
+      ));
+    }
     for (let index = startIndex; index < input.sequence.length; index += 1) {
       const entry = input.sequence[index]!;
       if (entry.kind === 'authored-break' && entry.break !== 'column') break;
@@ -1541,6 +1546,7 @@ function* paginateBodyPassSteps(
       noteProgress.assertProgress();
       throw new Error(`Document page budget exceeded (${MAX_BODY_LAYOUT_PAGES} pages)`);
     }
+    if (transition.events.length > 0) discardPendingMarkLayouts();
     const previousPageIndex = state.flow.pageIndex;
     if (transition.state.pageIndex !== previousPageIndex) {
       beforeNotePageClose();
@@ -2459,18 +2465,76 @@ function* paginateBodyPassSteps(
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};
-  const acceptPageNode = (...args: Parameters<typeof acceptNode>): BodyPaginationState => {
+  const retainPageNode = (...args: Parameters<typeof acceptNode>): BodyPaginationState => {
     if (canRecoverOnPage) pageAcceptances.push(bodyOccurrenceKey(args[2], acquisitionLocation(args[0]).flowDomainId, args[4]));
     noteProgress.chargePageSequenceCopy(args[0].pages.length);
     const accepted = acceptNode(...args);
     noteProgress.retain(args[1]);
     return accepted;
   };
+  // WORD_ANCHOR_HOST_NO_LINE_METRIC: stage ordinary flowless marks in source
+  // order. Their wrap and collision geometry participates in admission, but
+  // their occurrences belong to the region that accepts the following block.
+  let pendingMarks: BodyParagraphSourceInput[] = [];
+  const pendingLayouts: ParagraphLayout[] = [];
+  let markCursorPt = 0;
+  let undoMarkRegistrations: (() => void) | undefined;
+  const discardPendingMarkLayouts = () => {
+    undoMarkRegistrations?.();
+    undoMarkRegistrations = undefined;
+    pendingLayouts.length = 0;
+  };
+  const stageMark = (acquired: ReturnType<BodyLayoutSession['measureParagraph']>) => {
+    if (!pendingLayouts.length) markCursorPt = state.flow.cursorBlockPt;
+    pendingLayouts.push(acquired.layout);
+    const delta = acquired.flowRegistryDelta && paragraphFlowRegistryDeltaForAcceptedFragment(
+      acquired.flowRegistryDelta, acquired.layout,
+    );
+    if (delta) {
+      if (!session.checkpointFlowRegistries) throw new Error('Tentative drawings require registry rollback');
+      undoMarkRegistrations ??= session.checkpointFlowRegistries();
+      session.commitFlowRegistryDelta(delta);
+    }
+  };
+  function* acquirePendingMarks(entryIndex: number): Generator<number, void, void> {
+    while (pendingLayouts.length < pendingMarks.length) {
+      const block = pendingMarks[pendingLayouts.length]!;
+      const location = acquisitionLocation(state);
+      const acquired = session.measureParagraph({
+        input: block, location, availableInlineExtentPt: location.availableBounds.widthPt,
+        suppressSpaceBefore: true, continuation: { boundary: null },
+      });
+      if (deferredAnchorLineIndex(acquired.layout) !== undefined && pageCanGainSpaceByRelocating()) {
+        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
+        continue;
+      }
+      stageMark(acquired);
+    }
+  }
+  const commitPendingMarks = (target: BodyPaginationState): BodyPaginationState => {
+    if (!pendingMarks.length) return target;
+    if (pendingLayouts.length !== pendingMarks.length) throw new Error('Missing flowless mark acquisition');
+    // The successor may already have folded its spacing against the preceding
+    // paragraph. Place the marks at their own cursor and preserve its flow.
+    let staged = { ...target, flow: { ...target.flow, cursorBlockPt: markCursorPt } };
+    for (const layout of pendingLayouts) {
+      staged = retainPageNode(staged, layout, layout.source, 0, 'root', acceptedOccurrenceIds, allocations);
+    }
+    pendingMarks = [];
+    pendingLayouts.length = 0;
+    undoMarkRegistrations = undefined;
+    return { ...staged, flow: target.flow };
+  };
+  const acceptPageNode = (...args: Parameters<typeof acceptNode>): BodyPaginationState => {
+    args[0] = commitPendingMarks(args[0]);
+    return retainPageNode(...args);
+  };
   capturePageCheckpoint = (nextEntryIndex) => {
     if (!canRecoverOnPage) return;
     const current = currentEntryResume();
     const resume: PageEntryResume = current.entryIndex === nextEntryIndex ? current
       : { kind: 'entry', entryIndex: nextEntryIndex };
+    const savedMarks = pendingMarks.slice();
     const savedState = state;
     const savedPrevious = previousParagraph;
     const savedPendingFrame = pendingFrameRun;
@@ -2515,6 +2579,9 @@ function* paginateBodyPassSteps(
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
       deferralPage = -1; appliedDeferralKeys.clear();
       terminalDiagnostic = null;
+      pendingMarks = savedMarks.slice();
+      pendingLayouts.length = 0;
+      undoMarkRegistrations = undefined;
       state = savedState;
       return resume;
     };
@@ -2731,6 +2798,11 @@ function* paginateBodyPassSteps(
       continue;
     }
     if (entry.kind === 'begin-section') {
+      // A trailing mark belongs to its own section.
+      if (pendingMarks.length) {
+        yield* acquirePendingMarks(entryIndex);
+        state = commitPendingMarks(state);
+      }
       previousParagraph = null;
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);
       const incomingWritingMode = sectionWritingMode(
@@ -2857,6 +2929,7 @@ function* paginateBodyPassSteps(
       // Whether the flow region held content before a flowless mark.
       let regionHadContent = state.flow.pageHasContent;
       while (cursor) {
+        if (pendingLayouts.length < pendingMarks.length) yield* acquirePendingMarks(entryIndex);
         const fragmentStartKey = paragraphFragmentStartKey(cursor);
         let location = acquisitionLocation(state);
         regionHadContent = state.flow.pageHasContent;
@@ -3245,6 +3318,15 @@ function* paginateBodyPassSteps(
           continue;
         }
         if (!selected.fragment) throw new Error('Paragraph acquisition made no progress');
+        if (block.vanishedMark) {
+          // An ordinary vanished mark has one indivisible, zero-advance
+          // fragment. The pre-break callout and shared-frame paths above
+          // already own the placements governed by those rules.
+          pendingMarks.push(block);
+          stageMark(acquired);
+          cursor = null;
+          continue;
+        }
         // Commit exactly the plan objects charged during selection, taken
         // against the pre-acceptance page state; plans of rejected later
         // reference lines are never committed.
@@ -3353,6 +3435,7 @@ function* paginateBodyPassSteps(
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
       while (!complete) {
+        if (pendingLayouts.length < pendingMarks.length) yield* acquirePendingMarks(entryIndex);
         const fragmentStartKey = tableFragmentStartKey(cursor);
         const location = acquisitionLocation(state);
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
@@ -3616,7 +3699,13 @@ function* paginateBodyPassSteps(
     }
     session.moveAcquisitionCursor(acquisitionLocation(state));
   }
-      if (terminalDiagnostic === null) beforeNotePageClose();
+      if (terminalDiagnostic === null) {
+        if (pendingMarks.length) {
+          yield* acquirePendingMarks(input.sequence.length);
+          state = commitPendingMarks(state);
+        }
+        beforeNotePageClose();
+      }
       break;
     } catch (error) {
       const capacityRecovery = error instanceof NoteOverflowRecoveryRequired
