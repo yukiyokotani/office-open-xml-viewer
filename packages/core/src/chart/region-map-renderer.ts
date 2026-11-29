@@ -1,3 +1,4 @@
+import { localizedCategoryText } from './chart-number-format.js';
 import { rgbToHsl, hslToRgb } from '../shape/color-space.js';
 import type {
   ChartModel,
@@ -470,9 +471,13 @@ export function renderRegionMapChart(
       const bounds = feature ? featureBounds.get(feature) : undefined;
       if (!feature || !bounds || !row.label) continue;
       const point = canvasPoint(feature.l);
-      const fits = measureAuthoredTextWidth(ctx, row.label) <= Math.max(0, bounds.maxX - bounds.minX - 4);
+      // The geographic lookup above keys on the label as stored; what is
+      // measured and painted follows the label list's provenance
+      // (`chart.categories` mirrors the row labels).
+      const label = localizedCategoryText(row.label, chart.categoriesNumeric);
+      const fits = measureAuthoredTextWidth(ctx, label) <= Math.max(0, bounds.maxX - bounds.minX - 4);
       if (map.regionLabelLayout === 'showAll' || fits) {
-        fillAuthoredText(ctx, row.label, point.x, point.y, axisLabelLineHeightPx(regionLabelFontPx));
+        fillAuthoredText(ctx, label, point.x, point.y, axisLabelLineHeightPx(regionLabelFontPx));
       }
     }
   }

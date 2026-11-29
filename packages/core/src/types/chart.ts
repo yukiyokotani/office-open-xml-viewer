@@ -138,6 +138,14 @@ export interface ChartSeries {
    * `ChartModel.categories` as X.
    */
   categories?: string[] | null;
+  /** Provenance of this series' own `categories`, as
+   *  `ChartModel.categoriesNumeric` is for the shared list; it never applies
+   *  to text taken from another list. Only a series with NO `categories` of
+   *  its own (it shares the shared list by formula) uses this field for the
+   *  shared list instead: `false` opts it out of the shared flag (its own
+   *  source is a hierarchy) and `true` opts it in (it is numeric, the first
+   *  series a hierarchy). */
+  categoriesNumeric?: boolean;
   /** Bubble-only provenance for a string-backed `<c:xVal>` source. Excel
    * exposes such a lone bubble series as one legend entry per point while a
    * numeric X source keeps the ordinary one-entry-per-series legend. */
@@ -852,6 +860,20 @@ export interface ChartModel {
    * of its category span.
    */
   categoryLevels?: string[][] | null;
+  /**
+   * Provenance of `categories`, which holds numbers and text alike as
+   * strings: `true` when every non-empty label is the invariant text of a
+   * number (a `c:numCache` / `c:numLit` point, or a numeric worksheet cell
+   * of a live `c:*Ref` / formula-only `cx:strDim type="cat"` reference) and
+   * at least one carries a decimal point. Its only use is painting that `.`
+   * as the host locale's decimal separator where the label is drawn without
+   * a number format (`localizedCategoryText`); it selects neither text nor
+   * format. Absent: text (authored strings included), a range mixing text
+   * and number cells, a hierarchy, or nothing to repaint. It also describes
+   * the structured ChartEx labels this list mirrors: `chartexBox.categories`,
+   * and the single-label row paths of a one-level sunburst or treemap.
+   */
+  categoriesNumeric?: boolean;
   series: ChartSeries[];
   /** Ordered classic chart groups. Absent keeps legacy public models on the
    * existing single-family compatibility path. */

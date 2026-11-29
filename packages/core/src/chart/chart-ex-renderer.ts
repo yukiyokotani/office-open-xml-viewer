@@ -24,7 +24,8 @@ import {
 import { niceStep, planLinearValueAxis } from './axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from './axis-style.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
-import { formatCategoryLabel } from './chart-number-format.js';
+import { formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
+import { extendDerivedCategories } from './derived-category-labels.js';
 import { resolveCategoryGapWidthPercent } from './category-spacing.js';
 import { planHistogramBins } from './histogram-binning.js';
 import {
@@ -383,8 +384,10 @@ function renderHistogramChart(
   renderBarChart(ctx, chartExDelegateModel(chart, {
     chartType: 'clusteredBar',
     categories: plan.categories,
+    // Bin labels are generated text, not the source's category list.
+    categoriesNumeric: undefined,
     // Counts never inherit the value dimension's bin-edge format.
-    series: [{ ...source, categories: undefined, values: plan.counts, valFormatCode: null }],
+    series: [{ ...source, categories: undefined, categoriesNumeric: undefined, values: plan.counts, valFormatCode: null }],
   }), rect, ptToPx, { gapPolicy: 'chartex' }, shapeRotationDeg);
 }
 
@@ -482,7 +485,7 @@ function renderWaterfallChart(
   const wrappedCategories = cats.slice(0, n).map(category =>
     wrapMeasuredText(
       ctx,
-      formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+      formatCategoryLabelText(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, chart.categoriesNumeric),
       Math.max(1, estimatedSlotW - 8),
     )
   );
@@ -594,9 +597,10 @@ function renderWaterfallChart(
         ctx.beginPath(); ctx.moveTo(px0, gy); ctx.lineTo(px0 + pw, gy); ctx.stroke();
         if (valGridline.dash.length > 0) ctx.setLineDash(previousDash);
       }
-      // Locale-independent §18.8.30 formatting (honoring `<c:valAx><c:numFmt>`),
-      // matching the other renderers — `toLocaleString()` grouped by the
-      // viewer's OS locale, so the same chart read differently across machines.
+      // §18.8.30 formatting (honoring `<c:valAx><c:numFmt>`), matching the
+      // other renderers: the code's `.`/`,` paint the host decimal and group
+      // separators (number-symbols.ts), not `toLocaleString()`'s whole
+      // locale-specific number shape.
       if (valueTickLabelsVisible) {
         fillAuthoredText(
           ctx,
@@ -738,7 +742,7 @@ function renderWaterfallChart(
 
     const rawVal = bar.hasValue ? vals[i] as number : 0;
     const label = resolveChartExLabel(
-      chart, series, i, cats[i] ?? '', rawVal,
+      chart, series, i, localizedCategoryText(cats[i] ?? '', chart.categoriesNumeric), rawVal,
       { visible: chart.showDataLabels, showVal: true, showCatName: false },
       labelOverrides,
       !bar.hasValue,
@@ -759,7 +763,7 @@ function renderWaterfallChart(
       ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${dataLabelBold ? 'bold ' : ''}${dataLabelFontPx}px ${dataLabelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        label.text,
+        label.source,
         {
           kind: 'bar',
           rect: { x: bx, y: yTop, w: barW, h: bh },
@@ -881,7 +885,9 @@ function renderFunnelChart(
   let labelW = 0;
   if (!chart.catAxisHidden) {
     for (let index = 0; index < Math.min(n, chart.categories.length); index++) {
-      labelW = Math.max(labelW, measureAuthoredTextWidth(ctx, chart.categories[index]));
+      labelW = Math.max(labelW, measureAuthoredTextWidth(
+        ctx, localizedCategoryText(chart.categories[index], chart.categoriesNumeric),
+      ));
     }
     if (chart.categories.length > 0) labelW += 10;
   }
@@ -944,7 +950,9 @@ function renderFunnelChart(
       { x: bx, y: by, w: barW, h: barH }, ptToPx, paintBody,
     );
     else paintBody(ctx);
-    const category = chart.categories[index];
+    const rawCategory = chart.categories[index];
+    const category = rawCategory == null
+      ? rawCategory : localizedCategoryText(rawCategory, chart.categoriesNumeric);
     if (!chart.catAxisHidden && category != null) {
       ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#595959';
       ctx.textAlign = 'right';
@@ -965,7 +973,7 @@ function renderFunnelChart(
       ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${label.fontBold ? 'bold ' : ''}${fontPx}px ${labelFont}`;
       drawBoundedDataLabelText(
         ctx,
-        label.text,
+        label.source,
         {
           kind: 'bar',
           rect: { x: bx, y: by, w: barW, h: barH },
@@ -1020,6 +1028,7 @@ function renderParetoLineChart(
   // and their cumulative line are reordered together.
   const layout = planParetoLayout(source, chart.categories, {
     sortDescending: chart.chartexParetoSortDescending ?? false,
+    chartCategoriesNumeric: chart.categoriesNumeric,
   });
   if (layout.points.length === 0) return;
   const styleIndex = chartExSeriesFormatIndex(source, 0);
@@ -1038,7 +1047,8 @@ function renderParetoLineChart(
   renderLineChart(ctx, chartExDelegateModel(chart, {
     chartType: 'line',
     categories: chart.chartexParetoFlatEndpoint
-      ? [...layout.categories, ''] : layout.categories,
+      ? extendDerivedCategories(layout.categories, '') : layout.categories,
+    categoriesNumeric: layout.categoriesNumeric,
     series: [{
       ...layout.series,
       values: chart.chartexParetoFlatEndpoint
@@ -1121,6 +1131,7 @@ function renderParetoChart(
     chart.categories, {
       sortDescending: chart.chartexParetoSortDescending ?? true,
       keepUnvaluedCategories: true,
+      chartCategoriesNumeric: chart.categoriesNumeric,
     },
   ));
   const ownerLayout = layouts[ownerIndex]!;
@@ -1139,6 +1150,7 @@ function renderParetoChart(
     name: authoredLine?.name || 'Cumulative %',
     values: ownerLayout.series.values,
     categories: firstLayout.categories,
+    categoriesNumeric: firstLayout.categoriesNumeric,
     color: authoredLine?.color
       ?? chartExStyleColor(chart, chart.chartexDataPointLineStyle, 'line', lineStyleIndex, 1)
       ?? owner.lineColor
@@ -1152,7 +1164,8 @@ function renderParetoChart(
   renderBarChart(ctx, chartExDelegateModel(chart, {
     chartType: 'clusteredBar',
     categories: appendFlatEndpoint
-      ? [...firstLayout.categories, ''] : firstLayout.categories,
+      ? extendDerivedCategories(firstLayout.categories, '') : firstLayout.categories,
+    categoriesNumeric: firstLayout.categoriesNumeric,
     series: [
       ...layouts.map(layout => ({
         ...layout.orderedSeries,
@@ -1803,7 +1816,8 @@ function renderBoxWhiskerChart(
       ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#595959';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      const label = cats[ci];
+      // `chart.categories` mirrors `box.categories`, and so does its provenance.
+      const label = localizedCategoryText(cats[ci], chart.categoriesNumeric);
       fillAuthoredText(ctx, label, categoryCenterX, py0 + ph + catTickLabelGap, axisLabelLineHeightPx(catFontPx));
     }
   }
@@ -1877,7 +1891,7 @@ function renderSunburstChart(
     rejectOversizedCanvasChart(ctx, r, MAX_CANVAS_CHART_POINTS + 1);
     return;
   }
-  const root = buildSunburstTree(sb.rows);
+  const root = buildSunburstTree(sb.rows, false, chart.categoriesNumeric);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const labelOverrides = indexPointOverrides(series?.dataLabelOverrides);
@@ -2013,7 +2027,7 @@ function renderSunburstChart(
         labelOverrides,
       );
       if (!label) continue;
-      const labelText = label.text;
+      const labelText = label.source;
       const nodeLabelPx = chartTextFontSizePx(label.fontSizeHpt, ptToPx) ?? labelPx;
       const nodeLabelColor = label.fontColor ? `#${label.fontColor}` : labelColor;
       const nodeLabelFont = label.fontFace
@@ -2213,7 +2227,7 @@ function renderTreemapChart(
   }
   // A treemap data point remains a distinct tile even when its terminal label
   // repeats. Only parent path components are grouping keys.
-  const root = buildSunburstTree(treemap.rows, true);
+  const root = buildSunburstTree(treemap.rows, true, chart.categoriesNumeric);
   if (root.layoutWeight <= 0 || root.children.length === 0) return;
   const series = chart.series[0];
   const legendPaints = root.children.map(node =>
@@ -2352,7 +2366,7 @@ function renderTreemapChart(
         const parentPosition = labelOverride?.position ?? 'inBase';
         drawBoundedDataLabelText(
           ctx,
-          parentLabel.text,
+          parentLabel.source,
           parentLabel.manualLayout
             ? { kind: 'point', x: tile.x + tile.w / 2, y: tile.y + tile.h / 2, position: parentPosition }
             : { kind: 'box', rect: automaticBounds, position: parentPosition },
@@ -2425,7 +2439,7 @@ function renderTreemapChart(
       : (leafLabel.position ?? 'ctr');
     drawBoundedDataLabelText(
       ctx,
-      leafLabel.text,
+      leafLabel.source,
       leafLabel.manualLayout
         ? { kind: 'point', x: tile.x + tile.w / 2, y: tile.y + tile.h / 2, position: leafPosition }
         : { kind: 'box', rect: automaticBounds, position: leafPosition },
@@ -2509,6 +2523,7 @@ export function renderChartExChart(
         ? columns.map(series => planParetoLayout(series, chart.categories, {
           sortDescending: true,
           keepUnvaluedCategories: true,
+          chartCategoriesNumeric: chart.categoriesNumeric,
         }).orderedSeries)
         : columns;
       const axisOnlyLine: ChartSeries[] = chart.chartexShowUnpairedPercentageAxis && ordered[0]
@@ -2519,6 +2534,8 @@ export function renderChartExChart(
         ctx,
         chartExDelegateModel(chart, { chartType: 'clusteredBar',
           categories: ordered[0]?.categories ?? chart.categories,
+          categoriesNumeric: ordered[0]?.categories != null
+            ? ordered[0].categoriesNumeric : chart.categoriesNumeric,
           series: [...ordered, ...axisOnlyLine],
           secondaryValAxis: axisOnlyLine.length > 0
             ? chartExPercentageAxis(chart) : chart.secondaryValAxis }),

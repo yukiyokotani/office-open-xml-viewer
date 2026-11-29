@@ -461,6 +461,21 @@ pub struct ChartModel {
     pub category_source_hidden: Option<Vec<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_levels: Option<Vec<Vec<String>>>,
+    /// Provenance of `categories`, which projects numbers and text alike
+    /// into strings: `Some(true)` when every non-empty label is the
+    /// invariant text of a number (a `<c:numCache>` / `<c:numLit>` point, or
+    /// a numeric worksheet cell of a live `<c:*Ref>` / formula-only
+    /// `<cx:strDim type="cat">` reference) and at least one carries a decimal
+    /// point. Its only use is painting that `.` as the host locale's decimal
+    /// separator where the label is drawn without a number format; it
+    /// selects neither text nor format. Absent: text (authored strings
+    /// included), a range mixing text and number cells, a hierarchy
+    /// (`multiLvlStrRef`, several `<cx:lvl>`), or nothing to repaint. It also
+    /// describes the structured ChartEx labels this list mirrors:
+    /// `chartex_box.categories`, and the single-label row paths of a
+    /// one-level sunburst or treemap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories_numeric: Option<bool>,
     pub series: Vec<ChartSeries>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plot_groups: Option<Vec<ChartPlotGroup>>,
@@ -1676,6 +1691,16 @@ pub struct ChartSeries {
     pub use_secondary_axis: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
+    /// Provenance of this series' own `categories`, as
+    /// `ChartModel::categories_numeric` is for the shared list; it never
+    /// applies to text taken from another list. Only a series with no
+    /// `categories` of its own (it shares the shared list by formula) uses
+    /// this field for the shared list instead: its source can differ in
+    /// kind, so `Some(false)` opts it out of the shared flag (a hierarchy
+    /// over numeric cells) and `Some(true)` opts it in (numeric, the first
+    /// series a hierarchy). The parser emits those only without `categories`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories_numeric: Option<bool>,
     /// Bubble-only source provenance. A string-backed `<c:xVal>` has distinct
     /// Office legend semantics from a numeric X source.
     #[serde(default, skip_serializing_if = "Option::is_none")]

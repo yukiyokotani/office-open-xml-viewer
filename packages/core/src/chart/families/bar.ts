@@ -37,7 +37,8 @@ import {
 } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { formatCategoryLabel } from '../chart-number-format.js';
+import { formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
+import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import {
   categoryLabelAnchorFraction,
@@ -85,7 +86,7 @@ import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
-import { chartCategories } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -195,8 +196,31 @@ export function renderBarChart(
   const secondaryCategories = secondaryBarSeries[0]?.categories?.length
     ? secondaryBarSeries[0].categories
     : chart.categories;
+  const secondaryCategoriesNumeric = secondaryBarSeries[0]?.categories?.length
+    ? secondaryBarSeries[0].categoriesNumeric
+    : sharedCategoriesNumeric(chart.categoriesNumeric, secondaryBarSeries[0]);
 
   const cats = chartCategories(chart);
+  const catsNumeric = chartCategoriesNumeric(chart);
+  // Per label: a list a ChartEx delegate assembled from several sources keeps
+  // each label's own provenance (derived-category-labels.ts).
+  const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
+  // A point label's category: the series' own entry, else the chart's, with
+  // the provenance of whichever list supplied it.
+  const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
+    const own = series.categories?.[index];
+    // A derived list (histogram bin labels) also carries the positions of
+    // the separators its labels were generated with.
+    return own != null
+      ? withDerivedHeldBreaks(series.categories!, index, {
+        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index)),
+        heldBreaks: [],
+      })
+      : withDerivedHeldBreaks(cats, index, {
+        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(chart, cats, catNumericAt(index), series)),
+        heldBreaks: [],
+      });
+  };
   const n = cats.length;
   if (n === 0) return;
   const barGroups = new Map<string, ChartSeries[]>();
@@ -423,7 +447,7 @@ export function renderBarChart(
   const secondaryCatLabelBandH = secondaryCat && !secondaryCat.hidden
     && secondaryCat.tickLabelPos !== 'none'
     ? secondaryCatFontPx
-      + secondaryCategoryLabelExtraH(secondaryCategories, secondaryCat, chart, secondaryCatFontPx)
+      + secondaryCategoryLabelExtraH(secondaryCategories, secondaryCat, chart, secondaryCatFontPx, secondaryCategoriesNumeric)
       + categoryLabelOffsetPx(
         categoryTickLabelGapPx(secondaryCatFontPx),
         secondaryCat.labelOffsetPercent,
@@ -462,10 +486,10 @@ export function renderBarChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
-    for (const category of cats) {
+    for (const [categoryIndex, category] of cats.entries()) {
       horizontalCategoryLabelBandW = Math.max(
         horizontalCategoryLabelBandW,
-        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors)),
+        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catNumericAt(categoryIndex))),
       );
     }
     ctx.restore();
@@ -986,25 +1010,28 @@ export function renderBarChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
-    for (const category of cats) {
-      const formattedCategory = formatCategoryLabel(
+    for (const [categoryIndex, category] of cats.entries()) {
+      // Wrapping gets the label with the positions of its generated group
+      // separators, so a grouped number is not split at them.
+      const label = withDerivedHeldBreaks(cats, categoryIndex, formatCategoryLabelText(
         category,
         chart.catAxisFormatCode,
         chart.date1904,
         chart.catAxisFormatDivisors,
-      );
+        catNumericAt(categoryIndex),
+      ));
       wrappedColumnCategories.push(wrapMeasuredText(
         ctx,
-        formattedCategory,
+        label,
         Math.max(1, slotW),
-        numericCategoryMetricTolerance(formattedCategory, wrapFontPx),
+        numericCategoryMetricTolerance(label, wrapFontPx),
       ));
     }
     ctx.restore();
     const maxLines = Math.max(1, ...wrappedColumnCategories.map(lines => lines.length));
     if (maxLines > 1) innerCategoryExtraH = (maxLines - 1) * (wrapFontPx + 2);
     innerAuthoredExtraH = authoredExtraLinesHeight(
-      cats.map(category => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors)),
+      cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catNumericAt(categoryIndex))),
       axisLabelLineHeightPx(wrapFontPx),
     );
   } else if (!tableOwnsCategoryLabels && !isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
@@ -1015,9 +1042,9 @@ export function renderBarChart(
       : Math.max(8, Math.min(11, (pw / n) * 0.5));
     const labels = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick =>
-        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
-      : cats.map(category =>
-        formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors));
+        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC))
+      : cats.map((category, categoryIndex) =>
+        formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catNumericAt(categoryIndex)));
     innerCategoryExtraH = authoredExtraLinesHeight(
       labels,
       axisLabelLineHeightPx(labelFontPx),
@@ -1714,7 +1741,7 @@ export function renderBarChart(
         }
         const seriesLabels = s.seriesDataLabels;
         const label = resolveChartExLabel(
-          chart, s, ci, s.categories?.[ci] ?? cats[ci] ?? '', raw,
+          chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
             showVal: chart.showDataLabels && !isPercentGroup,
@@ -1748,7 +1775,7 @@ export function renderBarChart(
           // inside the helper) use the bar's HEIGHT instead of its width,
           // pushing data labels far to the right of the bar.
           drawBarDataLabel(
-            ctx, label.text,
+            ctx, label.source,
             bx, by, barH, barW,
             'vertical',
             label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
@@ -1817,7 +1844,7 @@ export function renderBarChart(
         }
         const seriesLabels = s.seriesDataLabels;
         const label = resolveChartExLabel(
-          chart, s, ci, s.categories?.[ci] ?? cats[ci] ?? '', raw,
+          chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
             showVal: chart.showDataLabels && !isPercentGroup,
@@ -1840,7 +1867,7 @@ export function renderBarChart(
           );
           ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
           drawBarDataLabel(
-            ctx, label.text,
+            ctx, label.source,
             bx, by, barL, barW,
             'horizontal',
             label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
@@ -2037,14 +2064,14 @@ export function renderBarChart(
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, DATE_TICK_IS_NUMERIC),
         fraction: tick.fraction,
         categoryIndex: -1,
       }))
       : cats.map((category, categoryIndex) => ({
         // §21.2.2.71: a category-axis numFmt formats numeric-serial categories
         // (e.g. dateAx serials → real dates). No-op for string categories.
-        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors, catNumericAt(categoryIndex)),
         fraction: null,
         categoryIndex,
       }));
@@ -2469,6 +2496,7 @@ export function renderBarChart(
   if (secondaryCat && !isH) {
     drawSecondaryCategoryAxis(
       ctx, chart, secondaryCat, secondaryCategories, r, px0, py0, pw, ptToPx,
+      secondaryCategoriesNumeric,
     );
   }
 
@@ -2532,7 +2560,7 @@ export function renderBarChart(
  */
 export function drawBarDataLabel(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  text: ChartLabelSource,
   bx: number, by: number, barL: number, barW: number,
   orient: 'vertical' | 'horizontal',
   position: string | null,
@@ -2632,7 +2660,14 @@ function drawBarErrorBars(
  * a slightly wider fallback and otherwise split `10` into `1` / `0`. Permit a
  * small metric-only overhang for numeric tokens; ordinary text still obeys the
  * exact measured slot and genuinely over-wide numbers continue to wrap. */
-function numericCategoryMetricTolerance(text: string, fontPx: number): number {
+function numericCategoryMetricTolerance(label: ChartLabelText, fontPx: number): number {
+  // The rule classifies the label as en-US writes it: a generated group
+  // separator counts as `,` whatever symbol the host locale paints (fr-FR
+  // `1 234` is the same number token as `1,234`). The decimal separator needs
+  // no mapping: the rule accepts `.` and `,` alike. Width is still measured
+  // on the painted text.
+  let text = label.text;
+  for (const at of label.heldBreaks) text = `${text.slice(0, at)},${text.slice(at + 1)}`;
   return /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)%?$/.test(text)
     ? fontPx * 0.15
     : 0;

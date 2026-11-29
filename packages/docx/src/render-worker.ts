@@ -32,6 +32,7 @@ import {
 } from '@silurus/ooxml-core';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
+import { adoptMessageHostLocale } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
   HARD_MAX_RAW_PART_CACHE_BYTES,
@@ -80,6 +81,7 @@ import { hitTestSelectedDocxElementContext } from './element-context.js';
 import { documentRenderCapabilities } from './vertical-render-capability.js';
 import {
   renderWorkerLayoutMeta,
+  renderWorkerCommentAnchors,
   projectRenderWorkerLayoutMeta,
   type RenderWorkerReviewIndexInput,
 } from './render-worker-metadata.js';
@@ -198,6 +200,7 @@ const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteNormalLine |
 
 self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
   const req = e.data;
+  adoptMessageHostLocale(req);
   if (isWorkerSvgDecodeResponse(req)) {
     svgDecodeClient.accept(req);
     return;
@@ -693,7 +696,19 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         defaultCurrentDateMs: doc.defaultCurrentDateMs,
         textAdvances: textAdvanceLookupOf(doc.layoutServices),
       });
-      post({ type: 'runsCollected', id, runs });
+      // Read in the same turn as the runs, from the same retained layout.
+      const anchors = req.commentAnchors && reviewIndexInput
+        ? renderWorkerCommentAnchors(doc, reviewIndexInput, req.opts.currentDate, req.opts.showTrackedChanges === true)
+        : undefined;
+      post({
+        type: 'runsCollected',
+        id,
+        runs,
+        ...(anchors ? {
+          commentAnchorRanges: anchors.commentAnchorRanges ?? [],
+          commentAnchorPlacements: anchors.commentAnchorPlacements,
+        } : {}),
+      });
       return;
     }
     if (req.type === 'hitTestElement') {
