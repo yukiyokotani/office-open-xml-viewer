@@ -8,7 +8,7 @@ import type { ParagraphLayout } from './layout/types.js';
 // usWin boxes): coordinates are quantized to
 // 0.24pt. Expectations below are the measured nominal geometry, not Canvas
 // font boxes (the deliberately different stub cannot supply the Word rule).
-function render(font: string, size: number, spacing: LineSpacing, grid = false, hostSize?: number, mode = 15, underline = false, markSize = size, wrap = false, localAlias: boolean | 'provided' = false, decoratedLast = false, markCsFace?: string, numbered?: { markerSize: number; empty?: boolean }) {
+function render(font: string, size: number, spacing: LineSpacing, grid = false, hostSize?: number, mode = 15, underline = false, markSize = size, wrap = false, localAlias: boolean | 'provided' = false, decoratedLast = false, markCsFace?: string, numbered?: { markerSize: number; empty?: boolean; vertical?: boolean }) {
   let canvasFont = '';
   const context = {
     get font() { return canvasFont; }, set font(v: string) { canvasFont = v; },
@@ -53,6 +53,7 @@ function render(font: string, size: number, spacing: LineSpacing, grid = false, 
     section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginLeft: 72,
       marginRight: 72, marginBottom: 72, headerDistance: 36, footerDistance: 36,
       titlePage: false, evenAndOddHeaders: false,
+      ...(numbered?.vertical ? { textDirection: 'btLr' } : {}),
       ...(grid ? { docGridType: 'lines', docGridLinePitch: 20 } : {}) },
   } as DocxDocumentModel;
   const layout = layoutDocument(model, createLayoutServices(model, {
@@ -75,6 +76,14 @@ describe('Word specified spacing for numbered lines (#1884)', () => {
     const paragraph = render('Arial', 10, { rule: 'exact', value: 18, explicit: true },
       false, undefined, 15, false, 10, false, false, false, undefined, { markerSize: 10, empty });
     expect(paragraph.lines[0].baselinePt - paragraph.lines[0].bounds.yPt).toBeCloseTo(14.4, 10);
+  });
+
+  it('keeps the previous baseline for a large exact numbered mark in vertical flow', () => {
+    const paragraph = render('Uncatalogued Test Face', 10, { rule: 'exact', value: 40, explicit: true },
+      false, undefined, 15, false, 10, false, false, false, undefined, { markerSize: 30, empty: true, vertical: true });
+    const [line] = paragraph.lines;
+    expect(line!.advancePt).toBe(40);
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo((40 - 10) / 2 + 7, 8);
   });
 
   it.each([

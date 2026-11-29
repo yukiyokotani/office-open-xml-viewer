@@ -291,8 +291,8 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell) => ({
-        ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell)),
+      createCellState: (state, contentWidthPt, cell, rotatedCell) => ({
+        ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), rotatedCell),
         contentX: 0,
         contentW: contentWidthPt,
         y: 0,
@@ -2947,6 +2947,7 @@ function reacquireBodyTableBlock(
     ...withTableCellStory(
       tableCellOwnerState(state),
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
+      request.rotatedCell,
     ),
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,

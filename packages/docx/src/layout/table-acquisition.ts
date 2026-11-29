@@ -48,7 +48,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   layoutServices(state: State): LayoutServices | undefined;
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): readonly number[];
-  createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number]): State;
+  createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
+    rotatedCell: boolean): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -750,7 +751,8 @@ export function acquireRetainedTable<State>(
                 - (spacingInsets.startPt + spacingInsets.endPt)
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
-            createCellState: dependencies.createCellState,
+            createCellState: (state, width, sourceCell) =>
+              dependencies.createCellState(state, width, sourceCell, verticalMode !== undefined),
             acquireParagraph: (
               cellState,
               paragraph,

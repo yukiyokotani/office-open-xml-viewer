@@ -103,6 +103,10 @@ export function paragraphMeasurementEnvironment(
   if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {
     environment.closingPairRootSource = true;
   }
+  if (state.storyContext?.quarterTurned
+    || state.storyContext?.containers.some((container) => container.nonHorizontalFlow)) {
+    environment.nonHorizontalContainerFlow = true;
+  }
   if (state.storyContext?.story === 'body'
     && state.storyContext.containers.length === 0
     && state.storyContext.inlineObjectRunLeadingAdmitted === true) {

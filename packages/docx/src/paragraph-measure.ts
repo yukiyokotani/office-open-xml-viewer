@@ -67,6 +67,8 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   /** The paragraph is acquired in a section-logical frame that paint rotates
    * into a vertical physical page. This is independent of glyph orientation. */
   readonly verticalPageFrame?: boolean;
+  /** Text flows along a turned text box or cell independently of the section. */
+  readonly nonHorizontalContainerFlow?: true;
 }
 
 export interface TextMeasurer {
@@ -251,9 +253,17 @@ export function measureParagraph(
   // The controls are compatibility mode 15 without a grid; other classes keep
   // their path. An exact line's advance and baseline do not depend on the
   // marker (WORD_EXACT_LINE_BASELINE).
+  const lineSpacing = context.lineSpacing;
+  const exactMarkBaselinePt = lineSpacing?.rule === 'exact'
+    && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow
+    && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
+    ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
   const textMarkerAscentPt = !continuation && firstLinePictureMarkerHeightPt === undefined
     && compat.specifiedTextLineBoxMode15
     && !context.lineGrid.active && !context.hasRuby
+    // Outside the horizontal rule the earlier numbered-mark controls cover 12–30pt.
+    && !(exactMarkBaselinePt === undefined && lineSpacing?.rule === 'exact'
+      && (lineSpacing.value < 12 || lineSpacing.value > 30))
     ? environment.markOnlyTextMarkerAscentPt : undefined;
   const textMarkerMarkBelowBaselinePt = (advancePt: number, ascentPt: number, descentPt: number) => {
     const spacing = context.lineSpacing;
@@ -333,12 +343,6 @@ export function measureParagraph(
     // pins to the top of its box like a text line's
     // (WORD_AUTO_MULTIPLE_BASELINE_PIN). This is draw-only; pagination keeps
     // the centred trailing-mark metric below.
-    const lineSpacing = context.lineSpacing;
-    // WORD_EXACT_LINE_BASELINE covers Word documents' mark lines; another
-    // producer's line boxes (`libreOfficeLineBoxes`) keep their own split.
-    const exactMarkBaselinePt = environment.verticalPageFrame !== true
-      && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
-      ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
     const markPictureBaselineOffsetPt = firstLinePictureMarkerHeightPt !== undefined
       && lineSpacing?.rule === 'auto' && lineSpacing.value > 1
       && !context.hasRuby && !context.lineGrid.active
@@ -583,7 +587,7 @@ export function measureParagraph(
       const specified = specifiedParagraph
         ? specifiedTextLineMetrics(line, context, paragraph, compat,
             environment.verticalPageFrame === true, environment.paragraphMarkShapeInput,
-            markerRaisesBox ? markerNaturalPt : undefined)
+            markerRaisesBox ? markerNaturalPt : undefined, environment.nonHorizontalContainerFlow)
         : null;
       // WORD_PICTURE_BULLET_LINE_PARTICIPATION: a picture bullet that supplies
       // an East Asian line's ascent counts grid cells together with the

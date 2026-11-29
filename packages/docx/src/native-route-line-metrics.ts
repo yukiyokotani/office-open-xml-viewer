@@ -12,8 +12,7 @@ import { docxRenderedTextUsages } from './document-content.js';
 import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
-import { documentReferenceFontFormat } from './reference-font-line-metrics.js';
-import { producerDocumentSettings } from './parser-model.js';
+import type { DocxReferenceFormat } from './reference-font-line-metrics.js';
 
 /**
  * Line geometry of an absent authored face (LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX).
@@ -42,8 +41,8 @@ import { producerDocumentSettings } from './parser-model.js';
  * unclassified families and generic keywords (an unnamed face) decline for the
  * same reason. A declined route keeps the v0.88 Canvas-box behaviour.
  */
-export function docxNativeRoutePrimaryAdmitted(primaryFamily: string): boolean {
-  const profiles = findReferenceFontMetrics(primaryFamily, { format: 'docx' });
+export function docxNativeRoutePrimaryAdmitted(primaryFamily: string, format: DocxReferenceFormat): boolean {
+  const profiles = findReferenceFontMetrics(primaryFamily, { format: format ?? undefined });
   return profiles.length > 0 && profiles.every((profile) => profile.farEastCodePage === false);
 }
 
@@ -58,17 +57,12 @@ export function docxNativeRouteRequests(
 ): NativeRouteLineRequest[] {
   const requests = new Map<string, NativeRouteLineRequest>();
   const visited = new Set<string>();
-  const format = documentReferenceFontFormat(producerDocumentSettings(doc));
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,
     eastAsiaLanguage: string | undefined,
   ) => {
     const name = family?.trim();
     if (!name) return;
-    // A face catalogued only for Word documents is not admitted for another
-    // producer's lines (ReferenceFontMetricProfile.evidencedFormats).
-    if (!format && findReferenceFontMetrics(name).length === 0
-      && findReferenceFontMetrics(name, { format: 'docx' }).length > 0) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' as const : 'normal' as const;
     const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null]);
@@ -108,6 +102,7 @@ export function docxNativeRouteRequests(
 export async function measureDocxNativeRouteLines(
   requests: readonly NativeRouteLineRequest[],
   retainSentinels: boolean,
+  format: DocxReferenceFormat,
 ): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
@@ -115,7 +110,9 @@ export async function measureDocxNativeRouteLines(
   if (!faces) return { lines: requests.map(() => null), faces: [] };
   let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   try {
-    if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, docxNativeRoutePrimaryAdmitted);
+    if (requests.length > 0 && owner.body) {
+      lines = measureNativeRouteNormalLines(requests, owner, (family) => docxNativeRoutePrimaryAdmitted(family, format));
+    }
   } catch { /* Declined: Canvas boxes remain. */ }
   if (retainSentinels) return { lines, faces };
   unloadOfficeFontFallbacks(faces);
@@ -130,9 +127,10 @@ export async function measureDocxNativeRouteLines(
 export function admitDocxNativeRouteLines(
   lines: readonly (NativeRouteNormalLine | null)[],
   fontSet: FontFaceSet | null,
+  format: DocxReferenceFormat,
 ): Record<string, NativeRouteLineMetric> {
   const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null
-    && docxNativeRoutePrimaryAdmitted(line.primaryFamily));
+    && docxNativeRoutePrimaryAdmitted(line.primaryFamily, format));
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();
