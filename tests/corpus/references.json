@@ -688,12 +688,12 @@
     "pdf": "22f05de5103ea6116456fc8b10479c394d8bda91c7624e347c790cc4d2d960d7"
   },
   "pptx-021-table-row-height.mac.pdf": {
-    "source": "6f2ba24fefb3fdb1b27a5efc6909ffba6b5d4af77ccc5896eb925173a2ad4260",
-    "pdf": "3b9904e693a9e6a9bc4ab75c822e993541dc9a045ebaf81ec3a900e52ca41bc0"
+    "source": "e8a4ab09420607bfa6a30e1a05bf1ba1eeb75411285e602fb36f871342c8d044",
+    "pdf": "7cfcc8a6e7329fc04d6dc4920bd446b190b3143dea4f9477b06927b9c3034285"
   },
   "pptx-021-table-row-height.win.pdf": {
-    "source": "6f2ba24fefb3fdb1b27a5efc6909ffba6b5d4af77ccc5896eb925173a2ad4260",
-    "pdf": "8abcb455f04a2d093f1836a654839ad44c89aec39648e4b110c2771952d25f46"
+    "source": "e8a4ab09420607bfa6a30e1a05bf1ba1eeb75411285e602fb36f871342c8d044",
+    "pdf": "b68f7515f092febfb370041feee678b85b0b1aa26063b411164de262a45f4ffc"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
@@ -720,11 +720,11 @@
     "pdf": "266c739742fbc83e3cb8c39a04b41d1b16e0056e38158c4f30734f8c26e22b23"
   },
   "xlsx-018-category-labels.mac.pdf": {
-    "source": "64addf6e47f948ad97b7a315e9edfa744b9fa9929c186b9b6b499fadecf5d222",
-    "pdf": "b99a73ec0092d78f4ac52b4c96ec98c820a97f6549299568724d36bb5bbb41c9"
+    "source": "837c5a858a8411d46cf75977e1e8fea31eba20f919ee8756e4131790c1594dda",
+    "pdf": "b8b257bda1da5474b2e14df8ecfa92bf694fed1042d158ab789b19edfac9ca37"
   },
   "xlsx-018-category-labels.win.pdf": {
-    "source": "64addf6e47f948ad97b7a315e9edfa744b9fa9929c186b9b6b499fadecf5d222",
-    "pdf": "945b605b06fd1fabb07a149b66493e692fdb13020d722533a0b7a2c5a50338a6"
+    "source": "837c5a858a8411d46cf75977e1e8fea31eba20f919ee8756e4131790c1594dda",
+    "pdf": "d66cf1d2a6566afedb53d5a6ab9e57d026159501d5efde7c5367ccff72df25ab"
   }
 }

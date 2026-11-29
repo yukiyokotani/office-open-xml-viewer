@@ -223,7 +223,7 @@ const SHEETS = [
   {
     name: 'Date axis',
     title: 'Date axis',
-    verify: 'Verify: a date axis from 36526 to 36528 with a tick every half day, labelled 36526, 36526.5, 36527, 36527.5, 36528; the line rises 0 to 48 hours.',
+    verify: 'Verify: a date axis from 36526 to 36528 with majorUnit 0.5; the half-day points share whole-day slots, so only 36526, 36527, 36528 are labelled.',
     fill(s) {
       s.set(`B${HEAD}`, 'Serial day', headRight).set(`C${HEAD}`, 'Hours', headRight);
       [0, 12, 24, 36, 48].forEach((h, i) => s.set(`B${DATA + i}`, 36526 + h / 24).set(`C${DATA + i}`, h));

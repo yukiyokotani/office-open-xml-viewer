@@ -285,8 +285,8 @@ const COLUMNS = `<a:bodyPr${attrs({ lIns: 0, tIns: 0, rIns: 0, bIns: 0, numCol: 
 const SHRINK = '<a:bodyPr><a:normAutofit fontScale="50000"/></a:bodyPr>';
 const slideOther = () => [
   head(8, 'Row height: other earlier-rule cells', [
-    'Verify: warped, multi-column, shrink-to-fit and equation cells keep the authored 24 pt rows in the viewer;',
-    'PowerPoint heights for these cells are not recorded yet. Text stays inside its cell, no cell overlaps another.',
+    'Verify: warped, shrink-to-fit and equation cells keep the authored 24 pt rows in the viewer. W2: a table cell',
+    'ignores numCol; c1 and c2 stack in one full-width column and the row grows. Text stays inside its cell.',
   ]),
   middleTable(10, 'W1', 1, 3, cell(para(['Hg']), { body: WARP })),
   middleTable(11, 'W2', 4, 3, cell(para(['c1', 'c2']), { body: COLUMNS })),
@@ -295,7 +295,7 @@ const slideOther = () => [
   caption(3,
     'W1 WordArt: a:prstTxWarp textInflate. W2 two text columns, one gutter apart. W3 a:normAutofit, fontScale 50 %, three lines.',
     'W4 an equation, a14:m inside mc:AlternateContent, with a plain-text fallback. Every frame extent is the row sum (72 pt).',
-    'PowerPoint: not recorded; to be taken from the reference PDFs.'),
+    'PowerPoint: W2 rows 24, 48, 24 pt (numCol ignored); W1, W3 and W4 not recorded; to be taken from the reference PDFs.'),
 ];
 
 // ── slide 9: a table painted below its frame ─────────────────────────────────
