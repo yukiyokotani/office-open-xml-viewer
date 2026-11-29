@@ -1,10 +1,11 @@
 import { StaticCanvasRenderDispatcher } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import type { VisibleWindow } from '@silurus/ooxml-core/internal/virtual-scroll';
 import type { HyperlinkTarget } from '@silurus/ooxml-core';
-import type { PptxPresentation } from './presentation';
+import { viewerRenders, type PptxPresentation } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
 import type { PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
+import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { DimOptions } from './types';
 
 export interface MediaSlot {
@@ -17,6 +18,8 @@ export interface MediaSlot {
   mediaInteractive: boolean;
   presentationGeneration: number;
   presentationHandle: PresentationHandle | null;
+  /** Table extents of the render the slot shows (table-hit-extents.ts). */
+  tableExtents: { slide: number; extents: TableExtents | undefined } | undefined;
 }
 
 interface MediaHooks<Slot extends MediaSlot> {
@@ -32,6 +35,7 @@ interface MediaHooks<Slot extends MediaSlot> {
   textSelection(): boolean;
   findActive(): boolean;
   mediaEnabled(): boolean;
+  renderStatic(slide: number, slot: Slot): void;
   mediaRange(): VisibleWindow;
   rangeContains(range: VisibleWindow, slide: number): boolean;
   /** Hidden-slide `'dim'` overlay for `slide`, if any. */
@@ -48,6 +52,10 @@ interface MediaHooks<Slot extends MediaSlot> {
 /** PPTX-only interactive video presentation lifecycle, separate from the
  * shared static slot renderers. Handles belong to the canvas they painted. */
 export class PptxScrollMediaController<Slot extends MediaSlot> {
+  /** Tracks initial in-place renders, which have no static base to fall back
+   * on. A recycled slot or a spare-canvas commit gets a new dispatcher. */
+  private readonly initialTargets = new WeakMap<Slot, StaticCanvasRenderDispatcher>();
+
   constructor(private readonly hooks: MediaHooks<Slot>) {}
 
   renderInteractive(i: number, slot: Slot, width: number, dpr: number,
@@ -55,12 +63,15 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const presentation = this.hooks.presentation();
     if (!presentation) return Promise.resolve();
     const generation = ++slot.presentationGeneration;
+    if (slot.renderedScale < 0) this.initialTargets.set(slot, slot.dispatcher);
     slot.presentationHandle?.destroy();
     slot.presentationHandle = null;
+    let accepted = false;
+    const isCurrent = () => this.isCurrent(i, slot, generation, epoch);
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    return presentation.presentSlide(slot.canvas, i, {
+    return viewerRenders.presentSlide(presentation, slot.canvas, i, {
       width, dpr, imageResources: this.hooks.imageResources(),
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
@@ -68,13 +79,17 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       onError: (error) => {
         if (generation === slot.presentationGeneration) this.hooks.reportError(error);
       },
-    }).then((handle) => {
-      if (!this.isCurrent(i, slot, generation, epoch)) {
+    }, () => accepted || isCurrent()).then((handle) => {
+      if (!isCurrent()) {
         handle.destroy();
         return;
       }
+      // An accepted handle stays live on its canvas during a spare-canvas
+      // render. The slot destroys it when the replacement commits or it leaves.
+      accepted = true;
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
+      slot.tableExtents = { slide: i, extents: renderExtentsOf(slot.canvas) };
       if (wantOverlay && slot.textLayer) {
         buildPptxTextLayer(slot.textLayer, runs, Math.round(width),
           Math.round(this.hooks.height()), this.hooks.hyperlinkHandler(), i);
@@ -103,6 +118,10 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
         slot.presentationGeneration++;
         slot.presentationHandle?.destroy();
         slot.presentationHandle = null;
+        if (slot.renderedScale < 0 && this.initialTargets.get(slot) === slot.dispatcher) {
+          this.initialTargets.delete(slot);
+          this.hooks.renderStatic(i, slot);
+        }
       }
     }
   }
@@ -116,10 +135,12 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     spare.style.cssText = 'display:block;background:#fff;';
     const shadow = this.hooks.shadow();
     if (shadow !== false) spare.style.boxShadow = shadow;
+    let accepted = false;
+    const isCurrent = () => this.isCurrent(i, slot, generation, epoch);
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
-    void presentation.presentSlide(spare, i, {
+    void viewerRenders.presentSlide(presentation, spare, i, {
       width, dpr,
       ...this.errorPlaceholderOption(),
       ...this.dimOption(i),
@@ -127,8 +148,8 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       onError: (error) => {
         if (generation === slot.presentationGeneration) this.hooks.reportError(error);
       },
-    }).then((handle) => {
-      if (!this.isCurrent(i, slot, generation, epoch)) {
+    }, () => accepted || isCurrent()).then((handle) => {
+      if (!isCurrent()) {
         handle.destroy();
         return;
       }
@@ -139,8 +160,10 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       oldCanvas.remove();
       slot.canvas = spare;
       slot.dispatcher = new StaticCanvasRenderDispatcher(spare, false);
+      accepted = true;
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
+      slot.tableExtents = { slide: i, extents: renderExtentsOf(spare) };
       oldHandle?.destroy();
       if (slot.textLayer) {
         this.hooks.clearTextPreview(slot.textLayer);

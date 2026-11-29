@@ -4,7 +4,7 @@ import {
   type NormalizedXlsxWorksheetPolicy,
 } from './internal/worksheet-policy.js';
 import { bindCellFontLanguage, snapshotJapaneseCellFonts } from './internal/cell-font-language.js';
-import { resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
 import { xlsxCjkFallback } from './font-requests.js';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/xlsx_parser_bg.wasm?url';
@@ -234,6 +234,7 @@ export class XlsxWorkbook {
   /** Opt-in OMML equation engine, injected once at {@link load}. Every
    *  `renderViewport` call reuses it — equations in shapes render when present,
    *  and are skipped when omitted. */
+  private regionalFormat = 'en-US';
   private cjkFallback: CjkLang = 'jp';
   private math: MathRenderer | undefined;
   /** Optional synchronous 3-D chart renderer. Worker mode reconstructs the
@@ -359,7 +360,7 @@ export class XlsxWorkbook {
     opts: LoadOptions,
     sourceOptions: Exclude<XlsxSheetLoadOptions, Readonly<{ format?: 'xlsx' }>>,
   ): Promise<XlsxWorkbook> {
-    opts = normalizeFontOptions(opts);
+    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
     const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
     opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
@@ -435,7 +436,7 @@ export class XlsxWorkbook {
     // Before anything else reads the options: `useGoogleFonts` becomes
     // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
     // `fonts` is validated. Nothing below reads `useGoogleFonts`.
-    opts = normalizeFontOptions(opts);
+    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
     const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyXls !== undefined || opts.ods !== undefined)) {
@@ -536,6 +537,7 @@ export class XlsxWorkbook {
     this.generation = (this.generation ?? 0) + 1;
     this.workerTimeoutMs = opts.workerTimeoutMs;
     this.cjkFallback = resolveCjkFallback(opts.cjkFallback);
+    this.regionalFormat = resolveRegionalFormat(opts.regionalFormat);
     this.math = this._mode === 'worker' ? undefined : opts.math;
     this.threeD = this._mode === 'worker' ? undefined : opts.threeD;
     this.regionMap = this._mode === 'worker' ? undefined : opts.regionMap;
@@ -588,6 +590,7 @@ export class XlsxWorkbook {
               worksheetPolicy,
               ...(opts.fonts ? { fonts: optionFontSources(opts.fonts) } : {}),
               cjkFallback: this.cjkFallback,
+              regionalFormat: this.regionalFormat,
               renderers: rendererDescriptors,
               japaneseCellFonts: this.japaneseCellFonts,
             } satisfies RenderWorkerRequest)
@@ -597,6 +600,7 @@ export class XlsxWorkbook {
               data: workerData,
               resourcePolicy,
               worksheetPolicy,
+              regionalFormat: this.regionalFormat,
             } satisfies WorkerRequest),
       [workerData],
       { timeoutMs: opts.workerTimeoutMs },
@@ -652,6 +656,7 @@ export class XlsxWorkbook {
     this.delimitedTextBacked = true;
     this.workerTimeoutMs = opts.workerTimeoutMs;
     this.cjkFallback = resolveCjkFallback(opts.cjkFallback);
+    this.regionalFormat = resolveRegionalFormat(opts.regionalFormat);
     this.generation++;
     this.math = this._mode === 'worker' ? undefined : opts.math;
     this.threeD = this._mode === 'worker' ? undefined : opts.threeD;
@@ -673,6 +678,7 @@ export class XlsxWorkbook {
         // Only the render worker paints; the parse-only worker needs no fonts.
         ...(this._mode === 'worker' && opts.fonts ? { fonts: optionFontSources(opts.fonts) } : {}),
         cjkFallback: this.cjkFallback,
+        regionalFormat: this.regionalFormat,
         renderers: rendererDescriptors,
       } satisfies DelimitedTextParseRequest),
       [data],
@@ -738,7 +744,7 @@ export class XlsxWorkbook {
     this.fontSessionType = fontSourceLoad.FontSourceSession;
     this.fontAcquirerFor = fontSourceLoad.inRealmResolverFaceAcquirer;
     this.fontMetafileDemand = fontSourceLoad.metafileFontDemand;
-    this.fontDemand = new fontSourceLoad.XlsxFontDemand(workbook, this.cjkFallback, fontSourceLoad.declaredFontSubstitutions(fonts));
+    this.fontDemand = new fontSourceLoad.XlsxFontDemand(workbook, this.cjkFallback, fontSourceLoad.declaredFontSubstitutions(fonts), this.regionalFormat);
     // Installed authored faces are probed before any source face of a delta
     // registers, and never demanded (core installed-families.ts).
     this.installedFamilies = new fontSourceLoad.InstalledFamilyExclusion();
@@ -901,7 +907,7 @@ export class XlsxWorkbook {
     const routes = set ? this.retainedFontSets.get(set)?.loaded?.office.routes : undefined;
     bindXlsxOfficeFontRoutes(ctx, worksheet, routes, this.loadedFontSources(set), this.symbolFaces);
     getGridGeometryForWorksheet(worksheet);
-    applyAutoRowHeights(ctx, worksheet, this.parsedWorkbook.styles, this.cjkFallback);
+    applyAutoRowHeights(ctx, worksheet, this.parsedWorkbook.styles, this.cjkFallback, this.regionalFormat);
   }
 
   get sheetNames(): string[] {
@@ -1500,7 +1506,7 @@ export class XlsxWorkbook {
       return resolveListValues(parsed, (row, col) => {
         const cell = byRC.get(`${row}:${col}`);
         if (!cell) return null;
-        return formatCellValue(cell, styles, null, ws.date1904);
+        return formatCellValue(cell, styles, null, ws.date1904, this.regionalFormat);
       });
     } finally {
       lease.release();
@@ -1518,7 +1524,7 @@ export class XlsxWorkbook {
    */
   cellText(ws: Worksheet, cell: Cell): string {
     if (!this.parsedWorkbook) return '';
-    return formatCellValue(cell, this.parsedWorkbook.styles, null, ws.date1904);
+    return formatCellValue(cell, this.parsedWorkbook.styles, null, ws.date1904, this.regionalFormat);
   }
 
   /** @internal For one worksheet, each cell's displayed text under its
@@ -1534,7 +1540,7 @@ export class XlsxWorkbook {
     const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
     return (cell) => {
       const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, styles.dxfs ?? []).numFmt : null;
-      return cellDisplayTexts(cell, styles, numFmt, ws.date1904);
+      return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
     };
   }
 
@@ -1600,7 +1606,7 @@ export class XlsxWorkbook {
       // operation.
       await renderWorksheetViewport(
         {
-          ws, styles, cjkFallback: this.cjkFallback, math: this.math,
+          ws, styles, cjkFallback: this.cjkFallback, regionalFormat: this.regionalFormat, math: this.math,
           threeD: this.threeD, regionMap: this.regionMap,
           chartEx: this.chartEx, tiff: this.tiff,
         }, target, viewport,
@@ -1629,6 +1635,7 @@ export class XlsxWorkbook {
           ws,
           styles,
           cjkFallback: this.cjkFallback,
+          regionalFormat: this.regionalFormat,
           math: this.math,
           threeD: this.threeD,
           regionMap: this.regionMap,

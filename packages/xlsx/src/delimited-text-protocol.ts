@@ -20,6 +20,7 @@ export type DelimitedTextParseRequest = {
   /** Caller-owned load-time cell-font language gate, shared with main layout. */
   readonly japaneseCellFonts?: boolean;
   readonly cjkFallback?: import('@silurus/ooxml-core').CjkLang;
+  readonly regionalFormat: string;
   readonly renderers?: WorkerRendererDescriptors;
 };
 

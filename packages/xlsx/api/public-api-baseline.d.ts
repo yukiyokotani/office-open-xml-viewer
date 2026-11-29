@@ -637,6 +637,7 @@ export interface ChartModel {
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -995,6 +996,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -1506,6 +1509,7 @@ interface LoadOptions__emitterCollision1 {
     fonts?: readonly FontSource[];
     useGoogleFonts?: boolean;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
@@ -1996,6 +2000,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export type RenderViewportToBitmapOptions = Omit<XlsxRenderViewportOptions, 'onTextRun'> & {
     width: number;
     height: number;

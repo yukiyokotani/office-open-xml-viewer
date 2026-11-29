@@ -85,6 +85,14 @@ export interface StackedParagraphInput<T extends StackedSegmentStyle> {
   marker?: { text: string; style: T } | { advance: number; thickness: number };
 }
 
+/** A column's natural box in body coordinates. Advance runs down the page. */
+export interface StackedPaintFrame {
+  right: number;
+  top: number;
+  length: number;
+  thickness: number;
+}
+
 export interface StackedBodyInput<T extends StackedSegmentStyle> {
   vert: 'wordArtVert' | 'wordArtVertRtl';
   rect: DrawingMlTextRect;
@@ -98,10 +106,13 @@ export interface StackedBodyInput<T extends StackedSegmentStyle> {
   /** Existing equation painter, supplied by the renderer's math-resource owner. */
   drawObject?(style: T, x: number, y: number): void;
   /** Underlines use the common +90° column frame and column font size. */
-  drawUnderline?(style: T, width: number, columnSizePx: number): void;
+  drawUnderline?(style: T, width: number, columnSizePx: number,
+    frame: StackedPaintFrame | undefined, baselineX: number, top: number): void;
   sameUnderline?(a: T, b: T): boolean;
   /** Strikes use each glyph's own frame, baseline and measured width. */
-  drawStrike?(style: T, x: number, baseline: number, width: number): void;
+  drawStrike?(style: T, x: number, baseline: number, width: number, target?: Ctx2D): void;
+  hasColumnPaint?(style: T): boolean;
+  paintInColumn?(style: T, frame: StackedPaintFrame, draw: (target: Ctx2D) => void): void;
   drawMarker?(paragraph: number, axisX: number, top: number): void;
   markerPaint?(paragraph: number, axisX: number, baseline: number): string | CanvasGradient | CanvasPattern;
   sameStyle?(a: T, b: T): boolean;
@@ -238,7 +249,18 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   // rotated baseline = column left + face descent, not the raw face-box centre.
   // Omitting that leading moves uniform underlines right by half (cell-faceBox).
   const columnMetrics = layout.columns.map(() => ({ descent: 0, size: 0 }));
+  const frames = body.hasColumnPaint ? layout.columns.map(column => ({
+    right: column.axisX + column.thickness / 2,
+    top: column.prefixTop ?? Infinity,
+    length: 0,
+    thickness: column.thickness,
+  })) : undefined;
   for (const g of layout.glyphs) {
+    const frame = frames?.[g.column];
+    if (frame) {
+      frame.top = Math.min(frame.top, g.cellTop);
+      if (g.style.math || g.text.trimEnd()) frame.length = g.cellTop + g.advance - frame.top;
+    }
     if (g.style.math) continue;
     const metric = columnMetrics[g.column];
     metric.descent = Math.max(metric.descent, g.box.descent * g.style.sizePx);
@@ -251,9 +273,10 @@ export function renderStackedText<T extends StackedSegmentStyle>(
       const column = layout.columns[span.column];
       const metric = columnMetrics[span.column];
       ctx.save();
-      ctx.translate(column.axisX - column.thickness / 2 + metric.descent, span.top);
+      const baselineX = column.axisX - column.thickness / 2 + metric.descent;
+      ctx.translate(baselineX, span.top);
       ctx.rotate(Math.PI / 2);
-      body.drawUnderline!(span.style, span.bottom - span.top, metric.size);
+      body.drawUnderline!(span.style, span.bottom - span.top, metric.size, frames?.[span.column], baselineX, span.top);
       ctx.restore();
     };
     for (const g of layout.glyphs) {
@@ -270,7 +293,7 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   const runs: StackedGlyphRun[] = [];
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
-  const paintGlyph = (g: Measured<T>, axisX: number, cellTop: number, markerParagraph?: number) => {
+  const paintGlyph = (g: Measured<T>, axisX: number, cellTop: number, column: number, markerParagraph?: number) => {
     const marker = markerParagraph !== undefined;
     const { style, box } = g;
     if (style.math) {
@@ -283,59 +306,65 @@ export function renderStackedText<T extends StackedSegmentStyle>(
       x: axisX - g.thickness / 2, y: cellTop, w: g.thickness, h: g.advance,
       ...(style.hyperlink ? { hyperlink: style.hyperlink } : {}),
     });
-    ctx.font = style.font;
-    const strike = (text: string, x: number, baseline: number, centered = false) => {
-      if (marker || !style.strikethrough || !body.drawStrike) return;
-      const width = ctx.measureText(text).width;
-      body.drawStrike(style, centered ? x - width / 2 : x, baseline, width);
-    };
     if (style.noFill) return;
-    ctx.fillStyle = marker && body.markerPaint
-      ? body.markerPaint(markerParagraph, axisX, cellTop + g.cell - box.descent * size) : style.color;
-    if (g.kind === 'upright') {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      const baseline = stackedUprightBaseline(cellTop, g.cell, box, size);
-      strike(g.text, axisX, baseline, true);
-      if (!g.space) ctx.fillText(g.text, axisX, baseline);
-    } else if (g.kind === 'verticalGlyph') {
-      // A `vert` cluster with a mark has no presentation form and takes the
-      // turned fallback.
-      const form = stackedVerticalGlyphText(g);
-      if (form !== null) {
-        paintStackedVerticalForm(ctx, form, axisX, cellTop, box, size, (left, baseline) => strike(form, left, baseline));
-      } else {
-        const left = axisX - (box.ascent + box.descent) * size / 2;
-        ctx.save();
-        ctx.translate(left + size / 2, cellTop + size / 2);
-        ctx.rotate(Math.PI / 2);
-        ctx.textAlign = 'center';
-        if (!marker && style.strikethrough && body.drawStrike) {
-          ctx.textBaseline = 'alphabetic';
-          const alphabeticAscent = ctx.measureText(g.text).fontBoundingBoxAscent;
-          ctx.textBaseline = 'middle';
-          const middleAscent = ctx.measureText(g.text).fontBoundingBoxAscent;
-          // TextMetrics ascent is relative to the active baseline. Subtract
-          // to locate the alphabetic strike frame without moving the glyph;
-          // engines without these metrics use the segment's face-box centre.
-          const baseline = Number.isFinite(alphabeticAscent - middleAscent)
-            ? alphabeticAscent - middleAscent : (box.ascent - box.descent) * size / 2;
-          strike(g.text, 0, baseline, true);
+    ctx.font = style.font;
+    const useColumnPaint = body.hasColumnPaint?.(style);
+    const draw = (target: Ctx2D) => {
+      target.font = style.font;
+      const strike = (text: string, x: number, baseline: number, centered = false) => {
+        if (marker || !style.strikethrough || !body.drawStrike) return;
+        const width = target.measureText(text).width;
+        body.drawStrike(style, centered ? x - width / 2 : x, baseline, width, useColumnPaint ? target : undefined);
+      };
+      if (!useColumnPaint) target.fillStyle = marker && body.markerPaint
+        ? body.markerPaint(markerParagraph, axisX, cellTop + g.cell - box.descent * size) : style.color;
+      if (g.kind === 'upright') {
+        target.textAlign = 'center';
+        target.textBaseline = 'alphabetic';
+        const baseline = stackedUprightBaseline(cellTop, g.cell, box, size);
+        strike(g.text, axisX, baseline, true);
+        if (!g.space) target.fillText(g.text, axisX, baseline);
+      } else if (g.kind === 'verticalGlyph') {
+        // A `vert` cluster with a mark has no presentation form and takes the
+        // turned fallback.
+        const form = stackedVerticalGlyphText(g);
+        if (form !== null) {
+          paintStackedVerticalForm(target, form, axisX, cellTop, box, size, (left, baseline) => strike(form, left, baseline));
+        } else {
+          const left = axisX - (box.ascent + box.descent) * size / 2;
+          target.save();
+          target.translate(left + size / 2, cellTop + size / 2);
+          target.rotate(Math.PI / 2);
+          target.textAlign = 'center';
+          if (!marker && style.strikethrough && body.drawStrike) {
+            target.textBaseline = 'alphabetic';
+            const alphabeticAscent = target.measureText(g.text).fontBoundingBoxAscent;
+            target.textBaseline = 'middle';
+            const middleAscent = target.measureText(g.text).fontBoundingBoxAscent;
+            // TextMetrics ascent is relative to the active baseline. Subtract
+            // to locate the alphabetic strike frame without moving the glyph;
+            // engines without these metrics use the segment's face-box centre.
+            const baseline = Number.isFinite(alphabeticAscent - middleAscent)
+              ? alphabeticAscent - middleAscent : (box.ascent - box.descent) * size / 2;
+            strike(g.text, 0, baseline, true);
+          }
+          target.textBaseline = 'middle';
+          target.fillText(g.text, 0, 0);
+          target.restore();
         }
-        ctx.textBaseline = 'middle';
-        ctx.fillText(g.text, 0, 0);
-        ctx.restore();
+      } else {
+        paintStackedRotated(target, g.text, axisX, cellTop, box, size, () => strike(g.text, 0, 0));
       }
-    } else {
-      paintStackedRotated(ctx, g.text, axisX, cellTop, box, size, () => strike(g.text, 0, 0));
-    }
+    };
+    if (useColumnPaint && frames) body.paintInColumn?.(style, frames[column], draw);
+    else draw(ctx);
   };
   let glyphIndex = 0;
   for (const [columnIndex, column] of layout.columns.entries()) {
     if (column.prefixTop !== undefined) {
       let top = column.prefixTop;
       for (const g of markers[column.paragraph]) {
-        paintGlyph(g, column.axisX, top, column.paragraph);
+        paintGlyph(g, column.axisX, top, columnIndex, column.paragraph);
         top += g.advance;
       }
       body.drawMarker?.(column.paragraph, column.axisX, column.prefixTop);
@@ -343,7 +372,7 @@ export function renderStackedText<T extends StackedSegmentStyle>(
     let last: typeof layout.glyphs[number] | undefined;
     while (glyphIndex < layout.glyphs.length && layout.glyphs[glyphIndex].column === columnIndex) {
       const g = layout.glyphs[glyphIndex++];
-      paintGlyph(g, g.axisX, g.cellTop);
+      paintGlyph(g, g.axisX, g.cellTop, columnIndex);
       last = g;
     }
     // The same uniform/mixed-size Office controls strike the invisible final
@@ -356,8 +385,11 @@ export function renderStackedText<T extends StackedSegmentStyle>(
       const mark = measure(' ', endStyle)[0];
       ctx.font = endStyle.font;
       const width = ctx.measureText(' ').width;
-      body.drawStrike(endStyle, column.axisX - width / 2,
-        last.cellTop + last.advance + mark.cell - mark.box.descent * endStyle.sizePx, width);
+      const x = column.axisX - width / 2;
+      const baseline = last.cellTop + last.advance + mark.cell - mark.box.descent * endStyle.sizePx;
+      if (frames && body.hasColumnPaint?.(endStyle)) {
+        body.paintInColumn?.(endStyle, frames[columnIndex], target => body.drawStrike!(endStyle, x, baseline, width, target));
+      } else body.drawStrike(endStyle, x, baseline, width);
     }
   }
   ctx.textAlign = prevAlign;

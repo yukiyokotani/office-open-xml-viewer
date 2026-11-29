@@ -15,6 +15,7 @@
     import { chartEx } from '@ooxml-test-chart-ex-renderer';
 
     const params = new URLSearchParams(location.search);
+    const regionalFormat = params.get('regionalFormat') ?? undefined;
     const name = params.get('xlsx') ?? 'demo/sample-1';
     const sheet = Math.max(0, parseInt(params.get('sheet') ?? '0', 10));
     const viewport = {
@@ -43,11 +44,11 @@
       };
 
       const renderers = { math, threeD, regionMap, chartEx };
-      const main = await XlsxWorkbook.load(buf.slice(0), { fonts: [googleFonts()], ...renderers });
+      const main = await XlsxWorkbook.load(buf.slice(0), { fonts: [googleFonts()], regionalFormat, ...renderers });
       paint('main-canvas', await main.renderViewportToBitmap(sheet, viewport, { width, height, dpr, freezeRows, freezeCols }));
       main.destroy();
 
-      const wk = await XlsxWorkbook.load(buf.slice(0), { mode: 'worker', fonts: [googleFonts()], ...renderers });
+      const wk = await XlsxWorkbook.load(buf.slice(0), { mode: 'worker', fonts: [googleFonts()], regionalFormat, ...renderers });
       paint('worker-canvas', await wk.renderViewportToBitmap(sheet, viewport, { width, height, dpr, freezeRows, freezeCols }));
 
       // Exercises the worker `parseSheet` round-trip that getWorksheet /

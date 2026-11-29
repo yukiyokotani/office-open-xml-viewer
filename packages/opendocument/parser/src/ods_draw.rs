@@ -1691,7 +1691,7 @@ impl crate::odf_chart::RangeResolver for SheetResolver<'_> {
         self.ctx.date1904
     }
 
-    fn format(&self, address: &str) -> Option<(String, Option<Vec<f64>>)> {
+    fn format(&self, address: &str) -> Option<crate::ods_number::FormatCode> {
         let (sheet, (row, col), _) = super::parse_range(address)?;
         let sheet = super::sheet_named(self.sheets, &self.ctx.sheet_index, sheet.as_deref())?;
         let cell = super::find_cell(&sheet.rows, row, col)?;

@@ -461,6 +461,21 @@ pub struct ChartModel {
     pub category_source_hidden: Option<Vec<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_levels: Option<Vec<Vec<String>>>,
+    /// Provenance of `categories`, which projects numbers and text alike
+    /// into strings: `Some(true)` when every non-empty label is the
+    /// invariant text of a number (a `<c:numCache>` / `<c:numLit>` point, or
+    /// a numeric worksheet cell of a live `<c:*Ref>` / formula-only
+    /// `<cx:strDim type="cat">` reference) and at least one carries a decimal
+    /// point. Its only use is painting that `.` as the host locale's decimal
+    /// separator where the label is drawn without a number format; it
+    /// selects neither text nor format. Absent: text (authored strings
+    /// included), a range mixing text and number cells, a hierarchy
+    /// (`multiLvlStrRef`, several `<cx:lvl>`), or nothing to repaint. It also
+    /// describes the structured ChartEx labels this list mirrors:
+    /// `chartex_box.categories`, and the single-label row paths of a
+    /// one-level sunburst or treemap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories_numeric: Option<bool>,
     pub series: Vec<ChartSeries>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plot_groups: Option<Vec<ChartPlotGroup>>,
@@ -576,6 +591,13 @@ pub struct ChartModel {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub val_axis_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__valAxisFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub val_axis_format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub val_axis_number_format: Option<ChartAxisNumberFormat>,
     /// `<c:valAx><c:dispUnits>` (§21.2.2.45) scales displayed axis-associated
@@ -723,6 +745,13 @@ pub struct ChartModel {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__catAxisFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub cat_axis_format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_number_format: Option<ChartAxisNumberFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1676,6 +1705,19 @@ pub struct ChartSeries {
     pub use_secondary_axis: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
+    /// Outer hierarchy rows for this series' own category list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_outer_levels: Option<Vec<Vec<String>>>,
+    /// Provenance of this series' own `categories`, as
+    /// `ChartModel::categories_numeric` is for the shared list; it never
+    /// applies to text taken from another list. Only a series with no
+    /// `categories` of its own (it shares the shared list by formula) uses
+    /// this field for the shared list instead: its source can differ in
+    /// kind, so `Some(false)` opts it out of the shared flag (a hierarchy
+    /// over numeric cells) and `Some(true)` opts it in (numeric, the first
+    /// series a hierarchy). The parser emits those only without `categories`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories_numeric: Option<bool>,
     /// Bubble-only source provenance. A string-backed `<c:xVal>` has distinct
     /// Office legend semantics from a numeric X source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2100,6 +2142,13 @@ pub struct ChartSeriesDataLabels {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__formatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub format_locales: Vec<Option<String>>,
     /// The format of the percentage in a label, where it is not
     /// `format_code`: an OpenDocument label formats its value and its
     /// percentage by separate data styles (ODF 1.3 Part 3 §19.511
@@ -2111,6 +2160,13 @@ pub struct ChartSeriesDataLabels {
     /// are of `format_code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__percentFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub percent_format_locales: Vec<Option<String>>,
     /// `<c:dLbls><c:separator>` (§21.2.2.170) inserted between enabled label
     /// components. Office commonly stores a line break here for pie labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2229,6 +2285,13 @@ pub struct SecondaryValueAxis {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__formatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number_format: Option<ChartAxisNumberFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

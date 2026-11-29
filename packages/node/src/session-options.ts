@@ -1,5 +1,6 @@
 import type {
   OoxmlResourceLimits,
+  RegionalFormat,
   OoxmlResourceMetrics,
   XlsxWorksheetLimits,
 } from '@silurus/ooxml-core';
@@ -8,6 +9,8 @@ import type {
 export interface OoxmlNodeSessionOptions {
   /** Password for an Agile-encrypted OOXML container. */
   password?: string;
+  /** Regional format for rendered cells and chart labels. Defaults to auto. */
+  regionalFormat?: RegionalFormat;
   /** Package-level inflated ZIP admission limits. */
   resourceLimits?: OoxmlResourceLimits;
   /** XLSX-only logical worksheet admission limits; ignored by DOCX and PPTX. */

@@ -1,5 +1,5 @@
 //! Text body / paragraph / run parsing plus the list-style level-* helpers
-//! (`LevelFontSizes` / `LevelIndents` / `LevelBullets` and their read/extract/
+//! (`LevelFontSizes` / `LevelIndents` / `LevelTabs` / `LevelBullets` and their read/extract/
 //! has/merge functions, shared with the master extractors in `lib.rs`).
 //! Extracted verbatim from `lib.rs`. Shared XML helpers (`child`,
 //! `children_vec`, `attr`, `attr_r`, `attr_i64`, `attr_f64`, `resolve_path`)
@@ -13,7 +13,7 @@ use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path,
 use ooxml_common::blip::mime_from_ext;
 use ooxml_common::math::parse_omath_nodes;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
-use ooxml_common::units::text_point_to_pt;
+use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -465,6 +465,87 @@ pub(crate) fn merge_level_indents(primary: &LevelIndents, fallback: &LevelIndent
         out[lvl].indent = primary[lvl].indent.or(fallback[lvl].indent);
     }
     out
+}
+
+/// Tab properties cascade independently of each other and of paragraph indents.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub(crate) struct LevelTab {
+    def_tab_sz: Option<i64>,
+    // The tabLst element replaces the whole list. Some(empty) clears it.
+    tab_stops: Option<Vec<TabStop>>,
+}
+pub(crate) type LevelTabs = [LevelTab; 9];
+
+impl LevelTab {
+    fn read(p_pr: roxmltree::Node<'_, '_>) -> Self {
+        // ECMA-376 §21.1.2.2.7 (defTabSz) and §21.1.2.2.13 (tab):
+        // both coordinates accept EMU integers and ST_UniversalMeasure.
+        // A negative interval names no grid: treat it as not authored so a
+        // lower tier (or the 1-inch default) still applies. 0 is authored.
+        let def_tab_sz = p_pr
+            .attribute("defTabSz")
+            .and_then(coordinate32_to_emu)
+            .filter(|&v| v >= 0);
+        let tab_stops = child(p_pr, "tabLst").map(|list| {
+            // CT_TextTabStopList allows 32 stops. Bound the list before it is
+            // copied into each paragraph that inherits this style.
+            list.children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "tab")
+                .take(32)
+                .filter_map(|tab| {
+                    let pos = tab.attribute("pos").and_then(coordinate32_to_emu)?;
+                    let algn = tab
+                        .attribute("algn")
+                        .filter(|value| matches!(*value, "ctr" | "r" | "dec"))
+                        .unwrap_or("l");
+                    Some(TabStop {
+                        pos,
+                        algn: algn.to_owned(),
+                    })
+                })
+                .collect()
+        });
+        Self {
+            def_tab_sz,
+            tab_stops,
+        }
+    }
+
+    fn or(mut self, fallback: &Self) -> Self {
+        self.def_tab_sz = self.def_tab_sz.or(fallback.def_tab_sz);
+        if self.tab_stops.is_none() {
+            self.tab_stops = fallback.tab_stops.clone();
+        }
+        self
+    }
+}
+
+/// Read the authored tabs at levels 1..9 of a DrawingML text list style.
+pub(crate) fn read_level_tabs(list_style: roxmltree::Node<'_, '_>) -> LevelTabs {
+    std::array::from_fn(|level| {
+        let tag = format!("lvl{}pPr", level + 1);
+        child(list_style, &tag)
+            .map(LevelTab::read)
+            .unwrap_or_default()
+    })
+}
+
+pub(crate) fn extract_level_tabs(tx_body: roxmltree::Node<'_, '_>) -> LevelTabs {
+    child(tx_body, "lstStyle")
+        .map(read_level_tabs)
+        .unwrap_or_default()
+}
+
+pub(crate) fn has_any_level_tab(tabs: &LevelTabs) -> bool {
+    tabs.iter()
+        .any(|tab| tab.def_tab_sz.is_some() || tab.tab_stops.is_some())
+}
+
+pub(crate) fn merge_level_tabs(mut primary: LevelTabs, fallback: &LevelTabs) -> LevelTabs {
+    for (tab, fallback) in primary.iter_mut().zip(fallback) {
+        *tab = std::mem::take(tab).or(fallback);
+    }
+    primary
 }
 
 /// The marker choice of a bullet (ECMA-376 §21.1.2.4 EG_TextBullet:
@@ -1466,6 +1547,7 @@ pub(crate) fn parse_text_body(
     inherited_level_colors: LevelColors,
     inherited_level_run_properties: LevelRunProperties,
     inherited_level_indents: LevelIndents,
+    inherited_level_tabs: Option<&LevelTabs>,
     inherited_level_bullets: &LevelBullets,
     inherited_bold: Option<bool>,
     inherited_italic: Option<bool>,
@@ -1702,6 +1784,11 @@ pub(crate) fn parse_text_body(
         .unwrap_or_default();
     let effective_spacing = own_spacing.or(&inherited_spacing);
 
+    let mut effective_level_tabs = extract_level_tabs(tx_body);
+    if let Some(inherited) = inherited_level_tabs {
+        effective_level_tabs = merge_level_tabs(effective_level_tabs, inherited);
+    }
+
     let mut paragraphs: Vec<Paragraph> = children_vec(tx_body, "p")
         .into_iter()
         .map(|p| {
@@ -1718,6 +1805,7 @@ pub(crate) fn parse_text_body(
                 &effective_level_sizes,
                 &effective_level_run_properties,
                 &effective_level_indents,
+                &effective_level_tabs,
                 &effective_level_bullets,
                 implicit_mar_l,
                 zip,
@@ -1971,6 +2059,7 @@ pub(crate) fn parse_paragraph(
     level_font_sizes: &LevelFontSizes,
     level_run_properties: &LevelRunProperties,
     level_indents: &LevelIndents,
+    level_tabs: &LevelTabs,
     level_bullets: &LevelBullets,
     implicit_mar_l: [i64; 9],
     zip: &mut PptxZip,
@@ -2089,31 +2178,12 @@ pub(crate) fn parse_paragraph(
         .and_then(parse_lnspc)
         .or_else(|| level_spacing.line[lvl.min(8) as usize].clone());
 
-    // Tab stops from pPr > tabLst
-    let tab_stops: Vec<TabStop> = p_pr
-        .and_then(|n| child(n, "tabLst"))
-        .map(|tab_lst| {
-            tab_lst
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "tab")
-                .filter_map(|tab| {
-                    let pos = attr_i64(&tab, "pos")?;
-                    let algn = attr(&tab, "algn").unwrap_or_else(|| "l".into());
-                    Some(TabStop { pos, algn })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // §21.1.2.2.7 defTabSz — the paragraph's default tab interval (EMU). When a
-    // `\t` has no reachable explicit stop it snaps to this grid (issue #1006).
-    // Read only from the paragraph's own pPr; a value inherited through
-    // lstStyle/lvlNpPr/layout/master is not resolved here. Acceptable because the
-    // renderer falls back to PowerPoint's universal 1-inch default (914400 EMU) —
-    // the value every real deck's defaultTextStyle carries.
-    let def_tab_sz = p_pr
-        .and_then(|n| attr_i64(&n, "defTabSz"))
-        .filter(|&v| v > 0);
+    // The paragraph overlays the effective list level. Explicit zero disables
+    // the default grid and an empty tabLst clears lower-tier stops.
+    let tabs = p_pr
+        .map(LevelTab::read)
+        .unwrap_or_default()
+        .or(&level_tabs[lvl.min(8) as usize]);
 
     // ECMA-376 §21.1.2.2.7 / §21.1.2.4: pPr/defRPr overlays the
     // corresponding lstStyle level property by property. PowerPoint PDF
@@ -2244,8 +2314,8 @@ pub(crate) fn parse_paragraph(
         def_bold,
         def_italic,
         def_font_family,
-        tab_stops,
-        def_tab_sz,
+        tab_stops: tabs.tab_stops.unwrap_or_default(),
+        def_tab_sz: tabs.def_tab_sz,
         rtl,
         ea_ln_brk,
         font_algn,

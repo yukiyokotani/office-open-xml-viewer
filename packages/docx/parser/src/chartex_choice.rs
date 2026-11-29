@@ -3,14 +3,15 @@
 //! library policy substitutes only an authored picture fallback for a selected
 //! single-drawing ChartEx payload that the package cannot render. It is not a
 //! general MCE rule or an inference about Office's choice-selection algorithm.
-//! Office's 2015 ChartEx capability namespace is recognized only while testing
-//! `Requires` on a Choice that has this exact raw ChartEx drawing shape. It is
-//! not added to the document's general MCE application configuration. The
+//! Office's ChartEx capability namespaces are recognized only while testing
+//! `Requires` on a Choice that has this exact raw ChartEx drawing shape. The
+//! document's general MCE application configuration is separate. The
 //! resource verdict still rejects an unrenderable ChartEx part and substitutes
 //! its authored fallback.
 use crate::document_projector::{
     docx_is_application_defined_extension_element, docx_understands_namespace,
 };
+use ooxml_common::chart::is_chartex_capability_namespace;
 use ooxml_common::ns::{is_a_ns, is_c_ns, is_w_ns, is_wp_ns};
 use ooxml_common::{bounded_xml::MCE_NS, mce::ChoiceRequiresClassification};
 use std::collections::hash_map::{Entry, HashMap};
@@ -20,8 +21,6 @@ use std::hash::Hash;
 // [MS-ODRAWXML] §§2.1.5, 2.24.1.1 and 2.24.3.76 identify the
 // ChartEx part family, chart element and its relationship-id attribute.
 pub(crate) const CHARTEX_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
-pub(crate) const CHARTEX_CAPABILITY_NS: &str =
-    "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex";
 pub(crate) const CHARTEX_REL: &str =
     "http://schemas.microsoft.com/office/2014/relationships/chartEx";
 
@@ -101,9 +100,9 @@ pub(crate) fn native_verdict(choice: roxmltree::Node, rids: &HashSet<String>) ->
     verdict(&facts)
 }
 
-/// Select with the parent's application configuration, except that the 2015
-/// capability token is accepted for one Choice only after its raw direct-child
-/// shape has been classified as the narrow ChartEx drawing path above.
+/// Select with the parent's application configuration, also accepting ChartEx
+/// capability namespaces for a Choice whose raw direct-child shape matches
+/// the ChartEx drawing path above.
 pub(crate) fn select_native_alternate_content<'a, 'i>(
     alternate: roxmltree::Node<'a, 'i>,
     rids: &HashSet<String>,
@@ -138,7 +137,7 @@ pub(crate) fn select_native_alternate_content<'a, 'i>(
                 match choice.lookup_namespace_uri(Some(prefix)) {
                     None => ooxml_common::mce::RequiredNamespaceSupport::Unresolved,
                     Some(namespace)
-                        if understood(namespace) || namespace == CHARTEX_CAPABILITY_NS =>
+                        if understood(namespace) || is_chartex_capability_namespace(namespace) =>
                     {
                         ooxml_common::mce::RequiredNamespaceSupport::Understood
                     }

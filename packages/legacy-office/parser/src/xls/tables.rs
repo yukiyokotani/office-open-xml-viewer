@@ -736,6 +736,7 @@ fn xfprops(
                 .or_else(|| context.styles.format_code(id))
                 .unwrap_or_default(),
             section_divisors: Vec::new(),
+            section_locales: Vec::new(),
         });
     }
     if let Some(fill) = fill.as_mut().filter(|fill| fill.gradient.is_none()) {

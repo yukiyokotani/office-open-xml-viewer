@@ -116,3 +116,30 @@ describe('PPTX element selection context', () => {
     });
   });
 });
+
+describe('hitTestPptxElement for a grown table', () => {
+  const EMU = 12700;
+  const table = {
+    type: 'table', x: 0, y: 0, width: 100 * EMU, height: 20 * EMU, rotation: 0, flipH: false, flipV: false,
+    cols: [60 * EMU], rows: [{ height: 20 * EMU, cells: [] }],
+  } as unknown as Parameters<typeof hitTestPptxElement>[0];
+  // A 60pt grid in a 100pt frame grew to 24pt: the strip below the frame is
+  // the painted grid's width, the authored frame keeps its own.
+  const painted = { height: 24 * EMU, width: 60 * EMU };
+  const at = (x: number, y: number) => hitTestPptxElement(table, { x: x * EMU, y: y * EMU }, 0, painted);
+
+  it('adds the painted strip at the grid width only', () => {
+    expect(at(50, 22)).toBe(true);
+    expect(at(80, 22)).toBe(false);
+    expect(at(80, 10)).toBe(true);
+    expect(at(50, 25)).toBe(false);
+    expect(hitTestPptxElement(table, { x: 50 * EMU, y: 22 * EMU })).toBe(false);
+  });
+
+  it('keeps the authored pivot under rotation', () => {
+    // Rotated 180° about the authored centre (50, 10): the strip lies above.
+    const rotated = { ...table, rotation: 180 } as typeof table;
+    expect(hitTestPptxElement(rotated, { x: 50 * EMU, y: -2 * EMU }, 0, painted)).toBe(true);
+    expect(hitTestPptxElement(rotated, { x: 20 * EMU, y: -2 * EMU }, 0, painted)).toBe(false);
+  });
+});
