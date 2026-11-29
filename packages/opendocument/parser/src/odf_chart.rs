@@ -1620,24 +1620,25 @@ impl Reader<'_> {
             .unwrap_or_default();
         // §19.511: the percentage of a label has its own data style, never
         // the value's; without one LibreOffice shows whole percents.
-        let (percent_format_code, percent_format_divisors, percent_format_locales) = show_percent
-            .then(|| {
-                chain
-                    .iter()
-                    .find_map(|s| s.percentage_data_style.as_deref())
-                    .and_then(|name| data.code(name))
-                    .map_or_else(
-                        || FormatCode::plain("0%"),
-                        |(mut format, _)| {
-                            if format.is_unscaled_general() {
-                                format.code = "0%".into();
-                            }
-                            format
-                        },
-                    )
-                    .chart_format()
-            })
-            .unwrap_or_default();
+        let (percent_format_code, percent_format_divisors, percent_format_locales) = if show_percent
+        {
+            chain
+                .iter()
+                .find_map(|s| s.percentage_data_style.as_deref())
+                .and_then(|name| data.code(name))
+                .map_or_else(
+                    || FormatCode::plain("0%"),
+                    |(mut format, _)| {
+                        if format.is_unscaled_general() {
+                            format.code = "0%".into();
+                        }
+                        format
+                    },
+                )
+                .chart_format()
+        } else {
+            Default::default()
+        };
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
