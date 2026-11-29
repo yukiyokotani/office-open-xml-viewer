@@ -111,12 +111,12 @@ export interface ReservedNoteSeparatorRolesInput {
   readonly endnote?: ReservedNoteSeparatorDefinitionsInput;
 }
 
-/** Ordinary DOCX listed separator story roles that can retain an effective
+/** Ordinary DOCX separator story roles that can retain an effective
  * paragraph. DOCX continuation notices keep no story geometry. */
 export type SelectedNoteSeparatorRole = 'separator' | 'continuationSeparator';
 
-/** Raw parser-boundary effective paragraphs of document-listed (§17.11.3/.9)
- * separator stories. The source-model adapter replaces them
+/** Raw parser-boundary effective paragraphs of selected separator stories.
+ * The source-model adapter replaces them
  * with {@link SelectedNoteSeparatorDefinitionsInput} before sealing. */
 export type SelectedNoteSeparatorParagraphsInput = Readonly<
   Partial<Record<SelectedNoteSeparatorRole, DeepReadonly<DocParagraph>>>

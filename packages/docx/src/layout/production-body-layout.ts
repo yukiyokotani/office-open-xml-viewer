@@ -208,8 +208,7 @@ export function createProductionBodyLayoutRuntime(
     duotone?: { readonly clr1: string; readonly clr2: string },
   ): string => `${imagePath}${colorReplaceFrom ? `|clr:${colorReplaceFrom}` : ''}`
     + `${duotone ? `|duo:${duotone.clr1}:${duotone.clr2}` : ''}`;
-/** Retained default separator band of the shared note story layout. It applies
- * only where no reserved separator definition owns the note kind. */
+/** Default band when no supported separator paragraph supplies an advance. */
 const FOOTNOTE_SEPARATOR_GAP_PT = 6;
 const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
 
@@ -1926,7 +1925,7 @@ function layoutBodyNotes(
         ? `${request.kind}:${id}:${request.container.id}:separator`
         : `${request.kind}:${id}:page:${request.pageIndex}:separator`)
       : undefined;
-    // An ordinary DOCX listed note story (§17.11.3/.9) replaces only the
+    // A selected DOCX separator story replaces only the
     // scalar band height of its role with its own acquired paragraph advance
     // (inherited/authored spacing and line rule). Its mark kind and rule width keep the
     // scalar policy below; the rule sits at the midpoint of the story's mark
@@ -2164,7 +2163,10 @@ function acquireSelectedNoteSeparatorBand(
     story = acquireBodyStoryLayout(context.storyAcquisitionContext, {
       source: definition.root,
       pageIndex: request.pageIndex,
-      section: request.section,
+      // word-note-separator-off-grid: keep the section frame and writing
+      // direction, but acquire the separator line without its grid. The
+      // numbered note is acquired separately with the original section.
+      section: { ...request.section, grid: { kind: 'none', linePitchPt: null, charSpacePt: null } },
       container,
     });
   } catch (error) {

@@ -9,8 +9,7 @@ import type { DeepReadonly, SourceRef } from './types.js';
 import type { DocParagraph } from '../types.js';
 
 /**
- * Ordinary DOCX selected separator stories: document-listed (ECMA-376
- * §17.11.3/.9) footnote separator/continuation stories and endnote separators.
+ * Ordinary DOCX separator and continuation stories for footnotes and endnotes.
  * One paragraph holds a §17.11.23/§17.11.1 mark run or is bare and empty.
  *
  * Identity: one canonical `selected:*` root per role and note kind. These are library identities, distinct from producer-supplied
