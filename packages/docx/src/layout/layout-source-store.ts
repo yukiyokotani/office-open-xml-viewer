@@ -22,6 +22,7 @@ import {
 } from './reserved-note-separators.js';
 import {
   isAcquiredNoteSeparatorStoryRuns,
+  isNoteSeparatorMarkerRun,
   isSelectedNoteSeparatorInstance,
   selectedNoteSeparatorSource,
 } from './selected-note-separators.js';
@@ -231,7 +232,7 @@ function validateReservedNoteSeparatorRoles(
       const paragraph = blocks.resolve(definition.paragraph);
       if (story.length !== count || story[markerIndex!] !== paragraph
         || story.some((block) => block.type !== 'paragraph' || !isAcquiredNoteSeparatorStoryRuns(block.runs))
-        || story.filter((block) => block.type === 'paragraph' && block.runs.some((run) => run.type === 'shape')).length > 1) {
+        || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
         throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
       }
     }

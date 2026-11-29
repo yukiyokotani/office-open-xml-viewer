@@ -448,6 +448,11 @@ describe('word-note-separator-geometry', () => {
       expect(clean(paragraphTexts(other))).toEqual(['Sources']);
       expect(other.leading?.rule).toBeDefined();
     }
+    const split = leadingOf(render(control({ kind: 'footnote', listed: true, noteImage: true,
+      separatorParagraph: `<w:p>${vml}<w:r><w:t>Sources</w:t></w:r></w:p><w:p><w:r><w:separator/></w:r></w:p>` })));
+    expect(clean(paragraphTexts(split))).toEqual(['Sources', '']);
+    expect(split.leading?.rule).toBeDefined();
+
     const model = control({ kind: 'footnote', listed: true, noteImage: true,
       separatorParagraph: `<w:p>${picture}<w:r><w:t>Sources</w:t></w:r><w:r><w:separator/></w:r></w:p>` });
     const note = leadingOf(render(model));
