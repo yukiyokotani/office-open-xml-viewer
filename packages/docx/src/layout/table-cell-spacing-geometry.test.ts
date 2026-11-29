@@ -227,10 +227,13 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
       expect(table.rows[0]!.cells[0]!.flowBounds.xPt - table.flowBounds.xPt).toBe(100);
     }
   });
-  it('keeps all no-spacing retained geometry byte-identical to the previous renderer', () => {
+  it('preserves fixed geometry without spacing and pins the new AutoFit geometry', () => {
     const cases = [null, 11, 12, 14, 15].flatMap((mode) => [false, true].flatMap((bidi) => ['left', 'center', 'end'].flatMap((jc) =>
       [false, true].map((auto) => ({ spacing: 0, mode, bidi, jc, auto, indent: 720, margin: 108 })))));
-    expect(fingerprint(cases)).toBe('e941c037ec3671d20c8834484f77e0015aa9f3fe38e18958da86d1a0ebfcfbbf');
+    // Fixed geometry is byte-identical to the origin/main merge parent.
+    expect(fingerprint(cases.filter((entry) => !entry.auto))).toBe('c5c6f1332d5b910101aaf222a3295968e13326041edcf4f8500b5b073ea61784');
+    // Unspaced AutoFit follows WORD_AUTOFIT_CONTENT_RESOLUTION.
+    expect(fingerprint(cases.filter((entry) => entry.auto))).toBe('142d878cb3b174531fd528216779efc09a7d1af48e9461378e5ca9b6c5544438');
   });
   it('keeps unmeasured classes byte-identical to the previous renderer', () => {
     expect(fingerprint([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
