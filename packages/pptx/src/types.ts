@@ -96,9 +96,11 @@ export interface Paragraph extends CoreParagraph {
   /**
    * `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — the default tab-stop interval in
    * EMU. When a `\t` has no reachable explicit `a:tabLst` stop, it advances to
-   * the next multiple of this grid (issue #1006). Absent ⇒ the renderer uses the
-   * PowerPoint universal default of 914400 EMU (1 inch). Omitted from JSON when
-   * the parser found no explicit value.
+   * the next multiple of this grid (issue #1006); 0 means no default grid (the
+   * tab advances by a space). The parser resolves it through the list-style
+   * chain like marL. Absent ⇒ the renderer uses the PowerPoint universal
+   * default of 914400 EMU (1 inch). Omitted from JSON when nothing in the
+   * chain sets it.
    */
   defTabSz?: number;
 }
@@ -595,8 +597,10 @@ export interface TableElement {
  * and shrink-to-fit cells never grow a row. PowerPoint ignores
  * `numCol` in a table cell: a cell set in several columns is sized and
  * painted as one column at its full width (public corpus pptx-021
- * slide 8 and a PowerPoint for Mac control). A `fixedUnlessSlack`
- * table keeps the columns of its cells.
+ * slide 8 and a PowerPoint for Mac control). That column layout follows
+ * source admission, not the row rule: it applies to this package's PPTX
+ * parser input, `fixedUnlessSlack` tables included, while a model from
+ * any other source keeps its cells' columns under either rule.
  *
  * Precedence: a model source option may set a rule for every table of its
  * slides (the `odp` option sets `fixedUnlessSlack`). That rule wins over the

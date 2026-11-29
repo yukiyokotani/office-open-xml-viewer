@@ -1099,11 +1099,15 @@ pub(crate) fn parse_shape(
     let inherited_font_size = inherited_level_font_sizes[0];
     // Per-level paragraph indents (marL/marR/indent) a paragraph inherits when it
     // omits them (ECMA-376 §21.1.2.4.13): the layout/master placeholder cascade.
-    let inherited_level_indents: LevelIndents = if placeholder_inherits {
-        lph.lookup_level_indents(&ph_type, ph_idx)
-    } else {
-        Default::default()
-    };
+    // The presentation defaultTextStyle supplies the last tier of defTabSz.
+    let inherited_level_indents: LevelIndents = crate::text::with_default_tab_sizes(
+        if placeholder_inherits {
+            lph.lookup_level_indents(&ph_type, ph_idx)
+        } else {
+            Default::default()
+        },
+        &lph.default_text.def_tab_sz,
+    );
 
     // Per-level bullets a paragraph inherits when it declares no explicit one
     // (ECMA-376 §19.7.10): the layout/master placeholder cascade for this slot.

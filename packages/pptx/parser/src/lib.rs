@@ -8982,9 +8982,11 @@ mod tests {
     }
 
     /// ECMA-376 §21.1.2.2.7 (`a:pPr@defTabSz`) — the default tab interval used by
-    /// the renderer's wrap-aware tab grid (issue #1006). An explicit value is
-    /// carried through as `def_tab_sz` (EMU); absent yields None (the renderer
-    /// then applies the 1-inch default).
+    /// the renderer's wrap-aware tab grid (issue #1006). An explicit value,
+    /// 0 included, is carried through as `def_tab_sz` (EMU); otherwise the
+    /// level's value in the list-style chain (own lstStyle, then the inherited
+    /// levels) applies, as for marL/indent; absent everywhere yields None (the
+    /// renderer then applies the 1-inch default).
     #[test]
     fn test_parse_paragraph_def_tab_sz() {
         let theme = HashMap::new();
@@ -8992,9 +8994,9 @@ mod tests {
         let bytes = empty_zip_bytes();
         let cursor = Cursor::new(bytes.clone());
         let mut zip = PptxZip::new(cursor).unwrap();
-        let mut parse_para = |p_pr: &str| -> Paragraph {
+        let mut parse_with = |lst: &str, p_pr: &str, inherited: LevelIndents| -> Paragraph {
             let xml = format!(
-                r#"<txBody xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"><p>{p_pr}<r><t>a</t></r></p></txBody>"#
+                r#"<txBody xmlns="http://schemas.openxmlformats.org/drawingml/2006/main">{lst}<p>{p_pr}<r><t>a</t></r></p></txBody>"#
             );
             let doc = roxmltree::Document::parse(&xml).unwrap();
             let mut tb = parse_text_body(
@@ -9006,7 +9008,7 @@ mod tests {
                 [None; 9],
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
-                Default::default(),
+                inherited,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -9027,29 +9029,69 @@ mod tests {
 
         // Explicit defTabSz="914400" (1 inch) → Some(914400).
         assert_eq!(
-            parse_para(r#"<pPr algn="l" defTabSz="914400"/>"#).def_tab_sz,
+            parse_with(
+                "",
+                r#"<pPr algn="l" defTabSz="914400"/>"#,
+                Default::default()
+            )
+            .def_tab_sz,
             Some(914400),
             "defTabSz=\"914400\" should parse to Some(914400)"
         );
         // Absent → None (renderer supplies the 1-inch default).
         assert_eq!(
-            parse_para("").def_tab_sz,
+            parse_with("", "", Default::default()).def_tab_sz,
             None,
             "omitted defTabSz should yield None"
         );
-        // A non-positive value is ignored (treated as absent).
+        // An authored 0 is kept: the paragraph has no default grid, and the
+        // renderer must not substitute the 1-inch one.
         assert_eq!(
-            parse_para(r#"<pPr defTabSz="0"/>"#).def_tab_sz,
-            None,
-            "defTabSz=\"0\" should be ignored"
+            parse_with("", r#"<pPr defTabSz="0"/>"#, Default::default()).def_tab_sz,
+            Some(0),
+            "defTabSz=\"0\" must be kept"
+        );
+        // A negative value is invalid (ST_Coordinate32 tab intervals are not
+        // negative in practice) and treated as absent.
+        assert_eq!(
+            parse_with("", r#"<pPr defTabSz="-1"/>"#, Default::default()).def_tab_sz,
+            None
+        );
+        // Inherited from the shape's own lstStyle level (36 pt) and from the
+        // placeholder/master chain, the paragraph's own value winning.
+        let lst = r#"<lstStyle><lvl1pPr defTabSz="457200"/></lstStyle>"#;
+        assert_eq!(
+            parse_with(lst, "", Default::default()).def_tab_sz,
+            Some(457200)
+        );
+        let lst0 = r#"<lstStyle><lvl1pPr defTabSz="0"/></lstStyle>"#;
+        assert_eq!(parse_with(lst0, "", Default::default()).def_tab_sz, Some(0));
+        let mut chain: LevelIndents = Default::default();
+        chain[0].def_tab_sz = Some(457200);
+        assert_eq!(parse_with("", "", chain).def_tab_sz, Some(457200));
+        assert_eq!(
+            parse_with(lst, r#"<pPr defTabSz="914400"/>"#, chain).def_tab_sz,
+            Some(914400)
+        );
+        let mut chain1: LevelIndents = Default::default();
+        chain1[0].def_tab_sz = Some(914400);
+        assert_eq!(
+            parse_with(lst, "", chain1).def_tab_sz,
+            Some(457200),
+            "own lstStyle over the chain"
         );
         // Serialized under the camelCase key "defTabSz"; omitted when None.
-        let json = serde_json::to_string(&parse_para(r#"<pPr defTabSz="457200"/>"#)).unwrap();
+        let json = serde_json::to_string(&parse_with(
+            "",
+            r#"<pPr defTabSz="457200"/>"#,
+            Default::default(),
+        ))
+        .unwrap();
         assert!(
             json.contains("\"defTabSz\":457200"),
             "expected defTabSz:457200 in JSON; got {json}"
         );
-        let json_absent = serde_json::to_string(&parse_para("")).unwrap();
+        let json_absent = serde_json::to_string(&parse_with("", "", Default::default())).unwrap();
         assert!(
             !json_absent.contains("defTabSz"),
             "absent defTabSz must be omitted from JSON; got {json_absent}"
@@ -11934,6 +11976,43 @@ mod tests {
             unreachable!()
         };
         assert_eq!(font_ref_shape.default_text_color.as_deref(), Some("4472C4"));
+    }
+
+    /// §21.1.2.2.7 defTabSz inherits from the presentation defaultTextStyle
+    /// level, the last tier of the list-style chain, and an authored 0 there
+    /// is kept: ordinary text then has no default tab grid.
+    #[test]
+    fn ordinary_text_takes_default_text_style_level_def_tab_sz() {
+        let tab_sizes = |dts: &str| -> Vec<Option<i64>> {
+            let pres = parse_presentation_from_bytes(&build_ordinary_text_color_pptx(
+                Some(dts),
+                MASTER_OVR,
+                MASTER_OVR,
+            ))
+            .unwrap();
+            let shape = pres.slides[0]
+                .elements
+                .iter()
+                .find_map(|e| match e {
+                    SlideElement::Shape(s) if s.name.as_deref() == Some("TextBox") => Some(s),
+                    _ => None,
+                })
+                .unwrap();
+            shape
+                .text_body
+                .as_ref()
+                .unwrap()
+                .paragraphs
+                .iter()
+                .map(|p| p.def_tab_sz)
+                .collect()
+        };
+        assert_eq!(
+            tab_sizes(
+                r#"<p:defaultTextStyle><a:lvl1pPr defTabSz="457200"/><a:lvl2pPr defTabSz="0"/></p:defaultTextStyle>"#
+            ),
+            vec![Some(457200), Some(0), None],
+        );
     }
 
     /// A slide's, or its layout's, overrideClrMapping re-resolves the level

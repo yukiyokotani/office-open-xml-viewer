@@ -1494,15 +1494,20 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     }
   });
 
-  it('keeps the columns of a multi-column cell from any other source', () => {
-    // A model from a source such as legacyPpt or odp (no
-    // tableCellTextColumns), or a fixedUnlessSlack table, keeps the
-    // earlier rule and paints into its columns: no control covers them.
-    const variants: [string, Parameters<typeof renderTable>[4], boolean][] = [
-      ['model source', { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, false],
-      ['fixedUnlessSlack', { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, true],
+  it('lays a multi-column cell out by source admission, whatever its row rule', () => {
+    // Column layout follows the source that claimed the input, not the
+    // table's row rule. Without tableCellTextColumns (a model source such as
+    // legacyPpt or odp, or a caller model), a numCol=2 cell keeps its
+    // columns under contentGrows and fixedUnlessSlack alike, on the earlier
+    // row rule. PPTX parser input lays it out as one column even in a
+    // fixedUnlessSlack table, whose row (no frame slack) stays at 54pt.
+    const SOURCE_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1 } as const;
+    const variants: [string, Parameters<typeof renderTable>[4], boolean, boolean][] = [
+      ['model source, contentGrows', SOURCE_RC, false, true],
+      ['model source, fixedUnlessSlack', SOURCE_RC, true, true],
+      ['PPTX parser input, fixedUnlessSlack', PPTX_PARSER_RC, true, false],
     ];
-    for (const [label, rc, fixed] of variants) {
+    for (const [label, rc, fixed, columns] of variants) {
       const textBody = { ...lines(4), numCol: 2 } as TextBody;
       const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
       t.rows[0].height = 54 * EMU;
@@ -1512,9 +1517,16 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       renderTable(ctx, t, SCALE, undefined, rc);
       expect(horizontalAt(strokes, 54), label).toHaveLength(1);
       const at = (text: string) => texts.find((entry) => entry.text === text)!;
-      expect(at('l2').y, label).toBe(at('l0').y);
-      expect(at('l3').y, label).toBe(at('l1').y);
-      expect(at('l2').x, label).toBeGreaterThan(at('l0').x);
+      if (columns) {
+        expect(at('l2').y, label).toBe(at('l0').y);
+        expect(at('l3').y, label).toBe(at('l1').y);
+        expect(at('l2').x, label).toBeGreaterThan(at('l0').x);
+      } else {
+        for (let i = 1; i < 4; i++) {
+          expect(at(`l${i}`).y, label).toBeGreaterThan(at(`l${i - 1}`).y);
+          expect(at(`l${i}`).x, label).toBe(at('l0').x);
+        }
+      }
     }
   });
 

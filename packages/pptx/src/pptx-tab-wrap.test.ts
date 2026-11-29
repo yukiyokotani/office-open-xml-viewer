@@ -282,3 +282,26 @@ describe('a tab that reaches its stop with no room after it: source provenance',
     expect(texts()).toEqual(['aa', 'bbb', 'cc']);
   });
 });
+
+describe('the lone-tab break follows the parsed default tab interval', () => {
+  // PPTX parser input, 20px glyphs, a 150px box, `aa\tbbb cc`, no explicit
+  // stop. With the 1-inch default the grid stop (144px) leaves no room after
+  // it, so the tab stands alone. The parser now keeps an authored
+  // defTabSz="0" and resolves an inherited interval (36px here); the
+  // renderer must use those effective grids, not the 1-inch default.
+  const PPTX_RC: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true };
+  const lines = (defTabSz: number | undefined) =>
+    renderLines(body([run('aa\tbbb cc')], { defTabSz }), 150, PPTX_RC).lines.map((line) => line.text);
+
+  it('stands the tab alone on a 144px grid that leaves no room after its stop', () => {
+    expect(lines(px(144))).toEqual(['aa', 'bbb cc']);
+  });
+
+  it('keeps an authored 0 (no default grid: the tab advances by a space)', () => {
+    expect(lines(0)).toEqual(['aabbb', 'cc']);
+  });
+
+  it('uses an inherited 36px interval', () => {
+    expect(lines(px(36))).toEqual(['aabbb', 'cc']);
+  });
+});
