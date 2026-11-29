@@ -2601,6 +2601,8 @@ export interface ParagraphAcquisitionOptions {
     AnchorReferenceFramesInput,
     'page' | 'margin' | 'column' | 'pageParity' | 'pageBandDistances'
   >>;
+  /** Real page and enclosing column frames for page-positioned story VML. */
+  readonly storyAnchorFrames?: ParagraphAcquisitionOptions['anchorFrames'];
   readonly acquireCompleteStory?: CompleteTextBoxStoryAcquirer;
   /**
    * The translation from this paragraph's coordinates to the coordinates of
@@ -5102,8 +5104,10 @@ function acquireAnchorOccurrence(
   // upright physical drawing layer, while retained body flow is
   // section-logical. Resolve against physical page/margin frames, then
   // project the complete resolved geometry once before wrap/collision/paint.
-  const physicalPage = options.environment.verticalPageFrame && options.anchorFrames?.page
-    ? uprightPhysicalExtent(options.anchorFrames.page, options.environment.pageWritingMode)
+  const storyPagePosition = outer.run.anchorAcquisitionInput.storyPagePosition === true;
+  const anchorFrames = storyPagePosition ? options.storyAnchorFrames ?? options.anchorFrames : options.anchorFrames;
+  const physicalPage = options.environment.verticalPageFrame && anchorFrames?.page
+    ? uprightPhysicalExtent(anchorFrames.page, options.environment.pageWritingMode)
     : undefined;
   const coordinateSpace = physicalPage === undefined
     ? undefined
@@ -5113,18 +5117,17 @@ function acquireAnchorOccurrence(
       );
   // WORD_STORY_VML_PAGE_POSITION: a page-positioned note shape aligns in the
   // margin frame above the page's notes.
-  const storyMarginBottomPt = outer.run.anchorAcquisitionInput.storyPagePosition === true
-    ? options.storyAnchorMarginBottomPt : undefined;
-  const baseFrames = storyMarginBottomPt !== undefined && options.anchorFrames?.margin
+  const storyMarginBottomPt = storyPagePosition ? options.storyAnchorMarginBottomPt : undefined;
+  const baseFrames = storyMarginBottomPt !== undefined && anchorFrames?.margin
     ? {
-        ...options.anchorFrames,
+        ...anchorFrames,
         margin: {
-          ...options.anchorFrames.margin,
-          heightPt: Math.max(0, Math.min(options.anchorFrames.margin.heightPt,
-            storyMarginBottomPt - options.anchorFrames.margin.yPt)),
+          ...anchorFrames.margin,
+          heightPt: Math.max(0, Math.min(anchorFrames.margin.heightPt,
+            storyMarginBottomPt - anchorFrames.margin.yPt)),
         },
       }
-    : options.anchorFrames;
+    : anchorFrames;
   const behavior = outer.run.anchorAcquisitionInput.behavior;
   const layoutInCellFrame = behavior.layoutInCellStatus === 'valid'
     && behavior.layoutInCell === true
@@ -5359,7 +5362,7 @@ function acquireAnchorOccurrence(
           bounds: entry.bounds,
           exclusionBounds: entry.bounds,
         }));
-      const page = options.anchorFrames?.page;
+      const page = anchorFrames?.page;
       const rightBoundary = layoutInCell
         && options.anchorCellBounds
         ? options.anchorCellBounds.xPt + options.anchorCellBounds.widthPt
@@ -5401,8 +5404,8 @@ function acquireAnchorOccurrence(
   const hostBase = options.hostPageFrames !== undefined
     ? options.hostPageFrames
     // The story frames are composed in the section-logical page frame.
-    : options.anchorFrames?.page && options.anchorFrames.margin
-      ? { page: options.anchorFrames.page, margin: options.anchorFrames.margin }
+    : anchorFrames?.page && anchorFrames.margin
+      ? { page: anchorFrames.page, margin: anchorFrames.margin }
       : null;
   const storyFramesFor = (placed: PlacedOuter): StoryPageFrames | null => {
     if (!hostBase) return null;
@@ -6840,6 +6843,7 @@ function paragraphAcquisitionKey(
     options.continuesFromPrevious ?? null,
     lineOnly ? null : options.sourceRangeStart ?? null,
     lineOnly ? null : options.storyAnchorMarginBottomPt ?? null,
+    lineOnly ? null : options.storyAnchorFrames ?? null,
     lineOnly ? null : anchorFrames ? [
       anchorFrames.page
         ? [

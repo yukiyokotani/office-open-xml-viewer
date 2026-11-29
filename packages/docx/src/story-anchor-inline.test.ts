@@ -47,6 +47,8 @@ let variant: Readonly<{
   defaultStyleHalfPoints?: number;
   /** Runs replacing the story's object paragraph content. */
   storyRuns?: string;
+  /** Model the first story shape as an unmarked drawing from another producer. */
+  unmarkFirstStoryShape?: boolean;
   /** The whole body, replacing the story-specific one. */
   body?: string;
   /** Lay the document out with tracked changes shown. */
@@ -201,8 +203,13 @@ function layOutDocument(story: Story, placement: Placement) {
   const archive = new DocxArchive(docx(story, placement));
   let model: DocxDocumentModel;
   try {
+    let unmark = variant.unmarkFirstStoryShape;
     model = normalizeInternalDocumentModel(
-      JSON.parse(new TextDecoder().decode(archive.parse())),
+      JSON.parse(new TextDecoder().decode(archive.parse()), (key, value) => {
+        if (!unmark || key !== 'storyPagePosition' || value !== true) return value;
+        unmark = false;
+        return undefined;
+      }),
     ).document;
   } finally {
     archive.free();
@@ -622,6 +629,22 @@ describe('word-note-vml-host-paragraph formatting and story shape indexing', () 
       .toEqual([{ xPt: 300, yPt: 772 }]);
     expect(place('mso-position-horizontal:center;mso-position-horizontal-relative:text;mso-position-vertical-relative:margin'))
       .toEqual([{ xPt: 286, yPt: 50 }]);
+  });
+
+  it('keeps the unmarked drawing in its cell frame beside page-positioned story VML', () => {
+    const unmarked = vmlRect('vml-aligned');
+    try {
+      variant = { table: true, unmarkFirstStoryShape: true, storyRuns: unmarked };
+      const unmarkedBoxes = storyDrawingBoxes('drawingml-textbox', 'inline');
+      expect(unmarkedBoxes).toHaveLength(1);
+      variant = { ...variant, storyRuns: unmarked + vmlRect('vml-text-square') };
+      expect(storyDrawingBoxes('drawingml-textbox', 'inline')).toEqual([
+        ...unmarkedBoxes,
+        { xPt: 300, yPt: 36 },
+      ]);
+    } finally {
+      variant = {};
+    }
   });
 
   it('hosts no shape of a note whose only reference is deleted', () => {

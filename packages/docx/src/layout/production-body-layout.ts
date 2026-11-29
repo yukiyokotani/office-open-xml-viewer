@@ -165,7 +165,7 @@ import type {
   LayoutStoryBlock,
   LayoutTableBlock,
 } from './layout-source-store.js';
-import type { ParagraphLayoutSource } from './text.js';
+import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import { retainedTableFromPassMemo, retainedTablePassKey, retainTableInPassMemo } from './retained-table-pass-cache.js';
 import { collectBodyFrameGroups, prepareBodyFrameMetadata } from './frame.js';
@@ -212,6 +212,11 @@ export function createProductionBodyLayoutRuntime(
  * only where no reserved separator definition owns the note kind. */
 const FOOTNOTE_SEPARATOR_GAP_PT = 6;
 const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
+
+function hasPagePositionedStoryAnchor(paragraph: ParagraphAcquisitionInput): boolean {
+  return paragraph.runs.some((run) =>
+    'anchorAcquisitionInput' in run && run.anchorAcquisitionInput?.storyPagePosition === true);
+}
 
 /** A visible §17.3.1.42 top border owns space above the first line in every
  * paragraph container. Page/cell-start suppression removes authored w:before,
@@ -374,17 +379,16 @@ function buildMeasureState(
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
             // not the cell band of a story laid out without a page bottom.
-            anchorFrames: bodyAnchorReferenceFrames(paragraph.runs.some((run) => (run as Readonly<{
-              anchorAcquisitionInput?: Readonly<{ storyPagePosition?: boolean }>;
-            }>).anchorAcquisitionInput?.storyPagePosition === true) && cellState.storyColumnFrame
-              ? {
+            anchorFrames: bodyAnchorReferenceFrames(cellState),
+            ...(cellState.storyColumnFrame && hasPagePositionedStoryAnchor(paragraph)
+              ? { storyAnchorFrames: bodyAnchorReferenceFrames({
                   ...cellState,
                   pageH: cellState.pageH === Number.MAX_SAFE_INTEGER
                     ? cellState.sectionLayout.geometry.pageHeight : cellState.pageH,
                   contentX: cellState.storyColumnFrame.xPt,
                   contentW: cellState.storyColumnFrame.widthPt,
-                }
-              : cellState),
+                }) }
+              : {}),
             // Bound to the cell's own owner (its section, page and, for an
             // upright physical table, that table's physical frame).
             acquireCompleteStory: completeTextBoxStoryAcquirerFor(cellState),
@@ -659,9 +663,7 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
-      ...(paragraph.runs.some((run) => (run as Readonly<{
-        anchorAcquisitionInput?: Readonly<{ storyPagePosition?: boolean }>;
-      }>).anchorAcquisitionInput?.storyPagePosition === true)
+      ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
       acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
@@ -1304,8 +1306,12 @@ function layoutBodyStory(
         // A story laid out without a page bottom (a text box or note band)
         // still places its page-positioned shapes against the real page
         // (WORD_STORY_VML_PAGE_POSITION alignment and percentages).
-        anchorFrames: bodyAnchorReferenceFrames(candidate.pageH === Number.MAX_SAFE_INTEGER
-          ? { ...candidate, pageH: request.section.geometry.pageHeight } : candidate),
+        anchorFrames: bodyAnchorReferenceFrames(candidate),
+        ...(candidate.pageH === Number.MAX_SAFE_INTEGER && hasPagePositionedStoryAnchor(paragraph)
+          ? { storyAnchorFrames: bodyAnchorReferenceFrames({
+              ...candidate, pageH: request.section.geometry.pageHeight,
+            }) }
+          : {}),
         // Nested text boxes in this story take the story's own section,
         // page and frame, not the body's current location.
         acquireCompleteStory: completeTextBoxStoryAcquirerFor(candidate),
