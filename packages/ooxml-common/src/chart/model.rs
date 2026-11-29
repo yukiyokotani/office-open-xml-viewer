@@ -591,6 +591,13 @@ pub struct ChartModel {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub val_axis_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__valAxisFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub val_axis_format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub val_axis_number_format: Option<ChartAxisNumberFormat>,
     /// `<c:valAx><c:dispUnits>` (§21.2.2.45) scales displayed axis-associated
@@ -738,6 +745,13 @@ pub struct ChartModel {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__catAxisFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub cat_axis_format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_number_format: Option<ChartAxisNumberFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2128,6 +2142,13 @@ pub struct ChartSeriesDataLabels {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__formatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub format_locales: Vec<Option<String>>,
     /// The format of the percentage in a label, where it is not
     /// `format_code`: an OpenDocument label formats its value and its
     /// percentage by separate data styles (ODF 1.3 Part 3 §19.511
@@ -2139,6 +2160,13 @@ pub struct ChartSeriesDataLabels {
     /// are of `format_code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent_format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__percentFormatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub percent_format_locales: Vec<Option<String>>,
     /// `<c:dLbls><c:separator>` (§21.2.2.170) inserted between enabled label
     /// components. Office commonly stores a line break here for pie labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2257,6 +2285,13 @@ pub struct SecondaryValueAxis {
     /// set by DrawingML parsers) or empty: no section divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_divisors: Option<Vec<f64>>,
+    /// Internal locale tags for numeric sections of the corresponding format code.
+    #[serde(
+        default,
+        rename = "__formatLocales",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub format_locales: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number_format: Option<ChartAxisNumberFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

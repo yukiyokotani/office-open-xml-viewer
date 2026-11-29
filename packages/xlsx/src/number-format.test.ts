@@ -627,3 +627,7 @@ describe('date serial range (#1710)', () => {
     expect(formatCellValueWithColor(numCell(45200), styles('g"#"'))).toEqual({ text: '#' });
   });
 });
+
+it('keeps authored unknown bracket modifiers from changing number separators', () => {
+  expect(formatCellValue(numCell(1.5), styles('[numlocale=de-DE]0.00'))).toBe('1.50');
+});

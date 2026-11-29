@@ -2402,6 +2402,32 @@ mod worksheet_reference_tests {
     }
 
     #[test]
+    fn category_axis_without_numfmt_preserves_numeric_cache_provenance() {
+        let chart = |source: &str| {
+            load_model(&format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+                <c:chart><c:plotArea><c:barChart><c:barDir val="col"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/><c:cat>{source}</c:cat></c:ser>
+                <c:axId val="10"/><c:axId val="100"/></c:barChart>
+                <c:catAx><c:axId val="10"/><c:axPos val="b"/></c:catAx>
+                <c:valAx><c:axId val="100"/><c:axPos val="l"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            ))
+        };
+        let numeric = chart(
+            r#"<c:numRef><c:f>Sheet1!$A$1</c:f><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>1.500</c:v></c:pt></c:numCache></c:numRef>"#,
+        );
+        let text = chart(
+            r#"<c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1.500</c:v></c:pt></c:strLit>"#,
+        );
+        assert_eq!(numeric.cat_axis_format_code, None);
+        assert_eq!(numeric.categories, ["1.500"]);
+        assert_eq!(numeric.categories_numeric, Some(true));
+        assert_eq!(text.categories, numeric.categories);
+        assert_eq!(text.categories_numeric, None);
+    }
+
+    #[test]
     fn cacheless_unicode_chart_resolves_cross_sheet_series() {
         let xml = chart_xml(false);
         let chart = load_model(&xml);

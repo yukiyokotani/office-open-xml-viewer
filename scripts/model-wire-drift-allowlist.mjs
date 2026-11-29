@@ -43,6 +43,11 @@ const COMMON = {
   // page-object-wire.ts, parser-model.ts, core math); they are deliberately
   // not part of the public model types. Each one is listed, so a new channel
   // needs a reviewed entry.
+  'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
@@ -332,6 +337,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   xlsx: {
     ...COMMON,
+    'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page

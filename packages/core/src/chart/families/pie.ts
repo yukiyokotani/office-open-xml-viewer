@@ -39,7 +39,7 @@ import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-st
 import { chartStyleLineDecision } from '../style-paint.js';
 
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
-import { localizedCategoryText } from '../chart-number-format.js';
+import { chartFormatSections, localizedCategoryText } from '../chart-number-format.js';
 import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 import { resolveDataLabelPlacement, type DataLabelRect } from '../data-label-layout.js';
@@ -611,9 +611,9 @@ function drawPieRichLabels(
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
       formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatDivisors: ov?.formatCode != null ? null : def.formatDivisors,
+      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
-      percentFormatDivisors: ov?.formatCode != null ? null : def.percentFormatDivisors,
+      percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
     });
@@ -1086,9 +1086,9 @@ function drawPieCalloutLabels(
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
       formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatDivisors: ov?.formatCode != null ? null : def.formatDivisors,
+      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
-      percentFormatDivisors: ov?.formatCode != null ? null : def.percentFormatDivisors,
+      percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
       defaultSeparator: '\n',

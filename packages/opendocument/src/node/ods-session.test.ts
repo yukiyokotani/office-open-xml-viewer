@@ -1,11 +1,11 @@
 // OpenDocument spreadsheets through the Node XLSX session: the claimed
 // package is projected into the XLSX model and displayed with the XLSX
 // number formatter.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildOdsFixture } from '../ods-fixture.js';
 import { testOdsSource } from '../test-sources.js';
 import {
-  formatCellValue, installImageBitmapShim, installOffscreenCanvasShim, materializeXlsxWorkbook,
+  fitGeneralNumber, formatCellValue, formatCellValueWithColor, installImageBitmapShim, installOffscreenCanvasShim, materializeXlsxWorkbook,
   renderWorksheetViewport, skia, skiaFactory,
 } from './ods-facade.js';
 
@@ -45,6 +45,65 @@ const NUMBER_STYLES = '<number:number-style style:name="N2"><number:number numbe
   + '<number:currency-style style:name="C1"><number:text>(</number:text><number:currency-symbol>$</number:currency-symbol><number:number number:decimal-places="2" number:min-decimal-places="2" number:min-integer-digits="1" number:grouping="true"/><number:text>)</number:text><style:map style:condition="value()&gt;=0" style:apply-style-name="C1P0"/></number:currency-style>';
 
 describe('ODS through the XLSX Node session', () => {
+  it('uses each data style’s separators and falls back to the host for untagged styles', async () => {
+    const grouped = '<number:number number:grouping="true" number:decimal-places="2" number:min-decimal-places="2"/>';
+    const formats = [
+      ['', grouped, '1,234.50', '1\u00a0234,50'],
+      ['number:language="de" number:country="DE"', grouped, '1.234,50', '1.234,50'],
+      ['number:language="fr" number:country="FR"', grouped, '1\u202f234,50', '1\u202f234,50'],
+      ['number:language="en" number:country="US"', grouped, '1,234.50', '1,234.50'],
+      ['number:language="de"', '<number:number/>', '1234,5', '1234,5'],
+      ['number:language="de"', grouped + '<number:text> .,</number:text>', '1.234,50 .,', '1.234,50 .,'],
+      ['number:language="fr"', grouped, '1\u202f234,50', '1\u202f234,50'],
+    ] as const;
+    const fixture = buildOdsFixture({
+      automaticStyles: formats.map(([locale, number], i) =>
+        `<number:number-style style:name="N${i}" ${locale}>${number}</number:number-style>`
+        + `<style:style style:name="ce${i}" style:family="table-cell" style:data-style-name="N${i}"/>`).join(''),
+      body: '<table:table table:name="S"><table:table-row>'
+        + formats.map((_, i) => `<table:table-cell table:style-name="ce${i}" office:value-type="float" office:value="1234.5"/>`).join('')
+        + '</table:table-row><table:table-row>'
+        + '<table:table-cell table:style-name="ce4" office:value-type="percentage" office:value="0.25"/>'
+        + '</table:table-row></table:table>',
+    });
+    const { text, workbook } = await open(fixture);
+    expect(workbook.workbookIndex.styles.numFmts?.map(format => format.formatCode)).toContain('General');
+    expect(workbook.workbookIndex.styles.numFmts?.some(format => format.formatCode.includes('[numlocale='))).toBe(false);
+    expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , en]) => en));
+    expect(text(0, 2, 1)).toBe('25%');
+    vi.stubGlobal('navigator', { language: 'fr-CA' });
+    try {
+      expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , , fr]) => fr));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shortens plain and composed localized General to the same width as untagged General', async () => {
+    const { workbook } = await open(buildOdsFixture({
+      automaticStyles: '<number:number-style style:name="N" number:language="de"><number:number/></number:number-style>'
+        + '<number:number-style style:name="M" number:language="de"><number:number/>'
+        + '<style:map style:condition="value()&gt;=0" style:apply-style-name="N"/></number:number-style>'
+        + '<style:style style:name="plain" style:family="table-cell" style:data-style-name="N"/>'
+        + '<style:style style:name="mapped" style:family="table-cell" style:data-style-name="M"/>',
+      body: '<table:table table:name="S"><table:table-row>'
+        + '<table:table-cell office:value-type="float" office:value="1234.5678"/>'
+        + '<table:table-cell table:style-name="plain" office:value-type="float" office:value="1234.5678"/>'
+        + '<table:table-cell table:style-name="mapped" office:value-type="float" office:value="1234.5678"/>'
+        + '</table:table-row></table:table>',
+    }));
+    const styles = workbook.workbookIndex.styles;
+    const cells = workbook.worksheets[0]!.rows[0]!.cells;
+    expect(cells.map(cell => {
+      const display = formatCellValueWithColor(cell, styles);
+      return [display.text, fitGeneralNumber(cell, display, text => text.length <= 6).text];
+    })).toEqual([
+      ['1234.5678', '1234.6'],
+      ['1234,5678', '1234,6'],
+      ['1234,5678', '1234,6'],
+    ]);
+  });
+
   it('displays every value type through its data style, with huge repeats kept as runs', async () => {
     const cellStyles = ['N2', 'P1', 'D1', 'T1', 'C1']
       .map(n => `<style:style style:name="ce${n}" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="${n}"/>`).join('');

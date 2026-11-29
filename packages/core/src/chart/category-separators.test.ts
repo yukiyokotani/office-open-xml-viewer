@@ -684,23 +684,44 @@ describe('chart category text: separators only (#2346)', () => {
   });
 });
 
+it.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('paints projected style separators on chart axes and includes them in font demand', () => {
+  const chart = {
+    ...model({
+      categories: ['001.20', '1234.5'], categoriesNumeric: true,
+      valAxisFormatCode: '#,##0.0', valMin: 1000, valMax: 2000, valAxisMajorUnit: 500,
+      series: [series({ values: [1250, 1750] })],
+    }),
+    __catAxisFormatLocales: ['de'],
+    __valAxisFormatLocales: ['fr'],
+  };
+  const labels = render(chart).labels.map(label => label.text);
+  expect(labels).toContain('001,20');
+  expect(labels).toContain('1\u202f500,0');
+  expect(chartPaintTexts(chart)).toContain(',\u202f');
+});
+
 // The column renderer lets a numeric label overhang its slot by a small
-// metric tolerance. Whether a label is such a number is decided on the label
-// as en-US writes it, so the same number wraps the same way in every locale.
-describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric category overhang is locale independent', () => {
-  it('wraps a grouped number at the same chart widths under fr-FR as under en-US', () => {
-    const chart = model({ categories: ['1234'], categoriesNumeric: true, catAxisFormatCode: '#,##0', series: [series({ values: [10] })] });
-    const lines = (locale: string, w: number) => inLocale(locale, () =>
-      render(chart, { x: 0, y: 0, w, h: 200 }).labels
-        .map(entry => locale === 'fr-FR' ? invariant(entry.text) : entry.text));
-    const outcomes = new Set<string>();
-    for (let w = 40; w <= 140; w++) {
-      const en = lines('en-US', w);
-      expect(lines('fr-FR', w), `width ${w}`).toEqual(en);
-      outcomes.add(en.includes('1,234') ? 'one line' : 'split');
+// metric tolerance. Locale must not change the decision.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric category overhang', () => {
+  it.each([
+    ['#,##0', '1234', ['1,234', '1.234', '1\u202f234', '1\u00a0234'], true],
+    ['#,##0.0', '1234.5', ['1,234.5', '1.234,5', '1\u202f234,5', '1\u00a0234,5'], false],
+  ] as const)('keeps the en-US overhang decision for %s in every locale', (code, value, labels, toleratesOverhang) => {
+    const chart = model({
+      categories: [value], categoriesNumeric: true, catAxisFormatCode: code,
+      series: [series({ values: [10] })],
+    });
+    for (const [index, locale] of ['en-US', 'de-DE', 'fr-FR', 'fr-CA'].entries()) {
+      const label = labels[index];
+      const lines = (slotWidth: number) => inLocale(locale, () => render({
+        ...chart,
+        plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.2, w: slotWidth / 200, h: 0.5 },
+      }, { x: 0, y: 0, w: 200, h: 200 }).labels.map(entry => entry.text));
+      const width = label.length * 7;
+      expect(lines(width), locale).toContain(label);
+      expect(lines(width - 1).includes(label), locale).toBe(toleratesOverhang);
+      expect(lines(width - 2), locale).not.toContain(label);
     }
-    // The sweep crosses the width at which the label stops fitting.
-    expect([...outcomes].sort()).toEqual(['one line', 'split']);
   });
 });
 

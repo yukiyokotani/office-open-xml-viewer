@@ -6,6 +6,7 @@ import type {
   ChartSeries,
 } from '../types/chart.js';
 import { effectiveDataLabelLabel } from './data-label-content.js';
+import { chartFormatSections } from './chart-number-format.js';
 import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
   dataLabelIsDeleted,
@@ -92,9 +93,9 @@ export function resolveChartExLabel(
     valueDivisor: displayUnitDivisor(valueDisplayUnits),
     percentRatio,
     formatCode: authoredFormatCode ?? series.valFormatCode ?? null,
-    formatDivisors: override?.formatCode != null ? null : definition?.formatDivisors,
+    formatSections: override?.formatCode != null ? null : chartFormatSections(definition),
     percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
-    percentFormatDivisors: override?.formatCode != null ? null : definition?.percentFormatDivisors,
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
     separator: override?.separator ?? definition?.separator,
   });

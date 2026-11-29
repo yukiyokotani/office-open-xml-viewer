@@ -27,7 +27,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
-import { formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -1530,10 +1530,10 @@ function drawThreeDDataLabel(
     percentRatio: percentValue != null && Number.isFinite(percentValue) ? percentValue : undefined,
     formatCode: override?.formatCode
       ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-    formatDivisors: override?.formatCode != null ? null : defaults?.formatDivisors,
+    formatSections: override?.formatCode != null ? null : chartFormatSections(defaults),
     percentFormatCode: override?.formatCode
       ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
-    percentFormatDivisors: override?.formatCode != null ? null : defaults?.percentFormatDivisors,
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
   });
@@ -4497,7 +4497,7 @@ function renderCartesian(
             : value,
         percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
         chart.date1904,
-        chart.valAxisFormatDivisors,
+        chartFormatSections(chart, 'valAxisFormat'),
       ), point.x + labelNormal.x * labelOffset, point.y + labelNormal.y * labelOffset,
       axisLabelLineHeightPx(valueFontPx));
     }
@@ -4517,7 +4517,7 @@ function renderCartesian(
         String(categories[index] ?? index + 1),
         chart.catAxisFormatCode,
         chart.date1904,
-        chart.catAxisFormatDivisors,
+        chartFormatSections(chart, 'catAxisFormat'),
         categoriesNumeric,
       )
     );
@@ -4879,9 +4879,9 @@ function renderPie(
         percentRatio: slice.percentValue,
         formatCode: labelOverride?.formatCode
           ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-        formatDivisors: labelOverride?.formatCode != null ? null : defaults?.formatDivisors,
+        formatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults),
         percentFormatCode: labelOverride?.formatCode ?? defaults?.percentFormatCode,
-        percentFormatDivisors: labelOverride?.formatCode != null ? null : defaults?.percentFormatDivisors,
+        percentFormatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
         separator: labelOverride?.separator ?? defaults?.separator,
         date1904: chart.date1904,
       });

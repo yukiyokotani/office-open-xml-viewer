@@ -379,7 +379,7 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
  * workbooks are unchanged (apart from the serial ≤ 59 leap-bug compat, which is
  * now correct in both systems).
  */
-export function formatExcelDateTime(serial: number, section: string, date1904 = false): string {
+export function formatExcelDateTime(serial: number, section: string, date1904 = false, symbols = hostNumberSymbols()): string {
   const elapsedSection = hasElapsedBracket(section);
   const subSecondDigits = fractionalSecondDigits(section);
   // Elapsed-only sections describe durations (§18.8.30), not calendar dates.
@@ -461,7 +461,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
           const digits = fraction[1].length;
           // [MS-OI29500] §2.1.712(b): the fractional-seconds marker is the
           // international decimal separator, the same host symbol as numbers.
-          result += hostNumberSymbols().decimal
+          result += symbols.decimal
             + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
           i += fraction[0].length;
         }
@@ -550,7 +550,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       if (fraction) {
         const digits = fraction[1].length;
         const milliseconds = elapsedSection ? absMs % 1000 : date.getUTCMilliseconds();
-        result += hostNumberSymbols().decimal
+        result += symbols.decimal
           + String(Math.floor(milliseconds / 10 ** (3 - digits))).padStart(digits, '0');
         i += fraction[0].length;
       }

@@ -73,12 +73,16 @@ export function adoptMessageHostLocale(message: unknown): void {
 
 /** The decimal and group separators of `locale` (host locale by default). */
 export function hostNumberSymbols(locale = hostLocale()): NumberSymbols {
-  const key = locale ?? '';
+  return numberSymbols(locale);
+}
+
+function numberSymbols(locale: string | undefined, authored = false): NumberSymbols {
+  const key = authored ? `style:${locale}` : locale ?? '';
   const cached = symbolCache.get(key);
   if (cached) return cached;
   let symbols = INVARIANT_NUMBER_SYMBOLS;
   try {
-    const parts = new Intl.NumberFormat(locale, { numberingSystem: 'latn', useGrouping: true })
+    const parts = new Intl.NumberFormat(authored && locale ? [locale, 'en-US'] : locale, { numberingSystem: 'latn', useGrouping: true })
       .formatToParts(1234567.5);
     const decimal = parts.find((part) => part.type === 'decimal')?.value;
     const group = parts.find((part) => part.type === 'group')?.value;
@@ -90,8 +94,42 @@ export function hostNumberSymbols(locale = hostLocale()): NumberSymbols {
   } catch {
     // An invalid tag (RangeError) keeps the invariant separators.
   }
+  // Document-authored locales share this cache with the host locale.
+  if (symbolCache.size >= 128) symbolCache.delete(symbolCache.keys().next().value!);
   symbolCache.set(key, symbols);
   return symbols;
+}
+
+type SectionLocales = readonly (string | null)[];
+
+/** Internal parser metadata carried alongside a format's author-facing code. */
+export function formatSectionLocales(
+  owner: object | null | undefined,
+  key = '__sectionLocales',
+): SectionLocales | undefined {
+  const locales = (owner as Record<string, unknown> | null | undefined)?.[key];
+  return Array.isArray(locales) ? locales : undefined;
+}
+
+let localeParts: { key: string | undefined; language: string } | undefined;
+
+/** A language tag uses Intl's default for that language. A country-only
+ * ODF style uses the system language (ODF Part 3 §19.351). */
+export function numberFormatSymbols(locale?: string | null, fallback = hostLocale()): NumberSymbols {
+  if (!locale) return hostNumberSymbols(fallback);
+  // Intl.NumberFormat resolves a bare language via the locale's default
+  // region (e.g. fr → fr-FR), independently of the host.
+  if (!locale.startsWith('-')) return numberSymbols(locale, true);
+  if (!localeParts || localeParts.key !== fallback) {
+    let language = 'en';
+    try {
+      language = new Intl.Locale(fallback ?? new Intl.NumberFormat().resolvedOptions().locale).language;
+    } catch {
+      // Use the default language for an invalid host tag.
+    }
+    localeParts = { key: fallback, language };
+  }
+  return numberSymbols(localeParts.language + locale, true);
 }
 
 /** Group an ASCII integer digit run in threes with `group`. */
