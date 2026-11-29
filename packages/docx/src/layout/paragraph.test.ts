@@ -12,6 +12,7 @@ import {
 } from './paragraph.js';
 import type { AcquiredParagraphLayoutInput, TextPlacement } from './types.js';
 import { stableFingerprint } from './fingerprint.js';
+import { wordVerticalRlFinalLineAdmissionExtentPt } from './body-pagination-compatibility.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from '../line-layout.js';
 import type { MeasuredParagraph } from '../paragraph-measure.js';
@@ -258,6 +259,25 @@ describe('layoutParagraph', () => {
     expect(Object.isFrozen(second.lines[0]?.placements[0])).toBe(true);
   });
 
+  it('keeps a split paragraph\'s top and bottom borders in their band outside the box', () => {
+    // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a 1.5pt single border is centred
+    // 0.75pt outside the box (text ± w:space), on every fragment.
+    const rule = (edge: 'top' | 'bottom', yPt: number) => ({
+      edge, from: { xPt: 10, yPt }, to: { xPt: 55, yPt }, color: '#000000', widthPt: 1.5,
+      authoredStyle: 'single', style: 'solid' as const,
+    });
+    const whole = layoutParagraph(input({ borders: [rule('top', 10 - 0.75), rule('bottom', 34 + 0.75)] }));
+    const first = sliceParagraphLayout(whole, {
+      lineStart: 0, lineEnd: 1, continuesFromPrevious: false, continuesOnNext: true,
+    });
+    const second = sliceParagraphLayout(whole, {
+      lineStart: 1, lineEnd: 2, continuesFromPrevious: true, continuesOnNext: false,
+    });
+    expect(first.borders.map((border) => [border.edge, border.from.yPt])).toEqual([['top', 9.25]]);
+    const secondBottom = second.inkBounds.yPt + second.inkBounds.heightPt;
+    expect(second.borders.map((border) => [border.edge, border.from.yPt - secondBottom])).toEqual([['bottom', 0.75]]);
+  });
+
   it('charges the initial jump and only intra-slice inter-line jumps', () => {
     const firstLine = { ...input().lines[0]!, bounds: { ...input().lines[0]!.bounds, yPt: 14 }, advancePt: 10 };
     const secondLine = { ...input().lines[1]!, bounds: { ...input().lines[1]!.bounds, yPt: 30 }, advancePt: 10 };
@@ -356,7 +376,8 @@ describe('layoutParagraph', () => {
     const whole = layoutParagraph(input({
       lines: [base.lines[0]!, secondLine], drawings: [drawing], textBoxes: [textBox],
       borders: [{
-        edge: 'bottom', from: { xPt: 10, yPt: 34 }, to: { xPt: 30, yPt: 34 },
+        // Acquired half its 1pt thickness below the box (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION).
+        edge: 'bottom', from: { xPt: 10, yPt: 34.5 }, to: { xPt: 30, yPt: 34.5 },
         color: '#000000', widthPt: 1, authoredStyle: 'single', style: 'solid',
       }],
     }));
@@ -384,7 +405,7 @@ describe('layoutParagraph', () => {
     expect(continuation.textBoxes[0]).toMatchObject({
       flowBounds: { yPt: 5 }, inkBounds: { yPt: 5 }, contentBounds: { yPt: 6 },
     });
-    expect(continuation.borders[0]).toMatchObject({ from: { yPt: 15 }, to: { yPt: 15 } });
+    expect(continuation.borders[0]).toMatchObject({ from: { yPt: 15.5 }, to: { yPt: 15.5 } });
   });
 
   it('characterizes continuation Y translation as the general translation with zero X delta', () => {
@@ -594,15 +615,21 @@ describe('layoutParagraph', () => {
     });
   });
 
-  it('slices one retained decoration box across paragraph continuations', () => {
+  it.each([
+    { edge: 'top', strokeYPt: 7.5, widthPt: 1, sideTopPt: 7 },
+    { edge: 'between', strokeYPt: 13.5, widthPt: 3, sideTopPt: 8 },
+  ] as const)('slices the $edge decoration across paragraph continuations', ({
+    edge, strokeYPt, widthPt, sideTopPt,
+  }) => {
     const whole = layoutParagraph(input({
       inkBounds: { xPt: 6, yPt: 8, widthPt: 108, heightPt: 30 },
       shading: { color: '#eeeeee' },
       borders: [
-        { edge: 'top', from: { xPt: 6, yPt: 8 }, to: { xPt: 114, yPt: 8 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'right', from: { xPt: 114, yPt: 8 }, to: { xPt: 114, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'bottom', from: { xPt: 6, yPt: 38 }, to: { xPt: 114, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'left', from: { xPt: 6, yPt: 8 }, to: { xPt: 6, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        // The between rule sits inside the fill, with a 4pt band above it.
+        { edge, from: { xPt: 6, yPt: strokeYPt }, to: { xPt: 114, yPt: strokeYPt }, color: '#111111', widthPt, authoredStyle: 'single', style: 'solid' },
+        { edge: 'right', from: { xPt: 114, yPt: sideTopPt }, to: { xPt: 114, yPt: 39 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        { edge: 'bottom', from: { xPt: 6, yPt: 38.5 }, to: { xPt: 114, yPt: 38.5 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        { edge: 'left', from: { xPt: 6, yPt: sideTopPt }, to: { xPt: 6, yPt: 39 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
       ],
     }));
     const first = sliceParagraphLayout(whole, {
@@ -614,18 +641,34 @@ describe('layoutParagraph', () => {
 
     expect(first.inkBounds).toEqual({ xPt: 6, yPt: 8, widthPt: 108, heightPt: 16 });
     expect(first.borders).toEqual(expect.arrayContaining([
-      expect.objectContaining({ edge: 'top', from: { xPt: 6, yPt: 8 }, to: { xPt: 114, yPt: 8 } }),
-      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 8 }, to: { xPt: 6, yPt: 24 } }),
-      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 8 }, to: { xPt: 114, yPt: 24 } }),
+      expect.objectContaining({ edge, from: { xPt: 6, yPt: strokeYPt }, to: { xPt: 114, yPt: strokeYPt } }),
+      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: sideTopPt }, to: { xPt: 6, yPt: 24 } }),
+      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: sideTopPt }, to: { xPt: 114, yPt: 24 } }),
     ]));
     expect(first.borders.some((border) => border.edge === 'bottom')).toBe(false);
     expect(second.inkBounds).toEqual({ xPt: 6, yPt: 5, widthPt: 108, heightPt: 14 });
     expect(second.borders).toEqual(expect.arrayContaining([
-      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 5 }, to: { xPt: 6, yPt: 19 } }),
-      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 5 }, to: { xPt: 114, yPt: 19 } }),
-      expect.objectContaining({ edge: 'bottom', from: { xPt: 6, yPt: 19 }, to: { xPt: 114, yPt: 19 } }),
+      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 5 }, to: { xPt: 6, yPt: 20 } }),
+      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 5 }, to: { xPt: 114, yPt: 20 } }),
+      expect.objectContaining({ edge: 'bottom', from: { xPt: 6, yPt: 19.5 }, to: { xPt: 114, yPt: 19.5 } }),
     ]));
-    expect(second.borders.some((border) => border.edge === 'top')).toBe(false);
+    expect(second.borders.some((border) => border.edge === edge)).toBe(false);
+  });
+
+  it.each([
+    ['left', 30], ['right', 30], ['top', 32], ['between', 32], ['bottom', 32],
+  ] as const)('uses the %s border extent for vertical-rl final-line admission', (edge, extent) => {
+    const side = edge === 'left' || edge === 'right';
+    const paragraph = layoutParagraph(input({
+      borders: [{
+        edge, authoredStyle: 'double', style: 'double', widthPt: 2, color: '#000000',
+        from: { xPt: 10, yPt: side ? 10 : 34 },
+        to: { xPt: side ? 10 : 110, yPt: 34 },
+      }],
+    }));
+    expect(wordVerticalRlFinalLineAdmissionExtentPt({
+      paragraph, writingMode: 'vertical-rl', availableBlockExtentPt: 31, logicalLineBoxExtentPt: 39,
+    })).toBe(extent);
   });
 
   it('preserves a literal backslash in a retained fallback font route', () => {
@@ -752,9 +795,11 @@ describe('layoutParagraph', () => {
     );
 
     expect(node.inkBounds).toEqual({
-      xPt: 10, yPt: 8, widthPt: 100, heightPt: 14,
+      xPt: 10, yPt: 4, widthPt: 100, heightPt: 18,
     });
-    expect(node.borders.map((border) => border.edge)).toEqual(['between']);
+    expect(node.borders).toEqual([
+      expect.objectContaining({ edge: 'between', from: { xPt: 10, yPt: 7 }, to: { xPt: 110, yPt: 7 } }),
+    ]);
   });
 
   it.each([
