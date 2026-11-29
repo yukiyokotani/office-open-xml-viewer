@@ -41,6 +41,7 @@ import type {
 } from './types.js';
 import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
+import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
 import type { InternalParagraphTypographyWire } from './typography-input.js';
@@ -2348,6 +2349,37 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         first = last + 1;
       }
     }
+    // Bounded policy: a cursively joined word that crosses an applied-
+    // language seam carries no Canvas language (language-parts.ts). Canvas
+    // shapes one string in one `lang`, so two languages on either side of a
+    // seam between two joining letters (Unicode Joining_Type) would paint
+    // them unjoined. Where the seam is the only thing that would split the
+    // string (same slot, scope and route on both sides), the whole word
+    // (the run of such groups between whitespace) is withheld, so it is one
+    // span again below and shapes, breaks, measures and paints exactly as
+    // the same text without languages (lang inherit).
+    if (crossing && appliedLanguage) {
+      const groups = resolvedGroups as ResolvedGroup[];
+      for (let first = 0; first < groups.length;) {
+        let last = first;
+        let joined = false;
+        while (last + 1 < groups.length) {
+          const previous = groups[last]!;
+          const next = groups[last + 1]!;
+          if (next.script !== previous.script || next.substituteScript !== previous.substituteScript
+            || next.font.route.fingerprint !== previous.font.route.fingerprint
+            || !wordSeamAt(request.text, next.start)) break;
+          if (!joined && appliedLanguage(previous) !== appliedLanguage(next)
+            && cursiveJoinAt(request.text, next.start)) joined = true;
+          last += 1;
+        }
+        if (joined) {
+          const withheld = { lang: undefined };
+          for (let index = first; index <= last; index += 1) groups[index]!.applied = withheld;
+        }
+        first = last + 1;
+      }
+    }
     // Text crossing language ranges was grouped range by range. Ranges of
     // one slot that select the same faces and apply the same Canvas language
     // (admitted or withheld alike) are one span again: the seam between them
@@ -2657,4 +2689,35 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   routeOrdinalTableSizes.set(service, () => routeOrdinals.size);
   scopeScanStats.set(service, () => Object.freeze({ scans: scopeScans, utf16Units: scopeUtf16Units }));
   return service;
+}
+
+/** Whether the boundary at UTF-16 offset `at` of `text` lies inside a word:
+ * neither neighbouring code unit is whitespace. */
+function wordSeamAt(text: string, at: number): boolean {
+  return at > 0 && at < text.length && !/\s/u.test(text[at - 1]!) && !/\s/u.test(text[at]!);
+}
+
+/** Whether the letters on either side of the boundary at UTF-16 offset `at`
+ * of `text` join cursively (Unicode Joining_Type): the nearest non-
+ * transparent character before it joins to its following side (D, L, or
+ * the join-causing C, which includes ZWJ) and the nearest after it joins to
+ * its preceding side (D, R, C). A non-joining character between them (U,
+ * which includes ZWNJ) breaks the join. */
+function cursiveJoinAt(text: string, at: number): boolean {
+  let before = at;
+  let preceding: number | undefined;
+  while (before > 0) {
+    const low = text.charCodeAt(before - 1);
+    const pair = low >= 0xdc00 && low <= 0xdfff && before > 1 ? 2 : 1;
+    const cp = text.codePointAt(before - pair)!;
+    before -= pair;
+    if (joiningType(cp) !== 'T') { preceding = cp; break; }
+  }
+  if (preceding === undefined || !joinsToFollowing(preceding)) return false;
+  for (let after = at; after < text.length;) {
+    const cp = text.codePointAt(after)!;
+    if (joiningType(cp) !== 'T') return joinsToPreceding(cp);
+    after += cp > 0xffff ? 2 : 1;
+  }
+  return false;
 }

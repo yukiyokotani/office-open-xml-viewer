@@ -1389,16 +1389,79 @@ describe('Canvas lang at measure and paint', () => {
     expect(await drawn('ar-sa', 'ar-eg')).toEqual(untagged);
   });
 
-  it('still shapes ranges whose applied Canvas languages differ apart', async () => {
+  it('still shapes ranges whose applied Canvas languages differ apart where no join crosses the seam', async () => {
     const { canvas, draws } = recordingCanvas();
+    // ALEF (Joining_Type R) does not join the following MEEM.
     await renderDocumentToCanvas(documentOf([
-      run('\u0633\u0644', { cs: true, langBidi: 'ar-sa' }),
-      run('\u0627\u0645', { cs: true, langBidi: 'ar-eg' }),
+      run('\u0633\u0644\u0627', { cs: true, langBidi: 'ar-sa' }),
+      run('\u0645\u0631', { cs: true, langBidi: 'ar-eg' }),
     ]), canvas, 0, { dpr: 1, width: 600 });
     // Right-to-left: drawn in visual order.
     expect(draws.map(draw => [draw.text, draw.lang])).toEqual([
-      ['\u0627\u0645', 'ar-eg'], ['\u0633\u0644', 'ar-sa'],
+      ['\u0645\u0631', 'ar-eg'], ['\u0633\u0644\u0627', 'ar-sa'],
     ]);
+  });
+
+  describe('cursive joining across an applied-language seam', () => {
+    const render = async (runs: DocxTextRun[]) => {
+      const { canvas, draws, measures } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf(runs), canvas, 0, { dpr: 1, width: 600 });
+      return { draws: draws.map(draw => [draw.text, draw.lang, draw.x]), measures };
+    };
+    const word = async (pieces: readonly string[], langs: readonly (string | undefined)[]) => render(
+      pieces.map((text, index) => run(text, { cs: true, ...(langs[index] ? { langBidi: langs[index] } : {}) })));
+
+    it('paints a word whose letters join across the seams as the untagged word', async () => {
+      // KAF TEH | ALEF BEH over four w:bidi languages: KAF-TEH-ALEF join.
+      const pieces = ['\u0643', '\u062a', '\u0627', '\u0628'];
+      const untagged = await word(pieces, [undefined, undefined, undefined, undefined]);
+      expect(untagged.draws).toEqual([['\u0643\u062a\u0627\u0628', 'inherit', expect.any(Number)]]);
+      const tagged = await word(pieces, ['ar-sa', 'fa-ir', 'ur-pk', 'ar-eg']);
+      expect(tagged.draws).toEqual(untagged.draws);
+      expect(new Set(tagged.measures.map(m => m.lang))).toEqual(new Set(['inherit']));
+    });
+
+    it('treats ZWJ as joining and keeps the word whole', async () => {
+      // ALEF (Joining_Type R) joins no following letter; only the ZWJ makes
+      // the seam a join.
+      const pieces = ['\u0627\u200d', '\u0645'];
+      const untagged = await word(pieces, [undefined, undefined]);
+      expect(untagged.draws.length).toBe(1);
+      expect(await word(pieces, ['ar-sa', 'ar-eg'])).toEqual(untagged);
+    });
+
+    it('withholds an astral joining script as one span', async () => {
+      // ADLAM SMALL LETTER ALIF... (U+1E922, Joining_Type D) over two runs.
+      const pieces = ['\u{1E922}', '\u{1E922}'];
+      const tagged = await word(pieces, ['ar-sa', 'fa-ir']);
+      expect(tagged.draws.map(draw => draw.slice(0, 2))).toEqual([['\u{1E922}\u{1E922}', 'inherit']]);
+    });
+
+    it('withholds only the joined word, keeping its neighbours\' languages', async () => {
+      const tagged = await word(['\u0633\u0644\u0627\u0645 \u0643', '\u062a\u0627\u0628 \u0633\u0644\u0645'],
+        ['ar-sa', 'fa-ir']);
+      const painted = tagged.draws.filter(draw => String(draw[0]).trim() !== '')
+        .map(draw => [String(draw[0]).trim(), draw[1]]);
+      expect(painted).toEqual(expect.arrayContaining([
+        ['\u0633\u0644\u0627\u0645', 'ar-sa'],
+        ['\u0643\u062a\u0627\u0628', 'inherit'],
+        ['\u0633\u0644\u0645', 'fa-ir'],
+      ]));
+      expect(painted.length).toBe(3);
+    });
+
+    it('keeps the languages apart where ZWNJ breaks the join', async () => {
+      const tagged = await word(['\u0628\u200c', '\u0628'], ['ar-sa', 'ar-eg']);
+      expect(tagged.draws.map(draw => draw.slice(0, 2))).toEqual([
+        ['\u0628', 'ar-eg'], ['\u0628\u200c', 'ar-sa'],
+      ]);
+    });
+
+    it('skips transparent marks when deciding the join', async () => {
+      // BEH + FATHA | BEH: the mark is transparent, BEH-BEH join.
+      const pieces = ['\u0628\u064e', '\u0628'];
+      expect(await word(pieces, ['ar-sa', 'ar-eg'])).toEqual(await word(pieces, [undefined, undefined]));
+    });
   });
 
   it('breaks Thai across a language seam exactly as the same text without one', async () => {
