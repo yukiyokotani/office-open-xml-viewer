@@ -219,6 +219,11 @@ export function createProductionBodyLayoutRuntime(
 const FOOTNOTE_SEPARATOR_GAP_PT = 6;
 const BODY_HOST_FLOW_PAGE_TRANSLATION = Object.freeze({ xPt: 0, yPt: 0 });
 
+function hasPagePositionedStoryAnchor(paragraph: ParagraphLayoutSource): boolean {
+  return paragraph.runs.some((run) =>
+    'anchorAcquisitionInput' in run && run.anchorAcquisitionInput?.storyPagePosition === true);
+}
+
 /** A visible §17.3.1.42 top border owns space above the first line in every
  * paragraph container. Page/cell-start suppression removes authored w:before,
  * never the border's own spacing or outer half-stroke. */
@@ -299,6 +304,7 @@ function buildMeasureState(
       resolveColumns: resolveColumnWidths,
       createCellState: (state, contentWidthPt, cell) => ({
         ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell)),
+        storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
         contentW: contentWidthPt,
         y: 0,
@@ -376,7 +382,19 @@ function buildMeasureState(
                 : bottomBorderExtentPt(paragraph.borders),
             ),
             continuesFromPrevious: false,
+            // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
+            // shape takes the real page and the enclosing story's column,
+            // not the cell band of a story laid out without a page bottom.
             anchorFrames: bodyAnchorReferenceFrames(cellState),
+            ...(cellState.storyColumnFrame && hasPagePositionedStoryAnchor(paragraph)
+              ? { storyAnchorFrames: bodyAnchorReferenceFrames({
+                  ...cellState,
+                  pageH: cellState.pageH === Number.MAX_SAFE_INTEGER
+                    ? cellState.sectionLayout.geometry.pageHeight : cellState.pageH,
+                  contentX: cellState.storyColumnFrame.xPt,
+                  contentW: cellState.storyColumnFrame.widthPt,
+                }) }
+              : {}),
             // Bound to the cell's own owner (its section, page and, for an
             // upright physical table, that table's physical frame).
             acquireCompleteStory: completeTextBoxStoryAcquirerFor(cellState),
@@ -653,6 +671,9 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
+      ...(hasPagePositionedStoryAnchor(paragraph)
+        ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
+        : {}),
       acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
       // Body paragraphs are acquired at their page position.
       hostFlowPageTranslationPt: BODY_HOST_FLOW_PAGE_TRANSLATION,
@@ -1312,7 +1333,15 @@ function layoutBodyStory(
         ),
         continuesFromPrevious: continuing,
         ...(continuation?.sourceRangeStart === undefined ? {} : { sourceRangeStart: continuation.sourceRangeStart }),
+        // A story laid out without a page bottom (a text box or note band)
+        // still places its page-positioned shapes against the real page
+        // (WORD_STORY_VML_PAGE_POSITION alignment and percentages).
         anchorFrames: bodyAnchorReferenceFrames(candidate),
+        ...(candidate.pageH === Number.MAX_SAFE_INTEGER && hasPagePositionedStoryAnchor(paragraph)
+          ? { storyAnchorFrames: bodyAnchorReferenceFrames({
+              ...candidate, pageH: request.section.geometry.pageHeight,
+            }) }
+          : {}),
         // Nested text boxes in this story take the story's own section,
         // page and frame, not the body's current location.
         acquireCompleteStory: completeTextBoxStoryAcquirerFor(candidate),
@@ -1939,7 +1968,8 @@ function layoutBodyNotes(
     // for their note kind. First-on-page ownership is singular; the role
     // (ordinary versus continuing) selects the definition, whose own mark
     // selects Short/Full.
-    const reservedDefinitions = noteSettings?.reservedSeparatorRoles?.[request.kind];
+    const reservedRoles = noteSettings?.reservedSeparatorRoles;
+    const reservedDefinitions = reservedRoles?.[request.kind];
     const leading = first && reservedDefinitions && request.blankLeadingAdvancePt === undefined
       ? acquireReservedNoteSeparator(context, request, reservedDefinitions[
         request.continuing === true ? 'continuationSeparator' : 'separator'
@@ -1949,16 +1979,22 @@ function layoutBodyNotes(
       : undefined;
     // A selected separator story supplies the band advance and marker geometry
     // for its own role. A missing definition uses the scalar band.
-    const wordGeometry = services.text?.libreOfficeLineBoxes !== true;
+    // Producers that supply reserved roles keep their scalar fallback when
+    // no usable story was retained for this kind.
+    const ordinaryMode = request.kind === 'footnote' ? noteSettings?.footnoteSeparator : noteSettings?.endnoteSeparator;
+    const continuationMode = request.kind === 'footnote'
+      ? noteSettings?.footnoteContinuationSeparator : noteSettings?.endnoteContinuationSeparator;
+    const selectedDefinitions = request.kind === 'footnote'
+      ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories;
+    const wordGeometry = (reservedRoles === undefined || selectedDefinitions !== undefined)
+      && services.text?.libreOfficeLineBoxes !== true;
     const reuseFootnoteSeparator = wordGeometry && request.kind === 'footnote'
       && noteSettings?.footnoteContinuationUsesSeparator === true;
     const separatorRole = request.continuing === true && !reuseFootnoteSeparator
       ? 'continuationSeparator' : 'separator';
     const selectedDefinition = first && !reservedDefinitions
       && request.blankLeadingAdvancePt === undefined
-      ? (request.kind === 'footnote' ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories)?.[
-        separatorRole
-      ]
+      ? selectedDefinitions?.[separatorRole]
       : undefined;
     // A page-wide note area (WORD_PAGE_WIDE_FOOTNOTE_AREA /
     // WORD_PAGE_WIDE_ENDNOTE_AREA) spans every column of the section; the
@@ -2027,9 +2063,7 @@ function layoutBodyNotes(
     }
     // ECMA-376 §17.11 reserved stories: the observed bare empty story
     // suppresses rule ink while retaining the existing note band gap.
-    const separatorMode = request.kind === 'footnote'
-      ? separatorRole === 'continuationSeparator' ? noteSettings?.footnoteContinuationSeparator : noteSettings?.footnoteSeparator
-      : separatorRole === 'continuationSeparator' ? noteSettings?.endnoteContinuationSeparator : noteSettings?.endnoteSeparator;
+    const separatorMode = separatorRole === 'continuationSeparator' ? continuationMode : ordinaryMode;
     // ECMA-376 §17.11.1/.23: the marker kind wins over the story role; an
     // absent kind takes the default marks of the producer's geometry.
     const span = noteSeparatorRuleSpan({

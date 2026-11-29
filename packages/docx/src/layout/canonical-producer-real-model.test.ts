@@ -800,9 +800,10 @@ describe('canonical producer with a real document model', () => {
   });
 
   it.each([
-    ['beneathText', true, false],
-    ['sectEnd', false, true],
-  ] as const)('lays a producer document position %s out or reports it', (position, beneath, unsupported) => {
+    ['beneathText', true, true, false],
+    ['beneathText', false, false, true],
+    ['sectEnd', false, false, true],
+  ] as const)('places footnotes for %s (section-scoped=%s)', (position, sectionScoped, beneath, unsupported) => {
     const section = {
       pageWidth: 200, pageHeight: 300,
       marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
@@ -817,7 +818,9 @@ describe('canonical producer with a real document model', () => {
       footnotes: [{ id: '7', content: [ordinaryParagraph('footnote')] }],
       endnotes: [],
       fontFamilyClasses: {},
-      __noteLayoutSettings: { footnotePosition: position },
+      __noteLayoutSettings: sectionScoped
+        ? { sectionNoteNumbering: [{ footnotePosition: position }] }
+        : { footnotePosition: position },
     } as unknown as DocxDocumentModel;
     const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
     const page = layout.pages[0]!;
@@ -830,7 +833,9 @@ describe('canonical producer with a real document model', () => {
   it('reports beneathText footnotes it keeps in per-column bands at the page bottom', () => {
     const model = columnStoryDocument([paragraph()], [{ id: '7', content: [ordinaryParagraph('footnote')] }]);
     (model as unknown as Record<string, unknown>).settings = { compatibilityMode: 14 };
-    (model as unknown as Record<string, unknown>).__noteLayoutSettings = { footnotePosition: 'beneathText' };
+    (model as unknown as Record<string, unknown>).__noteLayoutSettings = {
+      sectionNoteNumbering: [{ footnotePosition: 'beneathText' }],
+    };
     const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
     expect(layout.diagnostics.map((diagnostic) => diagnostic.message))
       .toContainEqual(expect.stringContaining('Unsupported footnote position "beneathText"'));
@@ -852,7 +857,7 @@ describe('canonical producer with a real document model', () => {
       endnotes: [{ id: '1', content: [ordinaryParagraph('endnote')] }],
       fontFamilyClasses: {},
       __noteLayoutSettings: {
-        footnotePosition: 'beneathText',
+        sectionNoteNumbering: [{ footnotePosition: 'beneathText' }],
         endnotePosition: 'sectEnd',
       },
     } as unknown as DocxDocumentModel;
@@ -1142,7 +1147,7 @@ describe('canonical producer with a real document model', () => {
     };
     const render = (separator?: string) => {
       const model = {
-        ...base, __noteLayoutSettings: { footnoteSeparator: separator },
+        ...base, __noteLayoutSettings: { footnoteSeparator: separator, reservedSeparators: {} },
       } as unknown as DocxDocumentModel;
       const services = createLayoutServices(model, { measureContext: measureContext() });
       return layoutDocument(model, services, { currentDateMs: 0 })
@@ -1156,6 +1161,8 @@ describe('canonical producer with a real document model', () => {
       throw new Error('Expected retained footnote');
     }
     expect(standard?.separator).toHaveLength(1);
+    const rule = standard.separator[0]!;
+    expect(rule.to.xPt - rule.from.xPt).toBe(60);
     expect(empty?.separator).toHaveLength(0);
     expect(empty?.flowBounds).toEqual(standard?.flowBounds);
   });

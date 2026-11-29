@@ -1319,8 +1319,8 @@ function* paginateBodyPassSteps(
     }
   };
   if (notePolicy) sessionNotePolicies.set(session, notePolicy);
-  // WORD_FOOTNOTE_BENEATH_TEXT: the sections whose footnotes follow the text.
-  // A document position (another producer) applies to every section.
+  // WORD_FOOTNOTE_BENEATH_TEXT applies to positions acquired from sectPr.
+  // A document-wide producer position still drives fallback diagnostics.
   const sectionFootnotePositions = input.noteLayoutSettings?.sectionFootnotePositions;
   const documentPosition = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
   if (sectionFootnotePositions !== undefined || documentPosition !== 'pageBottom') {
@@ -1329,9 +1329,11 @@ function* paginateBodyPassSteps(
     const positions = new Map(sections.map((section, index) => [section.sectionOccurrenceId,
       sectionFootnotePositions === undefined ? documentPosition : sectionFootnotePositions[index] ?? 'pageBottom']));
     sessionFootnotePositions.set(session, positions);
-    const beneathText = new Set([...positions].flatMap(([id, position]) =>
-      position === 'beneathText' ? [id] : []));
-    if (beneathText.size > 0) sessionBeneathTextSections.set(session, beneathText);
+    if (sectionFootnotePositions !== undefined) {
+      const beneathText = new Set([...positions].flatMap(([id, position]) =>
+        position === 'beneathText' ? [id] : []));
+      if (beneathText.size > 0) sessionBeneathTextSections.set(session, beneathText);
+    }
   }
   reserveSession = session;
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
@@ -6146,13 +6148,15 @@ function composeBodyPaginationResult(
     input.pageObjects,
     input.pageBackground?.story ?? null,
   );
-  // pageBottom and beneathText (WORD_FOOTNOTE_BENEATH_TEXT) are laid out;
-  // beneathText in per-column note bands is not. Each retained footnote is
+  // Section-scoped beneathText is supported outside per-column note bands.
+  // Each retained footnote is
   // diagnosed with the position of the section holding its reference (a
   // continued note keeps its reference's section from an earlier page).
   const positions = sessionFootnotePositions.get(pass.session);
   const unsupportedPositions = new Set<string>();
-  const unsupported = (position: string) => position !== 'pageBottom' && position !== 'beneathText';
+  const sectionPositions = input.noteLayoutSettings?.sectionFootnotePositions;
+  const unsupported = (position: string) => position !== 'pageBottom'
+    && (position !== 'beneathText' || sectionPositions === undefined);
   if (positions && [...positions.values()].some(unsupported) && pass.footnoteLayoutsByPage.size > 0) {
     const referenceSections = new Map<string, string>();
     for (const page of pageStories.pages) {
