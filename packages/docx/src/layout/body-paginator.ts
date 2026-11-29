@@ -108,10 +108,10 @@ import {
 import { noteSeparatorOccurrence } from './reserved-note-separators.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import {
+  createFootnoteNumberingPagination,
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
-  footnoteReferencePages,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
 import { composeCanonicalSectionFlow } from './section-flow-composition.js';
@@ -5150,7 +5150,7 @@ type ReserveRepaginationCarry = Readonly<{
   anchorPlan: ReturnType<typeof pageAnchorDestinationPlan>;
   /** The pass needed the page-scoped table floor proof (#2012). */
   pageScopedFloorProof: boolean;
-  /** §17.11.19 eachPage: the pass's footnote reference pages. */
+  /** §17.11.19 eachPage: reference pages used for numbering on the next pass. */
   footnoteReferencePages?: ReadonlyMap<string, number>;
 }>;
 
@@ -6159,6 +6159,7 @@ export function* paginateBodySteps(
     const numbering = input.noteLayoutSettings;
     const footnoteEachPage = numbering?.footnoteNumbering?.restart === 'eachPage'
       || (numbering?.sectionNoteNumbering ?? []).some((section) => section.footnote.restart === 'eachPage');
+    const footnoteNumbering = footnoteEachPage ? createFootnoteNumberingPagination() : undefined;
     let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
       input, services, options, [], publisher,
     );
@@ -6174,7 +6175,7 @@ export function* paginateBodySteps(
       // one is built.
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
-        ...(footnoteEachPage ? { footnoteReferencePages: footnoteReferencePages(pass.layout) } : {}),
+        footnoteReferencePages: footnoteNumbering?.pages,
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -6227,11 +6228,12 @@ export function* paginateBodySteps(
           return yield* refine(true);
         }
       },
-      // §17.11.19 eachPage footnote labels depend on the page of every
-      // reference: iterate until the reference pages are a fixed point.
-      identity: (pass) => footnoteEachPage
-        ? [paginationFieldPageContexts(pass.layout), [...footnoteReferencePages(pass.layout)]]
-        : paginationFieldPageContexts(pass.layout),
+      identity: (pass, reserves, passesRemaining) => {
+        const fields = paginationFieldPageContexts(pass.layout);
+        return footnoteNumbering
+          ? [fields, footnoteNumbering.observe(pass.layout, [fields, reserves], passesRemaining)]
+          : fields;
+      },
       requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
     });
     seed = null;

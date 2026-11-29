@@ -406,8 +406,8 @@ export interface FieldAcquisitionContext {
   readonly resolveDestinationPage?: (
     physicalPageIndex: number,
   ) => PageFieldAcquisitionContext | undefined;
-  /** §17.11.19 eachPage: the physical page of each footnote reference in the
-   * previous pagination iteration, keyed by footnote id. */
+  /** §17.11.19 eachPage: physical reference pages used to number footnotes.
+   * Normally from the previous pass, or pinned during cycle recovery. */
   readonly footnoteReferencePages?: ReadonlyMap<string, number>;
 }
 

@@ -151,6 +151,8 @@ export function convergeHeaderFooterReserves<T>(input: Readonly<{
  * field of `input`, so that once its reserves, fingerprint and carried data are
  * derived nothing here references it: while a repagination builds, neither the
  * seed nor any superseded pass result is kept alive by this frame.
+ * `identity` observes each completed pass once before `carry`, with the
+ * number of repaginations still available in the shared budget.
  */
 export function* convergeHeaderFooterReserveSteps<T, Y, C>(
   seed: T,
@@ -158,20 +160,24 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
     measure: (result: T) => readonly HeaderFooterReserve[];
     carry: (result: T) => C;
     repaginate: (reserves: readonly HeaderFooterReserve[], carried: C) => Generator<Y, T, void>;
-    identity: (result: T) => unknown;
+    identity: (result: T, reserves: readonly HeaderFooterReserve[], passesRemaining: number) => unknown;
     requiresConvergence?: boolean;
     limit?: number;
   }>,
 ): Generator<Y, HeaderFooterReserveIteration<T>, void> {
   type Carried = Readonly<{ reserves: readonly HeaderFooterReserve[]; carried: C }>;
+  const limit = input.limit ?? 16;
+  let passesRemaining = limit;
   const iteration = (result: T): HeaderFooterReserveIteration<T> => {
     const reserves = Object.freeze(input.measure(result).map((reserve) => Object.freeze({ ...reserve })));
+    const identity = input.identity(result, reserves, passesRemaining);
+    passesRemaining -= 1;
     return Object.freeze({
       result,
       reserves,
       pageCount: reserves.length,
       fingerprint: stableFingerprint('header-footer-reserve-v1', {
-        identity: input.identity(result), reserves,
+        identity, reserves,
       }),
     });
   };
@@ -185,7 +191,7 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
     function* reservePass(current) {
       return iteration(yield* input.repaginate(current.reserves, current.carried));
     },
-    input.limit ?? 16,
+    limit,
     (current) => Object.freeze({
       reserves: current.reserves,
       carried: input.carry(current.result),

@@ -247,8 +247,8 @@ function pagedControl(documentPr: string, sectionPr = ''): DocxDocumentModel {
   return footnotePackage(paragraphs + sectPr(sectionPr), documentPr);
 }
 
-function footnotePackage(body: string, documentPr = ''): DocxDocumentModel {
-  const notes = [1, 2, 3, 4, 5, 6].map((id) => `<w:footnote w:id="${id}"><w:p><w:r><w:footnoteRef/></w:r>`
+function footnotePackage(body: string, documentPr = '', noteCount = 6): DocxDocumentModel {
+  const notes = Array.from({ length: noteCount }, (_, index) => index + 1).map((id) => `<w:footnote w:id="${id}"><w:p><w:r><w:footnoteRef/></w:r>`
     + `<w:r><w:t>N${id}</w:t></w:r></w:p></w:footnote>`).join('');
   const parts = new Map<string, string>([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -280,21 +280,42 @@ function pagedLabels(model: DocxDocumentModel): Array<{ body: string[]; notes: s
     const collect = (nodes: readonly PaintNode[], out: string[]) => {
       for (const node of nodes) {
         if (node.kind === 'paragraph') {
+          const labels = new Map<string, string>();
           for (const line of node.lines) for (const placement of line.placements) {
-            if (placement.kind === 'text' && placement.noteReference && placement.text.length > 0) out.push(placement.text);
+            if (placement.kind === 'text' && placement.noteReference && placement.text.length > 0) {
+              const { id } = placement.noteReference;
+              labels.set(id, (labels.get(id) ?? '') + placement.text);
+            }
           }
+          out.push(...labels.values());
         } else if (node.kind === 'note') {
           collect(node.story.blocks, out);
         }
       }
       return out;
     };
-    return { body: collect(page.layers.body, []), notes: collect(page.layers.notes as readonly PaintNode[], []) };
+    return { body: collect(page.layers.body, []), notes: collect(page.layers.notes, []) };
   });
 }
 
 describe('numRestart eachPage (pagination fixed point)', () => {
   const eachPage = '<w:numRestart w:val="eachPage"/>';
+
+  it.each([1, 0])('settles a lowerRoman page cycle from numStart %i', (start) => {
+    // The second reference fits on page 1 as "i". As "ii" it wraps and
+    // moves to page 2, where restarting the count would make it fit again.
+    const body = referenceParagraph(1) + `<w:p><w:r><w:t>aaaa aaaaaaa</w:t></w:r>${footnoteRef(2)}</w:p>`
+      + `<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/><w:numStart w:val="${start}"/>${eachPage}</w:footnotePr>`
+      + '<w:pgSz w:w="1260" w:h="1620"/>'
+      + '<w:pgMar w:top="200" w:right="200" w:bottom="200" w:left="200" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';
+    const model = footnotePackage(body, '', 2);
+    for (let run = 0; run < 2; run++) {
+      expect(pagedLabels(model)).toEqual([
+        { body: ['i'], notes: ['i'] },
+        { body: ['ii'], notes: ['ii'] },
+      ]);
+    }
+  });
 
   it('restarts footnote numbering on every page, in references and notes', () => {
     expect(pagedLabels(pagedControl('', eachPage))).toEqual([
