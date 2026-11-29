@@ -446,6 +446,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           defaultTextColor: compact.defaultTextColor,
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
+          loneTabAtLeftStop: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
           // One-column table cells apply to the PPTX parser input only.
           tableCellTextColumns: source === undefined ? 'single' : undefined,
@@ -500,6 +501,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           defaultTextColor: compact.defaultTextColor,
           // A model source's slides have no proven parsed colour chain.
           parsedTextChain: source === undefined,
+          loneTabAtLeftStop: source === undefined,
           tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
           // One-column table cells apply to the PPTX parser input only.
           tableCellTextColumns: source === undefined ? 'single' : undefined,

@@ -30,6 +30,7 @@ type MutablePresentation = {
   _tiff: LoadOptions['tiff'];
   _fonts: readonly FontSourceDescriptor[] | undefined;
   _parsedTextChain: boolean;
+  _loneTabAtLeftStop: boolean;
   _tableRowHeightRule: TableRowHeightRule | undefined;
   _tableCellTextColumns: 'single' | undefined;
   _preflight: {
@@ -117,6 +118,7 @@ export async function loadPptxModelSource(
         state._fonts = optionFontSources(opts.fonts);
         // A model source's slides have no proven parsed colour chain.
         state._parsedTextChain = false;
+        state._loneTabAtLeftStop = false;
         state._tableRowHeightRule = tableRowHeightRule;
         // PowerPoint's one-column table cells are a PPTX parser rule: every
         // model source keeps its cells' authored text columns.

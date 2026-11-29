@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderTextBody } from './renderer.js';
+import { renderTextBody, type RenderContext } from './renderer.js';
 import type { TextBody, Paragraph } from './types';
 import type { TextRunData, TabStop } from '@silurus/ooxml-core';
 
@@ -93,7 +93,7 @@ type RunInfo = { text: string; x: number; y: number; w: number };
 
 /** Render and return drawn runs grouped into visual lines (by inShapeY). Each
  *  line lists its runs left-to-right; `startX` is the first run's inShapeX. */
-function renderLines(tb: TextBody, boxW: number): {
+function renderLines(tb: TextBody, boxW: number, rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 }): {
   runs: RunInfo[];
   lines: { y: number; startX: number; text: string; runs: RunInfo[] }[];
 } {
@@ -102,7 +102,7 @@ function renderLines(tb: TextBody, boxW: number): {
   renderTextBody(
     ctx, tb, 0, 0, boxW, 400, SCALE,
     null, 0, false, false, '#000000', undefined,
-    { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
+    rc,
     (r) => runs.push({ text: r.text, x: r.inShapeX, y: r.inShapeY, w: r.w }),
   );
   const byY = new Map<number, RunInfo[]>();
@@ -266,5 +266,54 @@ describe('issue #1006 — tab-led lines wrap; continuation re-anchors at text-le
     expect(lines.length).toBeGreaterThan(1);
     expect(lines[0].text.length, 'the tab-led line carries a glyph, not tab-only').toBeGreaterThan(0);
     expect(lines[1].startX).toBeCloseTo(0, 3); // continuation at text-left
+  });
+});
+
+describe('a tab that reaches its stop with no room after it: source provenance', () => {
+  // 20px glyphs in a 150px box, an explicit left stop at 144px on a 72px
+  // default grid. Model sources with either table row rule keep the tab
+  // with its next word.
+  const tb = () => body([run('aa\tbbb cc')], { tabStops: [{ pos: px(144), algn: 'l' }], defTabSz: px(72) });
+  const texts = (rc?: RenderContext) => renderLines(tb(), 150, rc).lines.map((line) => line.text);
+
+  it('leaves the tab alone on its line for PPTX parser input', () => {
+    const { lines } = renderLines(tb(), 150, { themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true });
+    expect(lines.map((line) => line.text)).toEqual(['aa', 'bbb cc']);
+    // The tab holds the line between: bbb cc sits two line pitches below aa.
+    const pitch = renderLines(tb(), 150).lines.map((line) => line.y);
+    expect(lines[1].y - lines[0].y).toBeCloseTo(2 * (pitch[1] - pitch[0]), 5);
+  });
+
+  it('keeps the earlier partition for model sources (fixedUnlessSlack source rows or none)', () => {
+    expect(texts({ themeMajorFont: null, themeMinorFont: null, dpr: 1, tableRowHeightRule: 'fixedUnlessSlack' }))
+      .toEqual(['aa', 'bbb', 'cc']);
+    expect(texts()).toEqual(['aa', 'bbb', 'cc']);
+  });
+});
+
+describe('the lone-tab break follows the parsed default tab interval', () => {
+  // PPTX parser input, 20px glyphs, a 150px box, `aa\tbbb cc`, no explicit
+  // stop. With the 1-inch default the grid stop (144px) leaves no room after
+  // it, so the tab stands alone. The parser now keeps an authored
+  // defTabSz="0" and resolves inherited intervals. Both values reach
+  // the renderer in the same paragraph field.
+  const PPTX_RC: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true };
+  const lines = (defTabSz: number | undefined) =>
+    renderLines(body([run('aa\tbbb cc')], { defTabSz }), 150, PPTX_RC).lines.map((line) => line.text);
+
+  it('stands the tab alone on a resolved 134px grid that leaves no room after its stop', () => {
+    expect(lines(px(134))).toEqual(['aa', 'bbb cc']);
+  });
+
+  it('uses zero tab advance in wrapping and painting with defTabSz=0', () => {
+    const { lines } = renderLines(body([run('aa\tbbb')], { defTabSz: 0 }), 105, PPTX_RC);
+    expect(lines.map((line) => line.text)).toEqual(['aabbb']);
+    expect(lines[0].runs.map((run) => run.x)).toEqual([0, 40]);
+  });
+
+  it('uses an inherited 36px interval', () => {
+    const { lines } = renderLines(body([run('aa\tbbb cc')], { defTabSz: px(36) }), 150, PPTX_RC);
+    expect(lines.map((line) => line.text)).toEqual(['aabbb', 'cc']);
+    expect(lines[0].runs.map((run) => run.x)).toEqual([0, 72]);
   });
 });
