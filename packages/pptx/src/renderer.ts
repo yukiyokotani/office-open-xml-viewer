@@ -2214,6 +2214,7 @@ export function layoutParagraph(
       pos: emuToPx(stop.pos, scale), algn: stop.algn,
     })),
     defaultTabSize: emuToPx(para.defTabSz ?? 914400, scale),
+    zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     tabStartPen: (lineIndex) => para.rtl
       ? marRPx : marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
@@ -5955,7 +5956,7 @@ export function renderTextBody(
       const limitPx = textMaxW + marLPxE + marRPxE;
       const tabFontSeg = line.segments.find((seg) => seg.isTab) as LayoutSegment;
       ctx.font = tabFontSeg.font;
-      const spaceW = ctx.measureText(FONT_SPACE_SENTINEL).width;
+      const noStopGap = entry.para.defTabSz === 0 ? 0 : ctx.measureText(FONT_SPACE_SENTINEL).width;
       const items = line.segments.map((seg) => {
         if (seg.isTab) return { isTab: true, width: 0 };
         if (seg.math) return { isTab: false, width: seg.math.width };
@@ -5972,11 +5973,11 @@ export function renderTextBody(
         pos: emuToPx(stop.pos, scale),
         algn: stop.algn,
       }));
-      // Default tab grid (§21.1.2.2.7): explicit pPr value, else PowerPoint's
-      // universal 1-inch default so an unreached tab snaps to the grid (matching
-      // the wrap pass) rather than collapsing to a space (issue #1006).
+      // Match the wrap pass: use the resolved grid or PowerPoint's 1-inch
+      // default. An authored zero leaves tabs without a reachable stop in place
+      // (PowerPoint PDF controls, #2376).
       const defTabSzPx = emuToPx(entry.para.defTabSz ?? 914400, scale);
-      const widths = resolveTabWidths(items, stops, leadingIndentPx, limitPx, spaceW, defTabSzPx);
+      const widths = resolveTabWidths(items, stops, leadingIndentPx, limitPx, noStopGap, defTabSzPx);
       line = {
         ...line,
         segments: line.segments.map((seg, i) => seg.isTab ? { ...seg, tabWidthPx: widths[i] } : seg),
