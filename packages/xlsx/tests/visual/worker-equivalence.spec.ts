@@ -263,22 +263,20 @@ test('worker mode matches main mode › symbol-font cells, runs and text box', a
   expect((diff / (main.width * main.height)) * 100).toBeLessThanOrEqual(0.1);
 });
 
-// Number separators follow the main thread's host locale in both realms
-// (#2346, core `adoptHostLocale`). Browser locale emulation does not reach a
-// dedicated worker, so without the adopted locale the worker would paint the
-// machine's separators while main mode paints fr-FR ones.
+// An explicit regional format reaches both render realms independently of
+// their navigator language.
 for (const [title, fixtureBytes] of [
   ['comma-decimal number separators', numberSeparatorsXlsxBytes],
   ['built-in short date (format 14)', shortDateXlsxBytes],
 ] as const) test(`worker mode matches main mode › ${title}`, async ({ browser }) => {
   const frames = async (locale: string): Promise<{ main: PNG; worker: PNG }> => {
-    const context = await browser.newContext({ locale });
+    const context = await browser.newContext({ locale: 'en-US' });
     try {
       const page = await context.newPage();
       await page.route('**/generated/number-separators.xlsx', (route) => route.fulfill({
         status: 200, contentType: 'application/octet-stream', body: Buffer.from(fixtureBytes()),
       }));
-      await page.goto('/tests/visual/worker-fixture.html?xlsx=generated/number-separators&sheet=0');
+      await page.goto(`/tests/visual/worker-fixture.html?xlsx=generated/number-separators&sheet=0&regionalFormat=${locale}`);
       await page.waitForFunction(
         () => document.body.dataset.status === 'ready' || document.body.dataset.status === 'error',
         { timeout: 60_000 },
@@ -314,10 +312,8 @@ for (const [title, fixtureBytes] of [
   // The fr-FR frame really paints other separators than the en-US one.
   expect(fr.main.width).toBe(en.main.width);
   expect(diffPct(fr.main, en.main)).toBeGreaterThan(0);
-  // The worker adopts the main thread's locale from the parse request: its
-  // own navigator stays en-US under the page's locale emulation, so a worker
-  // that dropped the request's hostLocale would paint the same frame for
-  // both pages. The fr-FR worker frame must differ from the en-US one.
+  // Dropping the request's regionalFormat would produce the same worker
+  // frame for both explicit locales.
   expect(fr.worker.width).toBe(en.worker.width);
   expect(diffPct(fr.worker, en.worker)).toBeGreaterThan(0);
 });

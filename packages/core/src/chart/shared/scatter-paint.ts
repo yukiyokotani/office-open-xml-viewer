@@ -362,6 +362,7 @@ export function drawScatterSeriesLayer(
       shapeRotationDeg,
       markerGapAt,
       catsNumeric,
+      chart.regionalFormat,
     );
   }
 

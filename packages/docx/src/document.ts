@@ -3,7 +3,7 @@ import { measureServedFaceLines, prepareServedFaceLines } from './served-face-li
 import { documentRoutedFontFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
 import type { DocxDiagnostic } from './types.js';
-import { hostLocale, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
@@ -434,6 +434,7 @@ export class DocxDocument {
   }
 
   private _metrics: OoxmlResourceMetricsSession | null = null;
+  private _regionalFormat = 'en-US';
   private _cjkFallback: CjkLang = 'jp';
   private _allowFootnoteContinuation = false;
   private _document: DocxDocumentModel | null = null;
@@ -575,7 +576,9 @@ export class DocxDocument {
     // Before anything else reads the options: `useGoogleFonts` becomes
     // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
     // `fonts` is validated. Nothing below reads `useGoogleFonts`.
-    opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {});
+    opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
+      regionalFormat: resolveRegionalFormat(opts.regionalFormat),
+    });
     const signal = control?.signal;
     const checkAbort = () => {
       if (signal?.aborted) throw new PaginationAbortError();
@@ -646,6 +649,7 @@ export class DocxDocument {
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
+      doc._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       // Library default: continuation unless the caller passes exactly false
       // (LoadOptions.allowFootnoteContinuation). The normalized boolean then
       // reaches main, sliced and worker layout explicitly.
@@ -1178,8 +1182,8 @@ export class DocxDocument {
       (id) => {
         this._parseRequestId = id;
         return this._mode === 'worker'
-          ? ({ type: 'parse', id, data: buffer, resourcePolicy, ...(fonts ? { fonts } : {}), allowFootnoteContinuation: this._allowFootnoteContinuation, cjkFallback: this._cjkFallback, hostLocale: hostLocale(), defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
-          : ({ type: 'parse', id, data: buffer, resourcePolicy } satisfies WorkerRequest);
+          ? ({ type: 'parse', id, data: buffer, resourcePolicy, ...(fonts ? { fonts } : {}), allowFootnoteContinuation: this._allowFootnoteContinuation, cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
+          : ({ type: 'parse', id, data: buffer, resourcePolicy, regionalFormat: this._regionalFormat } satisfies WorkerRequest);
       },
       [buffer],
       { timeoutMs },
@@ -1526,7 +1530,7 @@ export class DocxDocument {
           ...(fonts ? { fonts } : {}),
           allowFootnoteContinuation: this._allowFootnoteContinuation,
           cjkFallback: this._cjkFallback,
-          hostLocale: hostLocale(),
+          regionalFormat: this._regionalFormat,
           defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs,
           ...this._parseViewFields(),
           renderers,
@@ -2197,6 +2201,7 @@ export class DocxDocument {
       threeD: this._threeD,
       regionMap: this._regionMap,
       chartEx: this._chartEx,
+      regionalFormat: this._regionalFormat,
       tiff: this._tiff,
       chartFontSubstitutions: this._chartFontSubstitutions,
     });

@@ -835,6 +835,8 @@ export interface ChartDataTable {
 }
 
 export interface ChartModel {
+  /** @internal Concrete regional format attached to the render-time chart view. */
+  readonly regionalFormat?: string;
   chartType: ChartType;
   title: string | null;
   /** Formatted DrawingML runs for a legacy chart title. `title` remains the

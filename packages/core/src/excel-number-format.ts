@@ -4,7 +4,8 @@
 
 import { excelSerialToUtcDate, isExcelDisplayDateSerial } from './excel-date';
 import { hasOwnKey } from './internal/own-key';
-import { hostNumberSymbols } from './number-symbols';
+import { resolveRegionalFormat } from './regional-format.js';
+import { numberFormatSymbols } from './number-symbols';
 
 /** §18.8.30 "Specify colors": the eight named section colours (p.1787). */
 const NAMED_COLORS: Record<string, string> = {
@@ -378,8 +379,10 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
  * leap-year-bug compat and the 1904 epoch. It defaults to false so 1900-system
  * workbooks are unchanged (apart from the serial ≤ 59 leap-bug compat, which is
  * now correct in both systems).
+ * Standalone calls default to the calling realm’s regional format.
  */
-export function formatExcelDateTime(serial: number, section: string, date1904 = false, symbols = hostNumberSymbols()): string {
+export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null): string {
+  const symbols = numberFormatSymbols(sectionLocale, regionalFormat);
   const elapsedSection = hasElapsedBracket(section);
   const subSecondDigits = fractionalSecondDigits(section);
   // Elapsed-only sections describe durations (§18.8.30), not calendar dates.
@@ -460,7 +463,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         if (fraction) {
           const digits = fraction[1].length;
           // [MS-OI29500] §2.1.712(b): the fractional-seconds marker is the
-          // international decimal separator, the same host symbol as numbers.
+          // international decimal separator, the same symbol as numbers.
           result += symbols.decimal
             + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
           i += fraction[0].length;

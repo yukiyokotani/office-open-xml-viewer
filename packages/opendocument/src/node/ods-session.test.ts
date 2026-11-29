@@ -1,7 +1,7 @@
 // OpenDocument spreadsheets through the Node XLSX session: the claimed
 // package is projected into the XLSX model and displayed with the XLSX
 // number formatter.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildOdsFixture } from '../ods-fixture.js';
 import { testOdsSource } from '../test-sources.js';
 import {
@@ -24,15 +24,15 @@ type Worksheet = {
   conditionalFormats: unknown[];
 };
 
-const open = async (bytes: Uint8Array) => {
-  const workbook = await materializeXlsxWorkbook(bytes, { ods: testOdsSource(), ...(skia ? { factory: skiaFactory() } : {}) });
+const open = async (bytes: Uint8Array, regionalFormat = 'en-US') => {
+  const workbook = await materializeXlsxWorkbook(bytes, { regionalFormat, ods: testOdsSource(), ...(skia ? { factory: skiaFactory() } : {}) });
   return {
     workbook,
     sheets: workbook.worksheets as unknown as Worksheet[],
     text: (sheet: number, row: number, col: number) => {
       const cell = (workbook.worksheets[sheet] as unknown as Worksheet).rows
         .find(r => r.index === row)?.cells.find(c => c.col === col);
-      return cell ? formatCellValue(cell as never, workbook.workbookIndex.styles, null, workbook.workbookIndex.workbook.date1904) : '';
+      return cell ? formatCellValue(cell as never, workbook.workbookIndex.styles, null, workbook.workbookIndex.workbook.date1904, regionalFormat) : '';
     },
   };
 };
@@ -71,12 +71,9 @@ describe('ODS through the XLSX Node session', () => {
     expect(workbook.workbookIndex.styles.numFmts?.some(format => format.formatCode.includes('[numlocale='))).toBe(false);
     expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , en]) => en));
     expect(text(0, 2, 1)).toBe('25%');
-    vi.stubGlobal('navigator', { language: 'fr-CA' });
-    try {
-      expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , , fr]) => fr));
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const french = await open(fixture, 'fr-CA');
+    expect(formats.map((_, i) => french.text(0, 1, i + 1))).toEqual(formats.map(([, , , fr]) => fr));
+    expect(formats.map((_, i) => text(0, 1, i + 1))).toEqual(formats.map(([, , en]) => en));
   });
 
   it('shortens plain and composed localized General to the same width as untagged General', async () => {
@@ -102,6 +99,14 @@ describe('ODS through the XLSX Node session', () => {
       ['1234,5678', '1234,6'],
       ['1234,5678', '1234,6'],
     ]);
+  });
+
+  it('accepts a regional format when loading an ODS workbook', async () => {
+    const book = buildOdsFixture({ body: '<table:table table:name="Regional"/>' });
+    const workbook = await materializeXlsxWorkbook(book, { ods: testOdsSource(), regionalFormat: 'fr-FR' });
+    expect(workbook.worksheets[0]?.name).toBe('Regional');
+    await expect(materializeXlsxWorkbook(book, { ods: testOdsSource(), regionalFormat: 'fr_FR' }))
+      .rejects.toThrow(TypeError);
   });
 
   it('displays every value type through its data style, with huge repeats kept as runs', async () => {

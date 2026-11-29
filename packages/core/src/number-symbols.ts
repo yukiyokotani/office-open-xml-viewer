@@ -3,34 +3,16 @@
 // ECMA-376 §18.8.30 defines `.` and `,` in a format code as the decimal
 // point and the thousands separator tokens. [MS-OI29500] §2.1.712 states that
 // grammar for en-US and has Office adjust it for international settings, with
-// INTL-CHAR-DECIMAL-SEP as the fractional-seconds marker. Viewer policy
-// (#2346): paint those tokens with the host locale's separators, the locale
-// built-in format 14 already follows (`formatLocalizedExcelShortDate`):
-// the main thread's `navigator.language`. Neither specification names that
-// locale; it stands in for the reader's regional settings, which a browser
-// library cannot read. A worker adopts the main thread's value from its parse
-// request (`adoptHostLocale`) rather than reading its own: browser locale
-// emulation (a test harness's per-page locale) does not reach dedicated
-// workers, and paint and font demand must agree across the two realms.
-//
-// Scope: separators only. Which text a site paints and which format code
-// applies to it are untouched; the one output difference is the decimal and
-// group characters of numbers (and the font demand for them), and en-US
-// output is unchanged. Formatters paint the host symbols themselves. A chart
-// category painted as its raw string has no formatter: where that string is
-// the invariant text of a number, its `.` is repainted through
-// `localizedCategoryText` (chart-number-format.ts), keyed by the provenance
-// the parser records for that list (`categoriesNumeric`).
-//
-// One intended difference from earlier worker-mode output: built-in short
-// dates (format 14) follow the adopted main-thread locale too. Worker mode
-// must paint what main mode paints for the same page; before, a fr-FR page
-// painted `02/01/2025` in main mode and `1/2/2025` in worker mode, because
-// the worker read its own realm's `navigator.language`. Main-mode output is
-// unchanged.
+// INTL-CHAR-DECIMAL-SEP as the fractional-seconds marker. The document's
+// resolved regionalFormat is the single locale source for separators,
+// built-in 14, system date/time formats and names in untagged date codes.
+// The loading realm sends the same tag to workers for paint and font demand.
+// A raw numeric chart category gets the same decimal symbol through
+// localizedCategoryText, keyed by the parser's categoriesNumeric provenance.
 //
 // Library policy and its limits:
-// - Only the two symbols are localized. Digits stay ASCII and groups stay
+// - For numeric separators, projected ODF section locales take precedence
+//   over the document’s regional format. Digits stay ASCII and groups stay
 //   three digits wide: the symbols come from the locale's Latin-digit
 //   numbering system (`numberingSystem: 'latn'`), so ar-EG paints `1,234.5`
 //   rather than Arabic separators between ASCII digits, and en-IN keeps
@@ -39,6 +21,8 @@
 //   SPACE (CLDR), where some Windows builds use U+00A0 or U+0020; the
 //   difference is one space glyph. Font demand collects the painted
 //   symbols (`numberSymbolTexts`).
+
+import { MAX_CACHED_REGIONAL_FORMATS, resolveRegionalFormat } from './regional-format.js';
 
 export interface NumberSymbols {
   readonly decimal: string;
@@ -49,40 +33,19 @@ export interface NumberSymbols {
 export const INVARIANT_NUMBER_SYMBOLS: NumberSymbols = Object.freeze({ decimal: '.', group: ',' });
 
 const symbolCache = new Map<string, NumberSymbols>();
-let adoptedLocale: string | undefined;
-
-/** The host locale number symbols follow: the value adopted from the main
- * thread in a worker, else this realm's `navigator.language`. Main-thread
- * loaders send it with every worker parse request. */
-export function hostLocale(): string | undefined {
-  return adoptedLocale ?? (typeof navigator === 'undefined' ? undefined : navigator.language);
+/** The decimal and group separators of a concrete locale. */
+export function hostNumberSymbols(locale: string): NumberSymbols {
+  return numberFormatSymbols(undefined, locale);
 }
 
-/** Adopt the main thread's host locale in a worker (a parse request's
- * `hostLocale`). A non-string value leaves the current locale in place. */
-export function adoptHostLocale(locale: unknown): void {
-  if (typeof locale === 'string' && locale) adoptedLocale = locale;
-}
-
-/** Adopt `message.hostLocale` when a worker message carries one. */
-export function adoptMessageHostLocale(message: unknown): void {
-  if (message && typeof message === 'object' && 'hostLocale' in message) {
-    adoptHostLocale((message as { hostLocale?: unknown }).hostLocale);
-  }
-}
-
-/** The decimal and group separators of `locale` (host locale by default). */
-export function hostNumberSymbols(locale = hostLocale()): NumberSymbols {
-  return numberSymbols(locale);
-}
-
-function numberSymbols(locale: string | undefined, authored = false): NumberSymbols {
-  const key = authored ? `style:${locale}` : locale ?? '';
+function numberSymbols(key: string): NumberSymbols {
   const cached = symbolCache.get(key);
   if (cached) return cached;
   let symbols = INVARIANT_NUMBER_SYMBOLS;
   try {
-    const parts = new Intl.NumberFormat(authored && locale ? [locale, 'en-US'] : locale, { numberingSystem: 'latn', useGrouping: true })
+    // A structurally valid tag may have no Intl data. Use a stable fallback
+    // across realms for the same concrete tag.
+    const parts = new Intl.NumberFormat([key, 'en-US'], { numberingSystem: 'latn', useGrouping: true })
       .formatToParts(1234567.5);
     const decimal = parts.find((part) => part.type === 'decimal')?.value;
     const group = parts.find((part) => part.type === 'group')?.value;
@@ -94,8 +57,7 @@ function numberSymbols(locale: string | undefined, authored = false): NumberSymb
   } catch {
     // An invalid tag (RangeError) keeps the invariant separators.
   }
-  // Document-authored locales share this cache with the host locale.
-  if (symbolCache.size >= 128) symbolCache.delete(symbolCache.keys().next().value!);
+  if (symbolCache.size === MAX_CACHED_REGIONAL_FORMATS) symbolCache.clear();
   symbolCache.set(key, symbols);
   return symbols;
 }
@@ -114,22 +76,23 @@ export function formatSectionLocales(
 let localeParts: { key: string | undefined; language: string } | undefined;
 
 /** A language tag uses Intl's default for that language. A country-only
- * ODF style uses the system language (ODF Part 3 §19.351). */
-export function numberFormatSymbols(locale?: string | null, fallback = hostLocale()): NumberSymbols {
-  if (!locale) return hostNumberSymbols(fallback);
+ * ODF style uses the fallback language (ODF Part 3 §19.351). Standalone calls default to
+ * the calling realm’s regional format. */
+export function numberFormatSymbols(locale?: string | null, fallback = resolveRegionalFormat()): NumberSymbols {
+  if (!locale) return numberSymbols(fallback);
   // Intl.NumberFormat resolves a bare language via the locale's default
   // region (e.g. fr → fr-FR), independently of the host.
-  if (!locale.startsWith('-')) return numberSymbols(locale, true);
+  if (!locale.startsWith('-')) return numberSymbols(locale);
   if (!localeParts || localeParts.key !== fallback) {
     let language = 'en';
     try {
-      language = new Intl.Locale(fallback ?? new Intl.NumberFormat().resolvedOptions().locale).language;
+      language = new Intl.Locale(fallback).language;
     } catch {
       // Use the default language for an invalid host tag.
     }
     localeParts = { key: fallback, language };
   }
-  return numberSymbols(localeParts.language + locale, true);
+  return numberSymbols(localeParts.language + locale);
 }
 
 /** Group an ASCII integer digit run in threes with `group`. */
@@ -139,6 +102,6 @@ export function groupDigits(intDigits: string, group: string): string {
 
 /** The separator texts a number format can paint under `symbols`, for font
  * demand: the invariant pair needs no entry beyond the format's own text. */
-export function numberSymbolTexts(symbols: NumberSymbols = hostNumberSymbols()): readonly string[] {
+export function numberSymbolTexts(symbols: NumberSymbols): readonly string[] {
   return symbols === INVARIANT_NUMBER_SYMBOLS ? [] : [symbols.decimal + symbols.group];
 }

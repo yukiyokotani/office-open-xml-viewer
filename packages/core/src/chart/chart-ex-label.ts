@@ -82,6 +82,7 @@ export function resolveChartExLabel(
     ?? chart.dataLabelFormatCode
     ?? null;
   const source = effectiveDataLabelLabel({
+    regionalFormat: chart.regionalFormat,
     customText: override?.text,
     showCategory: showCatName,
     showSeries: showSerName,

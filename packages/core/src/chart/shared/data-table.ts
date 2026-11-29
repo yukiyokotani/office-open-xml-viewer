@@ -88,7 +88,7 @@ function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sou
 
 function dataTableValueText(chart: ChartModel, series: ChartSeries, categoryIndex: number): string {
   const value = series.values[categoryIndex];
-  return value == null ? '' : formatChartValWithCode(value, series.valFormatCode, chart.date1904);
+  return value == null ? '' : formatChartValWithCode(value, series.valFormatCode, chart.date1904, undefined, chart.regionalFormat);
 }
 
 
@@ -144,7 +144,7 @@ export function measureChartDataTable(
   ctx.font = chartFontCss(fontPx, face, table.fontBold ?? false, table.fontItalic ?? false);
   const seriesCategoryFormat = chart.series.find(series => series.catFormatCode)?.catFormatCode;
   const categoryFormat = seriesCategoryFormat ?? chart.catAxisFormatCode;
-  const categoryDivisors = seriesCategoryFormat == null ? chartFormatSections(chart, 'catAxisFormat') : null;
+  const categorySections = seriesCategoryFormat == null ? chartFormatSections(chart, 'catAxisFormat') : null;
   const categoryBuiltinId = chart.series
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
@@ -152,10 +152,11 @@ export function measureChartDataTable(
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     const label = categoryBuiltinId === 14 && Number.isFinite(numeric)
-      ? formatLocalizedExcelShortDate(numeric, chart.date1904)
+      ? formatLocalizedExcelShortDate(numeric, chart.date1904, chart.regionalFormat)
       : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
-        category, categoryFormat, chart.date1904, categoryDivisors,
+        category, categoryFormat, chart.date1904, categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),
+        chart.regionalFormat,
       ));
     return wrapMeasuredText(ctx, label, Math.max(1, categoryWidth - 4 * ptToPx));
   });

@@ -1462,10 +1462,10 @@ function paintThreeDMarker(
  * else the generated index, with the provenance of the list that supplied it. */
 function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): string {
   const own = series.categories?.[index];
-  if (own != null) return localizedCategoryText(own, series.categoriesNumeric);
+  if (own != null) return localizedCategoryText(own, series.categoriesNumeric, chart.regionalFormat);
   const shared = chart.categories[index];
   return shared != null
-    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series))
+    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series), chart.regionalFormat)
     : `${index + 1}`;
 }
 
@@ -1478,7 +1478,7 @@ function threeDPieLegendCategories(chart: ChartModel): readonly string[] {
   const numeric = own
     ? first?.categoriesNumeric
     : sharedCategoriesNumeric(chart.categoriesNumeric, first);
-  return numeric === true ? list.map(label => localizedCategoryText(label, true)) : list;
+  return numeric === true ? list.map(label => localizedCategoryText(label, true, chart.regionalFormat)) : list;
 }
 
 function drawThreeDDataLabel(
@@ -1518,6 +1518,7 @@ function drawThreeDDataLabel(
   const showPercent = override?.showPercent ?? defaults?.showPercent ?? false;
   const explicitText = override?.text;
   const label = effectiveDataLabelLabel({
+    regionalFormat: chart.regionalFormat,
     customText: explicitText,
     showCategory: showCat,
     showSeries,
@@ -4498,6 +4499,7 @@ function renderCartesian(
         percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
         chart.date1904,
         chartFormatSections(chart, 'valAxisFormat'),
+        chart.regionalFormat,
       ), point.x + labelNormal.x * labelOffset, point.y + labelNormal.y * labelOffset,
       axisLabelLineHeightPx(valueFontPx));
     }
@@ -4519,6 +4521,7 @@ function renderCartesian(
         chart.date1904,
         chartFormatSections(chart, 'catAxisFormat'),
         categoriesNumeric,
+        chart.regionalFormat,
       )
     );
     let rotation = authoredCategoryRotation(chart);
@@ -4868,6 +4871,7 @@ function renderPie(
         chart, labelOverride?.fontFace ?? defaults?.fontFace ?? chart.dataLabelFontFace,
       )}`;
       const labelText = effectiveDataLabelText({
+        regionalFormat: chart.regionalFormat,
         customText: labelOverride?.text,
         showCategory: labelOverride?.showCatName ?? defaults?.showCatName ?? false,
         showSeries: labelOverride?.showSerName ?? defaults?.showSerName ?? false,

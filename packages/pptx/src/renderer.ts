@@ -8809,6 +8809,8 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
    * render worker); absent, each render judges symbol codes afresh. */
   symbolFaces?: import('@silurus/ooxml-core').SymbolFaceOracleCache;
   cjkFallback?: CjkLang;
+  /** Presentation’s concrete regional format for chart paint. */
+  regionalFormat?: string;
   officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
   /** Normalized authored families with any installed face (presence probes). */
   officeInstalledFamilies?: readonly string[];
@@ -9399,6 +9401,7 @@ async function renderSlideLeased(
           },
           PT_TO_EMU * scale, element.rotation, opts.threeD, opts.regionMap, opts.chartEx,
           resolved ? chartImageFillStoreLookup(chartMarkerImages, host, false) : undefined,
+          opts.regionalFormat,
         )) {
           if (!admittedChartFills.has(chartImageFillKey(fill))) continue;
           const key = chartFillRenderedSizeKey(fill, host, occurrence);
@@ -9709,6 +9712,7 @@ async function renderSlideLeased(
           opts.regionMap,
           chartImageFillStoreLookup(chartMarkerImages, { rotation: el.rotation, flipH: el.flipH, flipV: el.flipV }),
           opts.chartEx,
+          opts.regionalFormat,
         );
         ctx.restore();
       });

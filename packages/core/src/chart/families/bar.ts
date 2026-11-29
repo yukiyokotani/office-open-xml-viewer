@@ -213,11 +213,11 @@ export function renderBarChart(
     // the separators its labels were generated with.
     return own != null
       ? withDerivedHeldBreaks(series.categories!, index, {
-        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index)),
+        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index), chart.regionalFormat),
         heldBreaks: [],
       })
       : withDerivedHeldBreaks(cats, index, {
-        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(chart, cats, catNumericAt(index), series)),
+        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(chart, cats, catNumericAt(index), series), chart.regionalFormat),
         heldBreaks: [],
       });
   };
@@ -489,7 +489,7 @@ export function renderBarChart(
     for (const [categoryIndex, category] of cats.entries()) {
       horizontalCategoryLabelBandW = Math.max(
         horizontalCategoryLabelBandW,
-        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex))),
+        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
       );
     }
     ctx.restore();
@@ -828,6 +828,7 @@ export function renderBarChart(
         chart.date1904,
         sec.displayUnits,
         chartFormatSections(sec),
+        chart.regionalFormat,
       )));
     }
     secLabelBandW = wmax + 18;
@@ -852,6 +853,7 @@ export function renderBarChart(
         chart.date1904,
         sec.displayUnits,
         chartFormatSections(sec),
+        chart.regionalFormat,
       )),
       axisLabelLineHeightPx(secFontPx),
     )
@@ -1019,6 +1021,7 @@ export function renderBarChart(
         chart.date1904,
         chartFormatSections(chart, 'catAxisFormat'),
         catNumericAt(categoryIndex),
+        chart.regionalFormat,
       ));
       wrappedColumnCategories.push(wrapMeasuredText(
         ctx,
@@ -1031,7 +1034,7 @@ export function renderBarChart(
     const maxLines = Math.max(1, ...wrappedColumnCategories.map(lines => lines.length));
     if (maxLines > 1) innerCategoryExtraH = (maxLines - 1) * (wrapFontPx + 2);
     innerAuthoredExtraH = authoredExtraLinesHeight(
-      cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex))),
+      cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
       axisLabelLineHeightPx(wrapFontPx),
     );
   } else if (!tableOwnsCategoryLabels && !isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
@@ -1042,9 +1045,9 @@ export function renderBarChart(
       : Math.max(8, Math.min(11, (pw / n) * 0.5));
     const labels = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick =>
-        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC))
+        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
       : cats.map((category, categoryIndex) =>
-        formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex)));
+        formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat));
     innerCategoryExtraH = authoredExtraLinesHeight(
       labels,
       axisLabelLineHeightPx(labelFontPx),
@@ -2064,14 +2067,14 @@ export function renderBarChart(
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC),
+        raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         fraction: tick.fraction,
         categoryIndex: -1,
       }))
       : cats.map((category, categoryIndex) => ({
         // §21.2.2.71: a category-axis numFmt formats numeric-serial categories
         // (e.g. dateAx serials → real dates). No-op for string categories.
-        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex)),
+        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat),
         fraction: null,
         categoryIndex,
       }));

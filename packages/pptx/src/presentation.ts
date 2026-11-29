@@ -1,6 +1,6 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { fontDemandCollectorUrl } from './font-demand-collector-url.js';
-import { hostLocale, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
 import type { DimOptions, PptxComment, Slide, TableRowHeightRule } from './types';
 import {
   renderSlideWithEmbeddedFonts,
@@ -316,6 +316,7 @@ export class PptxPresentation {
     };
   }
 
+  private _regionalFormat = 'en-US';
   private _cjkFallback: CjkLang = 'jp';
   /** Validated `LoadOptions.fonts` (normalised from the deprecated
    *  `useGoogleFonts`); undefined without sources. */
@@ -468,7 +469,7 @@ export class PptxPresentation {
     // Before anything else reads the options: `useGoogleFonts` becomes
     // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
     // `fonts` is validated. Nothing below reads `useGoogleFonts`.
-    opts = normalizeFontOptions(opts);
+    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
       const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
       return loadPptxModelSource(source, opts);
@@ -529,6 +530,7 @@ export class PptxPresentation {
         );
       }
       pres._cjkFallback = cjkFallback;
+      pres._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       pres._math = mode === 'worker' ? undefined : opts.math;
       pres._threeD = mode === 'worker' ? undefined : opts.threeD;
       if (opts.regionMap && mode === 'worker' && !rendererDescriptors?.regionMap) {
@@ -659,8 +661,8 @@ export class PptxPresentation {
     const response = await this._bridge.request(
       (id) =>
         this._mode === 'worker'
-          ? ({ kind: 'parse', id, buffer, resourcePolicy, ...(fonts ? { fonts } : {}), cjkFallback: this._cjkFallback, hostLocale: hostLocale(), renderers } satisfies RenderWorkerRequest)
-          : ({ kind: 'parse', id, buffer, resourcePolicy, cjkFallback: this._cjkFallback, hostLocale: hostLocale(), ...(fonts && !renderers ? { collectFontDemand: fontDemandCollectorUrl() } : {}) } satisfies PptxWorkerRequest),
+          ? ({ kind: 'parse', id, buffer, resourcePolicy, ...(fonts ? { fonts } : {}), cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, renderers } satisfies RenderWorkerRequest)
+          : ({ kind: 'parse', id, buffer, resourcePolicy, cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, ...(fonts && !renderers ? { collectFontDemand: fontDemandCollectorUrl() } : {}) } satisfies PptxWorkerRequest),
       [buffer],
       { timeoutMs },
     );
@@ -780,7 +782,7 @@ export class PptxPresentation {
       // its preflight in Window (below) rather than in the worker — but the
       // request carries it so no parse can reach the worker without it.
       (id) => ({
-        kind: 'parse', id, buffer, resourcePolicy, cjkFallback: this._cjkFallback, hostLocale: hostLocale(),
+        kind: 'parse', id, buffer, resourcePolicy, cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat,
         progressiveLayout: true,
       }) satisfies PptxWorkerRequest,
       [buffer],
@@ -816,7 +818,7 @@ export class PptxPresentation {
         return slide;
       },
     });
-    const builder = new PresentationPreflightBuilder(bootstrap, { cjkFallback: this._cjkFallback, collectFontDemand: collectFontDemand ? await loadFontDemandCollector(true) : undefined });
+    const builder = new PresentationPreflightBuilder(bootstrap, { cjkFallback: this._cjkFallback, collectFontDemand: collectFontDemand ? await loadFontDemandCollector(true, this._regionalFormat) : undefined });
     const ensureFonts = async (): Promise<void> => {
       await embeddedFontLoad;
       if (!fonts) return;
@@ -866,7 +868,7 @@ export class PptxPresentation {
       (id) => {
         this._parseRequestId = id;
         return {
-          kind: 'parse', id, buffer, resourcePolicy, ...(fonts ? { fonts } : {}), cjkFallback: this._cjkFallback, hostLocale: hostLocale(), renderers,
+          kind: 'parse', id, buffer, resourcePolicy, ...(fonts ? { fonts } : {}), cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, renderers,
           progressiveLayout: true,
         } satisfies RenderWorkerRequest;
       },
@@ -1420,6 +1422,7 @@ export class PptxPresentation {
             threeD: this._threeD,
             regionMap: this._regionMap,
             chartEx: this._chartEx,
+            regionalFormat: this._regionalFormat,
             tiff: this._tiff,
             imageResources: opts.imageResources,
             ...(errorPlaceholderText === undefined ? {} : { errorPlaceholderText }),

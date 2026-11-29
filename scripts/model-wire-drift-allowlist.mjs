@@ -66,6 +66,7 @@ const COMMON = {
   'ChartLabelBox.effectStyleIndex: ts-only': 'derived by core chart code',
   'ChartModel.fontSubstitutions: ts-only': 'derived by core chart code',
   'ChartModel.linkedChartStyleRoles: ts-only': 'derived by core chart code',
+  'ChartModel.regionalFormat: ts-only': 'attached by the chart host to the render-time view',
   'ChartModel.varyingPointChartStyleRoles: ts-only': 'derived by core chart code',
   'ChartModel.varyingPointChartStyleRolesByGroup: ts-only': 'derived by core chart code',
 

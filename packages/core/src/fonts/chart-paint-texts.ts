@@ -1,5 +1,6 @@
+import { resolveRegionalFormat } from '../regional-format.js';
 import { localizedExcelShortDateTexts } from '../chart/chart-number-format.js';
-import { formatSectionLocales, hostLocale, hostNumberSymbols, numberFormatSymbols, numberSymbolTexts } from '../number-symbols.js';
+import { formatSectionLocales, numberFormatSymbols, numberSymbolTexts } from '../number-symbols.js';
 import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
 
 /**
@@ -16,7 +17,7 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  *   format codes whose literals a formatted label copies). Face names are not
  *   painted and are left out;
  * - generated numbers and dates: §18.8.30 formatting writes ASCII digits,
- *   signs and exponents (printable ASCII below), the host locale's decimal
+ *   signs and exponents (printable ASCII below), the regional format's decimal
  *   and group separators (core `numberSymbolTexts`), the code's own
  *   literals (above) and, for a date / time section, the formatter's name
  *   tables (core `excelDateTimeSectionNameTexts`: month, weekday, AM/PM,
@@ -28,10 +29,9 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  * - the painter's own literals ({@link CHART_SYNTHESIZED_TEXT}): elision,
  *   histogram bin bounds and trendline equations.
  *
- * `locale` is the host locale the labels paint with; a caller in another
- * module realm than the painter (the PPTX font-demand sidecar has its own
- * copy of number-symbols state) passes it explicitly instead of relying on
- * the adopted worker locale.
+ * Pass the concrete regional format used by the painter, including across
+ * the worker and sidecar boundary. Standalone calls default to the calling
+ * realm’s regional format.
  *
  * `'all'` (every subset) when that set is not provable: a region map (its
  * labels come from bundled geodata names), an image fill of unknown type, or
@@ -39,7 +39,7 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  * records are demanded when it plays ({@link paintsTextFreeImage}). Strings are collected by the caller's scalar collector,
  * which applies its own scalar rules (PUA, unknown scalars, closures).
  */
-export function chartPaintTexts(chart: unknown, locale?: string): readonly string[] | 'all' {
+export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()): readonly string[] | 'all' {
   const texts: string[] = [CHART_SYNTHESIZED_TEXT];
   let localizedShortDate = false;
   const pending: unknown[] = [chart];
@@ -80,9 +80,9 @@ export function chartPaintTexts(chart: unknown, locale?: string): readonly strin
       }
     }
   }
-  // Value labels and number-format codes paint the host locale's decimal
+  // Value labels and number-format codes paint the regional format's decimal
   // and group separators (number-symbols.ts).
-  texts.push(...numberSymbolTexts(hostNumberSymbols(locale ?? hostLocale())));
+  texts.push(...numberSymbolTexts(numberFormatSymbols(undefined, locale)));
   if (localizedShortDate) {
     const shortDate = localizedExcelShortDateTexts(locale);
     if (!shortDate.complete) return 'all';

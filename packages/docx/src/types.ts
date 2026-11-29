@@ -1799,6 +1799,7 @@ export type WorkerRequest =
   | { type: 'init'; wasmUrl: string }
   | {
       type: 'parse';
+      regionalFormat: string;
       id: number;
       data: ArrayBuffer;
       resourcePolicy: NormalizedOoxmlResourcePolicy;

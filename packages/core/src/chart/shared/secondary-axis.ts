@@ -283,6 +283,7 @@ export function drawSecondaryValueAxis(
             date1904,
             sec.displayUnits,
             chartFormatSections(sec),
+            chart.regionalFormat,
           ),
           side === 'left' ? axX - 14 : axX + 14,
           gy,
@@ -424,7 +425,7 @@ export function drawSecondaryCategoryAxis(
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
-        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index)),
+        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat),
         px0 + anchor.fraction * pw,
         py0 - labelGap,
         axisLabelLineHeightPx(fontPx),
@@ -487,7 +488,7 @@ export function secondaryCategoryLabelExtraH(
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const labels: string[] = [];
   for (let index = 0; index < categories.length; index += labelSkip) {
-    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index)));
+    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat));
   }
   return authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx));
 }

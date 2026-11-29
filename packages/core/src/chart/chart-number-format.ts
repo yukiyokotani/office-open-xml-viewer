@@ -15,38 +15,36 @@ import {
   textSectionIndex,
 } from '../excel-number-format';
 import { roundDecimalHalfUp } from '../text/round-decimal';
-import { formatSectionLocales, hostLocale, hostNumberSymbols, numberFormatSymbols, type NumberSymbols } from '../number-symbols';
+import { formatSectionLocales, numberFormatSymbols, type NumberSymbols } from '../number-symbols';
+import { MAX_CACHED_REGIONAL_FORMATS, resolveRegionalFormat } from '../regional-format.js';
 
 const localizedShortDateFormatters = new Map<string, Intl.DateTimeFormat>();
 
 /** Excel built-in number format 14 is locale-sensitive rather than the
  * invariant `m/d/yy` pattern stored in a chart cache.
  *
- * The default locale is `hostLocale()`: the main thread's, which a worker
- * adopts from its requests. This is deliberate, and the one place where
- * worker-mode output differs from what it was before #2346: worker mode must
- * paint what main mode paints for the same page. Reading the worker realm's
- * own `navigator.language` instead painted `1/2/2025` in worker mode for a
- * page whose main mode painted `02/01/2025` (fr-FR). Main-mode output is
- * unchanged. */
+ * Standalone calls default to the calling realm's regional format.
+ */
 export function formatLocalizedExcelShortDate(
   serial: number,
   date1904 = false,
-  locale = hostLocale(),
+  locale = resolveRegionalFormat(),
 ): string {
   if (!isExcelDisplayDateSerial(serial, date1904)) return '#';
   const cacheKey = locale ?? '';
   let formatter = localizedShortDateFormatters.get(cacheKey);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, {
+    formatter = new Intl.DateTimeFormat([locale, 'en-US'], {
       year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC',
     });
+    if (localizedShortDateFormatters.size === MAX_CACHED_REGIONAL_FORMATS) localizedShortDateFormatters.clear();
     localizedShortDateFormatters.set(cacheKey, formatter);
   }
   return formatter.format(excelSerialToUtcDate(serial, date1904));
 }
 
 /**
+ * Standalone calls default to the calling realm’s regional format.
  * The texts {@link formatLocalizedExcelShortDate} paints for `locale`, for
  * font-source demand (library policy). `complete` is true when they are the
  * whole output set: a Gregorian calendar with Latin (ASCII) digits paints, for
@@ -59,9 +57,9 @@ export function formatLocalizedExcelShortDate(
  * scalar demand must be `'all'`.
  */
 export function localizedExcelShortDateTexts(
-  locale = hostLocale(),
+  locale = resolveRegionalFormat(),
 ): { readonly texts: readonly string[]; readonly complete: boolean } {
-  const formatter = new Intl.DateTimeFormat(locale, {
+  const formatter = new Intl.DateTimeFormat([locale, 'en-US'], {
     year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC',
   });
   const resolved = formatter.resolvedOptions();
@@ -117,10 +115,11 @@ function hasSectionLocales(sections: ChartFormatSections | undefined): sections 
   return sections != null && 'locales' in sections;
 }
 
-/** Excel's default `formatCode="General"` for charts: raw numbers with no
+/** Standalone calls default to the calling realm’s regional format.
+ * Excel's default `formatCode="General"` for charts: raw numbers with no
  *  "k"/"M" abbreviation, trailing decimal zeros trimmed. */
-export function formatChartVal(v: number): string {
-  return formatGeneralChartVal(v, hostNumberSymbols().decimal);
+export function formatChartVal(v: number, regionalFormat = resolveRegionalFormat()): string {
+  return formatGeneralChartVal(v, numberFormatSymbols(undefined, regionalFormat).decimal);
 }
 
 function formatGeneralChartVal(v: number, decimal: string): string {
@@ -132,7 +131,7 @@ function formatGeneralChartVal(v: number, decimal: string): string {
   // Cap at 6 decimals and trim trailing zeros (0.50 → "0.5"). Round half-UP on
   // the decimal value like Excel (matters only at a `.xxxxxx5` boundary; equal
   // to `toFixed(6)` otherwise), so this path never disagrees with the explicit
-  // number-format sections below. The decimal point is the host locale's,
+  // number-format sections below. The decimal point follows the effective locale,
   // as for worksheet cells (number-symbols.ts).
   return roundDecimalHalfUp(v, 6).replace(/\.?0+$/, '').replace('.', decimal);
 }
@@ -155,8 +154,10 @@ export function formatChartValWithCode(
   /** Each numeric section's locale and display-factor divisor (ODF 1.3
    *  Part 3 §19.346). Section selection uses the undivided value. */
   metadata?: ChartFormatSections,
+  /** Standalone calls default to the calling realm’s regional format. */
+  regionalFormat = resolveRegionalFormat(),
 ): string {
-  return formatChartValLabel(v, code, date1904, metadata).text;
+  return formatChartValLabel(v, code, date1904, metadata, regionalFormat).text;
 }
 
 /**
@@ -218,6 +219,8 @@ export function formatChartValLabel(
   code: string | null | undefined,
   date1904 = false,
   metadata?: ChartFormatSections,
+  /** Standalone calls default to the calling realm’s regional format. */
+  regionalFormat = resolveRegionalFormat(),
 ): ChartLabelText {
   const localized = hasSectionLocales(metadata);
   const divisors = localized ? metadata.divisors : metadata;
@@ -227,7 +230,7 @@ export function formatChartValLabel(
   // `<c:numFmt formatCode="General">`; tokenizing it as a literal pattern would
   // render the word "General" instead of the value (issue #358).
   if (!code || isGeneralSection(code)) {
-    return plainLabel(formatGeneralChartVal(v / sectionDivisor(divisors, 0), numberFormatSymbols(locales?.[0]).decimal));
+    return plainLabel(formatGeneralChartVal(v / sectionDivisor(divisors, 0), numberFormatSymbols(locales?.[0], regionalFormat).decimal));
   }
   // Section selection per §18.8.30, shared with worksheet cells: explicit
   // conditions (`[>=1000]`) when any section has one, else
@@ -235,7 +238,7 @@ export function formatChartValLabel(
   // a number). When the negative section is omitted, a negative number is
   // formatted with the positive section and a leading minus.
   const selected = selectFormatSection(v, code);
-  if (selected === null) return plainLabel(formatChartVal(v));
+  if (selected === null) return plainLabel(formatChartVal(v, regionalFormat));
   // No condition met and no unconditional section: Excel shows `#`.
   if (selected === 'none') return plainLabel('#');
   const sections = splitFormatSections(code);
@@ -244,7 +247,7 @@ export function formatChartValLabel(
   if (section === '') return plainLabel('');
   // The section formats the magnitude: its literals carry the sign.
   const explicitNegative = selected.useMagnitude;
-  const symbols = numberFormatSymbols(locales?.[selected.index]);
+  const symbols = numberFormatSymbols(locales?.[selected.index], regionalFormat);
   v /= sectionDivisor(divisors, selected.index);
   // A section whose body is the General keyword (`General;General`,
   // `[Red]General`) formats its value as General: the magnitude in a section
@@ -259,7 +262,7 @@ export function formatChartValLabel(
   // date (scatter / time-series axes), rendered by the same formatter as
   // worksheet cells.
   if (isDateFormatSection(section)) {
-    return plainLabel(formatExcelDateTime(explicitNegative ? -v : v, section, date1904, symbols));
+    return plainLabel(formatExcelDateTime(explicitNegative ? -v : v, section, date1904, regionalFormat, locales?.[selected.index]));
   }
   const needsLeadingMinus = v < 0 && !explicitNegative;
   return joinLabelText([needsLeadingMinus ? '-' : '', applyChartNumberSection(Math.abs(v), section, symbols)]);
@@ -278,10 +281,11 @@ export function formatChartValLabel(
  * authored ChartEx strings, hierarchies) and every en-US label are returned
  * as is.
  * A label formatted through a code needs none of this: the formatter paints
- * the host separators itself.
+ * its separators directly.
+ * Standalone calls default to the calling realm’s regional format.
  */
-export function localizedCategoryText(raw: string, numeric: boolean | null | undefined): string {
-  return numeric === true ? localizeCachedNumber(raw, hostNumberSymbols().decimal) : raw;
+export function localizedCategoryText(raw: string, numeric: boolean | null | undefined, regionalFormat = resolveRegionalFormat()): string {
+  return numeric === true ? localizeCachedNumber(raw, numberFormatSymbols(undefined, regionalFormat).decimal) : raw;
 }
 
 function localizeCachedNumber(raw: string, decimal: string): string {
@@ -311,8 +315,10 @@ export function formatCategoryLabel(
   /** Provenance of `raw` (`categoriesNumeric` of the list it came from),
    *  used only where no code applies ({@link localizedCategoryText}). */
   numeric?: boolean | null,
+  /** Standalone calls default to the calling realm’s regional format. */
+  regionalFormat = resolveRegionalFormat(),
 ): string {
-  return formatCategoryLabelText(raw, code, date1904, metadata, numeric).text;
+  return formatCategoryLabelText(raw, code, date1904, metadata, numeric, regionalFormat).text;
 }
 
 /** {@link formatCategoryLabel} for a label handed to `wrapMeasuredText`:
@@ -324,10 +330,12 @@ export function formatCategoryLabelText(
   date1904 = false,
   metadata?: ChartFormatSections,
   numeric?: boolean | null,
+  /** Standalone calls default to the calling realm’s regional format. */
+  regionalFormat = resolveRegionalFormat(),
 ): ChartLabelText {
   if (!code) {
     const locale = hasSectionLocales(metadata) ? metadata.locales[0] : undefined;
-    return plainLabel(numeric === true ? localizeCachedNumber(raw, numberFormatSymbols(locale).decimal) : raw);
+    return plainLabel(numeric === true ? localizeCachedNumber(raw, numberFormatSymbols(locale, regionalFormat).decimal) : raw);
   }
   // Only numeric-looking categories are formatted. `Number('')` and
   // `Number('  ')` are 0 (falsely finite), so reject blank / whitespace text
@@ -335,7 +343,7 @@ export function formatCategoryLabelText(
   if (raw.trim() === '') return plainLabel(raw);
   const num = Number(raw);
   if (!Number.isFinite(num)) return plainLabel(raw);
-  return formatChartValLabel(num, code, date1904, metadata);
+  return formatChartValLabel(num, code, date1904, metadata, regionalFormat);
 }
 
 /** The divisor of numeric section `index`: a finite positive factor, else 1. */

@@ -25,6 +25,7 @@ export interface EffectiveDataLabelTextOptions {
   /** Section metadata for percentage text. */
   percentFormatSections?: ChartFormatSections;
   date1904?: boolean;
+  regionalFormat?: string;
   separator?: string | null;
   defaultSeparator?: string;
 }
@@ -50,6 +51,7 @@ export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions):
     parts.push(formatChartValLabel(
       options.sourceValue / divisor, options.formatCode ?? null, options.date1904,
       options.formatSections,
+      options.regionalFormat,
     ));
   }
   if (options.showPercent && options.percentRatio != null) {
@@ -58,12 +60,14 @@ export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions):
       options.percentFormatCode ?? options.formatCode ?? '0%',
       options.date1904,
       options.percentFormatCode != null ? options.percentFormatSections : null,
+      options.regionalFormat,
     ));
   }
   if (options.showBubbleSize && options.bubbleSize != null) {
     parts.push(formatChartValLabel(
       options.bubbleSize, options.formatCode ?? null, options.date1904,
       options.formatSections,
+      options.regionalFormat,
     ));
   }
   const separator = options.separator ?? options.defaultSeparator ?? ' ';

@@ -601,12 +601,13 @@ function drawPieRichLabels(
     // Positioning is handled below (§21.2.2.48 `dLblPos`). Percent is the
     // slice's share of the total.
     const label = effectiveDataLabelLabel({
+      regionalFormat: chart.regionalFormat,
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s)),
+      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s), chart.regionalFormat),
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
@@ -1076,12 +1077,13 @@ function drawPieCalloutLabels(
     const position = ov?.position ?? def.position ?? 'bestFit';
 
     const label = effectiveDataLabelLabel({
+      regionalFormat: chart.regionalFormat,
       customText: ov?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s)),
+      category: localizedCategoryText((cats[i] ?? '').toString(), pieCategoriesNumeric(chart, s), chart.regionalFormat),
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,

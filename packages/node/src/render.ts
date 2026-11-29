@@ -1,4 +1,4 @@
-import { resolveCjkFallback, type CjkFallback } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type RegionalFormat, type CjkFallback } from '@silurus/ooxml-core';
 /**
  * Server-side rendering helpers. These adapt the browser-bound canvas
  * renderers in `@silurus/ooxml-{pptx,docx,xlsx}` to a user-supplied
@@ -238,6 +238,7 @@ export async function renderSlideNode(
     width?: number;
     dpr?: number;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     factory?: NodeCanvasFactory;
     /**
      * Lazily resolve an embedded image (by zip path + MIME) to a Blob. Pictures
@@ -251,6 +252,7 @@ export async function renderSlideNode(
   } = {},
 ): Promise<void> {
   const cjkFallback = resolveCjkFallback(opts.cjkFallback);
+  const regionalFormat = resolveRegionalFormat(opts.regionalFormat);
   // Direct import of the pure renderer module — avoids `presentation.ts`
   // and `viewer.ts`, both of which pull Vite-specific worker / asset
   // imports that don't resolve under Node.
@@ -283,6 +285,7 @@ export async function renderSlideNode(
         width,
         dpr,
         cjkFallback,
+        regionalFormat,
         defaultTextColor: presentation.defaultTextColor,
         majorFont: presentation.majorFont,
         minorFont: presentation.minorFont,

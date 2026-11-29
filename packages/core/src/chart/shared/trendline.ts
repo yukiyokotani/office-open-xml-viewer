@@ -26,11 +26,11 @@ export interface TrendlineLabelContext {
 }
 
 
-function compactTrendlineNumber(value: number, formatCode?: string | null): ChartLabelSource {
+function compactTrendlineNumber(value: number, formatCode: string | null | undefined, regionalFormat?: string): ChartLabelSource {
   if (formatCode && formatCode.trim().toLowerCase() !== 'general') {
-    return formatChartValLabel(value, formatCode);
+    return formatChartValLabel(value, formatCode, undefined, undefined, regionalFormat);
   }
-  return formatChartVal(Number(value.toPrecision(6)));
+  return formatChartVal(Number(value.toPrecision(6)), regionalFormat);
 }
 
 
@@ -38,6 +38,7 @@ function generatedTrendlineLabel(
   tl: ChartTrendline,
   stats: ReturnType<typeof linearTrendlineStats>,
   sourceFormatCode?: string | null,
+  regionalFormat?: string,
 ): ChartLabelText[] {
   if (tl.labelText) return tl.labelText.split(/\r?\n/).map(line => joinLabelText([line]));
   if (!stats) return [];
@@ -50,11 +51,11 @@ function generatedTrendlineLabel(
   if (tl.dispEq) {
     const sign = stats.intercept < 0 ? '−' : '+';
     lines.push(joinLabelText([
-      'y = ', compactTrendlineNumber(stats.slope, formatCode), `x ${sign} `,
-      compactTrendlineNumber(Math.abs(stats.intercept), formatCode),
+      'y = ', compactTrendlineNumber(stats.slope, formatCode, regionalFormat), `x ${sign} `,
+      compactTrendlineNumber(Math.abs(stats.intercept), formatCode, regionalFormat),
     ]));
   }
-  if (tl.dispRSqr) lines.push(joinLabelText(['R² = ', compactTrendlineNumber(stats.rSquared, formatCode)]));
+  if (tl.dispRSqr) lines.push(joinLabelText(['R² = ', compactTrendlineNumber(stats.rSquared, formatCode, regionalFormat)]));
   return lines;
 }
 
@@ -68,7 +69,7 @@ function drawTrendlineLabel(
   sourceFormatCode?: string | null,
 ): void {
   if (!labelContext) return;
-  const labelLines = generatedTrendlineLabel(tl, stats, sourceFormatCode);
+  const labelLines = generatedTrendlineLabel(tl, stats, sourceFormatCode, labelContext.chart.regionalFormat);
   if (labelLines.length === 0) return;
   const lines = labelLines.map(line => line.text);
   const { chart, chartRect, plotRect } = labelContext;

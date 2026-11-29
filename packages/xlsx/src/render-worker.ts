@@ -6,7 +6,7 @@ import {
 } from './internal/worksheet-policy.js';
 import { bindCellFontLanguage } from './internal/cell-font-language.js';
 import { hasOwnKey, nullRecord } from '@silurus/ooxml-core/internal/own-key';
-import { adoptMessageHostLocale, type CjkLang } from '@silurus/ooxml-core';
+import { type CjkLang } from '@silurus/ooxml-core';
 import { xlsxCjkFallback } from './font-requests.js';
 /**
  * Render-capable worker entry: parse → font load → (lazy) per-sheet parse →
@@ -99,6 +99,9 @@ function executeArchive<T>(operation: (archive: WorkerWorksheetArchive) => T): T
 function sourceUsage(): Uint8Array | undefined {
   return source ? source.resourceUsage() : host.run(() => host.archive?.resource_usage());
 }
+// This render worker holds one workbook at a time. Both load requests replace
+// its regional format, which is passed explicitly to rendering and font demand.
+let regionalFormat = 'en-US';
 let cjkFallback: CjkLang = 'jp';
 let japaneseCellFonts = false;
 let workbook: ParsedWorkbook | null = null;
@@ -137,7 +140,7 @@ function startFontLoad(parsed: ParsedWorkbook, sources: readonly FontSourceDescr
   fontsLoaded = (async () => {
     if (sources.length > 0) {
       // Same demand, probe and session as main mode, registered into self.fonts.
-      fontDemand = new XlsxFontDemand(parsed, cjkFallback, declaredFontSubstitutions(sources));
+      fontDemand = new XlsxFontDemand(parsed, cjkFallback, declaredFontSubstitutions(sources), regionalFormat);
       installedFamilies = new InstalledFamilyExclusion();
       fontSources = new FontSourceSession({ sources, ...fontResolverClient.sessionOptions });
       const delta = fontDemand.take();
@@ -256,7 +259,6 @@ self.onmessage = async (e: MessageEvent<
   RenderWorkerRequest | PullSessionCommand<number> | WorkerSvgDecodeResponse
 >) => {
   const req = e.data;
-  adoptMessageHostLocale(req);
 
   if (isWorkerSvgDecodeResponse(req)) {
     svgDecodeClient.accept(req);
@@ -334,6 +336,7 @@ self.onmessage = async (e: MessageEvent<
       // zip path. Symmetric with XlsxWorkbook.destroy() and the docx/pptx render
       // workers (issue #781).
       cjkFallback = req.cjkFallback ?? 'jp';
+      regionalFormat = req.regionalFormat;
       japaneseCellFonts = req.japaneseCellFonts === true;
       // Descriptors crossed the realm boundary: validate them as strictly as
       // the factories did (TypeError / font-source-limit reject the parse).
@@ -527,7 +530,7 @@ self.onmessage = async (e: MessageEvent<
       bindMetafileFontFamilies(getImage, fontSources?.loaded);
       bindMetafileFontDemand(getImage, fontSources ? metafileFontDemand(fontSources) : undefined);
       await renderWorksheetViewport(
-        { ...workerRenderDeps(renderWorksheet, workbook.styles, renderers), cjkFallback },
+        { ...workerRenderDeps(renderWorksheet, workbook.styles, renderers), cjkFallback, regionalFormat },
         canvas,
         req.viewport,
         // Supply the in-worker byte loader so embedded images decode straight

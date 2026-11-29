@@ -396,6 +396,7 @@ export function collectChartFillRenderedSizes(
   regionMap?: ChartRegionMapRenderer,
   chartEx?: ChartExRenderer,
   resolved?: ChartImageLookup,
+  regionalFormat?: string,
 ): ChartFillRenderedSizeRequest[] {
   if (!collectChartImageFillUsages(chart).some(({ fill }) => chartImageFillNeedsRenderedSize(fill))) return [];
   const requests = new Map<string, ChartFillRenderedSizeRequest>();
@@ -422,7 +423,7 @@ export function collectChartFillRenderedSizes(
         }
       }
       return stub;
-    }, chartEx);
+    }, chartEx, regionalFormat);
   } catch (error) {
     // Allocation, context and native paint failures in the preparation pass
     // are the same typed diagnostic as any other chain preparation failure.
@@ -442,7 +443,8 @@ export function assertChartFillRenderedSizeCount(count: number): void {
 
 /** Paint a chart in the host's user units. Excel's chart PDF controls keep a
  * fixed page-grid phase when its chart anchor moves; the host supplies only
- * the point-to-user-unit scale. */
+ * the point-to-user-unit scale. Standalone calls without a regional format
+ * use the calling realm’s default. */
 export function renderChart(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -453,10 +455,16 @@ export function renderChart(
   regionMap?: ChartRegionMapRenderer,
   imageLookup?: ChartImageLookup,
   chartEx?: ChartExRenderer,
+  regionalFormat?: string,
 ): void {
   withPatternPointScale(ctx, ptToPx, () => withChartStyleIndexCache(() => {
     withSparseStyleIndexCache(() => {
       withChartImageLookup(imageLookup, () => {
+        // Standalone callers can hand the original model to an injected
+        // renderer. Document loads attach their concrete tag to the paint view.
+        if (regionalFormat !== undefined && chart.regionalFormat !== regionalFormat) {
+          chart = { ...chart, regionalFormat };
+        }
         const sourceStructureCount = sourceChartStructureCount(chart);
         // Project once before both the effect budget and paint dispatch. Hidden
         // source points must neither dilute a visible effect's allowance nor be

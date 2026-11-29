@@ -357,6 +357,7 @@ export class PptxScrollViewer implements ZoomableViewer {
       useGoogleFonts: this._opts.useGoogleFonts,
       fonts: this._opts.fonts,
       cjkFallback: this._opts.cjkFallback,
+      regionalFormat: this._opts.regionalFormat,
       maxZipEntryBytes: this._opts.maxZipEntryBytes,
       resourceLimits: this._opts.resourceLimits,
       debug: this._opts.debug,

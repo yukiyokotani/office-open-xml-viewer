@@ -205,7 +205,7 @@ export function renderScatterChart(
     for (const value of provisionalSecondaryY.majorTicks) {
       secondaryYLabelWidth = Math.max(
         secondaryYLabelWidth,
-        measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY))),
+        measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
       );
     }
     secondaryYLabelWidth += valueTickLabelGapPx(yAxLabelFontPx) + 4;
@@ -256,7 +256,7 @@ export function renderScatterChart(
     && secondaryY.tickLabelPos !== 'none'
     ? authoredExtraLinesHeight(
       provisionalSecondaryY.majorTicks.map(value =>
-        formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY))),
+        formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
       axisLabelLineHeightPx(chartTextFontSizePx(secondaryY.fontSizeHpt, ptToPx) ?? yAxLabelFontPx),
     )
     : 0;
@@ -268,7 +268,7 @@ export function renderScatterChart(
         chart.catAxisMin ?? (textBubbleOrdinalMax == null ? null : 0),
         chart.catAxisMax ?? textBubbleOrdinalMax,
         w, 'horizontal', chart.catAxisMajorUnit, chart.catAxisLogBase, catAxisReversed(chart),
-      ).map(value => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'))),
+      ).map(value => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat)),
       axisLabelLineHeightPx(xAxLabelFontPx),
     );
   const secondaryXLabelExtraH = secondaryX && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
@@ -276,7 +276,7 @@ export function renderScatterChart(
       provisionalTicks(
         secondaryExtent.x, secondaryX.min, secondaryX.max, w, 'horizontal',
         secondaryX.majorUnit, secondaryX.logBase, secondaryX.orientation === 'maxMin',
-      ).map(value => formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX))),
+      ).map(value => formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat)),
       axisLabelLineHeightPx(chartTextFontSizePx(secondaryX.fontSizeHpt, ptToPx) ?? xAxLabelFontPx),
     )
     : 0;
@@ -566,7 +566,7 @@ export function renderScatterChart(
       if (labelPos !== 'none') {
         fillAuthoredText(
           ctx,
-          formatAxisTickWithUnits(v, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat')),
+          formatAxisTickWithUnits(v, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat),
           gx, labelY, axisLabelLineHeightPx(tickFontPx),
         );
       }
@@ -669,7 +669,7 @@ export function renderScatterChart(
       if (secondaryX.tickLabelPos !== 'none') {
         fillAuthoredText(
           ctx,
-          formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX)),
+          formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat),
           sx,
           py0 - tickOutset - categoryTickLabelGapPx(fontPx),
           axisLabelLineHeightPx(fontPx),

@@ -73,6 +73,7 @@ export function drawSeriesDataLabels(
   markerGapAt?: (pointIndex: number) => number,
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
+  regionalFormat?: string,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -95,6 +96,7 @@ export function drawSeriesDataLabels(
     const showBubbleSize = ovr?.showBubbleSize ?? seriesDef?.showBubbleSize;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
     const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
@@ -107,9 +109,11 @@ export function drawSeriesDataLabels(
           date1904,
           null,
           cats[i] != null ? categoryNumericAt(cats, catsNumeric, i) : undefined,
+          regionalFormat,
         )
         : formatChartValLabel(
           xv, s.catFormatCodes?.[i] ?? s.catFormatCode ?? null, date1904,
+          undefined, regionalFormat,
         ),
       seriesName: s.name,
       sourceValue: yv,
@@ -589,6 +593,7 @@ export function drawCategoryDataLabels(
   shapeRotationDeg = 0,
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
+  regionalFormat?: string,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -611,12 +616,13 @@ export function drawCategoryDataLabels(
     const showPercent = ovr?.showPercent ?? seriesDef?.showPercent;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
     const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci)),
+      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),

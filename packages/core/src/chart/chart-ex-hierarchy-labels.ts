@@ -37,7 +37,7 @@ export function visitChartExHierarchyBodySites(
   if (!hierarchy) return 'not-hierarchy';
   if (hierarchy.rows.length === 0) return 'ok';
   if (hierarchyInputTooLarge(hierarchy.rows)) return 'too-large';
-  const root = buildSunburstTree(hierarchy.rows, hierarchy.kind === 'treemap', chart.categoriesNumeric);
+  const root = buildSunburstTree(hierarchy.rows, hierarchy.kind === 'treemap', chart.categoriesNumeric, chart.regionalFormat);
   if (root.layoutWeight <= 0 || root.children.length === 0) return 'ok';
   if (hierarchy.kind === 'sunburst') {
     root.a0 = -Math.PI / 2;
@@ -88,7 +88,7 @@ export function visitChartExHierarchyLabelSites(
   if (hierarchy.rows.length === 0) return 'ok';
   if (hierarchyInputTooLarge(hierarchy.rows)) return 'too-large';
 
-  const root = buildSunburstTree(hierarchy.rows, hierarchy.kind === 'treemap', chart.categoriesNumeric);
+  const root = buildSunburstTree(hierarchy.rows, hierarchy.kind === 'treemap', chart.categoriesNumeric, chart.regionalFormat);
   if (root.layoutWeight <= 0 || root.children.length === 0) return 'ok';
   if (hierarchy.kind === 'sunburst') {
     root.a0 = -Math.PI / 2;
