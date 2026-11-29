@@ -353,6 +353,22 @@ export interface TableIntrinsicWidths {
   readonly maxWidthPt: number;
 }
 
+export function contentResolutionIntrinsicWidths(input: TableColumnLayoutInput): TableIntrinsicWidths | null {
+  if (input.contentResolution !== true) return null;
+  const resolved = contentResolutionColumns(input, requiredColumnCount(input));
+  if (!resolved) return null;
+  // The nested table holds its content at least and, unconstrained, the
+  // width it resolves to; a percentage of its container asks for nothing.
+  const minWidthPt = resolved.minimums.reduce((sum, width) => sum + width, 0);
+  const maxWidthPt = Math.max(minWidthPt, input.tablePreferredWidthRelative === true
+    ? contentResolutionDesiredWidthPt(resolved)
+    : input.tablePreferredWidthPt ?? contentResolutionDesiredWidthPt(resolved));
+  // Percentages that exhaust the table may have no finite unconstrained
+  // width. Use the grid-based intrinsic interval so a containing noWrap
+  // cell can still measure the nested table as an unbroken piece of content.
+  return Number.isFinite(maxWidthPt) ? Object.freeze({ minWidthPt, maxWidthPt }) : null;
+}
+
 /**
  * Measure only the content interval contributed by a table when it is nested
  * inside another cell. This deterministically applies the ECMA-376 §17.18.87
@@ -640,6 +656,260 @@ function fitToAvailableWidth(
   return cleanWidths(result.map((width) => width * scale));
 }
 
+/** Column facts of WORD_AUTOFIT_CONTENT_RESOLUTION. `minimums` hold content;
+ * `maximums` are what a column takes when nothing constrains the table. */
+interface ContentResolutionColumns {
+  readonly kinds: readonly ('dxa' | 'pct' | 'auto')[];
+  readonly minimums: readonly number[];
+  readonly maximums: readonly number[];
+  /** Fractions of the table width, zero for a column that is not pct. */
+  readonly fractions: readonly number[];
+  /** What each column's minimum holds beside its content. */
+  readonly insets: readonly number[];
+  /** A column with a noWrap cell of preferred dxa width (§17.4.29). */
+  readonly protectedColumns: boolean;
+}
+
+/**
+ * WORD_AUTOFIT_CONTENT_RESOLUTION (table-compatibility.ts): the column
+ * structure, or null outside the rule: rows that skip or fail to fill the grid,
+ * columns covered only by spans, and spans with noWrap or percentage
+ * preferences or crossing a percentage column.
+ */
+function contentResolutionStructure(
+  input: TableColumnLayoutInput,
+  // Every row must fill the same grid, so the first row suffices to size it
+  // for the early admission check.
+  columnCount = Math.max(input.gridWidthsPt.length,
+    input.rows[0]?.cells.reduce((sum, cell) => sum + cell.columnSpan, 0) ?? 0),
+) {
+  if (input.layout !== 'autofit' || columnCount === 0) return null;
+  const dxa = new Array<number | null>(columnCount).fill(null);
+  const fractions = new Array<number>(columnCount).fill(0);
+  const hasUnspannedCell = new Array<boolean>(columnCount).fill(false);
+  let protectedColumns = false;
+  const spans: TableColumnCellConstraint[] = [];
+  for (const row of input.rows) {
+    if (row.before !== null || row.after !== null) return null;
+    // A row that leaves grid columns without a cell is outside the rule.
+    if (row.cells.reduce((sum, cell) => sum + cell.columnSpan, 0) !== columnCount) return null;
+    for (const cell of row.cells) {
+      if (cell.columnStart < 0 || cell.columnStart + cell.columnSpan > columnCount) return null;
+      // A noWrap cell without a dxa width already carries its unbroken
+      // content as its minimum; with one, §17.4.29 protects that width.
+      if (cell.noWrap === true && cell.preferredWidth?.kind === 'dxa') protectedColumns = true;
+      if (cell.columnSpan !== 1) {
+        if (cell.preferredWidth?.kind === 'pct' || cell.noWrap === true) return null;
+        spans.push(cell);
+        continue;
+      }
+      const column = cell.columnStart;
+      hasUnspannedCell[column] = true;
+      if (cell.preferredWidth?.kind === 'dxa') {
+        dxa[column] = Math.max(dxa[column] ?? 0, finiteNonNegative(cell.preferredWidth.value));
+      } else if (cell.preferredWidth?.kind === 'pct') {
+        fractions[column] = Math.max(fractions[column]!, finiteNonNegative(cell.preferredWidth.value));
+      }
+    }
+  }
+  // The measured span rules start from the min/max of unspanned cells.
+  // Without one in every column, use the grid-based solver.
+  if (hasUnspannedCell.includes(false)) return null;
+  const kinds = dxa.map((width, column) => (width !== null ? 'dxa' : fractions[column]! > 0 ? 'pct' : 'auto'));
+  // §17.4.29 protects dxa noWrap widths until other cells reach their minima.
+  // Percentage shares are assigned first here, so let the grid-based solver
+  // handle tables where those shares can compete with a protected width.
+  if (protectedColumns && kinds.includes('pct')) return null;
+  for (const cell of spans) {
+    if (kinds.slice(cell.columnStart, cell.columnStart + cell.columnSpan).includes('pct')) return null;
+  }
+  return { kinds, dxa, fractions, spans, protectedColumns };
+}
+
+/** Reject structural fallbacks before acquiring cell intrinsic widths. */
+export function hasContentResolutionStructure(input: TableColumnLayoutInput): boolean {
+  return contentResolutionStructure(input) !== null;
+}
+
+function contentResolutionColumns(
+  input: TableColumnLayoutInput,
+  columnCount: number,
+): ContentResolutionColumns | null {
+  if (input.contentResolution !== true) return null;
+  const structure = contentResolutionStructure(input, columnCount);
+  if (!structure) return null;
+  const { kinds, dxa, fractions, spans, protectedColumns } = structure;
+  const minimums = new Array<number>(columnCount).fill(0);
+  const contentMaximums = new Array<number>(columnCount).fill(0);
+  const insets = new Array<number>(columnCount).fill(0);
+  for (const row of input.rows) {
+    for (const cell of row.cells) {
+      if (cell.columnSpan !== 1) continue;
+      const column = cell.columnStart;
+      const minimumPt = finiteNonNegative(cell.minContentWidthPt);
+      insets[column] = Math.max(insets[column]!, finiteNonNegative(cell.horizontalMarginsPt));
+      minimums[column] = Math.max(minimums[column]!, minimumPt);
+      contentMaximums[column] = Math.max(contentMaximums[column]!, minimumPt, finiteNonNegative(cell.maxContentWidthPt));
+    }
+  }
+  const maximums = kinds.map((kind, column) => (kind === 'dxa'
+    ? Math.max(dxa[column]!, minimums[column]!)
+    : contentMaximums[column]!));
+  kinds.forEach((kind, column) => { if (kind !== 'pct') fractions[column] = 0; });
+  spans.sort((left, right) => left.columnSpan - right.columnSpan);
+  for (const cell of spans) {
+    const start = cell.columnStart;
+    const end = start + cell.columnSpan;
+    // A preferred width beyond the spanned columns goes to the last of them.
+    if (cell.preferredWidth?.kind === 'dxa') {
+      const excessPt = finiteNonNegative(cell.preferredWidth.value) - spanSum(maximums, start, cell.columnSpan);
+      if (excessPt > EPSILON_PT) maximums[end - 1] = maximums[end - 1]! + excessPt;
+    }
+    // Content beyond the spanned columns is shared by minimum plus maximum.
+    const requiredPt = finiteNonNegative(cell.minContentWidthPt);
+    if (requiredPt > spanSum(minimums, start, cell.columnSpan) + EPSILON_PT) {
+      let weightPt = 0;
+      for (let column = start; column < end; column += 1) weightPt += minimums[column]! + maximums[column]!;
+      for (let column = start; column < end; column += 1) {
+        const sharePt = weightPt > EPSILON_PT
+          ? requiredPt * (minimums[column]! + maximums[column]!) / weightPt
+          : requiredPt / cell.columnSpan;
+        minimums[column] = Math.max(minimums[column]!, sharePt);
+        maximums[column] = Math.max(maximums[column]!, minimums[column]!);
+      }
+    }
+  }
+  return { kinds, minimums, maximums, fractions, insets, protectedColumns };
+}
+
+/** The width the table takes when nothing constrains it: every percentage
+ * column holds its content at its share, and the others their maxima in the
+ * share the percentages leave. */
+function contentResolutionDesiredWidthPt(columns: ContentResolutionColumns): number {
+  const { kinds, maximums, fractions } = columns;
+  const fractionTotal = fractions.reduce((sum, fraction) => sum + fraction, 0);
+  let otherPt = 0;
+  let desiredPt = 0;
+  kinds.forEach((kind, column) => {
+    if (kind === 'pct') desiredPt = Math.max(desiredPt, maximums[column]! / fractions[column]!);
+    else otherPt += maximums[column]!;
+  });
+  if (fractionTotal <= 0) return otherPt;
+  if (otherPt <= 0) return desiredPt;
+  // Percentages that leave no share for the other columns ask for all the
+  // width there is.
+  return fractionTotal >= 1 - EPSILON_PT ? Infinity : Math.max(desiredPt, otherPt / (1 - fractionTotal));
+}
+
+/** Minimum plus the same fraction of every interval to the maximum. */
+function interpolateToward(
+  widths: number[],
+  columns: readonly number[],
+  minimums: readonly number[],
+  maximums: readonly number[],
+  targetPt: number,
+): void {
+  const minimumPt = columns.reduce((sum, column) => sum + minimums[column]!, 0);
+  const intervalPt = columns.reduce((sum, column) => sum + maximums[column]! - minimums[column]!, 0);
+  const fraction = intervalPt > EPSILON_PT ? Math.max(0, Math.min(1, (targetPt - minimumPt) / intervalPt)) : 0;
+  for (const column of columns) {
+    widths[column] = minimums[column]! + fraction * (maximums[column]! - minimums[column]!);
+  }
+}
+
+/** WORD_AUTOFIT_CONTENT_RESOLUTION: column widths from content, preferred
+ * cell widths and the table width; tblGrid takes no part. */
+export function contentResolutionWidthsPt(
+  input: TableColumnLayoutInput, columnCount = requiredColumnCount(input),
+): number[] | null {
+  const columns = contentResolutionColumns(input, columnCount);
+  if (!columns) return null;
+  const { kinds, minimums, maximums, fractions } = columns;
+  const minimumPt = minimums.reduce((sum, width) => sum + width, 0);
+  const ceilingPt = input.availableWidthPt === null ? Infinity
+    : Math.max(0, finiteNonNegative(input.availableWidthPt) - finiteNonNegative(input.contentResolutionCeilingInsetPt));
+  const binds = minimumPt > ceilingPt + EPSILON_PT || (input.tablePreferredWidthPt === null
+    && contentResolutionDesiredWidthPt(columns) > ceilingPt + EPSILON_PT);
+  if (binds && input.contentResolutionCeilingEstablished === false) return null;
+  if (minimumPt > ceilingPt + EPSILON_PT) {
+    // The minima do not fit the ceiling: every column keeps what stands
+    // beside its content, and the content shares the rest in proportion.
+    const insetPt = columns.insets.reduce((sum, width, column) => sum + Math.min(width, minimums[column]!), 0);
+    const contentPt = minimumPt - insetPt;
+    if (contentPt <= EPSILON_PT || ceilingPt <= insetPt) {
+      return cleanWidths(minimums.map((width) => width * ceilingPt / minimumPt));
+    }
+    return cleanWidths(minimums.map((width, column) => {
+      const inset = Math.min(columns.insets[column]!, width);
+      return inset + (ceilingPt - insetPt) * (width - inset) / contentPt;
+    }));
+  }
+  // An absolute preferred width is kept past the ceiling where that was
+  // measured; a share of the container and an automatic width are held.
+  const preferredPt = input.tablePreferredWidthPt;
+  const tableWidthPt = preferredPt !== null && input.tablePreferredWidthRelative !== true
+    && input.contentResolutionAbsoluteWidthUnbounded === true
+    ? Math.max(minimumPt, preferredPt)
+    : Math.max(minimumPt, Math.min(ceilingPt, preferredPt ?? contentResolutionDesiredWidthPt(columns)));
+  // §17.4.29: a protected width is the previous solver's to shrink.
+  if (columns.protectedColumns && tableWidthPt < maximums.reduce((sum, width) => sum + width, 0) - EPSILON_PT) return null;
+  if (!Number.isFinite(tableWidthPt)) return null;
+  const widths = new Array<number>(columnCount).fill(0);
+  const percentages = kinds.flatMap((kind, column) => (kind === 'pct' ? [column] : []));
+  const others = kinds.flatMap((kind, column) => (kind === 'pct' ? [] : [column]));
+  const fractionTotal = fractions.reduce((sum, fraction) => sum + fraction, 0);
+  // Each percentage column takes its share in turn, as far as the table
+  // reaches; percentage columns alone share what their percentages leave.
+  const fractionScale = others.length === 0 && fractionTotal > 0 && fractionTotal < 1 ? 1 / fractionTotal : 1;
+  let restPt = tableWidthPt;
+  for (const column of percentages) {
+    widths[column] = Math.max(0, Math.min(restPt, tableWidthPt * fractions[column]! * fractionScale));
+    restPt -= widths[column]!;
+  }
+  // The other columns keep at least their content, and so does every
+  // percentage column: what that takes comes off the shares above it.
+  const othersMinimumPt = others.reduce((total, column) => total + minimums[column]!, 0);
+  const shares = [...widths];
+  for (const column of percentages) widths[column] = Math.max(widths[column]!, minimums[column]!);
+  const percentagesPt = percentages.reduce((total, column) => total + widths[column]!, 0);
+  if (percentagesPt > tableWidthPt - othersMinimumPt + EPSILON_PT) {
+    interpolateToward(widths, percentages, minimums,
+      shares.map((share, column) => Math.max(share, minimums[column]!)), tableWidthPt - othersMinimumPt);
+  }
+  restPt = tableWidthPt - percentages.reduce((total, column) => total + widths[column]!, 0);
+  if (others.length === 0) return cleanWidths(widths);
+  const sum = (set: readonly number[], values: readonly number[]) =>
+    set.reduce((total, column) => total + values[column]!, 0);
+  const autos = others.filter((column) => kinds[column] === 'auto');
+  const fixed = others.filter((column) => kinds[column] === 'dxa');
+  const othersMaximumPt = sum(others, maximums);
+  if (restPt >= othersMaximumPt) {
+    // Room beyond the maxima goes to the columns without a preferred
+    // width, or to every column when all have one, by maximum.
+    const growing = autos.length > 0 ? autos : fixed;
+    const growingMaximumPt = sum(growing, maximums);
+    const roomPt = restPt - othersMaximumPt;
+    for (const column of others) widths[column] = maximums[column]!;
+    for (const column of growing) {
+      widths[column] = widths[column]! + (growingMaximumPt > EPSILON_PT
+        ? roomPt * maximums[column]! / growingMaximumPt
+        : roomPt / growing.length);
+    }
+    return cleanWidths(widths);
+  }
+  // Short of the maxima the columns without a preferred width give way
+  // first; the preferred ones follow once those hold only their content.
+  const autoTargetPt = restPt - sum(fixed, maximums);
+  if (autoTargetPt >= sum(autos, minimums)) {
+    for (const column of fixed) widths[column] = maximums[column]!;
+    interpolateToward(widths, autos, minimums, maximums, autoTargetPt);
+  } else {
+    for (const column of autos) widths[column] = minimums[column]!;
+    interpolateToward(widths, fixed, minimums, maximums, restPt - sum(autos, minimums));
+  }
+  return cleanWidths(widths);
+}
+
 /** WORD_TABLE_CELL_SPACING_GEOMETRY, AutoFit tables with a preferred table
  * or cell width. The gaps are not part of what AutoFit distributes: the cell
  * boxes are the widths the table resolves to in the width that is left for
@@ -764,6 +1034,8 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
     return Object.freeze(cleanWidths(widths.map((width) => width * scale)));
   }
 
+  const contentResolved = contentResolutionWidthsPt(input, columnCount);
+  if (contentResolved) return Object.freeze(contentResolved);
   const percentageBasePt = widths.reduce((sum, width) => sum + width, 0);
   const { minimums, maximums } = singleColumnBounds(
     input.rows,

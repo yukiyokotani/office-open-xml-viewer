@@ -1,5 +1,17 @@
 import { defineCompatibilityRule } from './compatibility.js';
 
+export const WORD_NOTE_SEPARATOR_OFF_GRID = defineCompatibilityRule({
+  id: 'word-note-separator-off-grid',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'sepgrid1',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. The typed conventional -1/0 stories load with or without settings listings. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
+});
+
 export const WORD_DEFAULT_LINE_NUMBER_DISTANCE = defineCompatibilityRule({
   id: 'word-default-line-number-distance',
   evidence: {

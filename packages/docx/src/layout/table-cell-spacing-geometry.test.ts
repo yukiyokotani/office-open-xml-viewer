@@ -100,7 +100,7 @@ const right = (rect: { xPt: number; widthPt: number }) => rect.xPt + rect.widthP
 const bottom = (rect: { yPt: number; heightPt: number }) => rect.yPt + rect.heightPt;
 // Pin the rendered placement, including the new exact-line baselines. The
 // rest of the retained geometry, including contentClipBounds, must be
-// byte-identical to origin/main (f2309d4d9) for these inputs.
+// byte-identical to the origin/main merge parent (794f07fb7) for these inputs.
 function withoutExactBaselineCoordinates(key: string, value: unknown): unknown {
   if (key === 'baselinePt') return undefined;
   if ((key === 'origin' || key === 'highlightBounds') && value && typeof value === 'object' && 'yPt' in value) {
@@ -252,9 +252,13 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
   it('pins no-spacing placement and preserves table geometry', () => {
     const cases = [null, 11, 12, 14, 15].flatMap((mode) => [false, true].flatMap((bidi) => ['left', 'center', 'end'].flatMap((jc) =>
       [false, true].map((auto) => ({ spacing: 0, mode, bidi, jc, auto, indent: 720, margin: 108 })))));
-    expectPlacementFingerprints(cases,
-      '8a570eff2bc7ed7254a088d78617f63a4d92a8a85f471b709c4cb5383656c3a4',
-      'd7e0903201038e6704e3854b9f362f80145cae43e42fe17d9648130b2be561fb');
+    expectPlacementFingerprints(cases.filter((entry) => !entry.auto),
+      'cb9c86c56fa45954d3656d6ae5030bc90dc3ad406c8619db3e3e99f5b6739a88',
+      'fabe8cff15a03ae73d2a4cf8f1f784ee7dd64285d96c1f00ff71b2ba0f245636');
+    // Unspaced AutoFit follows WORD_AUTOFIT_CONTENT_RESOLUTION.
+    expectPlacementFingerprints(cases.filter((entry) => entry.auto),
+      'aa455b1ea520d98fca1717cb63b7abd9847abaa3c203a8d19936f09544c1a8ec',
+      '73596f37db4d5f4d30e82a140f2a430136818ca146d96453c5e48ce0a0b74fa6');
   });
   it('pins placement and preserves table geometry in unmeasured spacing classes', () => {
     expectPlacementFingerprints([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
