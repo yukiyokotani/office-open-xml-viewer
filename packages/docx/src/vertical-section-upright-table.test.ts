@@ -1984,6 +1984,21 @@ describe('upright block table of a vertical section', () => {
     };
 
     it.each(['tbRl', 'tbLrV'] as const)(
+      'places a %s segment beside the earlier column’s table when stacking would pass the page bottom',
+      (direction) => {
+        const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
+        const pages = layOutPages(direction, [
+          table(1, 490), columnBreak, framedTable(13, 13, direction === 'tbRl' ? 45 : 415, 300),
+        ], 2);
+        const [first, segment] = pages[0]!.tables;
+        expect(segment!.bottom).toBeLessThanOrEqual(PAGE_H);
+        expect(segment!.top).toBeLessThan(first!.bottom);
+        if (direction === 'tbRl') expect(segment!.paintedRight).toBeLessThan(first!.paintedLeft);
+        else expect(segment!.paintedLeft).toBeGreaterThan(first!.paintedRight);
+      },
+    );
+
+    it.each(['tbRl', 'tbLrV'] as const)(
       'moves a %s segment too tall for the inline extent below its stacked position to the next page',
       (direction) => {
         // 31 rows, row 16 a host at page (200, 300): the 15 rows after it

@@ -632,6 +632,7 @@ function pendingDrawingIndex(
  * below a table, and to the end of its column below a drawing, past which
  * it lies the text clearance from the drawing.
  * Later fragments and owner segments stay at the flow's block position
+ * unless an owner segment would stack past the bottom of a multi-column page
  * (library policy). `from` starts the search at a given position instead of
  * the flow's: rows that continue the table placed just before them.
  *
@@ -2924,16 +2925,18 @@ function measureUprightOwnerSegment(
     const fragmentStartKey = tableFragmentStartKey(request.cursor);
     const segmentKey = uprightSegmentKey(request.input.source.path[0]!, fragmentStartKey);
     const pinned = segmentIndex.segmentPins.get(segmentKey);
-    const found = pinned ? null : searchUprightBlock(
+    let found = pinned ? null : searchUprightBlock(
       segmentIndex, physical, request, false, local.layout.advancePt, boxExtentPt,
     );
-    // Too tall for the inline extent below the position it stacks to in a
-    // one-column section: the atomic segment starts a fresh page when
-    // content precedes it, as an upright block table does (planUprightRun).
-    // A multi-column section raises it to end at the page's bottom edge
-    // instead (searchUprightBlock).
-    if (found && request.location.section.columns.length === 1 && request.pageHasContent === true
-      && local.layout.advancePt > found.inlineRoomPt) {
+    const multiColumn = request.location.section.columns.length > 1;
+    if (found && multiColumn && found.inlineStartPt + local.layout.advancePt > physical.pageHeight) {
+      // The stack would leave the page. Clear the obstacles laterally as a whole table does.
+      found = searchUprightBlock(segmentIndex, physical, request, true, local.layout.advancePt, boxExtentPt);
+    }
+    // Start a fresh page if lateral clearance exhausts the block extent, or
+    // if a one-column page has too little inline room for the atomic segment.
+    if (found && request.pageHasContent === true
+      && (found.leavesBlockExtent || (!multiColumn && local.layout.advancePt > found.inlineRoomPt))) {
       return Object.freeze({
         layout: local.layout,
         blockExtentPt: 0,
