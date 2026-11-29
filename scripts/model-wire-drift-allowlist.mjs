@@ -196,6 +196,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__noteSeparatorMarker: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakHyphenOffsets: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__optionalHyphen: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__spaceAdvancePt: missing-in-ts': 'internal channel',
