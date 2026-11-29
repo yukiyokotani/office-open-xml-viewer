@@ -246,10 +246,19 @@ const STYLE_TEXT = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"
   + `<w:pPr><w:spacing w:line="${DOCX.TYPE.title.leading}" w:lineRule="exact"/></w:pPr>`
   + `<w:rPr><w:b/><w:sz w:val="${DOCX.TYPE.title.sz}"/></w:rPr></w:style>`;
 
-const stylesXml = (extra = '') => XML_DECL + `<w:styles ${W}>`
+// docLang: { val?, eastAsia?, bidi? } replaces the docDefaults w:lang
+// attributes (a specimen about run language needs a document default other than
+// the corpus default); null omits the element.
+const docLangXml = (docLang) => {
+  if (docLang === null) return '';
+  const { val = LANG.latin, eastAsia = LANG.eastAsia, bidi } = docLang ?? {};
+  return `<w:lang w:val="${val}" w:eastAsia="${eastAsia}"${bidi ? ` w:bidi="${bidi}"` : ''}/>`;
+};
+
+const stylesXml = (extra = '', docLang) => XML_DECL + `<w:styles ${W}>`
   + '<w:docDefaults>'
   + `<w:rPrDefault><w:rPr><w:rFonts w:ascii="${FONT.latin}" w:eastAsia="${FONT.eastAsia}" w:hAnsi="${FONT.latin}" w:cs="${FONT.latin}"/>`
-  + `<w:sz w:val="${DOCX.TYPE.text.sz}"/><w:lang w:val="${LANG.latin}" w:eastAsia="${LANG.eastAsia}"/></w:rPr></w:rPrDefault>`
+  + `<w:sz w:val="${DOCX.TYPE.text.sz}"/>${docLangXml(docLang)}</w:rPr></w:rPrDefault>`
   + `<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="${DOCX.TYPE.text.leading}" w:lineRule="exact"/></w:pPr></w:pPrDefault>`
   + '</w:docDefaults>'
   + STYLE_TEXT + extra
@@ -273,7 +282,7 @@ export const FONT_TABLE_ENTRIES = [
 ].map(([name, charset]) => `<w:font w:name="${name}"><w:charset w:val="${charset}"/><w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>`).join('');
 const FONT_TABLE = XML_DECL + `<w:fonts ${W}>${FONT_TABLE_ENTRIES}</w:fonts>`;
 
-/** Build a package. extra: { styles?: xml, settings?: xml (before w:compat),
+/** Build a package. extra: { styles?: xml, docLang?: { val?, eastAsia?, bidi? } | null (docDefaults w:lang), settings?: xml (before w:compat),
  * settingsAfter?: xml (after w:compat: themeFontLang, clrSchemeMapping, ...),
  * firstSection?: section, parts?: { path: xml|bytes }, rels?: [[id, type,
  * target]] (from word/document.xml), overrides?: { part: contentType },
@@ -303,7 +312,7 @@ export function docxPackage(blocks, extra = {}) {
       ...(extra.externalRels ?? []).map(([id, type, target]) => [id, type, target, 'External']),
     ]),
     'word/document.xml': document,
-    'word/styles.xml': stylesXml(extra.styles),
+    'word/styles.xml': stylesXml(extra.styles, extra.docLang),
     'word/settings.xml': settingsXml(extra.settings, extra.settingsAfter),
     ...(ownFontTable ? {} : { 'word/fontTable.xml': FONT_TABLE }),
     ...(extra.parts ?? {}),
