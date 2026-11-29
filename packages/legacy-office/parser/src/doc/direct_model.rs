@@ -3214,11 +3214,13 @@ mod tests {
             40
         );
         let charge = |lang| {
-            let mut paragraph = docx_model::DocParagraph::default();
-            paragraph.paragraph_mark_font_facts = Some(docx_model::RunFontFacts {
-                lang,
-                ..docx_model::RunFontFacts::default()
-            });
+            let paragraph = docx_model::DocParagraph {
+                paragraph_mark_font_facts: Some(docx_model::RunFontFacts {
+                    lang,
+                    ..docx_model::RunFontFacts::default()
+                }),
+                ..Default::default()
+            };
             payload::paragraph_metadata(&paragraph).unwrap()
         };
         assert_eq!(charge(Some(tag())) - charge(None), 40);
