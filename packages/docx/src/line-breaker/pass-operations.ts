@@ -1,5 +1,7 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { advanceLineBoundary } from './source-cursor.js';
+import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
+import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged } from './atomic-units.js';
@@ -68,6 +70,7 @@ import {
 } from './advance.js';
 import {
   buildFont,
+  sameRouteFaces,
   segmentEastAsiaFloorSingleLinePx,
   segmentIntendedSingleLinePx,
 } from './font-routes.js';
@@ -127,7 +130,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly measurement: LineMeasurementAdapter;
   readonly effectiveFontPx: (s: LayoutTextSeg) => number;
   readonly measureText: (s: LayoutTextSeg, clusterGeometry?: boolean) => TextMetrics;
-  readonly verticalInkExtra: (s: LayoutTextSeg, text: string) => number;
+  readonly verticalInkExtra: (s: LayoutTextSeg, text: string, start?: number) => number;
   readonly setMeasureFont: (font: string) => void;
   readonly endBoundary: LineBoundary;
   readonly segNaturalAdvance: (s: LayoutTextSeg) => number;
@@ -192,7 +195,9 @@ export function performSameLatinSpaceFace(
     !candidate.tateChuYoko &&
     !reference.tateChuYoko &&
     candidate.latinSpaceAverageWidthRatio === reference.latinSpaceAverageWidthRatio &&
-    candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint &&
+    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
+      || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
+        && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
     candidate.fontFamily === reference.fontFamily &&
     candidate.fontSize === reference.fontSize &&
     candidate.bold === reference.bold &&
@@ -353,13 +358,18 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   const characters = [...prefix.replace(/ +$/u, '')];
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
-  if ((count < 2 && !precededByItem) || last === undefined || !wordIsOverflowPunctuation(
+  if ((count < 2 && !precededByItem) || last === undefined) return head;
+  // The mark's own language range where the segment crosses language ranges;
+  // text without ranges reads the segment's facts, as before languages.
+  const markRange = segment.languageRanges === undefined
+    ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
+  if (!wordIsOverflowPunctuation(
     last,
-    segment.eastAsiaLanguage,
+    markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,
     segment.overflowPunctuationEastAsianRun === true,
     segment.script === 'ascii' || segment.script === 'highAnsi',
     segment.script === 'complexScript',
-    segment.overflowPunctuationBidiLanguage,
+    markRange ? markRange.langBidi : segment.overflowPunctuationBidiLanguage,
   )) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
@@ -1077,6 +1087,26 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
+  // The line's content and widths are decided. A segment holding several
+  // applied §17.3.2.20 languages (a language seam is never a segment
+  // boundary while lines are broken) becomes one segment per language here,
+  // before the visual order and the retained gap plan are taken. A paragraph
+  // without such a segment (always, without languages) skips this.
+  if (breakerState.languageRanges && operationState.widthPolicy !== 'intrinsic') {
+    breakerState.currentLine = splitLineLanguageParts(
+      breakerState.currentLine,
+      (stretch) => operationState.strNaturalAdvance(stretch, stretch.text),
+      (segment, start, end) => ({
+        ...segment,
+        ...RESET_SLICED_TEXT_MEASUREMENT,
+        text: segment.text.slice(start, end),
+        ...slicedTextMetadata(segment, start, end),
+        seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
+        ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
+      }),
+      uax14SeamJoins,
+    );
+  }
   breakerState.currentWidth += applyBidiTabPostPass({
     baseRtl,
     bidiOrdering: operationState.bidiOrdering,
@@ -1125,7 +1155,9 @@ export function performFlush(
       && segment.positionExtendsLineBox !== false
       && segment.position === first.position
       && segment.fontFamily === first.fontFamily
-      && segment.fontRoute?.fingerprint === first.fontRoute?.fingerprint
+      && (segment.fontRoute?.fingerprint === first.fontRoute?.fingerprint
+        || ((segment.fontRoute?.lang !== undefined || first.fontRoute?.lang !== undefined)
+          && sameRouteFaces(segment.fontRoute, first.fontRoute)))
       && segment.bold === first.bold && segment.italic === first.italic
       && segment.fontSize === first.fontSize
       && segment.resolvedDesignDescentRatio === first.resolvedDesignDescentRatio
@@ -1866,38 +1898,46 @@ export function performStrNaturalAdvance(
   const { measurement, effectiveFontPx, verticalInkExtra, scale, characterGrid } = operationState;
 
   const start = retainTrailingPunctuationCompression ? s.text.length - text.length : 0;
+  const from = Math.max(0, start);
   const measuredSegment = {
     ...s,
     text,
     punctuationCompressions: slicedPunctuationCompressions(
       s,
-      Math.max(0, start),
-      Math.max(0, start) + text.length,
+      from,
+      from + text.length,
     ),
   };
+  // A suffix whose spaces take per-range width-balance corrections (text
+  // crossing language ranges) reads them at its own run-context offset, so
+  // its request is rebased to the slice. (Other segments, all text without
+  // languages, measure as before languages.)
+  if (s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest) {
+    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, start, start + text.length);
+  }
   const leading = start <= 0 && text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0;
   if (s.textLayoutService && s.textShapeRequest) {
     const shaped = shapeNativeSourceRequest(s.textLayoutService, {
-      ...sliceTextShapeRequest(s.textShapeRequest, Math.max(0, start), Math.max(0, start) + text.length),
+      ...sliceTextShapeRequest(s.textShapeRequest, from, from + text.length),
       fontSizePt: effectiveFontPx(s),
       measure: true,
       clusterGeometry: false,
     });
     return segAdvanceWidth(
       measuredSegment,
-      shaped.advancePt + verticalInkExtra(s, text),
+      shaped.advancePt + verticalInkExtra(s, text, from),
       characterGrid,
       scale,
-      condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
+      condensedNaturalClusters(operationState, s, text, from),
     ) + leading;
   }
   const natural = measurement.measureRunText(s, text).width;
   return segAdvanceWidth(
     measuredSegment,
-    natural + verticalInkExtra(s, text),
+    natural + verticalInkExtra(s, text, from),
     characterGrid,
     scale,
-    condensedNaturalClusters(operationState, s, text, Math.max(0, start)),
+    condensedNaturalClusters(operationState, s, text, from),
   ) + leading;
 }
 
@@ -1945,7 +1985,7 @@ export function performEastAsianSnapCellCount(
     if (range.advancePx != null) {
       naturalAdvancePx = segAdvanceWidth(
         measuredSegment,
-        range.advancePx + verticalInkExtra(s, text),
+        range.advancePx + verticalInkExtra(s, text, start),
         characterGrid,
         scale,
       );
@@ -1953,7 +1993,7 @@ export function performEastAsianSnapCellCount(
       const naturalWidthPx = measurement.measureRunText(s, text).width;
       naturalAdvancePx = segAdvanceWidth(
         measuredSegment,
-        naturalWidthPx + verticalInkExtra(s, text),
+        naturalWidthPx + verticalInkExtra(s, text, start),
         characterGrid,
         scale,
       );

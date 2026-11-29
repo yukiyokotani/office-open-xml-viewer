@@ -6,8 +6,10 @@ import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data
 import type { RichDataLabelOptions } from '../rich-data-label.js';
 import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
-import { effectiveDataLabelText } from '../data-label-content.js';
-import { formatCategoryLabel, formatChartValWithCode } from '../chart-number-format.js';
+import { effectiveDataLabelLabel } from '../data-label-content.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
+import type { ChartLabelSource } from '../chart-number-format.js';
+import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartTextFontSizePx } from '../layout.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from '../label-box.js';
 import { chartImageFillPaintWorkUpperBound } from '../image-fill.js';
@@ -69,6 +71,9 @@ export function drawSeriesDataLabels(
   isValueVisible?: (value: number) => boolean,
   shapeRotationDeg = 0,
   markerGapAt?: (pointIndex: number) => number,
+  /** Provenance of `cats` (`categoriesNumeric` of that list). */
+  catsNumeric?: boolean,
+  regionalFormat?: string,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -90,31 +95,37 @@ export function drawSeriesDataLabels(
     const showVal     = ovr?.showVal ?? seriesDef?.showVal;
     const showBubbleSize = ovr?.showBubbleSize ?? seriesDef?.showBubbleSize;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showBubbleSize,
       category: useIndexX
-        ? formatCategoryLabel(
+        ? formatCategoryLabelText(
           (cats[i] ?? String(xv)).toString(),
           s.catFormatCodes?.[i] ?? s.catFormatCode ?? null,
           date1904,
+          null,
+          cats[i] != null ? categoryNumericAt(cats, catsNumeric, i) : undefined,
+          regionalFormat,
         )
-        : formatChartValWithCode(
+        : formatChartValLabel(
           xv, s.catFormatCodes?.[i] ?? s.catFormatCode ?? null, date1904,
+          undefined, regionalFormat,
         ),
       seriesName: s.name,
       sourceValue: yv,
       bubbleSize: s.bubbleSizes?.[i] ?? undefined,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });
     const legendKey = showLegendKey ? legendKeyAt?.(i) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const pos = ovr?.position ?? seriesDef?.position ?? defaultPos;
     const sizeHpt = ovr?.fontSizeHpt ?? seriesDef?.fontSizeHpt;
@@ -127,7 +138,7 @@ export function drawSeriesDataLabels(
       ? richFontFamilyForFace(labelFace)
       : fontFamily;
     drawDataLabelText(
-      ctx, toX(xv), toY(yv), text, pos, fontSizePx, color, bold, labelFont,
+      ctx, toX(xv), toY(yv), label, pos, fontSizePx, color, bold, labelFont,
       markerGapAt?.(i) ?? 0,
       bounds, ovr?.manualLayout,
       layoutReferenceRect,
@@ -146,7 +157,7 @@ export function drawSeriesDataLabels(
 export function drawDataLabelText(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number,
-  text: string,
+  text: ChartLabelSource,
   position: string,
   fontSizePx: number,
   color: string | undefined,
@@ -166,6 +177,7 @@ export function drawDataLabelText(
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   ctx.save();
   ctx.font = `${textStyle?.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
@@ -196,6 +208,7 @@ export function drawDataLabelText(
     ptToPx,
     labelBox,
     shapeRotationDeg,
+    paintLeader,
   );
   ctx.restore();
 }
@@ -245,7 +258,8 @@ export function richDataLabelOptions(
 /** Measure, fit, clip, and paint one label through the shared pure resolver. */
 export function drawBoundedDataLabelText(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  /** The label; a formatted one carries the positions the wrapper holds. */
+  source: ChartLabelSource,
   anchor: DataLabelAnchor,
   bounds: DataLabelRect,
   fontSizePx: number,
@@ -258,14 +272,17 @@ export function drawBoundedDataLabelText(
   textPtToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
+  const text = labelSourceText(source);
   if ((!text && !legendKey) || !Number.isFinite(fontSizePx) || fontSizePx <= 0) return;
   if (legendKey) {
     drawBoundedDataLabelWithLegendKey(
-      ctx, text, anchor, bounds, fontSizePx, color, manualLayout,
+      ctx, source, anchor, bounds, fontSizePx, color, manualLayout,
       layoutReferenceRect, rich, legendKey,
       textStyle,
       labelBox,
+      paintLeader,
     );
     return;
   }
@@ -285,6 +302,7 @@ export function drawBoundedDataLabelText(
     );
     if (!placement) return;
 
+    if (placement.manualPositionChanged) paintLeader?.(placement.rect);
     ctx.save();
     ctx.beginPath();
     ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -326,7 +344,7 @@ export function drawBoundedDataLabelText(
   if (!placement) return;
   const measure = (value: string): number => ctx.measureText(value).width;
   const lines = fitStyledDataLabelLines(
-    text, placement.maxWidth, placement.maxHeight, lineHeight, measure, textStyle,
+    source, placement.maxWidth, placement.maxHeight, lineHeight, measure, textStyle,
   );
   if (lines.length === 0) return;
   const fittedW = lines.reduce((max, line) => Math.max(max, measure(line)), 0);
@@ -343,6 +361,7 @@ export function drawBoundedDataLabelText(
   );
   if (!placement) return;
 
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -382,7 +401,7 @@ export function drawBoundedDataLabelText(
  * shared data-label placement resolver owns clipping and manual layout. */
 function drawBoundedDataLabelWithLegendKey(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  source: ChartLabelSource,
   anchor: DataLabelAnchor,
   bounds: DataLabelRect,
   fontSizePx: number,
@@ -393,7 +412,9 @@ function drawBoundedDataLabelWithLegendKey(
   legendKey: DataLabelLegendKey,
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
+  const text = labelSourceText(source);
   const { entry, ptToPx, shapeRotationDeg } = legendKey;
   const keyWidth = legendSwatchWidths([entry], fontSizePx, ptToPx)[0] ?? 0;
   const keyHeight = legendSwatchHeight(entry, fontSizePx, ptToPx);
@@ -430,7 +451,7 @@ function drawBoundedDataLabelWithLegendKey(
   let lines = sourceLines;
   if (text && !richBlock) {
     lines = fitStyledDataLabelLines(
-      text,
+      source,
       Math.max(0, placement.maxWidth - keyWidth - gap),
       placement.maxHeight,
       lineHeight,
@@ -477,6 +498,7 @@ function drawBoundedDataLabelWithLegendKey(
   }
   const left = centerX - totalWidth / 2 + insets.left;
   const top = centerY - totalHeight / 2 + insets.top;
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -577,6 +599,9 @@ export function drawCategoryDataLabels(
   legendKeyAt?: (pointIndex: number) => DataLabelLegendKey | undefined,
   isValueVisible?: (value: number) => boolean,
   shapeRotationDeg = 0,
+  /** Provenance of `cats` (`categoriesNumeric` of that list). */
+  catsNumeric?: boolean,
+  regionalFormat?: string,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -598,25 +623,27 @@ export function drawCategoryDataLabels(
     const showVal     = ovr?.showVal ?? seriesDef?.showVal;
     const showPercent = ovr?.showPercent ?? seriesDef?.showPercent;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
-    const text = effectiveDataLabelText({
+    const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: cats[ci] ?? '',
+      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       percentRatio: percentRatioAt?.(ci),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       percentFormatCode: ovr?.formatCode ?? seriesDef?.percentFormatCode,
-      percentFormatDivisors: ovr?.formatCode != null ? null : seriesDef?.percentFormatDivisors,
+      percentFormatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef, 'percentFormat'),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });
     const legendKey = showLegendKey ? legendKeyAt?.(ci) : undefined;
+    const text = label.text;
     if (!text && !legendKey) continue;
     const pos = ovr?.position ?? seriesDef?.position ?? defaultPos;
     const sizeHpt = ovr?.fontSizeHpt ?? seriesDef?.fontSizeHpt;
@@ -629,7 +656,7 @@ export function drawCategoryDataLabels(
       ? richFontFamilyForFace(labelFace)
       : fontFamily;
     drawDataLabelText(
-      ctx, xAt(ci), yAt(anchorValue), text, pos, fontSizePx, color, bold, labelFont,
+      ctx, xAt(ci), yAt(anchorValue), label, pos, fontSizePx, color, bold, labelFont,
       markerGapAt?.(ci) ?? 0,
       bounds, ovr?.manualLayout,
       layoutReferenceRect,

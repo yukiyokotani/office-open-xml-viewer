@@ -21,11 +21,15 @@ export function prepareBreakQueue(
   kinsoku: KinsokuRules,
   scale: number,
   measurement: LineMeasurementAdapter,
+  /** Receives whether a segment crosses §17.3.2.20 language ranges
+   * (LayoutTextSeg.languageRanges), recorded in this one pass over them. */
+  facts?: { languageRanges: boolean },
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
+    if (facts && 'text' in seg && seg.languageRanges !== undefined) facts.languageRanges = true;
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments
     // keep `seaBreaks` absent so their wrap path is byte-identical. The set now
@@ -314,6 +318,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Some segment of the paragraph carries the rule's eligibility; when
      * false the projection does no work at all. */
     mixedSpaceEnabled: false,
+    /** Some segment of the paragraph crosses §17.3.2.20 language ranges
+     * (LayoutTextSeg.languageRanges); when false a closed line is never
+     * examined for language stretches (language-parts.ts). */
+    languageRanges: false,
     latinUniformGapCapacity: undefined as number | undefined,
     latinAppliedGapCount: 0,
     latinAppliedPerGap: 0,

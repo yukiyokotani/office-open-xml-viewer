@@ -5,7 +5,9 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart.js';
-import { effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel } from './data-label-content.js';
+import { chartFormatSections } from './chart-number-format.js';
+import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
   dataLabelIsDeleted,
   effectiveDataLabelTextStyle,
@@ -15,6 +17,9 @@ import { mergeChartLabelBoxes } from './label-box.js';
 
 export interface ResolvedChartExLabel {
   text: string;
+  /** `text` with the positions of its generated group separators, for the
+   * bounded wrapper. */
+  source: ChartLabelText;
   showLegendKey: boolean;
   position?: string;
   fontColor?: string;
@@ -39,7 +44,8 @@ export function resolveChartExLabel(
   chart: ChartModel,
   series: ChartSeries | null | undefined,
   index: number,
-  category: string,
+  /** The category text; a formatted one keeps its held positions. */
+  category: ChartLabelSource,
   value: number,
   defaults: {
     visible: boolean;
@@ -75,7 +81,8 @@ export function resolveChartExLabel(
     ?? definition?.formatCode
     ?? chart.dataLabelFormatCode
     ?? null;
-  const text = effectiveDataLabelText({
+  const source = effectiveDataLabelLabel({
+    regionalFormat: chart.regionalFormat,
     customText: override?.text,
     showCategory: showCatName,
     showSeries: showSerName,
@@ -87,15 +94,17 @@ export function resolveChartExLabel(
     valueDivisor: displayUnitDivisor(valueDisplayUnits),
     percentRatio,
     formatCode: authoredFormatCode ?? series.valFormatCode ?? null,
-    formatDivisors: override?.formatCode != null ? null : definition?.formatDivisors,
+    formatSections: override?.formatCode != null ? null : chartFormatSections(definition),
     percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
-    percentFormatDivisors: override?.formatCode != null ? null : definition?.percentFormatDivisors,
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
     separator: override?.separator ?? definition?.separator,
   });
+  const text = source.text;
   if (!text && !showLegendKey) return null;
   return {
     text,
+    source,
     showLegendKey,
     position: override?.position ?? definition?.position,
     fontColor: override?.fontColor ?? definition?.fontColor,

@@ -27,7 +27,7 @@ import {
 } from '../layout.js';
 
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { formatCategoryLabel } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
@@ -57,7 +57,7 @@ import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { chartCategories } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
@@ -78,6 +78,7 @@ export function renderAreaChart(
 ): void {
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
   // A plot area can contain both `<c:areaChart>` and `<c:lineChart>` groups.
@@ -276,7 +277,7 @@ export function renderAreaChart(
     ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
     let wmax = 0;
     for (const value of secScale.majorLines) {
-      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, sec.formatDivisors)));
+      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
     }
     secLabelBandW = wmax + 18;
     ctx.font = prevFont;
@@ -399,7 +400,7 @@ export function renderAreaChart(
       ),
     sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? authoredExtraLinesHeight(
-        secScale.majorLines.map(value => formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, sec.formatDivisors)),
+        secScale.majorLines.map(value => formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0,
@@ -460,9 +461,9 @@ export function renderAreaChart(
   // ticks formatted by the axis numFmt).
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.majorTicks.map(tick =>
-      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
+      formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
     : Array.from({ length: Math.ceil(n / categoryLabelSkip) }, (_, index) =>
-      formatCategoryLabel((cats[index * categoryLabelSkip] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors));
+      formatCategoryLabel((cats[index * categoryLabelSkip] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them (an authored inner
   // rectangle already leaves its own label band). Exactly 0 without breaks.
@@ -791,6 +792,8 @@ export function renderAreaChart(
           isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
         ),
         shapeRotationDeg,
+        selectedCategoriesNumeric(chart, cats, catsNumeric, s),
+        chart.regionalFormat,
       );
     }
   }
@@ -880,6 +883,8 @@ export function renderAreaChart(
         isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
       ),
       shapeRotationDeg,
+      selectedCategoriesNumeric(chart, cats, catsNumeric, s),
+      chart.regionalFormat,
     );
     drawSeriesTrendlines(
       ctx, s, stroke, toX, yOf, ptToPx, undefined,
@@ -1000,14 +1005,14 @@ export function renderAreaChart(
     const authoredSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
-        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         x: px0 + tick.fraction * pw,
         categoryIndex: -1,
       }))
       : Array.from({ length: Math.ceil(n / authoredSkip) }, (_, index) => {
         const ci = index * authoredSkip;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat),
           x: toX(ci),
           categoryIndex: ci,
         };

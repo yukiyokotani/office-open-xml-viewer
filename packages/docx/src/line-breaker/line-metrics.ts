@@ -1,6 +1,6 @@
 import type { LineSpacing } from '../types';
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
-import { measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
+import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
 import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
@@ -274,7 +274,9 @@ export function nativeCanvasLineRatio(
     cache = new Map();
     ownerCaches.set(cacheOwner, cache);
   }
-  const key = JSON.stringify([route.fingerprint, family, weight, style, probe]);
+  // A font box belongs to the faces, whatever language the route shapes in.
+  const key = JSON.stringify([route.lang === undefined ? route.fingerprint : canvasFontRouteFaces(route).fingerprint,
+    family, weight, style, probe]);
   if (cache.has(key)) return cache.get(key) ?? null;
   const small = measureResolvedCanvasFontBoxRatio(context, family, {
     text: probe, emPx: NATIVE_BOX_PROBE_SMALL_EM, weight, style,
@@ -384,7 +386,7 @@ export function paragraphMarkLineMetrics(
     const bold = markWeight >= 600;
     const italic = markStyle === 'italic';
     const ascii = effectiveMarkShapeInput?.fonts.ascii ?? para.defaultFontFamily ?? authoredFamily;
-    const shaped = textLayoutService.shape({
+    const shapeRequest: { -readonly [K in keyof Parameters<TextLayoutService['shape']>[0]]: Parameters<TextLayoutService['shape']>[0][K] } = {
       text: markProbe,
       fontSizePt: fs * scale,
       fonts: effectiveMarkShapeInput?.fonts ?? {
@@ -402,7 +404,20 @@ export function paragraphMarkLineMetrics(
       eastAsiaLanguage: effectiveMarkShapeInput?.eastAsiaLanguage,
       kerning: effectiveMarkShapeInput?.kerning,
       measure: true,
-    });
+    };
+    // Language facts ride the request only where the mark names them, so an
+    // untagged paragraph's request keeps its base shape.
+    if (effectiveMarkShapeInput?.language !== undefined) shapeRequest.language = effectiveMarkShapeInput.language;
+    if (effectiveMarkShapeInput?.complexScriptLanguage !== undefined) {
+      shapeRequest.complexScriptLanguage = effectiveMarkShapeInput.complexScriptLanguage;
+    }
+    if (effectiveMarkShapeInput?.canvasEastAsiaLanguage !== undefined) {
+      shapeRequest.canvasEastAsiaLanguage = effectiveMarkShapeInput.canvasEastAsiaLanguage;
+    }
+    if (effectiveMarkShapeInput?.scriptClassLanguage !== undefined) {
+      shapeRequest.scriptClassLanguage = effectiveMarkShapeInput.scriptClassLanguage;
+    }
+    const shaped = textLayoutService.shape(shapeRequest);
     const selectedFont = shaped.spans[0]?.font;
     // The paragraph mark has no visible run, but Canvas selects its probe
     // through the same CSS face tuple as text. Resolve against the complete

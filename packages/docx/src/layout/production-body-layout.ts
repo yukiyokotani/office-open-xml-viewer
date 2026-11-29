@@ -1138,8 +1138,8 @@ function layoutBodyStory(
   let previousParagraph: LayoutParagraphBlock | null = preceding?.type === 'paragraph' ? preceding : null;
   // ECMA-376 §17.3.1.11 frames are story-local: adjacent paragraphs with
   // identical framePr form one frame anchored to the next non-frame
-  // paragraph of the same story (headers and footers included).
-  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks);
+  // paragraph of the same story. Every story paragraph above gets a block.
+  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks, () => true);
   const storyFrameAcquisitions = new Map<
     BodyFrameGroup<LayoutParagraphBlock>,
     Readonly<{
@@ -1756,7 +1756,7 @@ function measureBodyParagraphEntry(
             ]),
           }
         : {}),
-      ...(!absoluteVertical
+      ...(!absoluteVertical && paragraph === frameGroup.owner
         ? {
             relocationBlockExtentPt: Math.max(0, box.y + box.h - request.location.cursorPt.yPt),
           }
@@ -2250,7 +2250,7 @@ function measureFollowingBodyBlock(
       request.input.source,
       request.location,
       request.availableInlineExtentPt,
-      false,
+      request.suppressSpaceBefore ?? false,
       undefined,
       sessionState.drawingCollisionRegistry.entries,
     );
@@ -3440,6 +3440,7 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
     singleColumn: state.sectionLayout?.columns.length === 1,
     textDirection: state.sectionLayout.textDirection,
     quarterTurnedStory: state.storyContext?.quarterTurned === true,
+    uprightTable: state.uprightPhysicalTable === true,
     inTableCell: state.storyContext?.containers.some((container) => container.kind === 'tableCell') ?? false,
     tableCellDepth: state.storyContext?.containers.filter((container) => container.kind === 'tableCell').length ?? 0,
     contentX: state.contentX,
@@ -3447,9 +3448,13 @@ function tableDecisionEnvironment(state: BodyMeasurementContext) {
   };
 }
 
-function singleTableDecision(table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext): LogicalTableDecision {
+function singleTableDecision(
+  table: TableLayoutSource, contentWPt: number, state: BodyMeasurementContext,
+  hostCellRuleInsetPt?: Readonly<{ leftPt: number; rightPt: number }>,
+): LogicalTableDecision {
   const source = state.acquisitionInputs.tableSourceAcquisitionInput(table);
-  return decideLogicalTable(table, source, [{ table, source }], contentWPt, tableDecisionEnvironment(state), true, true,
+  return decideLogicalTable(table, source, [{ table, source }], contentWPt,
+    hostCellRuleInsetPt ? { ...tableDecisionEnvironment(state), hostCellRuleInsetPt } : tableDecisionEnvironment(state), true, true,
     (candidate) => spacedAutoFitContentWidthsPt(acquireTableColumnInput(table, contentWPt, state, candidate)) !== null);
 }
 

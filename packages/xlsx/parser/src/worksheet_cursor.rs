@@ -18,13 +18,14 @@ use ooxml_common::ns::is_x_ns;
 #[cfg(test)]
 use quick_xml::events::{BytesStart, Event};
 
+use crate::shared_formula::SharedFormulas;
 use crate::worksheet_projector::{
     authored_row_height, AuthoredRowGeometry, ProjectedWorksheetRow, WorksheetProjectorItem,
     WorksheetRowProjector,
 };
 use crate::{
     parse_cell_ref_checked, resolve_implicit_ordinal, xml_bool_value, Row, SharedString,
-    SpreadsheetOrdinal, XlsxZip,
+    SpreadsheetOrdinal, WorkbookShared, XlsxZip,
 };
 
 /// Default semantic credit for one production pull. Rows are indivisible: the
@@ -65,8 +66,8 @@ pub(super) struct WorksheetCursorPreview {
 pub(super) enum WorksheetCursorPull {
     Rows {
         rows: Vec<Row>,
-        /// Sum of internal standalone row-projection bytes. This is not a
-        /// serialized wire size and therefore is not protocol byte credit.
+        /// Sum of internal row-projection bytes, including shared-formula
+        /// expansion. This is not a serialized size or protocol byte credit.
         projected_bytes: usize,
     },
     Finished(WorksheetCursorTail),
@@ -92,6 +93,7 @@ impl WorksheetCursor {
         part: &str,
         shared_strings: Rc<[SharedString]>,
         theme_colors: Rc<[String]>,
+        shared_formulas: SharedFormulas,
     ) -> Result<Self, String> {
         let entry = archive.active_operation()?.open_entry(part)?;
         let reporter = entry.limit_reporter()?;
@@ -101,6 +103,7 @@ impl WorksheetCursor {
             reporter,
             shared_strings,
             theme_colors,
+            Some(shared_formulas),
         );
         Ok(Self {
             projector: Some(projector),
@@ -260,6 +263,7 @@ impl XlsxZip {
                 reporter,
                 shared_strings,
                 theme_colors,
+                None,
             );
             match projector.next_item().map_err(|error| error.to_string())? {
                 WorksheetProjectorItem::Finished(projected) => {
@@ -280,10 +284,21 @@ impl XlsxZip {
     pub(super) fn open_worksheet_cursor(
         &mut self,
         part: &str,
-        shared_strings: Rc<[SharedString]>,
-        theme_colors: Rc<[String]>,
+        shared: &WorkbookShared,
+        sheet_index: u32,
     ) -> Result<WorksheetCursor, String> {
-        WorksheetCursor::open_under_active_operation(self, part, shared_strings, theme_colors)
+        let formulas = SharedFormulas::new(
+            self.worksheet_policy(),
+            Rc::clone(&shared.defined_columns),
+            sheet_index,
+        );
+        WorksheetCursor::open_under_active_operation(
+            self,
+            part,
+            Rc::clone(&shared.shared_strings),
+            Rc::clone(&shared.theme_colors),
+            formulas,
+        )
     }
 }
 
@@ -779,6 +794,16 @@ mod tests {
 
     const PART: &str = "xl/worksheets/sheet1.xml";
 
+    fn open_test_cursor(archive: &mut XlsxZip) -> Result<WorksheetCursor, String> {
+        WorksheetCursor::open_under_active_operation(
+            archive,
+            PART,
+            Rc::from([]),
+            Rc::from([]),
+            SharedFormulas::default(),
+        )
+    }
+
     fn worksheet(row_count: usize, tail: &str) -> String {
         let mut xml = String::from(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
@@ -915,9 +940,7 @@ mod tests {
                 .operation_inflated_bytes,
             bytes
         );
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut cursor = open_test_cursor(&mut archive).unwrap();
         let mut rows = 0;
         while let WorksheetCursorPull::Rows { rows: batch, .. } = cursor
             .pull(128, WORKSHEET_CURSOR_TARGET_PROJECTED_BYTES)
@@ -947,9 +970,7 @@ mod tests {
         archive
             .begin_operation("worksheet-cursor")
             .expect("operation starts");
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .expect("cursor opens");
+        let mut cursor = open_test_cursor(&mut archive).expect("cursor opens");
 
         let mut batches = Vec::new();
         let mut inflated_snapshots = Vec::new();
@@ -1001,9 +1022,7 @@ mod tests {
         let xml = worksheet(600, "</sheetData><broken>");
         let mut archive = open_zip(package(&xml)).expect("package opens");
         archive.begin_operation("parse-sheet").unwrap();
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut cursor = open_test_cursor(&mut archive).unwrap();
         let mut provisional = Vec::new();
         let mut finished = false;
 
@@ -1036,9 +1055,7 @@ mod tests {
         corrupt_crc_consistently(&mut bytes);
         let mut archive = open_zip(bytes).expect("matching forged metadata passes preflight");
         archive.begin_operation("parse-sheet").unwrap();
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut cursor = open_test_cursor(&mut archive).unwrap();
         let mut provisional_rows = 0;
 
         let error = loop {
@@ -1060,16 +1077,12 @@ mod tests {
         let mut archive = open_zip(package(&xml)).unwrap();
         archive.begin_operation("parse-sheet").unwrap();
 
-        let mut closed = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut closed = open_test_cursor(&mut archive).unwrap();
         closed.close();
         closed.close();
         assert_eq!(closed.pull(1, 1).unwrap_err(), "worksheet cursor is closed");
 
-        let mut canceled = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut canceled = open_test_cursor(&mut archive).unwrap();
         canceled.cancel();
         canceled.cancel();
         assert_eq!(
@@ -1086,9 +1099,7 @@ mod tests {
         let xml = worksheet(600, "</sheetData></worksheet>");
         let mut archive = open_zip(package(&xml)).unwrap();
         archive.begin_operation("parse-sheet").unwrap();
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut cursor = open_test_cursor(&mut archive).unwrap();
 
         let first = cursor.pull(usize::MAX, usize::MAX).unwrap();
         let WorksheetCursorPull::Rows { rows, .. } = first else {
@@ -1120,9 +1131,7 @@ mod tests {
         let xml = worksheet(2, "</sheetData></worksheet>");
         let mut archive = open_zip(package(&xml)).unwrap();
         archive.begin_operation("parse-sheet").unwrap();
-        let mut cursor = archive
-            .open_worksheet_cursor(PART, Rc::from([]), Rc::from([]))
-            .unwrap();
+        let mut cursor = open_test_cursor(&mut archive).unwrap();
 
         for expected in 1..=2 {
             let WorksheetCursorPull::Rows {
@@ -1148,7 +1157,7 @@ mod tests {
     fn cursor_factory_requires_an_explicit_active_operation() {
         let xml = worksheet(1, "</sheetData></worksheet>");
         let mut archive = open_zip(package(&xml)).unwrap();
-        let error = match archive.open_worksheet_cursor(PART, Rc::from([]), Rc::from([])) {
+        let error = match open_test_cursor(&mut archive) {
             Ok(_) => panic!("cursor factory must not create a compatibility operation"),
             Err(error) => error,
         };

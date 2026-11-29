@@ -64,6 +64,22 @@ export function markerChartTypeForPlotGroup(
   return group.kind;
 }
 
+export function usesVisibleSecondaryLineCategories(
+  chart: ChartModel,
+  group: ChartPlotGroup | undefined,
+): boolean {
+  return group?.kind === 'line'
+    && group.categoryAxis === 'secondary'
+    && group.valueAxis === 'secondary'
+    && chart.secondaryCatAxis != null
+    && chart.secondaryCatAxis.hidden !== true
+    && chart.secondaryCatAxis.dateAxis !== true
+    // Excel control, #2368: maxMin puts a crosses=max secondary value axis
+    // on the left, where the column/line painter cannot place this axis pair.
+    && chart.secondaryCatAxis.orientation !== 'maxMin'
+    && chart.secondaryValAxis != null;
+}
+
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary. */
 export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   if (chart.plotGroups == null || chart.plotGroups.length <= 1) return 'legacy';
@@ -140,6 +156,10 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   const onPrimaryCategories = (group: ChartPlotGroup): boolean =>
     group.categoryAxis === 'primary'
     || (group.categoryAxis === 'secondary' && sharesCategories);
+  // In the observed Office control, Excel rewrote a 2-D plus 3-D group input
+  // as one 3-D family, so mixed 2-D/3-D geometry is not inferred: two or more
+  // populated groups that include a 3-D group fail closed. (Empty groups were
+  // filtered above, and a single populated group is routed above.)
   if (groups.some(group => THREE_D_GROUPS.has(group.kind))) return 'unsupported';
   if (groups.length === 2 && groups[0].kind === 'bar' && groups[1].kind === 'scatter') {
     const [bar, scatter] = groups;
@@ -170,12 +190,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   if (kinds.size === 1) {
     const kind = groups[0].kind;
     if (kind === 'line' || kind === 'area') {
-      // The shared line/area painters currently expose one category scale.
-      // A group may still bind that primary category scale to either primary
-      // or secondary value space (the ordinary column + secondary-line form),
-      // but a distinct top category axis needs its own measured layout pass.
-      // Keep that unobserved boundary explicit instead of silently painting it
-      // through the bottom axis.
+      // Standalone line/area painters share one category scale across groups.
+      // The independent visible secondary category scale is supported by the
+      // column + line route below.
       if (!groups.every(onPrimaryCategories)) return 'unsupported';
       return kind === 'line' ? 'line-groups' : 'area-groups';
     }
@@ -211,12 +228,15 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     const directions = new Set(
       barGroups.map(group => group.barDirection ?? fallbackDirection),
     );
-    // The retained Office boundary covers the ordinary bar+line pair and the
-    // common two-column-group + one-line-group form. Keep larger/unrelated
-    // scenes explicit until their z-order and axis ownership are observed.
+    const hasIndependentLineCategories = directions.has('col')
+      && barGroups.every(onPrimaryCategories)
+      && usesVisibleSecondaryLineCategories(chart, lineGroups[0]);
+    // A single line group can share the column categories or use its own
+    // visible secondary category/value pair. Secondary date axes require a
+    // calendar scale, and horizontal bars have no independent line geometry.
     if (barGroups.length <= 2 && lineGroups.length === 1 && groups.length <= 3
       && directions.size === 1
-      && groups.every(onPrimaryCategories)) {
+      && (groups.every(onPrimaryCategories) || hasIndependentLineCategories)) {
       return 'bar-combo';
     }
     return 'unsupported';

@@ -1,4 +1,4 @@
-import { resolveCjkFallback, type CjkFallback, type ModelSource } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type ModelSource } from '@silurus/ooxml-core';
 import type { DocxDocumentModel, DocxTextRunInfo } from '@silurus/ooxml-docx';
 import type {
   OoxmlResourceUsageSnapshot,
@@ -130,9 +130,10 @@ export async function openDocxDocument(
   options: OpenDocxDocumentOptions,
 ): Promise<DocxDocumentSession> {
   if (!options?.factory) throw new TypeError('openDocxDocument requires a canvas factory');
+  const regionalFormat = resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyDoc !== undefined || options.odt !== undefined)) {
     const { openDocxSource } = await import('./docx-model-source.ts');
-    return openDocxSource(buffer, options, getDocxWasmModule);
+    return openDocxSource(buffer, options, getDocxWasmModule, regionalFormat);
   }
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const acquired = await acquireDocxNodeDocument(
@@ -171,6 +172,7 @@ export async function openDocxDocument(
       acquired.usage,
       acquired.metrics,
       options.signal,
+      regionalFormat,
     );
     acquired.metrics.observeUsage(session.resourceUsage);
     acquired.metrics.checkpoint('pagination ready');
@@ -193,6 +195,7 @@ export async function materializeDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
   options: OoxmlNodeSessionOptions & Pick<OpenDocxDocumentOptions, 'legacyDoc' | 'odt'> = {},
 ): Promise<DocxDocumentModel> {
+  resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyDoc !== undefined || options.odt !== undefined)) {
     const { materializeDocxSource } = await import('./docx-model-source.ts');
     return materializeDocxSource(buffer, options, getDocxWasmModule);
@@ -281,6 +284,7 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
     usage: OoxmlResourceUsageSnapshot | undefined,
     private readonly metrics: OoxmlResourceMetricsSession,
     private readonly signal?: AbortSignal,
+    private readonly regionalFormat = resolveRegionalFormat(),
   ) {
     this.state = { source, services };
     this.pageCount = layout.pages.length;
@@ -355,6 +359,7 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
           currentDate: this.defaultCurrentDateMs,
           defaultCurrentDateMs: this.defaultCurrentDateMs,
           layoutServices: state.services,
+          regionalFormat: this.regionalFormat,
           fetchImage: this.fetchImage,
         },
       ));

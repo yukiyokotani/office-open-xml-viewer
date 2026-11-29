@@ -118,11 +118,14 @@ function punctuationMetricsServices(options: Readonly<{
   punctuationAdvancePt?: number;
   ideographicCellAdvancePt?: number;
   leadingInkStartPt?: number;
+  /** Named families draw all text, so run languages reach Canvas. */
+  admitsLanguages?: boolean;
 }> = {}): LayoutServices {
   const text: TextLayoutService = createTextLayoutService({
     fonts: createFontResolver([]),
     measurer: {
       fingerprint: 'punctuation-layout:tight-ink',
+      ...(options.admitsLanguages ? { namedFamiliesDraw: () => true } : {}),
       measure(request) {
         const scalarCount = [...request.text].length;
         const tightCharacters = new Set([
@@ -233,6 +236,33 @@ describe('ECMA-376 East-Asian punctuation fit', () => {
     expect(lines(segments, 25, false)[0].segments.map((segment) =>
       'text' in segment ? segment.measuredWidth : undefined,
     )).toEqual([25]);
+
+    // A language seam before the comma, with equal advances on both sides:
+    // the comma's ideographic cell is probed in the comma's own language
+    // state (here an automatic w:eastAsia, shaped untagged), not the piece's
+    // first, so the compression is the same as without the seam.
+    const seam = buildSegments([
+      textRun('甲'),
+      { ...textRun('、乙'), langEastAsiaAutomatic: true } as unknown as DocParagraph['runs'][number],
+    ], {
+      pageIndex: 0,
+      totalPages: 1,
+      characterSpacingControl: 'compressPunctuation',
+      layoutServices: punctuationMetricsServices({ admitsLanguages: true }),
+    }) as LayoutTextSeg[];
+    expect(seam.map((segment) => segment.text)).toEqual(['甲、乙']);
+    expect(seam[0]!.textShapeRequest?.canvasLanguagePin?.parts?.map((part) => part.lang))
+      .toEqual(['ja-jp', null]);
+    expect(compressionPt(seam[0]!)).toBe(-5);
+    // The same with a different East Asian language after the seam.
+    const zh = buildSegments([textRun('甲'), textRun('、乙', 'zh-cn')], {
+      pageIndex: 0,
+      totalPages: 1,
+      characterSpacingControl: 'compressPunctuation',
+      layoutServices: punctuationMetricsServices({ admitsLanguages: true }),
+    }) as LayoutTextSeg[];
+    expect(zh.map((segment) => segment.text)).toEqual(['甲、乙']);
+    expect(compressionPt(zh[0]!)).toBe(-5);
   });
 
   it.each([

@@ -3180,6 +3180,7 @@ fn produce_slide_unit_with_journal<T>(
                 layout_master_colors,
                 layout_master_run_properties,
                 &bundle.master_level_indents,
+                &bundle.master_level_tabs,
                 layout_master_bullets,
                 &bundle.master_anchors,
                 &bundle.master_body_pr,
@@ -3223,7 +3224,10 @@ fn produce_slide_unit_with_journal<T>(
                 None // borrowed from the cache below
             }
             (_, Some(lx), _) => Some(build_parsed_layout(lx, zip)),
-            (_, None, _) => Some(ParsedLayout::without_layout(layout_default_text)),
+            (_, None, _) => Some(ParsedLayout::without_layout(
+                layout_default_text,
+                layout_master_styles,
+            )),
         };
         let parsed_layout: &ParsedLayout = match &fresh_layout {
             Some(pl) => pl,
@@ -5446,6 +5450,7 @@ mod tests {
             &[None; 9],
             &levels,
             &Default::default(),
+            &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
             &mut zip,
@@ -5497,6 +5502,7 @@ mod tests {
             None,
             &[None; 9],
             &std::array::from_fn(|_| Default::default()),
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -5617,6 +5623,7 @@ mod tests {
             None,
             &[None; 9],
             &levels,
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -5765,6 +5772,7 @@ mod tests {
             None,
             &[None; 9],
             &levels,
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -7326,6 +7334,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(), // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -7422,6 +7431,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             "",
             &HashMap::new(),
             &mut zip,
@@ -7488,6 +7498,7 @@ mod tests {
                 &HashMap::new(),
                 &MasterLevelRunProperties::default(),
                 &m_li,
+                &HashMap::new(),
                 &m_lb,
                 &m_str,
                 &HashMap::new(),
@@ -8089,6 +8100,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
@@ -8112,6 +8124,7 @@ mod tests {
             inherited,
             std::array::from_fn(|_| Default::default()),
             Default::default(),
+            None,
             &empty_level_bullets(),
             None,
             None,
@@ -8626,6 +8639,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()), // inherited_level_colors
                 Default::default(),                          // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None, // inherited_bold
                 None, // inherited_italic
@@ -8723,6 +8737,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8850,6 +8865,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8917,6 +8933,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(), // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8981,6 +8998,208 @@ mod tests {
         );
     }
 
+    fn tab_test_shape(
+        id: u32,
+        placeholder: &str,
+        shape_properties: &str,
+        text_body: &str,
+    ) -> String {
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Tab test {id}"/><p:cNvSpPr {shape_properties}/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="1000000"/></a:xfrm></p:spPr>{text_body}</p:sp>"#
+        )
+    }
+
+    fn tab_test_text(level_properties: &str, paragraph_properties: &str) -> String {
+        let p_pr = if paragraph_properties.is_empty() {
+            r#"<a:pPr lvl="1"/>"#
+        } else {
+            paragraph_properties
+        };
+        format!(
+            r#"<p:txBody><a:bodyPr/><a:lstStyle>{level_properties}</a:lstStyle><a:p>{p_pr}<a:r><a:t>A&#9;B</a:t></a:r></a:p></p:txBody>"#
+        )
+    }
+
+    fn parse_tab_test_slide(
+        master_shapes: &str,
+        master_style: &str,
+        layout: &str,
+        shapes: &str,
+        default_text: &str,
+    ) -> Slide {
+        let mut deck = build_shared_layout_deck(1);
+        for (part, closing_tag, content) in [
+            ("presentation.xml", "</p:presentation>", default_text),
+            (
+                "slideMasters/slideMaster1.xml",
+                "</p:spTree>",
+                master_shapes,
+            ),
+            (
+                "slideMasters/slideMaster1.xml",
+                "</p:sldMaster>",
+                master_style,
+            ),
+            ("slideLayouts/slideLayout1.xml", "</p:spTree>", layout),
+            ("slides/slide0.xml", "</p:spTree>", shapes),
+        ] {
+            deck = rewrite_deck_xml(deck, &format!("ppt/{part}"), |xml| {
+                xml.replace(closing_tag, &format!("{content}{closing_tag}"))
+            });
+        }
+        parse_presentation_from_bytes(&deck)
+            .expect("parse tab controls")
+            .slides
+            .remove(0)
+    }
+
+    fn tab_test_paragraph(slide: &Slide, id: u32) -> &Paragraph {
+        let name = format!("Tab test {id}");
+        slide
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                SlideElement::Shape(shape) if shape.name.as_deref() == Some(&name) => {
+                    Some(&shape.text_body.as_ref().unwrap().paragraphs[0])
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing shape {id}"))
+    }
+
+    fn assert_tabs(paragraph: &Paragraph, interval_pt: Option<i64>, stop_pts: &[i64]) {
+        assert_eq!(paragraph.def_tab_sz, interval_pt.map(|pt| pt * 12_700));
+        let positions: Vec<_> = paragraph.tab_stops.iter().map(|tab| tab.pos).collect();
+        assert_eq!(
+            positions,
+            stop_pts.iter().map(|pt| pt * 12_700).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn paragraph_tabs_follow_bound_layout_and_master_tiers() {
+        let body_slot = |id, idx, levels: Option<&str>| {
+            tab_test_shape(
+                id,
+                &format!(r#"<p:ph type="body" idx="{idx}"/>"#),
+                "",
+                &levels
+                    .map(|levels| tab_test_text(levels, ""))
+                    .unwrap_or_default(),
+            )
+        };
+        let layout = [
+            body_slot(20, 1, Some(r#"<a:lvl2pPr defTabSz="90pt" marL="123400"><a:tabLst><a:tab pos="150pt"/></a:tabLst></a:lvl2pPr>"#)),
+            body_slot(21, 2, Some("")),
+            body_slot(22, 3, None),
+            body_slot(23, 4, Some(r#"<a:lvl2pPr defTabSz="0"/>"#)),
+            body_slot(24, 5, Some(r#"<a:lvl2pPr defTabSz="40pt"><a:tabLst><a:tab pos="200pt"/></a:tabLst></a:lvl2pPr>"#)),
+        ].concat();
+        let master_placeholder = body_slot(
+            30,
+            8,
+            Some(
+                r#"<a:lvl2pPr defTabSz="70pt"><a:tabLst><a:tab pos="100pt"/></a:tabLst></a:lvl2pPr>"#,
+            ),
+        );
+        let master_style = r#"<p:txStyles><p:titleStyle><a:lvl2pPr defTabSz="36pt"/></p:titleStyle><p:bodyStyle><a:lvl1pPr defTabSz="77pt"/><a:lvl2pPr defTabSz="50pt"><a:tabLst><a:tab pos="1in"/></a:tabLst></a:lvl2pPr></p:bodyStyle></p:txStyles>"#;
+        let shapes = [
+            body_slot(2, 1, Some(r#"<a:lvl2pPr defTabSz="110pt"/>"#)),
+            body_slot(3, 1, Some("")),
+            body_slot(4, 2, Some("")),
+            body_slot(5, 99, Some("")),
+            body_slot(6, 3, Some("")),
+            body_slot(7, 1, Some(r#"<a:lvl2pPr defTabSz="0"><a:tabLst><a:tab pos="invalid"/><a:tab pos="250pt" algn="invalid"/></a:tabLst></a:lvl2pPr>"#)),
+            body_slot(8, 1, Some(r#"<a:lvl2pPr defTabSz="invalid"><a:tabLst/></a:lvl2pPr>"#)),
+            body_slot(9, 4, Some("")),
+            body_slot(10, 5, Some("")),
+            tab_test_shape(
+                11, r#"<p:ph type="body" idx="1"/>"#, "",
+                &tab_test_text("", r#"<a:pPr lvl="1"><a:tabLst><a:tab pos="210pt"/></a:tabLst></a:pPr>"#),
+            ),
+            tab_test_shape(12, r#"<p:ph type="ctrTitle" idx="99"/>"#, "", &tab_test_text("", "")),
+            tab_test_shape(13, r#"<p:ph type="body" idx="1"/>"#, "", &tab_test_text("", r#"<a:pPr lvl="1" defTabSz="1in"/>"#)),
+        ].concat();
+        let slide = parse_tab_test_slide(&master_placeholder, master_style, &layout, &shapes, "");
+        for (id, interval, stops) in [
+            (2, 110, &[150][..]),
+            (3, 90, &[150]),
+            (4, 70, &[100]),
+            (5, 50, &[72]),
+            (6, 70, &[100]),
+            (7, 0, &[250]),
+            (8, 90, &[]),
+            (9, 0, &[100]),
+            (10, 40, &[200]),
+            (11, 90, &[210]),
+            (12, 36, &[]),
+            (13, 72, &[150]),
+        ] {
+            assert_tabs(tab_test_paragraph(&slide, id), Some(interval), stops);
+        }
+        assert_eq!(tab_test_paragraph(&slide, 2).mar_l, 123400);
+        let shape_with_zero = tab_test_paragraph(&slide, 7);
+        assert_eq!(shape_with_zero.mar_l, 123400);
+        assert_eq!(shape_with_zero.tab_stops[0].algn, "l");
+    }
+
+    #[test]
+    fn tab_defaults_depend_on_the_kind_of_text() {
+        let plain_text = tab_test_text("", "");
+        let layout = tab_test_shape(22, "", "", &plain_text);
+        let master_shape = tab_test_shape(23, "", r#"txBox="1""#, &plain_text);
+        let mut shapes = [
+            tab_test_shape(2, r#"<p:ph type="body" idx="99"/>"#, "", &plain_text),
+            tab_test_shape(3, "", r#"txBox="1""#, &plain_text),
+            tab_test_shape(4, "", "", &plain_text),
+        ]
+        .concat();
+        shapes.push_str(r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="5" name="Tab table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="1000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="2500000"/><a:gridCol w="2500000"/></a:tblGrid><a:tr h="1000000">
+          <a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr lvl="1"/><a:r><a:t>A&#9;B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+          <a:tc><a:txBody><a:bodyPr/><a:lstStyle><a:lvl2pPr defTabSz="36pt"/></a:lstStyle><a:p><a:pPr lvl="1"><a:tabLst/></a:pPr><a:r><a:t>A&#9;B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+          </a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#);
+        let default_text = r#"<p:defaultTextStyle xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:lvl2pPr defTabSz="30pt"><a:tabLst><a:tab pos="90pt"/></a:tabLst></a:lvl2pPr></p:defaultTextStyle>"#;
+        let other_style = r#"<p:txStyles><p:otherStyle><a:lvl2pPr defTabSz="60pt"><a:tabLst><a:tab pos="120pt"/></a:tabLst></a:lvl2pPr></p:otherStyle></p:txStyles>"#;
+        for (default_text, other_style, shape_interval, shape_stops, cell_interval, cell_stops) in [
+            (
+                default_text,
+                other_style,
+                Some(30),
+                &[90][..],
+                Some(60),
+                &[120][..],
+            ),
+            ("", other_style, None, &[][..], Some(60), &[120][..]),
+            (default_text, "", Some(30), &[90][..], None, &[][..]),
+        ] {
+            let slide =
+                parse_tab_test_slide(&master_shape, other_style, &layout, &shapes, default_text);
+            assert_tabs(tab_test_paragraph(&slide, 2), None, &[]);
+            for id in [3, 4, 22, 23] {
+                assert_tabs(tab_test_paragraph(&slide, id), shape_interval, shape_stops);
+            }
+            let table = slide
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    SlideElement::Table(table) => Some(table),
+                    _ => None,
+                })
+                .unwrap();
+            let cells = &table.rows[0].cells;
+            assert_tabs(
+                &cells[0].text_body.as_ref().unwrap().paragraphs[0],
+                cell_interval,
+                cell_stops,
+            );
+            assert_tabs(
+                &cells[1].text_body.as_ref().unwrap().paragraphs[0],
+                Some(36),
+                &[],
+            );
+        }
+    }
+
     /// ECMA-376 §21.1.2.2.7 (`a:pPr@defTabSz`) — the default tab interval used by
     /// the renderer's wrap-aware tab grid (issue #1006). An explicit value is
     /// carried through as `def_tab_sz` (EMU); absent yields None (the renderer
@@ -9007,6 +9226,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -9037,17 +9257,17 @@ mod tests {
             None,
             "omitted defTabSz should yield None"
         );
-        // A non-positive value is ignored (treated as absent).
+        // An authored zero disables the default grid.
         assert_eq!(
             parse_para(r#"<pPr defTabSz="0"/>"#).def_tab_sz,
-            None,
-            "defTabSz=\"0\" should be ignored"
+            Some(0),
+            "defTabSz=\"0\" should be preserved"
         );
         // Serialized under the camelCase key "defTabSz"; omitted when None.
-        let json = serde_json::to_string(&parse_para(r#"<pPr defTabSz="457200"/>"#)).unwrap();
+        let json = serde_json::to_string(&parse_para(r#"<pPr defTabSz="0"/>"#)).unwrap();
         assert!(
-            json.contains("\"defTabSz\":457200"),
-            "expected defTabSz:457200 in JSON; got {json}"
+            json.contains("\"defTabSz\":0"),
+            "expected defTabSz:0 in JSON; got {json}"
         );
         let json_absent = serde_json::to_string(&parse_para("")).unwrap();
         assert!(
@@ -9083,6 +9303,7 @@ mod tests {
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
             Default::default(),
+            None,
             &empty_level_bullets(),
             None,
             None,
@@ -9137,6 +9358,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,

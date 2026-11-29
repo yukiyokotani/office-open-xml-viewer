@@ -39,6 +39,7 @@ import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
+import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
 import {
   autoContrastColor,
   canvasFontString,
@@ -85,7 +86,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -266,6 +267,9 @@ export type MeasuredTextPlanSegment = Readonly<
     /** A list label emitted as leading runs (`LayoutSegSource.listLabel`):
      * its spaces take no justification. */
     listLabel?: true;
+    /** The kashida plan's tatweel insertions (code point index, count) the
+     * line applied to this segment's paint text. */
+    kashidaInsertions?: readonly Readonly<{ beforeCp: number; count: number }>[];
     /** Acquisition-only authority used to shape the final contextual kashida string. */
     textLayoutService?: import('./text.js').TextLayoutService;
     textShapeRequest?: import('./text.js').TextShapeRequest;
@@ -330,6 +334,7 @@ function retainedTypographyInput(
 export interface MeasuredTabPlanSegment {
   readonly kind: 'tab';
   readonly range: import('./types.js').TextRange;
+  readonly sourceRunIndex?: number;
   readonly measuredWidthPt: number;
   /** WORD_ALIGNED_TAB_CELL_FIT_BACK: gap the tab may still take from the slack. */
   readonly alignedGapLimitPt?: number;
@@ -376,6 +381,8 @@ export interface MeasuredResourcePlanSegment {
   /** WORD_INLINE_ROTATED_PICTURE_LINE_CLIP: paint clipped to the line box's
    * vertical extent. */
   readonly clipToLine?: true;
+  /** WORD_CELL_CONTENT_CLIP: a VML picture is painted outside the cell clip. */
+  readonly escapesCellClip?: true;
   /** Clockwise turn (degrees) the resource paints with about its box centre. */
   readonly rotationDeg?: number;
 }
@@ -393,6 +400,8 @@ export interface MeasuredUnavailableResourcePlanSegment {
   /** WORD_INLINE_OBJECT_EXACT_LINE: the placeholder is clipped to its line
    * like the picture it stands for. */
   readonly clipToLine?: true;
+  /** WORD_CELL_CONTENT_CLIP: as the VML picture it stands for. */
+  readonly escapesCellClip?: true;
   readonly drawingId: string;
 }
 
@@ -868,6 +877,23 @@ function contextualTextFloors(segment: MeasuredTextPlanSegment, text: string): b
     gridPt,
     pitchPt - gridPt,
   ) > 0);
+}
+
+/** Whether elongated `text` may shape in `segment`'s retained state. A
+ * route language was admitted for the piece's own text (named families draw
+ * all of it; core createNamedFamilyOracle). The elongation adds U+0640, so
+ * the generated text must pass the same proof: otherwise a fallback face
+ * chosen per language (CSS Fonts 4 §5.1/§5.4) would draw it, and the piece
+ * keeps its text instead. Text without a route language needs no proof. */
+function elongationKeepsRouteLanguage(segment: MeasuredTextPlanSegment, text: string): boolean {
+  const service = segment.textLayoutService;
+  const request = segment.textShapeRequest;
+  if (!service || !request || !request.canvasLanguagePin?.lang) return true;
+  return service.shape({ ...replaceTextShapeRequest(request, text), measure: false })
+    .spans.every((span) => span.fontRoute.lang === undefined
+      || service.namedFamiliesDraw?.({
+        text: span.text, fontRoute: span.fontRoute, weight: span.font.weight, style: span.font.style,
+      }) === true);
 }
 
 function contextualAdvance(segment: MeasuredTextPlanSegment, text: string): number {
@@ -1713,9 +1739,11 @@ export function planLine(input: PlanLineInput): LineLayout {
   let kashidaAppliedPt = 0;
   if (kashida && lineSlackPt + rtlJustifySlackBonusPt > 0) {
     // Kashida rewrites one contextual paint operation. A segment already split
-    // into cluster-origin operations, or whose elongated text would reach the
-    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR, offers no elongation point; the
-    // slack is redistributed over the remaining segments.
+    // into cluster-origin operations, whose elongated text would reach the
+    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR, or whose elongated text fails the
+    // proof its route language rests on (elongationKeepsRouteLanguage),
+    // offers no elongation point; the slack is redistributed over the
+    // remaining segments.
     const excluded = new Set<number>();
     const distribute = () => computeKashidaDistribution(
       segments.map((segment, segmentIndex) => segment.kind === 'text'
@@ -1738,7 +1766,10 @@ export function planLine(input: PlanLineInput): LineLayout {
       const floored = [...(distribution?.perSeg ?? [])]
         .filter(([segmentIndex, plan]) => {
           const segment = segments[segmentIndex];
-          return segment?.kind === 'text' && contextualTextFloors(segment, plan.text);
+          return segment?.kind === 'text' && (contextualTextFloors(segment, plan.text)
+            || (segment.textShapeRequest?.canvasLanguagePin?.lang !== undefined
+              && segment.textShapeRequest.canvasLanguagePin.lang !== null
+              && !elongationKeepsRouteLanguage(segment, plan.text)));
         });
       if (floored.length === 0) break;
       for (const [segmentIndex] of floored) excluded.add(segmentIndex);
@@ -1758,6 +1789,7 @@ export function planLine(input: PlanLineInput): LineLayout {
           nativeBaseDirection: undefined,
           nativeVisiblePrefix: undefined,
           measuredWidthPt: segment.measuredWidthPt + plan.advanceDeltaPx,
+          kashidaInsertions: plan.insertions,
           basePaintOps: [{ ...base, text: plan.text, sourceMapping: 'kashida' }],
         };
       });
@@ -2036,6 +2068,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         : tabDecorations;
       placements.push({
         kind: 'tab', range: segment.range,
+        ...(segment.sourceRunIndex === undefined ? {} : { sourceRunIndex: segment.sourceRunIndex }),
         bounds,
         advancePt: segment.measuredWidthPt,
         leader: segment.leader,
@@ -2064,6 +2097,7 @@ export function planLine(input: PlanLineInput): LineLayout {
           topPt: line.topPt - (line.baselinePt + segment.topOffsetPt),
           bottomPt: line.topPt + line.advancePt - (line.baselinePt + segment.topOffsetPt),
         } } : {}),
+        ...(segment.escapesCellClip ? { escapesCellClip: true as const } : {}),
         advancePt: segment.measuredWidthPt,
       });
     } else if (segment.kind === 'unavailable-resource' || segment.kind === 'inline-drawing') {
@@ -2081,6 +2115,8 @@ export function planLine(input: PlanLineInput): LineLayout {
           topPt: line.topPt - (line.baselinePt + segment.topOffsetPt),
           bottomPt: line.topPt + line.advancePt - (line.baselinePt + segment.topOffsetPt),
         } } : {}),
+        ...(segment.kind === 'unavailable-resource' && segment.escapesCellClip
+          ? { escapesCellClip: true as const } : {}),
         advancePt: segment.measuredWidthPt,
       });
     } else if (segment.kind === 'anchor-host') {
@@ -2205,6 +2241,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         highlightBounds,
         advancePt: widthPt,
         clusters: textGeometry.clusters,
+        ...(segment.kashidaInsertions ? { kashidaInsertions: segment.kashidaInsertions } : {}),
         paintOps,
         decorations,
         ...(emphasis ? { emphasis } : {}),
@@ -2683,6 +2720,21 @@ function fieldDependency(run: Extract<DocRun, { type: 'field' }>): TextPlacement
   if (/^date$/i.test(run.fieldType)) return 'date';
   if (/^time$/i.test(run.fieldType)) return 'time';
   return 'document';
+}
+
+/** The run of a shared text sequence that holds the character at `offset`.
+ * Lines ask in rising offsets, so the last answer of each sequence is where
+ * the next search starts: the work over a paragraph is linear. */
+const sequenceMemberCursors = new WeakMap<object, number>();
+function sequenceMemberRunIndex(
+  sequence: readonly Readonly<{ runIndex: number; start: number; end: number }>[],
+  offset: number,
+): number | undefined {
+  let member = sequenceMemberCursors.get(sequence) ?? 0;
+  if ((sequence[member]?.start ?? 0) > offset) member = 0;
+  while (member < sequence.length - 1 && sequence[member]!.end <= offset) member += 1;
+  sequenceMemberCursors.set(sequence, member);
+  return sequence[member]?.runIndex;
 }
 
 function sourceRunIndex(segment: { sourceRunIndex?: number }): number | undefined {
@@ -3346,7 +3398,12 @@ function retainedGeometryPlan(
   } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
-    const markShape = shapeProbe(glyph);
+    // The mark is generated text that is painted: its route language is
+    // proved for the mark itself (named families must draw it), not taken
+    // from the base piece's retained decision.
+    const markShape = service.shape({
+      ...independentTextShapeRequest(request, glyph), canvasLanguagePin: undefined, measure: true,
+    });
     const markSpan = markShape.spans[0];
     if (!markSpan) throw new Error('Emphasis shaping produced no selected-face span');
     // §17.3.2.12 positions w:em against each base cluster's ink. Its font
@@ -3458,7 +3515,7 @@ function textPlanSegment(
   }
   let precedingScalars = 0;
   let precedingPitchBearing = 0;
-  let clusters = (shapedClusters ?? []).map((cluster, index) => {
+  let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
     const counts = countSpacingCharacters(text);
@@ -3486,7 +3543,7 @@ function textPlanSegment(
     const precedingWidthBalanceAdjustment =
       widthBalanceSpaceAdjustmentForTextPt(segment, prefix, characterGrid) * scaleX;
     const clusterWidthBalanceAdjustment =
-      widthBalanceSpaceAdjustmentForTextPt(segment, text, characterGrid) * scaleX;
+      widthBalanceSpaceAdjustmentForTextPt(segment, text, characterGrid, cluster.range.start) * scaleX;
     return {
       range: {
         start: sourceOffset + cluster.range.start,
@@ -3503,6 +3560,9 @@ function textPlanSegment(
           + precedingPunctuationCompression,
         yPt: baselineOffsetPt,
       },
+      // The glyph as paint draws it: its font advance, scaled, without the
+      // spacing, justification or padding added between glyphs.
+      glyphAdvancePt: cluster.advancePt * scaleX,
       advancePt:
         cluster.advancePt * scaleX
         + clusterSpacingPt
@@ -3543,7 +3603,9 @@ function textPlanSegment(
         unitStart = range.end;
         const advancePt = advances[index]! > 0 ? advances[index]! : 0;
         if (advances[index]! < 0) flooredClusterNaturalPt.set(range.start, unit.advancePx * scaleX);
-        const placed = { range, offset: { xPt: penPt, yPt: baselineOffsetPt }, advancePt };
+        const placed = {
+          range, offset: { xPt: penPt, yPt: baselineOffsetPt }, advancePt, glyphAdvancePt: unit.advancePx * scaleX,
+        };
         penPt += advancePt;
         return placed;
       });
@@ -3562,6 +3624,7 @@ function textPlanSegment(
           projected.fontStyle,
         ),
         fontKerning: projected.paintOps[0]!.kerning,
+        lang: projected.fontRoute.lang,
         fontSizePt: projected.fontSizePt,
         letterSpacingPt: pitchPt,
         characterGridDeltaPt: gridPt,
@@ -3585,6 +3648,7 @@ function textPlanSegment(
         projected.fontStyle,
       ),
       fontKerning: projected.paintOps[0]!.kerning,
+      lang: projected.fontRoute.lang,
       fontSizePt: projected.fontSizePt,
       letterSpacingPt: pitchPt,
       characterGridDeltaPt: gridPt,
@@ -4073,9 +4137,10 @@ function planMeasuredLines(
   // WORD_EXACT_LINE_BASELINE covers Word line boxes; a LibreOffice producer's
   // paragraph keeps them only where keepsWordLineBoxes says so. Decided once
   // per paragraph, outside the line loop.
-  const exactWordLineBoxes = context.lineSpacing?.rule !== 'exact'
-    || textService?.libreOfficeLineBoxes !== true
-    || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]);
+  const exactLineBaselinePt = wordExactLineBaselineOffsetPt(context.lineSpacing);
+  const exactWordLineBoxes = exactLineBaselinePt !== undefined
+    && (textService?.libreOfficeLineBoxes !== true
+      || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
   return retainPhysicalLines(measured.lines.map((measuredLine, lineIndex) => {
     const raw = measuredLine.layout;
     // The measured allocation's first-line marker union (paragraph-measure.ts):
@@ -4093,32 +4158,33 @@ function planMeasuredLines(
     // lowering it, and a DrawingML picture or chart is clipped to the line
     // box. Clipping belongs to the line class, whichever rule (ruby, text or
     // object) selected the baseline.
+    const horizontalExactWordLine = exactWordLineBoxes && !verticalPageFrame && raw.wrapAffected !== true
+      && !raw.segments.some((segment) => 'math' in segment);
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
-      wrapOrigin: raw.wrapAffected === true,
+      wrapOrigin: verticalPageFrame ? raw.topY !== undefined : raw.wrapAffected === true,
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-        && (segment.inlinePicture === true || segment.chart === true)),
+        && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
     });
-    // Table cells and text boxes leave a DrawingML picture unclipped.
+    // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
     // WORD_EXACT_LINE_BASELINE: an exact line's baseline sits four fifths down
-    // the line, whatever its text, ruby, pictures or position. Fixed lines of
+    // a horizontal line. Preserve the existing partition for float-conditioned
+    // lines (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
     // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
     // (`__lineExtraAbove` below, else the centred box); only their
     // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.
     // A line holding inline math (outside WORD_INLINE_OBJECT_EXACT_LINE's
     // measured class) keeps the rules it had: the object rule when the line
-    // also holds a picture, chart or shape, the four-fifths ruby partition of
+    // also holds a picture or shape, the four-fifths ruby partition of
     // the measured ruby class (WORD_RUBY_LINE_ASCENT, exact 12-30pt, mode 15,
     // no grid, no float), and otherwise the centred box.
-    const mathLine = raw.segments.some((segment) => 'math' in segment);
-    const measuredExactRubyLine = measuredRubyLine(raw)
-      && context.lineSpacing?.rule === 'exact' && context.lineSpacing.value >= 12
-      && context.lineSpacing.value <= 30 && compat.specifiedTextLineBoxMode15
-      && !context.lineGrid.active && raw.wrapAffected !== true;
-    const exactBaselinePt = exactObjectClass
-      || (exactWordLineBoxes && (!mathLine || measuredExactRubyLine))
-      ? wordExactLineBaselineOffsetPt(context.lineSpacing) : undefined;
+    const measuredExactRubyLine = context.lineSpacing?.rule === 'exact'
+      && context.lineSpacing.value >= 12 && context.lineSpacing.value <= 30
+      && compat.specifiedTextLineBoxMode15 && !context.lineGrid.active
+      && raw.topY === undefined && measuredRubyLine(raw);
+    const exactBaselinePt = exactObjectClass || measuredExactRubyLine || horizontalExactWordLine
+      ? exactLineBaselinePt : undefined;
     // In a vertical section the upright object hangs from the exact line's
     // top instead of standing on its baseline.
     const exactObjectHangs = wordInlineObjectExactLineHangsFromTop(exactObjectClass, verticalPageFrame);
@@ -4205,6 +4271,7 @@ function planMeasuredLines(
       lineEndOffset = Math.max(lineEndOffset, segmentOffset + occurrenceLength);
       if ('isTab' in segment) {
         const tab = segment as LayoutTabSeg;
+        const tabRunIndex = sequence ? sequenceMemberRunIndex(sequence, segment.sourceTextOffset ?? 0) : runIndex;
         const leader = tab.leader ?? 'none';
         let leaderShape: MeasuredTabPlanSegment['leaderShape'];
         let underline: MeasuredTabPlanSegment['underline'];
@@ -4295,6 +4362,9 @@ function planMeasuredLines(
         }
         segments.push({
           kind: 'tab', range: { start: segmentOffset, end: segmentOffset + occurrenceLength },
+          // The run that holds the tab character: the owning member of a
+          // shared text sequence, else the segment's own run.
+          ...(tabRunIndex === undefined ? {} : { sourceRunIndex: tabRunIndex }),
           measuredWidthPt: tab.measuredWidth, leader,
           ...(tab.alignedGapLimit ? { alignedGapLimitPt: tab.alignedGapLimit } : {}),
           fontSizePt: tab.fontSize, bold: tab.bold, italic: tab.italic,
@@ -4338,17 +4408,22 @@ function planMeasuredLines(
           ) / 2;
         // Exact-line clipping (and its tbLrV placement) is decided apart from a
         // rotated picture's own clip to the line.
+        const inlineObjectOrigin = (sourceRun as {
+          readonly inlineObjectOrigin?: 'drawingml' | 'vmlStaticTextbox';
+        } | undefined)?.inlineObjectOrigin;
         // A chart is a DrawingML graphic frame (§21.2.2.27 in wp:inline).
-        const exactClipped = exactObjectClips
-          && wordInlineObjectExactLineClips(image.chart ? 'drawingml'
-            : (sourceRun as { readonly inlineObjectOrigin?: 'drawingml' | 'vmlStaticTextbox' } | undefined)
-              ?.inlineObjectOrigin);
-        // A chart's run position places it only in an exact line
-        // (LayoutImageSeg.chartPositionPt).
-        const positionPt = image.chart
-          ? exactBaselinePt === undefined ? undefined : image.chartPositionPt
-          : image.positionPt;
-        const topOffsetPt = labelTopPt ?? objectTopOffsetPt(image.heightPt, positionPt, exactClipped) + effectTopPt;
+        const exactClipped = exactObjectClips && (image.chart
+          ? horizontalExactWordLine : wordInlineObjectExactLineClips(inlineObjectOrigin));
+        // Only a cell paragraph (a nested source path) has a cell clip to escape.
+        const escapesCellClip = source.path.length > 1 && wordCellContentClipEscapesInlinePicture({
+          chart: Boolean(image.chart),
+          listLabel: image.listLabel !== undefined,
+          inlineObjectOrigin,
+        });
+        // Charts use the host run's position in the measured exact-line class.
+        const topOffsetPt = labelTopPt ?? (image.chart
+          ? -image.heightPt - ((horizontalExactWordLine ? image.chartPositionPt : image.positionPt) ?? 0)
+          : objectTopOffsetPt(image.heightPt, image.positionPt, exactClipped)) + effectTopPt;
         const clipToLine = exactClipped || (!image.chart && image.clipToLine === true);
         if (image.unavailableResourceKind) {
           segments.push({
@@ -4360,6 +4435,7 @@ function planMeasuredLines(
             heightPt: objectHeightPt,
             topOffsetPt,
             ...(clipToLine ? { clipToLine: true as const } : {}),
+            ...(escapesCellClip ? { escapesCellClip: true as const } : {}),
             ...(effectLeftPt ? { leftOffsetPt: effectLeftPt } : {}),
             drawingId: unavailableDrawingId(source, runIndex ?? 0),
           });
@@ -4378,6 +4454,7 @@ function planMeasuredLines(
             : effectLeftPt ? { leftOffsetPt: effectLeftPt } : {}),
           ...(resourceOrientation ? { orientation: resourceOrientation } : {}),
           ...(clipToLine ? { clipToLine: true as const } : {}),
+          ...(escapesCellClip ? { escapesCellClip: true as const } : {}),
           ...(!image.chart && image.rotation && image.rotation % 360 !== 0 ? { rotationDeg: image.rotation } : {}),
         });
       } else if ('math' in segment) {
@@ -6222,7 +6299,11 @@ export function acquireShapeTextBoxLayout(
       } : {}),
       // Word issue #1668 controls retain overflow in fixed stacked WordArt
       // boxes (wrap square/none and multi-paragraph cases); do not add a body clip.
-      ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? { clipBounds: effectiveInnerBounds } : {}),
+      ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? {
+        clipBounds: !verticalMode && !shape.vmlTextRects?.length
+          ? wordTextBoxContentClipBounds(effectiveContentBounds, effectiveInnerBounds)
+          : effectiveInnerBounds,
+      } : {}),
       ...(regions?.length ? { clipRects: regions.map(r => ({
         xPt: effectiveContentBounds.xPt+r[0]*effectiveContentBounds.widthPt,
         yPt: effectiveContentBounds.yPt+r[1]*effectiveContentBounds.heightPt,

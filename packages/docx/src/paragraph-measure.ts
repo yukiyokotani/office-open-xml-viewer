@@ -337,8 +337,9 @@ export function measureParagraph(
     const lineSpacing = context.lineSpacing;
     // WORD_EXACT_LINE_BASELINE covers Word documents' mark lines; another
     // producer's line boxes (`libreOfficeLineBoxes`) keep their own split.
-    const exactMarkBaselinePt = environment.layoutServices?.text.libreOfficeLineBoxes === true
-      && !keepsWordLineBoxes(paragraph.runs) ? undefined : wordExactLineBaselineOffsetPt(lineSpacing);
+    const exactMarkBaselinePt = environment.verticalPageFrame !== true
+      && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
+      ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
     const markPictureBaselineOffsetPt = firstLinePictureMarkerHeightPt !== undefined
       && lineSpacing?.rule === 'auto' && lineSpacing.value > 1
       && !context.hasRuby && !context.lineGrid.active
