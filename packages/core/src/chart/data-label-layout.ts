@@ -31,6 +31,8 @@ export interface DataLabelPlacement {
   clip: DataLabelRect;
   /** Resolved authored/automatic label box before clipping. */
   rect: DataLabelRect;
+  /** Manual layout moved the label box from its automatic position. */
+  manualPositionChanged: boolean;
 }
 
 const finiteRect = (rect: DataLabelRect): boolean =>
@@ -191,9 +193,11 @@ export function resolveDataLabelPlacement(
     w: Math.min(textSize.w, constraint.w),
     h: Math.min(textSize.h, constraint.h),
   };
+  let manualPositionChanged = false;
   if (manualLayout) {
     const manual = resolveManualLayoutRect(manualLayout, layoutReferenceRect, resolved);
     if (!manual) return null;
+    manualPositionChanged = manual.x !== resolved.x || manual.y !== resolved.y;
     resolved = manual;
     textAlign = 'center';
     textBaseline = 'middle';
@@ -225,6 +229,7 @@ export function resolveDataLabelPlacement(
     maxHeight: constraint.h,
     clip: constraint,
     rect: resolved,
+    manualPositionChanged,
   };
 }
 

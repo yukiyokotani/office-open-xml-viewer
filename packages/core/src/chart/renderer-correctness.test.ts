@@ -28,6 +28,7 @@ import {
 } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { formatChartValWithCode } from './chart-number-format.js';
+import { planNumericValueAxis } from './axis-scale.js';
 import {
   BOX_WHISKER_SLOT_GUTTER_FRACTION,
   boxWhiskerObservationDots,
@@ -6754,8 +6755,7 @@ describe('bar chart authored layout and fills', () => {
   });
 
   it('keeps a non-overlay manual top legend outside the automatic bar plot', () => {
-    const rec = recordingCtx();
-    renderChart(rec.ctx, baseModel({
+    const chart = baseModel({
       chartType: 'clusteredBar',
       title: 'Revenue',
       titlePresent: true,
@@ -6771,21 +6771,32 @@ describe('bar chart authored layout and fills', () => {
       legendOverlay: false,
       legendFillColor: '123456',
       legendFontSizeHpt: 1000,
-      legendManualLayout: {
-        xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
-        x: 0.1, y: 0.25, w: 0.5, h: 0.1,
-      },
-    }), RECT, 1);
-
-    const legend = rec.rects.find(rect => rect.fs === '#123456');
-    if (!legend) throw new Error('expected the authored legend frame');
-    const horizontalGridLines = rec.strokedPaths
-      .filter(path => path.points.length === 2
-        && Math.abs(path.points[0].y - path.points[1].y) < 0.001
-        && Math.abs(path.points[1].x - path.points[0].x) > RECT.w / 2);
-    expect(horizontalGridLines.length).toBeGreaterThan(0);
-    const plotTop = Math.min(...horizontalGridLines.map(path => path.points[0].y));
+    });
+    const render = () => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, chart, RECT, 1);
+      const legend = rec.rects.find(rect => rect.fs === '#123456');
+      if (!legend) throw new Error('expected the legend frame');
+      const horizontalGridLines = rec.strokedPaths
+        .filter(path => path.points.length === 2
+          && Math.abs(path.points[0].y - path.points[1].y) < 0.001
+          && Math.abs(path.points[1].x - path.points[0].x) > RECT.w / 2);
+      expect(horizontalGridLines.length).toBeGreaterThan(0);
+      return { legend, plotTop: Math.min(...horizontalGridLines.map(path => path.points[0].y)) };
+    };
+    const automatic = render();
+    const offset = (automatic.plotTop - automatic.legend.y - automatic.legend.h) / 2;
+    expect(offset).toBeGreaterThan(0);
+    chart.legendManualLayout = { x: 0, y: offset / RECT.h };
+    const { legend, plotTop } = render();
+    expect(plotTop - automatic.plotTop).toBeCloseTo(offset);
     expect(plotTop).toBeGreaterThanOrEqual(legend.y + legend.h);
+    // Dragged past the automatic plot top (still in the upper half): the plot
+    // keeps clearing the legend instead of painting under it.
+    chart.legendManualLayout = { x: 0, y: (offset * 6) / RECT.h };
+    const far = render();
+    expect(far.legend.y + far.legend.h).toBeGreaterThan(automatic.plotTop);
+    expect(far.plotTop).toBeGreaterThanOrEqual(far.legend.y + far.legend.h);
   });
 
   it('does not reserve plot space for an overlay legend and retains manual placement', () => {
@@ -7423,6 +7434,76 @@ describe('bar chart authored layout and fills', () => {
     expect(rec.texts.some(text => text.text === 'Top Categories')).toBe(true);
   });
 
+  it.each([false, true])(
+    'plans both value axes and measures the primary tick font for the resolved plot height (manual: %s)',
+    manual => {
+      const measuredPrimaryFonts = new Map<string, number>();
+      const rec = recordingCtx((text, fontPx) => {
+        if (text.endsWith(' p')) measuredPrimaryFonts.set(text, fontPx);
+        return null;
+      });
+      const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
+      const chart = baseModel({
+        chartType: 'clusteredBar', categories: ['A\nB\nC'],
+        plotAreaManualLayout: manual
+          ? { layoutTarget: 'inner', x: 0.2, y: 0.2, w: 0.6, h: 0.52, xMode: 'edge', yMode: 'edge' }
+          : undefined,
+        valMin: 0, valMax: 100, valAxisFormatCode: '0" p"', valAxisFontColor: '226633',
+        series: [
+          series({ color: 'FF0000', values: [100] }),
+          series({ color: '0000FF', categories: ['Secondary A'], values: [100], useSecondaryAxis: true }),
+        ],
+        secondaryValAxis: { ...axis, formatCode: '0" s"', fontColor: '991155' },
+        secondaryCatAxis: {
+          ...axis, crosses: 'max', title: 'Secondary title', titleFontSizeHpt: 6000,
+        },
+      });
+      const ptToPx = 1;
+      renderChart(rec.ctx, chart, { ...RECT, h: 330 }, ptToPx);
+
+      const plotHeight = rec.rects.find(rect => rect.fs === '#FF0000')!.h;
+      expect(plotHeight).toBeGreaterThan(160);
+      expect(plotHeight).toBeLessThan(220);
+      const expected = planNumericValueAxis({
+        dataMin: 0, dataMax: 100, explicitMin: 0, explicitMax: 100,
+        axisLenPt: plotHeight / ptToPx, axisOrientation: 'vertical',
+      }).majorTicks;
+      for (const suffix of [' p', ' s']) {
+        const labels = rec.texts.filter(call => call.text.endsWith(suffix));
+        expect(labels.map(call => Number.parseFloat(call.text))).toEqual(expected);
+      }
+      for (const value of expected) {
+        expect(measuredPrimaryFonts.get(`${value} p`)).toBeCloseTo(plotHeight / 20);
+      }
+    },
+  );
+
+  it('retains enough space for a stable tick plan when an extra value-label line changes tick density', () => {
+    const rec = recordingCtx();
+    const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar', categories: ['Primary A'],
+      valMin: 0, valMax: 100, valAxisFormatCode: '[<10]0" p";[<15]0" p\nextra";0" p"',
+      series: [
+        series({ color: 'FF0000', values: [100] }),
+        series({ values: [100], useSecondaryAxis: true }),
+      ],
+      secondaryValAxis: { ...axis, formatCode: '0" s"' },
+      secondaryCatAxis: { ...axis, crosses: 'max', title: 'Top title' },
+    }), { ...RECT, h: 260 }, 1);
+
+    const plotHeight = rec.rects.find(rect => rect.fs === '#FF0000')!.h;
+    const expected = planNumericValueAxis({
+      dataMin: 0, dataMax: 100, explicitMin: 0, explicitMax: 100,
+      axisLenPt: plotHeight, axisOrientation: 'vertical',
+    }).majorTicks;
+    expect(expected).toEqual([0, 20, 40, 60, 80, 100]);
+    for (const suffix of [' p', ' s']) {
+      const labels = rec.texts.filter(call => call.text.endsWith(suffix));
+      expect(labels.map(call => Number.parseFloat(call.text))).toEqual(expected);
+    }
+  });
+
   it.each(['clusteredBar', 'clusteredBarH'] as const)(
     '%s: custom rich bar labels paint bounded inline runs with theme faces',
     chartType => {
@@ -7655,6 +7736,400 @@ describe('CH1 — negative bar/column values extend from the zero line', () => {
     // the zero line (positive bottom == negative top).
     expect(nBar.y).toBeCloseTo(p.y + p.h, 4);
     expect(nBar.h).toBeGreaterThan(0);
+  });
+});
+
+describe('column plus line on visible secondary categories', () => {
+  const secondaryCategories = ['Early', 'Middle', 'Late'];
+  const axis = {
+    min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'none',
+  };
+  const model = (over: Partial<ChartModel> = {}): ChartModel => baseModel({
+    chartType: 'clusteredBar', categories: ['A', 'B', 'C', 'D'],
+    valMin: 0, valMax: 10, valAxisMajorGridlines: false,
+    catAxisCrossBetween: 'between',
+    series: [
+      series({ name: 'Columns', values: [2, 3, 4, 5], seriesType: 'bar' }),
+      series({
+        name: 'Line', categories: secondaryCategories, values: [1, 3, 5, 999],
+        useSecondaryAxis: true, seriesType: 'line', lineGroupIndex: 0, lineColor: '1462A3',
+      }),
+    ],
+    plotGroups: [
+      plotGroup('bar', 0, 1, { barDirection: 'col' }),
+      plotGroup('line', 1, 1, { categoryAxis: 'secondary', valueAxis: 'secondary' }),
+    ],
+    secondaryCatAxis: {
+      ...axis, lineColor: 'A23456', crosses: 'max', tickLabelPos: 'nextTo',
+      majorTickMark: 'out', majorGridlines: true, majorGridlineColor: '938211',
+    },
+    secondaryValAxis: { ...axis, min: -10, max: 10, crosses: 'max' },
+    ...over,
+  });
+  const render = (chart: ChartModel) => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, chart, RECT, 1);
+    expect(rec.texts.map(text => text.text)).not.toContain('Unsupported chart');
+    const paths = (color: string) => rec.strokedPaths
+      .filter(path => path.strokeStyle === color).map(path => path.points);
+    const grids = paths('#938211');
+    const rules = paths('#A23456');
+    const axisLine = rules.find(([start, end]) => start.y === end.y)!;
+    const [left, right] = axisLine;
+    return {
+      ...rec, paths, grids, axisLine, ticks: rules.filter(path => path !== axisLine),
+      top: grids[0][0].y, bottom: grids[0][1].y,
+      xAt: (fraction: number) => left.x + (right.x - left.x) * fraction,
+      text: (label: string) => rec.texts.find(text => text.text === label)!,
+    };
+  };
+
+  it.each([
+    { crossBetween: 'between', centers: [1 / 6, 1 / 2, 5 / 6], marks: [0, 1 / 3, 2 / 3, 1] },
+    { crossBetween: 'midCat', centers: [0, 1 / 2, 1], marks: [0, 1 / 2, 1] },
+  ])('uses the secondary $crossBetween scale for points, ticks and labels', ({
+    crossBetween, centers, marks,
+  }) => {
+    const chart = model();
+    chart.secondaryCatAxis!.orientation = 'minMax';
+    chart.secondaryValAxis!.crossBetween = crossBetween;
+    const paint = render(chart);
+    const [line] = paint.paths('#1462A3');
+    expect(line).toHaveLength(3);
+    expect(paint.arcs).toHaveLength(3);
+    centers.forEach((fraction, i) => {
+      expect(line[i].x).toBeCloseTo(paint.xAt(fraction));
+      expect(paint.arcs[i].x).toBeCloseTo(line[i].x);
+      expect(paint.text(secondaryCategories[i]).x).toBeCloseTo(line[i].x);
+      expect(line[i].y).toBeCloseTo(paint.bottom - (paint.bottom - paint.top) * (11 + 2 * i) / 20);
+    });
+    expect(paint.ticks).toHaveLength(marks.length);
+    expect(paint.grids).toHaveLength(marks.length);
+    marks.forEach((fraction, i) => {
+      expect(paint.ticks[i][1].y).toBeCloseTo(paint.top);
+      expect(paint.ticks[i][0].y).toBeLessThan(paint.top);
+      expect(paint.ticks[i][0].x).toBeCloseTo(paint.xAt(fraction));
+      expect(paint.grids[i][0].x).toBeCloseTo(paint.xAt(fraction));
+    });
+  });
+
+  it('aligns four secondary points with the four primary bar centers', () => {
+    const chart = model();
+    chart.series[1].categories = [...secondaryCategories, 'Last'];
+    chart.series[1].values[3] = 7;
+    const paint = render(chart);
+    const [line] = paint.paths('#1462A3');
+    expect(line).toHaveLength(4);
+    expect(paint.rects).toHaveLength(4);
+    line.forEach(({ x }, index) => {
+      expect(x).toBeCloseTo(paint.rects[index].x + paint.rects[index].w / 2);
+      const label = paint.text(chart.series[1].categories![index]);
+      expect(label.x).toBeCloseTo(x);
+      expect(label.y).toBeLessThan(paint.top);
+    });
+  });
+
+  it('draws minor gridlines between adjoining secondary major ticks', () => {
+    const chart = model();
+    chart.secondaryValAxis!.crossBetween = 'midCat';
+    Object.assign(chart.secondaryCatAxis!, {
+      minorGridlines: true, minorGridlineColor: 'B31952', minorTickMark: 'in',
+    });
+    const paint = render(chart);
+    const minorGrids = paint.paths('#B31952');
+    expect(minorGrids).toHaveLength(2);
+    expect(paint.ticks).toHaveLength(5);
+    for (const [index, fraction] of [0.25, 0.75].entries()) {
+      expect(minorGrids[index][0].x).toBeCloseTo(paint.xAt(fraction));
+      expect(paint.ticks[3 + index][0].x).toBeCloseTo(paint.xAt(fraction));
+      expect(paint.ticks[3 + index][1].y).toBeGreaterThan(paint.top);
+    }
+  });
+
+  it.each(['series', 'matching chart', 'secondary chart'] as const)(
+    'recovers primary categories and uses only the primary hierarchy (%s)', owner => {
+      const chart = model();
+      chart.categoryLevels = [
+        owner === 'matching chart' ? chart.categories : secondaryCategories,
+        ['Shared outer group'],
+      ];
+      const [bar, line] = chart.series;
+      if (owner === 'series') bar.categoryOuterLevels = [['Primary outer group']];
+      bar.categories = chart.categories;
+      chart.categories = secondaryCategories;
+      line.categories = undefined;
+      line.seriesType = undefined;
+      line.useSecondaryAxis = undefined;
+      chart.series = [line, bar];
+      const [barGroup, lineGroup] = chart.plotGroups!;
+      chart.plotGroups = [{ ...lineGroup, seriesStart: 0 }, { ...barGroup, seriesStart: 1 }];
+      const paint = render(chart);
+      expect(paint.arcs).toHaveLength(3);
+      expect(paint.rects).toHaveLength(4);
+      expect(paint.text('D')).toBeDefined();
+      expect(paint.text('Shared outer group') != null).toBe(owner === 'matching chart');
+      expect(paint.text('Primary outer group') != null).toBe(owner === 'series');
+    },
+  );
+
+  it('uses the first secondary line source when a later line has a different category list', () => {
+    const chart = model();
+    const [bar, line] = chart.series;
+    bar.categories = chart.categories;
+    chart.categories = secondaryCategories;
+    line.categories = undefined;
+    chart.series = [line, series({ seriesType: 'line', useSecondaryAxis: true, categories: ['Other'], values: [2] }), bar];
+    const [barGroup, lineGroup] = chart.plotGroups!;
+    chart.plotGroups = [{ ...lineGroup, seriesStart: 0, seriesCount: 2 }, { ...barGroup, seriesStart: 2 }];
+    const paint = render(chart);
+    expect(paint.paths('#1462A3')[0]).toHaveLength(3);
+    expect(paint.text('Late')).toBeDefined();
+    expect(paint.text('Other')).toBeUndefined();
+  });
+
+  it('charges the selected category count for every series sharing the secondary scale', () => {
+    const chart = model();
+    const [bar, line] = chart.series;
+    line.categories = Array.from({ length: 100 }, (_, i) => String(i));
+    chart.series = [bar, line, ...Array.from({ length: 100 }, () =>
+      series({ values: [1], seriesType: 'line', useSecondaryAxis: true }))];
+    chart.plotGroups![1].seriesCount = 101;
+    const rec = recordingCtx();
+    renderChart(rec.ctx, chart, RECT, 1);
+    expect(rec.texts.map(text => text.text)).toContain('(too many data points)');
+    expect(rec.arcs).toHaveLength(0);
+  });
+
+  it('filters primary source rows without removing distinct secondary categories', () => {
+    const chart = model({ plotVisibleOnly: true, categorySourceHidden: [false, true, false, false] });
+    chart.series.push(series({ values: [5, 5, 5], seriesType: 'line', useSecondaryAxis: true }));
+    chart.plotGroups![1].seriesCount = 2;
+    const paint = render(chart);
+    expect(paint.arcs).toHaveLength(6);
+    expect(paint.arcs[4].x).toBeCloseTo(paint.xAt(0.5));
+    expect(paint.rects).toHaveLength(3);
+    expect(paint.text('B')).toBeUndefined();
+    expect(paint.text('Middle')).toBeDefined();
+  });
+
+  it('uses the same bounded line scale for data labels, error bars, trends and drop lines', () => {
+    const chart = model({
+      lineGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'AA6712', widthEmu: 9525 } }],
+    });
+    Object.assign(chart.series[1], {
+      seriesDataLabels: {
+        showCatName: true, showVal: false, showSerName: false, showPercent: false,
+        position: 't', fontColor: 'C11177',
+        showLeaderLines: true, leaderLineColor: '4031AE',
+      },
+      errBars: [{ dir: 'y', barType: 'plus', plus: [1, 1, 1, 1000], minus: [], noEndCap: true, color: '381941' }],
+      trendLines: [{ trendlineType: 'linear', lineColor: 'C86491' }],
+      dataLabelOverrides: [
+        { idx: 0, text: '', manualLayout: { x: 0, y: 0, xMode: 'factor', yMode: 'factor' } },
+        { idx: 1, text: '', manualLayout: { x: 0.7, y: 0.2, xMode: 'edge', yMode: 'edge' } },
+      ],
+    } satisfies Partial<ChartSeries>);
+    const paint = render(chart);
+    const labels = paint.texts.filter(text => text.fillStyle === '#C11177');
+    expect(labels.map(text => text.text)).toEqual(secondaryCategories);
+    const errors = paint.paths('#381941');
+    const drops = paint.paths('#AA6712');
+    const leaders = paint.paths('#4031AE');
+    expect(errors).toHaveLength(3);
+    expect(drops).toHaveLength(3);
+    expect(leaders).toHaveLength(1);
+    expect(leaders[0][0]).toMatchObject({ x: paint.arcs[1].x, y: paint.arcs[1].y });
+    paint.arcs.forEach((marker, i) => {
+      if (i === 1) expect(labels[i].x).toBeGreaterThan(marker.x);
+      else expect(labels[i].x).toBeCloseTo(marker.x);
+      expect(labels[i].y).toBeLessThan(marker.y);
+      expect(errors[i][0]).toMatchObject({ x: marker.x, y: marker.y });
+      expect(drops[i][0].x).toBeCloseTo(marker.x);
+      expect(Math.min(...drops[i].map(point => point.y))).toBeCloseTo(paint.top);
+    });
+    const [trend] = paint.paths('#C86491');
+    expect(trend[0]).toEqual({ x: paint.arcs[0].x, y: paint.arcs[0].y });
+    expect(trend[1]).toEqual({ x: paint.arcs[2].x, y: paint.arcs[2].y });
+  });
+
+  it('reserves room for top labels only when they occupy the top edge', () => {
+    const chart = model();
+    const top = render(chart);
+    expect(top.axisLine[0].y).toBeCloseTo(top.top);
+    expect(top.text('Early')).toMatchObject({ baseline: 'bottom' });
+    expect(top.text('Early').y).toBeLessThan(top.top);
+    chart.secondaryCatAxis!.tickLabelPos = 'none';
+    const none = render(chart);
+    expect(top.top).toBeGreaterThan(none.top);
+    expect(none.text('Early')).toBeUndefined();
+    chart.secondaryCatAxis!.tickLabelPos = 'nextTo';
+    chart.secondaryCatAxis!.crosses = 'autoZero';
+    chart.secondaryValAxis!.min = -2;
+    chart.secondaryValAxis!.max = 4;
+    const inside = render(chart);
+    expect(inside.top).toBeLessThan(none.top);
+    expect(inside.bottom).toBeCloseTo(none.bottom);
+    expect(inside.axisLine[0].y).toBeCloseTo(inside.bottom - (inside.bottom - inside.top) / 3);
+    expect(inside.text('Early')).toMatchObject({ baseline: 'top' });
+    expect(inside.text('Early').y).toBeGreaterThan(inside.axisLine[0].y);
+    chart.secondaryValAxis!.orientation = 'maxMin';
+    chart.secondaryCatAxis!.crossesAt = 1;
+    const reversed = render(chart);
+    expect(reversed.axisLine[0].y).toBeCloseTo((reversed.top + reversed.bottom) / 2);
+  });
+
+  it('puts interior outward ticks below the rule and clears them with nextTo labels', () => {
+    const chart = model();
+    Object.assign(chart.secondaryCatAxis!, {
+      crosses: 'autoZero', majorTickMark: 'out', labelOffsetPercent: 0,
+    });
+    const paint = render(chart);
+    for (const [end, origin] of paint.ticks) {
+      expect(origin.y).toBeCloseTo(paint.axisLine[0].y);
+      expect(end.y).toBeGreaterThan(origin.y);
+      expect(paint.text('Early').y).toBeGreaterThanOrEqual(end.y);
+    }
+  });
+
+  it.each(['inner', 'outer'] as const)(
+    'preserves the authored %s plot and anchors secondary bands to it',
+    layoutTarget => {
+      const chart = model({
+        catAxisTitle: 'Primary title', valAxisFontSizeHpt: 900,
+        plotAreaManualLayout: {
+          layoutTarget, x: 0.2, y: 0.01, w: 0.6, h: 0.8, xMode: 'edge', yMode: 'edge',
+        },
+      });
+      const cat = chart.secondaryCatAxis!;
+      Object.assign(cat, { majorTickMark: 'none', tickLabelPos: 'none' });
+      const reference = render(chart);
+      Object.assign(cat, { title: 'Secondary title', majorTickMark: 'out', tickLabelPos: 'nextTo' });
+      const top = render(chart);
+      expect(top.top).toBeCloseTo(reference.top);
+      expect(top.bottom).toBeCloseTo(reference.bottom);
+      expect(top.text('Early').y).toBeLessThan(top.top);
+
+      chart.secondaryValAxis!.min = 0;
+      cat.crosses = 'autoZero';
+      const bottom = render(chart);
+      expect(bottom.top).toBeCloseTo(reference.top);
+      expect(bottom.bottom).toBeCloseTo(reference.bottom);
+      const [secondaryTitle, primaryTitle] = bottom.translations
+        .filter(translation => Math.abs(translation.x - bottom.xAt(0.5)) < 0.01);
+      expect(primaryTitle.y).toBeGreaterThan(bottom.text('A').y);
+      expect(bottom.axisLine[0].y).toBeGreaterThan(primaryTitle.y);
+      expect(secondaryTitle.y).toBeGreaterThan(bottom.axisLine[0].y);
+      // Moving the authored rectangle moves the stacked band by the same amount.
+      chart.plotAreaManualLayout!.y += 0.05;
+      const displaced = render(chart);
+      expect(displaced.axisLine[0].y - bottom.axisLine[0].y).toBeCloseTo(RECT.h * 0.05);
+    },
+  );
+
+  it.each([
+    { side: 'b', y: 0.05, labelPosition: 'low' },
+    { side: 't', y: 0.82, labelPosition: 'nextTo' },
+  ] as const)('keeps the automatic plot height when a manual $side legend moves to the opposite edge', ({
+    side, y, labelPosition,
+  }) => {
+    const chart = model({ showLegend: true, legendPos: side });
+    chart.secondaryCatAxis!.tickLabelPos = labelPosition;
+    const automatic = render(chart);
+    chart.legendManualLayout = { x: 0.7, y, w: 0.25, h: 0.12, xMode: 'edge', yMode: 'edge' };
+    const paint = render(chart);
+    expect(paint.top).toBeCloseTo(automatic.top);
+    expect(paint.bottom).toBeCloseTo(automatic.bottom);
+  });
+
+  it('keeps the title above the top rule and reserves low labels between the primary bands and legend', () => {
+    const chart = model({
+      catAxisTitle: 'Primary title', showLegend: true, legendPos: 'b',
+      dataTable: {
+        showHorizontalBorder: false, showVerticalBorder: false, showOutline: false, showKeys: false,
+      },
+    });
+    const withoutBand = render(chart);
+    chart.secondaryCatAxis!.tickLabelPos = 'low';
+    const lowWithoutTitle = render(chart);
+    chart.secondaryCatAxis!.title = 'Secondary title';
+    const bottom = render(chart);
+    expect(bottom.top).toBeGreaterThan(lowWithoutTitle.top);
+    expect(bottom.bottom).toBeCloseTo(lowWithoutTitle.bottom);
+    expect(bottom.bottom).toBeLessThan(withoutBand.bottom);
+    expect(bottom.axisLine[0].y).toBeCloseTo(bottom.top);
+    expect(bottom.text('Early')).toMatchObject({ baseline: 'top' });
+    expect(bottom.text('Primary title')).toBeDefined();
+    expect(bottom.text('Secondary title')).toBeDefined();
+    const [secondaryTitle, primaryTitle] = bottom.translations
+      .filter(translation => Math.abs(translation.x - bottom.xAt(0.5)) < 0.01);
+    expect(bottom.text('Early').y).toBeGreaterThan(primaryTitle.y);
+    expect(primaryTitle.y).toBeGreaterThan(bottom.text('A').y);
+    expect(secondaryTitle.y).toBeLessThan(bottom.axisLine[0].y);
+    const columnLabels = bottom.texts.filter(text => text.text === 'Columns');
+    expect(columnLabels).toHaveLength(2);
+    expect(columnLabels[0].y).toBeLessThan(bottom.text('Early').y);
+    expect(columnLabels[1].y).toBeGreaterThan(bottom.text('Early').y);
+  });
+
+  it.each([false, true])('stacks the secondary rule after the primary bands (primary line hidden: %s)', (lineHidden) => {
+    const chart = model({
+      catAxisTitle: 'Primary title', catAxisLineColor: '045ABC', catAxisLineHidden: lineHidden,
+      showLegend: true, legendPos: 'b',
+    });
+    chart.secondaryValAxis!.min = 0;
+    chart.secondaryCatAxis!.crosses = 'autoZero';
+    chart.secondaryCatAxis!.title = 'Secondary title';
+    const paint = render(chart);
+    if (!lineHidden) expect(paint.paths('#045ABC')[0][0].y).toBeCloseTo(paint.bottom);
+    const [secondaryTitle, primaryTitle] = paint.translations
+      .filter(translation => Math.abs(translation.x - paint.xAt(0.5)) < 0.01);
+    expect(primaryTitle.y).toBeGreaterThan(paint.text('A').y);
+    expect(paint.axisLine[0].y).toBeGreaterThan(primaryTitle.y + 5);
+    expect(paint.ticks[0][1].y).toBeCloseTo(paint.axisLine[0].y);
+    expect(paint.ticks[0][0].y).toBeGreaterThan(paint.axisLine[0].y);
+    expect(paint.text('Early')).toMatchObject({ baseline: 'top' });
+    expect(paint.text('Early').y).toBeGreaterThan(paint.ticks[0][0].y);
+    expect(secondaryTitle.y).toBeGreaterThan(paint.text('Early').y + 9);
+    expect(paint.text('Columns').y).toBeGreaterThan(secondaryTitle.y + 5);
+  });
+
+  it('fits a detached label band and the plot above an authored bottom legend', () => {
+    const chart = model({ showLegend: true, legendPos: 'b' });
+    chart.secondaryCatAxis!.tickLabelPos = 'low';
+    const automatic = render(chart);
+    const legendTop = automatic.bottom + 1;
+    chart.legendManualLayout = {
+      x: 0.1, y: (legendTop - RECT.y) / RECT.h, w: 0.8, h: 0.12, xMode: 'edge', yMode: 'edge',
+    };
+    const paint = render(chart);
+    expect(paint.bottom).toBeLessThan(automatic.bottom);
+    expect(paint.bottom).toBeLessThan(paint.text('A').y);
+    expect(paint.text('A').y + 9).toBeLessThan(paint.text('Early').y);
+    expect(paint.text('Early').y + 9).toBeLessThan(legendTop);
+    expect(paint.text('Columns').y).toBeGreaterThan(paint.text('Early').y + 9);
+  });
+
+  it('clears the primary bottom label band when an interior crossing is just inside the plot', () => {
+    const chart = model();
+    chart.secondaryValAxis!.min = -0.001;
+    chart.secondaryCatAxis!.crosses = 'autoZero';
+    const paint = render(chart);
+    expect(paint.axisLine[0].y).toBeLessThan(paint.bottom);
+    expect(paint.text('Early').y).toBeGreaterThan(paint.axisLine[0].y);
+    expect(paint.text('Early').y + 9).toBeLessThan(paint.text('A').y);
+  });
+
+  it('puts high labels below the primary labels when zero is at the top of the reversed value scale', () => {
+    const chart = model({ showLegend: true, legendPos: 't' });
+    Object.assign(chart.secondaryValAxis!, { min: 0, orientation: 'maxMin' });
+    Object.assign(chart.secondaryCatAxis!, { crosses: 'autoZero', tickLabelPos: 'high', title: 'Secondary title' });
+    const paint = render(chart);
+    expect(paint.axisLine[0].y).toBeCloseTo(paint.top);
+    expect(paint.text('Early')).toMatchObject({ baseline: 'top' });
+    expect(paint.text('Early').y).toBeGreaterThan(paint.text('A').y + 9);
+    const title = paint.translations.find(translation => Math.abs(translation.x - paint.xAt(0.5)) < 0.01)!;
+    expect(title.y + 5).toBeLessThan(paint.top);
+    expect(title.y - 5).toBeGreaterThan(paint.text('Columns').y + 5);
   });
 });
 

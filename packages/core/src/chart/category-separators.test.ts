@@ -142,7 +142,7 @@ function withoutProvenance(chart: ChartModel): ChartModel {
 }
 
 const labelled: ChartSeriesDataLabels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
-const secondaryAxis = { min: 0, max: 20, title: null, hidden: false, lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 } as never;
+const secondaryAxis = { min: 0, max: 20, title: null, hidden: false, lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 };
 const table = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: false } as never;
 
 interface Site {
@@ -228,7 +228,7 @@ const sites: Site[] = [
     name: 'secondary category axis from the secondary series\' own list',
     chart: model({
       categories: ['Alpha'],
-      secondaryValAxis: secondaryAxis, secondaryCatAxis: secondaryAxis,
+      secondaryValAxis: secondaryAxis, secondaryCatAxis: { ...secondaryAxis, crosses: 'max' },
       series: [series({ values: [1] }), series({ values: [2], useSecondaryAxis: true, categories: ['1.2'], categoriesNumeric: true })],
     }),
     en: ['1.2'],
