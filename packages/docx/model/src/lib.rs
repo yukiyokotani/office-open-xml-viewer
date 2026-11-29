@@ -290,9 +290,7 @@ mod serialization_tests {
         })
         .unwrap();
         assert!(story["footnoteSeparatorStory"].is_array());
-        assert!(story
-            .get("footnoteContinuationSeparatorStory")
-            .is_none());
+        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
     }
 
     #[test]
@@ -426,6 +424,10 @@ pub struct NoteLayoutSettingsWire {
     pub footnote_continuation_separator: Option<NoteSeparatorMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator: Option<NoteSeparatorMark>,
+    /// Word DOCX footnote continuations reuse the ordinary separator for an
+    /// unlisted role or a plain continuation mark with an optional caption.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub footnote_continuation_uses_separator: bool,
     /// Ordinary DOCX producer only: the effective paragraphs of a
     /// separator story, in order. At most one text run
     /// is its §17.11.23/§17.11.1 marker (`note_separator_marker`); a story
@@ -3133,6 +3135,13 @@ pub struct FieldRun {
     pub instruction: String,
     /// fallback text captured between fldChar separate and end (shown if field_type is "other")
     pub fallback_text: String,
+    /// §17.16.22 hyperlink enclosing the visible field result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_link: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_anchor: Option<String>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,

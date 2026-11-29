@@ -12,15 +12,23 @@ const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 type Grid = 'none' | 'lines' | 'linesAndChars';
 type Direction = 'lrTb' | 'tbRl';
 type NoteKind = 'footnote' | 'endnote';
+type ContinuationStory = 'default' | 'caption';
 
 beforeAll(() => {
   initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
 });
 
-function render(direction: Direction, grid: Grid, listed: boolean, kind: NoteKind = 'footnote', noteLines = 2) {
+function render(
+  direction: Direction,
+  grid: Grid,
+  listed: boolean,
+  kind: NoteKind = 'footnote',
+  noteLines = 2,
+  continuation: ContinuationStory = 'default',
+) {
   const text = (value: string) => `<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`;
-  const separator = (role: string, id: string) =>
-    `<w:${kind} w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:${kind}>`;
+  const separator = (role: string, id: string, mark = role, after = '') =>
+    `<w:${kind} w:type="${role}" w:id="${id}"><w:p><w:r><w:${mark}/></w:r>${after}</w:p></w:${kind}>`;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -47,7 +55,9 @@ function render(direction: Direction, grid: Grid, listed: boolean, kind: NoteKin
     </w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
     </w:styles>`],
     [`word/${kind}s.xml`, `<w:${kind}s xmlns:w="${w}">
-      ${separator('separator', '-1')}${separator('continuationSeparator', '0')}
+      ${separator('separator', '-1')}
+      ${separator('continuationSeparator', '0', 'continuationSeparator',
+        continuation === 'caption' ? '<w:r><w:t>Continuation caption</w:t></w:r>' : '')}
       <w:${kind} w:id="1">${Array.from({ length: noteLines }, (_, i) => text(`NOTE-${i + 1} 注記`)).join('')}</w:${kind}>
     </w:${kind}s>`],
   ]);
@@ -114,13 +124,31 @@ it.each([
   }
 });
 
-it.each(['footnote', 'endnote'] as const)('keeps the implicit %s continuation separator off the grid', kind => {
-  const [first, continued] = render('lrTb', 'lines', false, kind, 48);
+it.each([
+  { kind: 'footnote', listed: false, continuation: 'default', short: true },
+  { kind: 'footnote', listed: true, continuation: 'default', short: true },
+  { kind: 'footnote', listed: true, continuation: 'caption', short: true },
+  { kind: 'endnote', listed: false, continuation: 'default', short: false },
+  { kind: 'endnote', listed: true, continuation: 'default', short: false },
+] as const)('keeps the $kind $continuation rule off the grid (listed: $listed)', ({ kind, listed, continuation, short }) => {
+  // The Word grid controls measure ordinary separators. This checks that
+  // both selected roles use the same off-grid acquisition on later pages.
+  const [first, continued] = render('lrTb', 'lines', listed, kind, 48, continuation);
   const advance = bandAdvance(first!);
   expect(advance).toBeGreaterThan(13);
   expect(advance).toBeLessThan(15);
   expect(bandAdvance(continued!)).toBeCloseTo(advance, 6);
   const span = (note: NoteLayout) => note.separator[0]!.to.xPt - note.separator[0]!.from.xPt;
   expect(span(first!)).toBeCloseTo(144, 6);
-  expect(span(continued!)).toBeCloseTo((11906 - 2 * 1440) / 20, 6);
+  expect(span(continued!)).toBeCloseTo(short ? 144 : (11906 - 2 * 1440) / 20, 6);
+  if (continuation === 'caption') expect(continued!.leading).toBeUndefined();
+});
+
+it('keeps the caption and full rule of a listed endnote continuation', () => {
+  const [, continued] = render('lrTb', 'lines', true, 'endnote', 48, 'caption');
+  const leading = continued!.leading!;
+  const { from, to } = leading.rule!.segment;
+  expect(to.xPt - from.xPt).toBeCloseTo((11906 - 2 * 1440) / 20, 6);
+  expect(leading.paragraph?.kind).toBe('paragraph');
+  if (leading.paragraph?.kind === 'paragraph') expect(leading.paragraph.lines).toHaveLength(2);
 });

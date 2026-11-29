@@ -44,19 +44,25 @@ interface Control {
   readonly secondWithoutReferences?: boolean;
   /** Settings compatibility mode 15. */
   readonly mode15?: boolean;
+  readonly bodyPrefix?: string;
+  readonly firstNotePrefix?: string;
 }
 
 /** Two sections, each with two references; notes 1-4. */
-function control({ kind, documentPr = '', sectionPr = ['', ''], omitFinalSectPr = false, secondWithoutReferences = false, mode15 = false }: Control): DocxDocumentModel {
+function control({
+  kind, documentPr = '', sectionPr = ['', ''], omitFinalSectPr = false,
+  secondWithoutReferences = false, mode15 = false, bodyPrefix = '', firstNotePrefix = '',
+}: Control): DocxDocumentModel {
   const ref = (id: number) => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
   const pr = (children: string) => children ? `<w:${kind}Pr>${children}</w:${kind}Pr>` : '';
   const sect = (children: string, type = '') => `<w:sectPr>${pr(children)}${type}<w:pgSz w:w="12240" w:h="15840"/>`
     + '<w:pgMar w:top="720" w:right="1440" w:bottom="720" w:left="1440" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr>';
-  const body = `<w:p><w:r><w:t>A</w:t></w:r>${ref(1)}${ref(2)}</w:p>`
+  const body = bodyPrefix + `<w:p><w:r><w:t>A</w:t></w:r>${ref(1)}${ref(2)}</w:p>`
     + `<w:p><w:pPr>${sect(sectionPr[0], '<w:type w:val="continuous"/>')}</w:pPr></w:p>`
     + `<w:p><w:r><w:t>B</w:t></w:r>${secondWithoutReferences ? '' : ref(3) + ref(4)}</w:p>`
     + (omitFinalSectPr ? '' : sect(sectionPr[1], '<w:type w:val="continuous"/>'));
-  const notes = [1, 2, 3, 4].map((id) => `<w:${kind} w:id="${id}"><w:p><w:r><w:t>N${id}</w:t></w:r></w:p></w:${kind}>`).join('');
+  const notes = [1, 2, 3, 4].map((id) => `<w:${kind} w:id="${id}">${id === 1 ? firstNotePrefix : ''}`
+    + `<w:p><w:r><w:t>N${id}</w:t></w:r></w:p></w:${kind}>`).join('');
   const parts = new Map<string, string>([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -111,6 +117,30 @@ describe('section-aware note numbering', () => {
     expect(render({ kind: 'footnote',
       sectionPr: ['<w:numRestart w:val="eachSect"/>', '<w:numFmt w:val="lowerLetter"/><w:numRestart w:val="eachSect"/>'] }))
       .toEqual(['1', '2', 'a', 'b']);
+  });
+
+  it('keeps section formats and restarts aligned past a table-cell sectPr', () => {
+    expect(render({
+      kind: 'footnote',
+      bodyPrefix: '<w:tbl><w:tr><w:tc><w:p><w:pPr><w:sectPr/></w:pPr></w:p></w:tc></w:tr></w:tbl>',
+      sectionPr: [
+        '<w:numFmt w:val="upperLetter"/><w:numStart w:val="3"/>',
+        '<w:numFmt w:val="lowerLetter"/><w:numRestart w:val="eachSect"/>',
+      ],
+    })).toEqual(['C', 'D', 'a', 'b']);
+  });
+
+  it('exposes fixed-story content only through ignorable ProcessContent wrappers', () => {
+    const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+    const model = control({
+      kind: 'footnote',
+      firstNotePrefix: `<x:wrap xmlns:x="urn:future" xmlns:mc="${MC}" mc:ProcessContent="x:wrap">${paragraph('hidden')}</x:wrap>`
+        + `<x:wrap xmlns:x="urn:future" xmlns:mc="${MC}" mc:Ignorable="x" mc:ProcessContent="x:wrap">${paragraph('visible')}</x:wrap>`,
+    });
+    const blocks = model.footnotes?.find((note) => note.id === '1')?.content ?? [];
+    expect(blocks.flatMap((block) => block.type === 'paragraph'
+      ? block.runs.flatMap((run) => run.type === 'text' ? [run.text] : [])
+      : [])).toEqual(['visible', 'N1']);
   });
 
   it('ignores document-wide numbering in settings.xml (word-section-note-numbering)', () => {

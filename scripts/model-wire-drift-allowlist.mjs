@@ -196,6 +196,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__noteSeparatorMarker: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakHyphenOffsets: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__optionalHyphen: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__spaceAdvancePt: missing-in-ts': 'internal channel',
@@ -649,7 +650,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'shading', 'styleId',
       ],
       'DocTableCell': ['marginBottom', 'marginLeft', 'marginRight', 'marginTop'],
-      'FieldRun<type=field>': ['highlight'],
+      // Text and field runs accept the same nullable hyperlink inputs.
+      'FieldRun<type=field>': ['highlight', 'hyperlink', 'hyperlinkAnchor'],
       'ImageRun(ts Pick)': ['srcRect'],
       'ImageRun<type=image>': [
         'anchorXAlign', 'anchorXRelativeFrom', 'anchorYAlign', 'anchorYRelativeFrom', 'srcRect',

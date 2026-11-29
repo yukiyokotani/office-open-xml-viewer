@@ -308,9 +308,8 @@ export function appendTextPiece(
 
   // IX1 — resolve the run's hyperlink target ONCE (§17.16.22 external URL /
   // §17.16.23 internal anchor). An external URL (`r.hyperlink`) wins over the
-  // internal `w:anchor` when both are present, matching the parser's rule. A
-  // FieldRun carries neither field, so the `as DocxTextRun` guards yield
-  // undefined. Purely a callback payload — it does not touch measurement.
+  // internal `w:anchor` when both are present, matching the parser's rule.
+  // The same target lookup applies to text and field results.
   const hyperlink: HyperlinkTarget | undefined = r.hyperlink
     ? { kind: 'external', url: r.hyperlink }
     : r.hyperlinkAnchor

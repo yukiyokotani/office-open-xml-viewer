@@ -1934,7 +1934,10 @@ function layoutBodyNotes(
     // A selected separator story supplies the band advance and marker geometry
     // for its own role. A missing definition uses the scalar band.
     const wordGeometry = services.text?.libreOfficeLineBoxes !== true;
-    const separatorRole = request.continuing === true ? 'continuationSeparator' : 'separator';
+    const reuseFootnoteSeparator = wordGeometry && request.kind === 'footnote'
+      && noteSettings?.footnoteContinuationUsesSeparator === true;
+    const separatorRole = request.continuing === true && !reuseFootnoteSeparator
+      ? 'continuationSeparator' : 'separator';
     const selectedDefinition = first && !reservedDefinitions
       && request.blankLeadingAdvancePt === undefined
       ? (request.kind === 'footnote' ? noteSettings?.footnoteSeparatorStories : noteSettings?.endnoteSeparatorStories)?.[

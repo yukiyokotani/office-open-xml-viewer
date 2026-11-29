@@ -70,6 +70,7 @@ function model(
     __noteLayoutSettings: {
       footnoteSeparator: 'short',
       footnoteContinuationSeparator: 'full',
+      ...(!stories.continuationSeparator ? { footnoteContinuationUsesSeparator: true } : {}),
       ...(stories.separator ? { footnoteSeparatorStory: [stories.separator] } : {}),
       ...(stories.continuationSeparator ? { footnoteContinuationSeparatorStory: [stories.continuationSeparator] } : {}),
     },
@@ -139,7 +140,7 @@ it.each([
   expect(band(layout, 1)).toEqual({ heightPt: 6, ruleOffsetPt: 4.25, ruleWidthPt: 180 });
 });
 
-it('charges each role its own story band and keeps scalar bands for an absent role', () => {
+it('uses the listed continuation band or falls back to the ordinary separator band', () => {
   // B01 + 24 + fourteen head lines = 174. The 12pt continuation story
   // leaves room for all sixteen remaining lines.
   const separate = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
@@ -151,10 +152,17 @@ it('charges each role its own story band and keeps scalar bands for an absent ro
   ]);
   expect(band(separate, 0)).toEqual({ heightPt: 24, ruleOffsetPt: 13.25, ruleWidthPt: 144 });
   expect(band(separate, 1)).toEqual({ heightPt: 12, ruleOffsetPt: 7.25, ruleWidthPt: 180 });
-  const scalar = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
+  const fallback = render(model(324, [paragraph(['B01'], [['1']])], paragraph(lines('N', 30)), {
     separator: story(24),
   }));
-  expect(band(scalar, 1)).toEqual({ heightPt: 6, ruleOffsetPt: 3, ruleWidthPt: 180 });
+  expect(pages(fallback)).toEqual([
+    { body: ['1B01'], notes: [lines('N', 14).join('')] },
+    { body: [], notes: [lines('N', 29).slice(14).join('')] },
+    { body: [], notes: [lines('N', 30).slice(29).join('')] },
+  ]);
+  for (const page of [0, 1, 2]) {
+    expect(band(fallback, page)).toEqual({ heightPt: 24, ruleOffsetPt: 13.25, ruleWidthPt: 144 });
+  }
 });
 
 it('charges the story band with continuation off and keeps notes whole', () => {
