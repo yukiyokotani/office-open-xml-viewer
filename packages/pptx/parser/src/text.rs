@@ -494,10 +494,10 @@ impl LevelTab {
                 .take(32)
                 .filter_map(|tab| {
                     let pos = tab.attribute("pos").and_then(coordinate32_to_emu)?;
-                    let algn = match tab.attribute("algn") {
-                        Some(value @ ("ctr" | "r" | "dec")) => value,
-                        _ => "l",
-                    };
+                    let algn = tab
+                        .attribute("algn")
+                        .filter(|value| matches!(*value, "ctr" | "r" | "dec"))
+                        .unwrap_or("l");
                     Some(TabStop {
                         pos,
                         algn: algn.to_owned(),
