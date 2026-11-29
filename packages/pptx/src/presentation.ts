@@ -4,11 +4,12 @@ import { hostLocale, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-cor
 import type { DimOptions, PptxComment, Slide, TableRowHeightRule } from './types';
 import {
   renderSlideWithEmbeddedFonts,
+  claimPptxRenderTarget,
   dropImageBitmapCache,
   type TextRunCallback,
   type PptxTextRunInfo,
 } from './renderer';
-import { createPresentationHandle, type PresentationHandle } from './presentation-handle';
+import { createPresentationHandle, inactivePresentationHandle, type PresentationHandle } from './presentation-handle';
 import {
   buildSlidePartIndex,
   resolveInternalSlideTarget,
@@ -280,12 +281,17 @@ interface PresentationViewerBridge {
     presentation: PptxPresentation, slideIndex: number, opts: RenderSlideToBitmapOptions,
   ): Promise<ImageBitmap>;
   presentSlide(
-    presentation: PptxPresentation, canvas: HTMLCanvasElement, slideIndex: number, opts: PresentSlideOptions,
+    presentation: PptxPresentation, canvas: HTMLCanvasElement, slideIndex: number, opts: ViewerPresentSlideOptions,
+    isCurrent?: () => boolean,
   ): Promise<PresentationHandle>;
   elementContextAt(
     presentation: PptxPresentation, slideIndex: number, point: PptxSlidePoint,
     options: PptxElementContextOptions, tableExtents: TableExtents | undefined,
   ): Promise<PptxElementContext | null>;
+}
+
+interface ViewerPresentSlideOptions extends PresentSlideOptions {
+  onBaseCommitted?: (extents: TableExtents | undefined) => void;
 }
 
 let registeredViewerBridge: PresentationViewerBridge | undefined;
@@ -303,8 +309,8 @@ export class PptxPresentation {
         presentation._renderSlide(canvas, slideIndex, opts, (extents) => attachRenderExtents(canvas, extents)),
       renderSlideToBitmap: (presentation, slideIndex, opts) =>
         presentation._renderSlideToBitmap(slideIndex, opts, (bitmap, extents) => attachRenderExtents(bitmap, extents)),
-      presentSlide: (presentation, canvas, slideIndex, opts) =>
-        presentation._presentSlide(canvas, slideIndex, opts, false),
+      presentSlide: (presentation, canvas, slideIndex, { onBaseCommitted, ...opts }, isCurrent) =>
+        presentation._presentSlide(canvas, slideIndex, opts, false, isCurrent, onBaseCommitted),
       elementContextAt: (presentation, slideIndex, point, options, tableExtents) =>
         presentation._elementContextAt(slideIndex, point, options, tableExtents),
     };
@@ -1324,6 +1330,7 @@ export class PptxPresentation {
     slideIndex: number,
     opts: RenderSlideOptions,
     onExtents?: (extents: TableExtents) => void,
+    isCurrent?: () => boolean,
   ): Promise<void> {
     this._assertResourceHealthy();
     try {
@@ -1333,9 +1340,10 @@ export class PptxPresentation {
         );
       }
       this._assertSlideIndex(slideIndex);
+      const ownsCanvas = isCurrent ?? claimPptxRenderTarget(canvas);
       await this._waitForSlide(slideIndex);
-      const extents = await this._paintSlide(canvas, slideIndex, opts);
-      if (extents) onExtents?.(extents);
+      const extents = await this._paintSlide(canvas, slideIndex, opts, ownsCanvas);
+      if (extents && ownsCanvas()) onExtents?.(extents);
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }
@@ -1347,9 +1355,11 @@ export class PptxPresentation {
     canvas: HTMLCanvasElement | OffscreenCanvas,
     slideIndex: number,
     opts: RenderSlideOptions,
+    isCurrent = claimPptxRenderTarget(canvas),
   ): Promise<TableExtents | null> {
     {
       if (this._destroyed) throw new Error('Presentation destroyed');
+      if (!isCurrent()) return null;
       const extents = new Map<number, TablePaintedExtent>();
       let completed = false;
       const compact = this._preflight;
@@ -1361,16 +1371,19 @@ export class PptxPresentation {
       const requests = await repository.withSlide(slideIndex, (slide) =>
         pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
       if (this._destroyed) throw new Error('Presentation destroyed');
+      if (!isCurrent()) return null;
       const fontSet = isHTMLCanvas(canvas)
         ? canvas.ownerDocument.fonts
         : (typeof document !== 'undefined' ? document.fonts : null);
       const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await this._officeRoutesForRequests(requests, fontSet);
+      if (!isCurrent()) return null;
       await repository.withSlide(slideIndex, (slide) => {
         // A render may have waited behind another consumer after its public
         // entrance check. Re-check the presentation poison at the ownership
         // boundary before a cached Slide becomes observable.
         if (this._destroyed) throw new Error('Presentation destroyed');
         this._assertResourceHealthy();
+        if (!isCurrent()) return;
         // Metafile pictures paint their text with the served faces too.
         bindMetafileFontFamilies(this._fetchImage, this._fontSources?.loaded);
         bindMetafileFontDemand(this._fetchImage, this._fontSources ? this._metafileFontDemand : undefined);
@@ -1412,6 +1425,7 @@ export class PptxPresentation {
             ...(errorPlaceholderText === undefined ? {} : { errorPlaceholderText }),
           },
           opts.onTextRun,
+          () => !this._destroyed && isCurrent(),
         );
       });
       return completed ? extents : null;
@@ -1756,11 +1770,16 @@ export class PptxPresentation {
     slideIndex: number,
     opts: PresentSlideOptions,
     publish: boolean,
+    isCurrent?: () => boolean,
+    onBaseCommitted?: ViewerPresentSlideOptions['onBaseCommitted'],
   ): Promise<PresentationHandle> {
     this._assertResourceHealthy();
     try {
       this._assertSlideIndex(slideIndex);
+      const ownsCanvas = claimPptxRenderTarget(canvas);
+      const canPaint = () => !this._destroyed && ownsCanvas() && (isCurrent?.() ?? true);
       await this._waitForSlide(slideIndex);
+      if (!canPaint()) return inactivePresentationHandle;
       if (!this._preflight) {
         throw new Error('Presentation not loaded');
       }
@@ -1799,6 +1818,7 @@ export class PptxPresentation {
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
               }, (_bitmap, extents) => { baseExtents = extents; });
               try {
+                if (!canPaint()) return;
                 canvas.width = bmp.width;
                 canvas.height = bmp.height;
                 const ctx = canvas.getContext('2d');
@@ -1817,7 +1837,7 @@ export class PptxPresentation {
                 dim: opts.dim,
                 onTextRun: opts.onTextRun,
                 ...(opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: opts.errorPlaceholder }),
-              }, (extents) => { baseExtents = extents; });
+              }, (extents) => { baseExtents = extents; }, canPaint);
             };
 
       const mediaElements = this._preflight.slides[slideIndex]?.mediaElements ?? [];
@@ -1829,9 +1849,11 @@ export class PptxPresentation {
         fetchMedia: this._fetchMedia,
         fetchImage: this._fetchImage,
         drawBase,
+        onBaseCommitted: onBaseCommitted && (() => onBaseCommitted(baseExtents)),
+        isCurrent: canPaint,
         onError: opts.onError,
       });
-      if (baseExtents) {
+      if (baseExtents && canPaint()) {
         if (publish) this._tableHitExtents.commit(slideIndex, baseExtents, generation);
         else attachRenderExtents(canvas, baseExtents);
       }
@@ -1954,8 +1976,9 @@ export const viewerRenders = {
     presentation: PptxPresentation,
     canvas: HTMLCanvasElement,
     slideIndex: number,
-    opts: PresentSlideOptions,
+    opts: ViewerPresentSlideOptions,
+    isCurrent?: () => boolean,
   ): Promise<PresentationHandle> {
-    return viewerBridge().presentSlide(presentation, canvas, slideIndex, opts);
+    return viewerBridge().presentSlide(presentation, canvas, slideIndex, opts, isCurrent);
   },
 };

@@ -8859,6 +8859,13 @@ export function invalidatePptxRenderTarget(
   renderTokens.set(target, (renderTokens.get(target) ?? 0) + 1);
 }
 
+/** Reserve this canvas before asynchronous preparation can reorder requests. */
+export function claimPptxRenderTarget(canvas: HTMLCanvasElement | OffscreenCanvas): () => boolean {
+  invalidatePptxRenderTarget(canvas);
+  const token = renderTokens.get(canvas);
+  return () => renderTokens.get(canvas) === token;
+}
+
 /** The broken-slide placeholder card, loaded with the first slide that needs
  * it (#2248). A self-contained worker bundle inlines it. */
 const parseErrorPlaceholder = /* @__PURE__ */ onDemandModule(async () =>
@@ -8895,6 +8902,7 @@ export async function renderSlideWithEmbeddedFonts(
   slideHeight: number,
   opts: InternalSlideRenderOptions = {},
   onTextRun?: TextRunCallback,
+  isCurrent = claimPptxRenderTarget(canvas),
 ): Promise<HTMLCanvasElement | OffscreenCanvas> {
   if (opts.errorPlaceholder !== undefined) {
     // In-realm resolution for direct callers: the renderer has the slide, so
@@ -8921,12 +8929,7 @@ export async function renderSlideWithEmbeddedFonts(
   // never receives a closed bitmap between an await and the actual draw.
   const bitmapOwner = opts.fetchImage
     ?? (opts.fetchMedia ? posterFetchImage(opts.fetchMedia) : undefined);
-  // Claim the target before queue admission. A newer zoom/navigation request
-  // can supersede this one while it waits behind another image-bearing paint;
-  // the stale job must then exit before resizing or clearing the canvas.
-  const myToken = (renderTokens.get(canvas) ?? 0) + 1;
-  renderTokens.set(canvas, myToken);
-  const superseded = () => renderTokens.get(canvas) !== myToken;
+  const superseded = () => !isCurrent();
   const paint = () => superseded()
     ? Promise.resolve(canvas)
     : renderSlideLeased(
@@ -9049,6 +9052,7 @@ async function renderSlideLeased(
     opts.tiff,
   );
   const imagePlan = await plannedImages;
+  if (superseded()) return canvas;
   // Resizing the backing store clears it, so it starts the slide's paint. Every
   // asynchronous input is resolved before this is called, and from here to the
   // end of the paint nothing yields (see PreparedPaint).

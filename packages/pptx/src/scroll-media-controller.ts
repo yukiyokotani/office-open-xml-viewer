@@ -35,6 +35,7 @@ interface MediaHooks<Slot extends MediaSlot> {
   textSelection(): boolean;
   findActive(): boolean;
   mediaEnabled(): boolean;
+  renderStatic(slide: number, slot: Slot): void;
   mediaRange(): VisibleWindow;
   rangeContains(range: VisibleWindow, slide: number): boolean;
   /** Hidden-slide `'dim'` overlay for `slide`, if any. */
@@ -51,6 +52,10 @@ interface MediaHooks<Slot extends MediaSlot> {
 /** PPTX-only interactive video presentation lifecycle, separate from the
  * shared static slot renderers. Handles belong to the canvas they painted. */
 export class PptxScrollMediaController<Slot extends MediaSlot> {
+  /** Tracks initial in-place renders, which have no static base to fall back
+   * on. A recycled slot or a spare-canvas commit gets a new dispatcher. */
+  private readonly initialTargets = new WeakMap<Slot, StaticCanvasRenderDispatcher>();
+
   constructor(private readonly hooks: MediaHooks<Slot>) {}
 
   renderInteractive(i: number, slot: Slot, width: number, dpr: number,
@@ -58,8 +63,11 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     const presentation = this.hooks.presentation();
     if (!presentation) return Promise.resolve();
     const generation = ++slot.presentationGeneration;
+    if (slot.renderedScale < 0) this.initialTargets.set(slot, slot.dispatcher);
     slot.presentationHandle?.destroy();
     slot.presentationHandle = null;
+    let accepted = false;
+    const isCurrent = () => this.isCurrent(i, slot, generation, epoch);
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
@@ -71,11 +79,14 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       onError: (error) => {
         if (generation === slot.presentationGeneration) this.hooks.reportError(error);
       },
-    }).then((handle) => {
-      if (!this.isCurrent(i, slot, generation, epoch)) {
+    }, () => accepted || isCurrent()).then((handle) => {
+      if (!isCurrent()) {
         handle.destroy();
         return;
       }
+      // An accepted handle stays live on its canvas during a spare-canvas
+      // render. The slot destroys it when the replacement commits or it leaves.
+      accepted = true;
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
       slot.tableExtents = { slide: i, extents: renderExtentsOf(slot.canvas) };
@@ -107,6 +118,10 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
         slot.presentationGeneration++;
         slot.presentationHandle?.destroy();
         slot.presentationHandle = null;
+        if (slot.renderedScale < 0 && this.initialTargets.get(slot) === slot.dispatcher) {
+          this.initialTargets.delete(slot);
+          this.hooks.renderStatic(i, slot);
+        }
       }
     }
   }
@@ -120,6 +135,8 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
     spare.style.cssText = 'display:block;background:#fff;';
     const shadow = this.hooks.shadow();
     if (shadow !== false) spare.style.boxShadow = shadow;
+    let accepted = false;
+    const isCurrent = () => this.isCurrent(i, slot, generation, epoch);
     const runs: PptxTextRunInfo[] = [];
     const wantOverlay = this.hooks.textSelection() && !!slot.textLayer;
     const wantRuns = wantOverlay || this.hooks.findActive();
@@ -131,8 +148,8 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       onError: (error) => {
         if (generation === slot.presentationGeneration) this.hooks.reportError(error);
       },
-    }).then((handle) => {
-      if (!this.isCurrent(i, slot, generation, epoch)) {
+    }, () => accepted || isCurrent()).then((handle) => {
+      if (!isCurrent()) {
         handle.destroy();
         return;
       }
@@ -143,6 +160,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
       oldCanvas.remove();
       slot.canvas = spare;
       slot.dispatcher = new StaticCanvasRenderDispatcher(spare, false);
+      accepted = true;
       slot.presentationHandle = handle;
       slot.renderedScale = scale;
       slot.tableExtents = { slide: i, extents: renderExtentsOf(spare) };
