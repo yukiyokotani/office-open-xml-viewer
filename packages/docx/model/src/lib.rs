@@ -2889,12 +2889,13 @@ pub struct RunFontFacts {
     /// keep their own values (regional font selection reads `lang_east_asia`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_script_class: Option<String>,
-    /// ECMA-376 §17.3.2.20 by element presence: true where the deepest
-    /// level with a `<w:lang>` element omits w:eastAsia, which leaves that
-    /// axis to automatic determination there, while an outer level names one
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
     /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
-    /// glyph form) language; `lang_east_asia` keeps its per-attribute merge
-    /// for regional font selection. Omitted when false.
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lang_east_asia_automatic: bool,
     /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
@@ -3128,12 +3129,13 @@ pub struct FieldRun {
     /// keep their own values (regional font selection reads `lang_east_asia`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_script_class: Option<String>,
-    /// ECMA-376 §17.3.2.20 by element presence: true where the deepest
-    /// level with a `<w:lang>` element omits w:eastAsia, which leaves that
-    /// axis to automatic determination there, while an outer level names one
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
     /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
-    /// glyph form) language; `lang_east_asia` keeps its per-attribute merge
-    /// for regional font selection. Omitted when false.
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lang_east_asia_automatic: bool,
     /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
@@ -3360,12 +3362,13 @@ pub struct TextRun {
     /// keep their own values (regional font selection reads `lang_east_asia`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_script_class: Option<String>,
-    /// ECMA-376 §17.3.2.20 by element presence: true where the deepest
-    /// level with a `<w:lang>` element omits w:eastAsia, which leaves that
-    /// axis to automatic determination there, while an outer level names one
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
     /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
-    /// glyph form) language; `lang_east_asia` keeps its per-attribute merge
-    /// for regional font selection. Omitted when false.
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lang_east_asia_automatic: bool,
     /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);

@@ -1191,11 +1191,12 @@ describe('Canvas lang at measure and paint', () => {
     expect([language('\u0433'), language('\u304b'), language('\u6f22')]).toEqual(['sr-rs', 'ja-jp', 'ja-jp']);
   });
 
-  it('takes East Asian and complex-script Canvas languages by w:lang element presence', async () => {
+  it('takes no East Asian or complex-script Canvas language on an axis the parser marks automatic', async () => {
     // ECMA-376 §17.3.2.20: a style naming w:eastAsia="ja-JP" and w:bidi,
-    // then a run whose <w:lang> names only w:val. The parser keeps the
-    // per-attribute langEastAsia/langBidi (regional font selection, bidi
-    // digit classes) and records the element-presence Canvas axes apart.
+    // then a run whose <w:lang> names both attributes empty. The parser
+    // keeps the inherited langEastAsia/langBidi (regional font selection,
+    // bidi digit classes) and marks those Canvas axes automatic apart. (An
+    // omitted attribute inherits the axis whole and is not marked.)
     const style = { lang: 'en-us', langEastAsia: 'ja-jp', langBidi: 'ar-sa' };
     const partial = { ...style, langEastAsiaAutomatic: true, langBidiAutomatic: true };
     const { canvas, draws } = recordingCanvas();

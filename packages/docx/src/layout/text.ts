@@ -214,9 +214,9 @@ type ParagraphTextFacts = Readonly<{
    * it per run by its own script classification (ODF 1.3 Part 3 §20.358);
    * empty: that class names none. See {@link TextShapeRequest.scriptClassLanguage}. */
   langScriptClass?: string;
-  /** §17.3.2.20 by element presence: the deepest present w:lang omits
-   * w:eastAsia (w:bidi), leaving that axis to automatic determination, while
-   * the per-attribute {@link langEastAsia} ({@link langBidi}) inherits a tag.
+  /** §17.3.2.20 per attribute: the deepest level naming w:eastAsia (w:bidi)
+   * names it empty, leaving that axis to automatic determination, while the
+   * per-attribute {@link langEastAsia} ({@link langBidi}) keeps an inherited tag.
    * Such text takes no Canvas language on that axis. Absent when false. See
    * {@link canvasLanguageAxes}. */
   langEastAsiaAutomatic?: boolean;
@@ -649,8 +649,9 @@ function withVerticalForms(text: string): string {
 }
 
 /** The shape-request Canvas axes of run language facts. ECMA-376 §17.3.2.20
- * resolves each axis by element presence for Canvas (a level whose w:lang
- * omits w:eastAsia or w:bidi leaves that axis to automatic determination), so
+ * resolves each axis per attribute (an omitted attribute inherits; the
+ * deepest level naming w:eastAsia or w:bidi empty leaves that axis to
+ * automatic determination), so
  * an axis the parser marks automatic (`langEastAsiaAutomatic` /
  * `langBidiAutomatic`) names no Canvas language, while regional font
  * selection and bidi digit classes keep reading the per-attribute values. Keys are present only when a value is, so
