@@ -392,7 +392,9 @@ describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION', () => {
         expect.soft(await partition(alignment, width), `${alignment} at ${width}pt`).toEqual(justified);
       }
     }
-  });
+    // The quarter-point sweep (161 widths x 3 alignments) is the coverage:
+    // a coarser step skips break widths. It runs ~5 s on CI runners.
+  }, 20_000);
 
   it('fits a word split at an authored style seam as one candidate', async () => {
     const [first] = await renderLines(withRuns([
