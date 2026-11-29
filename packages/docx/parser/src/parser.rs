@@ -280,6 +280,291 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn western_language_inherits_per_attribute_through_the_cascade() {
+        // ECMA-376 §17.3.2.20 through the §17.7 cascade (docDefaults →
+        // paragraph style → character style → direct formatting), merged per
+        // attribute as Word does (public specimen docx-067): a level whose
+        // <w:lang> omits w:val keeps the previous level's Western language;
+        // a present w:val replaces it, even an empty one (no language).
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:lang w:val="sr-Latn-RS"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Auto"><w:rPr><w:lang w:bidi="ar-SA"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="AutoChild"><w:basedOn w:val="Auto"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Blank"><w:rPr><w:lang w:val=""/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Char"><w:rPr><w:lang w:bidi="ar-SA"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (ppr, rpr, expected, mark) in [
+            ("", "", Some("en-us"), Some("en-us")),
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                "",
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            // A paragraph style (and its basedOn children) naming only
+            // w:bidi keeps the docDefaults w:val.
+            (
+                r#"<w:pStyle w:val="AutoChild"/>"#,
+                "",
+                Some("en-us"),
+                Some("en-us"),
+            ),
+            // A character style naming only w:bidi keeps the paragraph
+            // style's w:val for the run.
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:rStyle w:val="Char"/>"#,
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:lang w:val="RO-ro"/>"#,
+                Some("ro-ro"),
+                Some("sr-latn-rs"),
+            ),
+            // Direct formatting naming only w:eastAsia keeps it too.
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:lang w:eastAsia="ja-JP"/>"#,
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            (
+                r#"<w:pStyle w:val="AutoChild"/>"#,
+                r#"<w:lang w:val="de-DE"/>"#,
+                Some("de-de"),
+                Some("en-us"),
+            ),
+            // A present but empty w:val names no language and replaces the
+            // inherited one; a later level naming w:val again wins.
+            (r#"<w:pStyle w:val="Blank"/>"#, "", None, None),
+            (
+                r#"<w:pStyle w:val="Blank"/>"#,
+                r#"<w:lang w:bidi="ar-SA"/>"#,
+                None,
+                None,
+            ),
+            (
+                r#"<w:pStyle w:val="Blank"/>"#,
+                r#"<w:lang w:val="de-DE"/>"#,
+                Some("de-de"),
+                None,
+            ),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:pPr>{ppr}</w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>a</w:t></w:r>"#),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            match expected {
+                Some(tag) => {
+                    assert_eq!(wire["lang"], tag, "{ppr} {rpr}");
+                    assert_eq!(wire["__typographyAcquisition"]["languages"]["val"], tag);
+                }
+                None => {
+                    assert!(wire.get("lang").is_none(), "{ppr} {rpr}");
+                    assert!(wire["__typographyAcquisition"]["languages"]
+                        .get("val")
+                        .is_none());
+                }
+            }
+            assert_eq!(wire["langEastAsia"], "ja-jp", "{ppr} {rpr}");
+            // The paragraph mark inherits the style chain, not the run's
+            // direct formatting or character style.
+            assert_eq!(
+                p.paragraph_mark_font_facts
+                    .as_ref()
+                    .unwrap()
+                    .lang
+                    .as_deref(),
+                mark,
+                "{ppr} {rpr}"
+            );
+        }
+        // A run whose cascade never names w:val carries no language key, so
+        // its wire (and every downstream cache key) is unchanged.
+        let p = parse_p(r#"<w:r><w:t>a</w:t></w:r>"#, &StyleMap::default());
+        let wire = first_run_json(&p, "text");
+        assert!(wire.get("lang").is_none());
+        assert!(wire["__typographyAcquisition"]["languages"]
+            .get("val")
+            .is_none());
+    }
+
+    #[test]
+    fn run_language_axes_inherit_per_attribute_like_word() {
+        // Public specimen docx-067 (Word for Windows and Mac PDFs): with
+        // docDefaults w:val="sr-Cyrl-RS" w:bidi="ur-PK", a run without w:lang
+        // (B1) and a run with only w:val="ar-SA" (B4) both show the Urdu digit
+        // forms, so B4 keeps the inherited w:bidi; runs naming w:bidi use it.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="sr-Cyrl-RS" w:bidi="ur-PK"/></w:rPr></w:rPrDefault></w:docDefaults>
+        </w:styles>"#
+        ));
+        for (rpr, val, bidi) in [
+            ("", "sr-cyrl-rs", "ur-pk"),
+            (r#"<w:lang w:val="ar-SA"/>"#, "ar-sa", "ur-pk"),
+            (r#"<w:lang w:bidi="ar-SA"/>"#, "sr-cyrl-rs", "ar-sa"),
+            (
+                r#"<w:lang w:val="en-US" w:bidi="fa-IR"/>"#,
+                "en-us",
+                "fa-ir",
+            ),
+        ] {
+            let p = parse_p(
+                &format!(
+                    r#"<w:r><w:rPr><w:rtl/>{rpr}</w:rPr><w:t xml:space="preserve">467</w:t></w:r>"#
+                ),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["lang"], val, "{rpr}");
+            assert_eq!(wire["langBidi"], bidi, "{rpr}");
+            assert!(wire.get("langBidiAutomatic").is_none(), "{rpr}");
+            assert!(wire.get("langEastAsiaAutomatic").is_none(), "{rpr}");
+        }
+    }
+
+    #[test]
+    fn oversized_lang_val_is_not_cloned_into_inheriting_runs() {
+        // The renderer admits at most 64 UTF-16 units as a Canvas language;
+        // a longer style w:val names none and is not retained per run, while
+        // the present attribute still replaces the inherited value and the
+        // regional w:eastAsia/w:bidi inputs stay as authored.
+        let oversized = format!("en-{}", "a".repeat(200));
+        let bounded = format!("en-{}", "a".repeat(61));
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="de-DE"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="paragraph" w:styleId="Big"><w:rPr><w:lang w:val="{oversized}" w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Edge"><w:rPr><w:lang w:val="{bounded}"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        let runs = "<w:r><w:t>a</w:t></w:r>".repeat(50);
+        let p = parse_p(
+            &format!(r#"<w:pPr><w:pStyle w:val="Big"/></w:pPr>{runs}"#),
+            &styles,
+        );
+        let mut count = 0;
+        for run in &p.runs {
+            let DocRun::Text(_) = run else { continue };
+            count += 1;
+            let wire = serde_json::to_value(run).expect("run serializes");
+            assert!(wire.get("lang").is_none());
+            assert!(wire["__typographyAcquisition"]["languages"]
+                .get("val")
+                .is_none());
+            assert_eq!(wire["langEastAsia"], "ja-jp");
+            assert_eq!(wire["langBidi"], "ar-sa");
+        }
+        assert_eq!(count, 50);
+        assert!(p.paragraph_mark_font_facts.as_ref().unwrap().lang.is_none());
+        // Exactly 64 units is retained.
+        let p = parse_p(
+            r#"<w:pPr><w:pStyle w:val="Edge"/></w:pPr><w:r><w:t>a</w:t></w:r>"#,
+            &styles,
+        );
+        assert_eq!(first_run_json(&p, "text")["lang"], bounded);
+    }
+
+    #[test]
+    fn canvas_east_asian_and_bidi_axes_inherit_per_attribute() {
+        // ECMA-376 §17.3.2.20, merged per attribute as Word does: a level
+        // whose <w:lang> omits w:eastAsia or w:bidi keeps the inherited tag
+        // for Canvas too. Only a present but empty attribute leaves its axis
+        // to automatic determination (no Canvas language) while the regional
+        // value keeps the inherited tag for font selection and digit classes.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:styleId="Ja"><w:rPr><w:lang w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (rpr, ea_automatic, bidi_automatic) in [
+            ("", false, false),
+            // Only w:val on the run: both other axes inherit.
+            (r#"<w:lang w:val="en-US"/>"#, false, false),
+            (
+                r#"<w:lang w:val="en-US" w:eastAsia="ja-JP"/>"#,
+                false,
+                false,
+            ),
+            // Empty attributes mark their axis automatic.
+            (r#"<w:lang w:val="en-US" w:eastAsia=""/>"#, true, false),
+            (r#"<w:lang w:bidi=""/>"#, false, true),
+            (r#"<w:lang w:eastAsia="" w:bidi=""/>"#, true, true),
+        ] {
+            let p = parse_p(
+                &format!(
+                    r#"<w:pPr><w:pStyle w:val="Ja"/></w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>漢</w:t></w:r>"#
+                ),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["langEastAsia"], "ja-jp", "{rpr}");
+            assert_eq!(wire["langBidi"], "ar-sa", "{rpr}");
+            // The automatic axes appear on the wire only when true.
+            assert_eq!(
+                wire.get("langEastAsiaAutomatic").is_some(),
+                ea_automatic,
+                "{rpr}"
+            );
+            assert_eq!(
+                wire.get("langBidiAutomatic").is_some(),
+                bidi_automatic,
+                "{rpr}"
+            );
+            if ea_automatic {
+                assert_eq!(wire["langEastAsiaAutomatic"], true);
+            }
+            // The paragraph mark follows the style chain only.
+            let mark = p.paragraph_mark_font_facts.as_ref().unwrap();
+            assert!(!mark.lang_east_asia_automatic, "{rpr}");
+            assert!(!mark.lang_bidi_automatic, "{rpr}");
+        }
+        // Style levels: a character style chain folded into one level keeps
+        // an empty w:eastAsia mark, a character style naming only w:val keeps
+        // the docDefaults axis, and a later non-empty value restores it.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="character" w:styleId="Val"><w:rPr><w:lang w:val="fr-FR"/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Blank"><w:rPr><w:lang w:eastAsia=""/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="BlankChild"><w:basedOn w:val="Blank"/><w:rPr><w:lang w:val="fr-FR"/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Restored"><w:basedOn w:val="Blank"/><w:rPr><w:lang w:eastAsia="ko-KR"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (style, east_asia, automatic) in [
+            ("Val", "zh-cn", false),
+            ("BlankChild", "zh-cn", true),
+            ("Restored", "ko-kr", false),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:r><w:rPr><w:rStyle w:val="{style}"/></w:rPr><w:t>漢</w:t></w:r>"#),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["langEastAsia"], east_asia, "{style}");
+            assert_eq!(
+                wire.get("langEastAsiaAutomatic").is_some(),
+                automatic,
+                "{style}"
+            );
+            assert!(wire.get("langBidiAutomatic").is_none());
+        }
+        // An untagged run carries neither key.
+        let p = parse_p(r#"<w:r><w:t>漢</w:t></w:r>"#, &StyleMap::default());
+        let wire = first_run_json(&p, "text");
+        assert!(wire.get("langEastAsiaAutomatic").is_none());
+        assert!(wire.get("langBidiAutomatic").is_none());
+    }
+
+    #[test]
     fn private_run_typography_is_identical_for_text_and_field_results() {
         let rpr = r#"<w:rPr>
           <w:u w:val="words" w:color="FF0000" w:themeColor="accent2" w:themeTint="20"/>
@@ -7783,6 +8068,14 @@ fn set_inline_object_position(run: &mut DocRun, position: Option<f64>) {
     }
 }
 
+/// Whether a §17.3.2.20 axis is automatic for Canvas
+/// (`TextRun::lang_east_asia_automatic`): the deepest level that names the
+/// attribute names it empty (`empty`) while the per-attribute merge keeps an
+/// inherited `regional` tag. An omitted attribute inherits and is not automatic.
+fn language_axis_automatic(regional: &Option<String>, empty: bool) -> bool {
+    regional.is_some() && empty
+}
+
 fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     let font_family_east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
     RunFontFacts {
@@ -7804,6 +8097,13 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
         lang_east_asia: fmt.lang_east_asia.clone(),
+        lang: fmt.lang.clone(),
+        lang_script_class: None,
+        lang_east_asia_automatic: language_axis_automatic(
+            &fmt.lang_east_asia,
+            fmt.lang_east_asia_empty,
+        ),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         kerning: fmt.kerning,
     }
 }
@@ -7954,6 +8254,7 @@ fn run_typography_wire(
             .clone()
             .unwrap_or_else(missing_typography_value),
         languages: TypographyLanguagesWire {
+            val: fmt.lang.clone(),
             east_asia: fmt.lang_east_asia.clone(),
             bidi: fmt.lang_bidi.clone(),
         },
@@ -8010,6 +8311,13 @@ fn make_field_run(
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
         lang_east_asia: fmt.lang_east_asia.clone(),
+        lang: fmt.lang.clone(),
+        lang_script_class: None,
+        lang_east_asia_automatic: language_axis_automatic(
+            &fmt.lang_east_asia,
+            fmt.lang_east_asia_empty,
+        ),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         background: fmt.background.clone(),
         vert_align: fmt.vert_align.clone(),
         all_caps: fmt.all_caps.unwrap_or(false),
@@ -8113,6 +8421,9 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.italic_cs == b.italic_cs
         && a.lang_bidi == b.lang_bidi
         && a.lang_east_asia == b.lang_east_asia
+        && a.lang == b.lang
+        && a.lang_east_asia_automatic == b.lang_east_asia_automatic
+        && a.lang_bidi_automatic == b.lang_bidi_automatic
         && a.snap_to_grid == b.snap_to_grid
         // Character metrics change measured or painted geometry, so every one
         // must match before a noBreakHyphen run can be folded into its neighbour.
@@ -8402,6 +8713,10 @@ fn parse_run_inner(
     let italic_cs = fmt.italic_cs;
     let lang_bidi = fmt.lang_bidi.clone();
     let lang_east_asia = fmt.lang_east_asia.clone();
+    let lang = fmt.lang.clone();
+    let lang_east_asia_automatic =
+        language_axis_automatic(&fmt.lang_east_asia, fmt.lang_east_asia_empty);
+    let lang_bidi_automatic = language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty);
     let font_hint = fmt.font_hint.clone();
     let snap_to_grid = fmt.snap_to_grid;
     // Run character metrics (ECMA-376 §17.3.2.35 spacing / §17.3.2.43 w /
@@ -8499,6 +8814,10 @@ fn parse_run_inner(
                         italic_cs,
                         lang_bidi: lang_bidi.clone(),
                         lang_east_asia: lang_east_asia.clone(),
+                        lang: lang.clone(),
+                        lang_script_class: None,
+                        lang_east_asia_automatic,
+                        lang_bidi_automatic,
                         snap_to_grid,
                         char_spacing,
                         fit_text_val,
@@ -8609,6 +8928,10 @@ fn parse_run_inner(
                         italic_cs,
                         lang_bidi: lang_bidi.clone(),
                         lang_east_asia: lang_east_asia.clone(),
+                        lang: lang.clone(),
+                        lang_script_class: None,
+                        lang_east_asia_automatic,
+                        lang_bidi_automatic,
                         snap_to_grid,
                         char_spacing,
                         fit_text_val,
@@ -8670,6 +8993,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -8784,6 +9111,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -9023,6 +9354,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -12297,14 +12632,17 @@ fn parse_shape_text_body(
     // `noAutofit → "none"` (fixed box; retained layout owns the overflow policy),
     // `spAutoFit → "sp"` (box grows to fit), `normAutofit → "norm"` (text
     // shrinks to fit). This matches the pptx path so all three formats emit the
-    // same enum; an absent auto-fit ⇒ None (overflow visible).
-    let autofit = body_pr.and_then(|b| {
-        b.children().find_map(|n| match n.tag_name().name() {
-            "noAutofit" if n.is_element() => Some("none".to_string()),
-            "spAutoFit" if n.is_element() => Some("sp".to_string()),
-            "normAutofit" if n.is_element() => Some("norm".to_string()),
-            _ => None,
-        })
+    // same enum. ECMA-376 §21.1.2.1.2: when a bodyPr names no auto-fit,
+    // noAutofit is implied, so it is "none" (a fixed box) as well.
+    let autofit = body_pr.map(|b| {
+        b.children()
+            .find_map(|n| match n.tag_name().name() {
+                "noAutofit" if n.is_element() => Some("none".to_string()),
+                "spAutoFit" if n.is_element() => Some("sp".to_string()),
+                "normAutofit" if n.is_element() => Some("norm".to_string()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "none".to_string())
     });
     let emu_to_pt = |v: &str| v.parse::<f64>().ok().map(|e| e / 12700.0).unwrap_or(0.0);
     // ECMA-376 §21.1.2.1.1 defaults: lIns=rIns=91440 EMU, tIns=bIns=45720 EMU
@@ -22305,6 +22643,11 @@ mod rtl_tests {
         );
         assert_eq!(run.font_hint.as_deref(), Some("eastAsia"));
         assert_eq!(run.lang_east_asia.as_deref(), Some("zh-cn"));
+        assert_eq!(
+            run.lang.as_deref(),
+            Some("en-ae"),
+            "w:lang@w:val lower-cased → run.lang"
+        );
     }
 
     /// Legacy VML text box (ECMA-376 Part 4 §14.1): `<w:pict>` with a
@@ -28501,7 +28844,7 @@ mod txbx_inline_image_tests {
     /// `parse_shape_text_body` normalizes the bodyPr auto-fit CHILD element
     /// (§21.1.2.1.1) to the shared core vocabulary: `<a:noAutofit/>` ⇒
     /// Some("none") (fixed box → the renderer clips overflow), `<a:spAutoFit/>`
-    /// ⇒ Some("sp"), and an absent auto-fit ⇒ None (overflow visible).
+    /// ⇒ Some("sp"), and an absent auto-fit ⇒ Some("none") (§21.1.2.1.2).
     #[test]
     fn parse_shape_text_body_records_autofit_mode() {
         let wsp = |body_pr: &str| {
@@ -28533,7 +28876,8 @@ mod txbx_inline_image_tests {
             autofit_of(wsp(r#"<wps:bodyPr><a:spAutoFit/></wps:bodyPr>"#)).as_deref(),
             Some("sp")
         );
-        assert_eq!(autofit_of(wsp(r#"<wps:bodyPr/>"#)), None);
+        // §21.1.2.1.2: an omitted auto-fit implies noAutofit.
+        assert_eq!(autofit_of(wsp(r#"<wps:bodyPr/>"#)).as_deref(), Some("none"));
     }
 
     /// `parse_shape_text_body` carries the `<wps:bodyPr vert>` attribute

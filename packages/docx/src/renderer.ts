@@ -77,6 +77,7 @@ export interface RenderDocumentOptions {
   regionMap?: ChartRegionMapRenderer;
   /** Internal load-time optional ChartEx renderer retained by DocxDocument. */
   chartEx?: ChartExRenderer;
+  regionalFormat?: string;
   /** Internal load-time optional TIFF codec retained by DocxDocument. */
   tiff?: TiffRenderer;
   /** Adaptive decoded-raster memory policy shared by every OOXML renderer. */
@@ -154,6 +155,7 @@ function normalizeRenderOptions(
       threeD: options.threeD,
       regionMap: options.regionMap,
       chartEx: options.chartEx,
+      regionalFormat: options.regionalFormat,
       tiff: options.tiff,
       imageResources: options.imageResources,
       chartFontSubstitutions: options.chartFontSubstitutions,

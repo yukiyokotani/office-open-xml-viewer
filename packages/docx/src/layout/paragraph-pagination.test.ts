@@ -187,18 +187,22 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: 1 });
   });
 
-  it.each([[4, 8, 'page'], [17, 10, 'page'], [4, 10, 'host']] as const)('checks exclusions at the keep-next successor position for exclusion top %s, extent %s, owner %s', (exclusionTop, expectedExtent, verticalOwnership) => {
+  it.each([[4, 8, 'page'], [17, 10, 'page'], [14, 10, 'host']] as const)('checks exclusions at the keep-next successor position for exclusion top %s, extent %s, owner %s', (exclusionTop, expectedExtent, verticalOwnership) => {
     const retained = paragraph();
     const successor = {
       ...retained,
-      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      flowBounds: { ...retained.flowBounds, yPt: 10 },
+      lines: [{
+        ...retained.lines[0],
+        bounds: { ...retained.lines[0]!.bounds, yPt: 10 },
+        gridAfterLeadingPt: 2,
+      }],
       exclusions: [{ id: 'float', wrap: 'topAndBottom' as const, verticalOwnership,
         bounds: { xPt: 0, yPt: exclusionTop, widthPt: 100, heightPt: 5 }, polygon: [] }],
     };
-    // Lookahead acquired the successor at y=0; a 10pt heading places its
-    // actual line at y=10. A page-owned exclusion ending at 9pt is above
-    // that line; a host-owned exclusion moves down with its paragraph.
-    expect(wordGridLineAdmissionExtentPt(successor, true, 10, 18, 0, 10)).toBe(expectedExtent);
+    // The successor starts after a 10pt heading. A page-owned exclusion
+    // ending at 9pt is above it; a host-owned exclusion starts at y=14.
+    expect(wordGridLineAdmissionExtentPt(successor, true, 10, 18)).toBe(expectedExtent);
   });
 
   it('lets a mode-15 float beside the trailing line keep the grid relief', () => {
@@ -211,7 +215,7 @@ describe('paragraph page-local reserve selection', () => {
     };
     // word-grid-line-content-fit-admission: the mode-15 flag keeps the relief.
     expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9)).toBe(10);
-    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9, 0, 0, true)).toBe(8);
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9, 0, true)).toBe(8);
   });
 
   it('counts a float starting at the body bottom beside the line cell', () => {

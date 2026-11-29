@@ -359,6 +359,7 @@ function viewerLoadOptions(opts: LoadOptions, mode: 'main' | 'worker'): LoadOpti
     fonts: opts.fonts,
     useGoogleFonts: opts.useGoogleFonts,
     cjkFallback: opts.cjkFallback,
+    regionalFormat: opts.regionalFormat,
     maxZipEntryBytes: opts.maxZipEntryBytes,
     resourceLimits: opts.resourceLimits,
     xlsxWorksheetLimits: opts.xlsxWorksheetLimits,

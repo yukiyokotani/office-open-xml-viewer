@@ -1,6 +1,7 @@
-import type {
-  PptxPresentation,
-  RenderSlideToBitmapOptions,
+import {
+  viewerRenders,
+  type PptxPresentation,
+  type RenderSlideToBitmapOptions,
 } from './presentation.js';
 
 /**
@@ -29,6 +30,8 @@ export function renderPptxFocusedSlide(
   mode: 'main' | 'worker',
   options: RenderSlideToBitmapOptions,
 ): Promise<ImageBitmap | void> {
-  if (mode === 'worker') return presentation.renderSlideToBitmap(slideIndex, options);
-  return presentation.renderSlide(canvas, slideIndex, options);
+  // Viewer renders keep their table extents with the render they commit,
+  // not in the presentation's direct hit-test cache (viewerRenders).
+  if (mode === 'worker') return viewerRenders.renderSlideToBitmap(presentation, slideIndex, options);
+  return viewerRenders.renderSlide(presentation, canvas, slideIndex, options);
 }

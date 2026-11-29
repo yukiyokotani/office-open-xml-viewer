@@ -70,7 +70,7 @@ function completingParagraphAdmissionExtentPt(
   });
   const logicalLineBoxExtentPt = libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
     fragment, wholeParagraphHasPlacements, withoutSpaceAfterPt, unreservedBodyBottomPt, reservePt,
-    0, besideFloatKeepsGridRelief,
+    besideFloatKeepsGridRelief,
   ));
   return wordVerticalRlFinalLineAdmissionExtentPt({
     paragraph: fragment,
@@ -165,7 +165,7 @@ export function selectParagraphFragment(
       )
       : libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, fragment.advancePt, policy.unreservedBodyBottomPt, reservePt,
-        0, policy.besideFloatKeepsGridRelief === true,
+        policy.besideFloatKeepsGridRelief === true,
       ))
   );
   if (fragmentation.kind === 'indivisible') {

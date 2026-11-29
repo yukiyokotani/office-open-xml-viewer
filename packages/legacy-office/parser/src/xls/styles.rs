@@ -214,6 +214,7 @@ impl ResolvedStyleSheet {
                     num_fmt_id: num_fmt_id.into(),
                     format_code,
                     section_divisors: Vec::new(),
+                    section_locales: Vec::new(),
                 })
                 .collect(),
             dxfs: self.dxfs,

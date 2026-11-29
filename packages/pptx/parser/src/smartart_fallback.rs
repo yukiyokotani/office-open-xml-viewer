@@ -314,6 +314,7 @@ fn append_point_paragraphs(
         std::array::from_fn(|_| None),
         Default::default(),
         Default::default(),
+        None,
         &empty_level_bullets(),
         None,
         None,

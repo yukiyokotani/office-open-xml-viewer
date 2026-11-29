@@ -31,6 +31,14 @@ export interface PresentationHandle {
   destroy(): void;
 }
 
+export const inactivePresentationHandle: PresentationHandle = Object.freeze({
+  play() {},
+  pause() {},
+  destroy() {},
+});
+
+const mediaCursorOwners = new WeakMap<HTMLCanvasElement, PresentationHandle>();
+
 export interface PresentOptions {
   /** Logical slide width in CSS pixels (same value used to render the base slide). */
   width: number;
@@ -50,6 +58,10 @@ export interface PresentOptions {
   fetchImage: (imagePath: string, mimeType: string) => Promise<Blob>;
   /** Draw the static slide (poster + play badge) onto the canvas. */
   drawBase: () => Promise<void>;
+  /** Publish the current base paint before media acquisition begins. */
+  onBaseCommitted?: () => void;
+  /** True while this presentation can paint into its target. */
+  isCurrent?: () => boolean;
   /** Report an embedded-media fetch, decode, or playback failure. */
   onError?: (error: Error) => void;
 }
@@ -65,12 +77,16 @@ export async function createPresentationHandle(
   mediaElements: readonly Readonly<MediaElement>[],
   opts: PresentOptions,
 ): Promise<PresentationHandle> {
+  const isCurrent = opts.isCurrent ?? (() => true);
+  if (!isCurrent()) return inactivePresentationHandle;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D context not available');
 
   const slideScale = opts.width / (opts.slideWidthEmu / EMU_PER_PX);
 
   await opts.drawBase();
+  if (!isCurrent()) return inactivePresentationHandle;
+  opts.onBaseCommitted?.();
 
   const base = document.createElement('canvas');
   base.width = canvas.width;
@@ -98,7 +114,7 @@ export async function createPresentationHandle(
   };
 
   const reportError = (error: Error) => {
-    if (disposed) return;
+    if (disposed || !isCurrent()) return;
     if (opts.onError) opts.onError(error);
     else console.error('[ooxml] PPTX embedded media failed:', error);
   };
@@ -113,6 +129,10 @@ export async function createPresentationHandle(
       // only ordinary media failures receive the contextual fetch message.
       if (cause instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(cause)) throw cause;
       throw mediaFetchError(el, cause);
+    }
+    if (!isCurrent()) {
+      releaseStates();
+      return inactivePresentationHandle;
     }
     // getMedia already types the blob in main mode; re-wrapping copies the whole
     // payload, so only do it when the type is actually missing/wrong (worker mode
@@ -250,6 +270,10 @@ export async function createPresentationHandle(
 
   const tick = () => {
     if (disposed) return;
+    if (!isCurrent()) {
+      handle.destroy();
+      return;
+    }
     drawFrame();
     rafId = requestAnimationFrame(tick);
   };
@@ -308,6 +332,7 @@ export async function createPresentationHandle(
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    if (!isCurrent()) return;
     const { x: lx, y: ly } = toLocal(e.clientX, e.clientY);
     const hit = hitTest(lx, ly);
     if (!hit) return;
@@ -324,6 +349,7 @@ export async function createPresentationHandle(
   };
 
   const onPointerMove = (e: PointerEvent) => {
+    if (!isCurrent()) return;
     const { x: lx, y: ly } = toLocal(e.clientX, e.clientY);
 
     // Hover tracking — update which element the pointer is over each move.
@@ -346,6 +372,7 @@ export async function createPresentationHandle(
   const onPointerLeave = () => { hoveredState = null; };
 
   const onPointerUp = (e: PointerEvent) => {
+    if (!isCurrent()) return;
     if (!seeking) return;
     const { wasPlaying, state } = seeking;
     seeking = null;
@@ -353,20 +380,9 @@ export async function createPresentationHandle(
     if (wasPlaying) playMedia(state);
   };
 
-  // Slides without media: no playback overlay, so skip the RAF loop and
-  // pointer wiring. drawBase has already painted the canvas; nothing more to do.
-  if (states.length > 0) {
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerleave', onPointerLeave);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerUp);
-    canvas.style.cursor = 'pointer';
-    tick();
-  }
-
-  return {
+  const handle: PresentationHandle = {
     play(mediaPath) {
+      if (!isCurrent()) return;
       for (const s of states) {
         if (!mediaPath || s.el.mediaPath === mediaPath) {
           playMedia(s);
@@ -387,10 +403,28 @@ export async function createPresentationHandle(
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
-      canvas.style.cursor = '';
+      if (mediaCursorOwners.get(canvas) === handle) {
+        mediaCursorOwners.delete(canvas);
+        canvas.style.cursor = '';
+      }
       releaseStates();
     },
   };
+
+  // Slides without media: no playback overlay, so skip the RAF loop and
+  // pointer wiring. drawBase has already painted the canvas; nothing more to do.
+  if (states.length > 0) {
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerleave', onPointerLeave);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    mediaCursorOwners.set(canvas, handle);
+    canvas.style.cursor = 'pointer';
+    tick();
+  }
+
+  return handle;
 }
 
 function mediaRect(el: MediaElement, slideScale: number) {

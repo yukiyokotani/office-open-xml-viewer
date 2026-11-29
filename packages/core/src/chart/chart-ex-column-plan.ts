@@ -85,6 +85,7 @@ export function planChartExColumnPaint(
     const bins = planHistogramBins(
       source.values, chart.chartexHistogramBinning ?? {}, source.valFormatCode,
       chart.date1904 === true,
+      chart.regionalFormat,
     );
     if (bins.kind === 'tooManyInputPoints') return bins;
     return columnPlan(chart, [

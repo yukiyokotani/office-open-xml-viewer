@@ -3161,6 +3161,72 @@ mod tests {
     }
 
     #[test]
+    fn language_strings_are_charged_to_the_retained_model_budget() {
+        // `TextRun.lang` and `typography.languages.val` are separate
+        // allocations: the budget charges their capacity, at its edge too.
+        // (A clone drops spare capacity, so each run is built afresh.)
+        let tag = || {
+            let mut value = String::with_capacity(40);
+            value.push_str("en-us");
+            value
+        };
+        let lang_run = || docx_model::TextRun {
+            lang: Some(tag()),
+            ..docx_model::TextRun::default()
+        };
+        let typed_run = |lang: Option<String>| docx_model::TextRun {
+            typography_acquisition: Some(docx_model::RunTypographyWire {
+                languages: docx_model::TypographyLanguagesWire {
+                    val: lang,
+                    ..Default::default()
+                },
+                ..docx_model::RunTypographyWire::default()
+            }),
+            ..docx_model::TextRun::default()
+        };
+        let cost = |mut run: docx_model::TextRun| {
+            let mut spent = ModelBudget::new(usize::MAX);
+            spent.text(&mut Vec::new(), &mut run, "x").unwrap();
+            usize::MAX - spent.remaining_bytes
+        };
+        let plain = cost(docx_model::TextRun::default());
+        let with_lang = cost(lang_run());
+        assert_eq!(with_lang - plain, 40);
+        assert_eq!(cost(typed_run(Some(tag()))) - cost(typed_run(None)), 40);
+        // The edge: exactly the cost is admitted, one byte less is refused.
+        ModelBudget::new(with_lang)
+            .text(&mut Vec::new(), &mut lang_run(), "x")
+            .unwrap();
+        assert_eq!(
+            ModelBudget::new(with_lang - 1)
+                .text(&mut Vec::new(), &mut lang_run(), "x")
+                .unwrap_err(),
+            "OUTPUT_TOO_LARGE"
+        );
+        // Field runs and font facts charge `lang` as well.
+        let field = |lang| docx_model::FieldRun {
+            lang,
+            ..docx_model::FieldRun::default()
+        };
+        assert_eq!(
+            payload::field_run(&field(Some(tag()))).unwrap()
+                - payload::field_run(&field(None)).unwrap(),
+            40
+        );
+        let charge = |lang| {
+            let paragraph = docx_model::DocParagraph {
+                paragraph_mark_font_facts: Some(docx_model::RunFontFacts {
+                    lang,
+                    ..docx_model::RunFontFacts::default()
+                }),
+                ..Default::default()
+            };
+            payload::paragraph_metadata(&paragraph).unwrap()
+        };
+        assert_eq!(charge(Some(tag())) - charge(None), 40);
+    }
+
+    #[test]
     fn complete_document_has_a_deterministic_admission_boundary() {
         let bytes = source("First\u{c}second\u{e}third\r");
         let cfb = CompoundFile::open(&bytes).unwrap();

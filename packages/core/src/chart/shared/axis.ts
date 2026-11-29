@@ -1,7 +1,8 @@
 // Classic chart axis helpers.
 import type { ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -369,7 +370,8 @@ export function formatPrimaryValueAxisTick(
     (percentStacked ? value / 100 : value) / displayUnitDivisor(chart.valAxisDisplayUnits),
     percentStacked ? (chart.valAxisFormatCode ?? '0%') : chart.valAxisFormatCode,
     chart.date1904,
-    chart.valAxisFormatDivisors,
+    chartFormatSections(chart, 'valAxisFormat'),
+    chart.regionalFormat,
   );
 }
 
@@ -385,14 +387,15 @@ export function formatAxisTickWithUnits(
   formatCode: string | null | undefined,
   date1904: boolean | undefined,
   units: ChartDisplayUnits | null | undefined,
-  /** Section divisors of `formatCode` ({@link formatChartValWithCode}). */
-  formatDivisors?: readonly number[] | null,
+  /** Section metadata for `formatCode` ({@link formatChartValWithCode}). */
+  formatSections?: ChartFormatSections,
+  regionalFormat?: string,
 ): string {
-  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatDivisors);
+  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatSections, regionalFormat);
 }
 
 
-function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
+function automaticDisplayUnitLabel(units: ChartDisplayUnits, regionalFormat?: string): string {
   const names: Record<string, string> = {
     hundreds: 'Hundreds',
     thousands: 'Thousands',
@@ -404,7 +407,7 @@ function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
     billions: 'Billions',
     trillions: 'Trillions',
   };
-  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor);
+  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor, regionalFormat);
 }
 
 
@@ -429,7 +432,7 @@ export function drawChartDisplayUnitLabels(
   for (const { units, vertical, fallbackX, fallbackY, axis } of entries) {
     const label = units?.label;
     if (!units || !label) continue;
-    const text = label.text ?? automaticDisplayUnitLabel(units);
+    const text = label.text ?? automaticDisplayUnitLabel(units, chart.regionalFormat);
     const chartText = chart.chartTextStyle;
     const fontPx = chartTextFontSizePx(
       label.fontSizeHpt ?? axis.size ?? chartText?.fontSizeHpt,
@@ -598,13 +601,70 @@ export function axisLabelPx(sizeHpt: number | null | undefined, h: number, ptToP
  * input to plot layout. */
 export function wrapMeasuredText(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  text: string | ChartLabelText,
   maxWidth: number,
   singleTokenOverhangPx = 0,
 ): string[] {
-  const paragraphs = text.trim().split(/\r\n|\r|\n/);
+  const held = typeof text === 'string' ? null : heldSpaces(text);
+  if (held) {
+    return heldParagraphs((text as ChartLabelText).text, held).flatMap(words =>
+      wrapMeasuredWords(ctx, words, maxWidth, singleTokenOverhangPx));
+  }
+  const source = typeof text === 'string' ? text : text.text;
+  const paragraphs = source.trim().split(/\r\n|\r|\n/);
   if (paragraphs.length === 1) return wrapMeasuredLine(ctx, paragraphs[0], maxWidth, singleTokenOverhangPx);
   return paragraphs.flatMap(paragraph => wrapMeasuredLine(ctx, paragraph, maxWidth, singleTokenOverhangPx));
+}
+
+// A grouped number must not wrap inside itself. Some locales group with a
+// space (fr-FR U+202F, others U+00A0), which the whitespace split would break
+// at and rewrite as U+0020. Only separators the number formatter generated
+// are held, and their positions arrive beside the text
+// (`ChartLabelText.heldBreaks`): a plain string, whatever it contains, wraps
+// exactly as it always did, and so does a label whose generated separators
+// are not spaces (en-US `,`). Holding applies to word splitting only: a
+// token too wide for the line is split by measured code-point prefixes as
+// always, at a held separator like at any other character.
+
+/** The held positions of `label` that are spaces, or null when there are none
+ * (nothing differs from wrapping the plain text). */
+function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
+  let spaces: Set<number> | null = null;
+  for (const at of label.heldBreaks) {
+    if (/\s/.test(label.text[at] ?? '')) (spaces ??= new Set()).add(at);
+  }
+  return spaces;
+}
+
+/** The words of each paragraph of `source` as the plain path finds them
+ * (outer whitespace trimmed, authored breaks, runs of spaces), except that a
+ * held position is not whitespace. */
+function heldParagraphs(source: string, held: ReadonlySet<number>): string[][] {
+  const isSpace = (at: number): boolean => !held.has(at) && /\s/.test(source[at]);
+  let start = 0;
+  let end = source.length;
+  while (start < end && isSpace(start)) start++;
+  while (end > start && isSpace(end - 1)) end--;
+  const paragraphs: string[][] = [[]];
+  let word = '';
+  const endWord = (): void => {
+    if (word) paragraphs[paragraphs.length - 1].push(word);
+    word = '';
+  };
+  for (let at = start; at < end; at++) {
+    const char = source[at];
+    if (!isSpace(at)) {
+      word += char;
+      continue;
+    }
+    endWord();
+    if (char === '\r' || char === '\n') {
+      if (char === '\r' && source[at + 1] === '\n') at++;
+      paragraphs.push([]);
+    }
+  }
+  endWord();
+  return paragraphs;
 }
 
 function wrapMeasuredLine(
@@ -613,7 +673,15 @@ function wrapMeasuredLine(
   maxWidth: number,
   singleTokenOverhangPx: number,
 ): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  return wrapMeasuredWords(ctx, text.trim().split(/\s+/).filter(Boolean), maxWidth, singleTokenOverhangPx);
+}
+
+function wrapMeasuredWords(
+  ctx: CanvasRenderingContext2D,
+  words: readonly string[],
+  maxWidth: number,
+  singleTokenOverhangPx: number,
+): string[] {
   if (words.length === 0) return [''];
   const lines: string[] = [];
   let line = '';

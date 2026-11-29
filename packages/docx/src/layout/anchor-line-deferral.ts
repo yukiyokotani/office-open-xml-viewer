@@ -284,22 +284,21 @@ export type HostFloatBottomMarginPlan = Readonly<{
   }>;
 }>;
 
-/** {@link HostFloatBottomMarginPlan} once the paragraph is moved down by
- * `offsetPt`, over its first `lineCount` lines. */
+/** {@link HostFloatBottomMarginPlan} for the first `lineCount` acquired lines
+ * and their floats, measured in page coordinates. */
 export function hostFloatBottomMarginPlan(
   byLine: readonly (readonly HostFloatAnchor[])[],
   bodyBottomPt: number,
-  offsetPt = 0,
   lineCount = byLine.length,
 ): HostFloatBottomMarginPlan {
   const lifts: (readonly [string, number])[] = [];
   for (let index = 0; index < Math.min(lineCount, byLine.length); index += 1) {
-    const crossing = byLine[index]!.filter((float) => float.bottomPt + offsetPt > bodyBottomPt + CROSSING_EPSILON_PT);
+    const crossing = byLine[index]!.filter((float) => float.bottomPt > bodyBottomPt + CROSSING_EPSILON_PT);
     if (crossing.length === 0) continue;
     const rises = (float: HostFloatAnchor): boolean =>
-      bodyBottomPt - (float.bottomPt - float.topPt) >= float.lineBottomPt + offsetPt - CROSSING_EPSILON_PT;
+      bodyBottomPt - (float.bottomPt - float.topPt) >= float.lineBottomPt - CROSSING_EPSILON_PT;
     const lineLifts = crossing.filter(rises)
-      .map((float) => Object.freeze([float.key, float.bottomPt + offsetPt - bodyBottomPt] as const));
+      .map((float) => Object.freeze([float.key, float.bottomPt - bodyBottomPt] as const));
     const fixedKeys = crossing.filter((float) => !rises(float)).map((float) => float.key);
     if (fixedKeys.length > 0) {
       return Object.freeze({

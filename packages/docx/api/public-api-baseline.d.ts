@@ -171,8 +171,8 @@ export interface BorderSpec {
     color: string | null;
     style: string;
 }
-export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string) => (s: string) => number, colors?: DocxHighlightColors): void;
-export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string) => (s: string) => number, pageIndex?: number): void;
+export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string, lang?: string) => (s: string) => number, colors?: DocxHighlightColors): void;
+export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string, lang?: string) => (s: string) => number, pageIndex?: number): void;
 export interface CellBorders {
     top: BorderSpec | null;
     bottom: BorderSpec | null;
@@ -516,6 +516,7 @@ export interface ChartModel {
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -901,6 +902,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -1182,6 +1185,8 @@ export interface CommentAnchorRange {
     readonly endRunIndex: number;
     readonly reference: CommentAnchorPoint;
     readonly geometryFallback?: CommentAnchorGeometryFallback;
+    readonly coveredGeometry?: true;
+    readonly cardOwner?: true;
 }
 export type DecodedImageBudgetStrategy = 'adaptive' | 'strict';
 export interface DocComment {
@@ -1339,6 +1344,19 @@ export interface DocTableRow {
     isHeader: boolean;
     cantSplit?: boolean;
 }
+export interface DocxClipRegion {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+    readonly transform?: string;
+    readonly rects?: readonly Readonly<{
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }>[];
+}
 export type DocxCommentAnchorKind = 'range' | 'point' | 'fallback';
 export interface DocxCommentHighlightRect {
     readonly x: number;
@@ -1346,6 +1364,7 @@ export interface DocxCommentHighlightRect {
     readonly width: number;
     readonly height: number;
     readonly transform?: string;
+    readonly clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxCommentMark {
     id: string;
@@ -1630,10 +1649,27 @@ export interface DocxTextRunInfo {
         font: string;
         scale: number;
     }>;
+    lang?: string;
     letterSpacingPx?: number;
+    clusterBoxes?: readonly Readonly<{
+        start: number;
+        end: number;
+        x: number;
+        width: number;
+        rtl: boolean;
+        trackingExcluded?: true;
+        glyphX?: number;
+        glyphWidth?: number;
+        y?: number;
+        height?: number;
+        glyphY?: number;
+        glyphHeight?: number;
+    }>[];
     transform?: string;
     hyperlink?: HyperlinkTarget;
     eastAsianVert?: boolean;
+    inlineContent?: 'tab' | 'object';
+    clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxTextSelectionContext {
     readonly format: 'docx';
@@ -1979,6 +2015,7 @@ interface LoadOptions__emitterCollision1 {
     fonts?: readonly FontSource[];
     useGoogleFonts?: boolean;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
@@ -2383,6 +2420,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export interface RenderPageOptions {
     width?: number;
     dpr?: number;

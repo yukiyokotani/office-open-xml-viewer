@@ -649,6 +649,14 @@ describe('WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL', () => {
     expect(placed.get('P024')).toMatchObject({ page: 2, yPt: 72 });
     expect(placed.get('P025')).toMatchObject({ page: 2, yPt: 96 });
   });
+  it('keeps a keepNext pair when the successor float fits at its acquired position', () => {
+    const placed = paginate({
+      24: { keepNext: true },
+      25: { anchors: [{ wrap: 'square', relativeFrom: 'paragraph', yPt: 10, widthPt: 100, heightPt: 30 }] },
+    });
+    expect(placed.get('P024')).toMatchObject({ page: 1, yPt: 648 });
+    expect(placed.get('P025')).toMatchObject({ page: 1, yPt: 672 });
+  });
   it('still defers a later crossing line of a paragraph that starts the page', () => {
     // Both floats end at 753pt. The first line starts the page and stays;
     // the second line's float moves it on.
@@ -727,10 +735,9 @@ describe('hostFloatBottomMarginPlan', () => {
     expect(hostFloatBottomMarginPlan([[float('a', 700, 730, 690)]], 720).line).toBeUndefined();
     expect(hostFloatBottomMarginPlan([[float('a', 700, 730, 690.5)]], 720).line?.index).toBe(0);
   });
-  it('tests the paragraph at an offset and over a line prefix', () => {
-    const byLine = [[], [float('a', 600, 620, 570)]];
-    expect(hostFloatBottomMarginPlan(byLine, 720, 120).lifts).toEqual([['a', 20]]);
-    expect(hostFloatBottomMarginPlan(byLine, 720, 140).line?.index).toBe(1);
-    expect(hostFloatBottomMarginPlan(byLine, 720, 140, 1)).toEqual({ lifts: [] });
+  it('ignores floats anchored after the requested line prefix', () => {
+    const byLine = [[], [float('a', 740, 760, 710)]];
+    expect(hostFloatBottomMarginPlan(byLine, 720).line?.index).toBe(1);
+    expect(hostFloatBottomMarginPlan(byLine, 720, 1)).toEqual({ lifts: [] });
   });
 });

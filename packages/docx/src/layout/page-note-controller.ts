@@ -70,7 +70,7 @@ export class PageNoteController {
 
   /** False asks the ordinary selector to relocate this reference. New plans
    * throw PageNoteReplay so every column sees their common reserve. */
-  discover(ids: readonly string[], mandatoryUnit: boolean, allowPartial?: boolean): boolean {
+  discover(ids: readonly string[], mandatoryUnit: boolean): boolean {
     if (ids.some(id => this.blocked.has(id))) return false;
     const known = new Set(this.sources.map(source => source.id));
     const added = [...new Set(ids)].filter(id => !known.has(id));
@@ -80,10 +80,7 @@ export class PageNoteController {
     const baseSources = prior?.baseSources ?? this.sources;
     const baseRequired = prior?.baseRequired ?? this.required;
     const baseArea = prior?.baseArea ?? this.retained;
-    this.sources = Object.freeze([...this.sources,
-      ...added.map((id, index) => Object.freeze({ id, cursor: null,
-        allowPartial: allowPartial === undefined || (allowPartial && index === added.length - 1),
-      }))]);
+    this.sources = Object.freeze([...this.sources, ...added.map(id => Object.freeze({ id, cursor: null }))]);
     this.required = Object.freeze([...this.required, ...added]);
     this.search = {
       baseSources, baseRequired, baseArea,
@@ -123,7 +120,13 @@ export class PageNoteController {
     ids.forEach(id => this.actual.add(id));
     const search = this.search;
     if (!search || !this.required.every(id => this.actual.has(id))) return;
-    if (this.recoveryAllowed(this.required)) { this.search = undefined; return; }
+    // The builder uses unbalanced recovery flow for the entire queue,
+    // including incoming tails. Once every body reference commits, another
+    // trial would only repartition that recovered source to balance it.
+    if (this.recoveryAllowed(this.sources.map(source => source.id))) {
+      this.search = undefined;
+      return;
+    }
     if (search.finalizing) {
       this.search = undefined;
       return;

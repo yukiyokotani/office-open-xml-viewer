@@ -1,3 +1,4 @@
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import type { ParsedWorkbook, Row, Worksheet } from '@silurus/ooxml-xlsx';
 import {
   OoxmlResourceLimitError,
@@ -136,6 +137,7 @@ export async function openXlsxWorkbook(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenXlsxWorkbookOptions = {},
 ): Promise<XlsxWorkbookSession> {
+  resolveRegionalFormat(options.regionalFormat);
   const policy = normalizeXlsxWorksheetPolicy(options);
   // Rebind the local parameter to an immutable policy capture so later caller
   // mutation cannot affect this session, while keeping the canonical
