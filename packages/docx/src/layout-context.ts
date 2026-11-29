@@ -84,7 +84,7 @@ export type StoryKind =
   | 'endnote'
   | 'textbox';
 
-export type ContainerFrame = { readonly kind: 'tableCell' };
+export type ContainerFrame = { readonly kind: 'tableCell'; readonly nonHorizontalFlow?: true };
 
 /** Story and container are orthogonal. `story` names the WordprocessingML
  * content source; `containers` is the stack of nested layout environments
@@ -132,10 +132,12 @@ export function tableCellFlowsHorizontally(
 export function enterTableCellStoryContext(
   parent: StoryContext,
   cellFlowsHorizontally: boolean,
+  rotatedCell = false,
 ): StoryContext {
   return {
     story: parent.story,
-    containers: [...parent.containers, { kind: 'tableCell' }],
+    containers: [...parent.containers, rotatedCell
+      ? { kind: 'tableCell', nonHorizontalFlow: true } : { kind: 'tableCell' }],
     lineNumberingEligible: false,
     ...(parent.quarterTurned ? { quarterTurned: true } : {}),
     // `word-header-footer-off-line-grid`: a cell of header/footer-hosted

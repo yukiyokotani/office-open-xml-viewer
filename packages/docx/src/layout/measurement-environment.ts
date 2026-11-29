@@ -1,5 +1,6 @@
 import type { DocParagraph, DocxDocumentModel } from '../types.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
+import { wholeGridExtent } from './line-compatibility.js';
 import type { KashidaLevel } from '../kashida-justify.js';
 import {
   isGridLineRule,
@@ -102,6 +103,10 @@ export function paragraphMeasurementEnvironment(
   if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {
     environment.closingPairRootSource = true;
   }
+  if (state.storyContext?.quarterTurned
+    || state.storyContext?.containers.some((container) => container.nonHorizontalFlow)) {
+    environment.nonHorizontalContainerFlow = true;
+  }
   if (state.storyContext?.story === 'body'
     && state.storyContext.containers.length === 0
     && state.storyContext.inlineObjectRunLeadingAdmitted === true) {
@@ -119,8 +124,7 @@ export function snapParaLineToGrid(
   if (!isGridLineRule(grid)) return heightPx;
   const pitchPx = grid!.linePitchPt! * scale;
   if (pitchPx <= 0) return heightPx;
-  if (heightPx <= pitchPx) return pitchPx;
-  return Math.ceil(heightPx / pitchPx) * pitchPx;
+  return wholeGridExtent(heightPx, pitchPx);
 }
 
 /** Project normalized section/paragraph grid participation into line-layout's
