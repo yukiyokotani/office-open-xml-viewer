@@ -159,6 +159,88 @@ export function oneDevicePixelCssWidth(
   return 1 / context.dpr;
 }
 
+const MAX_PARAGRAPH_WAVE_VERTICES = 4096;
+
+function canvasWaveExtent(context: CanvasPaintContext, horizontal: boolean): readonly [number, number] {
+  const { ctx } = context;
+  const transform = ctx.getTransform?.();
+  if (!ctx.canvas || !transform) return [-Infinity, Infinity];
+  const { width, height } = ctx.canvas;
+  // Inverse-transform the backing-store rectangle. Its local bounding box
+  // is conservative under rotation and shear, and Canvas still clips ink.
+  const corners = [
+    { xPt: 0, yPt: 0 }, { xPt: width, yPt: 0 },
+    { xPt: 0, yPt: height }, { xPt: width, yPt: height },
+  ].map((point) => inverseMapAffinePoint(transform, point));
+  const axis = corners.map((point) => horizontal ? point?.xPt : point?.yPt);
+  if (!axis.every((pt): pt is number => pt !== undefined && Number.isFinite(pt))) return [-Infinity, Infinity];
+  return [Math.min(...axis), Math.max(...axis)];
+}
+
+/** A paragraph wave border (`BorderSegment.wave`): `rows` zigzags stacked
+ * across a band centred on the axis-aligned segment, each filling its row
+ * with a hairline that crosses the row once per row height along the
+ * segment, starting from the band's outer (top or left) side. */
+function paintParagraphWave(
+  from: Readonly<{ xPt: number; yPt: number }>,
+  to: Readonly<{ xPt: number; yPt: number }>,
+  wave: NonNullable<BorderSegment['wave']>,
+  hairlinePt: number,
+  context: CanvasPaintContext,
+): void {
+  const { ctx } = context;
+  const horizontal = from.yPt === to.yPt;
+  const startPt = horizontal ? Math.min(from.xPt, to.xPt) : Math.min(from.yPt, to.yPt);
+  const endPt = horizontal ? Math.max(from.xPt, to.xPt) : Math.max(from.yPt, to.yPt);
+  const centrePt = horizontal ? from.yPt : from.xPt;
+  const rowPt = wave.bandPt / wave.rows;
+  if (!(rowPt > 0) || endPt <= startPt) return;
+  const [visibleStartPt, visibleEndPt] = canvasWaveExtent(context, horizontal);
+  // Leave the last turn outside the surface so a generated endpoint cannot
+  // change the join of a visible vertex.
+  const overscanPt = rowPt + hairlinePt;
+  const clippedStartPt = Math.max(startPt, visibleStartPt - overscanPt);
+  const clippedEndPt = Math.min(endPt, visibleEndPt + overscanPt);
+  if (!(clippedEndPt > clippedStartPt)) return;
+  const lengthPt = clippedEndPt - clippedStartPt;
+  const amplitudePt = Math.max(0, rowPt - hairlinePt) / 2;
+  ctx.lineWidth = hairlinePt;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (!(wave.rows * (Math.ceil(lengthPt / rowPt) + 2) <= MAX_PARAGRAPH_WAVE_VERTICES)) {
+    // A huge surface or a zoomed-out transform can still show too many
+    // periods. Keep the rule visible with one stroke at the band centre.
+    ctx.moveTo(horizontal ? clippedStartPt : centrePt, horizontal ? centrePt : clippedStartPt);
+    ctx.lineTo(horizontal ? clippedEndPt : centrePt, horizontal ? centrePt : clippedEndPt);
+    ctx.stroke();
+    return;
+  }
+  const periodPt = 2 * rowPt;
+  // Reduce both coordinates first so subtracting a huge origin cannot erase
+  // the fractional phase at the visible edge.
+  const phaseDeltaPt = (clippedStartPt % periodPt - startPt % periodPt) % periodPt;
+  const startPhasePt = phaseDeltaPt < 0 ? phaseDeltaPt + periodPt : phaseDeltaPt;
+  const firstTurnPt = rowPt - startPhasePt % rowPt;
+  const steps = Math.max(0, Math.ceil((lengthPt - firstTurnPt) / rowPt)) + 1;
+  for (let row = 0; row < wave.rows; row++) {
+    const rowCentrePt = centrePt - wave.bandPt / 2 + rowPt * (row + 0.5);
+    for (let step = 0; step <= steps; step++) {
+      const offsetPt = step === 0 ? 0 : Math.min(lengthPt, firstTurnPt + (step - 1) * rowPt);
+      const alongPt = step === steps ? clippedEndPt : clippedStartPt + offsetPt;
+      const phase = ((startPhasePt + offsetPt) / rowPt) % 2;
+      const acrossPt = rowCentrePt - amplitudePt + 2 * amplitudePt * Math.min(phase, 2 - phase);
+      const x = horizontal ? alongPt : acrossPt;
+      const y = horizontal ? acrossPt : alongPt;
+      if (step === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+  }
+  ctx.save();
+  (ctx as unknown as { lineJoin: CanvasLineJoin }).lineJoin = 'bevel';
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** Paint one already-resolved point-space rule; layout owns every conflict and path. */
 export function paintStrokeSegment(
   retainedSegment: BorderSegment | TextDecorationLayout,
@@ -200,6 +282,11 @@ export function paintStrokeSegment(
   const normalScale = horizontal
     ? Math.hypot(pointToCss.c, pointToCss.d)
     : vertical ? Math.hypot(pointToCss.a, pointToCss.b) : 0;
+  const wave = 'wave' in segment ? segment.wave : undefined;
+  if (wave && axisAligned) {
+    paintParagraphWave(path[0]!, path[1]!, wave, Math.max(wave.hairlinePt, minimumWidthPt), context);
+    return;
+  }
   const compound = segment.style === 'compound' && axisAligned && normalScale > 0
     ? compoundBorderBands(segment.authoredStyle, segment.widthPt * normalScale, context.dpr)
     : null;
