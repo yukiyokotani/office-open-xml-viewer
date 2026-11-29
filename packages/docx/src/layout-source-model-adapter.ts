@@ -43,7 +43,13 @@ import { projectDocumentSnapshotResources } from './layout/production-paint-reso
 import { sourceKey } from './layout/source-key.js';
 import type { BodyElement, DocNote } from './types.js';
 import type { SourceRef } from './layout/types.js';
-import { documentRequiresDomVerticalGlyphLayout } from './vertical-render-capability.js';
+import { documentRenderCapabilities, type DocumentRenderCapabilities } from './vertical-render-capability.js';
+import {
+  paragraphFactsNameRunLanguage,
+  runNamesLanguage,
+  shapeInputNamesLanguage,
+  shapeInputsNameRunLanguage,
+} from './run-language-capability.js';
 import { defaultSectionGeometry } from './layout/context.js';
 
 /** The public compatibility model and the sealed layout source are separate
@@ -458,12 +464,16 @@ export function layoutSourceModelAdapter(input: DocxDocumentModel): LayoutSource
 export function layoutSourceModelAdapterFromOwnedModel(
   publicInput: DocxDocumentModel,
   ownedLayoutInput: DocxDocumentModel,
+  /** The two graphs' {@link documentRenderCapabilities}, where the caller
+   * already walked one of them for its own admission (the render worker):
+   * the graphs carry the same parser facts, so they are not walked again. */
+  capabilities?: DocumentRenderCapabilities,
 ): LayoutSourceModelAdapter {
   const cached = adapters.get(publicInput);
   if (cached) return cached;
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
-  return buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput);
+  return buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
 }
 
 /** Consume one exclusively-owned parser graph directly into the immutable
@@ -488,6 +498,7 @@ function buildLayoutSourceModelAdapter(
   privateInput: NormalizedDocumentInput,
   ownsPrivateGraph: boolean,
   cacheKey: DocxDocumentModel,
+  capabilities?: DocumentRenderCapabilities,
 ): LayoutSourceModelAdapter {
   const privateDocument = privateInput.document;
   const privateProjections = privateInput.bodyModelGateway.acquisitionInputs;
@@ -523,7 +534,17 @@ function buildLayoutSourceModelAdapter(
     footnotes,
     [...storyBodies(privateDocument), ...endnotes.map((note) => note.content)],
   );
-  const requiresDomVerticalGlyphLayout = documentRequiresDomVerticalGlyphLayout(privateDocument);
+  // One model walk yields both facts (vertical-render-capability.ts). It
+  // stops at a vertical section, as the vertical-only walk did before
+  // languages; the language fact of such a document is then collected from
+  // the paragraphs acquired below, each run classified in the iteration over
+  // its runs this adapter makes anyway (paragraphFactsNameRunLanguage,
+  // runNamesLanguage), rather than by walking on through its text.
+  const walked = capabilities ?? documentRenderCapabilities(privateDocument, { stopOnVerticalLayout: true });
+  const { requiresDomVerticalGlyphLayout } = walked;
+  let carriesRunLanguage: boolean | undefined = walked.carriesRunLanguage;
+  const collectRunLanguage = carriesRunLanguage === undefined;
+  if (collectRunLanguage) carriesRunLanguage = false;
   const fatalParse = privateDocument.parseError === undefined ? null : {
     message: privateDocument.parseError,
     pageSize: {
@@ -558,10 +579,48 @@ function buildLayoutSourceModelAdapter(
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
+    if (collectRunLanguage && !carriesRunLanguage) {
+      // (Classified only where the mark or numbering level holds language fields.)
+      const markFacts = (paragraph as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
+        .paragraphMarkFontFacts;
+      const levelFacts = (paragraph.numbering as { fontFacts?: Readonly<Record<string, unknown>> | null } | null)
+        ?.fontFacts;
+      if ((markFacts != null && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined
+          || markFacts.langBidi !== undefined || markFacts.langScriptClass !== undefined))
+        || (levelFacts != null && (levelFacts.lang !== undefined || levelFacts.langEastAsia !== undefined
+          || levelFacts.langBidi !== undefined || levelFacts.langScriptClass !== undefined))) {
+        carriesRunLanguage = paragraphFactsNameRunLanguage(paragraph);
+      }
+    }
     let publicRunIndex = 0;
+    // One mapping callback per paragraph. The language fact, where it is still
+    // open, is read from each public run as this one iteration reaches it (no
+    // pass of its own).
     const publicAnchorBridges = retained.runs.map((run, authoredRunIndex) => {
-      if (run.type === 'unavailableDrawing') return null;
+      if (run.type === 'unavailableDrawing') {
+        // The placeholder is not a public run (the model walk does not reach
+        // its sidecar); its hosting run's language rides its retained shape
+        // input. Read here, in this same pass, so every realm agrees.
+        const input = run.inlineObjectShapeInput;
+        if (!carriesRunLanguage && input !== undefined
+          && (input.language !== undefined || input.eastAsiaLanguage != null
+            || input.complexScriptLanguage !== undefined || input.canvasEastAsiaLanguage !== undefined
+            || input.scriptClassLanguage !== undefined)) {
+          carriesRunLanguage = shapeInputNamesLanguage(input);
+        }
+        return null;
+      }
       const publicRun = paragraph.runs[publicRunIndex++];
+      if (collectRunLanguage && !carriesRunLanguage && publicRun !== undefined) {
+        // Classify only a run that carries a language field at all.
+        const fields = publicRun as Readonly<Record<string, unknown>>;
+        if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
+          || fields.langScriptClass !== undefined
+          // A run without an inline host makes no host call.
+          || (fields.__inlineObjectFontFacts != null && hostFactsCarryLanguageField(fields.__inlineObjectFontFacts))) {
+          carriesRunLanguage = runNamesLanguage(publicRun);
+        }
+      }
       return publicRun
         ? privateInput.bodyModelGateway.publicAnchorBridge(publicRun, source, authoredRunIndex)
         : null;
@@ -620,9 +679,55 @@ function buildLayoutSourceModelAdapter(
       const key = sourceKey(paragraphSource);
       if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
       paragraphInputs.set(key, retained);
+      if (collectRunLanguage && !carriesRunLanguage) {
+        // (Each classifier is entered only where its facts hold language fields.)
+        const mark = retained.paragraphMarkShapeInput as Readonly<Record<string, unknown>> | undefined;
+        const marker = retained.numberingMarkerShapeInput as Readonly<Record<string, unknown>> | undefined;
+        const markFacts = (retained as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
+          .paragraphMarkFontFacts;
+        const levelFacts = (retained.numbering as { fontFacts?: Readonly<Record<string, unknown>> | null } | null)
+          ?.fontFacts;
+        if ((markFacts != null && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined
+            || markFacts.langBidi !== undefined || markFacts.langScriptClass !== undefined))
+          || (levelFacts != null && (levelFacts.lang !== undefined || levelFacts.langEastAsia !== undefined
+            || levelFacts.langBidi !== undefined || levelFacts.langScriptClass !== undefined))) {
+          carriesRunLanguage = paragraphFactsNameRunLanguage(retained);
+        }
+        if (!carriesRunLanguage
+          && ((mark != null && (mark.language !== undefined || mark.eastAsiaLanguage != null
+              || mark.complexScriptLanguage !== undefined || mark.canvasEastAsiaLanguage !== undefined
+              || mark.scriptClassLanguage !== undefined))
+            || (marker != null && (marker.language !== undefined || marker.eastAsiaLanguage != null
+              || marker.complexScriptLanguage !== undefined || marker.canvasEastAsiaLanguage !== undefined
+              || marker.scriptClassLanguage !== undefined)))) {
+          carriesRunLanguage = shapeInputsNameRunLanguage(retained);
+        }
+      }
       paragraphFacts.push(Object.freeze({
         source: deepFreezePlainData(paragraphSource),
-        publicAnchorBridges: Object.freeze(retained.runs.map(() => null)),
+        // (The language fact, where still open, read as each run is reached.)
+        publicAnchorBridges: Object.freeze(!carriesRunLanguage
+          ? retained.runs.map((run) => {
+            if (!carriesRunLanguage) {
+              const fields = run as Readonly<Record<string, unknown>>;
+              const input = (run as { inlineObjectShapeInput?: Readonly<Record<string, unknown>> })
+                .inlineObjectShapeInput;
+              if (run.type === 'unavailableDrawing' && input !== undefined
+                && (input.language !== undefined || input.eastAsiaLanguage != null
+                  || input.complexScriptLanguage !== undefined || input.canvasEastAsiaLanguage !== undefined
+                  || input.scriptClassLanguage !== undefined)) {
+                carriesRunLanguage = shapeInputNamesLanguage(input);
+              }
+              if (fields.lang !== undefined || fields.langEastAsia !== undefined || fields.langBidi !== undefined
+                || fields.langScriptClass !== undefined
+          // A run without an inline host makes no host call.
+          || (fields.__inlineObjectFontFacts != null && hostFactsCarryLanguageField(fields.__inlineObjectFontFacts))) {
+                carriesRunLanguage = runNamesLanguage(run);
+              }
+            }
+            return null;
+          })
+          : retained.runs.map(() => null)),
         numberingMarkerFallbackFontSizePt: null,
       }));
     });
@@ -715,6 +820,7 @@ function buildLayoutSourceModelAdapter(
     paintDescriptors: resources.paintResources.descriptors,
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
+    carriesRunLanguage,
     fatalParse: fatalParse === null ? null : deepFreezePlainData(fatalParse),
   });
   const adapter = Object.freeze({ document: publicInput.document, source });
@@ -725,4 +831,13 @@ function buildLayoutSourceModelAdapter(
 
 export function layoutSourceStore(input: DocxDocumentModel): LayoutSourceStore {
   return layoutSourceModelAdapter(input).source;
+}
+
+/** Whether inline object host font facts hold any language field at all; an
+ * untagged host never reaches the classifier. */
+function hostFactsCarryLanguageField(facts: unknown): boolean {
+  if (facts === null || typeof facts !== 'object') return false;
+  const host = facts as Readonly<Record<string, unknown>>;
+  return host.lang !== undefined || host.langEastAsia !== undefined || host.langBidi !== undefined
+    || host.langScriptClass !== undefined;
 }

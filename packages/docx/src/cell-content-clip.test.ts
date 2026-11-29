@@ -14,7 +14,7 @@ import { textRunsForPage } from './text-run-projection.js';
 import { buildDocxHighlightLayer } from './find-highlight-layer.js';
 import { clippedBoxBounds, clippedBoxVisible } from './run-clip.js';
 import { clusterBoxes } from './layout/visual-cluster-geometry.js';
-import { documentRequiresDomVerticalGlyphLayout } from './vertical-render-capability.js';
+import { documentRenderCapabilities } from './vertical-render-capability.js';
 import { resolveDocxCommentThreads } from './comments.js';
 import type { LayoutRect, ParagraphLayout, TableLayout } from './layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './paint/types.js';
@@ -664,7 +664,7 @@ describe('huge VML text rectangle lists', () => {
   it('walk the model for vertical capability without spreading arrays onto the stack', () => {
     const model = { body: [{ type: 'paragraph', runs: [{ type: 'shape',
       vmlTextRects: Array.from({ length: 150_000 }, () => [0, 0, 1, 1]) }] }] };
-    expect(() => documentRequiresDomVerticalGlyphLayout(model as never)).not.toThrow();
+    expect(() => documentRenderCapabilities(model as never)).not.toThrow();
   });
 });
 

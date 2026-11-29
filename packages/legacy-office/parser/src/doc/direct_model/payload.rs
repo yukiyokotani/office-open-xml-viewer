@@ -131,6 +131,7 @@ pub(super) fn text_run(run: &TextRun) -> Result<usize, String> {
         &run.highlight,
         &run.emphasis_mark,
         &run.font_family_cs,
+        &run.lang,
         &run.lang_bidi,
         &run.lang_east_asia,
         &run.fit_text_id,
@@ -170,6 +171,7 @@ pub(super) fn field_run(run: &docx_model::FieldRun) -> Result<usize, String> {
         &run.font_family_east_asia,
         &run.font_hint,
         &run.font_family_cs,
+        &run.lang,
         &run.lang_bidi,
         &run.lang_east_asia,
         &run.background,
@@ -424,6 +426,7 @@ impl Total {
             &facts.font_family_east_asia,
             &facts.font_hint,
             &facts.font_family_cs,
+            &facts.lang,
             &facts.lang_bidi,
             &facts.lang_east_asia,
         ] {
@@ -517,6 +520,7 @@ impl Total {
         self.typography_string(&value.vertical_align)?;
         self.typography_raw(&value.position_pt)?;
         self.typography_string(&value.emphasis)?;
+        self.option_string(&value.languages.val)?;
         self.option_string(&value.languages.east_asia)?;
         self.option_string(&value.languages.bidi)?;
         self.typography_string(&value.east_asian_layout.combine_brackets)

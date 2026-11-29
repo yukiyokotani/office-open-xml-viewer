@@ -6,6 +6,7 @@ import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import { tateChuYokoOverlayScale } from './tate-chu-yoko-overlay';
 import { runOverlayMeasure } from './run-overlay-measure';
 import { setSelectionData } from '@silurus/ooxml-core/internal/selection-data';
+import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 
 /**
  * Build the transparent text-selection overlay for a rendered docx page: one
@@ -60,7 +61,7 @@ export function buildDocxTextLayer(
   cssWidth: number,
   cssHeight: number,
   onHyperlinkClick?: (target: HyperlinkTarget) => void,
-  measureForFont?: (font: string) => (s: string) => number,
+  measureForFont?: (font: string, lang?: string) => (s: string) => number,
   pageIndex?: number,
 ): void {
   layer.innerHTML = '';
@@ -164,6 +165,9 @@ export function buildDocxTextLayer(
         setSelectionData(span, 'sourcePath', JSON.stringify(run.source.path));
       }
       span.textContent = run.text.slice(piece.start, piece.end);
+      // The Canvas language the run was drawn in shapes the span alike, so its
+      // native selection and hit geometry follow the drawn advances.
+      if (run.lang !== undefined) span.lang = run.lang;
       const pieceLink = piece.hidden ? undefined : link;
       // A span lies where its clusters are painted (scaled or fitted glyphs
       // included): scaled along the run so its glyph advances, and with them
@@ -206,7 +210,9 @@ export function buildDocxTextLayer(
 
 /** A width-measurer factory over a 2D canvas of `ownerDocument`; undefined
  * where the document has no canvas to measure with. */
-function documentMeasurer(ownerDocument: Document): ((font: string) => (s: string) => number) | undefined {
+function documentMeasurer(
+  ownerDocument: Document,
+): ((font: string, lang?: string) => (s: string) => number) | undefined {
   let context: CanvasRenderingContext2D | null | undefined;
   try {
     context = (ownerDocument.createElement('canvas') as Partial<HTMLCanvasElement>).getContext?.('2d');
@@ -215,9 +221,15 @@ function documentMeasurer(ownerDocument: Document): ((font: string) => (s: strin
   }
   if (!context) return undefined;
   const ctx = context;
-  return (font) => (text) => {
+  // A tagged run is measured in its Canvas language, as it was drawn.
+  return (font, lang) => (text) => {
     ctx.font = font;
-    return ctx.measureText(text).width;
+    const previous = selectCanvasLanguage(ctx, lang);
+    try {
+      return ctx.measureText(text).width;
+    } finally {
+      restoreCanvasLanguage(ctx, previous);
+    }
   };
 }
 
@@ -313,7 +325,7 @@ const DEGENERATE_SCALE = 1e-3;
 function scaledPieces(
   run: Readonly<DocxTextRunInfo>,
   pieces: readonly RunPiece[],
-  measureForFont: ((font: string) => (s: string) => number) | undefined,
+  measureForFont: ((font: string, lang?: string) => (s: string) => number) | undefined,
 ): readonly RunPiece[] {
   const boxes = run.clusterBoxes;
   if (!measureForFont || run.eastAsianVert || !boxes) return pieces;

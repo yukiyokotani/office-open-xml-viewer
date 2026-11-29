@@ -133,6 +133,23 @@ pub struct RunFmt {
     pub lang_bidi: Option<String>,
     /// ECMA-376 §17.3.2.20 w:lang/@w:eastAsia, lower-cased.
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 w:lang/@w:val, lower-cased — the language of text
+    /// that is neither East Asian nor complex script.
+    pub lang: Option<String>,
+    /// True when a `<w:lang>` element is present at THIS level (or anywhere in
+    /// a style chain already folded into this value). §17.3.2.20 separates an
+    /// absent element (the level inherits) from a present element whose
+    /// `w:val` is omitted (the Western language is "automatically determined"
+    /// for that level), so `apply_run` needs presence, not only the value.
+    pub lang_element_set_here: bool,
+    /// w:eastAsia and w:bidi resolved by element presence, like `lang`: the
+    /// presence of the attribute on the deepest level whose `<w:lang>` is
+    /// present: false where that element omits it (§17.3.2.20 leaves it to
+    /// automatic determination). Flags only, so no inherited tag is copied. Canvas language input only; `lang_east_asia` and
+    /// `lang_bidi` keep their per-attribute merge for regional font selection
+    /// and bidi digit classification.
+    pub lang_east_asia_by_element: bool,
+    pub lang_bidi_by_element: bool,
     /// ECMA-376 §17.3.2.35 `<w:spacing w:val>` — character-spacing adjustment,
     /// the pitch added AFTER each character before the next is rendered
     /// ("equivalent to the additional character pitch added by a document
@@ -615,6 +632,20 @@ pub struct StyleMap {
 /// at five or fewer levels; 64 leaves ample headroom while bounding each
 /// resolution. A longer chain fails closed with a typed resource error.
 pub(crate) const MAX_STYLE_INHERITANCE_DEPTH: usize = 64;
+/// Longest w:lang@w:val retained as a Canvas language, in UTF-16 units: the
+/// renderer bound (packages/docx/src/layout/language-tag.ts MAX_LANGUAGE_TAG_UNITS).
+pub(crate) const MAX_CANVAS_LANGUAGE_TAG_UNITS: usize = 64;
+
+/// Whether a w:lang@w:val spelling can be a Canvas language: non-empty, at
+/// most MAX_CANVAS_LANGUAGE_TAG_UNITS long and written in the RFC 5646 §2.1
+/// alphabet (ASCII letters, digits and "-"), judged before any case folding.
+fn canvas_language_tag_spelling(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_CANVAS_LANGUAGE_TAG_UNITS
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
 
 /// The largest number of distinct styles any one `basedOn` chain applies,
 /// counted exactly as [`StyleMap::apply_style_chain`] and
@@ -1587,6 +1618,18 @@ pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     if src.lang_east_asia.is_some() {
         dst.lang_east_asia = src.lang_east_asia.clone();
     }
+    // ECMA-376 §17.3.2.20: an absent <w:lang> leaves the previous level's
+    // value; a present <w:lang> without w:val leaves the Western language to
+    // automatic determination, so the inherited w:val is cleared at that level
+    // (`lang` carries only an authored tag; none means no Canvas language).
+    // w:eastAsia and w:bidi above keep their established per-attribute merge,
+    // which feeds regional font selection and bidi digit classification.
+    if src.lang_element_set_here {
+        dst.lang = src.lang.clone();
+        dst.lang_east_asia_by_element = src.lang_east_asia_by_element;
+        dst.lang_bidi_by_element = src.lang_bidi_by_element;
+        dst.lang_element_set_here = true;
+    }
     // Run character-metric axes (§17.3.2.14 fitText / §17.3.2.35 spacing /
     // §17.3.2.43 w / §17.3.2.24 position / §17.3.2.19 kern). Each carries the
     // same "if omitted, inherit; if set, override" rule as the other run
@@ -2356,16 +2399,37 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // Complex-script language tag (ECMA-376 §17.3.2.20 w:lang/@w:bidi). Lower-
     // cased; its primary subtag later decides European-digit AN classification.
     if let Some(lang) = child_w(rpr, "lang") {
+        fmt.lang_element_set_here = true;
         if let Some(bidi) = attr_w(lang, "bidi") {
             if !bidi.is_empty() {
-                fmt.lang_bidi = Some(bidi.to_lowercase());
+                fmt.lang_bidi = Some(bidi.to_ascii_lowercase());
             }
         }
         if let Some(east_asia) = attr_w(lang, "eastAsia") {
             if !east_asia.is_empty() {
-                fmt.lang_east_asia = Some(east_asia.to_lowercase());
+                fmt.lang_east_asia = Some(east_asia.to_ascii_lowercase());
             }
         }
+        // `lang` is the Canvas-only w:val fact. ECMA-376 §17.3.2.20 types
+        // w:val as ST_Lang (a language identifier); the renderer admits at
+        // most MAX_LANGUAGE_TAG_UNITS (64) UTF-16 units and treats a longer
+        // value as naming no language, so it is not retained here and is not
+        // cloned into every inheriting run. Element presence
+        // (`lang_element_set_here`) still clears the inherited value.
+        // A value outside the RFC 5646 §2.1 alphabet (ASCII letters, digits,
+        // hyphen) names no language either; the written spelling is checked
+        // before folding, since Unicode lowering maps non-ASCII letters
+        // (U+212A KELVIN SIGN → "k") onto ASCII ones. w:eastAsia and w:bidi
+        // keep their value for the other consumers; ASCII-only folding leaves
+        // any non-ASCII letter in place, so the renderer's tag function
+        // rejects it as a Canvas language.
+        if let Some(val) = attr_w(lang, "val") {
+            if canvas_language_tag_spelling(&val) {
+                fmt.lang = Some(val.to_ascii_lowercase());
+            }
+        }
+        fmt.lang_east_asia_by_element = fmt.lang_east_asia.is_some();
+        fmt.lang_bidi_by_element = fmt.lang_bidi.is_some();
     }
 
     // Color. An explicit `<w:color w:val="auto"/>` (ECMA-376 §17.3.2.6) does NOT
@@ -3475,6 +3539,28 @@ mod tests {
         apply_run(&mut dst, &src);
         assert_eq!(dst.font_hint.as_deref(), Some("eastAsia"));
         assert_eq!(dst.lang_east_asia.as_deref(), Some("zh-cn"));
+    }
+
+    #[test]
+    fn run_language_spelling_is_validated_before_ascii_folding() {
+        // RFC 5646 §2.1 tags are ASCII; U+212A KELVIN SIGN lowers to "k" under
+        // Unicode folding, so the written spelling is judged first.
+        for val in ["\u{212A}o-KR", "x-\u{212A}", "en_US", "en US"] {
+            let fmt = run_fmt_from(&format!(r#"<w:lang w:val="{val}"/>"#));
+            assert!(fmt.lang_element_set_here);
+            assert_eq!(fmt.lang, None, "{val:?}");
+        }
+        let fmt =
+            run_fmt_from("<w:lang w:val=\"KO-kr\" w:eastAsia=\"\u{212A}o-KR\" w:bidi=\"AR-sa\"/>");
+        assert_eq!(fmt.lang.as_deref(), Some("ko-kr"));
+        // The other attributes fold ASCII only: the non-ASCII letter stays
+        // for the renderer's tag function to reject.
+        assert_eq!(fmt.lang_east_asia.as_deref(), Some("\u{212A}o-kr"));
+        assert_eq!(fmt.lang_bidi.as_deref(), Some("ar-sa"));
+        // A present but malformed value still clears the inherited language.
+        let mut dst = run_fmt_from(r#"<w:lang w:val="fr-FR"/>"#);
+        apply_run(&mut dst, &run_fmt_from("<w:lang w:val=\"x-\u{212A}\"/>"));
+        assert_eq!(dst.lang, None);
     }
 
     #[test]
