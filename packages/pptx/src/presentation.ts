@@ -108,7 +108,7 @@ import {
   type PptxSlidePoint,
 } from './element-selection';
 import { attachRenderExtents, RecentTableExtents, type TableExtents } from './table-hit-extents';
-import type { TablePaintedExtent } from './renderer';
+import type { TableCellTextColumns, TablePaintedExtent } from './renderer';
 import { publishPptxLayout } from './presentation-layout-events';
 import { yieldToHostTaskQueue } from './worker-task-scheduler';
 import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
@@ -321,6 +321,10 @@ export class PptxPresentation {
   /** Row sizing for every table, set by the model-source loader from the
    *  option that claimed the input (RenderContext.tableRowHeightRule). */
   private _tableRowHeightRule: TableRowHeightRule | undefined;
+  /** Text columns of table cells (RenderContext.tableCellTextColumns): the
+   *  PPTX parser path lays cells out as one column; a model source keeps the
+   *  authored columns. */
+  private _tableCellTextColumns: TableCellTextColumns | undefined = 'single';
   /** Painted table extensions of recently displayed slides (hit testing). */
   private _tableHitExtentsStore?: RecentTableExtents;
 
@@ -1383,6 +1387,7 @@ export class PptxPresentation {
             defaultTextColor: compact.defaultTextColor,
             parsedTextChain: this._parsedTextChain,
             tableRowHeightRule: this._tableRowHeightRule,
+            tableCellTextColumns: this._tableCellTextColumns,
             cjkFallback: this._cjkFallback,
             majorFont: compact.majorFont,
             minorFont: compact.minorFont,

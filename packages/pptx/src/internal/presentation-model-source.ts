@@ -31,6 +31,7 @@ type MutablePresentation = {
   _fonts: readonly FontSourceDescriptor[] | undefined;
   _parsedTextChain: boolean;
   _tableRowHeightRule: TableRowHeightRule | undefined;
+  _tableCellTextColumns: 'single' | undefined;
   _preflight: {
     fontPreloadNames: readonly (string | null)[];
     fontPreloadFacts?: PptxFontDemandFacts;
@@ -117,6 +118,9 @@ export async function loadPptxModelSource(
         // A model source's slides have no proven parsed colour chain.
         state._parsedTextChain = false;
         state._tableRowHeightRule = tableRowHeightRule;
+        // PowerPoint's one-column table cells are a PPTX parser rule: every
+        // model source keeps its cells' authored text columns.
+        state._tableCellTextColumns = undefined;
         warnUnserializableRenderers(opts, mode, renderers);
         const progressive = opts.progressiveLayout ? {
           onProgress: opts.onLayoutProgress,

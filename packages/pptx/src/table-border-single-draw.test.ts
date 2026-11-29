@@ -17,10 +17,10 @@ import type { TableCell, TableElement, TableRow, TextBody } from './types';
 interface StrokeSeg { x1: number; y1: number; x2: number; y2: number; width: number; color: string; }
 interface FillRect { x: number; y: number; width: number; height: number; color: string; }
 
-function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; descent: number; inkAscent?: number; inkDescent?: number; inkFor?: (text: string) => number | undefined } = { ascent: 8, descent: 2 }): { ctx: CanvasRenderingContext2D; strokes: StrokeSeg[]; fills: FillRect[]; texts: Array<{ text: string; y: number; font: string }> } {
+function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; descent: number; inkAscent?: number; inkDescent?: number; inkFor?: (text: string) => number | undefined } = { ascent: 8, descent: 2 }): { ctx: CanvasRenderingContext2D; strokes: StrokeSeg[]; fills: FillRect[]; texts: Array<{ text: string; x: number; y: number; font: string }> } {
   const strokes: StrokeSeg[] = [];
   const fills: FillRect[] = [];
-  const texts: Array<{ text: string; y: number; font: string }> = [];
+  const texts: Array<{ text: string; x: number; y: number; font: string }> = [];
   let cur = { x: 0, y: 0 };
   let pending: { x1: number; y1: number; x2: number; y2: number } | null = null;
   let lineWidth = 1;
@@ -62,7 +62,7 @@ function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; des
       const kerned = text.split('AV').length - 1;
       return { width: (text.length * 0.5 - kerned * 0.25) * sizePx, fontBoundingBoxAscent: fontBox.ascent, fontBoundingBoxDescent: fontBox.descent, actualBoundingBoxAscent: fontBox.inkFor?.(text) ?? fontBox.inkAscent ?? 8, actualBoundingBoxDescent: fontBox.inkDescent ?? 2 } as TextMetrics;
     },
-    fillText(text: string, _x: number, y: number) { texts.push({ text, y, font: String(this.font) }); }, strokeText() {},
+    fillText(text: string, x: number, y: number) { texts.push({ text, x, y, font: String(this.font) }); }, strokeText() {},
     font: '10px sans-serif',
     textAlign: 'left' as CanvasTextAlign,
     textBaseline: 'alphabetic' as CanvasTextBaseline,
@@ -1385,7 +1385,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
   });
 
   it('measures an earlier-rule cell with the earlier sizing input', () => {
-    // A two-column body (numCol=2) keeps the earlier rule. Its runs
+    // A cell of a fixedUnlessSlack table keeps the earlier rule. Its runs
     // alternate an explicit red "A" with a "V " that inherits the cell's
     // red tcTxStyle colour. The earlier rule measured with the black
     // default, so the pairs stay separate segments and do not kern (the
@@ -1396,7 +1396,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       { type: 'text', text: 'V ', fontSize: 20, fontFamily: 'Arial' },
     ]).flat();
     const textBody = {
-      verticalAnchor: 't', numCol: 2, spcCol: 0,
+      verticalAnchor: 't',
       paragraphs: [{
         alignment: 'l', marL: 0, marR: 0, indent: 0,
         spaceBefore: null, spaceAfter: null, spaceLine: null,
@@ -1406,7 +1406,8 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
       wrap: 'square', vert: 'horz', autoFit: 'none',
     } as unknown as TextBody;
-    const t = tableOf([[cell({ textBody, textColor: 'FF0000', borderB: ln() })]], [80 * EMU]);
+    const t = tableOf([[cell({ textBody, textColor: 'FF0000', borderB: ln() })]], [40 * EMU]);
+    t.rowHeightRule = 'fixedUnlessSlack';
     t.height = 200 * EMU; // frame slack: the earlier rule measures the cell
     const strokes = render(t);
     expect(horizontalAt(strokes, 80)).toHaveLength(1);
@@ -1470,20 +1471,133 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(mixed.slice(0, -2).every((merge) => !merge.earlierRule)).toBe(true);
   });
 
-  it('keeps a multi-column cell on the earlier rule, painting into its columns', () => {
-    // numCol=2 flows four 21.6pt lines into two columns of a 54pt row
-    // (two lines and the 7.2pt insets fit one column); a stacked measure
-    // would ask for 93.6pt.
+  // This package's PPTX parser paths set tableCellTextColumns 'single'.
+  const PPTX_PARSER_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableCellTextColumns: 'single' } as const;
+
+  it('lays a multi-column cell of PPTX parser input out as one column at its full width', () => {
+    // numCol=2 is ignored in a PowerPoint table cell (control9 N2): four
+    // 21.6pt lines and the 7.2pt insets grow the 54pt row, which two columns
+    // would fill, to the one-column 93.6pt, every line at the cell's left.
     const textBody = { ...lines(4), numCol: 2 } as TextBody;
     const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
     t.rows[0].height = 54 * EMU;
     t.height = 74 * EMU;
     const { ctx, strokes, texts } = makeRecordingCtx();
-    renderTable(ctx, t, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1 });
-    expect(horizontalAt(strokes, 54)).toHaveLength(1);
-    const y = (text: string) => texts.find((entry) => entry.text === text)?.y;
-    expect(y('l2')).toBe(y('l0'));
-    expect(y('l3')).toBe(y('l1'));
+    renderTable(ctx, t, SCALE, undefined, PPTX_PARSER_RC);
+    expect(horizontalAt(strokes, 54)).toHaveLength(0);
+    expect(horizontalAt(strokes, 93.6)).toHaveLength(1);
+    const at = (text: string) => texts.find((entry) => entry.text === text)!;
+    for (let i = 1; i < 4; i++) {
+      expect(at(`l${i}`).y).toBeGreaterThan(at(`l${i - 1}`).y);
+      expect(at(`l${i}`).x).toBe(at('l0').x);
+    }
+  });
+
+  it('lays a multi-column cell out by source admission, whatever its row rule', () => {
+    // Column layout follows the source that claimed the input, not the
+    // table's row rule. Without tableCellTextColumns (a model source such as
+    // legacyPpt or odp, or a caller model), a numCol=2 cell keeps its
+    // columns under contentGrows and fixedUnlessSlack alike, on the earlier
+    // row rule. PPTX parser input lays it out as one column even in a
+    // fixedUnlessSlack table, whose row (no frame slack) stays at 54pt.
+    const SOURCE_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1 } as const;
+    const variants: [string, Parameters<typeof renderTable>[4], boolean, boolean][] = [
+      ['model source, contentGrows', SOURCE_RC, false, true],
+      ['model source, fixedUnlessSlack', SOURCE_RC, true, true],
+      ['PPTX parser input, fixedUnlessSlack', PPTX_PARSER_RC, true, false],
+    ];
+    for (const [label, rc, fixed, columns] of variants) {
+      const textBody = { ...lines(4), numCol: 2 } as TextBody;
+      const t = tableOf([[cell({ textBody, borderB: ln() })], [cell()]], [2 * COL]);
+      t.rows[0].height = 54 * EMU;
+      t.height = 74 * EMU;
+      if (fixed) t.rowHeightRule = 'fixedUnlessSlack';
+      const { ctx, strokes, texts } = makeRecordingCtx();
+      renderTable(ctx, t, SCALE, undefined, rc);
+      expect(horizontalAt(strokes, 54), label).toHaveLength(1);
+      const at = (text: string) => texts.find((entry) => entry.text === text)!;
+      if (columns) {
+        expect(at('l2').y, label).toBe(at('l0').y);
+        expect(at('l3').y, label).toBe(at('l1').y);
+        expect(at('l2').x, label).toBeGreaterThan(at('l0').x);
+      } else {
+        for (let i = 1; i < 4; i++) {
+          expect(at(`l${i}`).y, label).toBeGreaterThan(at(`l${i - 1}`).y);
+          expect(at(`l${i}`).x, label).toBe(at('l0').x);
+        }
+      }
+    }
+  });
+
+  describe('PowerPoint controls pptx-021 (Windows and Mac) and control9 (Mac)', () => {
+    // Every table: a:tr@h 24pt x3, frame 72pt, zero margins, 20pt text,
+    // exact 24pt leading. Edges are the bottom borders of the three rows.
+    const exact24 = (runs: unknown[], body: Partial<TextBody> = {}): TextBody => ({
+      verticalAnchor: 't',
+      paragraphs: [{
+        alignment: 'l', marL: 0, marR: 0, indent: 0,
+        spaceBefore: null, spaceAfter: null, spaceLine: { type: 'pts', val: 24 },
+        runs, bullet: { type: 'none' }, eaLnBrk: true,
+      }],
+      defaultFontSize: null, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0,
+      wrap: 'square', vert: 'horz', autoFit: 'none',
+      ...body,
+    } as unknown as TextBody);
+    const text = (value: string) => ({ type: 'text', text: value, fontSize: 20, fontFamily: 'Arial' });
+    const renderMiddle = (middle: TextBody, width: number, middleRow = 24) => {
+      const label = exact24([text('X')]);
+      const t = tableOf([
+        [cell({ textBody: label, borderB: ln() })],
+        [cell({ textBody: middle, borderB: ln() })],
+        [cell({ textBody: label, borderB: ln() })],
+      ], [width * EMU]);
+      for (const row of t.rows) row.height = 24 * EMU;
+      t.rows[1].height = middleRow * EMU;
+      t.height = 72 * EMU;
+      const recording = makeRecordingCtx();
+      renderTable(recording.ctx, t, SCALE, undefined, PPTX_PARSER_RC);
+      const edges = recording.strokes
+        .filter((st) => Math.abs(st.y1 - st.y2) < 0.5)
+        .map((st) => Math.floor(st.y1)); // strokes sit on half-pixel centres
+      return { edges, texts: recording.texts };
+    };
+
+    it('grows a numCol="2" cell to its stacked lines: rows 24/48/24 (slide 8, W2)', () => {
+      const middle = exact24([text('c1'), { type: 'break' }, text('c2')], { numCol: 2, spcCol: 6 * EMU } as Partial<TextBody>);
+      const { edges, texts } = renderMiddle(middle, 216);
+      expect(edges).toEqual([24, 72, 96]);
+      // Both lines in the first column, one 24pt line box apart.
+      const c1 = texts.find((entry) => entry.text === 'c1')!;
+      const c2 = texts.find((entry) => entry.text === 'c2')!;
+      expect(c2.y - c1.y).toBeCloseTo(24, 5);
+    });
+
+    it('ignores numCol in a table cell: one column at the full cell width (control9 N1-N4)', () => {
+      const columns = { numCol: 2, spcCol: 0 } as Partial<TextBody>;
+      const four = [text('n1'), { type: 'break' }, text('n2'), { type: 'break' }, text('n3'), { type: 'break' }, text('n4')];
+      // N1 (row 24) and N2 (row 54, which two columns would fill): 24/96/24,
+      // the four lines in one column at the cell's left edge.
+      for (const middleRow of [24, 54]) {
+        const { edges, texts } = renderMiddle(exact24(four, columns), 216, middleRow);
+        expect(edges, `row ${middleRow}`).toEqual([24, 120, 144]);
+        const at = (value: string) => texts.find((entry) => entry.text === value)!;
+        for (const [i, name] of ['n2', 'n3', 'n4'].entries()) {
+          expect(at(name).x, `row ${middleRow} ${name}`).toBe(at('n1').x);
+          expect(at(name).y - at('n1').y, `row ${middleRow} ${name}`).toBeCloseTo(24 * (i + 1), 5);
+        }
+      }
+      // N3 (numCol=2) and N4 (no numCol) in a 3in cell: identical, wrapped
+      // at the full width (mango lemon grape / melon), rows 24/48/24.
+      for (const body of [columns, {}]) {
+        const { edges, texts } = renderMiddle(exact24([text('mango lemon grape melon')], body), 216);
+        expect(edges).toEqual([24, 72, 96]);
+        const painted = texts.filter((entry) => entry.text !== 'X');
+        expect(painted.map((entry) => entry.text.trim())).toEqual(['mango lemon grape', 'melon']);
+        expect(painted[1].x).toBe(painted[0].x);
+      }
+    });
+
   });
 
   it('keeps row-major order for interacting merges on the earlier rule', () => {
