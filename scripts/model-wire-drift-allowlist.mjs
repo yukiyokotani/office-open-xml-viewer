@@ -153,6 +153,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'BodyElement<type=pageBreak>.__pageBreakBefore: missing-in-ts': 'internal channel',
     'BodyElement<type=sectionBreak>.__sectionPlacement: missing-in-ts': 'internal channel',
     'ChartRun<type=chart>.__anchorAcquisition: missing-in-ts': 'internal channel',
+    'ChartRun<type=chart>.__inlinePosition: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__complexFieldBoundaries: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__indentsFromFloats: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__justifiedCompression: missing-in-ts': 'internal channel',
