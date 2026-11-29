@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { NoteOverflowPolicy } from './layout/note-overflow-policy.js';
+import { PendingNoteQueue } from './layout/pending-note-queue.js';
 import {
   anchoredRectangle,
   anchoring,
@@ -895,6 +896,76 @@ describe('upright block table of a vertical section', () => {
         expect(two.flatMap((page) => page.noteIds)).toEqual(Array.from({ length: 31 }, (_, at) => String(at + 1)));
         if (continueFootnotes) two.forEach(expectNotesOnPage);
       }
+    });
+
+    it('moves only the notes a page reaches in the queue of notes that wait to start', () => {
+      // As above, up to 680 rows: the queue of notes that have not started
+      // grows with the table. A page takes the notes it reaches from the
+      // front of the queue and leaves the others where they are, so the
+      // entries moved in the queue grow with the notes, not their square.
+      const { push: pushNote, replacePrefix, entries: allEntries } = PendingNoteQueue.prototype;
+      const moved = (rows: number) => {
+        let entries = 0;
+        const spies = [
+          vi.spyOn(PendingNoteQueue.prototype, 'push').mockImplementation(function (this: PendingNoteQueue<unknown>, note) {
+            entries += 1;
+            return pushNote.call(this, note);
+          }),
+          vi.spyOn(PendingNoteQueue.prototype, 'replacePrefix').mockImplementation(function (this: PendingNoteQueue<unknown>, count, left) {
+            entries += count + left.length;
+            return replacePrefix.call(this, count, left);
+          }),
+          vi.spyOn(PendingNoteQueue.prototype, 'entries').mockImplementation(function (this: PendingNoteQueue<unknown>, snapshot) {
+            const all = allEntries.call(this, snapshot);
+            entries += all.length;
+            return all;
+          }),
+        ];
+        try {
+          const noted = Array.from({ length: rows }, (_, at) => at + 1)
+            .reduce((xml, row) => refer(xml, row, row), widened(table(rows, 40), 430));
+          const pages = layOutNoted('tbRl', [noted], 1,
+            { footnote: paragraph('note').repeat(3), footnoteCount: rows, continueFootnotes: true });
+          expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(3 * rows);
+        } finally {
+          spies.forEach((spy) => spy.mockRestore());
+        }
+        return entries;
+      };
+      const [small, medium, large] = [moved(170), moved(340), moved(680)];
+      expect(small).toBeGreaterThan(0);
+      expect(medium).toBeLessThan(2.3 * small);
+      expect(large).toBeLessThan(2.3 * medium);
+    }, 120_000);
+
+    it.each(['tbRl', 'tbLrV'] as const)('refers once to the note of a header row that repeats on every page (%s)', (direction) => {
+      // A 430 pt-wide table of fifty-five 40 pt rows whose first row is a
+      // header row (w:tblHeader) and refers to the table's one note. The
+      // header repeats on each page of the table, with its reference mark;
+      // the copies refer to no note, so the note prints once, on page 1.
+      const noted = refer(widened(table(55, 40), 430).replace('<w:tr><w:trPr>', '<w:tr><w:trPr><w:tblHeader/>'), 1, 1);
+      const pages = layOutNoted(direction, [noted, P], 1, { footnote: paragraph('note'), continueFootnotes: true });
+      expect(pages.filter((page) => page.tables.length > 0).length).toBeGreaterThan(2);
+      expect(pages.map((page) => page.noteIds)).toEqual([['1'], ...pages.slice(1).map(() => [])]);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps carried table rows a page-wide note area holds without the notice that does not fit (%s)', (direction) => {
+      // Mode 15: a one-column section starts with a 430 pt-wide table that
+      // refers to a note of a paragraph, a table of two 440 pt rows and a
+      // paragraph; the next page starts a two-column section, whose
+      // page-wide note area takes the rows, one a column. A row fits a
+      // column, the continuation notice after it does not: the rows are
+      // kept without the notice, inside the page.
+      const section = '<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
+        + `<w:textDirection w:val="${direction}"/><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr></w:pPr></w:p>`;
+      const pages = layOutNoted(direction, [refer(widened(table(2, 40), 430), 1, 1), section, P], 2, {
+        footnote: paragraph('note') + table(2, 440) + paragraph('note'),
+        continueFootnotes: true, continuationNotice: true, compatibilityMode: 15,
+      });
+      expect(pages[1]!.noteIds.length).toBeGreaterThan(0);
+      pages.forEach(expectNotesOnPage);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(2);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('reserves no room for a continuation notice on a page that cuts no note (%s)', (direction) => {

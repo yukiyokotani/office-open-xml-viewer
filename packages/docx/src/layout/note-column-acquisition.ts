@@ -35,12 +35,24 @@ export function acquireNoteColumnPartition(
     acquired = acquire();
   }
   if (acquired) inspectAcquisition?.(acquired);
-  if (extent !== 'overflow') {
-    const result = acquired ? partition(acquired, reflow ? null : cursor, capacityPt, notice, extent) : null;
-    return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
-  }
-  const result = acquired ? partition(acquired, reflow ? null : cursor, capacityPt, notice)
-    ?? partition(acquired, reflow ? null : cursor, capacityPt, notice, 'overflow') : null;
+  if (!acquired) return null;
+  const from = reflow ? null : cursor;
+  // The notice's room is taken from the capacity (not where the caller
+  // reserved it, or keeps only the minimum).
+  const noticeTakesRoom = notice !== undefined
+    && (extent === undefined || extent === 'largest' || extent === 'overflow');
+  const result = partition(acquired, from, capacityPt, notice, extent === 'overflow' ? undefined : extent)
+    // A part of the note fits the capacity, but none with the continuation
+    // notice (ECMA-376 §17.18.33) after it. A note cut before it on the page
+    // would have left it no room, so the page prints no notice, and a notice
+    // that does not print takes no part in whether the note continues here:
+    // the part is kept without it. A row of a table the note holds is such a
+    // part under note overflow recovery. Every path that places a part of a
+    // carried note comes through here: a page's opening, the page-start band
+    // and each column of a page-wide note area.
+    ?? (noticeTakesRoom ? partition(acquired, from, capacityPt, undefined, extent === 'overflow' ? undefined : extent) : null)
+    // Last, the unit no note area holds, with its full ink.
+    ?? (extent === 'overflow' ? partition(acquired, from, capacityPt, notice, 'overflow') : null);
   return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
 }
 
