@@ -411,10 +411,10 @@ describe('review regressions', () => {
   });
 
   it('counts the grid cells of an empty vertical mark from its vertical single line', () => {
-    // Noto Sans 10pt: a 13.62pt horizontal single line, 13.95pt vertically.
+    // MS Mincho 9pt: an 11.7pt horizontal single line, 12.1pt vertically.
     const text = createTextLayoutService({
-      fonts: createFontResolver([{ requestedFamily: 'Noto Sans', resolvedFamily: 'Noto Sans',
-        source: 'local' as const, resourceIdentity: 'office-local:local("Noto Sans")' }]),
+      fonts: createFontResolver([{ requestedFamily: 'MS Mincho', resolvedFamily: 'MS Mincho',
+        source: 'local' as const, resourceIdentity: 'office-local:local("MS Mincho")' }]),
       measurer: { fingerprint: 'vertical-mark-fixture',
         measure: (request) => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
     });
@@ -422,13 +422,13 @@ describe('review regressions', () => {
       type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
       spaceBefore: 0, spaceAfter: 0, lineSpacing: { rule: 'auto', value: 1, explicit: true },
       numbering: null, tabStops: [], runs: [], widowControl: false,
-      defaultFontSize: 10, defaultFontFamily: 'Noto Sans',
+      defaultFontSize: 9, defaultFontFamily: 'MS Mincho',
     } as unknown as DocParagraph;
     const advance = (vertical: boolean) => paragraphMarkLineMetrics(paragraph, 1,
-      { type: 'lines', linePitchPt: 13.8 }, false, false, makeCtx(), {}, paragraph.lineSpacing, {},
+      { type: 'lines', linePitchPt: 11.9 }, false, false, makeCtx(), {}, paragraph.lineSpacing, {},
       text, undefined, false, 0, true, vertical).advancePx;
-    expect(advance(false)).toBeCloseTo(13.8, 6);
-    expect(advance(true)).toBeCloseTo(27.6, 6);
+    expect(advance(false)).toBeCloseTo(11.9, 6);
+    expect(advance(true)).toBeCloseTo(23.8, 6);
   });
 });
 
