@@ -1179,6 +1179,7 @@ fn evaluated_field_run(
             highlight: run.highlight,
             emphasis_mark: run.emphasis_mark,
             typography_acquisition: run.typography_acquisition,
+            ..docx_model::FieldRun::default()
         }))
     };
     let stored = field.agreeing_result_cp.map(&mut properties).transpose()?;

@@ -15,8 +15,8 @@ beforeAll(async () => {
 
 // Exact authored line heights isolate admission and source ownership. These
 // synthetic glyph metrics are not an Office pagination or font-fidelity oracle.
-// No separator story is authored, so the band is the library's 6pt
-// missing-story policy.
+// Exact 6pt separators keep the note admission boundaries independent of
+// the default separator line metrics.
 const context = {
   font: '10px Arial', letterSpacing: '0px', fontKerning: 'none',
   measureText: (text: string) => ({
@@ -44,10 +44,13 @@ function control(
       + `<w:r>${rPr}<w:t>${prefix}${String(index + 1).padStart(2, '0')}</w:t></w:r>`
       + (index + 1 < count ? '<w:r><w:br/></w:r>' : '')
     )).join('') + '</w:p>';
+  const separator = (role: string, id: number) =>
+    `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr><w:r><w:${role}/></w:r></w:p></w:footnote>`;
   return parse(
     paragraph('P', precedingLines) + paragraph('B', bodyLines, true)
       + `<w:sectPr><w:pgSz w:w="4000" w:h="${precedingLines * 200 + remainingTwips + 400}"/><w:pgMar w:left="200" w:right="200" w:top="200" w:bottom="200"/></w:sectPr>`,
-    noteLines.map((count, index) => `<w:footnote w:id="${index + 1}">${paragraph(`N${index + 1}L`, count)}</w:footnote>`).join(''),
+    separator('separator', -1) + separator('continuationSeparator', 0)
+      + noteLines.map((count, index) => `<w:footnote w:id="${index + 1}">${paragraph(`N${index + 1}L`, count)}</w:footnote>`).join(''),
   );
 }
 
@@ -158,7 +161,7 @@ it('partitions a note at its reference line while the paragraph continues', () =
   const layout = render(control(14));
   // Allocation matches the Word 16.113.3 PUBLIC4 source-open control (two
   // pages, B01 with the note head, B02-B14 with the tail); the two-line head
-  // follows from the library's 6pt missing-story band, not from Word.
+  // follows from the authored 6pt separator band.
   expect(bodyByPage(layout)).toEqual([[sequence('P', 14), '1B01'], [sequence('B', 14).slice(3)]]);
   expect(notesByPage(layout)).toEqual([['N1L01N1L02'], ['N1L03N1L04']]);
   expectConserved(layout, sequence('P', 14) + '1' + sequence('B', 14), [4]);

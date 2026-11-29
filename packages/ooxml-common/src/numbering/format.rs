@@ -23,12 +23,9 @@ pub(super) fn format_counter_bounded(n: u32, format: &str, limit: usize) -> Resu
             "russianLower" => Some(RUSSIAN_LOWER),
             "russianUpper" => Some(RUSSIAN_UPPER),
             "thaiLetters" => Some(THAI_LETTERS),
-            "chosung" => Some(KOREAN_CHOSUNG),
-            "ganada" => Some(KOREAN_GANADA),
             "hindiVowels" => Some(HINDI_VOWELS),
             "hindiConsonants" => Some(HINDI_CONSONANTS),
             "aiueoFullWidth" => Some(KATAKANA_FULLWIDTH),
-            "aiueo" => Some(KATAKANA_HALFWIDTH),
             _ => None,
         };
         let expanded_bytes = if let Some(glyphs) = alphabet {
@@ -95,13 +92,14 @@ pub fn format_counter(n: u32, format: &str) -> String {
         "russianLower" => repeat_alphabet(n, RUSSIAN_LOWER),
         "russianUpper" => repeat_alphabet(n, RUSSIAN_UPPER),
         "thaiLetters" => repeat_alphabet(n, THAI_LETTERS),
-        "chosung" => repeat_alphabet(n, KOREAN_CHOSUNG),
-        "ganada" => repeat_alphabet(n, KOREAN_GANADA),
         "hindiVowels" => repeat_alphabet(n, HINDI_VOWELS),
         "hindiConsonants" => repeat_alphabet(n, HINDI_CONSONANTS),
-        // Katakana a-i-u-e-o sequences (repeat scheme, like the letter alphabets).
+        // [MS-OI29500] §2.1.548 (f): full-width Katakana repeats.
         "aiueoFullWidth" => repeat_alphabet(n, KATAKANA_FULLWIDTH),
-        "aiueo" => repeat_alphabet(n, KATAKANA_HALFWIDTH),
+        // [MS-OI29500] §2.1.548 (c), (r), (u): restart at the first glyph.
+        "aiueo" => alphabet_glyph(n, KATAKANA_HALFWIDTH).into(),
+        "chosung" => alphabet_glyph(n, KOREAN_CHOSUNG).into(),
+        "ganada" => alphabet_glyph(n, KOREAN_GANADA).into(),
         // Enclosed decimals (bounded set → decimal fallback past the range).
         "decimalEnclosedCircle" => to_enclosed_circle(n),
         // Hebrew: positional gematria / alphabet-with-ת-suffix (NOT repeat).
@@ -255,10 +253,12 @@ const HINDI_CONSONANTS: &[&str] = &[
 /// SAME glyph once per full N subtracted (not base-N). Mirrors the TS
 /// `repeatAlphabet`.
 fn repeat_alphabet(n: u32, glyphs: &[&str]) -> String {
-    let size = glyphs.len() as u32;
-    let repeats = (n - 1) / size + 1;
-    let glyph = glyphs[((n - 1) % size) as usize];
-    glyph.repeat(repeats as usize)
+    let repeats = (n - 1) / glyphs.len() as u32 + 1;
+    alphabet_glyph(n, glyphs).repeat(repeats as usize)
+}
+
+fn alphabet_glyph<'a>(n: u32, glyphs: &[&'a str]) -> &'a str {
+    glyphs[((n - 1) % glyphs.len() as u32) as usize]
 }
 
 // §17.18.59 aiueoFullWidth "AIUEO Order Full-Width Katakana" — the full-width
@@ -550,12 +550,9 @@ mod budget_tests {
             "russianLower",
             "russianUpper",
             "thaiLetters",
-            "chosung",
-            "ganada",
             "hindiVowels",
             "hindiConsonants",
             "aiueoFullWidth",
-            "aiueo",
             "hebrew2",
         ] {
             assert!(
@@ -572,6 +569,19 @@ mod budget_tests {
                     assert!(format_counter_bounded(n, format, expected.len() - 1).is_err());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cycling_alphabets_consume_only_one_glyph_of_the_byte_budget() {
+        for (format, n, expected) in [
+            ("chosung", 16, "ㄴ"),
+            ("ganada", 29, "가"),
+            ("aiueo", 48, "ｲ"),
+            ("aiueo", u32::MAX, "ｻ"),
+        ] {
+            assert_eq!(format_counter_bounded(n, format, 3), Ok(expected.into()));
+            assert!(format_counter_bounded(n, format, 2).is_err());
         }
     }
 

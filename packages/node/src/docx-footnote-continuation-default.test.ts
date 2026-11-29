@@ -11,8 +11,9 @@ import { storedZip } from './test-ooxml-package.ts';
 // - an authored DOCX package through the parser and production layout;
 // - a claimed model source serving a self-authored model (no parser WASM).
 // Both inputs are the same exact-line arithmetic: five 10pt filler lines, B01
-// opened by reference 1 with text after it, a four-line note, 80pt body, no
-// separator story (6pt band). Continued: 60 + 6 + one note line = 76 keeps
+// opened by reference 1 with text after it, a four-line note, and an 80pt body.
+// The authored DOCX sets an exact 6pt separator line to match the model source's
+// 6pt fallback band independently of font metrics. Continued: 60 + 6 + 10 = 76 keeps
 // note-0; beside B01. Whole: 60 + 46 > 80, so B01 and the note go to page 2.
 
 const factory: NodeCanvasFactory = {
@@ -43,7 +44,9 @@ const authoredDocx = () => storedZip({
 }${paragraph(`<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>${text('B01')}`)
 }<w:sectPr><w:pgSz w:w="4000" w:h="2000"/><w:pgMar w:top="200" w:right="200" w:bottom="200" w:left="200" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   'word/footnotes.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:footnotes xmlns:w="${W}"><w:footnote w:id="1">${
+<w:footnotes xmlns:w="${W}">
+<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>
+<w:footnote w:id="1">${
   Array.from({ length: 4 }, (_, index) => paragraph(text(`note-${index};`))).join('')
 }</w:footnote></w:footnotes>`,
 });
