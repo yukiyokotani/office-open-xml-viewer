@@ -4088,7 +4088,7 @@ function planMeasuredLines(
   numberingPlan?: RetainedNumberingPlan,
   textService?: import('./text.js').TextLayoutService,
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  verticalPageFrame = false,
+  flow: Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'nonHorizontalContainerFlow'> = {},
   compat: DocxCompatProfile = DEFAULT_DOCX_COMPAT_PROFILE,
   paragraphMarkShapeInput?: NumberingMarkerShapeInput,
   /** Owner section's counter-turn for upright inline graphics. */
@@ -4098,6 +4098,7 @@ function planMeasuredLines(
   underlineOverSide = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
+  const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
   // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
   // authored paragraph eligibility before continuation/keep-next slicing removes
   // border edges. Include CT_PBdr's between/bar rules even when no edge is painted in
@@ -4150,7 +4151,8 @@ function planMeasuredLines(
     const specified = specifiedParagraph
       ? specifiedTextLineMetrics(raw, context, paragraph, compat, verticalPageFrame,
           paragraphMarkShapeInput,
-          markerAscentPt === undefined ? undefined : Math.max(markerAscentPt, raw.ascent) + raw.descent)
+          markerAscentPt === undefined ? undefined : Math.max(markerAscentPt, raw.ascent) + raw.descent,
+          nonHorizontalContainerFlow)
       : null;
     // WORD_INLINE_OBJECT_EXACT_LINE: an exact line holding an inline picture,
     // chart or drawing shape keeps the same four-fifths baseline; the object
@@ -4158,12 +4160,14 @@ function planMeasuredLines(
     // lowering it, and a DrawingML picture or chart is clipped to the line
     // box. Clipping belongs to the line class, whichever rule (ruby, text or
     // object) selected the baseline.
-    const exactTextLine = exactWordLineBoxes && raw.wrapAffected !== true
+    const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
+      && (!verticalPageFrame || flow.verticalCJK === true)
+      && raw.wrapAffected !== true
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
-      wrapOrigin: verticalPageFrame ? raw.topY !== undefined : raw.wrapAffected === true,
+      wrapOrigin: verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true,
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
         && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
     });
@@ -4184,7 +4188,7 @@ function planMeasuredLines(
       && context.lineSpacing.value >= 12 && context.lineSpacing.value <= 30
       && compat.specifiedTextLineBoxMode15 && !context.lineGrid.active
       && raw.topY === undefined && measuredRubyLine(raw);
-    const exactBaselinePt = exactObjectClass || measuredExactRubyLine || exactTextLine
+    const exactBaselinePt = exactTextLine || (!specified && (exactObjectClass || measuredExactRubyLine))
       ? exactLineBaselinePt : undefined;
     // In a vertical section the upright object hangs from the exact line's
     // top instead of standing on its baseline.
@@ -6027,6 +6031,16 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
+  const paragraphEnvironment: ParagraphMeasurementEnvironment = verticalMode
+    ? {
+        ...options.environment,
+        nonHorizontalContainerFlow: true,
+        // WORD_VERTICAL_LINE_CENTRED_BOX: the quarter-turned frame's lines.
+        ...(!stackedWordArt && {
+          verticalFrameLines: verticalMode === 'eaVert' || verticalMode === 'mongolianVert' ? 'upright' : 'rotated',
+        }),
+      }
+    : options.environment;
   const contentBounds: LayoutRect = verticalMode ? {
     xPt: -rect.heightPt / 2,
     yPt: -rect.widthPt / 2,
@@ -6167,11 +6181,7 @@ export function acquireShapeTextBoxLayout(
         ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
       },
       measurer: options.measurer,
-      // WORD_VERTICAL_LINE_CENTRED_BOX: the quarter-turned frame's lines.
-      environment: verticalMode && !stackedWordArt
-        ? { ...options.environment,
-          verticalFrameLines: verticalMode === 'eaVert' || verticalMode === 'mongolianVert' ? 'upright' : 'rotated' }
-        : options.environment,
+      environment: paragraphEnvironment,
       exclusions: [],
     });
     yPt += child.advancePt - child.spacing.afterPt;
@@ -6882,7 +6892,10 @@ function paragraphAcquisitionKey(
       environment.nativeUnitMinimumBandPt === undefined ? null
         : layoutServices?.text.acquireProjectableNativeUnits !== undefined,
       environment.verticalCJK ?? null,
-      lineOnly ? null : environment.verticalPageFrame ?? null,
+      // Frame direction affects measured mark lines and exact-line allocation too.
+      environment.verticalPageFrame ?? null,
+      environment.nonHorizontalContainerFlow ?? null,
+      environment.verticalFrameLines ?? null,
       // The profile owns acquired kerning, justified-compression, manual-break
       // expansion (decimal order model) and numbering-indent decisions.
       docxCompatProfileKey(compatOf(environment)),
@@ -7634,7 +7647,7 @@ function projectAcquiredParagraphLines(
     measured, paragraph, paragraphXPt, availableWidthPt, options.source, options.id, planningContext,
     occurrences, numberingPlan, options.environment.layoutServices?.text,
     options.environment.verticalGlyphMeasurement,
-    options.environment.verticalPageFrame,
+    options.environment,
     compatOf(options.environment),
     options.environment.paragraphMarkShapeInput,
     uprightResourceOrientation(

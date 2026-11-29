@@ -25,9 +25,13 @@ interface Options {
   rowSpacing?: boolean; nested?: boolean; header?: boolean; floating?: boolean;
   repeatedHeader?: boolean; bodyLines?: number;
   spacingScope?: 'row' | 'exception' | 'style';
-  vertical?: boolean; long?: boolean; texts?: string[]; pageHeight?: number; rightBorderColor?: string;
+  cellTextDirection?: string; pageField?: boolean; long?: boolean; texts?: string[]; pageHeight?: number; rightBorderColor?: string;
 }
-const para = (text: string, allowOrphans = false) => `<w:p><w:pPr>${allowOrphans ? '<w:widowControl w:val="0"/>' : ''}<w:spacing w:before="0" w:after="0" w:line="368" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const para = (text: string, allowOrphans = false, pageField = false) => {
+  const run = `<w:r><w:t>${text}</w:t></w:r>`;
+  const content = pageField ? `<w:fldSimple w:instr="PAGE">${run}</w:fldSimple>` : run;
+  return `<w:p><w:pPr>${allowOrphans ? '<w:widowControl w:val="0"/>' : ''}<w:spacing w:before="0" w:after="0" w:line="368" w:lineRule="exact"/></w:pPr>${content}</w:p>`;
+};
 function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
   const widths = o.widths ?? [2000, 2000, 2000];
   const border = (side: string, size = o.border ?? 24) => `<w:${side} w:val="${size ? 'single' : 'nil'}" w:sz="${size}" w:color="${side === 'right' ? o.rightBorderColor ?? '000000' : '000000'}"/>`;
@@ -45,11 +49,12 @@ function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
       : o.spacingScope === 'exception' ? `<w:tblPrEx><w:tblCellSpacing w:w="${o.spacing ?? 200}" w:type="dxa"/></w:tblPrEx>` : '')
     + widths.flatMap((_width, col) => o.span && col === 1 ? [] : [`<w:tc><w:tcPr><w:tcW w:w="${o.auto ? 0 : o.span && col === 0 ? widths[0]! + widths[1]! : widths[col]}" w:type="${o.auto ? 'auto' : 'dxa'}"/>`
       + `${o.span && col === 0 ? '<w:gridSpan w:val="2"/>' : ''}${o.verticalMerge && col === 0 ? `<w:vMerge${row === 0 ? ' w:val="restart"' : ''}/>` : ''}`
-      + `${o.cellBorder && col === 0 ? `<w:tcBorders>${border('left')}</w:tcBorders>` : ''}${o.vertical ? '<w:textDirection w:val="tbRl"/>' : ''}`
+      + `${o.cellBorder && col === 0 ? `<w:tcBorders>${border('left')}</w:tcBorders>` : ''}`
+      + (o.cellTextDirection ? `<w:textDirection w:val="${o.cellTextDirection}"/>` : '')
       + `</w:tcPr>${para(row === 1 && o.bodyLines !== undefined
         ? Array(o.bodyLines).fill('Q').join('</w:t><w:br/><w:t>')
         : o.texts?.[col] ?? (o.long ? 'w '.repeat(100) : ['Q', 'bb', 'ccc'][col] ?? 'Q'),
-      row === 1 && o.bodyLines !== undefined)}</w:tc>`]).join('') + '</w:tr>').join('');
+      row === 1 && o.bodyLines !== undefined, o.pageField)}</w:tc>`]).join('') + '</w:tr>').join('');
   const table = `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows}</w:tbl>`;
   const outer = `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>${table}${para('end')}</w:tc></w:tr></w:tbl>`;
   const mode = o.mode === undefined ? 15 : o.mode;
@@ -253,9 +258,33 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
   });
   it('pins placement and preserves table geometry in unmeasured spacing classes', () => {
     expectPlacementFingerprints([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
-      { header: true }, { floating: true }, { vertical: true }, { verticalMerge: true }],
-      'c5fb8806c18bc3c6adc972e8033eae1ad26015c06a63f8d4ad0b7408fbc2187e',
+      { header: true }, { floating: true }, { cellTextDirection: 'tbRl' }, { verticalMerge: true }],
+      'd5656d11b4fedc97408e2d65ead27aa8e924b20c5f8517d84f465508292f5b92',
       'd86046802617b881c874cd45f834fa53477b22bd985d0cf5f3d3111ed7050220');
+  });
+  it.each([
+    ['tbRl', (18.4 - 10) / 2 + 8],
+    ['btLr', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2], // The upright frame has a symmetric line box.
+    ['lrTbV', 18.4 * 0.8], // This direction currently lays out horizontally.
+  ])('keeps the exact-line baseline appropriate for a %s cell', (cellTextDirection, offset) => {
+    const table = geometry({ cellTextDirection });
+    const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
+    if (paragraph.kind !== 'paragraph') throw new Error('Expected cell paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.advancePt).toBeCloseTo(18.4, 8);
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
+  });
+  it.each([
+    ['tbRl', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2],
+  ])('keeps the %s exact-line baseline when resolving a PAGE field', (cellTextDirection, offset) => {
+    const table = geometry({ cellTextDirection, pageField: true });
+    const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
+    if (paragraph.kind !== 'paragraph') throw new Error('Expected cell paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.placements).toContainEqual(expect.objectContaining({ kind: 'text', text: '1' }));
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
   });
   it.each(['row', 'exception'] as const)('pins placement and preserves table geometry with uniform %s spacing', (spacingScope) => {
     expect(geometry({ spacingScope }).flowBounds.heightPt).toBeCloseTo(66.8, 8);

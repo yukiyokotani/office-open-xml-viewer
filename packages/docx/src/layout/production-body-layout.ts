@@ -290,8 +290,8 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell) => ({
-        ...verticalCellStory(withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell)), cell),
+      createCellState: (state, contentWidthPt, cell, verticalMode) => ({
+        ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         contentX: 0,
         contentW: contentWidthPt,
         y: 0,
@@ -2950,6 +2950,7 @@ function reacquireBodyTableBlock(
     ...withTableCellStory(
       tableCellOwnerState(state),
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
+      request.verticalCellMode,
     ),
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
@@ -4420,17 +4421,4 @@ function markLineWrapped(
   return layout.exclusions.length > 0 && wordGridLeadingWrapExclusionOverlaps(
     layout, measured.contentStartYPt, measured.contentEndYPt,
   );
-}
-
-/** WORD_VERTICAL_LINE_CENTRED_BOX: a cell whose §17.4.72 textDirection turns
- * its content (the cells table acquisition rotates: no nested table) sets its
- * lines in a vertical frame. */
-function verticalCellStory<State extends { readonly storyContext?: StoryContext }>(
-  state: State,
-  cell: Readonly<{ textDirection?: string | null; content: readonly { readonly type: string }[] }>,
-): State {
-  const turned = cell.textDirection === 'tbRl' || cell.textDirection === 'btLr' || cell.textDirection === 'tbRlV';
-  if (!turned || !state.storyContext || cell.content.some((element) => element.type === 'table')) return state;
-  return { ...state, storyContext: { ...state.storyContext,
-    verticalCell: cell.textDirection === 'tbRlV' ? 'upright' : 'rotated' } };
 }

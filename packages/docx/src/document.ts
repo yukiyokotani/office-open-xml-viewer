@@ -53,6 +53,8 @@ import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type Docx
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
 import { admitDocxNativeRouteLines, measureDocxNativeRouteLines } from './native-route-line-metrics.js';
+import { producerDocumentSettings } from './parser-model.js';
+import { documentReferenceFontFormat } from './reference-font-line-metrics.js';
 import { buildBookmarkPageMap } from './bookmark-nav';
 import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from './font-plan.js';
 import type { DocxOfficeFontPresence } from './font-demand-plan.js';
@@ -737,10 +739,11 @@ export class DocxDocument {
       // waits for every font. The sentinels stay with this document (they
       // judge glyph ownership during layout) and are released by destroy().
       const measuringDocument = doc;
+      const nativeRouteFormat = doc._document ? documentReferenceFontFormat(producerDocumentSettings(doc._document)) : null;
       const nativeRoutesPending = doc._mode === 'main' && doc._document && doc._source
         ? measureDocxNativeRouteLines(nativeRouteLineRequests(doc._source, doc._document, {
             fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
-          }), true).then((measured) => {
+          }), true, nativeRouteFormat).then((measured) => {
             if (measuringDocument._nativeRouteFacesReleased) {
               unloadOfficeFontFallbacks(measured.faces);
               return null;
@@ -830,7 +833,7 @@ export class DocxDocument {
           ...serviceOptions,
           servedFaceLines,
           nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
-            ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
+            ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet(), nativeRouteFormat)
             : undefined,
         });
         const services = runtime.services;
@@ -1259,7 +1262,7 @@ export class DocxDocument {
     }
     if (res.type === 'measureNativeRouteLines') {
       // Measured and released here: this realm does not lay out in worker mode.
-      void measureDocxNativeRouteLines(res.requests, false)
+      void measureDocxNativeRouteLines(res.requests, false, res.format)
         .then(measured => measured.lines, () => res.requests.map(() => null))
         .then(lines => {
           if (res.forId !== this._parseRequestId) return;

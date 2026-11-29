@@ -52,6 +52,7 @@ import type {
   TableCellBlockInput,
   TableCellLayout,
   TableCellLayoutInput,
+  TableCellVerticalMode,
   TableLayout,
   TableLayoutInput,
   TableRowLayout,
@@ -128,6 +129,7 @@ export interface PageDependentTableBlockRequest {
   readonly ownership: TableFragmentOwnership;
   readonly page: TableFragmentPageContext;
   readonly acquired: ParagraphLayout | TableLayout;
+  readonly verticalCellMode?: TableCellVerticalMode;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -608,6 +610,7 @@ function rowForOccurrence(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
             }),
           }
         : block),
@@ -1134,6 +1137,7 @@ function rowPagePlacement(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1547,6 +1551,7 @@ function finalFrameRow(
             ownership,
             page: context.page,
             acquired: block.layout,
+            ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };

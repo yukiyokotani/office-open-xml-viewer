@@ -58,8 +58,8 @@ export function specifiedTextParagraphIsHomogeneous(paragraph: ParagraphLayoutSo
  * source and authored name come from the resolver, never CSS-name inference.
  * The existing authored-reference predicate admits installed Office local()
  * tuples, not application-provided SFNT resources registered as local faces.
- * This gate covers atLeast and grid auto=1 lines; exact lines of every class
- * are WORD_EXACT_LINE_BASELINE. */
+ * This gate covers atLeast and grid auto=1 lines. Turned containers also
+ * retain its earlier homogeneous exact-line partition. */
 export function specifiedTextLineMetrics(
   line: LayoutLine,
   context: ParagraphLayoutContext,
@@ -69,12 +69,13 @@ export function specifiedTextLineMetrics(
   markShape?: NumberingMarkerShapeInput,
   /** Normal box of a first line a taller numbering marker raised. */
   markerRaisedNormalPt?: number,
+  nonHorizontalContainerFlow = false,
 ): Readonly<{ advancePt: number; baselineOffsetPt: number }> | null {
   const spacing = context.lineSpacing;
   if (!compat.specifiedTextLineBoxMode || vertical || context.hasRuby
     || spacing?.explicit !== true || spacing.value <= 0
-    // Exact lines of every class take WORD_EXACT_LINE_BASELINE.
     || (spacing.rule !== 'atLeast'
+      && !(nonHorizontalContainerFlow && spacing.rule === 'exact' && spacing.value >= 12 && spacing.value <= 30)
       && !(spacing.rule === 'auto' && spacing.value === 1))) return null;
   // No-grid auto=1 diagnostics already agree with the established normal-box
   // path. Only the measured whole-cell grid diagnostic needs this override.
@@ -152,6 +153,9 @@ export function specifiedTextLineMetrics(
     // and another producer's documents carry neither.
     : referenceFontLineMetrics(authoredFamily, 400, 'normal', 'word', 'docx');
   if (!profile) return null;
+  if (spacing.rule === 'exact') {
+    return { advancePt: spacing.value, baselineOffsetPt: spacing.value * 4 / 5 };
+  }
   return wordSpecifiedTextLineMetrics({
     rule: spacing.rule,
     value: spacing.value,
