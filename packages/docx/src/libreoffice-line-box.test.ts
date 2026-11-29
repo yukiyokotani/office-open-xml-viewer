@@ -195,7 +195,7 @@ describe('LIBREOFFICE_FONT_LINE_BOX', () => {
     const [word] = pages([para([run('Fixed')], exact30)]);
     expect(word![0]!.baselinePt).toBeCloseTo(20 + 24, 6);
     // A LibreOffice-producer line without its own fixed-line placement
-    // (`__lineExtraAbove`, as for vertical ODT pages) keeps the centred box.
+    // (`__lineExtraAbove`, as for vertical LibreOffice pages) keeps the centred box.
     const [other] = pages([para([run('Fixed')], exact30)], LIBREOFFICE);
     expect(other![0]!.advancePt).toBe(30);
     expect(other![0]!.baselinePt).toBeCloseTo(20 + (30 - 12) / 2 + 9.6, 6);
