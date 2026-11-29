@@ -56,6 +56,20 @@ import type { SequenceLanguageRange } from './text-sequence.js';
  *   kerned at its word boundaries and painted (lang inherit) exactly as the
  *   same text without languages. A join requesting one language is proved
  *   once over the whole unit, admitted or withheld as one.
+ * - a cursively joined word that crosses an applied-language seam carries
+ *   no Canvas language. Canvas shapes one string in one `lang`, so a split
+ *   at a seam between two letters that join (Unicode Joining_Type: the
+ *   nearest non-transparent character before the seam joins on its
+ *   following side, D, L or the join-causing C that includes ZWJ, and the
+ *   nearest after it on its preceding side, D, R or C; ZWNJ and other
+ *   non-joining characters break the join) would paint them unjoined.
+ *   Where only the applied language differs across the seam (same slot,
+ *   scope and route), the whole word (that run of text between whitespace)
+ *   is withheld (the gate is in layout/text.ts, after the coverage proof):
+ *   it is one span, shaped, broken, measured and painted (lang inherit)
+ *   exactly as the same text without languages. Seams that cut no join
+ *   (Devanagari conjuncts, combining marks, variation selectors, ALEF
+ *   before a letter) keep their languages.
  *
  * Every function returns at once for a segment without stretches (all text
  * of a document without languages).
