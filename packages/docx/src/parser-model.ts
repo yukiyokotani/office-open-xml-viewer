@@ -105,6 +105,7 @@ import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './lay
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
 import type { DocumentTypographySettingsInput } from './layout-context.js';
 import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragraph-visibility.js';
+import { collectBodyFrameGroups } from './layout/frame.js';
 import {
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
@@ -1098,7 +1099,7 @@ export function publicAnchorBridge(
   });
 }
 
-function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
+function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1129,7 +1130,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
-    pageBreakBefore: paragraph.pageBreakBefore === true,
+    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true,
     keepLines: paragraph.keepLines === true,
     keepNext: paragraph.keepNext === true,
     widowControl: paragraph.widowControl !== false,
@@ -1202,6 +1203,7 @@ function bodyLayoutSequenceInput(
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
 ): readonly BodyLayoutSequenceEntryFor<AcquiredBodySectionReference>[] {
   let bodyIndex = 0;
+  let frameGroups: ReturnType<typeof collectBodyFrameGroups<DocParagraph>> | undefined;
   return Object.freeze(Array.from(normalizeAdjacentTables(adjacentTableSequenceEntries(body)), (entry) => {
     if (entry.kind === 'adjacent-table-group') {
       const firstIndex = bodyIndex;
@@ -1222,7 +1224,16 @@ function bodyLayoutSequenceInput(
     bodyIndex += 1;
     if (element.type === 'paragraph') {
       if (!isSwallowedHiddenBodyParagraph(element)) {
-        return Object.freeze({ kind: 'body-block' as const, block: acquiredBodyParagraph(element, source) });
+        // Only the first laid-out member can start the shared frame on a new page.
+        const group = element.framePr && element.pageBreakBefore
+          ? (frameGroups ??= collectBodyFrameGroups<DocParagraph>(
+              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph),
+            )).get(element)
+          : undefined;
+        return Object.freeze({
+          kind: 'body-block' as const,
+          block: acquiredBodyParagraph(element, source, !group || element === group.owner),
+        });
       }
       // Facts only: whether the hidden paragraph's pageBreakBefore
       // (§17.3.1.23) still applies is decided by

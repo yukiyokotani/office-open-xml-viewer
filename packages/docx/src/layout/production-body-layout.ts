@@ -1137,8 +1137,8 @@ function layoutBodyStory(
   let previousParagraph: LayoutParagraphBlock | null = preceding?.type === 'paragraph' ? preceding : null;
   // ECMA-376 §17.3.1.11 frames are story-local: adjacent paragraphs with
   // identical framePr form one frame anchored to the next non-frame
-  // paragraph of the same story (headers and footers included).
-  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks);
+  // paragraph of the same story. Every story paragraph above gets a block.
+  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks, () => true);
   const storyFrameAcquisitions = new Map<
     BodyFrameGroup<LayoutParagraphBlock>,
     Readonly<{
@@ -1755,7 +1755,7 @@ function measureBodyParagraphEntry(
             ]),
           }
         : {}),
-      ...(!absoluteVertical
+      ...(!absoluteVertical && paragraph === frameGroup.owner
         ? {
             relocationBlockExtentPt: Math.max(0, box.y + box.h - request.location.cursorPt.yPt),
           }
