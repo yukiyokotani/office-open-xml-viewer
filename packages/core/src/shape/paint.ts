@@ -294,10 +294,13 @@ function resolveFillImpl(
       let dx = Math.cos(rad);
       let dy = Math.sin(rad);
       if (fill.scaled === true) {
-        // §20.1.8.41: (cos x, sin x) becomes (w cos x, h sin x)
-        // before normalization.
-        dx *= tileW;
-        dy *= tileH;
+        // §20.1.8.41: the angle is authored in a unit square that is then
+        // stretched to the fill rectangle, so the iso-colour lines scale with
+        // the frame and the direction follows the inverse transpose,
+        // (cos x / w, sin x / h). PowerPoint's axial shading in a control PDF
+        // matches this reading, not (w cos x, h sin x).
+        dx = tileW > 0 ? dx / tileW : 0;
+        dy = tileH > 0 ? dy / tileH : 0;
         const magnitude = Math.hypot(dx, dy);
         if (magnitude > 0) {
           dx /= magnitude;
