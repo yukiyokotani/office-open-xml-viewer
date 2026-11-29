@@ -1845,10 +1845,9 @@ function measureBodyParagraphEntry(
     ...(measured.markOnly
       ? {
           markOnLineGrid,
-          // A wrapped mark keeps its complete cell, as plain text does
-          // (a float elsewhere on the page does not wrap it), and so does
-          // every mark of a model source whose grid lines take whole cells
-          // (`plainLineBoxes`, LibreOffice).
+          // Mode 15 retains page-edge grid relief for wrapped marks. Earlier
+          // modes keep the full cell when an exclusion overlaps the mark.
+          // Sources using `plainLineBoxes` always keep the full cell.
           markGridAfterLeadingPt: (state.layoutSettings.compat.gridEdgeBesideFloatKeepsRelief
             || !markLineWrapped(layout, measured))
             && services.text?.plainLineBoxes !== true
@@ -4437,8 +4436,7 @@ function effCellMargins(
   });
 }
 
-/** An empty mark keeps its whole grid cell when a wrap exclusion overlaps
- * its line cell (WORD_GRID_LINE_CONTENT_FIT_ADMISSION). */
+/** Whether a wrap exclusion overlaps the empty mark's grid line cell. */
 function markLineWrapped(
   layout: ParagraphLayout,
   measured: Readonly<{ contentStartYPt: number; contentEndYPt: number }>,

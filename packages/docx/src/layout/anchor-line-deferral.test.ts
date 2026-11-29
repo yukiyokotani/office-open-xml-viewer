@@ -76,6 +76,9 @@ type Paragraph = Readonly<{
   keepNext?: boolean;
   keepLines?: boolean;
   widowControl?: boolean;
+  /** Ends this section and specifies how the section after it starts. */
+  sectionAfter?: 'continuous' | 'nextColumn';
+  columnBreakAfter?: boolean;
   /** An automatic single line (§17.3.1.33) instead of the exact 24pt line. */
   auto?: boolean;
 }>;
@@ -118,7 +121,15 @@ function docx(
   /** A §17.6.5 lines grid with this pitch (pt). */
   gridPitchPt?: number,
 ): Uint8Array {
+  const sectionProperties = (startType: Paragraph['sectionAfter']) => '<w:sectPr>'
+    + (startType ? `<w:type w:val="${startType}"/>` : '')
+    + '<w:pgSz w:w="12240" w:h="15840"/>'
+    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    + (columns > 1 ? `<w:cols w:num="${columns}" w:space="480"/>` : '<w:cols w:space="720"/>')
+    + (gridPitchPt === undefined ? '' : `<w:docGrid w:type="lines" w:linePitch="${Math.round(gridPitchPt * 20)}"/>`)
+    + '</w:sectPr>';
   let nextId = 1;
+  let sectionStartType: Paragraph['sectionAfter'];
   const body = Array.from({ length: paragraphCount }, (_, index) => {
     const spec = special[index] ?? {};
     const label = `P${String(index).padStart(3, '0')}`;
@@ -132,14 +143,18 @@ function docx(
       text,
       ...anchors.filter(([anchorLine]) => anchorLine === line).map(([, xml]) => xml),
     ]).join('');
+    const sectionEnd = spec.sectionAfter ? sectionProperties(sectionStartType) : '';
+    sectionStartType = spec.sectionAfter ?? sectionStartType;
     return '<w:p><w:pPr>' + (spec.keepNext ? '<w:keepNext/>' : '')
       + (spec.keepLines ? '<w:keepLines/>' : '')
       + `<w:widowControl w:val="${spec.widowControl ? 1 : 0}"/>`
       // On a grid, automatic single lines snap to one cell each.
       + (gridPitchPt === undefined && spec.auto !== true
-        ? '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>'
-        : '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>')
-      + `${runs}</w:p>`;
+        ? '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/>'
+        : '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>')
+      + `${sectionEnd}</w:pPr>${runs}`
+      + (spec.columnBreakAfter ? '<w:r><w:br w:type="column"/></w:r>' : '')
+      + '</w:p>';
   }).join('');
   const document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -148,11 +163,7 @@ function docx(
     + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
     + 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'
     + body
-    + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
-    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
-    + (columns > 1 ? `<w:cols w:num="${columns}" w:space="480"/>` : '<w:cols w:space="720"/>')
-    + (gridPitchPt === undefined ? '' : `<w:docGrid w:type="lines" w:linePitch="${Math.round(gridPitchPt * 20)}"/>`)
-    + '</w:sectPr></w:body></w:document>';
+    + sectionProperties(sectionStartType) + '</w:body></w:document>';
   return storeZip(new Map([
     ['[Content_Types].xml', encoder.encode('<?xml version="1.0" encoding="UTF-8"?>'
       + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -715,6 +726,34 @@ describe('WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL', () => {
     expect(at(15, 2).get('P001')).toMatchObject({ page: 2, yPt: 72, xPt: 72 });
     // Mode 14 keeps the following paragraph beside the overhanging float.
     expect(at(14).get('P001')).toMatchObject({ page: 1, yPt: 96, xPt: 172 });
+  });
+  it.each([
+    { sectionAfter: 'continuous', columns: 1, widthPt: 100 },
+    { sectionAfter: 'nextColumn', columns: 2, widthPt: 450 },
+  ] as const)('starts a $sectionAfter section on a new page when the preceding line keeps a crossing float',
+    ({ sectionAfter, columns, widthPt }) => {
+      // The float ends at 753pt, beyond the 720pt body bottom. The wider
+      // float also crosses into the second column.
+      const result = layout(docx(4, {
+        0: { sectionAfter, anchors: [
+          { wrap: 'square', relativeFrom: 'paragraph', yPt: 1, widthPt, heightPt: 680 },
+        ] },
+      }, columns, 15, 24));
+      const placed = lines(result);
+      expect(pictures(result).get(0)).toEqual([{ page: 1, xPt: 72, yPt: 73 }]);
+      expect(placed.get('P000')).toMatchObject({ page: 1, xPt: 72 });
+      expect(placed.get('P001')).toMatchObject({ page: 2, xPt: 72, yPt: 72 });
+      expect(placed.get('P002')?.page).toBe(2);
+      expect(placed.get('P003')?.page).toBe(2);
+    });
+  it('starts the next page at a column break after a line that keeps a crossing float', () => {
+    const result = layout(docx(2, {
+      0: { columnBreakAfter: true, anchors: [
+        { wrap: 'square', relativeFrom: 'paragraph', yPt: 1, widthPt: 450, heightPt: 680 },
+      ] },
+    }, 2, 15, 24));
+    expect(pictures(result).get(0)).toEqual([{ page: 1, xPt: 72, yPt: 73 }]);
+    expect(lines(result).get('P001')).toMatchObject({ page: 2, xPt: 72 });
   });
 });
 

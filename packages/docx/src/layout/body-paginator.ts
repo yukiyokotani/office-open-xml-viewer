@@ -2662,6 +2662,7 @@ function* paginateBodyPassSteps(
   let replayIncomingNotes = false;
   for (;;) {
     try {
+      let keptHostFloatEndsPage = false;
       if (replayIncomingNotes) {
         replayIncomingNotes = false;
         placePendingFootnoteContinuations();
@@ -2701,9 +2702,12 @@ function* paginateBodyPassSteps(
       previousParagraph = null;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       yield* commitTransition(
-        applyAuthoredBreak(state.flow, entry.break, entry.parity),
+        keptHostFloatEndsPage
+          ? advanceToPage(state.flow, state.flow.section, 'explicit-break')
+          : applyAuthoredBreak(state.flow, entry.break, entry.parity),
         entryIndex + 1,
       );
+      keptHostFloatEndsPage = false;
       standaloneHardPageStartEntryIndex = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
@@ -2730,12 +2734,13 @@ function* paginateBodyPassSteps(
       }, incomingWritingMode);
       // §17.6.20 changes the logical page frame; one physical page cannot own
       // section regions whose logical axes use different writing modes.
-      const effectiveStartType = entry.section.startType === 'continuous'
+      const continuousFrameChanges = entry.section.startType === 'continuous'
         && (currentWritingMode !== incomingWritingMode
           || currentPhysical.widthPt !== incomingPhysical.widthPt
-          || currentPhysical.heightPt !== incomingPhysical.heightPt)
-        ? 'nextPage'
-        : entry.section.startType;
+          || currentPhysical.heightPt !== incomingPhysical.heightPt);
+      const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
+        ? 'nextPage' : entry.section.startType;
+      keptHostFloatEndsPage = false;
       const incomingInterval = pageBodyInterval(
         entry.section,
         state.flow.pageIndex,
@@ -3376,8 +3381,12 @@ function* paginateBodyPassSteps(
         let nextIndex = entryIndex + 1;
         while (input.sequence[nextIndex]?.kind === 'consume-source') nextIndex += 1;
         const next = input.sequence[nextIndex];
-        // An authored break or a new section ends the region anyway.
-        if (next?.kind === 'body-block' || next?.kind === 'adjacent-table-group') {
+        if ((next?.kind === 'begin-section'
+          && (next.section.startType === 'continuous' || next.section.startType === 'nextColumn'))
+          || (next?.kind === 'authored-break' && next.break === 'column')) {
+          // Let the boundary open the next page in a single transition.
+          keptHostFloatEndsPage = true;
+        } else if (next?.kind === 'body-block' || next?.kind === 'adjacent-table-group') {
           yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex + 1);
         }
       }
