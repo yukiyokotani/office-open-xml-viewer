@@ -30,8 +30,6 @@ import {
   docxNativeRouteRequests,
   measureDocxNativeRouteLines,
 } from './native-route-line-metrics.js';
-import { producerDocumentSettings } from './parser-model.js';
-import { documentReferenceFontFormat } from './reference-font-line-metrics.js';
 import {
   isLayoutSourceStore,
   type LayoutSourceStore,
@@ -106,10 +104,9 @@ export async function prepareMainThreadNativeRouteMetrics(
   model: DocxDocumentModel,
   options: Readonly<{ fontSubstitutes?: readonly FontSubstitution[]; cjkFallback?: CjkLang }> = {},
 ): Promise<{ nativeRouteMetrics?: Record<string, NativeRouteLineMetric>; faces: FontFace[] }> {
-  const format = documentReferenceFontFormat(producerDocumentSettings(model));
-  const measured = await measureDocxNativeRouteLines(nativeRouteLineRequests(input, model, options), true, format);
+  const measured = await measureDocxNativeRouteLines(nativeRouteLineRequests(input, model, options), true);
   return measured.faces.length > 0
-    ? { nativeRouteMetrics: admitDocxNativeRouteLines(measured.lines, activeFontSet(), format), faces: measured.faces }
+    ? { nativeRouteMetrics: admitDocxNativeRouteLines(measured.lines, activeFontSet()), faces: measured.faces }
     : { faces: [] };
 }
 

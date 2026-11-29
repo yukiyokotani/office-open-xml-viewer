@@ -12,7 +12,6 @@ import { docxRenderedTextUsages } from './document-content.js';
 import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
-import type { DocxReferenceFormat } from './reference-font-line-metrics.js';
 
 /**
  * Line geometry of an absent authored face (LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX).
@@ -41,8 +40,8 @@ import type { DocxReferenceFormat } from './reference-font-line-metrics.js';
  * unclassified families and generic keywords (an unnamed face) decline for the
  * same reason. A declined route keeps the v0.88 Canvas-box behaviour.
  */
-export function docxNativeRoutePrimaryAdmitted(primaryFamily: string, format: DocxReferenceFormat): boolean {
-  const profiles = findReferenceFontMetrics(primaryFamily, { format: format ?? undefined });
+export function docxNativeRoutePrimaryAdmitted(primaryFamily: string): boolean {
+  const profiles = findReferenceFontMetrics(primaryFamily);
   return profiles.length > 0 && profiles.every((profile) => profile.farEastCodePage === false);
 }
 
@@ -102,7 +101,6 @@ export function docxNativeRouteRequests(
 export async function measureDocxNativeRouteLines(
   requests: readonly NativeRouteLineRequest[],
   retainSentinels: boolean,
-  format: DocxReferenceFormat,
 ): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
@@ -110,9 +108,7 @@ export async function measureDocxNativeRouteLines(
   if (!faces) return { lines: requests.map(() => null), faces: [] };
   let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   try {
-    if (requests.length > 0 && owner.body) {
-      lines = measureNativeRouteNormalLines(requests, owner, (family) => docxNativeRoutePrimaryAdmitted(family, format));
-    }
+    if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, docxNativeRoutePrimaryAdmitted);
   } catch { /* Declined: Canvas boxes remain. */ }
   if (retainSentinels) return { lines, faces };
   unloadOfficeFontFallbacks(faces);
@@ -127,10 +123,9 @@ export async function measureDocxNativeRouteLines(
 export function admitDocxNativeRouteLines(
   lines: readonly (NativeRouteNormalLine | null)[],
   fontSet: FontFaceSet | null,
-  format: DocxReferenceFormat,
 ): Record<string, NativeRouteLineMetric> {
   const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null
-    && docxNativeRoutePrimaryAdmitted(line.primaryFamily, format));
+    && docxNativeRoutePrimaryAdmitted(line.primaryFamily));
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();

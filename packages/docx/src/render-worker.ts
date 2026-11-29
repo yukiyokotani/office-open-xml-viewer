@@ -10,8 +10,6 @@ import {
   type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { admitDocxNativeRouteLines } from './native-route-line-metrics.js';
-import { producerDocumentSettings } from './parser-model.js';
-import { documentReferenceFontFormat } from './reference-font-line-metrics.js';
 import { normalizeDocxParserError } from './internal/parser-errors.js';
 import type { LayoutDiagnostic } from './layout/types.js';
 /**
@@ -426,7 +424,6 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       }
       const source = adapted.source;
       const model = adapted.document;
-      const nativeRouteFormat = documentReferenceFontFormat(producerDocumentSettings(model));
       const requestedReviewIndexInput = {
         comments: model.comments ?? [],
         revisions: model.revisions ?? [],
@@ -444,7 +441,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       const pendingNativeRouteLines = nativeRouteRequests.length > 0
         ? new Promise<(NativeRouteNormalLine | null)[]>(resolve => {
             nativeRouteMeasurements.set(id, resolve);
-            post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests, format: nativeRouteFormat });
+            post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests });
           })
         : Promise.resolve([]);
       try {
@@ -526,7 +523,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         const nativeRouteLines = await pendingNativeRouteLines;
         officeFaces = [...officeFaces, ...nativeSentinels];
         if (nativeRouteLines.some(Boolean)) {
-          nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet(), nativeRouteFormat);
+          nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet());
         }
         // A fatally unparseable document loads its error page here (#2248).
         const errorPage = errorPageLayoutReady(source);
