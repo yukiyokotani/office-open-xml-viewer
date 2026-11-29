@@ -2286,19 +2286,36 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // face, different named fallback lists) carry the language as one span
     // only where that route's named families draw the joined text too.
     // Withheld languages (and text without languages) merge as before.
-    const joinedLanguageDraws = (previous: ResolvedGroup, group: ResolvedGroup, lang: string | undefined) =>
-      lang === undefined || previous.font.route.fingerprint === group.font.route.fingerprint
-      || input.measurer.namedFamiliesDraw?.({
-        text: request.verticalForms ? withVerticalForms(previous.text + group.text) : previous.text + group.text,
-        fontRoute: previous.font.route, weight: previous.font.weight, style: previous.font.style,
-      }) === true;
+    // The accepted prefix is already proven on the retained route; only the
+    // seam cluster (the previous span's last grapheme cluster, whose boundary
+    // the join can change) and the incoming text are put to its oracle.
+    const joinedLanguageDraws = appliedLanguage === undefined ? undefined
+      : (previous: ResolvedGroup, group: ResolvedGroup, lang: string | undefined) => {
+        if (lang === undefined || previous.font.route.fingerprint === group.font.route.fingerprint) return true;
+        let tail = previous.text;
+        if (previous.text.length === previous.end - previous.start) {
+          let seam = previous.start;
+          for (let index = graphemeBoundaries.length - 1; index >= 0; index -= 1) {
+            const boundary = graphemeBoundaries[index]!;
+            if (boundary >= previous.end) continue;
+            if (boundary > seam) seam = boundary;
+            break;
+          }
+          tail = previous.text.slice(seam - previous.start);
+        }
+        const probe = tail + group.text;
+        return input.measurer.namedFamiliesDraw?.({
+          text: request.verticalForms ? withVerticalForms(probe) : probe,
+          fontRoute: previous.font.route, weight: previous.font.weight, style: previous.font.style,
+        }) === true;
+      };
     const merged: ResolvedGroup[] = [];
     for (const group of ranged) {
       const previous = merged.at(-1);
       if (previous && previous.substituteScript && group.substituteScript
         && sameEffectiveFace(previous.font, group.font)
         && appliedLanguage?.(previous) === appliedLanguage?.(group)
-        && (appliedLanguage === undefined || joinedLanguageDraws(previous, group, appliedLanguage(previous)))) {
+        && (joinedLanguageDraws === undefined || joinedLanguageDraws(previous, group, appliedLanguage!(previous)))) {
         merged[merged.length - 1] = crossing
           ? { ...previous, text: previous.text + group.text, end: group.end, range: group.range }
           : { ...previous, text: previous.text + group.text, end: group.end };

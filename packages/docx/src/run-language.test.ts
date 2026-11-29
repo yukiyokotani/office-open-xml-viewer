@@ -619,6 +619,36 @@ describe('text service: language ranges of one text sequence', () => {
     expect(spans[0]!.fontRoute.familyList).toContain('"Named A"');
   });
 
+  it('certifies only the seam cluster and incoming text at each scoped cross-route merge', () => {
+    const visited = (repeats: number) => {
+      let units = 0;
+      const scoped = createTextLayoutService({
+        fonts: createFontResolver([
+          { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+          { requestedFamily: 'Scoped B', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        ], {
+          scriptScopedFamilies: {
+            'scoped a': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+            'scoped b': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] },
+          },
+          nativeFamilyLists: { 'Scoped A': '"Named A", serif', 'Scoped B': '"Named B", serif' },
+        }),
+        measurer: { fingerprint: 'scoped-routes-linear',
+          namedFamiliesDraw: ({ text }) => { units += text.length; return true; },
+          measure: request => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+      });
+      const spans = scoped.shape({
+        text: '\u0628\u{10EC3}'.repeat(repeats), fontSizePt: 10, clusterGeometry: false as const,
+        fonts: { ascii: 'Scoped A', eastAsia: 'Scoped B' }, language: 'ar', eastAsiaLanguage: 'ar',
+      }).spans;
+      expect(spans.map(span => span.fontRoute.lang)).toEqual(['ar']);
+      return units;
+    };
+    const small = visited(256);
+    const large = visited(1024);
+    expect(large).toBeLessThanOrEqual(small * 4 + 16);
+  });
+
   it('resolves faces over the contiguous text whose regional inputs agree, whatever w:val seams it crosses', () => {
     // Regional fallback is chosen for text containing Han. A w:val seam
     // between か and 漢 (one w:eastAsia) must not resolve か without the Han
