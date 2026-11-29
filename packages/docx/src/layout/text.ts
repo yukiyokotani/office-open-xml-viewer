@@ -699,6 +699,21 @@ export function textShapeRequestNamesLanguage(request: Readonly<TextShapeRequest
     || request.canvasEastAsiaLanguage !== undefined || request.languageRanges !== undefined;
 }
 
+/** `request` with every §17.3.2.20 Canvas language withheld but its
+ * face-selection inputs kept: the regional w:eastAsia of the request (and of
+ * each of its language ranges) still selects faces and hinted slots. */
+function textShapeRequestWithoutCanvasLanguage(request: Readonly<TextShapeRequest>): TextShapeRequest {
+  const withheld = <T extends Readonly<TextShapeLanguageFields>>(fields: T) => ({
+    ...fields, language: undefined, complexScriptLanguage: undefined, scriptClassLanguage: undefined,
+    canvasEastAsiaLanguage: fields.eastAsiaLanguage !== undefined ? null : undefined,
+  });
+  return {
+    ...withheld(request),
+    canvasLanguagePin: undefined,
+    ...(request.languageRanges ? { languageRanges: request.languageRanges.map(withheld) } : {}),
+  };
+}
+
 /** Index of the entry of `ranges` (ascending `end`) holding `offset`; the
  * last entry at or past the final end. */
 export function languageRangeIndex(ranges: readonly Readonly<{ end: number }>[], offset: number): number {
@@ -1389,6 +1404,13 @@ export function textScopeScanStats(service: TextLayoutService): Readonly<{ scans
 }
 
 let faceHanTables = 0;
+let seamBoundaryVisits = 0;
+
+/** Internal resource diagnostic: grapheme boundaries the scoped cross-route
+ * merge seam lookup has advanced over, by all text services. */
+export function textSeamBoundaryVisitCount(): number {
+  return seamBoundaryVisits;
+}
 
 /** Internal resource diagnostic: per-group Han tables built, by all text
  * services, for text crossing language ranges (none for any other text). */
@@ -1855,7 +1877,16 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     sourceScopeKey(request: Readonly<TextShapeRequest>): string | undefined {
       if (!SCOPE_SLOTS.some(slot => input.fonts.scopedSubstituteScript?.(
         requestedFamily(request, slot), request.weight, request.style))) return undefined;
-      const spans = service.shape({ ...request, measure: false, clusterGeometry: false }).spans;
+      // The key is the language-free route. §17.3.2.20 languages reach
+      // Canvas only in piece shaping, which decides them per applied-language
+      // stretch; admitting one here (from text whose final shaping may
+      // withhold it) would make a language seam a sequence boundary, and so a
+      // segmentation and line-break fact. The regional w:eastAsia stays: it
+      // selects faces and hinted slots (§17.3.2.26) as in piece shaping.
+      // (Field reads first: a request naming no language shapes as is.)
+      const languageFree = request.canvasLanguagePin === undefined && !textShapeRequestNamesLanguage(request)
+        ? request : textShapeRequestWithoutCanvasLanguage(request);
+      const spans = service.shape({ ...languageFree, measure: false, clusterGeometry: false }).spans;
       const keys = [...new Set(spans.map(span => JSON.stringify([
         span.fontRoute.fingerprint, span.substituteScope,
       ])))];
@@ -2289,21 +2320,20 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // The accepted prefix is already proven on the retained route; only the
     // seam cluster (the previous span's last grapheme cluster, whose boundary
     // the join can change) and the incoming text are put to its oracle.
+    // Spans are contiguous slices of the request text and merge in order,
+    // so the seam (previous.end) only moves forward: one boundary cursor
+    // advances with it, and the whole lookup visits each boundary once.
+    let seamCursor = 0;
     const joinedLanguageDraws = appliedLanguage === undefined ? undefined
       : (previous: ResolvedGroup, group: ResolvedGroup, lang: string | undefined) => {
         if (lang === undefined || previous.font.route.fingerprint === group.font.route.fingerprint) return true;
-        let tail = previous.text;
-        if (previous.text.length === previous.end - previous.start) {
-          let seam = previous.start;
-          for (let index = graphemeBoundaries.length - 1; index >= 0; index -= 1) {
-            const boundary = graphemeBoundaries[index]!;
-            if (boundary >= previous.end) continue;
-            if (boundary > seam) seam = boundary;
-            break;
-          }
-          tail = previous.text.slice(seam - previous.start);
+        // graphemeBoundaries[seamCursor] is the last boundary before the seam.
+        while (seamCursor + 1 < graphemeBoundaries.length && graphemeBoundaries[seamCursor + 1]! < previous.end) {
+          seamCursor += 1;
+          seamBoundaryVisits += 1;
         }
-        const probe = tail + group.text;
+        const seam = Math.max(previous.start, graphemeBoundaries[seamCursor]!);
+        const probe = request.text.slice(seam, group.end);
         return input.measurer.namedFamiliesDraw?.({
           text: request.verticalForms ? withVerticalForms(probe) : probe,
           fontRoute: previous.font.route, weight: previous.font.weight, style: previous.font.style,

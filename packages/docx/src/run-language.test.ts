@@ -111,9 +111,9 @@ import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { runOverlayMeasure } from './run-overlay-measure.js';
-import { canvasLanguageTag, contextualPrefixReader, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textFaceHanTableCount, textScopeScanStats, type GlyphMeasureRequest, type TextShapeRequest, type TextShapeSpan } from './layout/text.js';
+import { canvasLanguageTag, contextualPrefixReader, createTextLayoutService, rubyGuideShapeRequest, sliceTextShapeRequest, textFaceHanTableCount, textScopeScanStats, textSeamBoundaryVisitCount, type GlyphMeasureRequest, type TextShapeRequest, type TextShapeSpan } from './layout/text.js';
 import { renderDocumentToCanvas } from './renderer.js';
-import { buildSegments } from './line-layout.js';
+import { buildSegments, layoutLines } from './line-layout.js';
 import { joinedPieceRequest, stretchSeaBreaks } from './line-breaker/language-parts.js';
 import { canvasFontRouteWithLanguage, type CanvasFontRoute } from '@silurus/ooxml-core';
 import type { BodyElement, DocParagraph, DocxDocumentModel, DocxTextRun, NumberingInfo, SectionProps } from './types';
@@ -622,6 +622,7 @@ describe('text service: language ranges of one text sequence', () => {
   it('certifies only the seam cluster and incoming text at each scoped cross-route merge', () => {
     const visited = (repeats: number) => {
       let units = 0;
+      const boundariesBefore = textSeamBoundaryVisitCount();
       const scoped = createTextLayoutService({
         fonts: createFontResolver([
           { requestedFamily: 'Scoped A', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
@@ -642,11 +643,14 @@ describe('text service: language ranges of one text sequence', () => {
         fonts: { ascii: 'Scoped A', eastAsia: 'Scoped B' }, language: 'ar', eastAsiaLanguage: 'ar',
       }).spans;
       expect(spans.map(span => span.fontRoute.lang)).toEqual(['ar']);
-      return units;
+      return { units, boundaries: textSeamBoundaryVisitCount() - boundariesBefore };
     };
     const small = visited(256);
     const large = visited(1024);
-    expect(large).toBeLessThanOrEqual(small * 4 + 16);
+    expect(large.units).toBeLessThanOrEqual(small.units * 4 + 16);
+    // The seam lookup advances one cursor: boundary visits grow linearly too.
+    expect(small.boundaries).toBeGreaterThan(0);
+    expect(large.boundaries).toBeLessThanOrEqual(small.boundaries * 4 + 16);
   });
 
   it('resolves faces over the contiguous text whose regional inputs agree, whatever w:val seams it crosses', () => {
@@ -835,6 +839,35 @@ describe('linear and allocation-free paths around language ranges', () => {
       languageRanges: [{ end: 1, language: 'en-us' }, { end: 3, language: 'fr-fr' }] });
     expect(tagged.length).toBeGreaterThan(0);
     expect(tagged.every(record => 'range' in record)).toBe(true);
+  });
+
+  it('keys a scoped sequence by its language-free route: w:eastAsia withheld at shaping changes no line', () => {
+    // Named families draw U+10EC3 but not U+10EC4, so a Canvas language
+    // admitted per run would give the two runs different routes. The East
+    // Asian axis is automatic (§17.3.2.20): final shaping applies no
+    // language, and the scope preflight must not either.
+    const lines = (extra: Record<string, unknown>) => {
+      const scoped = createTextLayoutService({
+        fonts: createFontResolver([
+          { requestedFamily: 'Scoped Face', resolvedFamily: 'Arabic Substitute', source: 'substitute', script: 'arabic' },
+        ], { scriptScopedFamilies: { 'scoped face': { script: 'arabic', substituteFamilies: ['Arabic Substitute'] } } }),
+        measurer: { fingerprint: 'scoped-preflight', namedFamiliesDraw: ({ text }) => !text.includes('\u{10EC4}'),
+          measure: request => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
+      });
+      const runs = [
+        layoutRun('\u{10EC3}'.repeat(3), { fontFamily: 'Scoped Face', fontFamilyEastAsia: 'Scoped Face', ...extra }),
+        layoutRun('\u{10EC4}'.repeat(4), { fontFamily: 'Scoped Face', fontFamilyEastAsia: 'Scoped Face', ...extra }),
+      ] as unknown as Runs;
+      const env = environment(scoped);
+      const ctx = { font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
+        measureText: (text: string) => ({ width: [...text].length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+          actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) } as unknown as CanvasRenderingContext2D;
+      return layoutLines(ctx, buildSegments(runs, env), 18, 0, 1).map(line => [...line.segments
+        .map(segment => ('text' in segment ? segment.text : '')).join('')].length);
+    };
+    const untagged = lines({});
+    expect(untagged).toEqual([3, 3, 1]);
+    expect(lines({ lang: 'ar-sa', langEastAsia: 'ar-sa', langEastAsiaAutomatic: true })).toEqual(untagged);
   });
 
   it('scans a hinted scoped sequence once when every token lies inside one language range', () => {

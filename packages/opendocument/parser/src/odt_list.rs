@@ -1061,13 +1061,13 @@ impl<'a> Reader<'a> {
             properties.size *= relative;
         }
         // The label's class language. The marker is one run with one font and
-        // placement (unchanged), so per-range languages are not represented:
-        // where its characters fall in several Table 22 classes naming
-        // different languages (`項1г`: Asian ja-JP, Latin sr-RS), it carries
-        // no class language (the empty "names none" fact), as a mixed-class
-        // ruby base does; where every class names the same language (compared
-        // case-insensitively) or the label is of one class, that language
-        // stays. Classification is `own_text_language`'s (digits are Latin).
+        // placement (unchanged), so per-range languages are not represented.
+        // Labels spanning several Table 22 classes whose class languages
+        // differ (`項1г`: Asian ja-JP, Latin sr-RS) carry none (the empty
+        // "names none" fact); classes naming the same canonical language
+        // (compared case-insensitively) keep it, matching the ruby-base rule.
+        // A label of one class keeps its class language. Classification is
+        // `own_text_language`'s (digits are Latin).
         let label_language = if properties.names_language {
             self.own_text_language(contexts, context, &label.text, class, &mut HashMap::new())?
         } else {
