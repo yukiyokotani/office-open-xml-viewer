@@ -79,10 +79,11 @@ impl NumberingTemplate {
         mut format_at: impl FnMut(u8) -> &'a str,
     ) -> Result<String, CounterError> {
         let mut output = String::new();
+        let limit = marker_byte_limit();
         for part in &self.parts {
             match part {
                 TemplatePart::Literal(value) => {
-                    if value.len() > marker_byte_limit().saturating_sub(output.len()) {
+                    if value.len() > limit.saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(value);
@@ -91,10 +92,10 @@ impl NumberingTemplate {
                     let value = format::format_counter_bounded(
                         value_at(*level),
                         format_at(*level),
-                        marker_byte_limit(),
+                        limit,
                     )
                     .map_err(|()| CounterError::OutputTooLarge)?;
-                    if value.len() > marker_byte_limit().saturating_sub(output.len()) {
+                    if value.len() > limit.saturating_sub(output.len()) {
                         return Err(CounterError::OutputTooLarge);
                     }
                     output.push_str(&value);
@@ -276,17 +277,14 @@ where
         mut start_at: impl FnMut(u32) -> u32,
         effective_level: impl FnMut(u32) -> Option<LevelFacts<'a>>,
     ) -> String {
+        let limit = marker_byte_limit();
         self.resolve_text_with_formatter(
             identity,
             level,
             counter,
             effective_level,
             |index, live, format| {
-                format::format_counter_within(
-                    live.unwrap_or_else(|| start_at(index)),
-                    format,
-                    marker_byte_limit(),
-                )
+                format::format_counter_within(live.unwrap_or_else(|| start_at(index)), format, limit)
             },
         )
     }
@@ -308,6 +306,7 @@ where
             return format!("{counter}.");
         };
         let mut text = current.text.to_owned();
+        let limit = marker_byte_limit() as u64;
         let mut highest = Some(level);
         while let Some(ancestor) = highest.and_then(|hi| deepest_placeholder(&text, hi)) {
             let live = if ancestor == level {
@@ -339,9 +338,8 @@ where
             // value in a repeating alphabet (`w:start`/`w:startOverride` are
             // uncapped ST_DecimalNumber values) or a level text repeating one
             // placeholder many times would otherwise multiply into gigabytes.
-            // Crossing marker_byte_limit() fails the parse with a typed hard-limit
+            // Crossing the marker byte limit fails the parse with a typed hard-limit
             // violation rather than truncating the marker.
-            let limit = marker_byte_limit() as u64;
             // A counter whose own rendering already exceeds the budget is
             // reported as one byte over it (its exact size is never built).
             let observed = match &rendered {
@@ -366,11 +364,11 @@ where
         }
         // Literal level text without placeholders never enters the loop; the
         // retained marker obeys the same ceiling.
-        if text.len() > marker_byte_limit() {
+        if text.len() as u64 > limit {
             let _ = crate::resource::observe_hard_limit(
                 crate::resource::HardResourceLimitKind::NumberingMarkerBytes,
                 None,
-                marker_byte_limit() as u64,
+                limit,
                 text.len() as u64,
             );
             return String::new();

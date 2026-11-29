@@ -147,6 +147,8 @@ struct Capture {
 pub(crate) struct DocumentBodyProjector<R: BufRead> {
     reader: BoundedXmlReader<R>,
     reporter: Option<PackageLimitReporter>,
+    context_limit: usize,
+    block_xml_limit: usize,
     renderable_chartex_rids: Rc<HashSet<String>>,
     frames: Vec<ElementFrame>,
     depth: usize,
@@ -177,6 +179,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 "document body",
             ),
             reporter,
+            context_limit: HardResourceLimitKind::XmlContextBytes
+                .limit_usize(STREAMED_XML_CONTEXT_BYTES),
+            block_xml_limit: HardResourceLimitKind::DocxBodyBlockXmlBytes
+                .limit_usize(HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize),
             renderable_chartex_rids,
             frames: Vec::new(),
             depth: 0,
@@ -215,8 +221,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let context = NamespaceContext::derive(
                         &start,
                         &inherited,
-                        HardResourceLimitKind::XmlContextBytes
-                            .limit_usize(STREAMED_XML_CONTEXT_BYTES),
+                        self.context_limit,
                         "document body",
                     )
                     .map_err(|error| {
@@ -274,8 +279,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let context = NamespaceContext::derive(
                         &empty,
                         &inherited,
-                        HardResourceLimitKind::XmlContextBytes
-                            .limit_usize(STREAMED_XML_CONTEXT_BYTES),
+                        self.context_limit,
                         "document body",
                     )
                     .map_err(|error| {
@@ -751,7 +755,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             element,
             &inherited,
             context,
-            HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
+            self.context_limit,
             "document",
         )
         .map_err(|error| self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes))?;
@@ -997,8 +1001,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 mce: (!opaque).then_some((scope, &docx_understands_namespace)),
                 empty,
             },
-            HardResourceLimitKind::DocxBodyBlockXmlBytes
-                .limit_usize(HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize),
+            self.block_xml_limit,
         );
         if matches!(result, Err(BoundedXmlError::Limit { .. })) && self.discard_overflowing_choice()
         {
@@ -1020,7 +1023,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             choice,
             context,
             &docx_understands_namespace,
-            HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
+            self.context_limit,
             "document",
         )
         .map_err(|error| self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes))?;
@@ -1037,7 +1040,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         docx_understands_namespace(namespace)
                             || ooxml_common::chart::is_chartex_capability_namespace(namespace)
                     },
-                    HardResourceLimitKind::XmlContextBytes.limit_usize(STREAMED_XML_CONTEXT_BYTES),
+                    self.context_limit,
                     "document",
                 )
                 .map_err(|error| {
@@ -1285,8 +1288,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let projected = bounded_xml::projected_event_bytes(&event);
         let would_overflow = self.capture.as_ref().is_some_and(|capture| {
             capture.xml.len().saturating_add(projected)
-                > HardResourceLimitKind::DocxBodyBlockXmlBytes
-                    .limit_usize(HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize)
+                > self.block_xml_limit
         });
         if would_overflow && self.discard_overflowing_choice() {
             return Ok(());
@@ -1299,8 +1301,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             &mut capture.xml,
             &event,
             0,
-            HardResourceLimitKind::DocxBodyBlockXmlBytes
-                .limit_usize(HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize),
+            self.block_xml_limit,
             "document body block",
         )
         .map_err(|error| {

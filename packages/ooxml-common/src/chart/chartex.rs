@@ -436,6 +436,7 @@ pub(super) fn parse_chartex_series_labels(
         })
         .count();
     let mut overrides = Vec::with_capacity(override_count);
+    let point_limit = chart_cache_points_limit();
     for label in labels
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "dataLabel")
@@ -450,7 +451,7 @@ pub(super) fn parse_chartex_series_labels(
         // pre-order hierarchy node. It may legitimately exceed `value_count`
         // for treemap/sunburst, but it must never resize a sparse color vector
         // from an XML attribute (e.g. idx=4294967295).
-        if index >= chart_cache_points_limit() {
+        if index >= point_limit {
             continue;
         }
         let tx_pr = child(label, "txPr");
@@ -546,7 +547,7 @@ pub(super) fn parse_chartex_series_labels(
         };
         if usize::try_from(idx)
             .ok()
-            .is_none_or(|index| index >= chart_cache_points_limit())
+            .is_none_or(|index| index >= point_limit)
         {
             continue;
         }
@@ -728,15 +729,15 @@ impl ChartexBuild {
     }
 }
 
-#[derive(Default)]
 struct ChartexRetainedCheckpoint {
+    byte_limit: u64,
     violation: Option<u64>,
 }
 
 impl ChartexRetainedCheckpoint {
     fn observe_series(&mut self, series: &impl RetainedBytes) -> bool {
         let retained = series.heap_bytes();
-        if retained > chartex_bytes_limit() {
+        if retained > self.byte_limit {
             self.violation = Some(retained);
             false
         } else {
@@ -796,6 +797,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .unwrap_or(0)
     }
 
+    let byte_limit = chartex_bytes_limit();
     let mut lower = 0u64;
     let series_count = root
         .descendants()
@@ -803,7 +805,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         .count() as u64;
     lower = lower
         .saturating_add(series_count.saturating_mul(std::mem::size_of::<ChartSeries>() as u64));
-    if lower > chartex_bytes_limit() {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let box_series_count = root
@@ -819,13 +821,14 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .saturating_mul(box_series_count)
             .saturating_mul(std::mem::size_of::<String>() as u64),
     );
-    if lower > chartex_bytes_limit() {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let data_nodes = root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "data")
         .collect::<Vec<_>>();
+    let element_limit = chartex_elements_limit();
     for series in root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "series")
@@ -844,7 +847,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             node.is_element() && matches!(node.tag_name().name(), "numDim" | "strDim")
         }) {
             let width = dimension_width(dimension);
-            if width > chartex_elements_limit() {
+            if width > element_limit {
                 return Err(ChartexPreparseViolation::Elements(width));
             }
             let element = if dimension.tag_name().name() == "numDim" {
@@ -897,7 +900,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         );
     }
     lower = lower.saturating_add(inherited_run_strings.saturating_mul(series_count.max(1)));
-    if lower > chartex_bytes_limit() {
+    if lower > byte_limit {
         Err(ChartexPreparseViolation::Bytes(lower))
     } else {
         Ok(lower)
@@ -913,7 +916,10 @@ pub(super) fn build_chartex_canonical(
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
 ) -> ChartexBuild {
-    let mut checkpoint = ChartexRetainedCheckpoint::default();
+    let mut checkpoint = ChartexRetainedCheckpoint {
+        byte_limit: chartex_bytes_limit(),
+        violation: None,
+    };
     let mut projection = ChartexProjection::default();
     let canonical = ChartexCanonical {
         model: parse_chartex_impl(

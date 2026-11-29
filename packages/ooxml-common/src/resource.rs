@@ -253,9 +253,11 @@ impl HardResourceLimitKind {
 }
 
 /// Keep limits representable by both wasm32 and the JavaScript wire format.
+const MAX_SCALED_INTERNAL_LIMIT: u64 = u32::MAX as u64;
+
 fn scale_internal_limit(base: u64, scale: u32) -> u64 {
     base.saturating_mul(u64::from(scale))
-        .min(u64::from(u32::MAX))
+        .min(MAX_SCALED_INTERNAL_LIMIT)
 }
 
 impl HardResourceLimitKind {
@@ -648,7 +650,7 @@ impl GovernorState {
                     // freeze known crossings at the first byte beyond the cap.
                     observed: crossing.observed.min(crossing.limit.saturating_add(1)),
                     configurable: crossing.configurable,
-                    scalable: crossing.scalable,
+                    scalable: crossing.scalable && crossing.limit < MAX_SCALED_INTERNAL_LIMIT,
                     usage: self.usage.for_wire(),
                 },
             },
@@ -964,7 +966,7 @@ fn archive_entry_ceiling(policy: ResourcePolicy) -> (u64, bool, bool) {
     (
         limit,
         configurable,
-        !configurable && scaled <= ARCHIVE_ENTRY_REPRESENTATION_BYTES,
+        !configurable && scaled < ARCHIVE_ENTRY_REPRESENTATION_BYTES,
     )
 }
 
@@ -1075,6 +1077,51 @@ mod tests {
     #[test]
     fn internal_limit_scale_saturates_before_clamping() {
         assert_eq!(scale_internal_limit(u64::MAX, 1024), u32::MAX as u64);
+    }
+
+    #[test]
+    fn saturated_archive_total_is_not_scalable() {
+        let governor =
+            ResourceGovernor::from_wasm_with_scale(OoxmlFormat::Docx, Some(0), Some(0), None, Some(4));
+        let _scope = governor.scope("open");
+        // Simulate observed bytes from four distinct entries without allocating them.
+        let entry_bytes = 1 << 30;
+        for id in 0..3 {
+            observe_inflated(id, "word/part.xml", entry_bytes, entry_bytes).unwrap();
+        }
+        let error = observe_inflated(3, "word/last.xml", entry_bytes, entry_bytes).unwrap_err();
+        let envelope: serde_json::Value =
+            serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+        let violation = &envelope["details"]["violation"];
+        assert_eq!(violation["metric"], "distinct-inflated-bytes");
+        assert_eq!(violation["limit"], u32::MAX);
+        assert_eq!(violation["configurable"], false);
+        assert_eq!(violation["scalable"], false);
+    }
+
+    #[test]
+    fn generic_limit_is_scalable_only_below_the_representation_ceiling() {
+        let kind = HardResourceLimitKind::XmlDomComplexity;
+        for (scale, expected_limit, scalable) in
+            [(3, 3 << 30, true), (4, u32::MAX as u64, false)]
+        {
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Docx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
+            let _scope = governor.scope("parse");
+            let limit = kind.limit(1 << 30);
+            let error = observe_hard_limit(kind, None, limit, limit + 1).unwrap_err();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], expected_limit);
+            assert_eq!(violation["configurable"], false);
+            assert_eq!(violation["scalable"], scalable);
+        }
     }
 
     #[test]
