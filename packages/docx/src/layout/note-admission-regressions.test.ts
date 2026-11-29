@@ -161,6 +161,8 @@ function assertLinearRecovery(results: readonly { work: number }[]) {
 // covers IDs, source cuts, fields, ordering and all geometry, not a summary.
 // The table digests were re-recorded when cells gained contentClipBounds
 // (word-cell-content-clip); without that field they equal the v0.89 digests.
+// The two three-heads layouts also include the four-fifths baselines of
+// their 40pt exact lines. All other retained bytes match origin/main.
 const ordinaryLayouts = [
   {"kind": "footnote", "continuation": false, "shape": "unequal-tables", "digest": "fe4aaf3de5f1a432da16ccbfce2b9d506479376d0d988c9e3a9304e380e5fbff"},
   {"kind": "footnote", "continuation": false, "shape": "paragraph-balance", "digest": "1066b4d932565e4dcd66c3d37fd1afeb6968ecb3818172f5aa3e1cb3ac752ecd"},
@@ -173,12 +175,12 @@ const ordinaryLayouts = [
   {"kind": "endnote", "continuation": false, "shape": "paragraph-balance", "digest": "a35e290ffdc3624825268111ea1b5ef5527e57b9c233fd675894ccabe1262aab"},
   {"kind": "endnote", "continuation": false, "shape": "fitting-table", "digest": "5d11548814635d39c3e8d0e808d6dbc5a69b40cbb561c9fda60f1c7491d1a4a1"},
   {"kind": "endnote", "continuation": false, "shape": "text-continuation", "digest": "934a6aa5d2f953d51fd253b82a9e94057dc6062f549c887c2bfeed49ee80c8c3"},
-  {"kind": "endnote", "continuation": false, "shape": "three-heads", "digest": "c927ddc7a87d54ebbdf1ae499d68bc6e558df1f36f355a056ec74966507826ab"},
+  {"kind": "endnote", "continuation": false, "shape": "three-heads", "digest": "fde678bc551b485624c801b5b7e5fb1371fb734d94b0b919a1918634f0cbef10"},
   {"kind": "endnote", "continuation": true, "shape": "unequal-tables", "digest": "5c01310d382e6713ed97260017fd8395a5384d3a61a9ce21754e4b9d1c25a1bb"},
   {"kind": "endnote", "continuation": true, "shape": "paragraph-balance", "digest": "a35e290ffdc3624825268111ea1b5ef5527e57b9c233fd675894ccabe1262aab"},
   {"kind": "endnote", "continuation": true, "shape": "fitting-table", "digest": "5d11548814635d39c3e8d0e808d6dbc5a69b40cbb561c9fda60f1c7491d1a4a1"},
   {"kind": "endnote", "continuation": true, "shape": "text-continuation", "digest": "934a6aa5d2f953d51fd253b82a9e94057dc6062f549c887c2bfeed49ee80c8c3"},
-  {"kind": "endnote", "continuation": true, "shape": "three-heads", "digest": "c927ddc7a87d54ebbdf1ae499d68bc6e558df1f36f355a056ec74966507826ab"},
+  {"kind": "endnote", "continuation": true, "shape": "three-heads", "digest": "fde678bc551b485624c801b5b7e5fb1371fb734d94b0b919a1918634f0cbef10"},
 ] as const;
 
 describe('reviewed note admission regressions', () => {
@@ -821,7 +823,7 @@ describe('reviewed note admission regressions', () => {
     expect(layout.pages.length).toBeLessThanOrEqual(4);
   });
 
-  it.each(ordinaryLayouts)('preserves v0.89 bytes ($kind, $shape, continuation $continuation)', ({ kind, shape, continuation, digest }) => {
+  it.each(ordinaryLayouts)('pins retained note layout ($kind, $shape, continuation $continuation)', ({ kind, shape, continuation, digest }) => {
     const content = shape === 'unequal-tables'
       ? [table([paragraph('a;')]), table([paragraph('b;')]), table([paragraph('c;')])]
       : shape === 'fitting-table' ? [table([paragraph('a;'), paragraph('b;')])]

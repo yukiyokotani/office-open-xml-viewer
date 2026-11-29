@@ -57,10 +57,8 @@ export function specifiedTextParagraphIsHomogeneous(paragraph: ParagraphLayoutSo
  * source and authored name come from the resolver, never CSS-name inference.
  * The existing authored-reference predicate admits installed Office local()
  * tuples, not application-provided SFNT resources registered as local faces.
- * Separate Office-PDF comparisons of decorated exact paragraphs did not
- * support extending the fixed partition to their mark/style mixtures. Those
- * counterexamples do not isolate decoration from mark formatting: preserve
- * both unmeasured classes instead of assigning a guessed correction. */
+ * This gate covers atLeast and grid auto=1 lines. Turned containers also
+ * retain its earlier homogeneous exact-line partition. */
 export function specifiedTextLineMetrics(
   line: LayoutLine,
   context: ParagraphLayoutContext,
@@ -70,18 +68,14 @@ export function specifiedTextLineMetrics(
   markShape?: NumberingMarkerShapeInput,
   /** Normal box of a first line a taller numbering marker raised. */
   markerRaisedNormalPt?: number,
+  nonHorizontalContainerFlow = false,
 ): Readonly<{ advancePt: number; baselineOffsetPt: number }> | null {
   const spacing = context.lineSpacing;
   if (!compat.specifiedTextLineBoxMode || vertical || context.hasRuby
     || spacing?.explicit !== true || spacing.value <= 0
-    || (spacing.rule !== 'exact' && spacing.rule !== 'atLeast'
+    || (spacing.rule !== 'atLeast'
+      && !(nonHorizontalContainerFlow && spacing.rule === 'exact' && spacing.value >= 12 && spacing.value <= 30)
       && !(spacing.rule === 'auto' && spacing.value === 1))) return null;
-  // The independent matrix establishes exact heights from 12 through 30pt.
-  // Separate smaller-line PDF captions accumulate a device cadence that does
-  // not isolate their baseline partition from preceding advances. Preserve
-  // heights outside the measured interval; these are evidence bounds, not a
-  // fitted minimum line height or a correction to the authored spacing.
-  if (spacing.rule === 'exact' && (spacing.value < 12 || spacing.value > 30)) return null;
   // No-grid auto=1 diagnostics already agree with the established normal-box
   // path. Only the measured whole-cell grid diagnostic needs this override.
   if (spacing.rule === 'auto' && !context.lineGrid.active) return null;
@@ -154,8 +148,13 @@ export function specifiedTextLineMetrics(
   // homogeneous native/local gate above excludes unrelated caller resources.
   const profile = first.resolvedLineHeightRatio != null && first.resolvedDesignDescentRatio != null
     ? { lineHeightRatio: first.resolvedLineHeightRatio, designDescentRatio: first.resolvedDesignDescentRatio }
-    : referenceFontLineMetrics(authoredFamily, 400, 'normal');
+    // Word line boxes only: compatibility modes 14/15 gate this class above,
+    // and another producer's documents carry neither.
+    : referenceFontLineMetrics(authoredFamily, 400, 'normal', 'word', 'docx');
   if (!profile) return null;
+  if (spacing.rule === 'exact') {
+    return { advancePt: spacing.value, baselineOffsetPt: spacing.value * 4 / 5 };
+  }
   return wordSpecifiedTextLineMetrics({
     rule: spacing.rule,
     value: spacing.value,
