@@ -33,7 +33,8 @@ import {
 } from './upright-block-index.js';
 import { NoteStack } from './note-stack.js';
 import { PageNoteController, PageNoteReplay } from './page-note-controller.js';
-import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinationOwnedNote } from './note-column-acquisition.js';
+import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinationOwnedNote,
+  type ContinuationNoticeChoice } from './note-column-acquisition.js';
 import { balancePageNoteArea, flowPageNoteArea, type PageNoteSource, type PageNoteFlow } from './page-note-area.js';
 import { createFloatLineBandPredicate, type FloatRect } from './float-wrap.js';
 import {
@@ -2072,8 +2073,10 @@ function* paginateBodyPassSteps(
   ): FootnoteAdmission => {
     const committed = footnoteIdsByPage.get(state.flow.pageIndex) ?? new Set<string>();
     const pendingIds = pending.ids;
+    // A note that already waits for a later page is not admitted again: it
+    // prints once, where the queue reaches it.
     const ids = [...new Set(retainedReferenceIds)]
-      .filter((id) => !committed.has(id) && !pendingIds.has(id));
+      .filter((id) => !committed.has(id) && !pendingIds.has(id) && !pendingFootnotes.has(id));
     const location = acquisitionLocation(state);
     if (ids.length > 0 && continuousSectionNotePage === state.flow.pageIndex) {
       return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
@@ -2532,7 +2535,8 @@ function* paginateBodyPassSteps(
       || atMostWithinFloatingPrecision(state.footnoteReservePt + intactReservePt, activeBlockEndPt(state) - contentEndPt)
     )) return intact;
     const committed = footnoteIdsByPage.get(pageIndex);
-    const newIds = [...new Set(referenceIds)].filter((id) => committed?.has(id) !== true);
+    // A note waiting in the queue is carried, not referred to anew.
+    const newIds = [...new Set(referenceIds)].filter((id) => committed?.has(id) !== true && !pendingFootnotes.has(id));
     if (newIds.length > 0) {
       if (continuousSectionNotePage === pageIndex) return footnoteAdmissionForIds(newIds, inlineExtentPt);
       // A page-wide note area admits the notes of the multi-column
@@ -3252,6 +3256,8 @@ function* paginateBodyPassSteps(
       const recovery = recoveryAllowed('footnote', queue.map(source => source.id));
       let separatorAdvancePt: number | undefined;
       let overflowNoticeRetained = false;
+      const searched = balanced && !recovery;
+      const noticeChoice: ContinuationNoticeChoice = {};
       const acquire = (source: PageNoteSource, columnIndex: number, firstInColumn: boolean, availablePt: number) => {
         const column = columns[columnIndex]!;
         const noteLocation = Object.freeze({ ...location, section,
@@ -3273,7 +3279,7 @@ function* paginateBodyPassSteps(
         recoveryAllowed('footnote', [source.id]) && ((capacityPt === maximumPt && firstInColumn) || retainAllHeads) ? 'overflow' : undefined, note => {
           exceedsFreshBand = note.advancePt > maximumPt;
           if (columnIndex === 0 && firstInColumn) separatorAdvancePt = note.leading?.advancePt ?? note.story.flowBounds.yPt - note.flowBounds.yPt;
-        });
+        }, searched ? noticeChoice : undefined);
         if (source.allowPartial === false && !(recoveryAllowed('footnote', [source.id]) && exceedsFreshBand) && result?.nextCursor) return null;
         if (retainAllHeads && result?.fragment.trailing) overflowNoticeRetained = true;
         return result;
@@ -3282,7 +3288,7 @@ function* paginateBodyPassSteps(
       // Overflow has no feasible common height. Flow the rejected group in
       // source order; its retained ink must never become a search ceiling in
       // the unchanged ordinary balancing algorithm.
-      const area = balanced && !recovery ? balancePageNoteArea(request) : flowPageNoteArea(request);
+      const area = searched ? balancePageNoteArea(request) : flowPageNoteArea(request);
       if (!retainAllHeads) return area;
       // Only forced fresh-page progress reaches this path. A mandatory group
       // may have more oversized heads than columns. Keep each missing head

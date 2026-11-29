@@ -19,24 +19,45 @@ export type PendingNoteQueueSnapshot<Cursor> = Readonly<{
   head: number;
   end: number;
   backUnstarted: number;
+  frontIds: ReadonlySet<string>;
 }>;
 
 export class PendingNoteQueue<Cursor> {
   /** What is left of the notes a page reached, ahead of `back`. */
   private front: readonly PendingNote<Cursor>[] = Object.freeze([]);
   private frontUnstarted = 0;
+  private frontIds: ReadonlySet<string> = new Set();
   /** The notes no page has reached since they were queued, from `head`. */
   private readonly back: PendingNote<Cursor>[] = [];
   private head = 0;
   private backUnstarted = 0;
+  /** Where each note was appended to `back`, ascending; an index outside
+   * `head` to the end of `back` (consumed, or dropped by `restore`) is stale. */
+  private readonly backAt = new Map<string, number[]>();
 
   get size(): number { return this.front.length + this.back.length - this.head; }
 
   /** Whether a note that has not started waits in the queue. */
   get hasUnstarted(): boolean { return this.frontUnstarted + this.backUnstarted > 0; }
 
-  /** Queues a note behind every other. */
+  /** Whether the note `id` waits in the queue. */
+  has(id: string): boolean {
+    if (this.frontIds.has(id)) return true;
+    const at = this.backAt.get(id);
+    return at !== undefined && at.some((index) => index >= this.head && index < this.back.length
+      && this.back[index]!.id === id);
+  }
+
+  /** Queues a note behind every other. A note waits in the queue once: one
+   * that already waits keeps its entry, and its place. */
   push(note: PendingNote<Cursor>): void {
+    if (this.has(note.id)) return;
+    const at = this.backAt.get(note.id);
+    if (at) {
+      // Drop the stale indexes past the end (restored away) before appending.
+      while (at.length > 0 && at.at(-1)! >= this.back.length) at.pop();
+      at.push(this.back.length);
+    } else this.backAt.set(note.id, [this.back.length]);
     this.back.push(note);
     if (note.cursor === null) this.backUnstarted += 1;
   }
@@ -57,11 +78,12 @@ export class PendingNoteQueue<Cursor> {
     this.head += fromBack;
     this.front = Object.freeze([...left, ...this.front.slice(fromFront)]);
     this.frontUnstarted = this.front.reduce((sum, note) => sum + (note.cursor === null ? 1 : 0), 0);
+    this.frontIds = new Set(this.front.map((note) => note.id));
   }
 
   snapshot(): PendingNoteQueueSnapshot<Cursor> {
     return Object.freeze({
-      front: this.front, frontUnstarted: this.frontUnstarted,
+      front: this.front, frontUnstarted: this.frontUnstarted, frontIds: this.frontIds,
       head: this.head, end: this.back.length, backUnstarted: this.backUnstarted,
     });
   }
@@ -70,6 +92,7 @@ export class PendingNoteQueue<Cursor> {
   restore(snapshot: PendingNoteQueueSnapshot<Cursor>): void {
     this.front = snapshot.front;
     this.frontUnstarted = snapshot.frontUnstarted;
+    this.frontIds = snapshot.frontIds;
     this.head = snapshot.head;
     this.back.length = snapshot.end;
     this.backUnstarted = snapshot.backUnstarted;

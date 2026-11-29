@@ -99,6 +99,9 @@ export type Stories = Readonly<{
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
    * through the model's reserved footnote stories. */
   continuationNotice?: boolean;
+  /** The exact line height of the continuation notice's paragraph, in
+   * points (single spacing when absent). */
+  continuationNoticeLinePt?: number;
   /** Supplies the same reserved separator stories as `continuationNotice`
    * does, without the notice. */
   reservedSeparators?: boolean;
@@ -288,7 +291,9 @@ export function layOutPages(
     settings.__noteLayoutSettings = { ...settings.__noteLayoutSettings, reservedSeparators: { footnote: {
       separator: rule('short'), continuationSeparator: rule('full'),
       continuationNotice: stories.continuationNotice
-        ? { paragraph: { paragraph: noticeParagraph, contentMark: { run } } } : {},
+        ? { paragraph: { paragraph: stories.continuationNoticeLinePt === undefined ? noticeParagraph
+          : { ...noticeParagraph, lineSpacing: { value: stories.continuationNoticeLinePt, rule: 'exact', explicit: true } },
+        contentMark: { run } } } : {},
     } } };
   }
   const layout = layoutDocument(
