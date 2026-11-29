@@ -72,6 +72,15 @@ export interface DrawingMlBreakOptions<T> {
    * per-grapheme advances measured with a bounded left shaping context.
    */
   nonMonotoneMeasure?: boolean;
+  /**
+   * A line-leading tab that reaches a left stop (a positive default grid or
+   * an explicit left stop) but leaves no room for the first glyph after it
+   * stays alone on its line, and the following words wrap as a normal line.
+   * PowerPoint evidence only (pptx-021 slide 5, control9); without it such a
+   * tab carries its next cell, as before. Excel keeps that until an Excel
+   * control measures the case.
+   */
+  loneTabAtLeftStop?: boolean;
 }
 
 type Atom<T> =
@@ -809,11 +818,13 @@ export function breakDrawingMlText<T>(
       }
       if (split === 0) {
         if (atoms[start].type === 'tab' && (fit <= start
-            || (fit === start + 1 && !leadingTabReachesLeftStop(lineIndex)))) {
+            || (fit === start + 1
+              && !(options.loneTabAtLeftStop === true && leadingTabReachesLeftStop(lineIndex))))) {
           // A stop beyond the box (the tab alone does not fit) still
           // carries its next cell, and so does a fitting tab that resolves
-          // to no stop (defTabSz 0) or to a centre, right or decimal stop:
-          // no control covers those. A CJK cell contributes at least one
+          // to no stop (defTabSz 0) or to a centre, right or decimal stop,
+          // and every fitting tab of a host without loneTabAtLeftStop
+          // (Excel): no control covers those. A CJK cell contributes at least one
           // glyph; an indivisible Latin cell stays together. The painter can clamp an explicit off-box stop.
           split = start + 1;
           if (split < end && atoms[split].type === 'text') {
@@ -832,7 +843,8 @@ export function breakDrawingMlText<T>(
           // cells, default 72 pt stop, Windows and Mac PowerPoint) and the
           // PowerPoint for Mac control9 (text box S1, default grid:
           // AA / \t / BBB; text box S2 and table cell T1, explicit 72 pt
-          // stop, and T2, default grid: AA / \t / BBB CC).
+          // stop, and T2, default grid: AA / \t / BBB CC). PowerPoint hosts
+          // opt in (loneTabAtLeftStop); see the option.
           split = Math.max(start + 1, fit);
         }
       }

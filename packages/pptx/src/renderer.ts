@@ -2219,6 +2219,8 @@ export function layoutParagraph(
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
     eastAsianLineBreak: para.eaLnBrk !== false,
     kinsokuAcrossRuns: powerPointKinsokuAcrossRuns,
+    // PowerPoint shapes and table cells: pptx-021 slide 5 and control9.
+    loneTabAtLeftStop: true,
   });
   const end = para.endRunProperties;
   const endSizePx = end?.fontSize != null

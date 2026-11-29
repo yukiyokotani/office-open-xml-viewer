@@ -20,7 +20,7 @@ import { breakDrawingMlText, type DrawingMlInputRun, type DrawingMlTabStop } fro
 const measure = (value: string): number =>
   [...value].reduce((width, ch) => width + (/\p{Script=Han}/u.test(ch) || ch === '、' ? 20 : 10), 0);
 
-function lines(parts: readonly string[], width: number, defaultTabSize = 72, tabStops: DrawingMlTabStop[] = []): string[] {
+function lines(parts: readonly string[], width: number, defaultTabSize = 72, tabStops: DrawingMlTabStop[] = [], loneTabAtLeftStop = true): string[] {
   const runs: DrawingMlInputRun<string>[] = parts.map((text) => ({ type: 'text', text, style: 'same' }));
   return breakDrawingMlText(runs, {
     maxWidth: width,
@@ -28,6 +28,7 @@ function lines(parts: readonly string[], width: number, defaultTabSize = 72, tab
     sameStyle: (a, b) => a === b,
     defaultTabSize,
     tabStops,
+    loneTabAtLeftStop,
   }).map((line) => line.segments.map((segment) => segment.type === 'text'
     ? segment.text : segment.type === 'tab' ? '\t' : '').join('').replace(/ +$/u, ''));
 }
@@ -94,6 +95,13 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
     expect(lines(['aa\tbbb cc'], 75)).toEqual(['aa', '\t', 'bbb cc']);
     // A stop beyond the box still carries its next cell.
     expect(lines(['aa\tbbb'], 60)).toEqual(['aa', '\tbbb']);
+  });
+
+  it('keeps carrying the next cell without loneTabAtLeftStop (Excel hosts)', () => {
+    // Only PowerPoint controls measure the lone tab; a host that does not
+    // opt in keeps the earlier partition.
+    expect(lines(['aa\tbbb'], 75, 72, [], false)).toEqual(['aa', '\tbbb']);
+    expect(lines(['aa\tbbb cc'], 75, 36, [{ pos: 72, algn: 'l' }], false)).toEqual(['aa', '\tbbb', 'cc']);
   });
 
   it('keeps carrying the next cell after a fitting tab that resolves to no left stop', () => {
