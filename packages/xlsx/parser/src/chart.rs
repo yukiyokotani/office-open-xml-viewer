@@ -2909,6 +2909,10 @@ mod chartex_tests {
     }
 
     fn archive_with_chartex_part(chartex_xml: &str) -> crate::XlsxZip {
+        archive_with_chartex_drawing(chartex_xml, &chartex_drawing_xml())
+    }
+
+    fn archive_with_chartex_drawing(chartex_xml: &str, drawing_xml: &str) -> crate::XlsxZip {
         let mut buf = Vec::new();
         {
             let mut zw = zip::ZipWriter::new(Cursor::new(&mut buf));
@@ -2919,7 +2923,7 @@ mod chartex_tests {
             zw.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#).unwrap();
 
             zw.start_file("xl/drawings/drawing1.xml", o).unwrap();
-            zw.write_all(chartex_drawing_xml().as_bytes()).unwrap();
+            zw.write_all(drawing_xml.as_bytes()).unwrap();
 
             zw.start_file("xl/drawings/_rels/drawing1.xml.rels", o)
                 .unwrap();
@@ -3067,6 +3071,33 @@ mod chartex_tests {
             assert_eq!(charts.len(), 1);
         }
         archive.assert_healthy().expect("package remains usable");
+    }
+
+    #[test]
+    fn dated_chartex_choices_select_supported_layouts() {
+        for (namespace, layout, expected) in [
+            ("2015/10/21", "funnel", Some("funnel")),
+            ("2016/5/10", "regionMap", Some("regionMap")),
+            ("2099/1/1", "funnel", None),
+        ] {
+            let drawing_xml = chartex_drawing_xml().replace("2015/9/8", namespace);
+            let chart_xml = waterfall_chartex_xml().replace("waterfall", layout);
+            let mut archive = archive_with_chartex_drawing(&chart_xml, &drawing_xml);
+            let charts = load_sheet_charts_with_theme_images(
+                &mut archive,
+                "worksheets/sheet1.xml",
+                None,
+                &theme(),
+                (None, None),
+                None,
+                &Default::default(),
+            );
+            let actual = charts
+                .iter()
+                .map(|anchor| anchor.chart.chart_type.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected.as_slice(), "{namespace}, {layout}");
+        }
     }
 
     #[test]

@@ -122,6 +122,17 @@ use style::*;
 #[cfg(test)]
 mod tests;
 
+/// Office's dated ChartEx capability URIs for `mc:Choice@Requires`
+/// (ECMA-376 Part 3 §9.3). The chart part itself uses the 2014 payload URI.
+pub fn is_chartex_capability_namespace(namespace: &str) -> bool {
+    matches!(
+        namespace,
+        "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"
+            | "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex" // Funnel
+            | "http://schemas.microsoft.com/office/drawing/2016/5/10/chartex" // Region Map
+    )
+}
+
 /// Host application whose ChartEx layout policy a chart part follows. Office
 /// applications lay out the same ChartEx part differently (for example Pareto
 /// series retention and ordering), so the parsing host must be named.
