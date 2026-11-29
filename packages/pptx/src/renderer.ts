@@ -242,6 +242,8 @@ export interface RenderContext {
    *  (renderTable). Set by source admission from the option that claimed
    *  the input, not by the model. */
   tableRowHeightRule?: TableRowHeightRule;
+  /** PowerPoint lone-tab wrapping, enabled for input admitted by the PPTX parser. */
+  loneTabAtLeftStop?: boolean;
   officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
   /** Normalized authored families with any installed face (presence probes). */
   officeInstalledFamilies?: readonly string[];
@@ -2207,6 +2209,7 @@ export function layoutParagraph(
     })),
     defaultTabSize: emuToPx(para.defTabSz ?? 914400, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
+    loneTabAtLeftStop: rc.loneTabAtLeftStop,
     tabStartPen: (lineIndex) => para.rtl
       ? marRPx : marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
@@ -8793,6 +8796,8 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
    *  not the tables carry it: source admission sets it from the option that
    *  claimed the input. */
   tableRowHeightRule?: TableRowHeightRule;
+  /** PowerPoint lone-tab wrapping, enabled for input admitted by the PPTX parser. */
+  loneTabAtLeftStop?: boolean;
   /** Receives the painted grid (EMU) of each source table element whose
    *  painted grid extends below its authored frame (grown rows, or row
    *  heights summing to more than the frame), by its index in the slide
@@ -9082,6 +9087,7 @@ async function renderSlideLeased(
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
+    ...(opts.loneTabAtLeftStop ? { loneTabAtLeftStop: true } : {}),
     embeddedFontAliases: opts.embeddedFontAliases,
     embeddedFontAuthoredFamilies: opts.embeddedFontAuthoredFamilies,
     embeddedFontTuples: opts.embeddedFontTuples,

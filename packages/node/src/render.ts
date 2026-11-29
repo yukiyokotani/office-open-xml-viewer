@@ -296,7 +296,7 @@ export async function renderSlideNode(
         skipMediaControls: true,
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),
-        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true } : {}),
+        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true, loneTabAtLeftStop: true } : {}),
       },
     );
   };

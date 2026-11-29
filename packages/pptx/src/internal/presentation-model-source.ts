@@ -30,6 +30,7 @@ type MutablePresentation = {
   _tiff: LoadOptions['tiff'];
   _fonts: readonly FontSourceDescriptor[] | undefined;
   _parsedTextChain: boolean;
+  _loneTabAtLeftStop: boolean;
   _tableRowHeightRule: TableRowHeightRule | undefined;
   _preflight: {
     fontPreloadNames: readonly (string | null)[];
@@ -116,6 +117,7 @@ export async function loadPptxModelSource(
         state._fonts = optionFontSources(opts.fonts);
         // A model source's slides have no proven parsed colour chain.
         state._parsedTextChain = false;
+        state._loneTabAtLeftStop = false;
         state._tableRowHeightRule = tableRowHeightRule;
         warnUnserializableRenderers(opts, mode, renderers);
         const progressive = opts.progressiveLayout ? {
