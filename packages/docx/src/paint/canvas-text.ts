@@ -116,7 +116,25 @@ function paintRetainedGlyph(
   if (operation.kerning) ctx.fontKerning = operation.kerning;
   const lang = operation.fontRoute.lang;
   const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
-  if (upright) {
+  const offsetXPt = operation.glyphOffsetPt?.xPt ?? 0;
+  const offsetYPt = operation.glyphOffsetPt?.yPt ?? 0;
+  if (operation.glyphOrientation === 'upright' || operation.glyphOrientation === 'rotate') {
+    // WORD_VERTICAL_RUBY_UPRIGHT_GUIDE: a planned vertical guide cell paints
+    // centred on its origin exactly like a base cell of that orientation.
+    if (lang === undefined) ctx.save();
+    else saveCanvasState(ctx, lang);
+    ctx.translate(operation.origin.xPt, operation.origin.yPt);
+    if (operation.glyphOrientation === 'upright') ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const draw = (): void => fillRetainedText(context, font, operation.text, offsetXPt, offsetYPt, lang);
+    if (operation.verticalFeature) withVertFeature(ctx as CanvasRenderingContext2D, draw);
+    else draw();
+    ctx.restore();
+  } else if (operation.glyphOrientation === 'sideways') {
+    fillRetainedText(context, font, operation.text,
+      operation.origin.xPt + offsetXPt, operation.origin.yPt + offsetYPt, lang);
+  } else if (upright) {
     if (lang === undefined) ctx.save();
     else saveCanvasState(ctx, lang);
     ctx.translate(operation.origin.xPt, operation.origin.yPt);

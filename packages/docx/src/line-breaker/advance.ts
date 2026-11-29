@@ -273,11 +273,23 @@ export function legalTextSplitAtOrBefore(
   proposed: number,
   minimum = 0,
 ): number {
+  if (proposed <= 0) return 0;
+  const { text } = seg;
+  // Keep the scalar at the candidate so a combining mark or variation
+  // selector can still invalidate the boundary just before it.
+  const lookaheadEnd = proposed + ((text.codePointAt(proposed) ?? 0) > 0xffff ? 2 : 1);
+  const window = text.slice(0, lookaheadEnd);
   const protectedOffsets = protectedNoBreakOffsets(seg);
-  return [0, ...graphemeClusterOffsets(seg.text), seg.text.length]
-    .filter((offset, index, all) => all.indexOf(offset) === index)
-    .filter((offset) => offset >= minimum && offset <= proposed && !protectedOffsets.has(offset))
-    .at(-1) ?? 0;
+  if (proposed >= text.length && text.length >= minimum && !protectedOffsets.has(text.length)) {
+    return text.length;
+  }
+  const offsets = graphemeClusterOffsets(window);
+  for (let index = offsets.length - 1; index >= 0; index -= 1) {
+    const offset = offsets[index]!;
+    if (offset < minimum) break;
+    if (offset <= proposed && !protectedOffsets.has(offset)) return offset;
+  }
+  return 0;
 }
 
 

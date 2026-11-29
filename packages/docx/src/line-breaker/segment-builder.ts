@@ -1,4 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
+import { rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
@@ -49,7 +50,7 @@ import {
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
 } from '../layout/line-compatibility.js';
-import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment } from './model.js';
+import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
@@ -288,13 +289,50 @@ export function appendTextPiece(
   // Splitting on word boundaries would lose the association, so attach
   // the annotation only to the first emitted segment.
   const baseRuby = r.ruby;
+  const rubyAlign = acquiredValue(acquiredTypography?.ruby?.align, undefined);
+  // §17.3.3.24: each w:rt run keeps its own properties; the guide is shaped
+  // run by run when the runs spell the guide text.
+  const authoredGuideRuns = acquiredTypography?.ruby?.guideRuns;
+  const guideRuns = baseRuby && authoredGuideRuns && authoredGuideRuns.length > 0
+    && authoredGuideRuns.map((guideRun) => guideRun.text).join('') === baseRuby.text
+    ? authoredGuideRuns.map((guideRun) => ({
+        text: guideRun.text,
+        fonts: guideRun.fonts ?? {},
+        bold: guideRun.bold,
+        italic: guideRun.italic,
+        boldCs: guideRun.boldCs === true,
+        italicCs: guideRun.italicCs === true,
+        rtl: guideRun.rtl === true,
+        // §17.3.2.30 / §17.3.2.7: either makes the run complex script, as
+        // for a base run.
+        complexScript: guideRun.rtl === true || guideRun.cs === true,
+        ...(guideRun.fontHint === 'eastAsia' || guideRun.fontHint === 'cs' || guideRun.fontHint === 'default'
+          ? { fontHint: guideRun.fontHint as 'eastAsia' | 'cs' | 'default' } : {}),
+      }))
+    : undefined;
   const ruby = baseRuby
     ? {
         text: baseRuby.text,
         fontSizePt: baseRuby.fontSizePt,
         ...(baseRuby.hpsRaisePt != null ? { hpsRaisePt: baseRuby.hpsRaisePt } : {}),
+        ...(rubyAlign ? { align: rubyAlign } : {}),
+        ...(guideRuns ? { guideRuns } : {}),
       }
     : undefined;
+  // WORD_RUBY_ALIGN_PLACEMENT: every piece emitted from a ruby base shares
+  // one cell, created with the base's first run. §17.3.3.25: a later
+  // w:rubyBase run (rubyBaseContinuation) joins the cell the run before it
+  // belongs to.
+  const previousSegment = segs.at(-1);
+  const rubyGroup: RubyGroup | undefined = ruby
+    ? {
+      ruby,
+      pieces: [],
+      ...(environment.paragraphRtl === true ? { baseRtl: true } : {}),
+      guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
+    }
+    : 'rubyBaseContinuation' in r && r.rubyBaseContinuation && previousSegment && 'text' in previousSegment
+      ? rubyCellOf(previousSegment) : undefined;
   const revision = r.revision;
   const rtl = r.rtl === true ? true : undefined;
   const fitTextFragmentEntryIndex =
@@ -372,6 +410,7 @@ export function appendTextPiece(
     effectiveKerningThreshold,
     effectiveSnapToGrid,
     ruby,
+    rubyGroup,
     revision,
     fitTextFragmentEntryIndex,
     fitTextRegionIndex,
@@ -680,12 +719,12 @@ export function finalizeBuiltSegments(
   // boundaries use the complete displayed text, irrespective of font/run seams.
   // This acquires opportunities, without splitting or merging shaped segments.
   // Atomic cells and external-link syntax have their own owners below.
-  const rubyOwnedRuns = new Set(segs.filter(segment => 'text' in segment && segment.ruby)
+  const rubyOwnedRuns = new Set(segs.filter(segment => 'text' in segment && rubyCellOf(segment))
     .map(segment => segment.sourceRunIndex));
   for (let start = 0; start < segs.length;) {
     const ordinary = (s: LayoutSeg): s is LayoutTextSeg => 'text' in s
       && s.hyperlink?.kind !== 'external' && s.fitTextRegionIndex === undefined
-      && !s.ruby && !s.tateChuYoko && !rubyOwnedRuns.has(s.sourceRunIndex);
+      && !rubyCellOf(s) && !s.tateChuYoko && !rubyOwnedRuns.has(s.sourceRunIndex);
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
     const group: LayoutTextSeg[] = [];
@@ -952,7 +991,7 @@ export function finalizeBuiltSegments(
   // REPLACES the default East-Asian table for a language and so must NOT be able
   // to drop the ASCII non-starters and re-orphan a Latin comma). The document's
   // kinsoku settings still govern the separate per-character CJK retract paths
-  // (kinsokuAdjustedSplit / crossRunKinsokuRetract), which read the layout kinsoku argument.
+  // (kinsokuAdjustedSplit / retractLeadingKinsoku), which read the layout kinsoku argument.
   // The ASCII non-starters (!),.:;?]}) live in that default table (core
   // rules.ts), so one membership test covers Latin and (incidentally) CJK forms.
   for (let i = 1; i < segs.length; i++) {
@@ -1345,7 +1384,9 @@ interface SegmentEmissionState {
   readonly effectiveCharacterScale: number | undefined;
   readonly effectiveKerningThreshold: number | undefined;
   readonly effectiveSnapToGrid: boolean | undefined;
-  readonly ruby: { hpsRaisePt?: number | undefined; text: string; fontSizePt: number } | undefined;
+  readonly ruby: { hpsRaisePt?: number | undefined; text: string; fontSizePt: number; align?: string;
+    guideRuns?: readonly import('./model.js').RubyGuideRunFace[] } | undefined;
+  readonly rubyGroup: RubyGroup | undefined;
   readonly revision:
     | {
         readonly kind: 'insertion' | 'deletion' | 'moveFrom' | 'moveTo' | string;
@@ -1944,6 +1985,7 @@ function emitResolvedTextSegment(
     effectiveKerningThreshold,
     effectiveSnapToGrid,
     ruby,
+    rubyGroup,
     revision,
     fitTextFragmentEntryIndex,
     fitTextRegionIndex,
@@ -1999,7 +2041,7 @@ function emitResolvedTextSegment(
     && textShapeRequest.kerning === true && registeredLatinSlotRunCandidate(text);
   const uniformAllocation = environment.characterGridActive === false && environment.verticalCJK !== true
     && environment.paragraphRtl === false
-    && !rtl && !ruby && fitTextRegionIndex === undefined
+    && !rtl && !rubyGroup && fitTextRegionIndex === undefined
     && !base.smallCaps && !base.allCaps && !effectiveVertAlign
     && (effectiveCharacterSpacing == null || effectiveCharacterSpacing === 0)
     && (effectiveCharacterScale == null || effectiveCharacterScale === 1)
@@ -2239,6 +2281,10 @@ function emitResolvedTextSegment(
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
     resolvedLatinGridCellAllocation: (resourceFamilyLineMetric?.farEastCodePage
       ?? referenceLineMetric?.farEastCodePage) === false,
+    ...((resourceFamilyLineMetric?.farEastCodePage
+      ?? referenceLineMetric?.farEastCodePage) === true
+      ? { resolvedFarEastLineClass: true as const } : {}),
+    ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
     ...(resourceFamilyLineMetric?.lineHeightRatio != null
       ? {
           resolvedResourceVerticalMetric: true as const,
@@ -2291,8 +2337,13 @@ function emitResolvedTextSegment(
     background: base.background ?? null,
     colorAuto: r.colorAuto ?? false,
     border: r.border ?? null,
-    ruby: emissionState.firstSeg ? ruby : undefined,
-    ...(ruby ? { rubyPiece: true as const } : {}),
+    ruby: emissionState.firstSeg && ruby ? ruby : undefined,
+    ...(rubyGroup ? {
+      rubyGroup,
+      rubyPieceIndex: rubyGroup.pieces.length,
+      // A cell's later pieces never leave its first.
+      ...(rubyGroup.pieces.length > 0 ? { joinPrev: true as const, hardJoinPrev: true as const } : {}),
+    } : {}),
     revision,
     ...(revision && environment.showTrackedChanges === true
       ? {
@@ -2356,8 +2407,31 @@ function emitResolvedTextSegment(
   if (emissionState.crossesLanguageRanges && textShapeRequest.substituteContext) {
     (segs[segs.length - 1] as LayoutTextSeg).languageRanges = emissionState.languageRanges;
   }
+  if (rubyGroup) (rubyGroup.pieces as LayoutTextSeg[]).push(segs.at(-1) as LayoutTextSeg);
   emissionState.firstSeg = false;
   emissionState.gluePending = false;
+}
+
+/** The Far East single-line class of the face `font` selected for `text`, as
+ * a run in that face resolves it (`resolvedFarEastLineClass`, and
+ * `resolvedLineHeightRatio` for a face of the other class); undefined when
+ * no line data is admitted for the face. */
+function faceFarEastClass(
+  environment: LineLayoutEnvironment,
+  selectedMetric: SegmentBuildContext['selectedMetric'],
+  font: FontResolution,
+  text: string,
+): boolean | undefined {
+  const { resourceMetric, referenceMetric, lineMetric } = selectedFontLineMetric(font, selectedMetric(font, text),
+    environment.lineSpacing?.rule !== 'exact',
+    allowsReferenceFontMetric(indexedFontMetrics(environment.layoutServices?.text.fontMetrics
+      ?? environment.layoutServices?.text.localMetrics ?? {}), font),
+    environment.layoutServices ? { text: environment.layoutServices.text, probe: text } : undefined,
+    fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
+      environment.verticalCJK === true || environment.wordLineBoxes === true),
+    referenceFontFormatOf(environment.layoutServices?.text));
+  if ((resourceMetric?.farEastCodePage ?? referenceMetric?.farEastCodePage) === true) return true;
+  return lineMetric?.lineHeightRatio != null ? false : undefined;
 }
 
 /** ECMA-376 §20.4.2.6: an inline object's line box is its extent widened by
