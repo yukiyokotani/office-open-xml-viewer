@@ -217,7 +217,7 @@ import {
   POWERPOINT_FONT_ALGN_UNIT_PT, powerPointFontAlgnOffset, powerPointFontAlgnReference,
 } from './powerpoint-line-metrics.js';
 import { drawEaVertRun } from './vertical-text.js';
-import { renderStackedText, type StackedParagraphInput } from './stacked-text.js';
+import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
   COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, eastAsianDefaultFaces,
   isEastAsianSlotSymbol,
@@ -1045,6 +1045,7 @@ type LayoutSegment = {
   drawSizePx?: number;
   color: string;
   patternFill?: Extract<Fill, { fillType: 'pattern' }>;
+  gradientFill?: Extract<Fill, { fillType: 'gradient' }>;
   noFill?: boolean;
   underline: boolean;
   /** OOXML rPr @u value when not the default "sng": "dbl"/"dotted"/"wavy"/etc. */
@@ -1099,6 +1100,8 @@ type LayoutSegment = {
   };
 };
 
+type GlyphGradientFrame = { x: number; y: number; w: number; h: number };
+
 type TextPaint = string | CanvasGradient | CanvasPattern;
 
 /** Resolve a run once per destination canvas. Effects and decorations consume
@@ -1110,10 +1113,94 @@ function resolveSegmentTextPaint(
   x: number,
   baseline: number,
   scale: number,
+  frame?: GlyphGradientFrame,
+  paintBounds?: GlyphGradientFrame,
 ): TextPaint {
+  if (seg.gradientFill) {
+    // ECMA-376 §20.1.8.33 gradFill and §21.1.2.3.9 rPr fills.
+    // PowerPoint control export: the glyph ramp rotates with the text for
+    // either rotWithShape value. Native Canvas ramps clamp outside the frame
+    // where Office mirrors the ramp.
+    if (!frame) return 'transparent';
+    return resolveFillCore(seg.gradientFill, ctx, frame.x, frame.y,
+      frame.w, frame.h, 0, scale * PT_TO_EMU, undefined, undefined, paintBounds) ?? 'transparent';
+  }
   return seg.patternFill
     ? resolveFillCore(seg.patternFill, ctx, x, baseline, 0, 0, 0, scale * PT_TO_EMU) ?? seg.color
     : seg.color;
+}
+
+/** Colour a glyph mask in the line/warp frame. Canvas applies the draw-time
+ * transform to gradient coordinates, so using the ramp inside each glyph's
+ * rotation or strip shear would move it with that glyph. */
+function colorGlyphMask(
+  ctx: CanvasRenderingContext2D,
+  w: number, h: number,
+  paint: TextPaint,
+): void {
+  const bounds = transformedEffectBounds(ctx.getTransform().inverse(), 0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = paint;
+  ctx.fillRect(bounds.x, bounds.y, bounds.w, bounds.h);
+}
+
+function paintTransformedGradientText(
+  ctx: CanvasRenderingContext2D,
+  paintMask: (target: CanvasRenderingContext2D) => void,
+  paint: TextPaint,
+  toFrame?: (target: CanvasRenderingContext2D) => void,
+): void {
+  const base = ctx.getTransform?.();
+  const drawDirect = () => {
+    // Hosts without scratch-canvas support still paint the ramp, with the
+    // per-glyph transform applied to it along with the ink.
+    ctx.save();
+    ctx.fillStyle = ctx.strokeStyle = paint;
+    paintMask(ctx);
+    ctx.restore();
+  };
+  if (!base || typeof base.inverse !== 'function') {
+    drawDirect();
+    return;
+  }
+  const draw = (target: CanvasRenderingContext2D, transform: DOMMatrix) => {
+    target.setTransform(transform);
+    target.font = ctx.font;
+    target.textAlign = ctx.textAlign;
+    target.textBaseline = ctx.textBaseline;
+    target.direction = ctx.direction;
+    target.lineWidth = ctx.lineWidth;
+    target.lineJoin = ctx.lineJoin;
+    target.miterLimit = ctx.miterLimit;
+    paintMask(target);
+  };
+  const ink = measurePaintBounds(ctx, target => draw(target, base));
+  if (!ink) {
+    drawDirect();
+    return;
+  }
+  const x = Math.floor(ink.x) - 1;
+  const y = Math.floor(ink.y) - 1;
+  const w = Math.ceil(ink.x + ink.w) + 1 - x;
+  const h = Math.ceil(ink.y + ink.h) + 1 - y;
+  const canvas = w <= MAX_CANVAS_DIMENSION && h <= MAX_CANVAS_DIMENSION && w * h <= MAX_CANVAS_AREA
+    ? createAuxCanvas(w, h) : null;
+  const mask = canvas?.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!canvas || !mask) {
+    drawDirect();
+    return;
+  }
+  const shifted = base.translate(0, 0);
+  shifted.e -= x;
+  shifted.f -= y;
+  draw(mask, shifted);
+  mask.setTransform(shifted);
+  toFrame?.(mask);
+  colorGlyphMask(mask, w, h, paint);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(canvas, x, y);
+  ctx.restore();
 }
 
 interface LayoutLine {
@@ -1992,15 +2079,21 @@ export function paragraphInputRuns(
     const letterSpacingPx = (run.letterSpacing ?? 0) * PT_TO_EMU * scale;
     // [MS-ODRAWXML] a14:hlinkClr val="tx": the hyperlink keeps the text colour
     // its run inherits instead of the theme hlink colour.
+    const hyperlinkMasksFill = run.hyperlink && !run.hyperlinkUsesTextFill;
+    const gradientFill = !hyperlinkMasksFill && !run.noFill && run.glyphFill?.fillType === 'gradient'
+      ? run.glyphFill : undefined;
+    const fallbackStop = gradientFill?.stops[0];
     const color = run.color ? hexToRgba(run.color)
-      : run.hyperlink && !run.hyperlinkUsesTextFill && rc.themeHlinkColor
+      : fallbackStop ? hexToRgba(fallbackStop.color)
+      : hyperlinkMasksFill && rc.themeHlinkColor
         ? hexToRgba(rc.themeHlinkColor) : defaultColor;
     const baseStyle: LayoutSegment = {
       // `emitGroup` installs the cluster-scoped resolved font.
       text: '', font: '', sizePx, drawSizePx, color,
-      // PowerPoint's default hyperlink theme colour masks pattFill. Reapplying
-      // the text fill writes hlinkClr="tx" and restores the authored pattern.
-      patternFill: run.hyperlink && !run.hyperlinkUsesTextFill ? undefined : run.patternFill,
+      // PowerPoint's default hyperlink theme colour masks the authored fill.
+      // Reapplying the text fill writes hlinkClr="tx".
+      patternFill: hyperlinkMasksFill ? undefined : run.patternFill,
+      gradientFill,
       noFill: run.noFill,
       underline: run.underline || run.hyperlink !== undefined,
       underlineStyle: run.underlineStyle,
@@ -2113,7 +2206,7 @@ export function paragraphInputRuns(
   }
 
   const sameStyle = (a: LayoutSegment, b: LayoutSegment): boolean =>
-    a.font === b.font && a.color === b.color && a.patternFill === b.patternFill
+    a.font === b.font && a.color === b.color && a.patternFill === b.patternFill && a.gradientFill === b.gradientFill
     && a.noFill === b.noFill && a.sizePx === b.sizePx
     && a.drawSizePx === b.drawSizePx && a.underline === b.underline
     && a.underlineStyle === b.underlineStyle
@@ -2970,6 +3063,7 @@ function drawWarpedGlyphStrips(
   paint: TextPaint,
   resolveAuxPaint?: (target: CanvasRenderingContext2D) => TextPaint,
   strokeWidth = 0,
+  useWarpFrame = false,
 ): void {
   if (chW <= 0) return;
   // Ink extremes about the baseline (css px), from real metrics — this is where
@@ -3145,7 +3239,11 @@ function drawWarpedGlyphStrips(
   const originY = Math.floor(minY - pad);
   const layerW = Math.ceil(maxX + pad) - originX;
   const layerH = Math.ceil(maxY + pad) - originY;
-  const aux = createAuxCanvas(layerW, layerH);
+  // Only the gradient warp-frame mask is size-guarded; other layers keep
+  // their previous unconditional allocation (and its #879 overlap handling).
+  const aux = !useWarpFrame
+    || (layerW <= MAX_CANVAS_DIMENSION && layerH <= MAX_CANVAS_DIMENSION && layerW * layerH <= MAX_CANVAS_AREA)
+    ? createAuxCanvas(layerW, layerH) : null;
   const auxCtx = aux ? (aux.getContext('2d') as CanvasRenderingContext2D | null) : null;
   if (!aux || !auxCtx) {
     paintStrips(ctx, paint);
@@ -3161,6 +3259,9 @@ function drawWarpedGlyphStrips(
   auxCtx.setTransform(base.a, base.b, base.c, base.d, base.e - originX, base.f - originY);
   if (typeof paint === 'string') {
     paintStrips(auxCtx, opaqueRgba(paint));
+  } else if (useWarpFrame) {
+    paintStrips(auxCtx, '#fff');
+    colorGlyphMask(auxCtx, layerW, layerH, paint);
   } else {
     // A patterned warp can have translucent cells. Build the overlapping strip
     // stack as one opaque glyph mask, then colour that mask once on the slide
@@ -3413,6 +3514,13 @@ function renderWarpedText(
     ? (p0.x - boxW / 2) * (p1.y - boxH / 2) - (p0.y - boxH / 2) * (p1.x - boxW / 2) > 0
     : true;
   const anchoredBaseline = lines[clockwise ? lineCount - 1 : 0]!.baseline;
+  const hasWarpGradient = lines.some(({ line }) => line.segments.some(seg => seg.gradientFill));
+  // PowerPoint control export: a paired-edge ramp spans the entire warp box;
+  // Follow Path uses the axis-aligned ink bounds across all placed glyphs.
+  let warpFrame = { x: boxX, y: boxY, w: boxW, h: boxH };
+  const measureWarp = env.singleEdge && hasWarpGradient;
+  let inkLeft = Infinity, inkTop = Infinity, inkRight = -Infinity, inkBottom = -Infinity;
+  const paintLines: (() => void)[] = [];
   for (let li = 0; li < lineCount; li++) {
     const { line, alignment } = lines[li];
     // Per-line vertical band [v0, v1] of the envelope's height. One line fills
@@ -3503,139 +3611,180 @@ function renderWarpedText(
       ? (1 - followScale) * (alignment === 'r' ? 1 : alignment === 'ctr' ? 0.5 : 0)
       : 0;
 
-    // Walk glyphs left→right. `penW` accumulates the flat advance so each glyph's
-    // CENTRE maps to its u fraction; the glyph is drawn at a per-glyph transform.
-    let penW = 0;
-    for (const seg of line.segments) {
-      const segmentStartW = penW;
-      const segmentBandFrac = env.singleEdge ? baselineFrac : v0 + baselineFrac * (v1 - v0);
-      if (seg.math) {
-        // Equations inside WordArt are exotic; advance without warping them.
-        penW += seg.math.width;
-        continue;
-      }
-      ctx.font = seg.font;
-      const glyphPaint = resolveSegmentTextPaint(ctx, seg, boxX, boxY, scale);
-      ctx.fillStyle = glyphPaint;
-      const outline = seg.outline && seg.outline.width > 0 ? seg.outline : undefined;
-      const outlineFill = outline?.fill;
-      const outlinePaint = outline
-        ? outlineFill
-          ? resolveFillCore(outlineFill, ctx, boxX, boxY, boxW, boxH, 0, scale * PT_TO_EMU)
-          : outline.color ? `#${outline.color}` : seg.noFill ? undefined : glyphPaint
-        : undefined;
-      const outlineWidth = outline ? Math.max(0.5, emuToPx(outline.width, scale)) : 0;
-      const ls = seg.letterSpacingPx ?? 0;
-      const chars = [...seg.text];
-      for (const ch of chars) {
-        const chW = ctx.measureText(ch).width + ls;
-        if (seg.noFill && !outlinePaint) { penW += chW; continue; }
-        // Blend the per-line vertical band into the baseline fraction so line 2
-        // sits below line 1 within the envelope.
-        const bandFrac = env.singleEdge ? baselineFrac : v0 + baselineFrac * (v1 - v0);
-
-        // Paired-edge (envelope) presets: the envelope map is NON-affine within a
-        // glyph (on Inflate/Deflate the vertical stretch varies across the glyph's
-        // own width; on waves the slope does), so a single per-glyph affine loses
-        // that intra-glyph deformation. Draw the glyph via piecewise-affine STRIPS
-        // (each strip a clipped vector fillText under its own affine, sampled at
-        // its own centre-u) so the mapping converges to PowerPoint's continuous
-        // outline warp (§20.1.9.19). Needs no auxiliary canvas, so it runs
-        // unconditionally (main thread, worker, headless node alike). The
-        // single-edge (Follow Path) branch below keeps rigid per-glyph rotation;
-        // its separate placement rules preserve natural size and alignment.
-        if (!env.singleEdge && chW > 0) {
-          if (!seg.noFill) {
-            drawWarpedGlyphStrips(
-              ctx, ch, ls, chW, getDevScale(), env, penW, totalW, followScale,
-              hScale, warpBoxH, bandFrac, boxX, boxY, glyphPaint,
-              seg.patternFill
-                ? target => resolveSegmentTextPaint(target, seg, boxX, boxY, scale)
-                : undefined,
-            );
+    const bandFrac = env.singleEdge ? baselineFrac : v0 + baselineFrac * (v1 - v0);
+    const placeGlyph = (pen: number, width: number) => {
+      const u = followOffset + ((pen + width / 2) / totalW) * followScale;
+      const g = warpGlyphTransform(lineEnv, u, warpBoxH, bandFrac);
+      g.x -= outset;
+      g.y -= outset;
+      return g;
+    };
+    if (measureWarp) {
+      let pen = 0;
+      for (const seg of line.segments) {
+        if (seg.math) { pen += seg.math.width; continue; }
+        ctx.font = seg.font;
+        const ls = seg.letterSpacingPx ?? 0;
+        for (const ch of seg.text) {
+          const m = ctx.measureText(ch);
+          const width = m.width + ls;
+          if ((!seg.noFill || (seg.outline?.width ?? 0) > 0)
+            && m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0
+            && m.actualBoundingBoxLeft + m.actualBoundingBoxRight > 0) {
+            const g = placeGlyph(pen, width);
+            const origin = -width / 2 + ls / 2;
+            for (const x of [origin - m.actualBoundingBoxLeft, origin + m.actualBoundingBoxRight]) {
+              for (const y of [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent]) {
+                const point = mapWarpLocalPoint(g, hScale, x, y);
+                inkLeft = Math.min(inkLeft, boxX + point.x);
+                inkRight = Math.max(inkRight, boxX + point.x);
+                inkTop = Math.min(inkTop, boxY + point.y);
+                inkBottom = Math.max(inkBottom, boxY + point.y);
+              }
+            }
           }
-          if (outlinePaint && outline) {
-            drawWarpedGlyphStrips(
-              ctx, ch, ls, chW, getDevScale(), env, penW, totalW, followScale,
-              hScale, warpBoxH, bandFrac, boxX, boxY, outlinePaint,
-              outlineFill
-                ? target => resolveFillCore(outlineFill, target, boxX, boxY, boxW, boxH,
-                  0, scale * PT_TO_EMU) ?? 'rgba(0,0,0,0)'
-                : undefined,
-              outlineWidth,
-            );
-          }
-          penW += chW;
-          continue;
-        }
-
-        // Horizontal fraction of THIS glyph's centre along the whole line,
-        // scaled and offset so single-edge (arch/circle) text spans only its
-        // naturally sized, paragraph-aligned arc segment rather than the whole
-        // path. `followScale` is 1 for paired-edge presets (unchanged).
-        const u = followOffset + ((penW + chW / 2) / totalW) * followScale;
-        const g = warpGlyphTransform(lineEnv, u, warpBoxH, bandFrac);
-        g.x -= outset;
-        g.y -= outset;
-        ctx.save();
-        ctx.translate(boxX + g.x, boxY + g.y);
-        ctx.rotate(g.angle);
-        // Local envelope shear (§20.1.9.19): on a sloped paired edge the em-height
-        // axis (gap vector B−T) is not perpendicular to the advance axis, so the
-        // glyph must skew — vertical strokes track the gap while the baseline
-        // follows the slope. `g.shear` is the horizontal skew in the rotated
-        // frame; 0 for flat points and single-edge (arch/circle) presets, so this
-        // is a no-op there and leaves Follow Path glyphs rigidly rotated.
-        if (g.shear !== 0) ctx.transform(1, 0, g.shear, 1, 0, 0);
-        if (hScale !== 1 || g.vScale !== 1) ctx.scale(hScale, g.vScale);
-        // Draw the glyph centred on the mapped point: shift left by half its
-        // advance so its own centre lands on `u`.
-        if (!seg.noFill) ctx.fillText(ch, -chW / 2 + ls / 2, 0);
-        if (outlinePaint) {
-          ctx.strokeStyle = outlinePaint;
-          ctx.lineWidth = outlineWidth;
-          ctx.lineJoin = 'round';
-          ctx.strokeText(ch, -chW / 2 + ls / 2, 0);
-        }
-        ctx.restore();
-        penW += chW;
-      }
-      // A separately authored underline remains visible for noFill WordArt.
-      // Trace it on the same warped baseline as the glyphs; uFill and uLn are
-      // independent CT_TextCharacterProperties children (§21.1.2.3.9).
-      if (seg.underline && !seg.underlineLineNoFill && penW > segmentStartW
-        && (!seg.noFill || seg.underlineFill || seg.underlineColor || seg.underlineLine?.fill)) {
-        const underlinePaint = seg.underlineFill
-          ? resolveFillCore(seg.underlineFill, ctx, boxX, boxY, boxW, boxH,
-              0, scale * PT_TO_EMU)
-          : seg.underlineLine?.fill
-            ? resolveFillCore(seg.underlineLine.fill, ctx, boxX, boxY, boxW, boxH,
-                0, scale * PT_TO_EMU)
-            : seg.underlineColor ?? glyphPaint;
-        if (underlinePaint) {
-          ctx.save();
-          ctx.strokeStyle = underlinePaint;
-          ctx.lineWidth = seg.underlineLine?.width
-            ? emuToPx(seg.underlineLine.width, scale)
-            : Math.max(1, seg.sizePx * DECORATION_LINE_WIDTH_EM);
-          ctx.beginPath();
-          const samples = Math.max(2, Math.ceil((penW - segmentStartW) / 8));
-          for (let sample = 0; sample <= samples; sample++) {
-            const flat = segmentStartW + (penW - segmentStartW) * sample / samples;
-            const u = followOffset + flat / totalW * followScale;
-            const g = warpGlyphTransform(lineEnv, u, warpBoxH, segmentBandFrac);
-            const offset = Math.max(2, ctx.lineWidth) * g.vScale;
-            const x = boxX + g.x - outset - Math.sin(g.angle) * offset;
-            const y = boxY + g.y + Math.cos(g.angle) * offset;
-            if (sample === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-          ctx.restore();
+          pen += width;
         }
       }
     }
+    const paintLine = () => {
+      // Walk glyphs left→right. `penW` accumulates the flat advance so each glyph's
+      // CENTRE maps to its u fraction; the glyph is drawn at a per-glyph transform.
+      let penW = 0;
+      for (const seg of line.segments) {
+        const segmentStartW = penW;
+        if (seg.math) {
+          // Equations inside WordArt are exotic; advance without warping them.
+          penW += seg.math.width;
+          continue;
+        }
+        ctx.font = seg.font;
+        const glyphPaint = resolveSegmentTextPaint(ctx, seg, boxX, boxY, scale, warpFrame);
+        ctx.fillStyle = glyphPaint;
+        const outline = seg.outline && seg.outline.width > 0 ? seg.outline : undefined;
+        const outlineFill = outline?.fill;
+        const outlinePaint = outline
+          ? outlineFill
+            ? resolveFillCore(outlineFill, ctx, boxX, boxY, boxW, boxH, 0, scale * PT_TO_EMU)
+            : outline.color ? `#${outline.color}` : seg.noFill ? undefined : glyphPaint
+          : undefined;
+        const outlineWidth = outline ? Math.max(0.5, emuToPx(outline.width, scale)) : 0;
+        const ls = seg.letterSpacingPx ?? 0;
+        const chars = [...seg.text];
+        for (const ch of chars) {
+          const chW = ctx.measureText(ch).width + ls;
+          if (seg.noFill && !outlinePaint) { penW += chW; continue; }
+
+          // Paired-edge (envelope) presets: the envelope map is NON-affine within a
+          // glyph (on Inflate/Deflate the vertical stretch varies across the glyph's
+          // own width; on waves the slope does), so a single per-glyph affine loses
+          // that intra-glyph deformation. Draw the glyph via piecewise-affine STRIPS
+          // (each strip a clipped vector fillText under its own affine, sampled at
+          // its own centre-u) so the mapping converges to PowerPoint's continuous
+          // outline warp (§20.1.9.19). Needs no auxiliary canvas, so it runs
+          // unconditionally (main thread, worker, headless node alike). The
+          // single-edge (Follow Path) branch below keeps rigid per-glyph rotation;
+          // its separate placement rules preserve natural size and alignment.
+          if (!env.singleEdge && chW > 0) {
+            if (!seg.noFill) {
+              drawWarpedGlyphStrips(
+                ctx, ch, ls, chW, getDevScale(), env, penW, totalW, followScale,
+                hScale, warpBoxH, bandFrac, boxX, boxY, glyphPaint,
+                seg.patternFill
+                  ? target => resolveSegmentTextPaint(target, seg, boxX, boxY, scale, warpFrame)
+                  : undefined,
+                0, seg.gradientFill !== undefined,
+              );
+            }
+            if (outlinePaint && outline) {
+              drawWarpedGlyphStrips(
+                ctx, ch, ls, chW, getDevScale(), env, penW, totalW, followScale,
+                hScale, warpBoxH, bandFrac, boxX, boxY, outlinePaint,
+                outlineFill
+                  ? target => resolveFillCore(outlineFill, target, boxX, boxY, boxW, boxH,
+                    0, scale * PT_TO_EMU) ?? 'rgba(0,0,0,0)'
+                  : undefined,
+                outlineWidth, Boolean(seg.gradientFill && !outlineFill && !outline.color),
+              );
+            }
+            penW += chW;
+            continue;
+          }
+
+          const g = placeGlyph(penW, chW);
+          const drawGlyph = (target: CanvasRenderingContext2D, paint: 'fill' | 'stroke') => {
+            target.save();
+            target.translate(boxX + g.x, boxY + g.y);
+            target.rotate(g.angle);
+            if (g.shear !== 0) target.transform(1, 0, g.shear, 1, 0, 0);
+            if (hScale !== 1 || g.vScale !== 1) target.scale(hScale, g.vScale);
+            if (paint === 'fill') target.fillText(ch, -chW / 2 + ls / 2, 0);
+            else {
+              target.lineWidth = outlineWidth;
+              target.lineJoin = 'round';
+              target.strokeText(ch, -chW / 2 + ls / 2, 0);
+            }
+            target.restore();
+          };
+          if (!seg.noFill) {
+            if (seg.gradientFill) paintTransformedGradientText(ctx, target => drawGlyph(target, 'fill'), glyphPaint);
+            else drawGlyph(ctx, 'fill');
+          }
+          if (outlinePaint) {
+            if (seg.gradientFill && !outlineFill && !outline?.color) {
+              paintTransformedGradientText(ctx, target => drawGlyph(target, 'stroke'), glyphPaint);
+            } else {
+              ctx.save();
+              ctx.strokeStyle = outlinePaint;
+              drawGlyph(ctx, 'stroke');
+              ctx.restore();
+            }
+          }
+          penW += chW;
+        }
+        // A separately authored underline remains visible for noFill WordArt.
+        // Trace it on the same warped baseline as the glyphs; uFill and uLn are
+        // independent CT_TextCharacterProperties children (§21.1.2.3.9).
+        if (seg.underline && !seg.underlineLineNoFill && penW > segmentStartW
+          && (!seg.noFill || seg.underlineFill || seg.underlineColor || seg.underlineLine?.fill)) {
+          const underlinePaint = seg.underlineFill
+            ? resolveFillCore(seg.underlineFill, ctx, boxX, boxY, boxW, boxH,
+                0, scale * PT_TO_EMU)
+            : seg.underlineLine?.fill
+              ? resolveFillCore(seg.underlineLine.fill, ctx, boxX, boxY, boxW, boxH,
+                  0, scale * PT_TO_EMU)
+              : seg.underlineColor ?? glyphPaint;
+          if (underlinePaint) {
+            ctx.save();
+            ctx.strokeStyle = underlinePaint;
+            ctx.lineWidth = seg.underlineLine?.width
+              ? emuToPx(seg.underlineLine.width, scale)
+              : Math.max(1, seg.sizePx * DECORATION_LINE_WIDTH_EM);
+            ctx.beginPath();
+            const samples = Math.max(2, Math.ceil((penW - segmentStartW) / 8));
+            for (let sample = 0; sample <= samples; sample++) {
+              const flat = segmentStartW + (penW - segmentStartW) * sample / samples;
+              const u = followOffset + flat / totalW * followScale;
+              const g = warpGlyphTransform(lineEnv, u, warpBoxH, bandFrac);
+              const offset = Math.max(2, ctx.lineWidth) * g.vScale;
+              const x = boxX + g.x - outset - Math.sin(g.angle) * offset;
+              const y = boxY + g.y + Math.cos(g.angle) * offset;
+              if (sample === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+    };
+    if (measureWarp) paintLines.push(paintLine);
+    else paintLine();
   }
+  if (inkRight > inkLeft && inkBottom > inkTop) {
+    warpFrame = { x: inkLeft, y: inkTop, w: inkRight - inkLeft, h: inkBottom - inkTop };
+  }
+  for (const paintLine of paintLines) paintLine();
   ctx.restore();
 }
 
@@ -4141,6 +4290,8 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
       (el.sp3d?.contourW ? el.sp3d.contourW * scale : 0) +
       (extrusion ? Math.hypot(extrusion.offsetX, extrusion.offsetY) / ctxDevScale : 0) +
       2;
+    // Gradients stay in the local text frame and project with the front face.
+    // Only patterns need the slide-to-raster coordinate mapping below.
     const projectedTextHasPattern = el.textBody?.paragraphs.some(p =>
       p.runs.some(run => run.type === 'text' && (
         run.patternFill?.fillType === 'pattern' ||
@@ -4998,6 +5149,8 @@ function renderStackedTextBody(
         text: marker.bulletLabel,
         style: { text: marker.bulletLabel, font: marker.bulletFont, sizePx: marker.bulletSizePx,
           color: marker.bulletColor, underline: false, strikethrough: false,
+          gradientFill: marker.bulletFollowsText && firstText?.type === 'text'
+            ? firstText.style.gradientFill : undefined,
           faceFamily: marker.bulletFamily, lineMetric: lineMetricFor(marker.bulletFamily, false, false, rc) },
       } : marker.bulletImage ? {
         advance: marker.bulletImage.sizePx, thickness: marker.bulletImage.sizePx,
@@ -5012,6 +5165,8 @@ function renderStackedTextBody(
       eastAsianLineBreak: para.eaLnBrk !== false,
     };
   });
+  const hasGradient = paragraphs.some(para => para.runs.some(run => run.style?.gradientFill));
+  const columnPaints = new WeakMap<StackedPaintFrame, Map<NonNullable<LayoutSegment['gradientFill']>, TextPaint>>();
   const runs = renderStackedText(ctx, {
     vert,
     rect: { left: bx + inner.left, top: by + inner.top, width: inner.width, height: inner.height },
@@ -5047,18 +5202,46 @@ function renderStackedTextBody(
     markerPaint: (index, axisX, baseline) => {
       const marker = markers[index];
       const first = paragraphs[index].runs.find(run => run.type === 'text');
-      return marker.bulletFollowsText && first?.type === 'text' && first.style.patternFill
+      return marker.bulletFollowsText && first?.type === 'text' && first.style.patternFill && !first.style.gradientFill
         ? resolveSegmentTextPaint(ctx, first.style, axisX, baseline, scale) : marker.bulletColor;
     },
-    drawUnderline: (style, width, columnSizePx) => {
-      paintRunUnderline(ctx, style, 0, 0, width, style.color, scale, rc.dpr, columnSizePx);
+    // Upright and turned glyphs share the same top-to-bottom column frame.
+    hasColumnPaint: hasGradient ? style => style.gradientFill !== undefined : undefined,
+    paintInColumn: (style, frame, draw) => {
+      const fill = style.gradientFill!;
+      let paints = columnPaints.get(frame);
+      if (!paints) columnPaints.set(frame, paints = new Map());
+      let paint = paints.get(fill);
+      const toColumn = (target: CanvasRenderingContext2D) => {
+        target.translate(frame.right, frame.top);
+        target.rotate(Math.PI / 2);
+      };
+      if (paint === undefined) {
+        ctx.save();
+        toColumn(ctx);
+        paint = resolveSegmentTextPaint(ctx, style, 0, 0, scale, {
+          x: 0, y: 0, w: frame.length, h: frame.thickness,
+        });
+        ctx.restore();
+        paints.set(fill, paint);
+      }
+      paintTransformedGradientText(ctx, draw, paint, toColumn);
+    },
+    drawUnderline: (style, width, columnSizePx, frame, baselineX, top) => {
+      if (!style.underline) return;
+      const glyphPaint = frame && style.gradientFill
+        ? resolveSegmentTextPaint(ctx, style, 0, 0, scale, {
+          x: frame.top - top, y: baselineX - frame.right, w: frame.length, h: frame.thickness,
+        })
+        : style.color;
+      paintRunUnderline(ctx, style, 0, 0, width, glyphPaint, scale, rc.dpr, columnSizePx);
     },
     sameUnderline: (a, b) => a.underline === b.underline && a.underlineStyle === b.underlineStyle
       && a.underlineColor === b.underlineColor && a.underlineFill === b.underlineFill
       && a.underlineLine === b.underlineLine && a.underlineLineNoFill === b.underlineLineNoFill
-      && a.color === b.color && a.noFill === b.noFill,
-    drawStrike: (style, x, baseline, width) => {
-      paintRunStrike(ctx, style, x, baseline, width, style.color, rc.dpr);
+      && a.color === b.color && a.noFill === b.noFill && a.gradientFill === b.gradientFill,
+    drawStrike: (style, x, baseline, width, target) => {
+      paintRunStrike(target ?? ctx, style, x, baseline, width, target ? target.fillStyle : style.color, rc.dpr);
     },
     drawObject: (style, x, y) => {
       paintEquation(ctx, style, x, y);
@@ -5306,6 +5489,8 @@ export function renderTextBody(
     line: LayoutLine;
     linePx: number;       // spacing advancement (lineHeight + spaceAfter for last line)
     lineHeight: number;   // pure line height used for baseline positioning (without spaceAfter)
+    naturalLineHeight: number;
+    metricNaturalAscent?: number;
     baselineLineHeight: number; // authored box used only to seat this line's glyph baseline
     topGapPx: number;     // spaceBefore for first line of paragraph
     textXOffset: number;  // additional X offset for first-line indent (non-bullet)
@@ -5574,6 +5759,7 @@ export function renderTextBody(
       // whole points first.
       let metricAscent: number | undefined;
       let metricNaturalDescent: number | undefined;
+      let metricNaturalAscent: number | undefined;
       // A percentage spcBef/spcAft is a fraction of one natural line: 1.2 ×
       // size in the #1610 model, the natural box under compatLnSpc="0".
       let pctSpacingUnit = naturalSingle;
@@ -5640,6 +5826,7 @@ export function renderTextBody(
         lineHeight = box.ascent + box.descent;
         metricAscent = box.ascent;
         metricNaturalDescent = natural.descent;
+        metricNaturalAscent = natural.ascent;
       }
       // ECMA-376 §21.1.2.2.9-.10 with §21.1.2.3.11: a percentage spcBef /
       // spcAft is a fraction of the text size, 100000 being one line. It is
@@ -5685,6 +5872,9 @@ export function renderTextBody(
 
       allLines.push({
         line, linePx, lineHeight, baselineLineHeight, topGapPx: topGap,
+        naturalLineHeight: metricNaturalAscent === undefined
+          ? naturalSingle : metricNaturalAscent + metricNaturalDescent!,
+        metricNaturalAscent,
         textXOffset,
         bulletLabel: isFirst ? bulletLabel : '',
         bulletFont, bulletColor, bulletFollowsText, bulletX,
@@ -5991,6 +6181,7 @@ export function renderTextBody(
     // spAutoFit is a live recalculation, so its baseline must use the same
     // resolved metrics as the line-height pass above. Ordinary text retains the
     // established PowerPoint-compatible baseline.
+    const hasGradient = line.segments.some(seg => seg.gradientFill);
     let lineWidth = 0;
     let maxAscent = 0;
     let resolvedFontAscent = 0;
@@ -6092,54 +6283,6 @@ export function renderTextBody(
       }
     }
 
-    // Draw bullet.
-    if (bulletLabel) {
-      ctx.font = bulletFont;
-      // §21.1.2.4.5 buClrTx follows the first run's patterned fill in the
-      // PowerPoint control. Keep the existing solid-colour inheritance path
-      // for runs without pattFill; their bullet colour can come from a level
-      // style rather than that first run. An explicit buClr stays solid.
-      const firstTextSegment = line.segments.find(seg => !seg.isTab && !seg.math && !!seg.text);
-      ctx.fillStyle = bulletFollowsText && firstTextSegment?.patternFill
-        ? resolveSegmentTextPaint(ctx, firstTextSegment, bulletX, baseline, scale)
-        : bulletColor;
-      if (paraNeedsBidi && baseRtl) {
-        const prevDir = ctx.direction;
-        ctx.direction = 'rtl';
-        // Marker RIGHT edge at the leading edge; its left edge tucks the text
-        // that the pen shifts left by `rtlMarkerReservePx` (= this width).
-        ctx.fillText(bulletLabel, leadingEdgeX - rtlMarkerReservePx, baseline);
-        ctx.direction = prevDir;
-      } else {
-        ctx.fillText(bulletLabel, bulletX, baseline);
-      }
-    }
-
-    // Picture bullet (`<a:buBlip>`, ECMA-376 §21.1.2.4.2). The bitmap sits on
-    // the text baseline at the same gutter x a char bullet uses. The image was
-    // warmed by renderSlide's prefetch pass; if its decode hasn't resolved yet
-    // (or fetchImage is absent), draw nothing — the marker simply appears once
-    // the image source is ready, never blocking the frame.
-    if (bulletImage && fetchImage) {
-      if (bulletBmp) {
-        // The bullet HEIGHT is the text-derived size (× buSzPct); the WIDTH is
-        // derived from the decoded bitmap's intrinsic aspect ratio so a
-        // non-square marker isn't squished. §21.1.2.4.2 is silent on the exact
-        // dimensions; this mirrors the PowerPoint runtime, which scales the
-        // picture to the line text height while preserving its aspect ratio.
-        const h = bulletImage.sizePx;
-        const w = bulletBmp.height > 0 ? h * (bulletBmp.width / bulletBmp.height) : h;
-        const imgY = baseline - h; // bottom-aligned to the baseline
-        if (paraNeedsBidi && baseRtl) {
-          // Marker RIGHT edge at the leading edge (matching the char-bullet
-          // reading-frame placement above); the text pen reserves this width.
-          ctx.drawImage(bulletBmp, leadingEdgeX - w, imgY, w, h);
-        } else {
-          ctx.drawImage(bulletBmp, bulletX, imgY, w, h);
-        }
-      }
-    }
-
     const effectiveTextX = textX + textXOffset;
     let penX: number;
     if (hasTab) {
@@ -6207,6 +6350,112 @@ export function renderTextBody(
       // the two segments in VISUAL order, even when bidi reverses them.
       return after.leadingLetterSpacingPx ?? 0;
     };
+    let gradientFrame: GlyphGradientFrame | undefined;
+    if (hasGradient) {
+      // PowerPoint control export: all fills share the aligned line extent,
+      // including solid runs and the marker, with trailing whitespace removed.
+      // Seat the natural 100% box at the painted baseline even when lnSpc
+      // changes the pitch. Vertical bodies already use their rotated line axes.
+      const h = entry.naturalLineHeight;
+      const naturalOffset = entry.metricNaturalAscent ?? (
+        useResolvedFontMetrics && resolvedFontHeight > 0
+          ? anchor === 't' && maxAscent > 0
+            ? entry.para.spaceLine?.type === 'pct'
+              ? Math.max(maxAscent, resolvedFontAscent + (h / 1.2 - resolvedFontHeight) / 2)
+              : maxAscent
+            : Math.max(maxAscent, resolvedFontAscent + Math.max(0, h - resolvedFontHeight) / 2)
+          : paintedLineBox ? h * 0.8 : ordinaryBaselineOffset(h, maxAscent)
+      );
+      let advance = 0;
+      let left = Infinity;
+      let right = -Infinity;
+      for (let vi = 0; vi < segs.length; vi++) {
+        const li = visual ? visual.order[vi] : vi;
+        const seg = segs[li];
+        if (vi > 0) advance += visualBoundarySpacing(visual ? visual.order[vi - 1] : vi - 1, li);
+        if (seg.isTab) {
+          advance += seg.tabWidthPx ?? 0;
+          continue;
+        }
+        ctx.font = seg.font;
+        const ls = seg.letterSpacingPx ?? 0;
+        const width = seg.math?.width ?? measureTextAdvance(ctx, seg.text, ls);
+        const trimmed = seg.text.trimEnd();
+        const stretch = (seg.splitBefore?.length ?? 0) * (seg.perGap ?? 0);
+        if (seg.math || trimmed) {
+          const contentWidth = trimmed === seg.text || seg.math
+            ? width : measureTextAdvance(ctx, trimmed, ls);
+          const trailing = width - contentWidth;
+          const start = penX + advance + (visual?.rtl[li] ? trailing : 0);
+          left = Math.min(left, start);
+          right = Math.max(right, start + contentWidth + stretch);
+        }
+        advance += width + stretch + (seg.jext ?? 0);
+      }
+      if (Number.isFinite(left)) {
+        // Preserve the aligned pen and any leading whitespace.
+        if (!baseRtl) left = Math.min(left, penX);
+        if (bulletLabel || bulletBmp) {
+          if (baseRtl) right = Math.max(right, leadingEdgeX);
+          else {
+            left = Math.min(left, bulletX);
+            if (bulletLabel) ctx.font = bulletFont;
+            const markerWidth = bulletLabel ? ctx.measureText(bulletLabel).width
+              : bulletImage!.sizePx * (bulletBmp!.height > 0 ? bulletBmp!.width / bulletBmp!.height : 1);
+            right = Math.max(right, bulletX + markerWidth);
+          }
+        }
+        gradientFrame = { x: left, y: referenceY - naturalOffset, w: right - left, h };
+      }
+    }
+
+    // Draw bullet.
+    if (bulletLabel) {
+      ctx.font = bulletFont;
+      // §21.1.2.4.5 buClrTx and the default follow the first run's pattern
+      // or gradient in the PowerPoint controls. A solid marker colour can
+      // come from buClr or a level style.
+      const firstTextSegment = line.segments.find(seg => !seg.isTab && !seg.math && !!seg.text);
+      ctx.fillStyle = bulletFollowsText && (firstTextSegment?.patternFill || firstTextSegment?.gradientFill)
+        ? resolveSegmentTextPaint(ctx, firstTextSegment, bulletX, baseline, scale, gradientFrame)
+        : bulletColor;
+      if (paraNeedsBidi && baseRtl) {
+        const prevDir = ctx.direction;
+        ctx.direction = 'rtl';
+        // Marker RIGHT edge at the leading edge; its left edge tucks the text
+        // that the pen shifts left by `rtlMarkerReservePx` (= this width).
+        ctx.fillText(bulletLabel, leadingEdgeX - rtlMarkerReservePx, baseline);
+        ctx.direction = prevDir;
+      } else {
+        ctx.fillText(bulletLabel, bulletX, baseline);
+      }
+    }
+
+    // Picture bullet (`<a:buBlip>`, ECMA-376 §21.1.2.4.2). The bitmap sits on
+    // the text baseline at the same gutter x a char bullet uses. The image was
+    // warmed by renderSlide's prefetch pass; if its decode hasn't resolved yet
+    // (or fetchImage is absent), draw nothing — the marker simply appears once
+    // the image source is ready, never blocking the frame.
+    if (bulletImage && fetchImage) {
+      if (bulletBmp) {
+        // The bullet HEIGHT is the text-derived size (× buSzPct); the WIDTH is
+        // derived from the decoded bitmap's intrinsic aspect ratio so a
+        // non-square marker isn't squished. §21.1.2.4.2 is silent on the exact
+        // dimensions; this mirrors the PowerPoint runtime, which scales the
+        // picture to the line text height while preserving its aspect ratio.
+        const h = bulletImage.sizePx;
+        const w = bulletBmp.height > 0 ? h * (bulletBmp.width / bulletBmp.height) : h;
+        const imgY = baseline - h; // bottom-aligned to the baseline
+        if (paraNeedsBidi && baseRtl) {
+          // Marker RIGHT edge at the leading edge (matching the char-bullet
+          // reading-frame placement above); the text pen reserves this width.
+          ctx.drawImage(bulletBmp, leadingEdgeX - w, imgY, w, h);
+        } else {
+          ctx.drawImage(bulletBmp, bulletX, imgY, w, h);
+        }
+      }
+    }
+
     const segCount = segs.length;
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
@@ -6245,23 +6494,7 @@ export function renderTextBody(
       // baseline shift: OOXML baseline in thousandths of a point; positive = superscript (up)
       const baselineShift = segmentBaselineShift(seg);
       const segBaseline = referenceY + (seg.fontAlgnOffsetPx ?? 0) + baselineShift;
-      const glyphPaint = resolveSegmentTextPaint(ctx, seg, penX, segBaseline, scale);
-      ctx.fillStyle = glyphPaint;
       const ls = seg.letterSpacingPx ?? 0;
-
-      // Run-level text highlight (rPr > a:highlight, ECMA-376 §21.1.2.3.4).
-      // Box advance = glyph measure + letter spacing + justification stretch
-      // (internal CJK pitch + trailing `jext`).
-      if (seg.highlight && seg.text) {
-        const hlW = measureTextAdvance(ctx, seg.text, ls)
-          + internalStretch
-          + jext;
-        paintHighlight(ctx, penX, segBaseline, hlW, drawSizePx, seg.highlight, glyphPaint, seg.lineMetric);
-      }
-
-      // noFill is the GLYPH fill choice (§21.1.2.3.9).  It does not erase an
-      // independently authored a:ln outline, uFill underline, highlight, or
-      // the text-selection geometry.  Keep those consumers in the common path.
 
       const segShadow = seg.shadow;
 
@@ -6340,7 +6573,7 @@ export function renderTextBody(
       const cps = [...seg.text];
       const fullyDistributed =
         !!splitBefore && splitBefore.length === cps.length - 1 && cps.length > 1;
-      const drawRun = (target: CanvasRenderingContext2D, op: 'fill' | 'stroke'): void => {
+      const drawRun = (target: CanvasRenderingContext2D, op: 'fill' | 'stroke', paint?: TextPaint): void => {
         if (eaVertUpright) {
           // ECMA-376 §20.1.10.83 eaVert: paint each glyph with its UAX#50 vertical
           // orientation (CJK/kana upright, Latin sideways, brackets/comma
@@ -6354,7 +6587,12 @@ export function renderTextBody(
           // Partial `just` distribution (mixed Latin/CJK pieces) is a rare eaVert
           // edge and is not redistributed here.
           const eaPitch = fullyDistributed ? ls + segPerGap : ls;
-          drawEaVertRun(target, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+          const drawVertical = (destination: CanvasRenderingContext2D) =>
+            drawEaVertRun(destination, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+          if (paint !== undefined && seg.gradientFill
+            && (op === 'fill' || (!seg.outline?.color && !seg.outline?.fill))) {
+            paintTransformedGradientText(target, drawVertical, paint);
+          } else drawVertical(target);
           return;
         }
         if (fullyDistributed) {
@@ -6386,6 +6624,36 @@ export function renderTextBody(
           drawWithFont(target, seg.text, penX, op);
         }
       };
+
+      const setRunTextState = (target: CanvasRenderingContext2D) => {
+        target.font = seg.font;
+        target.textAlign = ctx.textAlign;
+        target.textBaseline = ctx.textBaseline;
+        target.direction = ctx.direction;
+      };
+      const measureGlyphInk = (target: CanvasRenderingContext2D) => measurePaintBounds(target, scratch => {
+        scratch.setTransform(target.getTransform());
+        setRunTextState(scratch);
+        drawRun(scratch, 'fill');
+      });
+      const shadeGlyph = usesPathShade(seg.gradientFill);
+      const pathBounds = shadeGlyph ? measureGlyphInk(ctx) : undefined;
+      const glyphPaint = resolveSegmentTextPaint(ctx, seg, penX, segBaseline, scale, gradientFrame, pathBounds);
+      ctx.fillStyle = glyphPaint;
+
+      // Run-level text highlight (rPr > a:highlight, ECMA-376 §21.1.2.3.4).
+      // Box advance = glyph measure + letter spacing + justification stretch
+      // (internal CJK pitch + trailing `jext`).
+      if (seg.highlight && seg.text) {
+        const hlW = measureTextAdvance(ctx, seg.text, ls)
+          + internalStretch
+          + jext;
+        paintHighlight(ctx, penX, segBaseline, hlW, drawSizePx, seg.highlight, glyphPaint, seg.lineMetric);
+      }
+
+      // noFill is the GLYPH fill choice (§21.1.2.3.9).  It does not erase an
+      // independently authored a:ln outline, uFill underline, highlight, or
+      // the text-selection geometry.  Keep those consumers in the common path.
 
       // A run-level reflection is painted before the glyphs themselves, using
       // the same device-space effect pipeline as shape reflections. Keeping the
@@ -6420,18 +6688,24 @@ export function renderTextBody(
             liveTransform.a * liveTransform.d - liveTransform.b * liveTransform.c,
           );
           const devScale = det > 0 ? Math.sqrt(det) : 1;
-          const bbox = {
-            x: (penX - left) * devScale,
-            y: (segBaseline - ascent) * devScale,
-            w: Math.max(1, left + right) * devScale,
-            h: Math.max(1, ascent + descent) * devScale,
-          };
+          const bbox = seg.gradientFill
+            ? pathBounds ?? (shadeGlyph ? undefined : measureGlyphInk(ctx)) ?? transformedEffectBounds(liveTransform, penX - left, segBaseline - ascent,
+              Math.max(1, left + right), Math.max(1, ascent + descent))
+            : {
+              x: (penX - left) * devScale,
+              y: (segBaseline - ascent) * devScale,
+              w: Math.max(1, left + right) * devScale,
+              h: Math.max(1, ascent + descent) * devScale,
+            };
           applyTextRunReflection(
             ctx,
             (target) => {
-              target.font = seg.font;
-              target.fillStyle = resolveSegmentTextPaint(target, seg, penX, segBaseline, scale);
-              drawRun(target, 'fill');
+              if (seg.gradientFill) setRunTextState(target);
+              else target.font = seg.font;
+              const reflectionPaint = resolveSegmentTextPaint(target, seg, penX, segBaseline, scale,
+                gradientFrame, shadeGlyph ? measureGlyphInk(target) : undefined);
+              target.fillStyle = reflectionPaint;
+              drawRun(target, 'fill', reflectionPaint);
             },
             bbox,
             segReflection,
@@ -6458,7 +6732,7 @@ export function renderTextBody(
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }
 
-      if (!seg.noFill) drawRun(ctx, 'fill');
+      if (!seg.noFill) drawRun(ctx, 'fill', glyphPaint);
 
       if (segShadow && !seg.noFill) ctx.restore();
 
@@ -6483,7 +6757,7 @@ export function renderTextBody(
           : segOutline.color ? `#${segOutline.color}` : seg.noFill ? 'rgba(0,0,0,0)' : glyphPaint;
         if (!seg.noFill || segOutline.fill || segOutline.color) {
           ctx.lineJoin = 'round';
-          drawRun(ctx, 'stroke');
+          drawRun(ctx, 'stroke', glyphPaint);
         }
         ctx.restore();
       }
