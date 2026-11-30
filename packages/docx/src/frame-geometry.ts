@@ -191,10 +191,10 @@ export function resolveAlignedPosV(
  * vAnchor="page" the container is the physical page [0, pageH]. The
  * vAnchor="margin" target is explicitly implementation-defined because
  * ECMA-376 does not specify the overflow clamp: use the owning margin band's
- * end, symmetric with the page case (a footer's page-placed frame uses the
- * page instead, computeFrameBox `overflowBand`). Callers pass the same
+ * end, symmetric with the page case. Callers pass the
  * `frameYContainer(vAnchor,…)` band used for placement, so the target remains
- * consistent with the anchor semantics.
+ * consistent with the anchor semantics, except a footer's page-placed frame,
+ * which passes the page band (computeFrameBox `overflowBand`).
  *
  * Only meaningful for vAnchor=page/margin: the caller gates on that (vAnchor=text
  * is handled by pagination, and its band start/end ride the flow cursor, so this
