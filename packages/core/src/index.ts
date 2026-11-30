@@ -257,7 +257,28 @@ export {
   type SymbolProbeContext,
 } from './fonts/symbol-face';
 export { createSymbolFaceOracleCache, type SymbolFaceOracleCache } from './fonts/symbol-face-cache';
-export { renderChart, collectChartFillRenderedSizes, assertChartFillRenderedSizeCount } from './chart/renderer';
+// The classic chart renderer is a lazily loaded chunk; these keep its
+// synchronous signatures for paints that awaited ensureClassicChartRenderer()
+// (chart/classic-chart-runtime.ts).
+export {
+  renderChart,
+  collectChartFillRenderedSizes,
+  assertChartFillRenderedSizeCount,
+  ensureClassicChartRenderer,
+  preloadClassicChartRenderer,
+  chartImageFillKey,
+  chartImageFillPixelTransform,
+  chartImageFillHostKey,
+  chartFillRenderedSize,
+  chartFillRenderedSizeKey,
+  chartImageFillNeedsRenderedSize,
+  chartImageFillStoreLookup,
+  chartImageFillUsageSize,
+  collectChartImageFillUsages,
+  collectChartImageFillUsagesForCharts,
+  collectChartMarkerImageFills,
+  collectChartMarkerImageFillsForCharts,
+} from './chart/classic-chart-runtime';
 export {
   formatLocalizedExcelBuiltinDate,
   formatLocalizedExcelShortDate,
@@ -363,25 +384,13 @@ export {
   type RasterFormat,
 } from './image/raster-blob-inspection';
 export type { RasterResolution } from './image/raster-resolution';
-export {
-  chartImageFillKey,
-  chartImageFillPixelTransform,
-  chartImageFillHostKey,
-  chartFillRenderedSize,
-  chartFillRenderedSizeKey,
-  chartImageFillNeedsRenderedSize,
-  chartImageFillStoreLookup,
-  type ChartFillRenderedSize,
-  type ChartFillRenderedSizeRequest,
-  type ChartImageFillHost,
-  chartImageFillUsageSize,
-  collectChartImageFillUsages,
-  collectChartImageFillUsagesForCharts,
-  collectChartMarkerImageFills,
-  collectChartMarkerImageFillsForCharts,
-  type ChartImageFillUsage,
-  type ChartImageFillUsageSize,
-  type ChartImageLookup,
+export type {
+  ChartFillRenderedSize,
+  ChartFillRenderedSizeRequest,
+  ChartImageFillHost,
+  ChartImageFillUsage,
+  ChartImageFillUsageSize,
+  ChartImageLookup,
 } from './chart/image-fill';
 // Shared WMF (Windows Metafile) player.
 // WMF clipping follows the playback device context.

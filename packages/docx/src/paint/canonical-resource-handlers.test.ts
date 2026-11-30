@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChartExRenderer, ChartModel } from '@silurus/ooxml-core';
 import type { DocxDocumentModel } from '../types.js';
 import { layoutSourceStore } from '../layout-source-model-adapter.js';
@@ -16,6 +16,12 @@ import {
   canonicalCanvasPaintResourceHandlers,
   createCanonicalCanvasPaintResourceHandlers,
 } from './canonical-resource-handlers.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 function chartModel(): ChartModel {
   return {

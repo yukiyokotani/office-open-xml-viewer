@@ -11,7 +11,9 @@
 //   `import`/`export … from` edges in the production build. Dynamic `import()`,
 //   `new URL(…, import.meta.url)` assets (workers, WASM) are excluded.
 // - an optional module row is the static graph of its entry minus the files
-//   already present in the union of the three format graphs.
+//   already present in the union of the three format graphs and the on-demand
+//   classic chart renderer; that renderer's row is its lazy chunk's static
+//   graph minus the format graphs.
 // - raw is the byte length; gzip is measured per emitted asset at level 9 and
 //   summed. Values are KiB (1,024 bytes).
 // - add-on entry rows (legacy Office, OpenDocument) exclude the package's shared
@@ -74,6 +76,15 @@ for (const format of ['docx', 'xlsx', 'pptx']) {
   row('Static JavaScript', `${format.toUpperCase()} static JavaScript`, size(formatGraphs[format]), 0);
 }
 
+// Code every format entry ships but loads with `import()` on first use: the
+// lazy chunk's static graph minus the files the format graphs already load.
+const classicChart = readdirSync(dist).find((name) => /^classic-chart-module-[\w-]+\.js$/.test(name));
+if (!classicChart) throw new Error(`classic chart renderer chunk not found in ${dist}`);
+const classicChartGraph = staticGraph(join(dist, classicChart));
+// Optional modules are measured beyond everything the format entries ship,
+// including the on-demand chart renderer that ChartEx and 3-D build on.
+const formatShipped = new Set([...shared, ...classicChartGraph]);
+
 for (const [name, entry] of [
   ['ChartEx', 'chart-ex.mjs'],
   ['3-D charts', 'three-d.mjs'],
@@ -81,8 +92,9 @@ for (const [name, entry] of [
   ['Math adapter', 'math.mjs'],
   ['TIFF image codec', 'tiff.mjs'],
 ]) {
-  row('Optional modules', name, size(without(staticGraph(join(dist, entry)), shared)), 1);
+  row('Optional modules', name, size(without(staticGraph(join(dist, entry)), formatShipped)), 1);
 }
+row('Loaded on demand', 'Classic chart renderer', size(without(classicChartGraph, shared)), 1);
 
 // An add-on package's rows: one per entry (without the shared helper), the
 // shared helper (every add-on file that all entries import), one per reader

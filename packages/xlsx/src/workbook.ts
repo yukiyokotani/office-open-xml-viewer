@@ -4,7 +4,7 @@ import {
   type NormalizedXlsxWorksheetPolicy,
 } from './internal/worksheet-policy.js';
 import { bindCellFontLanguage, snapshotJapaneseCellFonts } from './internal/cell-font-language.js';
-import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, preloadClassicChartRenderer, type CjkLang } from '@silurus/ooxml-core';
 import { xlsxCjkFallback } from './font-requests.js';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/xlsx_parser_bg.wasm?url';
@@ -1032,11 +1032,19 @@ export class XlsxWorkbook {
     void load.catch((error: unknown) => progress.fail(error));
     this.sheetLoads.set(sheetIndex, load);
     try {
-      return await load;
+      return this.preloadChartRenderer(await load);
     } finally {
       if (this.sheetLoads.get(sheetIndex) === load) this.sheetLoads.delete(sheetIndex);
       if (this.sheetPreviews?.get(sheetIndex) === progress) this.sheetPreviews.delete(sheetIndex);
     }
+  }
+
+  /** A main-thread paint will need the lazily loaded chart renderer for a
+   * sheet with a chart: start loading it as the sheet arrives (core
+   * classic-chart-runtime). A render worker carries the renderer inlined. */
+  private preloadChartRenderer(worksheet: Worksheet): Worksheet {
+    if (this._mode === 'main' && (worksheet.charts?.length ?? 0) > 0) preloadClassicChartRenderer();
+    return worksheet;
   }
 
   private touchWorksheet(sheetIndex: number, worksheet: Worksheet): void {
@@ -1183,6 +1191,7 @@ export class XlsxWorkbook {
           }
           progress.preview(unit.worksheet, unit.reason, unit.maxRow, unit.maxCol);
           if (unit.worksheet) {
+            this.preloadChartRenderer(unit.worksheet);
             setWorksheetPreviewBounds(unit.worksheet, { maxRow: unit.maxRow, maxCol: unit.maxCol });
             await this.retainWorksheetOfficeFonts(unit.worksheet);
             await this.demandWorksheetFonts(unit.worksheet, unit.worksheet.rows);
