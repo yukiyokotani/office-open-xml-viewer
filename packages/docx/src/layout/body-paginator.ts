@@ -4584,7 +4584,7 @@ function composePageStories(
       heightPt: bodyGeometry.pageHeight,
     });
     const pageObjectLayouts = (pageObjectSources.get(page.pageIndex) ?? []).map((source) => {
-      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
