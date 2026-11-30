@@ -2270,6 +2270,55 @@ function acquireReservedNoteSeparator(
  *   observation.
  * No paragraph layout is retained: the closed run-free shape has neither text
  * nor paragraph ink. */
+/**
+ * §17.3.1.14 keepNext keeps a paragraph on the page of the next paragraph's
+ * first line, and that line can only start there with the first fragment the
+ * next paragraph's own rules place there: all of it under keepLines
+ * (§17.3.1.15), and under widow control (§17.3.1.44, on when omitted) the
+ * first lines that leave no orphan or widow. Returned only when that fragment
+ * is more than the first line.
+ */
+function keptLeadFacts(
+  layout: ParagraphLayout,
+  element: Readonly<{ keepLines?: boolean; widowControl?: boolean; spaceAfter?: number }>,
+  leadLineBoxExtentPt: number,
+): Readonly<{
+  keptLeadExtentPt?: number;
+  keptLeadParagraph?: ParagraphLayout;
+  keptLeadCompletes?: boolean;
+  keptLeadFootnoteReferenceIds?: readonly string[];
+}> {
+  const total = layout.lines.length;
+  if (total < 2) return {};
+  let lineEnd = 1;
+  if (element.keepLines === true) lineEnd = total;
+  else if (element.widowControl !== false) {
+    while (lineEnd < total && (lineEnd === 1 || total - lineEnd === 1)) lineEnd += 1;
+  }
+  if (lineEnd === 1) return {};
+  // The slice the selector would place, charged as it charges a fragment
+  // (paragraph-pagination.ts): the paginator adds the grid allowance
+  // (WORD_GRID_LINE_CONTENT_FIT_ADMISSION) and, for a completing fragment,
+  // the vertical final-line admission.
+  const completes = lineEnd === total;
+  const slice = completes ? layout : sliceParagraphLayout(layout, {
+    lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
+  });
+  const extentPt = libreOfficeProportionalLineAdmissionExtentPt(slice, completes
+    ? wordFinalParagraphAdmissionExtentPt({
+        advancePt: layout.advancePt,
+        retainedSpaceAfterPt: layout.spacing.afterPt,
+        authoredSpaceAfterPt: element.spaceAfter ?? 0,
+      })
+    : slice.advancePt);
+  return {
+    keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
+    keptLeadParagraph: slice,
+    keptLeadCompletes: completes,
+    keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(slice.lines),
+  };
+}
+
 function acquireSelectedNoteSeparatorBand(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2523,6 +2572,7 @@ function measureFollowingBodyBlock(
       } : {}),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
+      ...keptLeadFacts(layout, element, leadLineBoxExtentPt),
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
     });
