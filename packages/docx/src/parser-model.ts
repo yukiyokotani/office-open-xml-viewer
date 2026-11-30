@@ -111,6 +111,7 @@ import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragra
 import { cellParagraphOwnsNoFlow } from './layout/table-cell-blocks.js';
 import { collectBodyFrameGroups } from './layout/frame.js';
 import {
+  WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
 } from './layout/body-pagination-compatibility.js';
@@ -1236,6 +1237,7 @@ export function publicAnchorBridge(
 }
 
 function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
+  const joinsNext = (paragraph as Readonly<{ __joinsNextParagraph?: boolean }>).__joinsNextParagraph === true;
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1266,15 +1268,17 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
-    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true,
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph takes the
+    // next paragraph's properties (its own break is lost) and stays with it.
+    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true && !joinsNext,
     keepLines: paragraph.keepLines === true,
-    keepNext: paragraph.keepNext === true,
+    keepNext: paragraph.keepNext === true || joinsNext,
     widowControl: paragraph.widowControl !== false,
     ...(paragraph.framePr?.vAnchor === 'text' && paragraph.framePr.dropCap === 'none'
       ? { textFrameMember: true as const } : {}),
     ...paragraphFrameFact(paragraph),
-    spaceBeforePt: paragraph.spaceBefore ?? 0,
-    spaceAfterPt: paragraph.spaceAfter ?? 0,
+    spaceBeforePt: joinsNext ? 0 : paragraph.spaceBefore ?? 0,
+    spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
     inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
@@ -1332,6 +1336,34 @@ function paragraphFrameFact(
  * here beside layout's isSwallowedHiddenParagraph. */
 function isSwallowedHiddenBodyParagraph(paragraph: Readonly<DocParagraph>): boolean {
   return !paragraphHasUnavailableDrawing(paragraph) && isSwallowedHiddenParagraph(paragraph);
+}
+
+/**
+ * WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a paragraph whose mark is vanished
+ * (§17.3.2.41) joins the next paragraph. When its only content is floating
+ * drawings (§20.4.2.3 anchors) and the next block is a paragraph it can join,
+ * it keeps its drawings but owns no line, no spacing and no page of its own:
+ * its extent collapses to its top, so its drawings stand at the top of the
+ * paragraph it joins and move to the next page with it. It cannot join a
+ * table, a framed paragraph (WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK), an
+ * explicit page or column break, or a paragraph that starts on a new page
+ * (§17.3.1.23): there it stays its own paragraph. Numbered and framed hidden
+ * paragraphs keep their own layout.
+ */
+function hiddenAnchorParagraphJoinsNext(
+  paragraph: Readonly<DocParagraph>,
+  next: BodyElement | undefined,
+): boolean {
+  void WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT;
+  if (paragraph.markVanish !== true || paragraph.framePr || paragraph.numbering
+    || paragraphHasUnavailableDrawing(paragraph)) return false;
+  const anchored = (run: Readonly<DocRun>) => (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition !== undefined;
+  const runs = paragraph.runs ?? [];
+  if (!runs.some(anchored)
+    || !runs.every((run) => anchored(run) || (run as Readonly<{ type: string }>).type === 'anchorHost'
+      || (run.type === 'text' && run.text.length === 0))) return false;
+  return next?.type === 'paragraph' && next.pageBreakBefore !== true
+    && paragraphFrameFact(next).framed !== 'frame';
 }
 
 type InternalColumnBreak = Extract<BodyElement, { type: 'columnBreak' }> & {
@@ -2800,10 +2832,14 @@ function normalizeInternalDocumentModelWithOwnership(
       flowNeighbourhoods
         ? flowNeighbourhoods[elementIndex]
         : automaticSpacingNeighbourhood(body, elementIndex, edges));
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT, decided on the authored siblings.
+    const joining = (element: BodyElement, elementIndex: number): BodyElement => (
+      element.type === 'paragraph' && hiddenAnchorParagraphJoinsNext(element, body[elementIndex + 1])
+        ? { ...element, __joinsNextParagraph: true } as BodyElement : element);
     if (consumeOwned) {
       for (let elementIndex = 0; elementIndex < body.length; elementIndex += 1) {
         body[elementIndex] = normalizeElement(
-          body[elementIndex]!,
+          joining(body[elementIndex]!, elementIndex),
           story,
           storyInstance,
           [...prefix, elementIndex],
@@ -2815,7 +2851,7 @@ function normalizeInternalDocumentModelWithOwnership(
     let changed = false;
     const normalized = body.map((element, elementIndex): BodyElement => {
       const next = normalizeElement(
-        element,
+        joining(element, elementIndex),
         story,
         storyInstance,
         [...prefix, elementIndex],
