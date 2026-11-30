@@ -5,7 +5,6 @@ import type { ParagraphLayoutRun } from '../layout/text.js';
 import { RTL_PRIMARY_SUBTAGS } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
 import { type LineLayoutEnvironment } from './model.js';
-import type { DocxCompatProfile } from '../layout/compat-profile.js';
 
 /**
  * Resolve the formatting axis that actually governs a run's glyphs.
@@ -280,16 +279,17 @@ export function isFullWidthJapaneseKana(character: string): boolean {
 }
 
 
-// `word-full-width-character-spacing-scope`; in compatibility mode 15
-// `word-mode15-character-spacing-keeps-punctuation-cells` leaves the
-// punctuation at its natural cell, so only kana of
-// `compressPunctuationAndJapaneseKana` remain eligible there.
+// `word-full-width-character-spacing-scope`. Where
+// `word-mode15-character-spacing-keeps-punctuation-cells` applies
+// (`keepsPunctuationCells`, wordCharacterSpacingKeepsPunctuationCells) the
+// punctuation keeps its natural cell, so only kana of
+// `compressPunctuationAndJapaneseKana` remain eligible.
 export function characterSpacingControlCompresses(
   grapheme: string,
   setting: string | undefined,
-  compat: Pick<DocxCompatProfile, 'characterSpacingKeepsPunctuationCells'>,
+  keepsPunctuationCells: boolean,
 ): boolean {
-  const punctuation = !compat.characterSpacingKeepsPunctuationCells
+  const punctuation = !keepsPunctuationCells
     && COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme);
   switch (setting) {
     case 'compressPunctuation':

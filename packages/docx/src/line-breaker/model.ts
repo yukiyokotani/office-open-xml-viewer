@@ -915,6 +915,10 @@ export interface LineLayoutEnvironment {
   readonly closingPairRootSource?: true;
   /** Resolved once from root provenance, paragraph direction and axes. */
   readonly closingPairAdvanceAdmitted?: boolean;
+  /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
+   * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
+   * leaves full-width punctuation at its natural cell. Absent means false. */
+  readonly characterSpacingKeepsPunctuationCells?: boolean;
   /** Private fixed plain-body capability. Presence is semantic admission, not
    * merely an available width; always reserves the original first indent. */
   readonly nativeUnitMinimumBandPt?: number;

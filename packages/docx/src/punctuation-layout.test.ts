@@ -13,7 +13,7 @@ import {
   createTextLayoutService,
   type TextLayoutService,
 } from './layout/text.js';
-import { wordIsOverflowPunctuation } from './layout/line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordIsOverflowPunctuation } from './layout/line-compatibility.js';
 import { buildDocxCompatProfile } from './layout/compat-profile.js';
 import type { LayoutServices } from './layout/types.js';
 import type { DocParagraph, DocxTextRun } from './types.js';
@@ -242,12 +242,17 @@ describe('ECMA-376 East-Asian punctuation fit', () => {
   });
 
   it('keeps full-width punctuation cells in compatibility mode 15 while kana still compress', () => {
-    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.
+    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS: a mode-15
+    // left-aligned paragraph.
     const compat = buildDocxCompatProfile({ compatibilityMode: 15 });
+    const characterSpacingKeepsPunctuationCells =
+      wordCharacterSpacingKeepsPunctuationCells(compat, 'left');
+    expect(characterSpacingKeepsPunctuationCells).toBe(true);
     const punctuationOnly = buildSegments([textRun('甲乙．丙')], {
       pageIndex: 0,
       totalPages: 1,
       compat,
+      characterSpacingKeepsPunctuationCells,
       characterSpacingControl: 'compressPunctuation',
       layoutServices: punctuationMetricsServices(),
     }) as LayoutTextSeg[];
@@ -259,6 +264,7 @@ describe('ECMA-376 East-Asian punctuation fit', () => {
       pageIndex: 0,
       totalPages: 1,
       compat,
+      characterSpacingKeepsPunctuationCells,
       characterSpacingControl: 'compressPunctuationAndJapaneseKana',
       layoutServices: punctuationMetricsServices(),
     }) as LayoutTextSeg[];

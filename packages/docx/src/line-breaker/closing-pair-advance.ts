@@ -61,6 +61,14 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   environment: LineLayoutEnvironment, segments: LayoutSeg[]): void {
   if (!environment.closingPairAdvanceAdmitted
     || !compatOf(environment).firstOwnerClosingPairAdvance) return;
+  // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS: under a
+  // compressing characterSpacingControl Word kept the first mark of every
+  // pair at its full cell in those mode-15 controls, and the pair controls of
+  // this rule author no characterSpacingControl. Elsewhere a mark the setting
+  // already reduced is refused below, as before.
+  if (environment.characterSpacingKeepsPunctuationCells
+    && (environment.characterSpacingControl === 'compressPunctuation'
+      || environment.characterSpacingControl === 'compressPunctuationAndJapaneseKana')) return;
   const service = environment.layoutServices?.text;
   if (!service?.acquireContextualAdvances || !service.exactLocalFaces || !service.ownsGlyphs || !service.sameGlyphRaster) return;
   // A complete ordinary source class, including constituents hidden by an

@@ -1690,7 +1690,7 @@ function pushSegmentPiece(
       .map((start, index) => text.slice(start, boundaries[index + 1]));
     if (
       graphemes.some((grapheme) =>
-        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, compatOf(environment)),
+        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
       )
     ) {
       pushSegmentPiece(
@@ -1733,7 +1733,7 @@ function pushSegmentPiece(
               !characterSpacingControlCompresses(
                 compressedGrapheme,
                 environment.characterSpacingControl,
-                compatOf(environment),
+                environment.characterSpacingKeepsPunctuationCells === true,
               )
             )
               continue;
@@ -1743,8 +1743,10 @@ function pushSegmentPiece(
               measure: true,
               clusterGeometry: false,
             });
-            // ECMA-376 §17.15.1.18 defines only compression eligibility. The
-            // registered Word observation retains half of the selected route's
+            // ECMA-376 §17.15.1.18 defines only compression eligibility. Where
+            // punctuation is eligible at all (below mode 15, or a justified
+            // mode-15 paragraph; WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS)
+            // the registered Word observation retains half of the selected route's
             // ideographic cell for punctuation; this is not assumed to be half
             // of a proportional punctuation glyph's own advance. Kana in
             // `compressPunctuationAndJapaneseKana` has no observed cell floor,
@@ -2137,7 +2139,7 @@ function emitResolvedTextSegment(
         documentCharacterCompressionApplies &&
         compressCharacterWhitespace &&
         [...unitText].some((grapheme) =>
-          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, compatOf(environment)),
+          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
         );
       // A unit of several spans (applied languages alone differ) is shaped
       // again as its own piece, which is then that one unit; it keeps its

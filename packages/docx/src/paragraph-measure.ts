@@ -38,6 +38,7 @@ import {
   isInlineDrawingRun,
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
+  wordCharacterSpacingKeepsPunctuationCells,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
@@ -389,6 +390,8 @@ export function measureParagraph(
   const segments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    characterSpacingKeepsPunctuationCells:
+      wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,

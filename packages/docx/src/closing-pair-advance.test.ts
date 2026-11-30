@@ -274,6 +274,21 @@ describe('first-owner closing-pair allocation', () => {
       text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0)).toBe(24);
   });
 
+  it('keeps full pair cells where mode 15 keeps punctuation cells under a compressing CSC', () => {
+    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.
+    const text = service();
+    const width = (env: Record<string, unknown>) => buildSegments([run('。」')], { pageIndex: 0, totalPages: 1,
+      compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
+      characterSpacingKeepsPunctuationCells: true, layoutServices: { text } as never, ...env })
+      .reduce((sum, seg) => sum + ('text' in seg ? segAdvanceWidth(seg,
+        text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0);
+    expect(width({ characterSpacingControl: 'compressPunctuation' })).toBe(24);
+    expect(width({ characterSpacingControl: 'compressPunctuationAndJapaneseKana' })).toBe(24);
+    // Without a compressing setting the pair allocation is unchanged.
+    expect(width({})).toBe(18);
+    expect(width({ characterSpacingControl: 'doNotCompress' })).toBe(18);
+  });
+
   it('preflights huge unselected font metadata before new native or proof work', () => {
     const measured: string[] = [], proofs: string[] = [], text = service('fixed', measured, proofs);
     const segments = buildSegments([run('。」', { fontSlots: { direct: { ascii: 'unused'.repeat(200000), eastAsia: 'Pair Face' }, theme: {}, themePresent: {} } })],
@@ -338,10 +353,7 @@ describe('first-owner closing-pair allocation', () => {
   it.each(['english', 'proportional', 'native-pair', 'missing-proof', 'prior-CSC', 'tab', 'unknown-service'] as const)('preserves the independent %s refusal', kind => {
     const text = service(kind === 'proportional' || kind === 'native-pair' || kind === 'missing-proof' ? kind : 'fixed');
     const runs = [run(kind === 'tab' ? '。\t」' : '。」', kind === 'english' ? { langEastAsia: 'en-US' } : {})];
-    // Mode 15 keeps punctuation cells under CSC
-    // (WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS); mode 14 still
-    // reduces the mark first, which the pair allocation then refuses.
-    const env = { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: kind === 'prior-CSC' ? 14 : 15 }), closingPairAdvanceAdmitted: true,
+    const env = { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
       ...(kind === 'prior-CSC' ? { characterSpacingControl: 'compressPunctuation' } : {}), layoutServices: { text: kind === 'unknown-service' ? { ...text, acquireContextualAdvances: undefined } : text } as never };
     const withPair = buildSegments(runs, env);
     const withoutPair = buildSegments(runs, { ...env, closingPairAdvanceAdmitted: false });

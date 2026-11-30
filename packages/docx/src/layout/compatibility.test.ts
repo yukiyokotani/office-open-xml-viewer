@@ -41,6 +41,7 @@ import {
   WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
   WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
   WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
+  wordCharacterSpacingKeepsPunctuationCells,
   WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
   WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
   WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
@@ -466,15 +467,23 @@ describe('layout compatibility inventory', () => {
       .not.toMatch(/sample|private|\.docx|\.pdf/i);
     const mode15 = buildDocxCompatProfile({ compatibilityMode: 15 });
     expect(mode15.characterSpacingKeepsPunctuationCells).toBe(true);
+    for (const alignment of [undefined, 'left', 'start', 'center', 'right', 'end']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(true);
+    }
+    // Word narrows marks of a justified mode-15 line (docx-036 section D).
+    for (const alignment of ['justify', 'distribute', 'lowKashida', 'thaiDistribute']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(false);
+    }
     for (const mode of [undefined, 11, 12, 14]) {
       const profile = buildDocxCompatProfile({ compatibilityMode: mode });
       expect(profile.characterSpacingKeepsPunctuationCells).toBe(false);
-      expect(characterSpacingControlCompresses('、', 'compressPunctuation', profile)).toBe(true);
+      expect(wordCharacterSpacingKeepsPunctuationCells(profile, 'left')).toBe(false);
     }
-    expect(characterSpacingControlCompresses('、', 'compressPunctuation', mode15)).toBe(false);
-    expect(characterSpacingControlCompresses('」', 'compressPunctuationAndJapaneseKana', mode15)).toBe(false);
-    expect(characterSpacingControlCompresses('か', 'compressPunctuationAndJapaneseKana', mode15)).toBe(true);
-    expect(characterSpacingControlCompresses('か', 'compressPunctuation', mode15)).toBe(false);
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', false)).toBe(true);
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', true)).toBe(false);
+    expect(characterSpacingControlCompresses('」', 'compressPunctuationAndJapaneseKana', true)).toBe(false);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuationAndJapaneseKana', true)).toBe(true);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuation', true)).toBe(false);
     expect(WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY.evidence).toEqual({
       kind: 'office-observation',
       syntheticFixtureId: 'authored-character-spacing-punctuation-pitch',
