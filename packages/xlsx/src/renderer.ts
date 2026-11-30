@@ -5214,23 +5214,25 @@ function drawShape(
   loadedImages?: Map<string, CanvasImageSource | null>,
   cjkFallback?: CjkLang,
   group?: { readonly nativeExtCx: number; readonly nativeExtCy: number },
+  hitStroke?: () => void,
 ): void {
-  if (usesPathShade(shape.strokeFill)) ctx = trackPaintPath(ctx);
+  if (!hitStroke && usesPathShade(shape.strokeFill)) ctx = trackPaintPath(ctx);
   // Line width and line-end sizes use the same zoomed scale as the geometry
   // (see shapeStrokeScale), so the body stroke and its decorations agree.
   const strokeScale = shapeStrokeScale(cs);
+  const strokePath = hitStroke ?? (() => strokeShapePath(ctx, shape, sw, sh, cs));
   ctx.save();
-  if (shape.rot !== 0 || shape.flipH || shape.flipV) {
+  if (!hitStroke && (shape.rot !== 0 || shape.flipH || shape.flipV)) {
     ctx.translate(sx + sw / 2, sy + sh / 2);
     ctx.rotate((shape.rot * Math.PI) / 180);
     ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
     ctx.translate(-sw / 2, -sh / 2);
-  } else {
+  } else if (!hitStroke) {
     ctx.translate(sx, sy);
   }
 
   if (shape.geom.type === 'custom') {
-    const fill = resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
+    const fill = hitStroke ? null : resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
     const paths = shape.geom.paths.filter(path => path.w > 0 && path.h > 0);
     // ECMA-376 §20.1.8.38 / §20.1.8.57: a custom-geometry line (an
     // `xdr:cxnSp` / `xdr:sp` with `a:custGeom`, or an OpenDocument connector
@@ -5249,7 +5251,7 @@ function drawShape(
       // stroke flag. `fill="none"` leaves the path unfilled and `stroke="0"`
       // unstroked. The lighten/darken modes shade the fill by the amounts
       // measured from PowerPoint's output (shared with the preset engine).
-      if (path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
+      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
         const overlay = pathFillModeOverlay(path.fill);
         if (overlay) {
           ctx.fillStyle = overlay;
@@ -5263,9 +5265,9 @@ function drawShape(
         ctx.beginPath();
         traceTrimmedPath(ctx, sink => appendSpreadsheetCustomPath(sink, path, 0, 0, sw, sh), head, tail);
       }
-      strokeShapePath(ctx, shape, sw, sh, cs);
+      strokePath();
     });
-    if (lineEnds && stroke) {
+    if (!hitStroke && lineEnds && stroke) {
       drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
         { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
         { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
@@ -5277,9 +5279,9 @@ function drawShape(
     // renders with its true outline instead of the old rect fallback. The
     // engine returns false for presets it doesn't carry; only then do we fall
     // back to a plain rectangle.
-    const baseFill = resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
+    const baseFill = hitStroke ? null : resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
     const applyAndStroke = shape.strokeColor && shape.strokeWidth > 0
-      ? () => strokeShapePath(ctx, shape, sw, sh, cs)
+      ? strokePath
       : null;
     // ECMA-376 §20.1.8.38 / §20.1.8.57 `a:headEnd` / `a:tailEnd` on a
     // connector or callout leader (an `xdr:cxnSp`, a line `xdr:sp`, or an
@@ -5294,8 +5296,8 @@ function drawShape(
     // Hatches, staggered picture tiles and translucent pictures are painted,
     // not set as a fill style: the preset engine hands its path to the same
     // painter.
-    const paintFill = shape.fill?.fillType === 'hatch'
-      || (shape.fill?.fillType === 'image' && (shape.fill.shift || shape.fill.alpha !== undefined))
+    const paintFill = !hitStroke && (shape.fill?.fillType === 'hatch'
+      || (shape.fill?.fillType === 'image' && (shape.fill.shift || shape.fill.alpha !== undefined)))
       ? (target: CanvasRenderingContext2D) => fillShape(target, shape, sw, sh, cs, baseFill)
       : undefined;
     const adj = shape.geom.adj ?? [];
@@ -5323,11 +5325,11 @@ function drawShape(
         // gradient / pattern `a:ln` resolves against the leader's own coverage.
         ctx.beginPath();
         if (tracePlannedPresetLeader(ctx, lineEnds, geomName, anchors, 0, 0, sw, sh, adj)) {
-          strokeShapePath(ctx, shape, sw, sh, cs);
+          strokePath();
         }
         // Gradient / pattern decorations continue the leader's brush: the
         // same shade frame, pattern transform and host CTM as strokeShapePath.
-        drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
+        if (!hitStroke) drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
           { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
           { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
       }
@@ -5335,10 +5337,10 @@ function drawShape(
     if (!drawn) {
       ctx.beginPath();
       ctx.rect(0, 0, sw, sh);
-      fillShape(ctx, shape, sw, sh, cs, baseFill);
-      strokeShapePath(ctx, shape, sw, sh, cs);
+      if (!hitStroke) fillShape(ctx, shape, sw, sh, cs, baseFill);
+      strokePath();
     }
-  } else if (shape.geom.type === 'image') {
+  } else if (!hitStroke && shape.geom.type === 'image') {
     // Image leaf inside a group (e.g. a sun-emoji clip-art nested in the
     // calendar header). The caller pre-decodes every image path seen in
     // `ws.shapeGroups[*].shapes[*].geom` via XlsxWorkbook.renderViewport,
@@ -5375,7 +5377,7 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  if (shape.text) {
+  if (!hitStroke && shape.text) {
     const stacked = shape.text.vert === 'wordArtVert' || shape.text.vert === 'wordArtVertRtl';
     if (stacked && (shape.flipH || shape.flipV)) {
       // Issue #1668 Excel controls: WordArt stays readable under flipH;
@@ -5393,6 +5395,24 @@ function drawShape(
     }
   }
   ctx.restore();
+}
+
+/** Test the same stroked paths as paint, with two extra logical pixels per side. */
+export function hitSpreadsheetShapeStroke(
+  ctx: CanvasRenderingContext2D, shape: ShapeInfo,
+  width: number, height: number, scale: number, x: number, y: number,
+): boolean {
+  if (!(width >= 0 && height >= 0 && (width > 0 || height > 0))) return false;
+  const stroke = shapeStroke(shape);
+  if (!stroke) return false;
+  applyStroke(ctx, stroke, shapeStrokeScale(scale));
+  ctx.lineWidth += 4;
+  let hit = false;
+  drawShape(ctx, shape, 0, 0, width, height, scale, undefined, undefined, undefined, () => {
+    hit ||= ctx.isPointInStroke(x, y);
+  });
+  ctx.beginPath();
+  return hit;
 }
 
 /**

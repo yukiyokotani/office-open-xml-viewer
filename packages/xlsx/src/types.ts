@@ -631,6 +631,8 @@ export interface ShapeAnchor {
 export interface ShapeInfo {
   /** DrawingML document order of this leaf within the drawing part. */
   zOrder?: number;
+  /** Authored as `xdr:cxnSp` (ECMA-376 §20.5.2.13), even with custom geometry. */
+  isConnector?: boolean;
   /** Normalized [0,1] position/size relative to the anchor rect. */
   x: number; y: number; w: number; h: number;
   /** Rotation in degrees, clockwise. */
