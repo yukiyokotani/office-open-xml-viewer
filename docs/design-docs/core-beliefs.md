@@ -12,10 +12,17 @@ Office exactly. Exact match is not the goal. Accept the differences that follow
 from this, and aim for reasonable rendering whose layout does not break:
 content correct and complete, typeset properly with the fonts actually
 available. Implement Office's implicit rules when they make real documents
-render more correctly. A difference from Office earns a fix only if the layout
-looks broken or misleading and the fix is simple and cheap (for example a
-compatibility flag or a rounding rule); otherwise it is an accepted
-difference, with no follow-up issue.
+render more correctly.
+
+A difference from Office is an accepted difference only when its cause can be
+explained by a limit outside this library: fonts that are not available, or a
+web platform limit such as a browser engine's own text shaping. Do not work
+around a web platform limit with techniques that go against the platform.
+"It is minor" or "the fix is not cheap" is not a cause. When the difference
+comes from this library's own fallback or approximation, investigate it first:
+what the specification and Office do, how often documents hit it, and what a
+correct implementation costs users in bundle size and layout time. Then fix it,
+or record the measured trade-off for a decision.
 
 ## Specification first
 
