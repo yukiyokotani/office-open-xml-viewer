@@ -8162,13 +8162,11 @@ function projectAcquiredParagraph(
         // strokes reach their outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
         const treatment = retainedBorderTreatment(edge.style, edge.width);
-        // A double/compound pattern is as thick as Word paints it (3w for
-        // double, summed rails and gaps for compound) on every side. Flow
-        // reserves it above and below the text; a side band grows outward
-        // from the box edge, so its inner edge stays put whatever w:sz is.
-        // Windows Word controls (#2406, double w:sz 4-24) paint the side
-        // rails with the top/bottom rail and gap widths, and the sz 4 and
-        // sz 24 boxes share the inner side edge.
+        // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a double/compound pattern
+        // has its whole thickness (3w for double, summed rails and gaps for
+        // compound) on every side. Flow reserves it above and below the
+        // text; a side band grows outward from the box edge, so its inner
+        // edge stays put whatever w:sz is.
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
