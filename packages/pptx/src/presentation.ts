@@ -1139,8 +1139,6 @@ export class PptxPresentation {
     return pptxPartFailureLog(this);
   }
 
-  /** Admit worker-reported failures. Always before the slides they describe
-   * become available. */
   /** A main-thread paint will need the lazily loaded chart renderer for a
    * slide with a chart: start loading it as the slide arrives (core
    * classic-chart-runtime). A render worker carries the renderer inlined. */
@@ -1149,6 +1147,8 @@ export class PptxPresentation {
     return slide;
   }
 
+  /** Admit worker-reported failures. Always before the slides they describe
+   * become available. */
   private _admitPartFailures(entries: unknown, slideCount: number): void {
     if (entries === undefined) return;
     if (!Array.isArray(entries)) throw new Error('PPTX worker returned invalid part failures');

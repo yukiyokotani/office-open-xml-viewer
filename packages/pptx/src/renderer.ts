@@ -9218,11 +9218,6 @@ export async function renderSlideWithEmbeddedFonts(
       };
     }
   }
-  // The core document admission queue serializes image-bearing paints for this
-  // deck, so concurrent slide renders cannot each consume the full budget. Its
-  // render-pass lease also pins decoded bitmaps: LRU eviction removes the cache
-  // entry immediately but defers GPU close until this pass ends, so drawImage
-  // never receives a closed bitmap between an await and the actual draw.
   // A slide with a chart waits for the lazily loaded chart renderer before
   // anything below plans or paints the chart; a newer render of this canvas
   // supersedes this one, as after any other wait.
@@ -9230,6 +9225,11 @@ export async function renderSlideWithEmbeddedFonts(
     const chartRenderer = ensureClassicChartRenderer();
     if (chartRenderer) await chartRenderer;
   }
+  // The core document admission queue serializes image-bearing paints for this
+  // deck, so concurrent slide renders cannot each consume the full budget. Its
+  // render-pass lease also pins decoded bitmaps: LRU eviction removes the cache
+  // entry immediately but defers GPU close until this pass ends, so drawImage
+  // never receives a closed bitmap between an await and the actual draw.
   const bitmapOwner = opts.fetchImage
     ?? (opts.fetchMedia ? posterFetchImage(opts.fetchMedia) : undefined);
   const superseded = () => !isCurrent();
