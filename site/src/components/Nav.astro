@@ -4,13 +4,9 @@ interface Props {
 }
 const { active } = Astro.props;
 // Integration guides share one menu so the bar keeps the formats in front.
-const guides = [
-  { key: 'frameworks', href: '/frameworks', label: 'Frameworks' },
-  { key: 'fonts', href: '/fonts', label: 'Fonts' },
-  { key: 'opendocument', href: '/opendocument', label: 'OpenDocument' },
-  { key: 'legacy-office', href: '/legacy-office', label: 'Legacy Office' },
-] as const;
-const guideActive = guides.some((guide) => guide.key === active);
+const guideKeys = ['frameworks', 'fonts', 'opendocument', 'legacy-office'];
+const guideActive = active !== undefined && guideKeys.includes(active);
+const current = (key: string) => (active === key ? 'page' : undefined);
 ---
 <nav class="nav">
   <div class="wrap nav-inner">
@@ -26,9 +22,10 @@ const guideActive = guides.some((guide) => guide.key === active);
       <details class="nav-menu" data-nav-menu>
         <summary class:list={[{ 'nav-on': guideActive }]}>Guides</summary>
         <div class="nav-menu-panel">
-          {guides.map((guide) => (
-            <a href={guide.href} class:list={[{ 'nav-on': active === guide.key }]} aria-current={active === guide.key ? 'page' : undefined}>{guide.label}</a>
-          ))}
+          <a href="/frameworks" class:list={[{ 'nav-on': active === 'frameworks' }]} aria-current={current('frameworks')}>Frameworks</a>
+          <a href="/fonts" class:list={[{ 'nav-on': active === 'fonts' }]} aria-current={current('fonts')}>Fonts</a>
+          <a href="/opendocument" class:list={[{ 'nav-on': active === 'opendocument' }]} aria-current={current('opendocument')}>OpenDocument</a>
+          <a href="/legacy-office" class:list={[{ 'nav-on': active === 'legacy-office' }]} aria-current={current('legacy-office')}>Legacy Office</a>
         </div>
       </details>
       <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle color theme">

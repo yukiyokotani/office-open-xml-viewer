@@ -6,14 +6,17 @@ import { sitemapPaths } from './pages/sitemap.xml';
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('experimental legacy Office add-on guidance', () => {
-  it('publishes an opt-in guide without promoting legacy formats into the main navigation', () => {
+  it('publishes an opt-in guide in the guides menu, not in the main navigation bar', () => {
     const page = source('./pages/legacy-office.astro');
     expect(page).toContain('canonicalPath="/legacy-office/"');
     expect(sitemapPaths).toContain('/legacy-office/');
     for (const path of ['./components/SiteFooter.astro', './components/Capabilities.astro', './pages/production.astro']) {
       expect(source(path)).toContain('href="/legacy-office"');
     }
-    expect(source('./components/Nav.astro')).not.toContain('/legacy-office');
+    const nav = source('./components/Nav.astro');
+    const menu = nav.slice(nav.indexOf('<details class="nav-menu"'), nav.indexOf('</details>'));
+    expect(menu).toContain('href="/legacy-office"');
+    expect(nav.replace(menu, '')).not.toContain('/legacy-office');
     for (const [entry, reader, viewer] of [
       ['doc', 'legacyDoc', 'DocxViewer'],
       ['xls', 'legacyXls', 'XlsxViewer'],
