@@ -2917,8 +2917,9 @@ fn parse_notes(
     let mut out = Vec::new();
     let mut selected_stories = SelectedNoteSeparators::default();
     let (mut separator, mut continuation_separator) = (None, None);
-    // §17.18.33 continuationNotice: the story of that type; one listed in
-    // the note properties (§17.11.3/.9) wins over an unlisted one.
+    // §17.18.33 continuationNotice (footnotes only): the story of that type
+    // listed in the note properties (§17.11.3/.9), else the typed story with
+    // the conventional id 1, as the separator roles select theirs.
     let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
@@ -2938,9 +2939,13 @@ fn parse_notes(
             None if id == "-1" => Some((&mut separator, "-1")),
             _ => None,
         };
-        if note_type.as_deref() == Some("continuationNotice") {
-            let listed = note_id_value(&id).is_some_and(|value| special_references.contains(&value));
-            if continuation_notice.is_none_or(|(_, kept_listed)| listed && !kept_listed) {
+        if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
+            let value = note_id_value(&id);
+            let listed = value.is_some_and(|value| special_references.contains(&value));
+            let implicit = id == "1";
+            if (listed || implicit)
+                && continuation_notice.is_none_or(|(_, kept_listed)| listed && !kept_listed)
+            {
                 continuation_notice = Some((n, listed));
             }
         }

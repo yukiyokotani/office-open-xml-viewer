@@ -102,7 +102,7 @@ import type {
   BodyLayoutSequenceEntryFor,
 } from './layout/body-layout-input.js';
 import { pageObjectStorySource, projectBodyLayoutInput } from './layout/body-layout-input.js';
-import { isNoteSeparatorMarkerRun, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
+import { isNoteSeparatorMarkerRun, isNoteSeparatorStoryRuns, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
 import { buildDocxCompatProfile, type DocxCompatSettingsInput } from './layout/compat-profile.js';
 import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './layout/page-background.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
@@ -533,6 +533,21 @@ function reservedNoteSeparatorsInput(
     ? value : { ...value, footnote, endnote } };
 }
 
+/** The footnote continuation notice (§17.18.33) is laid out as a shared
+ * separator-like story: paragraphs of text, fields, line breaks and inline
+ * pictures without numbering or frames (the shape a selected separator story
+ * holds, isNoteSeparatorStoryRuns). A story in another shape is not printed,
+ * as before the notice was supported. A story whose every paragraph is an
+ * inkless paragraph with a vanished mark owns no flow (the reserved notice's
+ * `hidden`), so it reserves nothing. */
+function representableContinuationNotice(story: readonly DocParagraph[] | undefined): boolean {
+  if (!story?.length) return false;
+  if (story.every((paragraph) => paragraph.markVanish === true && isInklessParagraph(paragraph))) return false;
+  return story.every((paragraph) => paragraph.numbering == null && paragraph.framePr == null
+    && !paragraphHasUnavailableDrawing(paragraph)
+    && isNoteSeparatorStoryRuns(paragraph.runs ?? []));
+}
+
 /** Read one separator role from either parser wire representation. */
 export function selectedNoteSeparatorStory(
   settings: InternalDocxDocumentModel['__noteLayoutSettings'],
@@ -672,9 +687,9 @@ function documentNoteLayoutSettingsInput(
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
     ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
-    ...(settings?.footnoteContinuationNoticeStory?.length ? {
+    ...(representableContinuationNotice(settings?.footnoteContinuationNoticeStory) ? {
       // A standalone story: automatic spacing resolves as for any paragraph.
-      footnoteContinuationNoticeParagraphs: settings.footnoteContinuationNoticeStory.map((paragraph) =>
+      footnoteContinuationNoticeParagraphs: settings!.footnoteContinuationNoticeStory!.map((paragraph) =>
         paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true ? paragraph
           : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true) }),
     } : {}),
