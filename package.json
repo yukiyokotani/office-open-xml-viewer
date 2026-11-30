@@ -175,6 +175,7 @@
     "@storybook/addon-a11y": "^10.3.5",
     "@storybook/addon-docs": "^10.3.5",
     "@storybook/html-vite": "^10.3.5",
+    "@swc/core": "^1.15.26",
     "@types/node": "^25.6.0",
     "mathjax": "^3.2.2",
     "pngjs": "^7.0.0",
