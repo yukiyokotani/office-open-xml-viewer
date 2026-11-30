@@ -286,6 +286,55 @@ describe('upright table rows in a one-column vertical section', () => {
     expectRowsInsideBand(result, labels(2, 16));
   });
 
+  it('takes a repeated header taller than the band whole instead of failing', () => {
+    const result = layout([
+      table([labelRow('hdr', undefined, 400), labelRow('r1'), labelRow('r2')].map((entry, index) => (
+        index === 0 ? { ...entry, isHeader: true } : entry
+      )), { colWidths: [100] }),
+    ], { section: vertical() });
+    expect(pagesOf(result, ['hdr', 'r1', 'r2'])).toEqual([0, 0, 0]);
+  });
+
+  it('takes the rows whole when a repeated header and the next row overflow the band', () => {
+    // Fitting rows would take the header alone and repeat it without
+    // progress; the rows are taken whole instead, as before rows were fitted.
+    const rows = [
+      { ...labelRow('hdr', undefined, 200), isHeader: true },
+      ...[1, 2, 3].map((index) => labelRow(`r${index}`, undefined, 150)),
+    ];
+    const result = layout([table(rows, { colWidths: [100] })], { section: vertical() });
+    expect(pagesOf(result, ['hdr', 'r1', 'r2', 'r3'])).toEqual([0, 0, 0, 0]);
+  });
+
+  it('splits a table after a keepNext paragraph where it is', () => {
+    const body = (keepNext: boolean): BodyElement[] => [
+      paragraph('first') as BodyElement,
+      paragraph('keep', { keepNext }) as BodyElement,
+      table(labelRows(0, 14), { colWidths: [100] }),
+    ];
+    // Without the keep the table starts the next page; with it, the table
+    // stays with the paragraph and its rows continue on the next page.
+    expect(pagesOf(layout(body(false), { section: vertical() }), ['keep', 'r0'])).toEqual([0, 1]);
+    const kept = layout(body(true), { section: vertical() });
+    expect(pagesOf(kept, ['first', 'keep', ...labels(0, 14)]))
+      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
+    expectRowsInsideBand(kept, labels(0, 14));
+  });
+
+  it('keeps an owner segment with repeated headers whole in a two-column section', () => {
+    const rows = [
+      { ...labelRow('hdr'), isHeader: true },
+      labelRow('r1'),
+      labelRow('host', frame({ x: 100, y: 100 })),
+      labelRow('r3'),
+      labelRow('r4'),
+    ];
+    const result = layout([table(rows, { colWidths: [250] })], {
+      section: vertical({ columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } }),
+    });
+    expect(pageOf(result, 'r3')).toBe(pageOf(result, 'r4'));
+  });
+
   it('keeps every row of a two-column section table in one fragment', () => {
     const result = layout([table(labelRows(0, 14), { colWidths: [100] })], {
       section: vertical({ columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } }),

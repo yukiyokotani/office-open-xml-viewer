@@ -3530,6 +3530,14 @@ function* paginateBodyPassSteps(
       ): BodyTableContinuationCursor | undefined => next?.ownerSegmentEntry === 'same-region'
         ? Object.freeze({ ...next, ownerSegmentEntry: 'fresh-region' as const })
         : next;
+      // The source block before the table, past consumed-source entries: a
+      // keepNext paragraph there is kept with it (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT).
+      let previousIndex = entryIndex - 1;
+      while (previousIndex >= 0 && input.sequence[previousIndex]!.kind === 'consume-source') previousIndex -= 1;
+      const previousEntry = previousIndex >= 0 ? input.sequence[previousIndex] : undefined;
+      const followsKeepWithNext = previousEntry?.kind === 'body-block'
+        && previousEntry.block.kind === 'paragraph'
+        && previousEntry.block.keepNext === true;
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
       while (!complete) {
@@ -3549,6 +3557,7 @@ function* paginateBodyPassSteps(
             availableBlockExtentPt,
             freshPageBlockExtentPt: freshPageExtent(state),
             pageHasContent: state.flow.pageHasContent,
+            ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;

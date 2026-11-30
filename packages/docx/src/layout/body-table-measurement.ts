@@ -433,8 +433,13 @@ function takeUprightFlowFragment(
   const bandHeightPt = paginates ? Math.max(0, request.availableInlineExtentPt) : undefined;
   // Content precedes the table on its page: it occupies the page and has
   // taken block extent, so the next page offers more. Both facts are
-  // required, so a table that moves always reaches a page it can start.
+  // required, so a table that moves always reaches a page it can start. A
+  // table after a keepNext paragraph splits where it is instead (library
+  // policy, not measured in Word): moving it would leave that paragraph
+  // behind, and the keep-with-next look-ahead charges the table only the
+  // block extent of its first fragment (uprightTableFlowExtents).
   const followsContent = request.pageHasContent === true
+    && request.followsKeepWithNext !== true
     && request.availableBlockExtentPt < request.freshPageBlockExtentPt;
   // The physical origin of a counter-clockwise frame depends on the taken
   // extent (its block ends at the column's physical bottom): take the rows at
@@ -446,12 +451,28 @@ function takeUprightFlowFragment(
     const origin = uprightBlockPhysicalOrigin(
       physical, request.location.cursorPt, tableWidthPt, expectedAdvancePt,
     );
-    const taken = takeUprightTableRows(
+    let taken = takeUprightTableRows(
       context, request, operations, retained, cursor, origin, owner, bandHeightPt,
     );
-    if (!taken.fragment || taken.requiresFreshPage) {
+    // A fragment must take a body row past the cursor: header rows alone
+    // would repeat on every continuation without progress.
+    let headerCount = 0;
+    while (retained.input.rows[headerCount]?.repeatedHeader === true) headerCount += 1;
+    const next = taken.nextCursor;
+    const takesBodyRow = next === null || (next.rowIndex > headerCount && (
+      next.rowIndex > cursor.rowIndex
+      || (next.rowIndex === cursor.rowIndex && next.rowFragmentIndex > cursor.rowFragmentIndex)
+    ));
+    if (!taken.fragment || taken.requiresFreshPage || !takesBodyRow) {
       if (followsContent) return Object.freeze({ kind: 'fresh-flow-region' as const });
-      throw new Error('An upright table fragment must take a row on a fresh band');
+      // No body row fits even a band the table starts (a repeated header
+      // block that, with the next body row, overflows the band): the
+      // remaining rows are taken whole and overflow it, as every upright
+      // table was before rows were fitted.
+      taken = takeUprightTableRows(context, request, operations, retained, cursor, origin, owner);
+      if (!taken.fragment || taken.requiresFreshPage || taken.nextCursor) {
+        throw new Error('Upright table final-frame layout must remain atomic');
+      }
     }
     if (taken.nextCursor && atStart && followsContent) {
       return Object.freeze({ kind: 'fresh-flow-region' as const });
@@ -1636,13 +1657,15 @@ function measureOwnerHost(
 
 /**
  * A §17.6.20 vertical section consumes the same owner-run projection over its
- * upright physical table (library policy). Every segment stays
- * atomic, as every upright table does, so no header row ever repeats:
- * - an ordinary segment is an upright block of its own at the flow position,
- *   advancing the vertical flow by its physical grid width, at the same
- *   physical origin an unsegmented upright table takes in the section's own
- *   frame (uprightBlockPhysicalOrigin);
- * - a host resolves its carrier in the upright physical page frame — the
+ * upright physical table (library policy):
+ * - an ordinary segment is an upright table of its own rows at the flow
+ *   position (takeUprightFlowFragment), advancing the vertical flow by its
+ *   physical grid width, at the same physical origin an unsegmented upright
+ *   table takes in the section's own frame (uprightBlockPhysicalOrigin). In a
+ *   one-column section its rows paginate like that table's and a
+ *   continuation repeats the source table's header rows; in a multi-column
+ *   section it stays atomic;
+ * - a host stays atomic. It resolves its carrier in the upright physical page frame — the
  *   frame this path already gives nested floating tables: physical page and
  *   margin, a text anchor's horizontal band is the physical margin box and its
  *   vertical band starts at the physical top of the current column
@@ -1684,7 +1707,11 @@ function measureUprightOwnerSegment(
     // or whose segment start moved to a new region, continues the source
     // table and repeats its leading header rows, as in the horizontal
     // owner-segmented path (measureOwnerSegmentedTable).
-    const continuesSource = !atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region';
+    // A multi-column section never splits the table, so its segments stay
+    // atomic and repeat no header row.
+    const paginates = request.location.section.columns.length <= 1;
+    const continuesSource = paginates
+      && (!atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region');
     const leadingRows = continuesSource ? ownerSegmentHeaderPrefix(retained.input, segment) : [];
     const shift = segment.rowStart - leadingRows.length;
     const local = ownerSegmentAcquisition(
