@@ -113,6 +113,9 @@ export interface BodyTableAcquisitionInput {
   readonly freshPageBlockExtentPt: number;
   /** Whether flow content already occupies the current page. */
   readonly pageHasContent?: boolean;
+  /** Whether the block before the table in source order is a keepNext
+   * paragraph (§17.3.1.15), which the paginator keeps with the table. */
+  readonly followsKeepWithNext?: boolean;
   readonly cursor?: BodyTableContinuationCursor;
 }
 

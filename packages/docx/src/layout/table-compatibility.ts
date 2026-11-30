@@ -685,6 +685,18 @@ export const WORD_VERTICAL_SECTION_UPRIGHT_BLOCK_TABLE = defineCompatibilityRule
   description: 'Paint a block table in an upright physical frame within a vertical section and charge its physical width as the body-flow advance. Evidence (observed Office behaviour): Word output adjudicated in issue #988 (item 4) and PR #999.',
 });
 
+export const WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT = defineCompatibilityRule({
+  id: 'word-vertical-upright-table-row-fit',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'vertical-upright-table-fit',
+    application: 'Microsoft Word',
+    version: '16.0.20527',
+    platform: 'Windows',
+  },
+  description: 'An upright block table of a vertical section (WORD_VERTICAL_SECTION_UPRIGHT_BLOCK_TABLE) runs its rows down the physical band from the column top. In a one-column section a table whose rows do not fit that band starts the next page when content precedes it on its page; on a page it starts, whole rows fill the band and the rest continues at the column top of the next page, and a row taller than the band takes a page of its own. A table of a two-column section is never split. A keepNext paragraph is kept with the table by its physical width, the block extent the table charges, so a paragraph before a table too wide for the block extent left moves to the next page with it. Evidence: Windows Word 16.0.20527 PDF exports of synthetic A4 tbRl and tbLrV sections recorded in PR #2326: a 60-row table after a paragraph starts the next page and splits there between rows 49 and 50; first on its page it splits in place; two rows taller than the band take a page each; a 30-row table in two columns stays whole; a keepNext paragraph before a too-wide table moves with it. Library scope: the ordinary rows of a table split by a cell-owner host row (table-owner-runs.ts) are placed as an upright table of their own, so after the host they follow the same rule; where Word places them was not measured. A table directly after a keepNext paragraph splits where it is rather than moving away from that paragraph, and a table whose repeated header rows leave no room for a body row in the band is taken whole; neither was measured.',
+});
+
 export function wordExactRowFloorPt(
   authoredHeightPt: number | null,
   bottomCellMarginsPt: readonly number[],
