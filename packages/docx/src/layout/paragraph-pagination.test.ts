@@ -123,6 +123,24 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.nextCursor).toBeNull();
   });
 
+  it.each([
+    // 60 exact 12pt advances from 56.6pt leave a 60pt remainder measured as
+    // 59.999999999999886pt (docx-019-mixed-columns page 2, column 2).
+    ['accumulated binary64 drift', 20 - 1.1368683772161603e-13, 2],
+    ['one EMU, a distinct authored length', 20 - 1 / 12700, 1],
+  ] as const)('decides line fit at layout resolution: %s short', (_label, availablePt, expectedLines) => {
+    const selected = selectParagraphFragment(
+      paragraph(), { boundary: null },
+      splittable([
+        { segIndex: 0, charOffset: 1 },
+        { segIndex: 0, charOffset: 2 },
+        { segIndex: 0, charOffset: 3 },
+      ]),
+      availablePt, 40, true, { keepLines: false, widowControl: false },
+    );
+    expect(selected.fragment?.lines).toHaveLength(expectedLines);
+  });
+
   it.each([false, true])('admits a continuing grid line while retaining preceding cells and shading=%s', shaded => {
     const retained = paragraph();
     const selected = selectParagraphFragment(

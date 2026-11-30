@@ -40,7 +40,7 @@ import {
   type CanonicalPageDraft,
 } from './body-pagination.js';
 import { assertAndDeepFreezeDocumentLayoutSteps } from './invariants.js';
-import { atMostWithinFloatingPrecision } from './floating-precision.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import {
   bodyLayoutKernelOf,
   createFieldAcquisitionServicesView,
@@ -310,7 +310,7 @@ function assertFreshPageFootnoteAdmission(
   admissionChargePt: number,
   freshPageExtentPt: number,
 ): void {
-  if (reservePt > 0 && admissionChargePt > freshPageExtentPt) {
+  if (reservePt > 0 && !atMostWithinLayoutPrecision(admissionChargePt, freshPageExtentPt)) {
     throw new FootnoteAdmissionOverflowError(
       reservePt,
       admissionChargePt,
@@ -2347,8 +2347,8 @@ function* paginateBodyPassSteps(
         const event = events[index]!;
         const whole = footnoteAdmissionForIds(event.ids, inlineExtentPt, undefined, LATER_UNIT_REFERENCE);
         const textAfter = textAfterReference(event.referenceLine, new Set(event.ids));
-        const wholeNoteFitsFreshPage = bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!)
-          + whole.reservePt <= freshExtentPt;
+        const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(
+          bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!) + whole.reservePt, freshExtentPt);
         const mayPartition = wordParagraphFootnoteMayContinue({
           wholeNoteFitsWithReference: false,
           wholeNoteFitsFreshPage,
@@ -2411,9 +2411,9 @@ function* paginateBodyPassSteps(
         const later = laterUnitReserve(plans.length, unitEnd);
         const laterPt = later.minimaPt + later.noticePt;
         const wholeChargePt = bodyPt + plannedPt + whole.reservePt + laterPt;
-        const wholeNoteFitsWithReference = wholeChargePt <= availablePt
+        const wholeNoteFitsWithReference = atMostWithinLayoutPrecision(wholeChargePt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
-        const wholeNoteFitsFreshPage = wholeChargePt <= freshExtentPt;
+        const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(wholeChargePt, freshExtentPt);
         // After-only class: a unit that completes the paragraph misses only
         // because of its admissible authored after. The selector would admit
         // that whole note with the after overlapping the band; permitting a
@@ -2428,7 +2428,8 @@ function* paginateBodyPassSteps(
           && unitEnd === total
           && unitEnd <= (options.lineEndLimit ?? total)
           && completingBodyWithoutAfterPt < bodyPt
-          && completingBodyWithoutAfterPt + plannedPt + whole.reservePt + laterPt <= availablePt
+          && atMostWithinLayoutPrecision(
+            completingBodyWithoutAfterPt + plannedPt + whole.reservePt + laterPt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
         const mayPartition = wordParagraphFootnoteMayContinue({
           wholeNoteFitsWithReference,
@@ -2453,7 +2454,7 @@ function* paginateBodyPassSteps(
           ? later.noticePt : 0;
         const unitReservePt = plannedPt + chosen.reservePt + laterPt - sharedNoticePt;
         const unitFits = unitEnd <= (options.lineEndLimit ?? total)
-          && bodyPt + unitReservePt <= availablePt
+          && atMostWithinLayoutPrecision(bodyPt + unitReservePt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(unitReservePt);
         if (canRelocate || unitFits) break;
       }
@@ -3028,10 +3029,10 @@ function* paginateBodyPassSteps(
             footnoteReserveInvadesCommittedPageContent(notes.reservePt);
           if (
             (
-              admissionChargePt > location.availableBounds.heightPt
+              !atMostWithinLayoutPrecision(admissionChargePt, location.availableBounds.heightPt)
               || reserveInvadesCommittedPageContent
             )
-            && (admissionChargePt <= freshPageExtent(state)
+            && (atMostWithinLayoutPrecision(admissionChargePt, freshPageExtent(state))
               || (recoveryAllowed('footnote', notes.ids) && notes.reservePt > freshPageExtent(state)))
             && pageCanGainSpaceByRelocating()
           ) {
@@ -3188,7 +3189,8 @@ function* paginateBodyPassSteps(
             // complete keep set that fits a fresh page. The next gap can
             // still consume the preceding space after. Once the rest exceeds
             // the bound, stop re-measuring the shared tail of a long chain.
-            if (keepSetExtentPt - previousKeepParagraph.spaceAfterPt > freshPageExtent(state)) break;
+            if (!atMostWithinLayoutPrecision(
+              keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
@@ -3204,8 +3206,9 @@ function* paginateBodyPassSteps(
             - (terminalLeadExtentPt - terminalAdmissionPt) + keepSetReservePt;
           if (
             hasTerminalBlock
-            && (keepSetAdmissionPt > location.availableBounds.heightPt || keepSetBlockedByDeferral)
-            && keepSetAdmissionPt <= freshPageExtent(state)
+            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
+              || keepSetBlockedByDeferral)
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
               advanceColumnOrPage(state.flow, 'overflow'),
@@ -3249,8 +3252,8 @@ function* paginateBodyPassSteps(
           if (anchorExtentPt !== null) {
             const groupExtentPt = acquired.blockExtentPt + anchorExtentPt;
             if (
-              groupExtentPt > location.availableBounds.heightPt
-              && groupExtentPt <= freshPageExtent(state)
+              !atMostWithinLayoutPrecision(groupExtentPt, location.availableBounds.heightPt)
+              && atMostWithinLayoutPrecision(groupExtentPt, freshPageExtent(state))
             ) {
               yield* commitTransition(
                 advanceColumnOrPage(state.flow, 'overflow'),
@@ -3647,7 +3650,7 @@ function* paginateBodyPassSteps(
         });
         const seenCandidates = new Set<string>();
         // Admission decides fit exactly as page containment will check it
-        // (invariants.ts, through the shared floating-precision predicate):
+        // (invariants.ts, through the shared layout-precision predicate):
         // the allocation end placeFlowNode will retain, cursor + charge,
         // against the region end net of the committed and candidate note
         // reserves. The region extent handed to the measurer is a difference
@@ -3656,7 +3659,7 @@ function* paginateBodyPassSteps(
         // several ULPs of the extent; comparing charge with the extent would
         // reject a fragment containment accepts, or accept one it rejects.
         // A fragment whose end agrees with the region end within
-        // floating-point precision is already placed: with an unchanged
+        // layout precision is already placed: with an unchanged
         // footnote reserve the retry request would be identical to the
         // first and would trip the fingerprint guard below. Genuine
         // overshoot still retries and still reaches that guard. An
@@ -3664,7 +3667,7 @@ function* paginateBodyPassSteps(
         // space and fits even a region the cursor has already reached.
         const admittedEndFits = (chargePt: number, reservePt: number): boolean =>
           (chargePt <= 0 && reservePt <= 0)
-          || atMostWithinFloatingPrecision(
+          || atMostWithinLayoutPrecision(
             state.flow.cursorBlockPt + chargePt,
             activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
           );
