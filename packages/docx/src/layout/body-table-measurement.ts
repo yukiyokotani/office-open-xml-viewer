@@ -435,7 +435,7 @@ function takeUprightFlowFragment(
   // taken block extent, so the next page offers more. Both facts are
   // required, so a table that moves always reaches a page it can start. A
   // table after a keepNext paragraph splits where it is instead (library
-  // policy, not measured in Word): moving it would leave that paragraph
+  // scope of WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT): moving it would leave that paragraph
   // behind, and the keep-with-next look-ahead charges the table only the
   // block extent of its first fragment (uprightTableFlowExtents).
   const followsContent = request.pageHasContent === true
