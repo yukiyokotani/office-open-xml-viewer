@@ -1690,7 +1690,7 @@ function pushSegmentPiece(
       .map((start, index) => text.slice(start, boundaries[index + 1]));
     if (
       graphemes.some((grapheme) =>
-        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl),
+        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, compatOf(environment)),
       )
     ) {
       pushSegmentPiece(
@@ -1733,6 +1733,7 @@ function pushSegmentPiece(
               !characterSpacingControlCompresses(
                 compressedGrapheme,
                 environment.characterSpacingControl,
+                compatOf(environment),
               )
             )
               continue;
@@ -2136,7 +2137,7 @@ function emitResolvedTextSegment(
         documentCharacterCompressionApplies &&
         compressCharacterWhitespace &&
         [...unitText].some((grapheme) =>
-          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl),
+          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, compatOf(environment)),
         );
       // A unit of several spans (applied languages alone differ) is shaped
       // again as its own piece, which is then that one unit; it keeps its

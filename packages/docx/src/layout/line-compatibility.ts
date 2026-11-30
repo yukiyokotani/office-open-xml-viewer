@@ -945,6 +945,18 @@ export const WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL = defineCompatibilityRul
   description: 'In the observed Japanese compatibility matrix, 、。 ，． and the closing forms 」』】）］｝ on a full ideographic-cell advance retain at least half of that cell. U+3017 and full-width !/? remain full-cell. A fontTable w:pitch value classifies the authored face for font selection; it is not a switch for document-level characterSpacingControl. Punctuation that the selected face already exposes on a smaller proportional advance is retained as measured rather than compressed a second time. Tight adjacent glyph ink can require a larger retained extent to prevent collision. This is an Office-observed compression amount, not a normative interpretation of ST_CharacterSpacing. Windows Word 16.0 build 16.0.20430 retest: Enabled and disabled outputs have identical advances in these unconstrained lines. MS Mincho and Meiryo retain 12pt cells; MS PMincho retains natural 7.92pt comma/period and 6pt closing-bracket advances, with 12pt lenticular/exclamation/question cells. No line-fit pressure is authored and no exact-source Mac PDF exists. These are natural-width counterexamples, not a measurement of the compressed half-cell minimum; do not report a Windows/Mac compression difference.',
 });
 
+export const WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS = defineCompatibilityRule({
+  id: 'word-mode15-character-spacing-keeps-punctuation-cells',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-031-japanese-grid',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11 and macOS 26',
+  },
+  description: 'In compatibility mode 15 Word sets full-width punctuation at its natural cell under characterSpacingControl compressPunctuation and compressPunctuationAndJapaneseKana alike, so WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL does not apply there. Public corpus specimens docx-031-japanese-grid and docx-036-japanese-punctuation (mode 15, Noto Sans JP 9 pt, compressPunctuation; Word for Microsoft 365 PDF exports on Windows and macOS): every 、 and 。 and the marks of 「（例）」 and 「。」」 keep whole cells with no document grid, with a lines grid and with linesAndChars grids of charSpace 0 and -1161 (the first line of docx-031 section A is exactly 46 cells of 9 pt before A4), in left-aligned, right-aligned and centred lines. Compression does not fit a line either: the off-grid docx-031 paragraph breaks after 51 cells (459 pt) on a 467.7 pt line, although compressing its ten eligible marks would have admitted the next character. The issue #1660 controls agree (BIZ UDGothic 8.5 pt bold, 甲甲甲甲 + 乙乙 + 丙丙丙）): with compressPunctuation the line-final ） fits from 1975 twips in mode 14 but only from 2295 twips in mode 15, where doNotCompress in mode 14 needs 2210. Modes below 15 and an omitted mode keep WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL. Pair compression of a closing mark before another mark or an opening bracket (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE) does not depend on this setting. Kana compression under compressPunctuationAndJapaneseKana is unmeasured in mode 15 and keeps its trailing-sidebearing removal.',
+});
+
 export const WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY = defineCompatibilityRule({
   id: 'word-authored-character-spacing-pitch-priority',
   evidence: {

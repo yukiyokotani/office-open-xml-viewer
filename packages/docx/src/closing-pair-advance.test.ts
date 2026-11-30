@@ -338,7 +338,10 @@ describe('first-owner closing-pair allocation', () => {
   it.each(['english', 'proportional', 'native-pair', 'missing-proof', 'prior-CSC', 'tab', 'unknown-service'] as const)('preserves the independent %s refusal', kind => {
     const text = service(kind === 'proportional' || kind === 'native-pair' || kind === 'missing-proof' ? kind : 'fixed');
     const runs = [run(kind === 'tab' ? '。\t」' : '。」', kind === 'english' ? { langEastAsia: 'en-US' } : {})];
-    const env = { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
+    // Mode 15 keeps punctuation cells under CSC
+    // (WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS); mode 14 still
+    // reduces the mark first, which the pair allocation then refuses.
+    const env = { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: kind === 'prior-CSC' ? 14 : 15 }), closingPairAdvanceAdmitted: true,
       ...(kind === 'prior-CSC' ? { characterSpacingControl: 'compressPunctuation' } : {}), layoutServices: { text: kind === 'unknown-service' ? { ...text, acquireContextualAdvances: undefined } : text } as never };
     const withPair = buildSegments(runs, env);
     const withoutPair = buildSegments(runs, { ...env, closingPairAdvanceAdmitted: false });

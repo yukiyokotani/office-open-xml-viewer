@@ -61,6 +61,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     adjustLineHeightInTable: s.adjustLineHeightInTable === true,
     useFeLayout: s.useFeLayout === true,
     balanceSingleByteDoubleByteWidth: s.balanceSingleByteDoubleByteWidth === true,
+    characterSpacingKeepsPunctuationCells: mode === 15,
     lineWrapLikeWord6: s.lineWrapLikeWord6 === true,
     enableOpenTypeFeatures: s.enableOpenTypeFeatures === true,
     ulTrailSpace: s.ulTrailSpace === true,

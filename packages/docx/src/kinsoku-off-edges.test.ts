@@ -150,7 +150,9 @@ it('preserves the complete previous CSC Kashida paragraph while its pair allocat
   // accidentally offsets that pair deficit; an edge-only rewrite must not
   // move the following glyph left by one full cell.
   for (const [alignment, compression, mode] of [
-    ['lowKashida', 'compressPunctuation', 15],
+    // Mode 14: mode 15 keeps the punctuation cells under CSC
+    // (WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS).
+    ['lowKashida', 'compressPunctuation', 14],
     ['highKashida', 'compressPunctuationAndJapaneseKana', undefined],
   ] as const) {
     const result = paragraphLayout(source, alignment, {

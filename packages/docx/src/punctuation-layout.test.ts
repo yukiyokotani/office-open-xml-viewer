@@ -14,6 +14,7 @@ import {
   type TextLayoutService,
 } from './layout/text.js';
 import { wordIsOverflowPunctuation } from './layout/line-compatibility.js';
+import { buildDocxCompatProfile } from './layout/compat-profile.js';
 import type { LayoutServices } from './layout/types.js';
 import type { DocParagraph, DocxTextRun } from './types.js';
 import type { VerticalGlyphMeasurementService } from './layout/measurement-capabilities.js';
@@ -238,6 +239,34 @@ describe('ECMA-376 East-Asian punctuation fit', () => {
     expect(laidOut).toHaveLength(1);
     expect(textOf(laidOut[0])).toBe('甲乙．丙');
     expect((laidOut[0].segments[0] as LayoutTextSeg).measuredWidth).toBe(35);
+  });
+
+  it('keeps full-width punctuation cells in compatibility mode 15 while kana still compress', () => {
+    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.
+    const compat = buildDocxCompatProfile({ compatibilityMode: 15 });
+    const punctuationOnly = buildSegments([textRun('甲乙．丙')], {
+      pageIndex: 0,
+      totalPages: 1,
+      compat,
+      characterSpacingControl: 'compressPunctuation',
+      layoutServices: punctuationMetricsServices(),
+    }) as LayoutTextSeg[];
+    expect(punctuationOnly.map(compressionPt)).toEqual([undefined]);
+    const laidOut = lines(punctuationOnly, 35, false);
+    expect(laidOut.map(textOf)).toEqual(['甲乙．', '丙']);
+
+    const punctuationAndKana = buildSegments([textRun('あアー・漢．乙')], {
+      pageIndex: 0,
+      totalPages: 1,
+      compat,
+      characterSpacingControl: 'compressPunctuationAndJapaneseKana',
+      layoutServices: punctuationMetricsServices(),
+    }) as LayoutTextSeg[];
+    expect(punctuationAndKana[0].punctuationCompressions).toEqual([
+      { end: 1, adjustmentPt: -5 },
+      { end: 2, adjustmentPt: -5 },
+      { end: 3, adjustmentPt: -5 },
+    ]);
   });
 
   it('does not trim a Japanese comma to its tiny ink bounds', () => {
