@@ -1212,7 +1212,7 @@ function layoutBodyStory(
       // Page stories are laid out at the top of a page-sized container and
       // then translated into their header/footer band. A frame whose vertical
       // anchor moves with the story text (vAnchor="text") is placed at the
-      // story cursor. A header/footer frame anchored to the page or margin
+      // story cursor. A header frame anchored to the page or margin
       // (§17.3.1.11, ST_VAnchor: the page edge or text margins of the page
       // the story is on) is placed on the page: its box is stated through
       // the inverse of the band, so the band translation paints it at its
@@ -1220,10 +1220,15 @@ function layoutBodyStory(
       // painted. It adds no story advance (it never moves the body top) and
       // forms no story flow extent (pagePlacedStoryFrame), and it makes the
       // story band dependent, so the accepted layout is the one laid out
-      // with its own band (body-paginator.ts layoutBandStory). Drop caps,
-      // and page/margin frames of other stories, keep the in-flow fallback.
+      // with its own band (body-paginator.ts layoutBandStory). A header's
+      // band does not depend on its extent, so that band is fixed. A
+      // footer's band depends on its advance, which a frame overlapping the
+      // footer text changes through the wrap, so the band can have no fixed
+      // point; without Word controls for that case, footer page/margin
+      // frames, drop caps and frames of other stories keep the in-flow
+      // fallback.
       const pagePlacedFrame = frameGroup !== undefined
-        && (request.source.story === 'header' || request.source.story === 'footer')
+        && request.source.story === 'header'
         && (frameGroup.framePr.vAnchor === 'page' || frameGroup.framePr.vAnchor === 'margin');
       if (
         frameGroup &&

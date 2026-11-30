@@ -61,12 +61,15 @@ impl<'a, 'h> Resolver<'a, 'h> {
         }
 
         let mut projected = Vec::with_capacity(6);
-        for entry in self.inherited {
+        for (slot, entry) in self.inherited.into_iter().enumerate() {
+            // Slots 0, 1 and 4 are the even, default and first headers.
+            let header = matches!(slot, 0 | 1 | 4);
             projected.push(
                 entry
                     .map(|entry| {
                         self.project_entry(
                             entry,
+                            header,
                             formatting,
                             pictures,
                             drawings,
@@ -94,6 +97,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
     fn project_entry(
         &self,
         entry: &headers::Entry,
+        header: bool,
         formatting: &mut formatting::Formatting<'a>,
         pictures: &mut pictures::Store<'a>,
         drawings: &mut floating::Store<'a>,
@@ -132,11 +136,12 @@ impl<'a, 'h> Resolver<'a, 'h> {
         )?;
         if body.iter().any(|element| {
             matches!(element, BodyElement::Paragraph(paragraph)
-                if paragraph.frame_pr.as_deref().is_some_and(|frame| !story_positions_frame(frame)))
+                if paragraph.frame_pr.as_deref().is_some_and(|frame| !story_positions_frame(frame, header)))
         }) {
-            // The DOCX renderer positions header/footer frames anchored to the
-            // text, page or margin, but not drop caps, which would silently
-            // fall back to ordinary flow.
+            // The DOCX renderer positions text-anchored frames in headers and
+            // footers and page/margin-anchored frames in headers only; drop
+            // caps and footer page/margin frames would silently fall back to
+            // ordinary flow.
             formatting.unsupported_paragraph_properties = true;
         }
         // Header and footer stories are laid out horizontally.
@@ -147,10 +152,11 @@ impl<'a, 'h> Resolver<'a, 'h> {
     }
 }
 
-/// Header/footer frames the DOCX renderer positions (ECMA-376 17.3.1.11:
-/// every vertical anchor; drop caps stay in flow there).
-fn story_positions_frame(frame: &docx_model::FramePr) -> bool {
-    frame.drop_cap == "none"
+/// Header/footer frames the DOCX renderer positions (ECMA-376 17.3.1.11):
+/// vAnchor="text" in both stories, page/margin anchors in headers only;
+/// drop caps stay in flow there.
+fn story_positions_frame(frame: &docx_model::FramePr, header: bool) -> bool {
+    frame.drop_cap == "none" && (header || frame.v_anchor == "text")
 }
 
 #[cfg(test)]
@@ -164,10 +170,14 @@ mod frame_tests {
             drop_cap: drop_cap.into(),
             ..Default::default()
         };
-        assert!(story_positions_frame(&frame("text", "none")));
-        assert!(story_positions_frame(&frame("page", "none")));
-        assert!(story_positions_frame(&frame("margin", "none")));
-        assert!(!story_positions_frame(&frame("page", "drop")));
-        assert!(!story_positions_frame(&frame("text", "drop")));
+        for header in [true, false] {
+            assert!(story_positions_frame(&frame("text", "none"), header));
+            assert!(!story_positions_frame(&frame("page", "drop"), header));
+            assert!(!story_positions_frame(&frame("text", "drop"), header));
+        }
+        assert!(story_positions_frame(&frame("page", "none"), true));
+        assert!(story_positions_frame(&frame("margin", "none"), true));
+        assert!(!story_positions_frame(&frame("page", "none"), false));
+        assert!(!story_positions_frame(&frame("margin", "none"), false));
     }
 }
