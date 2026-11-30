@@ -876,6 +876,11 @@ export interface ParagraphLayout extends LayoutNodeBase {
   /** @internal */
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   readonly anchorFrames?: readonly AnchorFrameResult[];
+  /** @internal A header story frame placed by a page or margin
+   * vertical anchor (§17.3.1.11). It is stated in story coordinates through
+   * the inverse of the story's band, but it is not story flow: it neither
+   * extends nor positions the story's flow extent. */
+  readonly pagePlacedStoryFrame?: true;
   readonly paragraphMark?: ParagraphMarkLayout;
   readonly lineNumbers?: readonly LineNumberLayout[];
   readonly continuation?: Readonly<{
@@ -1158,7 +1163,8 @@ export interface StoryLayout {
   readonly diagnostics: readonly LayoutDiagnostic[];
   /** @internal The story holds content only a page position places — a
    * page- or margin-anchored header/footer root cell-owner host
-   * (table-owner-runs.ts), §17.4.57 positioned tables of its tables, or a
+   * (table-owner-runs.ts), a page- or margin-anchored header frame paragraph,
+   * §17.4.57 positioned tables of its tables, or a
    * text box whose story holds such content — so its geometry depends on the
    * placement its composer gives it
    * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */

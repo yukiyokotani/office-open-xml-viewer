@@ -160,8 +160,67 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(exclusions.length).toBeLessThanOrEqual(1);
   });
 
-  it('keeps page-anchored story frames in ordinary flow', () => {
-    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', y: 5 })), paragraph('')]).footer);
+  it('places a page-anchored header frame on the page without moving the header flow', () => {
+    // Header flow starts at headerDistance 10; the frame is at page y 5.
+    const layers = layout([], [paragraph('77', frame({ vAnchor: 'page', y: 5, xAlign: 'left' })), paragraph('abc')]);
+    const nodes = paragraphs(layers.header);
+    const framed = nodes.find((node) => textOf(node) === '77')!;
+    const anchor = nodes.find((node) => textOf(node) === 'abc')!;
+    expect(framed.ordinaryFlow).toBe(false);
+    expect(framed.flowBounds.xPt).toBeCloseTo(20);
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    // The anchor keeps the header's flow top and wraps beside the frame,
+    // which covers page y 5..15 on its first line (10..20).
+    expect(anchor.flowBounds.yPt).toBeCloseTo(10);
+    const text = anchor.lines[0]!.placements.find((placement) => placement.kind === 'text')!;
+    expect(text.bounds.xPt).toBeGreaterThanOrEqual(40 - 1e-6);
+    // The frame adds no story advance: the body keeps its top margin.
+    const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;
+    expect(body.flowBounds.yPt).toBeCloseTo(20);
+  });
+
+  it('keeps a header table pushed below a page-anchored frame on the page', () => {
+    // The frame covers page y 5..15 across the band; the table cannot sit
+    // beside it, so it starts below it while the band stays at headerDistance.
+    const shared = frame({ vAnchor: 'page', y: 5, xAlign: 'right', w: 60 });
+    const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+    const cell = (text: string) => ({
+      content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+      background: null, vAlign: 'top', widthPt: 80,
+    });
+    const table = {
+      type: 'table', colWidths: [80, 80],
+      rows: [{ cells: [cell('c1'), cell('c2')], rowHeight: null, rowHeightRule: 'auto', isHeader: false }],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const layers = layout([], [paragraph('77', shared), table]);
+    const framed = paragraphs(layers.header).find((node) => textOf(node) === '77')!;
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    const placed = layers.header.find((node) => node.kind === 'table')!;
+    expect(placed.flowBounds.yPt).toBeGreaterThanOrEqual(15 - 1e-6);
+  });
+
+  it('places a margin-anchored header frame from the top margin', () => {
+    const nodes = paragraphs(layout([], [paragraph('77', frame({ vAnchor: 'margin', y: 3 })), paragraph('')]).header);
+    // Margin band top = marginTop 20.
+    expect(nodes.find((node) => textOf(node) === '77')!.flowBounds.yPt).toBeCloseTo(23);
+  });
+
+  it('keeps page- and margin-anchored footer frames in ordinary flow', () => {
+    // A footer's band depends on its advance, which a frame overlapping the
+    // footer text would change through the wrap (no fixed band).
+    for (const over of [
+      { vAnchor: 'page', y: 118, wrap: 'notBeside' },
+      { vAnchor: 'margin', y: 95, wrap: 'around' },
+    ] as const) {
+      const footer = paragraphs(layout([paragraph('12', frame(over)), paragraph('')]).footer);
+      expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
+    }
+  });
+
+  it('keeps page-anchored drop caps of a story in ordinary flow', () => {
+    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', dropCap: 'drop' })), paragraph('x')]).footer);
     expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
   });
 });

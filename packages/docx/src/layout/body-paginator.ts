@@ -4087,13 +4087,19 @@ function* paginateBodyPassSteps(
 
 type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
 
+/** Top of every header/footer story container (`bounds.yPt` of the page
+ * story requests below): the story's flow origin before its band. */
+const HEADER_STORY_FLOW_ORIGIN_PT = 0;
+
 /**
  * A header or footer story and the band translation that places it: the
- * header's flow top at headerDistance, the footer's flow end at footerDistance
- * above the page bottom. A band-dependent story (StoryLayout.bandDependent: a
- * page- or margin-anchored root cell-owner host, or positioned tables of its
- * tables) places that content on the page through the translation it is
- * given, and a footer's translation depends on its extent, so such a story is
+ * header's flow top (a band-dependent header's flow origin) at
+ * headerDistance, the footer's flow end at footerDistance above the page
+ * bottom. A band-dependent story (StoryLayout.bandDependent: a page- or
+ * margin-anchored root cell-owner host or header frame paragraph, positioned
+ * tables of its tables, or a text box holding such content) places that
+ * content on the page through the translation it is given, and a footer's
+ * translation depends on its extent, so such a story is
  * laid out again until it is laid out with exactly the translation it
  * receives (bounded; a cycle or exhaustion fails closed). Any other story is
  * laid out once, unchanged.
@@ -4110,11 +4116,20 @@ function layoutBandStory(
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation }> {
+  // A band-dependent header places its flow origin (the story container's
+  // top, HEADER_STORY_FLOW_ORIGIN_PT) at headerDistance: content its
+  // page-placed content pushes down (a table below a page-anchored frame's
+  // exclusion, stated through the inverse of this band) stays pushed on the
+  // page instead of moving the band with it, which would leave the band no
+  // fixed point. Other stories keep their first block's flow top.
+  const flowTopOf = (story: StoryLayout): number => kind === 'header' && story.bandDependent
+    ? Math.min(story.flowBounds.yPt, HEADER_STORY_FLOW_ORIGIN_PT)
+    : story.flowBounds.yPt;
   const translationOf = (story: StoryLayout): BandTranslation => Object.freeze({
     xPt: 0,
     yPt: (kind === 'header'
       ? geometry.headerDistance
-      : geometry.pageHeight - geometry.footerDistance - story.advancePt) - story.flowBounds.yPt,
+      : geometry.pageHeight - geometry.footerDistance - story.advancePt) - flowTopOf(story),
   });
   const unbanded = layoutStory();
   if (!unbanded.bandDependent) {
@@ -4333,7 +4348,7 @@ function measurePageHeaderFooterReserve(
         kind,
         bounds: {
           xPt: Math.abs(section.geometry.marginLeft),
-          yPt: 0,
+          yPt: HEADER_STORY_FLOW_ORIGIN_PT,
           widthPt: inlineExtentPt,
           heightPt: section.geometry.pageHeight,
         },
@@ -4473,7 +4488,7 @@ function composePageStories(
           kind,
           bounds: {
             xPt: inlineStartPt,
-            yPt: 0,
+            yPt: HEADER_STORY_FLOW_ORIGIN_PT,
             widthPt: inlineExtentPt,
             heightPt: geometry.pageHeight,
           },
@@ -4490,7 +4505,7 @@ function composePageStories(
     // page's `background` layer beneath every other story.
     const backgroundDomainId = `story:page-background:page:${page.pageIndex}`;
     const backgroundBounds = Object.freeze({
-      xPt: 0, yPt: 0, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
+      xPt: 0, yPt: HEADER_STORY_FLOW_ORIGIN_PT, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
     });
     const background = backgroundStory === null ? null : (() => {
       const { story, translation } = layoutBandStory((band) => session.layoutStory!({
@@ -4531,7 +4546,7 @@ function composePageStories(
       : page.flowDomains.find((domain) => domain.id === openingDomainId);
     const pageObjectBounds = Object.freeze({
       xPt: openingDomain ? openingDomain.logicalBounds.xPt : Math.abs(bodyGeometry.marginLeft),
-      yPt: 0,
+      yPt: HEADER_STORY_FLOW_ORIGIN_PT,
       widthPt: openingDomain
         ? openingDomain.logicalBounds.widthPt
         : Math.max(0, bodyGeometry.pageWidth
