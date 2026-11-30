@@ -68,8 +68,25 @@ export function selectedNoteSeparatorRole(
     ? SELECTED_ROLE_BY_INSTANCE.get(source.storyInstance) : undefined;
 }
 
+/** Story instance of the ordinary DOCX footnote continuation notice
+ * (§17.18.33), a library identity like the separator roots. */
+const SELECTED_CONTINUATION_NOTICE_INSTANCE = 'selected:continuation-notice';
+
+/** The notice root and its paragraph paths (footnotes only). */
+export function selectedContinuationNoticeSource(path: readonly number[] = []): SourceRef {
+  return Object.freeze({
+    story: 'footnote',
+    storyInstance: SELECTED_CONTINUATION_NOTICE_INSTANCE,
+    path: Object.freeze([...path]),
+  });
+}
+
+export function isSelectedContinuationNotice(source: Pick<SourceRef, 'story' | 'storyInstance'>): boolean {
+  return source.story === 'footnote' && source.storyInstance === SELECTED_CONTINUATION_NOTICE_INSTANCE;
+}
+
 export function isSelectedNoteSeparatorInstance(storyInstance: string): boolean {
-  return SELECTED_ROLE_BY_INSTANCE.has(storyInstance);
+  return SELECTED_ROLE_BY_INSTANCE.has(storyInstance) || storyInstance === SELECTED_CONTINUATION_NOTICE_INSTANCE;
 }
 
 function reject(reason: string): never {

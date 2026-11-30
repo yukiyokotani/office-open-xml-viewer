@@ -24,6 +24,7 @@ import {
   isAcquiredNoteSeparatorStoryRuns,
   isNoteSeparatorMarkerRun,
   isSelectedNoteSeparatorInstance,
+  selectedContinuationNoticeSource,
   selectedNoteSeparatorSource,
 } from './selected-note-separators.js';
 import {
@@ -201,7 +202,8 @@ function validateReservedNoteSeparatorRoles(
 ): void {
   const settings = input.noteLayoutSettings;
   if (settings?.reservedSeparators !== undefined || settings?.footnoteSeparatorParagraphs !== undefined
-    || settings?.endnoteSeparatorParagraphs !== undefined) {
+    || settings?.endnoteSeparatorParagraphs !== undefined
+    || settings?.footnoteContinuationNoticeParagraphs !== undefined) {
     throw new TypeError('Note separator wire must be normalized before sealing');
   }
   const defined = new Set<string>();
@@ -235,6 +237,24 @@ function validateReservedNoteSeparatorRoles(
         || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
         throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
       }
+    }
+  }
+  const notice = settings?.footnoteContinuationNotice;
+  if (notice) {
+    if (settings?.reservedSeparatorRoles?.footnote) {
+      throw new TypeError('Native and DOCX footnote continuation notices cannot both be sealed');
+    }
+    const root = selectedContinuationNoticeSource();
+    const count = notice.paragraphCount;
+    if (notice.role !== 'continuationNotice' || sourceKey(notice.root) !== sourceKey(root)
+      || !Number.isSafeInteger(count) || count < 1 || notice.paragraph.hidden !== false || notice.rule !== undefined
+      || sourceKey(notice.paragraph.source) !== sourceKey(selectedContinuationNoticeSource([0]))) {
+      throw new TypeError('Invalid footnote continuation notice definition');
+    }
+    defined.add(sourceKey(root));
+    const story = blocks.storyRoot(root);
+    if (story.length !== count || story.some((block) => block.type !== 'paragraph')) {
+      throw new TypeError(`Footnote continuation notice paragraph mismatch: ${sourceKey(root)}`);
     }
   }
   for (const kind of ['footnote', 'endnote'] as const) {

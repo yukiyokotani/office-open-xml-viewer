@@ -106,6 +106,7 @@ function paintNode(node: PaintNode, context: CanvasPaintContext): void {
         }
       }
       if (node.trailing?.paragraph) paintNode(node.trailing.paragraph, context);
+      node.trailing?.followingParagraphs?.forEach((block) => paintNode(block, context));
       if (node.trailing?.rule) paintStrokeSegment(node.trailing.rule.segment, context);
       return;
     }

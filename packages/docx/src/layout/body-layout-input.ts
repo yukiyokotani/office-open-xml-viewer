@@ -116,6 +116,17 @@ export interface ReservedNoteSeparatorRolesInput {
  * paragraph. DOCX continuation notices keep no story geometry. */
 export type SelectedNoteSeparatorRole = 'separator' | 'continuationSeparator';
 
+/** Canonical definition of the ordinary DOCX footnote continuation notice
+ * (§17.18.33 `continuationNotice`): a `selected:continuation-notice` root
+ * shared by every page occurrence and its `paragraphCount` paragraphs. It is
+ * consumed where a producer's reserved notice is (one reserve per page whose
+ * note continues), so it has that definition's shape. */
+export interface SelectedNoteContinuationNoticeInput extends ReservedNoteSeparatorDefinitionInput {
+  readonly role: 'continuationNotice';
+  readonly paragraph: Readonly<{ source: SourceRef; hidden: false }>;
+  readonly paragraphCount: number;
+}
+
 /** Raw parser-boundary effective paragraphs of selected
  * separator stories. The source-model adapter replaces them
  * with {@link SelectedNoteSeparatorDefinitionsInput} before sealing. */
@@ -297,6 +308,10 @@ export interface BodyLayoutInput {
     footnoteSeparatorStories?: SelectedNoteSeparatorDefinitionsInput;
     endnoteSeparatorStories?: SelectedNoteSeparatorDefinitionsInput;
     /** Parser-boundary only; rejected by the sealed layout source. */
+    footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
+    /** Canonical ordinary DOCX footnote continuation notice. */
+    footnoteContinuationNotice?: SelectedNoteContinuationNoticeInput;
+    /** Parser-boundary only; rejected by the sealed layout source. */
     reservedSeparators?: ReservedNoteSeparatorsInput;
     /** Canonical reserved separator definitions; they replace the scalar
      * separator modes for their note kind. */
@@ -344,6 +359,7 @@ export interface BodyLayoutAcquisitionInput {
     footnoteContinuationSeparator?: NoteSeparatorInput;
     footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
     endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
+    footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
     reservedSeparators?: ReservedNoteSeparatorsInput;
   }>;
   readonly pageLayoutSettings: Readonly<{

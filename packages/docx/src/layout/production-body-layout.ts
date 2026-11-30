@@ -88,7 +88,7 @@ import {
   placeNoteSeparatorOccurrence,
   reservedNoteSeparatorRole,
 } from './reserved-note-separators.js';
-import { selectedNoteSeparatorRole } from './selected-note-separators.js';
+import { isSelectedContinuationNotice, selectedNoteSeparatorRole } from './selected-note-separators.js';
 import { sourceKey } from './source-key.js';
 import type {
   ReservedNoteSeparatorDefinitionInput,
@@ -777,7 +777,8 @@ function acquireBodyStoryLayout(
   // cursor. Without fields it has no page-dependent content, so one
   // acquisition per width/section/font context serves every page occurrence.
   const reservedRole = reservedNoteSeparatorRole(request.source)
-    ?? selectedNoteSeparatorRole(request.source);
+    ?? selectedNoteSeparatorRole(request.source)
+    ?? (isSelectedContinuationNotice(request.source) ? 'continuationNotice' as const : undefined);
   const overflowingNote = (request.source.story === 'footnote' || request.source.story === 'endnote')
     && noteOverflowAllowed(services, request.source.story, [request.source.storyInstance]);
   const recoverySource = overflowingNote ? request.source : noteRecoveryOwnerOf(services);
