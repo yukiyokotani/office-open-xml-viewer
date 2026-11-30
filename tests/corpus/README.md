@@ -159,5 +159,8 @@ maintainer-only.
 
 ## Licence
 
-TODO(maintainer): choose the licence for the specimen sources and generated
-files before publishing (for example CC0-1.0 or the repository's MIT licence).
+The specimen sources (`tests/corpus/`), the generated specimens
+(`packages/<fmt>/public/corpus/`) and their Office reference PDFs are
+licensed under the repository's MIT licence ([LICENSE](../../LICENSE)).
+Font subsets that Office embedded in a reference PDF stay under their own
+font licences; the specimens themselves embed no fonts.
