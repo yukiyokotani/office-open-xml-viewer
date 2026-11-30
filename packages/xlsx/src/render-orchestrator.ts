@@ -40,6 +40,7 @@ import {
   type SvgBlobDecoder,
   type ImageResourceOptions,
   chartImageFillKey,
+  ensureClassicChartRenderer,
   chartImageFillNeedsRenderedSize,
   chartFillRenderedSizeKey,
   collectChartFillRenderedSizes,
@@ -955,6 +956,13 @@ export async function renderWorksheetViewport(
   opts: RenderViewportOptions = {},
   svgDecoder?: SvgBlobDecoder,
 ): Promise<void> {
+  // A sheet with a chart waits for the lazily loaded chart renderer before
+  // anything below plans or paints the chart (core classic-chart-runtime);
+  // the commit guard drops a frame a newer one superseded meanwhile.
+  if ((deps.ws.charts?.length ?? 0) > 0) {
+    const chartRenderer = ensureClassicChartRenderer();
+    if (chartRenderer) await chartRenderer;
+  }
   const paint = () => renderWorksheetViewportLeased(deps, target, viewport, opts, svgDecoder);
   const hasDecodedImages = !deps.ws.isDialogSheet && (
     (deps.ws.images?.length ?? 0) > 0

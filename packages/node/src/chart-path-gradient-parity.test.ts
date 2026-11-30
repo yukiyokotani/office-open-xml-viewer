@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { renderChart, type ChartModel, type GradientFill } from '@silurus/ooxml-core';
 import { loadSkiaForTests } from './test-imports';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 const skia = await loadSkiaForTests();
 const fill: GradientFill = {

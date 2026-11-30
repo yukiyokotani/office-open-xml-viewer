@@ -137,6 +137,7 @@ import {
   chartImageFillUsageSize,
   collectChartImageFillUsages,
   collectChartImageFillUsagesForCharts,
+  ensureClassicChartRenderer,
   withBitmapCacheLease,
   normalizeImageResourceOptions,
   planDecodedImageTargets,
@@ -749,6 +750,20 @@ function* elementImageFillUsages(element: SlideElement): Generator<{
 
 function* slideImageFillUsages(slide: Slide) {
   for (const element of slide.elements) yield* elementImageFillUsages(element);
+}
+
+function elementsHaveClassicCharts(elements: readonly SlideElement[]): boolean {
+  return elements.some((element) => element.type === 'chart'
+    || ((element.type === 'shape' || element.type === 'table')
+      && !!element.mathFallback && elementsHaveClassicCharts(element.mathFallback.elements)));
+}
+
+/** Whether painting this slide runs the lazily loaded chart renderer (core
+ * classic-chart-runtime): a chart frame, or one in an equation's retained
+ * fallback branch that replaces it when the equation cannot render.
+ * @internal */
+export function slideHasClassicCharts(slide: Slide): boolean {
+  return elementsHaveClassicCharts(slide.elements);
 }
 
 function slideMayDecodeImages(slide: Slide): boolean {
@@ -9202,6 +9217,13 @@ export async function renderSlideWithEmbeddedFonts(
         }))),
       };
     }
+  }
+  // A slide with a chart waits for the lazily loaded chart renderer before
+  // anything below plans or paints the chart; a newer render of this canvas
+  // supersedes this one, as after any other wait.
+  if (slideHasClassicCharts(slide)) {
+    const chartRenderer = ensureClassicChartRenderer();
+    if (chartRenderer) await chartRenderer;
   }
   // The core document admission queue serializes image-bearing paints for this
   // deck, so concurrent slide renders cannot each consume the full budget. Its

@@ -1,10 +1,11 @@
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { fontDemandCollectorUrl } from './font-demand-collector-url.js';
-import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, preloadClassicChartRenderer, type CjkLang } from '@silurus/ooxml-core';
 import type { DimOptions, PptxComment, Slide, TableRowHeightRule } from './types';
 import {
   renderSlideWithEmbeddedFonts,
   claimPptxRenderTarget,
+  slideHasClassicCharts,
   dropImageBitmapCache,
   type TextRunCallback,
   type PptxTextRunInfo,
@@ -755,11 +756,11 @@ export class PptxPresentation {
         if (slideIndex === 0 && openingSlide) {
           const slide = openingSlide;
           openingSlide = undefined;
-          return slide;
+          return this._preloadChartRenderer(slide);
         }
         const slide = await this._slidePullClient?.load(slideIndex, true, timeoutMs);
         if (!slide) throw new Error('PPTX slide pull client is unavailable');
-        return slide;
+        return this._preloadChartRenderer(slide);
       },
     });
     // Admitted now, under the repository's own ceilings like any loaded slide
@@ -816,7 +817,7 @@ export class PptxPresentation {
       loadSlide: async (slideIndex) => {
         const slide = await this._slidePullClient?.load(slideIndex, true, timeoutMs);
         if (!slide) throw new Error('PPTX slide pull client is unavailable');
-        return slide;
+        return this._preloadChartRenderer(slide);
       },
     });
     const builder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: resourcePolicy.internalLimitScale, cjkFallback: this._cjkFallback, collectFontDemand: collectFontDemand ? await loadFontDemandCollector(true, this._regionalFormat) : undefined });
@@ -1136,6 +1137,14 @@ export class PptxPresentation {
 
   private get _partFailureLog(): PartFailureLog<PptxPartFailure> {
     return pptxPartFailureLog(this);
+  }
+
+  /** A main-thread paint will need the lazily loaded chart renderer for a
+   * slide with a chart: start loading it as the slide arrives (core
+   * classic-chart-runtime). A render worker carries the renderer inlined. */
+  private _preloadChartRenderer(slide: Slide): Slide {
+    if (this._mode === 'main' && slideHasClassicCharts(slide)) preloadClassicChartRenderer();
+    return slide;
   }
 
   /** Admit worker-reported failures. Always before the slides they describe

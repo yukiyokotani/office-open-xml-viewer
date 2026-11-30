@@ -40,6 +40,9 @@ utils:
       - regex: "^collectChartImageFillUsagesForCharts$"
       - regex: "^collectChartMarkerImageFills$"
       - regex: "^collectChartMarkerImageFillsForCharts$"
+      # Loading the lazily loaded chart renderer chunk before a page with a
+      # chart paints (core classic-chart-runtime); it loads code only.
+      - regex: "^ensureClassicChartRenderer$"
       # DrawingML silhouette clipping is shared paint behavior used by
       # resource-backed shape fills; it does not expose layout acquisition.
       - regex: "^clipDrawingMLShape$"
