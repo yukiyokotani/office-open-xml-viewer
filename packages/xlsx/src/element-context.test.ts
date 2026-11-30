@@ -122,7 +122,23 @@ describe('XLSX shape hit testing', () => {
   it('follows the trimmed leader of a line with an open arrowhead', () => {
     const ws = shapeWorksheet({ strokeTailEnd: { type: 'arrow', w: 'lg', len: 'lg' } }, 100, 0);
     expect(hit(ws, 120, 32)).toBe('shape');
-    expect(hit(ws, 168, 32)).toBeUndefined();
+    expect(hit(ws, 168, 32)).toBe('shape');
+    expect(hit(ws, 168, 100)).toBeUndefined();
+  });
+
+  it('hits the entire centreline of a dashed line', () => {
+    const ws = shapeWorksheet({ strokeDashStyle: 'lgDash' }, 100, 0);
+    for (let x = 71; x < 170; x++) {
+      expect(hit(ws, x, 32), `centreline at x=${x}`).toBe('shape');
+    }
+  });
+
+  it('scales the stroke width with zoom and keeps the hit tolerance in canvas pixels', () => {
+    const ws = shapeWorksheet({}, 100, 0);
+    const zoomed = { ...viewport, cellScale: 2 };
+    // At 2×, the centreline is at y=64 and the stroke is 16 pixels wide.
+    expect(hitTestXlsxElementContext(ws, 0, { x: 240, y: 73 }, zoomed)?.elementType).toBe('shape');
+    expect(hitTestXlsxElementContext(ws, 0, { x: 240, y: 75 }, zoomed)).toBeNull();
   });
 
   it('still hits the interior of a filled rectangle', () => {
@@ -130,6 +146,20 @@ describe('XLSX shape hit testing', () => {
     expect(hit(ws, 120, 60)).toBe('shape');
     expect(hit(ws, 175, 60)).toBeUndefined();
   });
+});
+
+it('uses the connector box when a scratch canvas is unavailable', async () => {
+  vi.resetModules();
+  vi.stubGlobal('OffscreenCanvas', undefined);
+  vi.stubGlobal('document', undefined);
+  try {
+    const { hitTestXlsxElementContext: hitWithoutCanvas } = await import('./element-context.js');
+    const ws = shapeWorksheet({});
+    expect(hitWithoutCanvas(ws, 0, { x: 120, y: 65 }, viewport)?.elementType).toBe('shape');
+    expect(hitWithoutCanvas(ws, 0, { x: 175, y: 65 }, viewport)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe('hitTestXlsxElementContext', () => {

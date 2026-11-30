@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, classifyCjkFont, classifyFontGeneric, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, classifyCjkFont, classifyFontGeneric, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, officeRequestKey, shapeOfficeRouteKey, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -5214,7 +5214,7 @@ function drawShape(
   loadedImages?: Map<string, CanvasImageSource | null>,
   cjkFallback?: CjkLang,
   group?: { readonly nativeExtCx: number; readonly nativeExtCy: number },
-  hitStroke?: () => void,
+  hitStroke?: (lineEnds?: LineEndAnchors) => void,
 ): void {
   if (!hitStroke && usesPathShade(shape.strokeFill)) ctx = trackPaintPath(ctx);
   // Line width and line-end sizes use the same zoomed scale as the geometry
@@ -5267,8 +5267,9 @@ function drawShape(
       }
       strokePath();
     });
-    if (!hitStroke && lineEnds && stroke) {
-      drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
+    if (lineEnds && stroke) {
+      if (hitStroke) hitStroke(lineEnds);
+      else drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
         { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
         { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
     }
@@ -5329,7 +5330,8 @@ function drawShape(
         }
         // Gradient / pattern decorations continue the leader's brush: the
         // same shade frame, pattern transform and host CTM as strokeShapePath.
-        if (!hitStroke) drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
+        if (hitStroke) hitStroke(anchors);
+        else drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
           { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
           { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
       }
@@ -5397,7 +5399,7 @@ function drawShape(
   ctx.restore();
 }
 
-/** Test the same stroked paths as paint, with two extra logical pixels per side. */
+/** Hit the solid leader and its decorations with two extra logical pixels per side. */
 export function hitSpreadsheetShapeStroke(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, scale: number, x: number, y: number,
@@ -5405,11 +5407,21 @@ export function hitSpreadsheetShapeStroke(
   if (!(width >= 0 && height >= 0 && (width > 0 || height > 0))) return false;
   const stroke = shapeStroke(shape);
   if (!stroke) return false;
-  applyStroke(ctx, stroke, shapeStrokeScale(scale));
-  ctx.lineWidth += 4;
+  const tolerance = 2;
+  const strokeScale = shapeStrokeScale(scale);
+  applyStroke(ctx, stroke, strokeScale);
+  ctx.setLineDash([]);
+  ctx.lineWidth += 2 * tolerance;
+  const hitsEnd = (tip: LineEndAnchors['start'], end: Stroke['headEnd']): boolean => {
+    if (!tip || !end) return false;
+    const extent = lineEndPaintExtent(end, stroke, strokeScale, EMU_PER_PT);
+    return extent > 0 && Math.hypot(x - tip.x, y - tip.y) <= extent + tolerance;
+  };
   let hit = false;
-  drawShape(ctx, shape, 0, 0, width, height, scale, undefined, undefined, undefined, () => {
-    hit ||= ctx.isPointInStroke(x, y);
+  drawShape(ctx, shape, 0, 0, width, height, scale, undefined, undefined, undefined, lineEnds => {
+    hit ||= lineEnds
+      ? hitsEnd(lineEnds.start, stroke.headEnd) || hitsEnd(lineEnds.end, stroke.tailEnd)
+      : ctx.isPointInStroke(x, y);
   });
   ctx.beginPath();
   return hit;

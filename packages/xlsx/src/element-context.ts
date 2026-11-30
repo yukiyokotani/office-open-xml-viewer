@@ -322,10 +322,13 @@ function hitShape(
       if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') {
         if (!shape.strokeColor || !(shape.strokeWidth > 0)) continue;
         strokeHitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
-        if (!strokeHitContext || !hitSpreadsheetShapeStroke(
-          strokeHitContext, shape, shapeRect.width, shapeRect.height, context.scale,
-          local.x - shapeRect.x, local.y - shapeRect.y,
-        )) continue;
+        const hit = strokeHitContext
+          ? hitSpreadsheetShapeStroke(
+            strokeHitContext, shape, shapeRect.width, shapeRect.height, context.scale,
+            local.x - shapeRect.x, local.y - shapeRect.y,
+          )
+          : pointInRect(local, shapeRect);
+        if (!hit) continue;
       } else if (rect.width === 0 || rect.height === 0 || !pointInRect(local, shapeRect)) continue;
       const bounded = shapeText(shape, maxTextCharacters);
       return {
