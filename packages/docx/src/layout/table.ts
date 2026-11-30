@@ -122,7 +122,12 @@ function resolveCellFlow(
         // the page and clips the object there (docx-085 Windows and Mac
         // PDFs). The object neither charges admission nor moves the text;
         // only row materialization applies the floor.
-        overLimitFloorPt = containmentLimitPt;
+        // Only an object whose own height exceeds the limit: a small object
+        // that merely sits far down (a margin-aligned anchor, docx-043) must
+        // not fill the band.
+        if (layout.cellContainmentBounds!.heightPt > containmentLimitPt + 1e-6) {
+          overLimitFloorPt = containmentLimitPt;
+        }
       } else if (layout.cellContainmentBounds) {
         const containmentTopPt = offsetPt + ownContainmentTopPt;
         const containmentBottomPt = containmentTopPt

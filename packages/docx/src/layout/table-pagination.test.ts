@@ -1211,11 +1211,10 @@ describe('retained table pagination', () => {
       { kind: 'whole', blockIndex: 1 },
     ]]);
     expect(fresh.nextCursor).toBeNull();
-    // The left-out interval grows the row to the band, as Word does for a
-    // cell float taller than the page (docx-085); the drawing is clipped
-    // with the fragment.
-    expect(fresh.fragment?.advancePt).toBe(100);
-    expect(fresh.fragment?.clipBounds?.heightPt).toBe(100);
+    // The drawing itself (30pt) fits a band, so the left-out interval does
+    // not grow the row; the drawing is clipped with the fragment.
+    expect(fresh.fragment?.advancePt).toBe(40);
+    expect(fresh.fragment?.clipBounds?.heightPt).toBe(40);
     expect(visibleLines(fresh)).toHaveLength(4);
   });
 

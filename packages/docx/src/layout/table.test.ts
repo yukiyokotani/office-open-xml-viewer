@@ -742,6 +742,19 @@ describe('retained table layout', () => {
     expect(measureTableCellBlockFlowHeightPt(blocks, 300)).toBeLessThan(300);
     expect(measureTableCellBlockFlowHeightPt(blocks)).toBe(500);
     expect(layout.rows[0]!.advancePt).toBe(300);
+
+    // A small drawing placed far down (docx-043 margin-aligned anchor) does
+    // not fill the band.
+    const small = {
+      ...retainedParagraph('low-cell-anchor', [0, 0, 0], 10),
+      cellContainmentBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 },
+    } as ParagraphLayout;
+    const smallInput = tableInput([{
+      id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      heightPt: null, heightRule: 'auto',
+      cells: [cellInput('cell-0', 0, [small], { recoveryContainmentLimitPt: 300 })],
+    }], [40]);
+    expect(layoutTable(smallInput, placement(), services).layout.rows[0]!.advancePt).toBeLessThan(300);
   });
 
   it('includes retained layoutInCell geometry in bottom cell alignment', async () => {
