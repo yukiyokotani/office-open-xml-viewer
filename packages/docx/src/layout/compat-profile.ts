@@ -234,6 +234,12 @@ export interface DocxCompatProfile {
    * @compatRule word-first-owner-closing-pair-advance
    */
   readonly firstOwnerClosingPairAdvance: boolean;
+  /**
+   * Compatibility mode 15: characterSpacingControl leaves full-width
+   * punctuation at its natural cell (kana compression stays with the rule).
+   * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
+   */
+  readonly characterSpacingKeepsPunctuationCells: boolean;
 
   // Document and paragraph context.
   /**
@@ -357,6 +363,7 @@ export function buildDocxCompatProfile(
       : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
+    characterSpacingKeepsPunctuationCells: mode15,
     gridRightIndentPitchAlignment: preMode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,

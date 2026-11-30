@@ -64,7 +64,7 @@ const MODE_14 = { compatibilityMode: 14, characterSpacingControl: 'compressPunct
 describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
   it('covers every measured cell exactly once', () => {
     expect(VARIANTS.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1773);
-    expect(inScope.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1535);
+    expect(inScope.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1559);
     // Every excluded class names a measured cause outside this rule.
     expect(new Set(VARIANTS.flatMap((variant) => variant.outOfScope
       ? [variant.outOfScope.split(':')[0]] : []))).toEqual(new Set([

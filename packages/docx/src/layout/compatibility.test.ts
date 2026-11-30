@@ -40,6 +40,8 @@ import {
   WORD_FAR_EAST_SINGLE_LINE_FACTOR,
   WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
   WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
+  WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
+  wordCharacterSpacingKeepsPunctuationCells,
   WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
   WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
   WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
@@ -150,6 +152,8 @@ import {
   wordTableRowHeightRule,
 } from './table-compatibility.js';
 import { isStructuralTrailingParagraph } from './table-cell-blocks.js';
+import { characterSpacingControlCompresses } from '../line-breaker/text-runs.js';
+import { buildDocxCompatProfile } from './compat-profile.js';
 
 describe('defineCompatibilityRule', () => {
   it('retains explicit Microsoft evidence as immutable data', () => {
@@ -343,6 +347,7 @@ describe('layout compatibility inventory', () => {
       WORD_COLLAPSIBLE_LINE_EDGE_VISIBLE_FIT,
       WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS,
       WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
+      WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
       WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
       WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
       WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
@@ -451,6 +456,34 @@ describe('layout compatibility inventory', () => {
       punctuationInkEndPt: 6,
       ideographicCellAdvancePt: 10,
     })).toBe(6);
+    expect(WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.evidence).toEqual({
+      kind: 'office-observation',
+      syntheticFixtureId: 'docx-031-japanese-grid',
+      application: 'Microsoft Word for Microsoft 365',
+      version: '16.0',
+      platform: 'Windows 11 and macOS 26',
+    });
+    expect(WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.description)
+      .not.toMatch(/sample|private|\.docx|\.pdf/i);
+    const mode15 = buildDocxCompatProfile({ compatibilityMode: 15 });
+    expect(mode15.characterSpacingKeepsPunctuationCells).toBe(true);
+    for (const alignment of [undefined, 'left', 'start', 'center', 'right', 'end']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(true);
+    }
+    // Word narrows marks of a justified mode-15 line (docx-036 section D).
+    for (const alignment of ['justify', 'distribute', 'lowKashida', 'thaiDistribute']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(false);
+    }
+    for (const mode of [undefined, 11, 12, 14]) {
+      const profile = buildDocxCompatProfile({ compatibilityMode: mode });
+      expect(profile.characterSpacingKeepsPunctuationCells).toBe(false);
+      expect(wordCharacterSpacingKeepsPunctuationCells(profile, 'left')).toBe(false);
+    }
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', false)).toBe(true);
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', true)).toBe(false);
+    expect(characterSpacingControlCompresses('」', 'compressPunctuationAndJapaneseKana', true)).toBe(false);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuationAndJapaneseKana', true)).toBe(true);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuation', true)).toBe(false);
     expect(WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY.evidence).toEqual({
       kind: 'office-observation',
       syntheticFixtureId: 'authored-character-spacing-punctuation-pitch',

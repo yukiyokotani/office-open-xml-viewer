@@ -1,4 +1,5 @@
-import type { DocxCompatSettingsInput } from '../layout/compat-profile.js';
+import { compatOf, type DocxCompatSettingsInput } from '../layout/compat-profile.js';
+import { wordCharacterSpacingKeepsPunctuationCells } from '../layout/line-compatibility.js';
 import { withCompat } from './compat-environment.test-support.js';
 // Shared stub for WORD_COMPRESSED_SPACE_LINE_FIT tests: the Word-control
 // fixture's embedded-face hmtx advances, glyf ink bounds and OS/2
@@ -238,11 +239,15 @@ export function retainStubParagraph(paragraph: StubParagraph) {
 export function layoutStubParagraph(paragraph: StubParagraph) {
   const families = [...new Set(paragraph.runs.flatMap((run) => [run.ascii, run.eastAsia]))];
   const runs = stubRuns(paragraph);
+  const environment = withCompat(paragraph.environment);
   const segments = buildSegments(runs, {
     pageIndex: 0, totalPages: 1, layoutServices: paragraph.freshServices ? services(families) : cachedServices(families),
     // The Word controls author both automatic-spacing flags off; stub
     // paragraphs follow them unless a test sets the flags.
-    autoSpaceDE: false, autoSpaceDN: false, ...withCompat(paragraph.environment),
+    autoSpaceDE: false, autoSpaceDN: false, ...environment,
+    // As paragraph-measure.ts resolves it for the paragraph.
+    characterSpacingKeepsPunctuationCells:
+      wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.justification),
   });
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';
   return layoutLines(canvas, segments, paragraph.bandPt, 0, 1, [], undefined, {}, 0, undefined,

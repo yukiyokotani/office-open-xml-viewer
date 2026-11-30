@@ -274,6 +274,21 @@ describe('first-owner closing-pair allocation', () => {
       text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0)).toBe(24);
   });
 
+  it('keeps full pair cells where mode 15 keeps punctuation cells under a compressing CSC', () => {
+    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.
+    const text = service();
+    const width = (env: Record<string, unknown>) => buildSegments([run('。」')], { pageIndex: 0, totalPages: 1,
+      compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
+      characterSpacingKeepsPunctuationCells: true, layoutServices: { text } as never, ...env })
+      .reduce((sum, seg) => sum + ('text' in seg ? segAdvanceWidth(seg,
+        text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0);
+    expect(width({ characterSpacingControl: 'compressPunctuation' })).toBe(24);
+    expect(width({ characterSpacingControl: 'compressPunctuationAndJapaneseKana' })).toBe(24);
+    // Without a compressing setting the pair allocation is unchanged.
+    expect(width({})).toBe(18);
+    expect(width({ characterSpacingControl: 'doNotCompress' })).toBe(18);
+  });
+
   it('preflights huge unselected font metadata before new native or proof work', () => {
     const measured: string[] = [], proofs: string[] = [], text = service('fixed', measured, proofs);
     const segments = buildSegments([run('。」', { fontSlots: { direct: { ascii: 'unused'.repeat(200000), eastAsia: 'Pair Face' }, theme: {}, themePresent: {} } })],

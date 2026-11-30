@@ -279,17 +279,23 @@ export function isFullWidthJapaneseKana(character: string): boolean {
 }
 
 
-// `word-full-width-character-spacing-scope`
+// `word-full-width-character-spacing-scope`. Where
+// `word-mode15-character-spacing-keeps-punctuation-cells` applies
+// (`keepsPunctuationCells`, wordCharacterSpacingKeepsPunctuationCells) the
+// punctuation keeps its natural cell, so only kana of
+// `compressPunctuationAndJapaneseKana` remain eligible.
 export function characterSpacingControlCompresses(
   grapheme: string,
   setting: string | undefined,
+  keepsPunctuationCells: boolean,
 ): boolean {
+  const punctuation = !keepsPunctuationCells
+    && COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme);
   switch (setting) {
     case 'compressPunctuation':
-      return COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme);
+      return punctuation;
     case 'compressPunctuationAndJapaneseKana':
-      return COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme)
-        || isFullWidthJapaneseKana(grapheme);
+      return punctuation || isFullWidthJapaneseKana(grapheme);
     case 'doNotCompress':
     default:
       return false;
