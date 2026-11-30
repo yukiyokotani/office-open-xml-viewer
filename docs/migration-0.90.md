@@ -6,9 +6,10 @@ ordered list of font sources. Migration is required only if you pass
 requests no fonts from any network host and the canvas uses the fonts installed
 on the viewer's machine.
 
-`useGoogleFonts` still works in 0.90, with a deprecation warning. From 0.91.0
-it is ignored, with the same warning: no web fonts are loaded until you
-migrate, but passing it never throws.
+`useGoogleFonts` worked in 0.90 as an alias, with a deprecation warning. Since
+0.91.0 it is removed from the option types and ignored at run time, with the
+same warning: no web fonts are loaded until you migrate, but passing it never
+throws.
 
 ## Replace `useGoogleFonts`
 
@@ -48,18 +49,18 @@ release. Create each source with the copy that loads the document.
 `unicode-range` subsets that intersect the characters the document paints, as
 PPTX already did.
 
-While the alias exists:
+How `useGoogleFonts` is handled since 0.91.0 (0.90 converted `true` to
+`fonts: [googleFonts()]`):
 
-- `useGoogleFonts: true` without `fonts` is converted to
-  `fonts: [googleFonts()]` before loading starts.
-- `useGoogleFonts: false` does nothing, but still warns.
+- `useGoogleFonts`, `true` or `false`, adds no font source and loads no web
+  fonts. It only prints the warning below.
 - When `fonts` is also given, `fonts` wins: `useGoogleFonts` adds nothing to
   it, whatever its value, and still warns. It never throws. Add
   `googleFonts()` to `fonts` yourself if you want it in the list.
 - The warning is printed once per JavaScript realm (page, popup or worker):
 
   ```text
-  [ooxml] useGoogleFonts is deprecated: from 0.91.0 it is ignored (no web fonts are loaded). Replace it with fonts: [googleFonts()] — import { googleFonts } from '@silurus/ooxml' (also exported from the docx/xlsx/pptx entries). When fonts is also given, fonts wins and useGoogleFonts is ignored. A Google-compatible mirror is googleFonts({ baseUrl }); other sources are fontCssApi(), fontCss(), fontFiles() and fontResolver(). See https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md.
+  [ooxml] useGoogleFonts is deprecated and ignored (no web fonts are loaded). Replace it with fonts: [googleFonts()] — import { googleFonts } from '@silurus/ooxml' (also exported from the docx/xlsx/pptx entries). When fonts is also given, fonts wins and useGoogleFonts is ignored. A Google-compatible mirror is googleFonts({ baseUrl }); other sources are fontCssApi(), fontCss(), fontFiles() and fontResolver(). See https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md.
   ```
 
 The VS Code extension keeps its `ooxmlViewer.useGoogleFonts` setting. It now

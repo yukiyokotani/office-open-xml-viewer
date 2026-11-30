@@ -127,7 +127,7 @@ import { docxPartFailureLog, type DocxPartFailure } from './part-failures.js';
 
 /** Options for {@link DocxDocument.load}. Extends the shared load-options type
  *  from `@silurus/ooxml-core` (`fonts`, `resourceLimits`, and the deprecated
- *  `useGoogleFonts` / `maxZipEntryBytes` aliases) with the opt-in math engine.
+ *  `maxZipEntryBytes` alias) with the opt-in math engine.
  *  Font acquisition stays inside the document/browser paths: ordinary loading
  *  must not require an application font catalog or device-font permission.
  *  Embedded fonts and the optional application font sources remain supported. */
@@ -570,9 +570,9 @@ export class DocxDocument {
 
   static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<DocxDocument> {
     const control = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
-    // Before anything else reads the options: `useGoogleFonts` becomes
-    // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
-    // `fonts` is validated. Nothing below reads `useGoogleFonts`.
+    // Before anything else reads the options: the removed `useGoogleFonts` is
+    // dropped (warned once per realm) and `fonts` is validated. Nothing below
+    // reads `useGoogleFonts`.
     opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
       regionalFormat: resolveRegionalFormat(opts.regionalFormat),
     });

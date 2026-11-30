@@ -136,7 +136,6 @@ describe('self-loading viewers forward xlsxWorksheetLimits (#1917)', () => {
     const options = {
       password: 'pw',
       fonts: [sentinel('fonts')],
-      useGoogleFonts: false,
       cjkFallback: 'sc',
       regionalFormat: 'de-DE',
       maxZipEntryBytes: 1234,

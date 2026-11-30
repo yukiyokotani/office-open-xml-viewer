@@ -137,21 +137,6 @@ export interface LoadOptions {
    */
   fonts?: readonly FontSource[];
   /**
-   * @deprecated Since 0.90. From 0.91 it is ignored, with the same warning
-   * (no web fonts are loaded; it never throws). Replace `useGoogleFonts: true`
-   * with `fonts: [googleFonts()]`. In 0.90 every format normalises it to
-   * exactly that and warns once per JavaScript realm; when `fonts` is also
-   * given, `fonts` wins and this key adds nothing (it still warns, and never
-   * throws). `false` is a no-op that still warns.
-   *
-   * Opt in to loading webfont substitutes from Google Fonts
-   * (`fonts.googleapis.com`). Default `false` — the canvas falls back to
-   * locally available fonts. When enabled, end-user IP / User-Agent is sent
-   * to Google, which may have privacy / GDPR implications for your
-   * application.
-   */
-  useGoogleFonts?: boolean;
-  /**
    * Regional preference used when Han text reaches font fallback and the
    * document has not already identified a region. The requested font remains
    * first; recognized regional CJK font names, an East Asian run language where

@@ -1,4 +1,5 @@
 import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import type { FindMatch, FindMatchesOptions, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
@@ -314,7 +315,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       const inheritedRequestedView = this._pendingRequestedView;
       const loaded = await DocxDocument.load(source, {
         password: this._opts.password,
-        useGoogleFonts: this._opts.useGoogleFonts,
+        ...removedUseGoogleFonts(this._opts),
         fonts: this._opts.fonts,
         allowFootnoteContinuation: this._opts.allowFootnoteContinuation,
         cjkFallback: this._opts.cjkFallback,
