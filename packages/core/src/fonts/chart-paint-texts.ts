@@ -1,7 +1,7 @@
 import { resolveRegionalFormat } from '../regional-format.js';
-import { localizedExcelShortDateTexts } from '../chart/chart-number-format.js';
+import { localizedExcelBuiltinDateTexts } from '../chart/chart-number-format.js';
 import { formatSectionLocales, numberFormatSymbols, numberSymbolTexts } from '../number-symbols.js';
-import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
+import { excelDateTimeSectionNameTexts, excelSystemDateTimeTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
 
 /**
  * The texts a DrawingML chart may paint, for `unicode-range` font demand
@@ -41,7 +41,7 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  */
 export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()): readonly string[] | 'all' {
   const texts: string[] = [CHART_SYNTHESIZED_TEXT];
-  let localizedShortDate = false;
+  const localizedBuiltins = new Set<number>();
   const pending: unknown[] = [chart];
   const seen = new Set<object>();
   const formatArrays = new Set<unknown[]>();
@@ -54,7 +54,7 @@ export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()
     if (!Array.isArray(value)) {
       if (record.chartType === 'regionMap') return 'all';
       if (typeof record.imagePath === 'string' && !paintsTextFreeImage(record.imagePath, record.mimeType)) return 'all';
-      if (record.catFormatBuiltinId === 14) localizedShortDate = true;
+      if (record.catFormatBuiltinId === 14 || record.catFormatBuiltinId === 22) localizedBuiltins.add(record.catFormatBuiltinId);
     }
     // A string under a format key (`formatCode`, `valAxisFormatCode`,
     // `catFormatCodes[i]`, `numberFormat.formatCode`, …) may be a §18.8.30
@@ -77,6 +77,9 @@ export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()
         for (const [index, section] of sections.entries()) {
           if (isDateFormatSection(section)) {
             texts.push(...excelDateTimeSectionNameTexts(section, locale, sectionLocales?.[index]));
+            const system = excelSystemDateTimeTexts(section, locale);
+            if (system && !system.complete) return 'all';
+            if (system) texts.push(...system.texts);
           }
         }
       } else if (child !== null && typeof child === 'object') {
@@ -94,10 +97,10 @@ export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()
   // Value labels and number-format codes paint the regional format's decimal
   // and group separators (number-symbols.ts).
   texts.push(...numberSymbolTexts(numberFormatSymbols(undefined, locale)));
-  if (localizedShortDate) {
-    const shortDate = localizedExcelShortDateTexts(locale);
-    if (!shortDate.complete) return 'all';
-    texts.push(...shortDate.texts);
+  for (const id of localizedBuiltins) {
+    const builtin = localizedExcelBuiltinDateTexts(id, locale)!;
+    if (!builtin.complete) return 'all';
+    texts.push(...builtin.texts);
   }
   return texts;
 }

@@ -1,15 +1,16 @@
 import {
   excelDateTimeSectionNameTexts,
+  excelSystemDateTimeTexts,
   formatExcelDateTime,
   generalSectionAffixes,
-  formatLocalizedExcelShortDate,
+  formatLocalizedExcelBuiltinDate,
   groupDigits,
   numberFormatSymbols,
   resolveRegionalFormat,
   numberSymbolTexts,
   formatSectionLocales,
   type NumberSymbols,
-  localizedExcelShortDateTexts,
+  localizedExcelBuiltinDateTexts,
   isDateFormatSection,
   isExcelDisplayDateSerial,
   roundDecimalHalfUp,
@@ -494,12 +495,12 @@ function applyFormat(
   locales: ReturnType<typeof formatSectionLocales>,
   regionalFormat: string,
 ): FormattedCell {
-  // Built-in 14 is Excel's locale-sensitive short-date format rather than a
-  // file-authored pattern. Use the document's regional format, while keeping
-  // UTC fields so the Excel serial cannot cross a calendar-day boundary in a
-  // non-UTC timezone.
-  if (numFmtId === 14 && !formatCode) {
-    return dateFormattedCell(formatLocalizedExcelShortDate(num, date1904, regionalFormat), num, date1904);
+  // Built-ins 14 (short date) and 22 (short date and time) are Excel's
+  // locale-sensitive formats rather than file-authored patterns. Use the
+  // document's regional format, while keeping UTC fields so the Excel serial
+  // cannot cross a calendar-day boundary in a non-UTC timezone.
+  if ((numFmtId === 14 || numFmtId === 22) && !formatCode) {
+    return dateFormattedCell(formatLocalizedExcelBuiltinDate(numFmtId, num, date1904, regionalFormat)!, num, date1904);
   }
   // ECMA-376 §18.8.30: "General" is the reserved General number format regardless
   // of numFmtId. LibreOffice writes a custom numFmt (id ≥ 164) with
@@ -561,11 +562,13 @@ export interface NumberFormatPaintTexts {
  *   `excelDateTimeSectionNameTexts`);
  * - the regional format's decimal and group separators, which `.` and `,` of a
  *   code and the General format paint (`numberSymbolTexts`);
- * - for built-in 14 without a code, the regional format's numeric short date
- *   (`localizedExcelShortDateTexts`): its complete output set for a
+ * - for built-ins 14 and 22 without a code, the regional format's numeric
+ *   short date (`localizedExcelBuiltinDateTexts`): its complete output set for a
  *   Gregorian, ASCII-digit locale; otherwise a sample over the date range,
  *   with `complete: false` (another calendar or numbering system can paint
- *   era names and digits no finite sample proves).
+ *   era names and digits no finite sample proves);
+ * - for a `[$-F800]` / `[$-F400]` section, the regional format's system long
+ *   date or time (`excelSystemDateTimeTexts`), with the same completeness.
  *
  * Codes come from the style numFmts and the differential formats a
  * conditional format may apply (§18.8.15); built-in ids are resolved as
@@ -589,7 +592,15 @@ export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs
       for (const [index, section] of splitFormatSections(code).entries()) {
         const locale = locales?.[index];
         if (locale) list.push(...numberSymbolTexts(numberFormatSymbols(locale, regionalFormat)));
-        if (isDateFormatSection(section)) list.push(...excelDateTimeSectionNameTexts(section, regionalFormat, locale));
+        if (isDateFormatSection(section)) {
+          list.push(...excelDateTimeSectionNameTexts(section, regionalFormat, locale));
+          // `[$-F800]` / `[$-F400]` paint the regional format's own system format.
+          const system = excelSystemDateTimeTexts(section, regionalFormat);
+          if (system) {
+            if (!system.complete) complete = false;
+            list.push(...system.texts);
+          }
+        }
       }
       texts = Object.freeze(list);
       if (!locales?.length) ofCode.set(code, texts);
@@ -600,10 +611,10 @@ export function numberFormatPaintTexts(styles: Pick<Styles, 'numFmts' | 'cellXfs
   const builtinTexts = (id: number): readonly string[] => {
     let texts = ofBuiltin.get(id);
     if (!texts) {
-      if (id === 14) {
-        const shortDate = localizedExcelShortDateTexts(regionalFormat);
-        if (!shortDate.complete) complete = false;
-        texts = shortDate.texts;
+      const localized = localizedExcelBuiltinDateTexts(id, regionalFormat);
+      if (localized) {
+        if (!localized.complete) complete = false;
+        texts = localized.texts;
       } else {
         const code = BUILTIN_DATE_FMT[id] ?? BUILTIN_NUMERIC_FMT[id];
         // General (and an unknown id) paints the decimal separator too.

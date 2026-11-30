@@ -168,8 +168,9 @@ export interface LoadOptions {
   /**
    * Represents the OS regional settings a spreadsheet application reads and a
    * browser library cannot access. Selects the painted separators for `.` and
-   * `,` in number format codes and for General numbers, built-in format 14 and
-   * system date and time formats, and month and day names in untagged date codes.
+   * `,` in number format codes and for General numbers, built-in formats 14 and
+   * 22, the system date and time formats (`[$-F800]`, `[$-F400]`; en-US keeps
+   * their authored code), and month and day names in untagged date codes.
    * Applies to cells and to charts in XLSX, PPTX and DOCX.
    *
    * `auto` (the default) snapshots the first valid tag from navigator.languages,
