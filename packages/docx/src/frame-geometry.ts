@@ -191,9 +191,10 @@ export function resolveAlignedPosV(
  * vAnchor="page" the container is the physical page [0, pageH]. The
  * vAnchor="margin" target is explicitly implementation-defined because
  * ECMA-376 does not specify the overflow clamp: use the owning margin band's
- * end, symmetric with the page case. Callers pass the same
+ * end, symmetric with the page case. Callers pass the
  * `frameYContainer(vAnchor,…)` band used for placement, so the target remains
- * consistent with the anchor semantics.
+ * consistent with the anchor semantics, except a footer's page-placed frame,
+ * which passes the page band (computeFrameBox `overflowBand`).
  *
  * Only meaningful for vAnchor=page/margin: the caller gates on that (vAnchor=text
  * is handled by pagination, and its band start/end ride the flow cursor, so this
@@ -223,6 +224,9 @@ export function computeFrameBox(
   contentW: number,
   contentH: number,
   anchorLineHPt: number,
+  /** 'page': a margin-anchored frame's overflow clamp uses the page, not the
+   * margin box (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
+  overflowBand: 'anchor' | 'page' = 'anchor',
 ): FrameBox {
   const isDropCap = fp.dropCap === 'drop' || fp.dropCap === 'margin';
 
@@ -287,7 +291,11 @@ export function computeFrameBox(
   // vAnchor="text" frame is excluded: its band moves with flow and pagination
   // owns keep-with-anchor behavior. See clampAbsBoxIntoContainer.
   if (fp.vAnchor === 'page' || fp.vAnchor === 'margin') {
-    frameY = clampAbsBoxIntoContainer(frameY, frameH, vBand);
+    frameY = clampAbsBoxIntoContainer(
+      frameY,
+      frameH,
+      overflowBand === 'page' ? frameYContainer('page', paraTop, contentH, state) : vBand,
+    );
   }
 
   // Exclusion padding: hSpace L/R applies only with wrap="around" (§17.3.1.11

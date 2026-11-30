@@ -227,6 +227,12 @@ export interface StoryLayoutAcquisitionInput {
    * every later transform of the story, like its other content.
    */
   readonly pageFrames?: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
+  /**
+   * `false` lays a footer out to find its band: its page- or margin-anchored
+   * frame paragraphs are placed but register no wrap exclusion
+   * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
+   */
+  readonly pagePlacedFrameWrap?: false;
 }
 
 export interface NoteLayoutAcquisitionInput {
