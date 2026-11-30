@@ -1876,16 +1876,17 @@ fn parse_shape_doc_anchors(
             let Some(xfrm) = parse_xfrm(&xfrm_n) else {
                 continue;
             };
-            // A straight horizontal / vertical line legitimately has a zero
-            // `<a:ext>` on one axis (§20.1.7.3 `ext`: cx / cy are
-            // ST_PositiveCoordinate, so 0 is valid). This holds for an
-            // `xdr:sp` with a line preset as much as for an `xdr:cxnSp`, so
-            // admit one zero axis when the other has extent, for both; the
-            // renderer's zero-area guard then paints only stroked presets. A
-            // shape without any extent is still dropped. A negative (invalid)
-            // extent keeps the pre-existing behaviour below.
+            // §20.1.7.3 `ext`: cx / cy are ST_PositiveCoordinate, so 0 is
+            // valid on either axis. A straight horizontal / vertical line has
+            // one zero axis; a shape whose stored transform is all zeros has
+            // two. Neither is a missing extent: the cell anchor (§20.5.2.33
+            // from/to, §20.5.2.24 ext) gives the frame, and a zero axis spans
+            // it, as the leaf spans it on every axis. The renderer's zero-area
+            // guard still paints only stroked presets on an anchor with no
+            // area. A zero axis beside a negative (invalid) one is dropped,
+            // and a negative extent keeps the pre-existing behaviour below.
             let (zero_x, zero_y) = (xfrm.ext_x == 0.0, xfrm.ext_y == 0.0);
-            if (zero_x || zero_y) && !(xfrm.ext_x > 0.0 || xfrm.ext_y > 0.0) {
+            if (zero_x || zero_y) && (xfrm.ext_x < 0.0 || xfrm.ext_y < 0.0) {
                 continue;
             }
             native_ext_cx = xfrm.ext_x as i64;
@@ -5410,12 +5411,17 @@ mod connector_tests {
     }
 
     #[test]
-    fn shape_without_any_positive_extent_is_dropped() {
-        for ext in [
-            r#"cx="0" cy="0""#,
-            r#"cx="-914400" cy="0""#,
-            r#"cx="0" cy="-914400""#,
-        ] {
+    fn standalone_sp_with_an_all_zero_transform_spans_its_anchor() {
+        // An all-zero stored `<a:xfrm>` (valid per §20.1.7.3) leaves the frame
+        // to the two-cell anchor (§20.5.2.33), as for a picture.
+        let anchors = parse(&shape("rect", r#"cx="0" cy="0""#));
+        assert_eq!(frame(&anchors), (0.0, 0.0, 1.0, 1.0));
+        assert_eq!((anchors[0].from_col, anchors[0].to_col), (1, 4));
+    }
+
+    #[test]
+    fn shape_with_a_zero_axis_beside_a_negative_one_is_dropped() {
+        for ext in [r#"cx="-914400" cy="0""#, r#"cx="0" cy="-914400""#] {
             assert!(parse(&shape("line", ext)).is_empty(), "{ext}");
         }
     }
@@ -5456,9 +5462,10 @@ mod connector_tests {
     }
 
     #[test]
-    fn connector_without_any_extent_or_hidden_is_dropped() {
+    fn connector_hidden_is_dropped_and_zero_extent_spans_its_anchor() {
+        // An all-zero transform spans the anchor (here a flat row-1 span).
         let none = connector(r#"cx="0" cy="0""#, "", "");
-        assert!(parse(&none).is_empty());
+        assert_eq!(frame(&parse(&none)), (0.0, 0.0, 1.0, 1.0));
         let hidden = connector(r#"cx="914400" cy="0""#, "", "")
             .replace(r#"name="C""#, r#"name="C" hidden="1""#);
         assert!(parse(&hidden).is_empty());
