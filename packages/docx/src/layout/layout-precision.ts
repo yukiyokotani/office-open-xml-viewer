@@ -1,10 +1,13 @@
-/** Half of one EMU, in points: the resolution of every layout length
- * comparison. The EMU (1/12700 pt) is the finest unit an authored OOXML length
- * can express: DrawingML coordinates are integer EMUs (ST_Coordinate,
- * ECMA-376 §20.1.10.16), and WordprocessingML twips (1/20 pt) and
- * half-points are whole multiples of it. Two authored lengths that differ
- * therefore differ by at least one EMU, so a comparison that treats values
- * closer than half an EMU as equal never merges two distinct authored lengths.
+/** Half of one EMU (1/12700 pt), in points: the resolution of every layout
+ * length comparison. This is a chosen layout resolution, not a normative
+ * value. It is anchored to the units Office writes: unqualified DrawingML
+ * coordinates are integer EMUs (ST_CoordinateUnqualified, ECMA-376
+ * §20.1.10.19), and WordprocessingML twips (1/20 pt) and half-points are
+ * whole multiples of an EMU. Universal measures (§22.9.2.15) and computed
+ * lengths (font-metric line heights, auto line spacing, percentages) are not
+ * on that lattice, so values closer than half an EMU can be distinct; they
+ * are far below any visible difference, and the resolution is a fixed
+ * constant, independent of fonts and documents.
  *
  * Layout positions are binary64 sums of such lengths. A page cursor that has
  * advanced through n blocks carries rounding of up to about n ULPs of its
@@ -16,11 +19,12 @@
 export const LAYOUT_LENGTH_RESOLUTION_PT = 1 / (2 * 12700);
 
 /** Inclusive length comparison at layout resolution: `left <= right` unless
- * `left` exceeds `right` by half an EMU or more. Every comparison of a
- * required extent with the extent a region offers, and every containment
- * check of the result, goes through this predicate, so admission
- * (paragraph-pagination.ts, body-paginator.ts, line-fit-policy.ts) accepts
- * exactly what page containment (invariants.ts) accepts. */
+ * `left` exceeds `right` by half an EMU or more. Body flow fit decisions
+ * (a required extent against the extent a region offers) and page
+ * containment of their result share this predicate, so body admission
+ * (paragraph-pagination.ts, body-paginator.ts including its footnote
+ * admission assertion, line-fit-policy.ts) accepts exactly what page
+ * containment (invariants.ts) accepts. */
 export function atMostWithinLayoutPrecision(
   left: number,
   right: number,

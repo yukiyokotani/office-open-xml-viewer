@@ -310,7 +310,7 @@ function assertFreshPageFootnoteAdmission(
   admissionChargePt: number,
   freshPageExtentPt: number,
 ): void {
-  if (reservePt > 0 && admissionChargePt > freshPageExtentPt) {
+  if (reservePt > 0 && !atMostWithinLayoutPrecision(admissionChargePt, freshPageExtentPt)) {
     throw new FootnoteAdmissionOverflowError(
       reservePt,
       admissionChargePt,
@@ -2347,8 +2347,8 @@ function* paginateBodyPassSteps(
         const event = events[index]!;
         const whole = footnoteAdmissionForIds(event.ids, inlineExtentPt, undefined, LATER_UNIT_REFERENCE);
         const textAfter = textAfterReference(event.referenceLine, new Set(event.ids));
-        const wholeNoteFitsFreshPage = bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!)
-          + whole.reservePt <= freshExtentPt;
+        const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(
+          bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!) + whole.reservePt, freshExtentPt);
         const mayPartition = wordParagraphFootnoteMayContinue({
           wholeNoteFitsWithReference: false,
           wholeNoteFitsFreshPage,
@@ -3189,7 +3189,8 @@ function* paginateBodyPassSteps(
             // complete keep set that fits a fresh page. The next gap can
             // still consume the preceding space after. Once the rest exceeds
             // the bound, stop re-measuring the shared tail of a long chain.
-            if (keepSetExtentPt - previousKeepParagraph.spaceAfterPt > freshPageExtent(state)) break;
+            if (!atMostWithinLayoutPrecision(
+              keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
