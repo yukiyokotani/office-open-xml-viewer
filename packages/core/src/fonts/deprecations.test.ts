@@ -12,13 +12,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('normalizeFontOptions (useGoogleFonts alias, design §9.1)', () => {
-  it('maps useGoogleFonts: true to exactly fonts: [googleFonts()] and drops the key', () => {
+describe('normalizeFontOptions (ignored useGoogleFonts, design §9.1)', () => {
+  it('ignores useGoogleFonts (true or false): drops the key and adds no source', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const normalized = normalizeFontOptions({ useGoogleFonts: true, password: 'x' });
     expect(normalized).not.toHaveProperty('useGoogleFonts');
+    expect(normalized).not.toHaveProperty('fonts');
     expect(normalized.password).toBe('x');
-    expect(normalized.fonts).toEqual([googleFonts()]);
+    expect(normalizeFontOptions({ useGoogleFonts: false })).toEqual({});
   });
 
   it('warns with the exact message once per realm, also for false, never for an unset key', () => {
@@ -30,7 +31,7 @@ describe('normalizeFontOptions (useGoogleFonts alias, design §9.1)', () => {
     normalizeFontOptions({ useGoogleFonts: true });
     expect(warn.mock.calls).toEqual([[USE_GOOGLE_FONTS_DEPRECATION_MESSAGE]]);
     expect(USE_GOOGLE_FONTS_DEPRECATION_MESSAGE).toBe(
-      '[ooxml] useGoogleFonts is deprecated: from 0.91.0 it is ignored (no web fonts are loaded). Replace it with fonts: [googleFonts()] — import { googleFonts } from \'@silurus/ooxml\' (also exported from the docx/xlsx/pptx entries). When fonts is also given, fonts wins and useGoogleFonts is ignored. A Google-compatible mirror is googleFonts({ baseUrl }); other sources are fontCssApi(), fontCss(), fontFiles() and fontResolver(). See https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md.',
+      '[ooxml] useGoogleFonts is deprecated and ignored (no web fonts are loaded). Replace it with fonts: [googleFonts()] — import { googleFonts } from \'@silurus/ooxml\' (also exported from the docx/xlsx/pptx entries). When fonts is also given, fonts wins and useGoogleFonts is ignored. A Google-compatible mirror is googleFonts({ baseUrl }); other sources are fontCssApi(), fontCss(), fontFiles() and fontResolver(). See https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md.',
     );
     resetFontDeprecationWarningsForTests();
     normalizeFontOptions({ useGoogleFonts: false });

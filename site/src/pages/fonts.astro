@@ -485,12 +485,11 @@ const limits = [
             </tbody>
           </table>
         </div>
-        <p>In 0.90 the alias still works: <code>useGoogleFonts: true</code> without <code>fonts</code> becomes
-          <code>fonts: [googleFonts()]</code> and sends the same stylesheet requests, with a deprecation
-          warning printed once per JavaScript realm. <code>useGoogleFonts: false</code> does nothing but
-          still warns. When <code>fonts</code> is also given, <code>fonts</code> wins: <code>useGoogleFonts</code>
-          adds nothing to it and still warns, and nothing is thrown. From 0.91.0 the option is ignored with the same warning: no web fonts are
-          loaded until you migrate, but passing it never throws.</p>
+        <p>Since 0.91.0 the option is ignored: <code>useGoogleFonts</code>, <code>true</code> or <code>false</code>,
+          adds no font source and prints a deprecation warning once per JavaScript realm. No web fonts are
+          loaded until you migrate, and passing it never throws. When <code>fonts</code> is also given,
+          <code>fonts</code> wins. In 0.90 the option was an alias: <code>true</code> became
+          <code>fonts: [googleFonts()]</code>.</p>
         <p><a href={migrationGuide}>Read the full 0.89 to 0.90 migration guide on GitHub →</a></p>
       </section>
     </div>

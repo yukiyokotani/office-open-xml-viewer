@@ -7,8 +7,8 @@ import {
 } from '@silurus/ooxml-core/internal/font-sources';
 import { DocxDocument } from './document';
 
-/** `DocxDocument.load` normalises the deprecated `useGoogleFonts` before it
- * reads any option (design §9.1), and a worker load posts the normalised
+/** `DocxDocument.load` drops the deprecated `useGoogleFonts` (warning once) before it
+ * reads any option (design §9.1), and a worker load posts the font
  * descriptors, never the key. `_parse` is stubbed to observe what crosses the
  * worker boundary and to end the load there. */
 
@@ -41,12 +41,12 @@ function stubParse() {
 }
 
 describe('DocxDocument.load font options', () => {
-  it('posts useGoogleFonts: true to the worker as fonts: [googleFonts()] and warns once', async () => {
+  it('ignores useGoogleFonts: true (no sources posted) and warns once', async () => {
     const parse = stubParse();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(DocxDocument.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true })).rejects.toBe(stop);
     await expect(DocxDocument.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true })).rejects.toBe(stop);
-    expect(parse.mock.calls[0][2]).toEqual([googleFonts()]);
+    expect(parse.mock.calls.map((call) => call[2])).toEqual([undefined, undefined]);
     expect(warn.mock.calls.filter(([message]) => message === USE_GOOGLE_FONTS_DEPRECATION_MESSAGE)).toHaveLength(1);
   });
 

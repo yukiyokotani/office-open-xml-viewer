@@ -41,12 +41,12 @@ function stubParse() {
 }
 
 describe('PptxPresentation.load font options', () => {
-  it('passes useGoogleFonts: true on as fonts: [googleFonts()] and warns once', async () => {
+  it('ignores useGoogleFonts: true (no sources passed on) and warns once', async () => {
     const parse = stubParse();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true })).rejects.toBe(stop);
     await expect(PptxPresentation.load(new ArrayBuffer(0), { useGoogleFonts: true })).rejects.toBe(stop);
-    expect(parse.mock.calls.map((call) => call[2])).toEqual([[googleFonts()], [googleFonts()]]);
+    expect(parse.mock.calls.map((call) => call[2])).toEqual([undefined, undefined]);
     expect(warn.mock.calls.filter(([message]) => message === USE_GOOGLE_FONTS_DEPRECATION_MESSAGE)).toHaveLength(1);
   });
 

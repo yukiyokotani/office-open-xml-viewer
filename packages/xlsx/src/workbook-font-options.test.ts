@@ -54,13 +54,13 @@ const zip = () => (storedZip([['a.txt', 'x']]) as Uint8Array).slice().buffer as 
 const csv = () => new TextEncoder().encode('a,b\n1,2\n').buffer as ArrayBuffer;
 
 describe('XlsxWorkbook.load font options', () => {
-  it('posts useGoogleFonts: true as fonts: [googleFonts()] to the render worker and warns once', async () => {
+  it('ignores useGoogleFonts: true (no sources posted to the render worker) and warns once', async () => {
     const messages = captureRequests();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(XlsxWorkbook.load(zip(), { mode: 'worker', useGoogleFonts: true })).rejects.toBe(stop);
     await expect(XlsxWorkbook[loadXlsxSheetSource](csv(), { mode: 'worker', useGoogleFonts: true }, { format: 'csv' })).rejects.toBe(stop);
     const parses = messages.filter((message) => message.type === 'parse' || message.type === 'parseDelimitedText');
-    expect(parses.map((message) => message.fonts)).toEqual([[googleFonts()], [googleFonts()]]);
+    expect(parses.map((message) => message.fonts)).toEqual([undefined, undefined]);
     expect(parses.every((message) => !('useGoogleFonts' in message))).toBe(true);
     expect(warn.mock.calls.filter(([message]) => message === USE_GOOGLE_FONTS_DEPRECATION_MESSAGE)).toHaveLength(1);
   });
