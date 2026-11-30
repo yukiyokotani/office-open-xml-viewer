@@ -700,6 +700,14 @@ function acquireBodyParagraphAtLocation(
   );
 }
 
+/** A header/footer root paragraph the story places on the page: a frame
+ * anchored to the page or margin, not a drop cap (layoutBodyStory). */
+function isPagePlacedStoryFrameSource(block: LayoutStoryBlock): boolean {
+  return block.type === 'paragraph' && block.framePr !== undefined && block.framePr !== null
+    && (block.framePr.vAnchor === 'page' || block.framePr.vAnchor === 'margin')
+    && block.framePr.dropCap === 'none';
+}
+
 function bodyStoryRoot(source: LayoutSourceStore, ref: SourceRef): readonly LayoutStoryBlock[] {
   if (ref.path.length !== 0) {
     throw new Error('Story acquisition requires a story-root source');
@@ -763,10 +771,17 @@ function textBoxStoryHostOptions(
 /** Acquire one retained story from immutable source and session-owned context. */
 function acquireBodyStoryLayout(
   dependencies: BodyStoryAcquisitionContext,
-  request: import('./body-layout-kernel.js').StoryLayoutAcquisitionInput,
+  requested: import('./body-layout-kernel.js').StoryLayoutAcquisitionInput,
 ): StoryLayout {
   const { source, services } = dependencies;
-  const root = bodyStoryRoot(source, request.source);
+  const root = bodyStoryRoot(source, requested.source);
+  // `pagePlacedFrameWrap: false` changes only a footer holding page-placed
+  // frames; for any other story it is the ordinary request, and acquires
+  // (and caches) as one.
+  const request = requested.pagePlacedFrameWrap === false
+    && !(requested.source.story === 'footer' && root.some(isPagePlacedStoryFrameSource))
+    ? (({ pagePlacedFrameWrap: _unused, ...ordinary }) => ordinary)(requested)
+    : requested;
   if (request.sourceStart?.sourceRunCursor) {
     // Width-changing whole-story reflow still uses the canonical segment
     // stream. A bounded field window's run cursor must never enter that API.
@@ -1237,8 +1252,10 @@ function layoutBodyStory(
         frameGroup.framePr.dropCap === 'none'
       ) {
         if (pagePlacedFrame) {
-          bandDependent = true;
           pagePlacedFrames = true;
+          // Laid out without its wrap exclusion, the frame cannot move the
+          // footer's flow, so it does not make the band depend on itself.
+          if (request.pagePlacedFrameWrap !== false) bandDependent = true;
         }
         // Acquire each group once, at its owner (the first member, whose
         // cursor all members share because frames add no story advance),

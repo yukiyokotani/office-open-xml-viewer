@@ -4096,7 +4096,7 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
  * header's flow top (a band-dependent header's flow origin) at
  * headerDistance, the footer's flow end at footerDistance above the page
  * bottom. A band-dependent story (StoryLayout.bandDependent: a page- or
- * margin-anchored root cell-owner host or header frame paragraph, positioned
+ * margin-anchored root cell-owner host or header/footer frame paragraph, positioned
  * tables of its tables, or a text box holding such content) places that
  * content on the page through the translation it is given, and a footer's
  * translation depends on its extent, so such a story is
@@ -4125,12 +4125,14 @@ function layoutBandStory(
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
   if (kind === 'footer') {
-    const unbanded = layoutStory();
-    if (unbanded.pagePlacedFrames) {
-      const { story: unwrapped, translation } = solveBandStory(
-        (band) => layoutStory(band, false), kind, geometry,
+    // A footer without page-placed frames acquires this as its ordinary
+    // unbanded layout (production-body-layout.ts acquireBodyStoryLayout).
+    const unwrapped = layoutStory(undefined, false);
+    if (unwrapped.pagePlacedFrames) {
+      const { story: banded, translation } = solveBandStory(
+        (band) => (band ? layoutStory(band, false) : unwrapped), kind, geometry,
       );
-      return { story: layoutStory(translation), translation, extentPt: unwrapped.advancePt };
+      return { story: layoutStory(translation), translation, extentPt: banded.advancePt };
     }
   }
   const { story, translation } = solveBandStory(layoutStory, kind, geometry);

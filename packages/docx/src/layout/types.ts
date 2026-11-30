@@ -1163,7 +1163,8 @@ export interface StoryLayout {
   readonly diagnostics: readonly LayoutDiagnostic[];
   /** @internal The story holds content only a page position places — a
    * page- or margin-anchored header/footer root cell-owner host
-   * (table-owner-runs.ts), a page- or margin-anchored header frame paragraph,
+   * (table-owner-runs.ts), a page- or margin-anchored header/footer frame
+   * paragraph laid out with its wrap,
    * §17.4.57 positioned tables of its tables, or a
    * text box whose story holds such content — so its geometry depends on the
    * placement its composer gives it
