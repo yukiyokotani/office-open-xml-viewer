@@ -475,6 +475,10 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
   // Take the first section (positive / no-sign section)
   const hasAmPm = hasAmPmToken(section);
   const locale = parseSectionLocale(section);
+  if (locale?.system && paintsSystemFormat(regionalFormat)) {
+    if (!validCalendar) return '#';
+    return systemDateTimeFormatter(locale.system, regionalFormat).format(date);
+  }
   const japaneseEra = locale?.japaneseEra === true;
   let names: DateNames | undefined;
   const getNames = () => names ??= sectionDateNames(locale, regionalFormat, sectionLocale);
@@ -729,6 +733,9 @@ interface SectionLocale {
   tag?: string;
   japaneseEra: boolean;
   legacyJapaneseNames: boolean;
+  /** `[$-F800]` / `[$-x-sysdate]` (system long date) or `[$-F400]` /
+   * `[$-x-systime]` (system time): see {@link systemDateTimeKind}. */
+  system?: SystemDateTimeKind;
 }
 
 function sectionDateNames(
@@ -758,6 +765,83 @@ function supportedSectionTag(candidate: string): string | undefined {
   return tag;
 }
 
+export type SystemDateTimeKind = 'longDate' | 'time';
+
+/** Excel's system date and time format tags. The LANGIDs 0xF800 and 0xF400
+ * (and the `x-sysdate` / `x-systime` tags newer Excel writes) name no
+ * language: they stand for the operating system's long date and time
+ * formats, which Excel reads from the regional settings of the machine that
+ * opens the workbook, not from the file. The code that follows the tag is the
+ * en-US rendition Excel stores as the file's invariant form. */
+function systemDateTimeKind(token: string, langId: number | undefined): SystemDateTimeKind | undefined {
+  if (langId === 0xf800 || token.toLowerCase() === 'x-sysdate') return 'longDate';
+  if (langId === 0xf400 || token.toLowerCase() === 'x-systime') return 'time';
+  return undefined;
+}
+
+const systemDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The regional format's long date (CLDR `full`, with the weekday) or time
+ * (CLDR `medium`, with seconds) in UTC fields, as Excel serials carry no
+ * zone. Cached per kind and regional format. */
+function systemDateTimeFormatter(kind: SystemDateTimeKind, regionalFormat: string): Intl.DateTimeFormat {
+  const key = `${kind}|${regionalFormat}`;
+  let formatter = systemDateTimeFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat([regionalFormat, 'en-US'], kind === 'longDate'
+      ? { dateStyle: 'full', timeZone: 'UTC' }
+      : { timeStyle: 'medium', timeZone: 'UTC' });
+    if (systemDateTimeFormatters.size === 2 * MAX_CACHED_REGIONAL_FORMATS) systemDateTimeFormatters.clear();
+    systemDateTimeFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+/** An en-US regional format (with or without extensions such as `-u-hc-h23`)
+ * keeps the authored code, the en-US rendition the file stores, so its output
+ * is unchanged; any other regional format paints its own system format. */
+function paintsSystemFormat(regionalFormat: string): boolean {
+  return regionalFormat !== 'en-US' && !regionalFormat.startsWith('en-US-');
+}
+
+/**
+ * The texts a `[$-F800]` / `[$-F400]` section paints under `regionalFormat`,
+ * for font-source demand, or `undefined` for any other section (or when the
+ * authored code is painted, whose characters the caller already demands).
+ * `complete` is true for a Gregorian, ASCII-digit regional format: the long
+ * date then paints only digits, the pattern's literals and the twelve month
+ * and seven weekday names, all sampled here; the time paints digits, its
+ * literals and its day periods. Another calendar or numbering system can
+ * paint era names and native digits no finite sample proves, so the texts
+ * are a sample over Excel's date range and `complete` is false.
+ */
+export function excelSystemDateTimeTexts(
+  section: string,
+  regionalFormat = resolveRegionalFormat(),
+): { readonly texts: readonly string[]; readonly complete: boolean } | undefined {
+  const kind = parseSectionLocale(section)?.system;
+  if (!kind || !paintsSystemFormat(regionalFormat)) return undefined;
+  const formatter = systemDateTimeFormatter(kind, regionalFormat);
+  const resolved = formatter.resolvedOptions();
+  const texts: string[] = [];
+  if (kind === 'time') {
+    for (let hour = 0; hour < 24; hour += 1) texts.push(formatter.format(Date.UTC(2000, 0, 1, hour, 0, 0)));
+  } else {
+    // 1–7 January 2001 is Monday to Sunday; the 28th of each month every name.
+    for (let day = 1; day <= 7; day += 1) texts.push(formatter.format(Date.UTC(2001, 0, day)));
+    for (let month = 0; month < 12; month += 1) texts.push(formatter.format(Date.UTC(2001, month, 28)));
+  }
+  if (resolved.calendar === 'gregory' && resolved.numberingSystem === 'latn') {
+    texts.push('0123456789');
+    return Object.freeze({ texts: Object.freeze(texts), complete: true });
+  }
+  // Every year of 1899–2101 (any era boundary of a modern calendar), then
+  // every decade to 9999, as localizedExcelShortDateTexts samples.
+  for (let year = 1899; year <= 2101; year += 1) texts.push(formatter.format(Date.UTC(year, 0, 1)), formatter.format(Date.UTC(year, 11, 31)));
+  for (let year = 2110; year <= 9990; year += 10) texts.push(formatter.format(Date.UTC(year, 0, 1)));
+  return Object.freeze({ texts: Object.freeze(texts), complete: false });
+}
+
 /** A locale bracket outside literals. [MS-LCID] §2.2 identifies the language
  * in the low 16 bits. Japanese eras still require LANGID 0x0411, as observed
  * in Excel for macOS: 0x0404, 0x0409 and untagged codes use the Gregorian year.
@@ -781,6 +865,8 @@ function parseSectionLocale(section: string): SectionLocale | undefined {
       const token = /^\$[^-]*-(.+)$/.exec(section.slice(i + 1, end))?.[1];
       if (token) {
         const langId = /^[0-9a-f]+$/i.test(token) ? parseInt(token.slice(-4), 16) : undefined;
+        const system = systemDateTimeKind(token, langId);
+        if (system) return { japaneseEra: false, legacyJapaneseNames: false, system };
         if (langId === 0x0411) japaneseEra = true;
         if (!tag) {
           const lcidTag = langId === undefined ? undefined : EXCEL_LANGUAGE_TAGS[langId];

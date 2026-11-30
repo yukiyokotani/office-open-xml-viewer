@@ -94,6 +94,42 @@ export function localizedExcelShortDateTexts(
   return Object.freeze({ texts: Object.freeze(texts), complete: true });
 }
 
+/** Excel's locale-sensitive built-in date formats (§18.8.30 lists their
+ * en-US renditions): 14, the short date, and 22, the short date followed by
+ * `h:mm`. Excel draws both from the opening machine's regional settings, so
+ * they follow the regional format like {@link formatLocalizedExcelShortDate};
+ * the time keeps Excel's 24-hour `h:mm`. `undefined` for any other id. With
+ * en-US the output equals the en-US codes `m/d/yyyy` and `m/d/yyyy h:mm`.
+ * Standalone calls default to the calling realm's regional format. */
+export function formatLocalizedExcelBuiltinDate(
+  numFmtId: number,
+  serial: number,
+  date1904 = false,
+  locale = resolveRegionalFormat(),
+): string | undefined {
+  if (numFmtId === 14) return formatLocalizedExcelShortDate(serial, date1904, locale);
+  if (numFmtId !== 22) return undefined;
+  const date = formatLocalizedExcelShortDate(serial, date1904, locale);
+  return date === '#' ? date : `${date} ${formatExcelDateTime(serial, 'h:mm', date1904, locale)}`;
+}
+
+/** The texts {@link formatLocalizedExcelBuiltinDate} paints for `numFmtId`,
+ * for font-source demand, with the completeness of
+ * {@link localizedExcelShortDateTexts}; the `h:mm` of built-in 22 adds only
+ * ASCII digits, `:` and the space. `undefined` for any other id. */
+export function localizedExcelBuiltinDateTexts(
+  numFmtId: number,
+  locale = resolveRegionalFormat(),
+): { readonly texts: readonly string[]; readonly complete: boolean } | undefined {
+  if (numFmtId !== 14 && numFmtId !== 22) return undefined;
+  const shortDate = localizedExcelShortDateTexts(locale);
+  if (numFmtId === 14) return shortDate;
+  return Object.freeze({
+    texts: Object.freeze([...shortDate.texts, '0123456789', ' :']),
+    complete: shortDate.complete,
+  });
+}
+
 /** Internal section metadata accompanies a projected ODF format. */
 export type ChartFormatSections = readonly number[] | null | {
   divisors?: readonly number[] | null;

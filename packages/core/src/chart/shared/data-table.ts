@@ -2,7 +2,7 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
-import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelShortDate } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelBuiltinDate } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
@@ -151,8 +151,11 @@ export function measureChartDataTable(
   const headerCategories = chartCategories(chart);
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
-    const label = categoryBuiltinId === 14 && Number.isFinite(numeric)
-      ? formatLocalizedExcelShortDate(numeric, chart.date1904, chart.regionalFormat)
+    const localized = categoryBuiltinId != null && Number.isFinite(numeric)
+      ? formatLocalizedExcelBuiltinDate(categoryBuiltinId, numeric, chart.date1904, chart.regionalFormat)
+      : undefined;
+    const label = localized !== undefined
+      ? localized
       : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
         category, categoryFormat, chart.date1904, categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),

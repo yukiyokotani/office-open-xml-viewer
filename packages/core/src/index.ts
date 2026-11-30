@@ -258,7 +258,12 @@ export {
 } from './fonts/symbol-face';
 export { createSymbolFaceOracleCache, type SymbolFaceOracleCache } from './fonts/symbol-face-cache';
 export { renderChart, collectChartFillRenderedSizes, assertChartFillRenderedSizeCount } from './chart/renderer';
-export { formatLocalizedExcelShortDate, localizedExcelShortDateTexts } from './chart/chart-number-format';
+export {
+  formatLocalizedExcelBuiltinDate,
+  formatLocalizedExcelShortDate,
+  localizedExcelBuiltinDateTexts,
+  localizedExcelShortDateTexts,
+} from './chart/chart-number-format';
 export { hostNumberSymbols, groupDigits, formatSectionLocales, numberFormatSymbols, numberSymbolTexts, INVARIANT_NUMBER_SYMBOLS } from './number-symbols';
 export type { NumberSymbols } from './number-symbols';
 export { autoResize, type AutoResizeOptions } from './autoResize';
@@ -749,6 +754,7 @@ export { inkCenterAboveMiddlePx } from './text/vertical-glyph-metrics';
 export { excelSerialToUtcDate, utcDateToExcelSerial, isExcelDisplayDateSerial } from './excel-date';
 export {
   excelDateTimeSectionNameTexts,
+  excelSystemDateTimeTexts,
   formatExcelDateTime,
   generalSectionAffixes,
   isDateFormatSection,
