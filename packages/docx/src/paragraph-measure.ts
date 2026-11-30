@@ -198,7 +198,7 @@ export function measureParagraph(
   // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
   // paragraph's siblings): a hidden paragraph holding only floating drawings
   // joins the next paragraph and owns no spacing or line of its own.
-  const joinsNext = (paragraph as Readonly<{ __joinsNextParagraph?: boolean }>).__joinsNextParagraph === true;
+  const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
   const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
   const requestedSpaceAfterPt = joinsNext ? 0 : context.spaceAfterPt;
   const recordedPlacement = Object.freeze({ ...placement });

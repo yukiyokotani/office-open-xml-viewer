@@ -5,6 +5,7 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { ParagraphLayout } from './layout/types.js';
+import type { BodyElement, DocxDocumentModel } from './types.js';
 
 // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT on the public specimen
 // docx-073-hidden-anchor-paragraph (exact 12pt lines, so the synthetic
@@ -23,19 +24,12 @@ const context = {
 
 type Placed = Readonly<{ page: number; layout: ParagraphLayout }>;
 let placed: Map<string, Placed[]>;
+let wire: string;
 
-beforeAll(async () => {
-  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
-  const bytes = await readFile(new URL('../public/corpus/docx-073-hidden-anchor-paragraph.docx', import.meta.url));
-  const archive = new DocxArchive(new Uint8Array(bytes));
-  let model;
-  try {
-    model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
-  } finally {
-    archive.free();
-  }
+const parse = (): DocxDocumentModel => normalizeInternalDocumentModel(JSON.parse(wire)).document;
+function layOut(model: DocxDocumentModel): Map<string, Placed[]> {
   const layout = layoutDocument(model, createLayoutServices(model, { measureContext: context }), { currentDateMs: 0 });
-  placed = new Map();
+  const placed = new Map<string, Placed[]>();
   layout.pages.forEach((page, pageIndex) => {
     const seen = new Set<object>();
     const walk = (node: unknown): void => {
@@ -50,10 +44,23 @@ beforeAll(async () => {
     };
     walk(page.layers);
   });
+  return placed;
+}
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+  const bytes = await readFile(new URL('../public/corpus/docx-073-hidden-anchor-paragraph.docx', import.meta.url));
+  const archive = new DocxArchive(new Uint8Array(bytes));
+  try {
+    wire = new TextDecoder().decode(archive.parse());
+  } finally {
+    archive.free();
+  }
+  placed = layOut(parse());
 });
 
-const at = (path: string): Placed => {
-  const found = placed.get(path)?.[0];
+const at = (path: string, from = placed): Placed => {
+  const found = from.get(path)?.[0];
   if (!found) throw new Error(`paragraph ${path} was not laid out`);
   return found;
 };
@@ -91,5 +98,25 @@ describe('word-hidden-anchor-paragraph-joins-next', () => {
       expect(at(next).page).toBeGreaterThanOrEqual(carrier.page);
     }
     expect(at('27').page).toBe(at('26').page + 1);
+  });
+
+  it('decides the join again on every layout and keeps it off the public model', () => {
+    const model = parse();
+    expect(Object.keys(model.body[4]!)).not.toContain('joinsNextParagraph');
+    expect(Object.keys(model.body[4]!).some((key) => key.includes('join'))).toBe(false);
+    // A caller that puts a table after the hidden paragraph (directly, or
+    // after a swallowed hidden empty paragraph) gets its own line back.
+    const table = model.body[8]!;
+    const hiddenEmpty = { ...(model.body[4] as object), runs: [] } as unknown as BodyElement;
+    for (const inserted of [[table], [hiddenEmpty, table]]) {
+      const edited = { ...model, body: [...model.body.slice(0, 5), ...inserted, ...model.body.slice(5)] };
+      expect(extent(at('4', layOut(edited)).layout)).toBe(12);
+    }
+    // Shading paints on the paragraph: it keeps its line.
+    const shaded = { ...model, body: model.body.map((element, index) => index === 4
+      ? { ...(element as object), shading: 'FFFF00' } as unknown as BodyElement : element) };
+    expect(extent(at('4', layOut(shaded)).layout)).toBe(12);
+    // Unedited, the same model still joins.
+    expect(extent(at('4', layOut(model)).layout)).toBe(0);
   });
 });

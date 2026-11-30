@@ -345,6 +345,9 @@ export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>>
    * withNoteShapeHostParagraph), numbered after `runs` but never among them:
    * layout places them after the paragraph is laid out. */
   carriedAnchorRuns?: readonly ParagraphAcquisitionRun[];
+  /** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
+   * paragraph's siblings): it lays out with no spacing and no line extent. */
+  joinsNextParagraph?: true;
   complexFieldBoundaries?: readonly ComplexFieldBoundaryInput[];
   numberingMarkerShapeInput?: NumberingMarkerShapeInput;
   paragraphMarkShapeInput?: NumberingMarkerShapeInput;
