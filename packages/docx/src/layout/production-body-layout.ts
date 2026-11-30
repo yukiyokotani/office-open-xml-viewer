@@ -1210,15 +1210,27 @@ function layoutBodyStory(
         ? (storyFrameGroups.get(paragraph) as BodyFrameGroup<LayoutParagraphBlock> | undefined)
         : undefined;
       // Page stories are laid out at the top of a page-sized container and
-      // then translated into their header/footer band, so only frames whose
-      // vertical anchor moves with the story text (vAnchor="text") keep
-      // their authored geometry. Page/margin-anchored frames and drop caps
-      // retain the historical in-flow fallback.
+      // then translated into their header/footer band. A frame whose vertical
+      // anchor moves with the story text (vAnchor="text") is placed at the
+      // story cursor. A header/footer frame anchored to the page or margin
+      // (§17.3.1.11, ST_VAnchor: the page edge or text margins of the page
+      // the story is on) is placed on the page: its box is stated through
+      // the inverse of the band, so the band translation paints it at its
+      // page position and following story paragraphs wrap where it is
+      // painted. It adds no story advance (it never moves the body top) and
+      // forms no story flow extent (pagePlacedStoryFrame), and it makes the
+      // story band dependent, so the accepted layout is the one laid out
+      // with its own band (body-paginator.ts layoutBandStory). Drop caps,
+      // and page/margin frames of other stories, keep the in-flow fallback.
+      const pagePlacedFrame = frameGroup !== undefined
+        && (request.source.story === 'header' || request.source.story === 'footer')
+        && (frameGroup.framePr.vAnchor === 'page' || frameGroup.framePr.vAnchor === 'margin');
       if (
         frameGroup &&
-        frameGroup.framePr.vAnchor === 'text' &&
+        (frameGroup.framePr.vAnchor === 'text' || pagePlacedFrame) &&
         frameGroup.framePr.dropCap === 'none'
       ) {
+        if (pagePlacedFrame) bandDependent = true;
         // Acquire each group once, at its owner (the first member, whose
         // cursor all members share because frames add no story advance),
         // and reuse it for the remaining members: re-acquiring per member
@@ -1240,6 +1252,7 @@ function layoutBodyStory(
               },
               story: { story: block.source.story, storyInstance: block.source.storyInstance },
               borderEdgesFor: (member) => storyFrameBorderEdges(frameGroup, member),
+              ...(pagePlacedFrame && band ? { storyBandYPt: band.yPt } : {}),
             },
           );
           if (!acquiredGroup) throw new Error('Story frame acquisition omitted its retained group');
@@ -1257,7 +1270,11 @@ function layoutBodyStory(
         // Story flow owns every retained root it returns (layoutFlowBlocks
         // invariant); the positioned geometry itself is unchanged.
         return {
-          layout: Object.freeze({ ...member.fragment, flowDomainId: placement.container.id }),
+          layout: Object.freeze({
+            ...member.fragment,
+            flowDomainId: placement.container.id,
+            ...(pagePlacedFrame ? { pagePlacedStoryFrame: true as const } : {}),
+          }),
           nextCursor: placement.cursor,
         };
       }
@@ -4026,6 +4043,9 @@ type FrameBoxAcquisitionOptions = Readonly<{
   ) => ReturnType<typeof bodyParagraphBorderEdgesFor>;
   /** Carried first-placement top (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH). */
   frozenYPt?: number;
+  /** A header/footer page/margin frame: the story band's vertical
+   * translation, so the page-coordinate box is stated in story coordinates. */
+  storyBandYPt?: number;
 }>;
 
 function resolveFrameBox(
@@ -4067,6 +4087,7 @@ function resolveFrameBox(
       pointPlacement.yPt,
       pointPlacement.anchorLineHeightPt,
       acquisition.frozenYPt ?? null,
+      acquisition.storyBandYPt ?? null,
       state.pageWidth,
       state.marginLeft,
       state.marginRight,
@@ -4085,7 +4106,8 @@ function resolveFrameBox(
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: a frame carried to this page keeps
       // the vertical position of its first placement; its size and horizontal
       // position do not depend on the flow cursor.
-      const frozenYPt = acquisition.frozenYPt;
+      const frozenYPt = acquisition.frozenYPt ?? (acquisition.storyBandYPt === undefined
+        ? undefined : resolved.y - acquisition.storyBandYPt);
       const box = frozenYPt === undefined ? resolved : {
         ...resolved,
         y: frozenYPt,

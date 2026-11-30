@@ -134,9 +134,9 @@ impl<'a, 'h> Resolver<'a, 'h> {
             matches!(element, BodyElement::Paragraph(paragraph)
                 if paragraph.frame_pr.as_deref().is_some_and(|frame| !story_positions_frame(frame)))
         }) {
-            // Page stories are translated into their band after layout, so the
-            // DOCX renderer positions only text-anchored, non-drop-cap frames
-            // there; others would silently fall back to ordinary flow.
+            // The DOCX renderer positions header/footer frames anchored to the
+            // text, page or margin, but not drop caps, which would silently
+            // fall back to ordinary flow.
             formatting.unsupported_paragraph_properties = true;
         }
         // Header and footer stories are laid out horizontally.
@@ -147,10 +147,10 @@ impl<'a, 'h> Resolver<'a, 'h> {
     }
 }
 
-/// Header/footer frames the DOCX renderer positions (ECMA-376 17.3.1.11 with
-/// vAnchor="text"; drop caps and page/margin anchors stay in flow there).
+/// Header/footer frames the DOCX renderer positions (ECMA-376 17.3.1.11:
+/// every vertical anchor; drop caps stay in flow there).
 fn story_positions_frame(frame: &docx_model::FramePr) -> bool {
-    frame.v_anchor == "text" && frame.drop_cap == "none"
+    frame.drop_cap == "none"
 }
 
 #[cfg(test)]
@@ -158,15 +158,16 @@ mod frame_tests {
     use super::story_positions_frame;
 
     #[test]
-    fn only_text_anchored_non_drop_cap_story_frames_are_admitted() {
+    fn only_non_drop_cap_story_frames_are_admitted() {
         let frame = |v_anchor: &str, drop_cap: &str| docx_model::FramePr {
             v_anchor: v_anchor.into(),
             drop_cap: drop_cap.into(),
             ..Default::default()
         };
         assert!(story_positions_frame(&frame("text", "none")));
-        assert!(!story_positions_frame(&frame("page", "none")));
-        assert!(!story_positions_frame(&frame("margin", "none")));
+        assert!(story_positions_frame(&frame("page", "none")));
+        assert!(story_positions_frame(&frame("margin", "none")));
+        assert!(!story_positions_frame(&frame("page", "drop")));
         assert!(!story_positions_frame(&frame("text", "drop")));
     }
 }

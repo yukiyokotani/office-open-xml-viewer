@@ -876,6 +876,11 @@ export interface ParagraphLayout extends LayoutNodeBase {
   /** @internal */
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   readonly anchorFrames?: readonly AnchorFrameResult[];
+  /** @internal A header/footer story frame placed by a page or margin
+   * vertical anchor (§17.3.1.11). It is stated in story coordinates through
+   * the inverse of the story's band, but it is not story flow: it neither
+   * extends nor positions the story's flow extent. */
+  readonly pagePlacedStoryFrame?: true;
   readonly paragraphMark?: ParagraphMarkLayout;
   readonly lineNumbers?: readonly LineNumberLayout[];
   readonly continuation?: Readonly<{

@@ -160,8 +160,40 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(exclusions.length).toBeLessThanOrEqual(1);
   });
 
-  it('keeps page-anchored story frames in ordinary flow', () => {
-    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', y: 5 })), paragraph('')]).footer);
+  it('places a page-anchored header frame on the page without moving the header flow', () => {
+    // Header flow starts at headerDistance 10; the frame is at page y 5.
+    const layers = layout([], [paragraph('77', frame({ vAnchor: 'page', y: 5, xAlign: 'left' })), paragraph('abc')]);
+    const nodes = paragraphs(layers.header);
+    const framed = nodes.find((node) => textOf(node) === '77')!;
+    const anchor = nodes.find((node) => textOf(node) === 'abc')!;
+    expect(framed.ordinaryFlow).toBe(false);
+    expect(framed.flowBounds.xPt).toBeCloseTo(20);
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    // The anchor keeps the header's flow top and wraps beside the frame,
+    // which covers page y 5..15 on its first line (10..20).
+    expect(anchor.flowBounds.yPt).toBeCloseTo(10);
+    const text = anchor.lines[0]!.placements.find((placement) => placement.kind === 'text')!;
+    expect(text.bounds.xPt).toBeGreaterThanOrEqual(40 - 1e-6);
+    // The frame adds no story advance: the body keeps its top margin.
+    const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;
+    expect(body.flowBounds.yPt).toBeCloseTo(20);
+  });
+
+  it('places margin- and page-anchored footer frames on the page', () => {
+    const margin = paragraphs(layout([paragraph('12', frame({ vAnchor: 'margin', y: 3 })), paragraph('')]).footer);
+    // Margin band top = marginTop 20.
+    expect(margin.find((node) => textOf(node) === '12')!.flowBounds.yPt).toBeCloseTo(23);
+    const page = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', y: 100 })), paragraph('')]).footer);
+    const framed = page.find((node) => textOf(node) === '12')!;
+    expect(framed.ordinaryFlow).toBe(false);
+    expect(framed.flowBounds.yPt).toBeCloseTo(100);
+    // The footer story is its one empty anchor line, ending at the footer edge 130.
+    const anchor = page.find((node) => node !== framed)!;
+    expect(anchor.flowBounds.yPt + anchor.flowBounds.heightPt).toBeCloseTo(130);
+  });
+
+  it('keeps page-anchored drop caps of a story in ordinary flow', () => {
+    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', dropCap: 'drop' })), paragraph('x')]).footer);
     expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
   });
 });
