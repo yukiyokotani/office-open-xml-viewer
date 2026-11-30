@@ -179,6 +179,28 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(body.flowBounds.yPt).toBeCloseTo(20);
   });
 
+  it('keeps a header table pushed below a page-anchored frame on the page', () => {
+    // The frame covers page y 5..15 across the band; the table cannot sit
+    // beside it, so it starts below it while the band stays at headerDistance.
+    const shared = frame({ vAnchor: 'page', y: 5, xAlign: 'right', w: 60 });
+    const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+    const cell = (text: string) => ({
+      content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+      background: null, vAlign: 'top', widthPt: 80,
+    });
+    const table = {
+      type: 'table', colWidths: [80, 80],
+      rows: [{ cells: [cell('c1'), cell('c2')], rowHeight: null, rowHeightRule: 'auto', isHeader: false }],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const layers = layout([], [paragraph('77', shared), table]);
+    const framed = paragraphs(layers.header).find((node) => textOf(node) === '77')!;
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    const placed = layers.header.find((node) => node.kind === 'table')!;
+    expect(placed.flowBounds.yPt).toBeGreaterThanOrEqual(15 - 1e-6);
+  });
+
   it('places a margin-anchored header frame from the top margin', () => {
     const nodes = paragraphs(layout([], [paragraph('77', frame({ vAnchor: 'margin', y: 3 })), paragraph('')]).header);
     // Margin band top = marginTop 20.

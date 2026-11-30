@@ -1220,13 +1220,13 @@ function layoutBodyStory(
       // painted. It adds no story advance (it never moves the body top) and
       // forms no story flow extent (pagePlacedStoryFrame), and it makes the
       // story band dependent, so the accepted layout is the one laid out
-      // with its own band (body-paginator.ts layoutBandStory). A header's
-      // band does not depend on its extent, so that band is fixed. A
-      // footer's band depends on its advance, which a frame overlapping the
-      // footer text changes through the wrap, so the band can have no fixed
-      // point; without Word controls for that case, footer page/margin
-      // frames, drop caps and frames of other stories keep the in-flow
-      // fallback.
+      // with its own band (body-paginator.ts layoutBandStory). A
+      // band-dependent header's band anchors its flow origin, so it does not
+      // depend on what the frame pushes. A footer's band depends on its
+      // advance, which a frame overlapping the footer text changes through
+      // the wrap, so the band can have no fixed point; without Word controls
+      // for that case, footer page/margin frames, drop caps and frames of
+      // other stories keep the in-flow fallback.
       const pagePlacedFrame = frameGroup !== undefined
         && request.source.story === 'header'
         && (frameGroup.framePr.vAnchor === 'page' || frameGroup.framePr.vAnchor === 'margin');
