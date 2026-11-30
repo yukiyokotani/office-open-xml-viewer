@@ -2,7 +2,8 @@
 
 ## Rules
 
-VRT is local-only because private samples are not redistributable.
+VRT runs locally. The release run needs the private samples, which are not
+redistributable.
 
 - The regression oracle is the previous renderer's output. Never use
   Word/Excel/PowerPoint or PDF images as the oracle; keep Office-reference
@@ -24,9 +25,14 @@ VRT is local-only because private samples are not redistributable.
 
 ## Corpora
 
-There are two self-VRT corpora per package. Both render every file completely
-and compare exact decoded pixels with the previous renderer's images:
+There are three self-VRT corpora per package. Each renders every file
+completely and compares exact decoded pixels with the previous renderer's
+images:
 
+- **public**: the specimen corpus built from `tests/corpus/` into
+  `packages/<fmt>/public/corpus/` (tracked; see
+  [corpus specimens](corpus-specimen.md)). Part of `pnpm vrt:snapshot` and
+  `pnpm vrt`.
 - **demo**: every file under `packages/<fmt>/public/demo/` (tracked). Captured
   by `pnpm vrt:snapshot` and checked by `pnpm vrt`.
 - **private**: every file directly in `packages/<fmt>/public/private/<fmt>/`
@@ -131,13 +137,18 @@ fix would invalidate an earlier run.
   the diff or the findings, the files that exercise the changed code path
   (grep the corpus for the feature), and pages that differed before. For a
   change in `packages/core`, scope it to the samples that exercise that module.
-- The full private corpus runs once per release, against the previous tag.
-- The public specimen corpus (`tests/corpus/`) is part of the default `vrt`
-  runs and needs no private files. The fast private tier for PPTX/XLSX
+- A PR's VRT runs on the public specimen corpus and the demo files
+  (`pnpm vrt`); it needs no private files. The private corpus is not part of
+  routine VRT.
+- The private corpus runs once per release, in full (`vrt:private`), against
+  the previous tag. A difference it shows that no public specimen showed is
+  turned into a new specimen ("Patterns from issue work" in
+  [corpus specimens](corpus-specimen.md)), so the next routine run sees it.
+- The fast private tier for PPTX/XLSX
   ([`tests/visual/README.md`](../../tests/visual/README.md)) renders only a
-  structural-feature cover of the private corpus; it cannot see wrapping,
-  autofit or pagination, so run the full `vrt:private` before a release or
-  when geometry changes.
+  structural-feature cover of the private corpus and cannot see wrapping,
+  autofit or pagination. It is optional, for a quick check while the private
+  files are at hand; it replaces neither run above.
 - If the PR's base branch moves after the VRT and touches the PR's files,
   merge the base branch and rerun only the VRT, not the review. The base is
   `main`, or the release branch for a backport; never merge `main` into a
