@@ -4090,11 +4090,13 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
 
 /**
  * A header or footer story and the band translation that places it: the
- * header's flow top at headerDistance, the footer's flow end at footerDistance
- * above the page bottom. A band-dependent story (StoryLayout.bandDependent: a
- * page- or margin-anchored root cell-owner host or header frame paragraph, or
- * positioned tables of its tables) places that content on the page through the translation it is
- * given, and a footer's translation depends on its extent, so such a story is
+ * header's flow top (a band-dependent header's flow origin) at
+ * headerDistance, the footer's flow end at footerDistance above the page
+ * bottom. A band-dependent story (StoryLayout.bandDependent: a page- or
+ * margin-anchored root cell-owner host or header frame paragraph, positioned
+ * tables of its tables, or a text box holding such content) places that
+ * content on the page through the translation it is given, and a footer's
+ * translation depends on its extent, so such a story is
  * laid out again until it is laid out with exactly the translation it
  * receives (bounded; a cycle or exhaustion fails closed). Any other story is
  * laid out once, unchanged.

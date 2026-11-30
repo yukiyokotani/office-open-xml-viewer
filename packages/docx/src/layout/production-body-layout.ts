@@ -1217,8 +1217,8 @@ function layoutBodyStory(
       // the story is on) is placed on the page: its box is stated through
       // the inverse of the band, so the band translation paints it at its
       // page position and following story paragraphs wrap where it is
-      // painted. It adds no story advance (it never moves the body top) and
-      // forms no story flow extent (pagePlacedStoryFrame), and it makes the
+      // painted. The frame itself adds no story advance (header text its
+      // exclusion pushes down still does) and forms no story flow extent (pagePlacedStoryFrame), and it makes the
       // story band dependent, so the accepted layout is the one laid out
       // with its own band (body-paginator.ts layoutBandStory). A
       // band-dependent header's band anchors its flow origin, so it does not
