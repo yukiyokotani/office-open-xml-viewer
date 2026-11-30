@@ -250,6 +250,11 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     }
   });
 
+  it('lets a margin-anchored footer frame extend into the bottom margin', () => {
+    // Margin box 20..120; the frame at 20 + 103 ends at 133, inside the page.
+    expect(footerFrame({ vAnchor: 'margin', y: 103 }).framed.flowBounds.yPt).toBeCloseTo(123);
+  });
+
   it('keeps the body reserve of a footer whose frame pushes its text', () => {
     const layers = layout([paragraph('12', frame({ vAnchor: 'page', y: 112, wrap: 'notBeside' })), paragraph('')]);
     const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;

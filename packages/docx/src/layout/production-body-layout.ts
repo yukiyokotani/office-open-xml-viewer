@@ -1279,6 +1279,8 @@ function layoutBodyStory(
               story: { story: block.source.story, storyInstance: block.source.storyInstance },
               borderEdgesFor: (member) => storyFrameBorderEdges(frameGroup, member),
               ...(pagePlacedFrame && band ? { storyBandYPt: band.yPt } : {}),
+              ...(pagePlacedFrame && request.source.story === 'footer'
+                ? { pageOverflowClamp: true as const } : {}),
             },
           );
           if (!acquiredGroup) throw new Error('Story frame acquisition omitted its retained group');
@@ -4080,6 +4082,9 @@ type FrameBoxAcquisitionOptions = Readonly<{
   /** A header/footer page/margin frame: the story band's vertical
    * translation, so the page-coordinate box is stated in story coordinates. */
   storyBandYPt?: number;
+  /** A footer's page-placed frame: its overflow clamp uses the page
+   * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
+  pageOverflowClamp?: true;
 }>;
 
 function resolveFrameBox(
@@ -4122,6 +4127,7 @@ function resolveFrameBox(
       pointPlacement.anchorLineHeightPt,
       acquisition.frozenYPt ?? null,
       acquisition.storyBandYPt ?? null,
+      acquisition.pageOverflowClamp ?? null,
       state.pageWidth,
       state.marginLeft,
       state.marginRight,
@@ -4136,6 +4142,7 @@ function resolveFrameBox(
         contentWidthPt,
         contentHeightPt,
         pointPlacement.anchorLineHeightPt,
+        acquisition.pageOverflowClamp ? 'page' : 'anchor',
       );
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: a frame carried to this page keeps
       // the vertical position of its first placement; its size and horizontal
