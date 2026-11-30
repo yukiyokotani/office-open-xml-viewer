@@ -125,7 +125,12 @@ function resolveCellFlow(
         // Only an object whose own height exceeds the limit: a small object
         // that merely sits far down (a margin-aligned anchor, docx-043) must
         // not fill the band.
-        if (layout.cellContainmentBounds!.heightPt > containmentLimitPt + 1e-6) {
+        // cellContainmentBounds is the union of the paragraph's drawings, so
+        // the tallest single drawing decides.
+        const tallestPt = Math.max(0, ...layout.drawings
+          .filter((drawing) => drawing.anchorLayer?.cellContainment === true)
+          .map((drawing) => drawing.flowBounds.heightPt));
+        if (tallestPt > containmentLimitPt + 1e-6) {
           overLimitFloorPt = containmentLimitPt;
         }
       } else if (layout.cellContainmentBounds) {

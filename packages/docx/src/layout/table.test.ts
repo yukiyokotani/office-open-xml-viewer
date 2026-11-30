@@ -726,6 +726,13 @@ describe('retained table layout', () => {
     // table still sees the space under the text.
     const child = {
       ...retainedParagraph('tall-cell-anchor', [0, 0, 0], 10),
+      drawings: [{
+        kind: 'drawing', id: 'tall', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 }, inkBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'tall', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }],
       cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
     } as ParagraphLayout;
     const input = tableInput([{
@@ -747,7 +754,20 @@ describe('retained table layout', () => {
     // not fill the band.
     const small = {
       ...retainedParagraph('low-cell-anchor', [0, 0, 0], 10),
-      cellContainmentBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 },
+      drawings: [{
+        kind: 'drawing', id: 'low', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 }, inkBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'low', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }, {
+        kind: 'drawing', id: 'top', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 40 }, inkBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 40 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'top', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }],
+      cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 440 },
     } as ParagraphLayout;
     const smallInput = tableInput([{
       id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
