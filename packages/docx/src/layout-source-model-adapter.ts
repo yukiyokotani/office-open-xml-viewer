@@ -20,6 +20,7 @@ import {
 } from './parser-model.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
 import { pageObjectStorySource } from './layout/body-layout-input.js';
+import type { ParagraphLayoutSource } from './layout/text.js';
 import { pageBackgroundStorySource } from './layout/page-background.js';
 import type {
   BodyLayoutInput,
@@ -545,7 +546,7 @@ function buildLayoutSourceModelAdapter(
   separatorResourceParagraphs.push(...(separatorSettings?.footnoteContinuationNoticeParagraphs ?? [])
     .map((paragraph, index) => ({
       source: selectedContinuationNoticeSource([index]),
-      runs: (paragraph.runs ?? []) as unknown as readonly DocRun[],
+      runs: (paragraph.runs ?? []) as readonly DocRun[],
     })));
   const resources = projectDocumentSnapshotResources(
     privateDocument,
@@ -570,14 +571,13 @@ function buildLayoutSourceModelAdapter(
   const separatorStories = [
     bodyLayoutInput.noteLayoutSettings?.footnoteSeparatorParagraphs,
     bodyLayoutInput.noteLayoutSettings?.endnoteSeparatorParagraphs,
+    // The footnote continuation notice, a story of the same shape.
+    bodyLayoutInput.noteLayoutSettings?.footnoteContinuationNoticeParagraphs === undefined ? undefined
+      : { separator: bodyLayoutInput.noteLayoutSettings.footnoteContinuationNoticeParagraphs },
   ].flatMap((paragraphs) => paragraphs === undefined ? []
     : [paragraphs.separator, paragraphs.continuationSeparator].flatMap((story) =>
       // Story paragraphs are bare paragraph records (no block tag).
       story === undefined ? [] : [story.map((paragraph) => ({ ...paragraph, type: 'paragraph' }) as unknown as BodyElement)]));
-  const noticeStory = bodyLayoutInput.noteLayoutSettings?.footnoteContinuationNoticeParagraphs;
-  if (noticeStory) {
-    separatorStories.push(noticeStory.map((paragraph) => ({ ...paragraph, type: 'paragraph' }) as unknown as BodyElement));
-  }
   const hasPaginationFields = paginatedFlowHasPaginationDependentFields(
     privateDocument.body,
     footnotes,
@@ -740,7 +740,7 @@ function buildLayoutSourceModelAdapter(
     ...(continuationNotice ? [Object.freeze({
       source: continuationNotice.root,
       body: Object.freeze(noticeParagraphs!.map((paragraph, index) => paragraphAcquisitionInput(
-        { ...(paragraph as unknown as DocParagraph), type: 'paragraph' } as never,
+        { ...(paragraph as DocParagraph), type: 'paragraph' } as ParagraphLayoutSource,
         selectedContinuationNoticeSource([index]),
       ))),
     })] : []),
