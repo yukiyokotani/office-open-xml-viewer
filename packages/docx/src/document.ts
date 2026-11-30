@@ -59,11 +59,10 @@ import { loadEmbeddedFonts } from './embedded-fonts';
 import {
   attachDocumentLayoutRuntime,
   documentLayoutRuntimeOf,
-  layoutSourceStoreOf,
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
-import { documentOutline } from './outline.js';
+import { documentOutlineForView } from './outline.js';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
@@ -2134,11 +2133,14 @@ export class DocxDocument {
       );
       return (res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline;
     }
-    const layout = this._getLayout();
-    const services = documentLayoutRuntimeOf(this).services;
-    const source = services ? layoutSourceStoreOf(services) : null;
-    if (!layout || !source) throw new Error('Document not loaded');
-    return documentOutline(source, layout);
+    const runtime = documentLayoutRuntimeOf(this);
+    if (!this._document || !runtime.services) throw new Error('Document not loaded');
+    const view = this._withActiveView<{ currentDate?: Date | number; showTrackedChanges?: boolean }>({});
+    return documentOutlineForView(runtime.services, {
+      currentDate: view.currentDate,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+      showTrackedChanges: view.showTrackedChanges,
+    });
   }
 
   /**

@@ -116,6 +116,18 @@ describe('documentOutline (#2355)', () => {
     expect(documentOutline(source, layout)).toBe(outline);
   });
 
+  it('joins the pieces of a heading split at a mid-paragraph page break', () => {
+    const { layout, source } = layOut([
+      para([textRun('Part I')], { outlineLevel: 0, paragraphId: '00000001' }),
+      para([textRun('Introduction')], { outlineLevel: 0, paragraphId: '00000001', pageBreakBefore: true }),
+      para([textRun('Next')], { outlineLevel: 0, paragraphId: '00000002' }),
+    ]);
+    expect(documentOutline(source, layout).map(({ text, pageIndex }) => ({ text, pageIndex }))).toEqual([
+      { text: 'Part I Introduction', pageIndex: 0 },
+      { text: 'Next', pageIndex: 1 },
+    ]);
+  });
+
   it('returns an empty outline for a document without headings', () => {
     const { layout, source } = layOut([para([textRun('plain')])]);
     expect(documentOutline(source, layout)).toEqual([]);

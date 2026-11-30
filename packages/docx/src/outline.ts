@@ -1,7 +1,9 @@
 import { firstPagesOfSources } from './layout/text-index.js';
 import { sourceKey } from './layout/source-key.js';
 import type { LayoutSourceStore, LayoutStoryBlock } from './layout/layout-source-store.js';
-import type { DeepReadonly, DocumentLayout, SourceRef } from './layout/types.js';
+import type { DeepReadonly, DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
+import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
+import { layoutSourceStoreOf, layoutVariantStoreOf } from './layout/runtime-state.js';
 import type { DocxOutlineEntry } from './types.js';
 
 type OutlineHeading = { level: number; text: string; paragraphId?: string; source: SourceRef };
@@ -45,6 +47,20 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
         if (level === undefined || level < 0 || level > 8) return;
         const text = paragraphText(block.runs);
         if (text === '') return;
+        // The parser splits a paragraph at a mid-paragraph page break
+        // (§17.3.3.1) into adjacent pieces that each keep the paragraph's
+        // outline level and w14:paraId; they are one heading.
+        const previous = headings[headings.length - 1];
+        if (
+          previous !== undefined
+          && block.paragraphId !== undefined
+          && previous.paragraphId === block.paragraphId
+          && previous.source.path.length === path.length
+          && previous.source.path.every((step, at) => at === path.length - 1 ? step === index - 1 : step === path[at])
+        ) {
+          previous.text = `${previous.text} ${text}`;
+          return;
+        }
         headings.push({
           level: level + 1,
           text,
@@ -86,4 +102,16 @@ export function documentOutline(
   }));
   OUTLINE_BY_LAYOUT.set(layout, outline);
   return outline;
+}
+
+/** The outline of the layout variant `input` selects, the same keyed variant
+ * paint and `textRunsForSelectedPage` select. */
+export function documentOutlineForView(
+  services: LayoutServices,
+  input: LayoutRenderSelectionInput,
+): readonly DocxOutlineEntry[] {
+  const source = layoutSourceStoreOf(services);
+  const store = layoutVariantStoreOf(services);
+  if (!source || !store) throw new Error('Document layout services are not initialized');
+  return documentOutline(source, store.layoutFor(layoutOptionsForRender(input)));
 }

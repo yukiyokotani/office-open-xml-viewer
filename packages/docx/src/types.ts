@@ -1866,7 +1866,9 @@ export interface DocxOutlineEntry {
    *  {@link DocxTextRunInfo.source} reports. Always the `body` story. */
   readonly source: Readonly<DocxStorySource>;
   /** 0-based page the heading begins on, in the active layout view. Absent
-   *  while that page is not yet laid out (progressive loading). */
+   *  while that page is not yet laid out (progressive loading), and for a
+   *  heading the view lays out with no text of its own (for example one
+   *  whose paragraph mark is deleted, merged into the next paragraph). */
   readonly pageIndex?: number;
 }
 
