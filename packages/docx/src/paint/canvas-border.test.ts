@@ -383,4 +383,16 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
     // Rails of w = 3 pt each across the 9 pt band.
     expect(fills(operations).map((fill) => fill[4])).toEqual([3, 3]);
   });
+
+  it('extends unjoined horizontal rails to the outer edge of side bands', () => {
+    const operations: unknown[] = [];
+    paintParagraphBorders([
+      edge('top', [0, 10], [100, 10], 3, 'double', 9),
+      edge('left', [-4.5, 5.5], [-4.5, 54.5], 3, 'double', 9),
+      edge('right', [104.5, 5.5], [104.5, 54.5], 3, 'double', 9),
+    ], { ...context(operations), pointToCss: { a: 0, b: 1, c: -1, d: 0, e: 0, f: 0 } });
+    const top = fills(operations).slice(0, 2);
+    // Local x spans the full outer width -9..109 of the box.
+    expect(top.map((fill) => [fill[1], fill[3]])).toEqual([[-9, 118], [-9, 118]]);
+  });
 });

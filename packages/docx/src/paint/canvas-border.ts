@@ -232,7 +232,30 @@ export function paintParagraphBorders(
   const joined = axisAligned && borders.some((border) => border.edge !== undefined
     && (border.style === 'double' || border.style === 'compound'));
   if (!joined) {
-    for (const border of borders) paintStrokeSegment(paragraphBandSegment(border), context, minimumCssWidthPx);
+    // Without device-space joins a horizontal rule still reaches the outer
+    // edge of a side band that lies outside the box, so no corner is notched.
+    const sideOuterPt = (edge: 'left' | 'right'): number | undefined => {
+      const side = borders.find((border) => border.edge === edge);
+      if (side?.paragraphBandPt === undefined) return undefined;
+      const halfPt = side.paragraphBandPt / 2;
+      return edge === 'left' ? side.from.xPt - halfPt : side.from.xPt + halfPt;
+    };
+    const leftPt = sideOuterPt('left');
+    const rightPt = sideOuterPt('right');
+    for (const retained of borders) {
+      let border = paragraphBandSegment(retained);
+      if ((border.edge === 'top' || border.edge === 'bottom') && border.from.yPt === border.to.yPt
+        && (leftPt !== undefined || rightPt !== undefined)) {
+        const startPt = Math.min(border.from.xPt, border.to.xPt);
+        const endPt = Math.max(border.from.xPt, border.to.xPt);
+        border = {
+          ...border,
+          from: { xPt: leftPt ?? startPt, yPt: border.from.yPt },
+          to: { xPt: rightPt ?? endPt, yPt: border.to.yPt },
+        };
+      }
+      paintStrokeSegment(border, context, minimumCssWidthPx);
+    }
     return;
   }
   type Edge = Readonly<{
