@@ -719,17 +719,29 @@ describe('retained table layout', () => {
     expect(layout.rows[0]!.cells[0]!.flowBounds.heightPt).toBe(80);
   });
 
-  it('grows a row to the recovery limit for a layoutInCell extent taller than it', () => {
+  it('floors a recovered row at the limit for a taller layoutInCell extent, not its admission', async () => {
     // docx-085: a 66-line cell float on a 60-line page. Word fills the page
-    // band and clips there; the limit stands for the fresh band.
+    // band and clips there; the limit stands for the fresh band. The
+    // admission measure must stay at the flow height so a following nested
+    // table still sees the space under the text.
     const child = {
       ...retainedParagraph('tall-cell-anchor', [0, 0, 0], 10),
       cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
     } as ParagraphLayout;
-    const blocks = [{ layout: child, sourceBlockIndex: 0 }];
+    const input = tableInput([{
+      id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      heightPt: null, heightRule: 'auto',
+      cells: [cellInput('cell-0', 0, [child], { recoveryContainmentLimitPt: 300 })],
+    }], [40]);
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable } = await import('./table.js');
 
-    expect(measureTableCellBlockFlowHeightPt(blocks, 300)).toBe(300);
+    const { layout } = layoutTable(input, placement(), services);
+
+    const blocks = [{ layout: child, sourceBlockIndex: 0 }];
+    expect(measureTableCellBlockFlowHeightPt(blocks, 300)).toBeLessThan(300);
     expect(measureTableCellBlockFlowHeightPt(blocks)).toBe(500);
+    expect(layout.rows[0]!.advancePt).toBe(300);
   });
 
   it('includes retained layoutInCell geometry in bottom cell alignment', async () => {
