@@ -110,9 +110,15 @@ function resolveCellFlow(
       const ownContainmentTopPt = layout.cellContainmentBounds
         ? layout.cellContainmentBounds.yPt - layout.flowBounds.yPt
         : 0;
-      if (layout.cellContainmentBounds
+      const overLimit = layout.cellContainmentBounds !== undefined
         && Math.max(0, ownContainmentTopPt + layout.cellContainmentBounds.heightPt)
-          - Math.min(0, ownContainmentTopPt) <= containmentLimitPt + 1e-6) {
+          - Math.min(0, ownContainmentTopPt) > containmentLimitPt + 1e-6;
+      if (overLimit) {
+        // Word grows a row to the band for a layoutInCell object taller than
+        // the page and clips the object there (docx-085 Windows and Mac
+        // PDFs). The object neither charges admission nor moves the text.
+        cellContainmentBottomPt = Math.max(cellContainmentBottomPt ?? 0, containmentLimitPt);
+      } else if (layout.cellContainmentBounds) {
         const containmentTopPt = offsetPt + ownContainmentTopPt;
         const containmentBottomPt = containmentTopPt
           + layout.cellContainmentBounds.heightPt;

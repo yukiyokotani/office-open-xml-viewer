@@ -719,6 +719,19 @@ describe('retained table layout', () => {
     expect(layout.rows[0]!.cells[0]!.flowBounds.heightPt).toBe(80);
   });
 
+  it('grows a row to the recovery limit for a layoutInCell extent taller than it', () => {
+    // docx-085: a 66-line cell float on a 60-line page. Word fills the page
+    // band and clips there; the limit stands for the fresh band.
+    const child = {
+      ...retainedParagraph('tall-cell-anchor', [0, 0, 0], 10),
+      cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
+    } as ParagraphLayout;
+    const blocks = [{ layout: child, sourceBlockIndex: 0 }];
+
+    expect(measureTableCellBlockFlowHeightPt(blocks, 300)).toBe(300);
+    expect(measureTableCellBlockFlowHeightPt(blocks)).toBe(500);
+  });
+
   it('includes retained layoutInCell geometry in bottom cell alignment', async () => {
     const child = {
       ...retainedParagraph('bottom-cell-anchor', [0, 0, 0], 10),

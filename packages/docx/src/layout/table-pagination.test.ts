@@ -1211,10 +1211,11 @@ describe('retained table pagination', () => {
       { kind: 'whole', blockIndex: 1 },
     ]]);
     expect(fresh.nextCursor).toBeNull();
-    // The left-out interval no longer grows the row; its drawing is clipped
+    // The left-out interval grows the row to the band, as Word does for a
+    // cell float taller than the page (docx-085); the drawing is clipped
     // with the fragment.
-    expect(fresh.fragment?.advancePt).toBe(40);
-    expect(fresh.fragment?.clipBounds?.heightPt).toBe(40);
+    expect(fresh.fragment?.advancePt).toBe(100);
+    expect(fresh.fragment?.clipBounds?.heightPt).toBe(100);
     expect(visibleLines(fresh)).toHaveLength(4);
   });
 
@@ -2339,7 +2340,7 @@ describe('table fragment selection conservation', () => {
         chargeSourceScan: (units) => { scans += units; },
       });
       expect(result.nextCursor).toBeNull();
-      expect(result.fragment?.advancePt).toBe(40);
+      expect(result.fragment?.advancePt).toBe(BAND_PT);
       return scans;
     };
     const [at4, at8, at16] = [4, 8, 16].map(scansAt) as [number, number, number];
@@ -2419,10 +2420,11 @@ describe('table fragment selection conservation', () => {
       expect(floats).toEqual(item.floating ? ['floating-table'] : []);
       if (item.wrap === 'bare' && item.compatibility === 'word') {
         // Every level completes in its first fragment, so each enclosing
-        // table keeps what the leaf selected: the recovered 40pt of text, or
-        // the cantSplit row's 100pt clip. Neither returns to its source
+        // table keeps what the leaf selected: the recovered row grown to the
+        // band by its over-band layoutInCell drawing (docx-085), or the
+        // cantSplit row's 100pt clip. Neither returns to its source
         // extent (140pt, 120pt) under any number of enclosing tables.
-        if (item.leaf === 'recovery') expect(advances).toEqual([40]);
+        if (item.leaf === 'recovery') expect(advances).toEqual([BAND_PT]);
         if (item.leaf === 'cantSplit') expect(advances).toEqual([BAND_PT]);
       }
     },
