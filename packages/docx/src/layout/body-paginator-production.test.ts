@@ -211,6 +211,88 @@ describe('canonical body producer', () => {
     expect(layout.pages[1]!.layers.body[0]!.flowBounds.yPt).toBe(expectedTopPt);
   });
 
+  // docx-019-mixed-columns (Word for Microsoft 365, Windows and macOS PDF
+  // exports): a text paragraph with 12pt before that overflows into column 2
+  // starts on the same line as column 1. word-automatic-column-top-spacing.
+  // The column-break case only checks that an authored break opens no
+  // automatic column start; it is not a Word measurement.
+  it.each([
+    { kind: 'automatic overflow', columnBreak: false, expectedTopPt: 10 },
+    { kind: 'authored column break', columnBreak: true, expectedTopPt: 16 },
+  ])('suppresses column-top spacing only after $kind', ({ columnBreak, expectedTopPt }) => {
+    const twoColumnSection: SectionLayoutContext = {
+      ...section,
+      columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
+    };
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input, location, suppressSpaceBefore }) => {
+          const beforePt = input.source.path[0] === 5 && !suppressSpaceBefore ? 6 : 0;
+          const retained = paragraph(`p${input.source.path[0]}`, input.source, 15);
+          return {
+            layout: {
+              ...retained,
+              flowBounds: { ...retained.flowBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              inkBounds: { ...retained.inkBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              spacing: { beforePt, afterPt: 0 },
+              advancePt: 15 + beforePt,
+            },
+            blockExtentPt: 15 + beforePt,
+            fragmentation: { kind: 'indivisible' },
+          };
+        },
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const owner = {
+      ...bodyOwner(),
+      context: twoColumnSection,
+      pageLayout: {
+        ...bodyOwner().pageLayout,
+        columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
+      },
+    };
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: false, widowControl: true,
+        spaceBeforePt: index === 5 ? 6 : 0, spaceAfterPt: 0,
+        contextualSpacing: false, styleId: null, onlyTextualContent: true,
+      },
+    });
+    // Column 1 holds four 15pt paragraphs (60 of 80pt); paragraph 5 needs 21pt.
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: owner,
+      sequence: [
+        block(0), block(1), block(2), block(3),
+        ...(columnBreak
+          ? [{ kind: 'authored-break' as const, source: source(4), break: 'column' as const,
+            origin: 'authored' as const, sameSourceParagraphAsPrevious: false }]
+          : []),
+        block(5),
+      ],
+    } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
+
+    expect(layout.pages).toHaveLength(1);
+    const moved = layout.pages[0]!.layers.body.find((node) => node.source.path[0] === 5)!;
+    expect(moved.flowBounds.xPt).toBe(110);
+    expect(moved.flowBounds.yPt).toBe(expectedTopPt);
+  });
+
   it('prescans an anchored successor only on the final hidden-overflow page', () => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
