@@ -222,6 +222,17 @@ pub struct ParaFmt {
     pub indent_left: Option<f64>,  // pt
     pub indent_right: Option<f64>, // pt
     pub indent_first: Option<f64>, // pt
+    /// ECMA-376 §17.3.1.12 character-unit indents, in character units (the
+    /// authored hundredths / 100): `leftChars`/`startChars`,
+    /// `rightChars`/`endChars`, and the signed first line (`firstLineChars`
+    /// positive, `hangingChars` negative). Each merges through the style
+    /// hierarchy on its own; an authored zero is kept (`Some(0.0)`) because
+    /// MS-OI29500 (Part 1 §17.3.1.12, note a) says it cancels the character indent inherited
+    /// from earlier in the hierarchy. Resolved to points by
+    /// `resolve_character_unit_indents` (parser.rs).
+    pub indent_left_chars: Option<f64>,
+    pub indent_right_chars: Option<f64>,
+    pub indent_first_chars: Option<f64>,
     pub space_before: Option<f64>, // pt
     pub space_after: Option<f64>,  // pt
     /// ECMA-376 §17.3.1.33: per-side automatic margin toggles inherit independently;
@@ -1303,6 +1314,15 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_first.is_some() {
         dst.indent_first = src.indent_first;
     }
+    if src.indent_left_chars.is_some() {
+        dst.indent_left_chars = src.indent_left_chars;
+    }
+    if src.indent_right_chars.is_some() {
+        dst.indent_right_chars = src.indent_right_chars;
+    }
+    if src.indent_first_chars.is_some() {
+        dst.indent_first_chars = src.indent_first_chars;
+    }
     if src.space_before.is_some() {
         dst.space_before = src.space_before;
     }
@@ -1775,6 +1795,26 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
         // hanging overrides firstLine per §17.3.1.12 when both are present.
         if let Some(v) = attr_w(ind, "hanging") {
             fmt.indent_first = Some(-twips_to_pt(&v));
+        }
+        // §17.3.1.12 character-unit forms (ST_DecimalNumber hundredths). The
+        // logical names win over left/right as start/end do above, and
+        // hangingChars wins over firstLineChars as hanging wins over firstLine.
+        let chars = |name: &str| {
+            attr_w(ind, name)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .map(|v| v / 100.0)
+        };
+        if let Some(v) = chars("startChars").or_else(|| chars("leftChars")) {
+            fmt.indent_left_chars = Some(v);
+        }
+        if let Some(v) = chars("endChars").or_else(|| chars("rightChars")) {
+            fmt.indent_right_chars = Some(v);
+        }
+        if let Some(v) = chars("hangingChars") {
+            fmt.indent_first_chars = Some(-v);
+        } else if let Some(v) = chars("firstLineChars") {
+            fmt.indent_first_chars = Some(v);
         }
     }
 

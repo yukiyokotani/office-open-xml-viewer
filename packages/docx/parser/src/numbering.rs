@@ -298,6 +298,13 @@ pub struct LevelDef {
     /// marker hangs left of the body), `w:firstLine` ⇒ positive (an additional
     /// first-line indent). Mirrors how `styles.rs` stores a direct `w:ind`.
     pub indent_first: f64,
+    /// §17.3.1.12 character-unit indents of the level's `w:ind` (character
+    /// units; signed first line), as `ParaFmt` stores them. They join the
+    /// paragraph's character-indent cascade at the level's layer
+    /// (parser.rs `numbered_character_indents`).
+    pub indent_left_chars: Option<f64>,
+    pub indent_right_chars: Option<f64>,
+    pub indent_first_chars: Option<f64>,
     /// §17.9.6 level pPr `w:tabs`: custom stops the level contributes to the
     /// paragraph cascade at the level's layer (see parser.rs). Windows Word
     /// 16.0 uses them for a list item's suffix tab (#1883 controls B6/B8).
@@ -381,6 +388,9 @@ impl Default for LevelDef {
             indent_left_authored: false,
             indent_right: None,
             indent_first: -36.0,
+            indent_left_chars: None,
+            indent_right_chars: None,
+            indent_first_chars: None,
             tab_stops: None,
             indent_first_authored: false,
             tab: 36.0,
@@ -522,6 +532,9 @@ fn parse_level_def(
         .and_then(|id| pic_bullets.get(&id).cloned());
     // §17.9.23 — the paragraph style this level is associated with.
     let p_style = child_w(lvl_node, "pStyle").and_then(|n| attr_w(n, "val"));
+    let level_para = child_w(lvl_node, "pPr")
+        .map(crate::styles::parse_para_fmt)
+        .unwrap_or_default();
     LevelDef {
         format,
         text,
@@ -529,8 +542,10 @@ fn parse_level_def(
         indent_left_authored,
         indent_right,
         indent_first,
-        tab_stops: child_w(lvl_node, "pPr")
-            .and_then(|p| crate::styles::parse_para_fmt(p).tab_stops),
+        indent_left_chars: level_para.indent_left_chars,
+        indent_right_chars: level_para.indent_right_chars,
+        indent_first_chars: level_para.indent_first_chars,
+        tab_stops: level_para.tab_stops,
         indent_first_authored,
         tab,
         suff,

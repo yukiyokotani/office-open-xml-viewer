@@ -1570,6 +1570,8 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
 struct StreamedSectionFact {
     refs: SectionRefs,
     title_page: bool,
+    /// `section_character_grid_delta_pt` of this sectPr, for its stories.
+    character_grid_delta: f64,
 }
 
 struct DocumentBodyPreflight {
@@ -1578,6 +1580,8 @@ struct DocumentBodyPreflight {
     sections: Vec<StreamedSectionFact>,
     /// §17.11.5/.11 numbering of every body section, in body order.
     section_note_numbering: Vec<crate::types::SectionNoteNumberingWire>,
+    /// `section_character_grid_delta_pt` of every body section, in body order.
+    section_character_deltas: Vec<f64>,
     final_body_block_ordinal: Option<usize>,
     section: SectionProps,
     ref_leading_breaks: HashMap<String, String>,
@@ -1599,6 +1603,7 @@ fn preflight_document_body(
     let mut sequence_facts = Vec::new();
     let mut sections = Vec::new();
     let mut section_note_numbering = Vec::new();
+    let mut section_character_deltas = Vec::new();
     let mut running_refs = SectionRefs::default();
     let mut final_candidate: Option<(usize, SectionProps, SectionPlacementWire)> = None;
     let mut emitted_section_break_candidates = 0usize;
@@ -1617,6 +1622,7 @@ fn preflight_document_body(
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
+            section_character_deltas.push(section_character_grid_delta_pt(Some(sect_pr)));
         }
 
         sequence_facts.push(match block.local_name.as_str() {
@@ -1647,6 +1653,7 @@ fn preflight_document_body(
                 sections.push(StreamedSectionFact {
                     refs: running_refs.clone(),
                     title_page: bool_prop(node, "titlePg").unwrap_or(false),
+                    character_grid_delta: section_character_grid_delta_pt(Some(node)),
                 });
             }
         }
@@ -1711,6 +1718,7 @@ fn preflight_document_body(
         table_sequences,
         sections,
         section_note_numbering,
+        section_character_deltas,
         final_body_block_ordinal,
         section,
         ref_leading_breaks,
@@ -1844,26 +1852,30 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     let mut body_footers = HeadersFooters::default();
     let mut story_diagnostics = Vec::new();
     for (node_id, refs, title_page) in &section_snapshots {
-        let headers = load_header_footer_set(
-            zip,
-            relationships,
-            &refs.headers,
-            "hdr",
-            style_map,
-            num_map,
-            theme,
-            &mut story_diagnostics,
-        );
-        let footers = load_header_footer_set(
-            zip,
-            relationships,
-            &refs.footers,
-            "ftr",
-            style_map,
-            num_map,
-            theme,
-            &mut story_diagnostics,
-        );
+        let delta = section_character_grid_delta_pt(body_node.document().get_node(*node_id));
+        let (headers, footers) = with_character_grid_delta(delta, || {
+            let headers = load_header_footer_set(
+                zip,
+                relationships,
+                &refs.headers,
+                "hdr",
+                style_map,
+                num_map,
+                theme,
+                &mut story_diagnostics,
+            );
+            let footers = load_header_footer_set(
+                zip,
+                relationships,
+                &refs.footers,
+                "ftr",
+                style_map,
+                num_map,
+                theme,
+                &mut story_diagnostics,
+            );
+            (headers, footers)
+        });
         if Some(*node_id) == body_level_sect_id {
             body_headers = headers;
             body_footers = footers;
@@ -1879,6 +1891,16 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         }
     }
 
+    // The sectPr of every body section, in body order (one scan for the
+    // character grids below and the note numbering after the body).
+    let body_section_properties: Vec<_> = body_children_with_cover_breaks(body_node)
+        .into_iter()
+        .filter_map(|(block, _)| body_block_section_properties(block))
+        .collect();
+    let section_character_deltas = body_section_properties
+        .iter()
+        .map(|sect_pr| section_character_grid_delta_pt(Some(*sect_pr)))
+        .collect();
     let (body, diagnostics) = parse_body_elements_with_diagnostics(
         body_node,
         style_map,
@@ -1895,6 +1917,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
                 .and_then(|settings| settings.split_pg_break_and_para_mark)
                 == Some(true),
         },
+        section_character_deltas,
     );
     // Match the cursor's acquisition order: section stories precede the
     // §17.2.1 background, which precedes body facts; notes are acquired in
@@ -1925,9 +1948,8 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     let mut environment = environment;
     attach_section_note_numbering(
         &mut environment.note_layout_settings,
-        body_children_with_cover_breaks(body_node)
+        body_section_properties
             .into_iter()
-            .filter_map(|(block, _)| body_block_section_properties(block))
             .map(section_note_numbering_wire)
             .collect(),
     );
@@ -2029,26 +2051,29 @@ impl DocxBodyCursor {
         let mut body_footers = HeadersFooters::default();
         let mut story_diagnostics = Vec::new();
         for (index, fact) in preflight.sections.iter().enumerate() {
-            let headers = load_header_footer_set(
-                zip,
-                &environment.relationships,
-                &fact.refs.headers,
-                "hdr",
-                &environment.style_map,
-                &mut environment.num_map,
-                &environment.theme,
-                &mut story_diagnostics,
-            );
-            let footers = load_header_footer_set(
-                zip,
-                &environment.relationships,
-                &fact.refs.footers,
-                "ftr",
-                &environment.style_map,
-                &mut environment.num_map,
-                &environment.theme,
-                &mut story_diagnostics,
-            );
+            let (headers, footers) = with_character_grid_delta(fact.character_grid_delta, || {
+                let headers = load_header_footer_set(
+                    zip,
+                    &environment.relationships,
+                    &fact.refs.headers,
+                    "hdr",
+                    &environment.style_map,
+                    &mut environment.num_map,
+                    &environment.theme,
+                    &mut story_diagnostics,
+                );
+                let footers = load_header_footer_set(
+                    zip,
+                    &environment.relationships,
+                    &fact.refs.footers,
+                    "ftr",
+                    &environment.style_map,
+                    &mut environment.num_map,
+                    &environment.theme,
+                    &mut story_diagnostics,
+                );
+                (headers, footers)
+            });
             if Some(index) == final_section_fact {
                 body_headers = headers;
                 body_footers = footers;
@@ -2100,6 +2125,7 @@ impl DocxBodyCursor {
                     split_pg_break_and_para_mark,
                 },
                 ref_leading_breaks: preflight.ref_leading_breaks,
+                section_character_deltas: preflight.section_character_deltas,
                 ..BodyParseCursor::default()
             },
             diagnostics: {
@@ -2329,6 +2355,38 @@ pub(crate) fn parse_streamed_compatible(zip: &mut Zip) -> Result<Document, Strin
 
 #[allow(clippy::too_many_arguments)]
 fn finish_document(
+    zip: &mut Zip,
+    environment: DocumentParseEnvironment,
+    section: SectionProps,
+    body: Vec<BodyElement>,
+    headers: HeadersFooters,
+    footers: HeadersFooters,
+    revisions: Vec<crate::types::DocxRevision>,
+    diagnostics: Vec<ParseDiagnostic>,
+) -> Result<Document, String> {
+    // Notes, comments and separator stories are parsed here, after the body:
+    // their character-unit indents (`resolve_character_unit_indents`) use the
+    // final section's character grid.
+    let delta = character_grid_delta_pt(
+        section.doc_grid_type.as_deref(),
+        section.doc_grid_char_space,
+    );
+    with_character_grid_delta(delta, || {
+        finish_document_in_final_section(
+            zip,
+            environment,
+            section,
+            body,
+            headers,
+            footers,
+            revisions,
+            diagnostics,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_document_in_final_section(
     zip: &mut Zip,
     mut environment: DocumentParseEnvironment,
     section: SectionProps,
@@ -5659,21 +5717,30 @@ fn parse_body_elements_with_diagnostics(
     theme: &ThemeColors,
     section_hf: &HashMap<roxmltree::NodeId, ResolvedSectionHf>,
     flow: StoryFlow,
+    section_character_deltas: Vec<f64>,
 ) -> (Vec<BodyElement>, Vec<ParseDiagnostic>) {
     let mut diagnostics = Vec::new();
-    let body = parse_body_elements_in_story(
-        body_node,
-        style_map,
-        num_map,
-        media_map,
-        chart_map,
-        rel_map,
-        theme,
-        section_hf,
-        TablePositioningContext::Normal,
-        Some(&mut diagnostics),
-        flow,
-    );
+    let parse = || {
+        parse_story_body_elements(
+            body_node,
+            style_map,
+            num_map,
+            media_map,
+            chart_map,
+            rel_map,
+            theme,
+            section_hf,
+            TablePositioningContext::Normal,
+            Some(&mut diagnostics),
+            flow,
+            section_character_deltas,
+        )
+    };
+    let body = if vml_shape_types_active() {
+        parse()
+    } else {
+        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+    };
     (body, diagnostics)
 }
 
@@ -5967,11 +6034,60 @@ struct BodyParseCursor {
     field: FieldState,
     section_ordinal: usize,
     ref_leading_breaks: HashMap<String, String>,
+    /// The main body's §17.6.5 character-grid delta of each section, indexed
+    /// by `section_ordinal` (`section_character_grid_delta_pt`). Empty for a
+    /// nested or fixed story, which keeps its host's scope.
+    section_character_deltas: Vec<f64>,
 }
 
 impl BodyParseCursor {
     #[allow(clippy::too_many_arguments)]
     fn parse_block(
+        &mut self,
+        child: roxmltree::Node,
+        is_final_body_sect_pr: bool,
+        style_map: &StyleMap,
+        num_map: &mut NumberingMap,
+        media_map: &HashMap<String, String>,
+        chart_map: &ChartMap,
+        rel_map: &HashMap<String, String>,
+        theme: &ThemeColors,
+        section_hf: &HashMap<roxmltree::NodeId, ResolvedSectionHf>,
+        table_positioning_context: TablePositioningContext,
+        table_sequence: Option<LogicalTableSequenceContext>,
+        source_body_index: usize,
+        diagnostics: Option<&mut Vec<ParseDiagnostic>>,
+    ) -> Vec<BodyElement> {
+        // A block belongs to the section its own or a later sectPr ends.
+        let delta = self
+            .section_character_deltas
+            .get(self.section_ordinal)
+            .copied();
+        let parse = || {
+            self.parse_section_block(
+                child,
+                is_final_body_sect_pr,
+                style_map,
+                num_map,
+                media_map,
+                chart_map,
+                rel_map,
+                theme,
+                section_hf,
+                table_positioning_context,
+                table_sequence,
+                source_body_index,
+                diagnostics,
+            )
+        };
+        match delta {
+            Some(delta) => with_character_grid_delta(delta, parse),
+            None => parse(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn parse_section_block(
         &mut self,
         child: roxmltree::Node,
         is_final_body_sect_pr: bool,
@@ -6200,6 +6316,7 @@ fn parse_body_elements_in_story(
             table_positioning_context,
             diagnostics,
             flow,
+            Vec::new(),
         )
     };
     if vml_shape_types_active() {
@@ -6222,10 +6339,12 @@ fn parse_story_body_elements(
     table_positioning_context: TablePositioningContext,
     mut diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     flow: StoryFlow,
+    section_character_deltas: Vec<f64>,
 ) -> Vec<BodyElement> {
     let mut body: Vec<BodyElement> = Vec::new();
     let mut cursor = BodyParseCursor {
         flow,
+        section_character_deltas,
         ..BodyParseCursor::default()
     };
     // The body-level sectPr (the last element) defines the final section and
@@ -7412,6 +7531,7 @@ fn load_header_footer_set(
             theme,
             &HashMap::new(),
             StoryFlow::Fixed,
+            Vec::new(),
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
         let hf = HeaderFooter { body };
@@ -7753,6 +7873,148 @@ fn parse_paragraph_cond_at_depth(
         depth,
         &mut ignored_diagnostics,
     )
+}
+
+thread_local! {
+    /// §17.6.5 character-grid delta (charSpace / 4096 pt) of the section whose
+    /// story is being parsed; `None` (no delta) outside any scope. Set by
+    /// `with_character_grid_delta` around each main-body block and each
+    /// section's header/footer stories; the notes, comments and separator
+    /// stories parsed after the body take the final section's (a note in an
+    /// earlier section with another character grid is not distinguished).
+    static ACTIVE_CHARACTER_GRID_DELTA: std::cell::Cell<Option<f64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `parse` with `delta` as the active section's character-grid delta.
+fn with_character_grid_delta<R>(delta: f64, parse: impl FnOnce() -> R) -> R {
+    let previous = ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.replace(Some(delta)));
+    let result = parse();
+    ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.set(previous));
+    result
+}
+
+/// ECMA-376 §17.6.5: a `linesAndChars` or `snapToChars` grid widens (or
+/// narrows) every character cell by charSpace / 4096 pt; other grid types
+/// leave the character unit at the font size. Same conversion as the layout
+/// context's grid pitch (layout-context.ts).
+fn character_grid_delta_pt(grid_type: Option<&str>, char_space: Option<f64>) -> f64 {
+    match grid_type {
+        Some("linesAndChars" | "snapToChars") => char_space
+            .filter(|value| value.is_finite())
+            .map_or(0.0, |value| value / 4096.0),
+        _ => 0.0,
+    }
+}
+
+fn section_character_grid_delta_pt(sect_pr: Option<roxmltree::Node>) -> f64 {
+    let grid = sect_pr.and_then(|node| child_w(node, "docGrid"));
+    character_grid_delta_pt(
+        grid.and_then(|node| attr_w(node, "type")).as_deref(),
+        grid.and_then(|node| attr_w(node, "charSpace"))
+            .and_then(|value| value.parse::<f64>().ok()),
+    )
+}
+
+/// The size of a paragraph's first character: its first text run with text.
+fn first_character_font_size_pt(runs: &[DocRun]) -> Option<f64> {
+    runs.iter().find_map(|run| match run {
+        DocRun::Text(text) if !text.text.is_empty() => Some(text.font_size),
+        _ => None,
+    })
+}
+
+/// ECMA-376 §17.3.1.12 character-unit indents. The standard does not define
+/// the character unit; MS-OI29500 (notes a and b on §17.3.1.12) says a
+/// non-zero character indent anywhere in the style hierarchy overrides the
+/// point indent of the same axis, and an authored zero only cancels the
+/// character indent inherited before it (handled by the `ParaFmt` merge).
+///
+/// The unit is a §17.6.5 grid character cell: a font size plus the section's
+/// character-grid delta (`character_grid_delta_pt`), as for the grid pitch.
+/// Which font size is library evidence from the point companions Word writes
+/// beside every character indent (`w:firstLine` beside `w:firstLineChars`),
+/// over the private Word corpus (325 companions): the first-line and hanging
+/// axes follow the size of the paragraph's first character, or of its mark
+/// when it has no text (227 of 238; the mark alone 221, the Normal style 99;
+/// where first character and mark differ, Word's own PDFs place the lines by
+/// the first character), the start and end axes the Normal style's size (85
+/// of 87, the grid's own pitch), and a start indent written with a hanging
+/// indent stores `leftChars` cells plus the hanging width (the start edge of
+/// the first line sits `leftChars` cells in; see the hanging case below).
+/// The public specimen docx-034 confirms the grid case against Word for
+/// Windows: `firstLineChars="100"` under `linesAndChars charSpace=-3426` with
+/// 9pt text indents 8.16pt, and `leftChars="200"` 16.32pt.
+fn resolve_character_unit_indents(
+    chars: &ParaFmt,
+    (indent_left, indent_first, indent_right): (f64, f64, f64),
+    first_character_size_pt: f64,
+    style_map: &StyleMap,
+) -> (f64, f64, f64) {
+    let nonzero = |value: Option<f64>| value.filter(|v| *v != 0.0);
+    let left_chars = nonzero(chars.indent_left_chars);
+    let right_chars = nonzero(chars.indent_right_chars);
+    let first_chars = nonzero(chars.indent_first_chars);
+    if left_chars.is_none() && right_chars.is_none() && first_chars.is_none() {
+        return (indent_left, indent_first, indent_right);
+    }
+    let delta = ACTIVE_CHARACTER_GRID_DELTA
+        .with(|active| active.get())
+        .unwrap_or(0.0);
+    let normal_unit = || {
+        style_map
+            .resolve_normal_paragraph_style()
+            .1
+            .font_size
+            .unwrap_or(DEFAULT_FONT_SIZE)
+            + delta
+    };
+    let indent_first = first_chars.map_or(indent_first, |c| c * (first_character_size_pt + delta));
+    // A hanging indent in character units also places the start edge, from
+    // zero character units when no leftChars applies: Word stores w:left equal
+    // to the hanging width beside every hangingChars without leftChars (121
+    // companions in the private corpus), and the public specimen docx-039 (B)
+    // shows Word ignoring a 31680-twip w:left next to hangingChars.
+    let hanging_chars = first_chars.is_some_and(|c| c < 0.0);
+    let indent_left = match left_chars {
+        Some(c) => c * normal_unit() + (-indent_first).max(0.0),
+        None if hanging_chars => -indent_first,
+        None => indent_left,
+    };
+    let indent_right = right_chars.map_or(indent_right, |c| c * normal_unit());
+    (indent_left, indent_first, indent_right)
+}
+
+/// The character-unit indents of a numbered paragraph: the level's
+/// `w:ind` joins the cascade at the same layer as in
+/// `resolve_numbered_indent_axes` (above the paragraph style for direct
+/// numbering, below it for style-origin numbering), so its authored zero
+/// cancels a style's character indent (MS-OI29500 note a on §17.3.1.12).
+fn numbered_character_indents(
+    direct: &ParaFmt,
+    paragraph_style: &ParaFmt,
+    lower_layers: &ParaFmt,
+    level: &LevelDef,
+    direct_numbering: bool,
+) -> ParaFmt {
+    let axis = |pick: fn(&ParaFmt) -> Option<f64>, level_value: Option<f64>| {
+        if direct_numbering {
+            pick(direct)
+                .or(level_value)
+                .or(pick(paragraph_style))
+                .or(pick(lower_layers))
+        } else {
+            pick(direct)
+                .or(pick(paragraph_style))
+                .or(level_value)
+                .or(pick(lower_layers))
+        }
+    };
+    let mut chars = ParaFmt::default();
+    chars.indent_left_chars = axis(|f| f.indent_left_chars, level.indent_left_chars);
+    chars.indent_right_chars = axis(|f| f.indent_right_chars, level.indent_right_chars);
+    chars.indent_first_chars = axis(|f| f.indent_first_chars, level.indent_first_chars);
+    chars
 }
 
 /// Resolve the three paragraph-indent axes when a numbering level is active.
@@ -8098,6 +8360,18 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             fallback_indent_right,
         )
     };
+    // A de-listed paragraph keeps only its direct indents (above), its
+    // character-unit ones included.
+    // Owned before the runs are parsed: `level` borrows the numbering map.
+    let numbered_chars = level.map(|l| {
+        numbered_character_indents(
+            &direct_para,
+            &paragraph_style,
+            &base_para,
+            l,
+            direct_numbering,
+        )
+    });
 
     // Parse runs
     let mut runs = vec![];
@@ -8130,6 +8404,18 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     if run_revisions.iter().all(Option::is_none) {
         run_revisions.clear();
     }
+
+    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
+        match &numbered_chars {
+            Some(chars) => chars,
+            None if base_para.num_id == Some(0) => &direct_para,
+            None => &base_para,
+        },
+        (indent_left, indent_first, indent_right),
+        first_character_font_size_pt(&runs)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
+        style_map,
+    );
 
     // ECMA-376 §17.13.6.2 — bookmark destinations that start inside this
     // paragraph. A `<w:bookmarkStart w:name>` can sit directly under `<w:p>` or
@@ -14453,6 +14739,37 @@ fn extract_simple_paragraph_text(
                 .unwrap_or(0.0),
         )
     };
+    let chars = match level {
+        Some(l) => numbered_character_indents(
+            &direct_ind,
+            &paragraph_style,
+            &style_para,
+            l,
+            direct_numbering,
+        ),
+        None => {
+            let mut chars = ParaFmt::default();
+            chars.indent_left_chars = direct_ind
+                .indent_left_chars
+                .or(style_para.indent_left_chars);
+            chars.indent_right_chars = direct_ind
+                .indent_right_chars
+                .or(style_para.indent_right_chars);
+            chars.indent_first_chars = direct_ind
+                .indent_first_chars
+                .or(style_para.indent_first_chars);
+            chars
+        }
+    };
+    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
+        &chars,
+        (indent_left, indent_first, indent_right),
+        runs.iter()
+            .find(|run| !run.text.is_empty())
+            .map(|run| run.font_size_pt)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
+        style_map,
+    );
 
     // ECMA-376 §17.3.1.33 — the txbxContent paragraph's own `<w:spacing>` is
     // reserved INSIDE the text box (twips → pt). Word offsets the text down by
@@ -39752,5 +40069,223 @@ mod hyperlink_content_tests {
                 ("AFTER".into(), false, None, None),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod character_unit_indent_tests {
+    use std::io::{Cursor, Write};
+
+    use super::*;
+    use zip::write::SimpleFileOptions;
+
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /// Normal is 10pt; the "Big" paragraph style is 14pt.
+    fn build(body: &str, header_body: &str) -> Vec<u8> {
+        let document = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+        );
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Big"><w:name w:val="Big"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Indented"><w:name w:val="Indented"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLineChars="200" w:leftChars="100"/></w:pPr></w:style>
+            </w:styles>"#
+        );
+        let header = format!(r#"<w:hdr xmlns:w="{W}">{header_body}</w:hdr>"#);
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:leftChars="0" w:left="420" w:hanging="420"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+        );
+        let relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+          <Relationship Id="rNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+        </Relationships>"#;
+        let mut bytes = Vec::new();
+        {
+            let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            write_test_content_types(&mut archive);
+            for (path, content) in [
+                ("word/document.xml", document.as_str()),
+                ("word/styles.xml", styles.as_str()),
+                ("word/header1.xml", header.as_str()),
+                ("word/numbering.xml", numbering.as_str()),
+                ("word/_rels/document.xml.rels", relationships),
+            ] {
+                archive
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                archive.write_all(content.as_bytes()).unwrap();
+            }
+            archive.finish().unwrap();
+        }
+        bytes
+    }
+
+    /// Both parsers (the whole-part one and the streamed cursor) must agree.
+    fn parse_both(body: &str, header_body: &str) -> Vec<Document> {
+        let data = build(body, header_body);
+        [
+            parse as fn(&mut Zip) -> Result<Document, String>,
+            parse_streamed,
+        ]
+        .into_iter()
+        .map(|parser| {
+            let mut zip = open_zip(data.clone()).expect("test package opens");
+            zip.run_operation("character-unit-indents", parser)
+                .expect("parses")
+        })
+        .collect()
+    }
+
+    fn indents(document: &Document) -> Vec<(f64, f64, f64)> {
+        document
+            .body
+            .iter()
+            .filter_map(|element| match element {
+                BodyElement::Paragraph(p) => Some((p.indent_left, p.indent_first, p.indent_right)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn close(actual: (f64, f64, f64), expected: (f64, f64, f64)) {
+        let ok = (actual.0 - expected.0).abs() < 1e-9
+            && (actual.1 - expected.1).abs() < 1e-9
+            && (actual.2 - expected.2).abs() < 1e-9;
+        assert!(ok, "indents {actual:?}, expected {expected:?}");
+    }
+
+    const GRID: &str =
+        r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="-3426"/>"#;
+
+    #[test]
+    fn first_line_and_hanging_cells_follow_the_first_character_plus_the_grid_delta() {
+        let delta = -3426.0 / 4096.0;
+        for document in parse_both(
+            &format!(
+                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:hangingChars="50" w:firstLineChars="300"/></w:pPr></w:p>
+                <w:sectPr>{GRID}</w:sectPr>"#
+            ),
+            "",
+        ) {
+            let got = indents(&document);
+            // The 9pt first character, not the 12pt mark.
+            close(got[0], (0.0, 9.0 + delta, 0.0));
+            // An empty paragraph: its mark (the Big style's 14pt).
+            // hangingChars wins over firstLineChars and places the start edge.
+            close(got[1], (0.5 * (14.0 + delta), -0.5 * (14.0 + delta), 0.0));
+        }
+    }
+
+    #[test]
+    fn start_and_end_cells_follow_the_normal_size_and_a_start_indent_holds_the_hanging_width() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:leftChars="200" w:rightChars="150"/></w:pPr></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:startChars="100" w:hangingChars="100" w:left="999" w:hanging="999"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="100" w:hanging="360"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            close(got[0], (20.0, 0.0, 15.0));
+            close(got[1], (10.0 + 14.0, -14.0, 0.0));
+            close(got[2], (10.0 + 18.0, -18.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_zero_character_indent_cancels_the_inherited_one_and_a_nonzero_one_beats_points() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Indented"/><w:ind w:left="720" w:firstLine="0"/></w:pPr></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Indented"/><w:ind w:leftChars="0" w:left="720" w:firstLineChars="0" w:firstLine="240"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="0" w:left="360"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            // MS-OI29500 note b: the style's character indents beat the direct points.
+            close(got[0], (10.0, 20.0, 0.0));
+            // Note a: an authored zero cancels them, and the points apply.
+            close(got[1], (36.0, 12.0, 0.0));
+            close(got[2], (18.0, 0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn each_section_and_its_header_use_their_own_character_grid() {
+        let delta = -3426.0 / 4096.0;
+        for document in parse_both(
+            &format!(
+                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>
+                <w:p><w:pPr><w:ind w:firstLineChars="100"/><w:sectPr><w:headerReference w:type="default" r:id="rHeader"/>{GRID}</w:sectPr></w:pPr></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p></w:tc></w:tr></w:tbl>
+                <w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>
+                <w:sectPr><w:docGrid w:type="lines" w:linePitch="360" w:charSpace="4096"/></w:sectPr>"#
+            ),
+            r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>"#,
+        ) {
+            let got = indents(&document);
+            close(got[0], (0.0, 10.0 + delta, 0.0));
+            close(got[1], (0.0, 10.0 + delta, 0.0));
+            // A lines grid has no character cells: charSpace does not apply.
+            close(got[2], (0.0, 10.0, 0.0));
+            let cell = document.body.iter().find_map(|element| match element {
+                BodyElement::Table(table) => match &table.rows[0].cells[0].content[0] {
+                    CellElement::Paragraph(p) => Some(p.indent_first),
+                    _ => None,
+                },
+                _ => None,
+            });
+            assert_eq!(cell, Some(10.0), "a table in the last section");
+            let section_break = document.body.iter().find_map(|element| match element {
+                BodyElement::SectionBreak { headers, .. } => headers.default.as_ref(),
+                _ => None,
+            });
+            let header = section_break.expect("first section header");
+            let BodyElement::Paragraph(p) = &header.body[0] else {
+                panic!("header paragraph")
+            };
+            assert!(
+                (p.indent_first - (10.0 + delta)).abs() < 1e-9,
+                "{}",
+                p.indent_first
+            );
+        }
+    }
+
+    #[test]
+    fn a_hanging_in_character_units_places_the_start_edge_without_left_chars() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:ind w:left="31680" w:hangingChars="400" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="100" w:left="31680" w:hangingChars="1100" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:left="720" w:firstLineChars="100"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            close(got[0], (40.0, -40.0, 0.0));
+            close(got[1], (10.0 + 110.0, -110.0, 0.0));
+            // A first-line (not hanging) character indent leaves w:left alone.
+            close(got[2], (36.0, 10.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_numbering_level_cancels_the_style_character_indent_at_its_layer() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Indented"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            // Direct numbering: the level (leftChars 0, left 21pt, hanging
+            // 21pt) is above the style's leftChars 100 / firstLineChars 200
+            // on the start axis; the style's first-line characters still
+            // beat the level's point hanging (MS-OI29500 note b).
+            let got = indents(&document);
+            close(got[0], (21.0, 20.0, 0.0));
+        }
     }
 }
