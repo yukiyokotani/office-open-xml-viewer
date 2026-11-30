@@ -217,9 +217,10 @@ describe('canonical body producer', () => {
   // The column-break case only checks that an authored break opens no
   // automatic column start; it is not a Word measurement.
   it.each([
-    { kind: 'automatic overflow', columnBreak: false, expectedTopPt: 10 },
-    { kind: 'authored column break', columnBreak: true, expectedTopPt: 16 },
-  ])('suppresses column-top spacing only after $kind', ({ columnBreak, expectedTopPt }) => {
+    { kind: 'automatic overflow', columnBreak: false, keepNext: false, expectedTopPt: 10 },
+    { kind: 'automatic overflow of a keep-with-next set', columnBreak: false, keepNext: true, expectedTopPt: 10 },
+    { kind: 'authored column break', columnBreak: true, keepNext: false, expectedTopPt: 16 },
+  ])('suppresses column-top spacing only after $kind', ({ columnBreak, keepNext, expectedTopPt }) => {
     const twoColumnSection: SectionLayoutContext = {
       ...section,
       columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
@@ -268,7 +269,7 @@ describe('canonical body producer', () => {
       kind: 'body-block' as const,
       block: {
         kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
-        keepLines: false, keepNext: false, widowControl: true,
+        keepLines: false, keepNext: keepNext && index === 5, widowControl: true,
         spaceBeforePt: index === 5 ? 6 : 0, spaceAfterPt: 0,
         contextualSpacing: false, styleId: null, onlyTextualContent: true,
       },
@@ -284,6 +285,7 @@ describe('canonical body producer', () => {
             origin: 'authored' as const, sameSourceParagraphAsPrevious: false }]
           : []),
         block(5),
+        ...(keepNext ? [block(6)] : []),
       ],
     } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
 
