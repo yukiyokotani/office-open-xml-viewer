@@ -1796,10 +1796,12 @@ function* paginateBodyPassSteps(
       throw error;
     }
   };
-  // Reserved continuation notice (ECMA-376 §17.18.33). The story
-  // is acquired through the ordinary story contract only when a fragment
-  // actually continues; its definition is shared, its occurrence page-owned.
-  const continuationNotice = input.noteLayoutSettings?.reservedSeparatorRoles?.footnote?.continuationNotice;
+  // Continuation notice (ECMA-376 §17.18.33): a producer's reserved story or
+  // the ordinary DOCX footnote story. The story is acquired through the
+  // ordinary story contract only when a fragment actually continues; its
+  // definition is shared, its occurrence page-owned.
+  const continuationNotice = input.noteLayoutSettings?.reservedSeparatorRoles?.footnote?.continuationNotice
+    ?? input.noteLayoutSettings?.footnoteContinuationNotice;
   const continuationNoticeFor = (
     location: BodyAcquisitionLocation,
     inlineExtentPt: number,

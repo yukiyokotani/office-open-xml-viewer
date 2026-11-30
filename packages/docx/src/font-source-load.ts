@@ -116,6 +116,7 @@ function docxSynthesizedPaint(doc: DocxDocumentModel): 'all' | { texts: string[]
     ...selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator') ?? [],
     ...selectedNoteSeparatorStory(settings, 'endnote', 'separator') ?? [],
     ...selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator') ?? [],
+    ...settings?.footnoteContinuationNoticeStory ?? [],
   ]) {
     for (const run of paragraph.runs ?? []) {
       if (run.type === 'text') {

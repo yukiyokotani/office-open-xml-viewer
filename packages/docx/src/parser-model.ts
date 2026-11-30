@@ -388,6 +388,9 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     footnoteContinuationSeparatorStory?: DocParagraph[];
     endnoteSeparatorStory?: DocParagraph[];
     endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Ordinary DOCX producer only: the footnote continuationNotice story's
+     * paragraphs (§17.18.33). */
+    footnoteContinuationNoticeStory?: DocParagraph[];
     /** Earlier parser wire supplied a single effective paragraph per role. */
     footnoteSeparatorParagraph?: DocParagraph;
     footnoteContinuationSeparatorParagraph?: DocParagraph;
@@ -461,6 +464,7 @@ export interface DocumentNoteLayoutSettingsInput {
   readonly footnoteContinuationUsesSeparator?: true;
   readonly footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
+  readonly footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
   readonly reservedSeparators?: ReservedNoteSeparatorsInput;
 }
 
@@ -668,6 +672,12 @@ function documentNoteLayoutSettingsInput(
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
     ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
+    ...(settings?.footnoteContinuationNoticeStory?.length ? {
+      // A standalone story: automatic spacing resolves as for any paragraph.
+      footnoteContinuationNoticeParagraphs: settings.footnoteContinuationNoticeStory.map((paragraph) =>
+        paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true ? paragraph
+          : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true) }),
+    } : {}),
     // Closed tags only here; the source-model adapter validates the complete
     // shape and normalizes these facts into canonical reserved stories.
     ...reservedNoteSeparatorsInput(settings?.reservedSeparators, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),

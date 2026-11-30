@@ -378,6 +378,7 @@ function* selectedSeparatorUsages(
     ...selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator') ?? [],
     ...selectedNoteSeparatorStory(settings, 'endnote', 'separator') ?? [],
     ...selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator') ?? [],
+    ...settings?.footnoteContinuationNoticeStory ?? [],
   ]) {
     const runs = (paragraph.runs ?? []).map((run) => isNoteSeparatorMarkerRun(run) ? { ...run, text: '\u200b' } : run);
     yield* paragraphUsages({ ...paragraph, runs } as DocParagraph, collection);

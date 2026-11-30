@@ -8,6 +8,7 @@ import {
   normalizeInternalDocumentModel,
   normalizeOwnedInternalDocumentModel,
   documentTypographySettingsInput,
+  paragraphAcquisitionInput,
   reservedNoteSeparatorParagraphAcquisitionInput,
   selectedNoteSeparatorParagraphAcquisitionInput,
   tableSourceAcquisitionInput,
@@ -23,10 +24,15 @@ import { pageBackgroundStorySource } from './layout/page-background.js';
 import type {
   BodyLayoutInput,
   ReservedNoteSeparatorRolesInput,
+  SelectedNoteContinuationNoticeInput,
   SelectedNoteSeparatorDefinitionsInput,
 } from './layout/body-layout-input.js';
 import { normalizeReservedNoteSeparators } from './layout/reserved-note-separators.js';
-import { normalizeSelectedNoteSeparators, selectedNoteSeparatorSource } from './layout/selected-note-separators.js';
+import {
+  normalizeSelectedNoteSeparators,
+  selectedContinuationNoticeSource,
+  selectedNoteSeparatorSource,
+} from './layout/selected-note-separators.js';
 import {
   sealLayoutSourceStore,
   type LayoutSourceStore,
@@ -427,12 +433,15 @@ function withCanonicalNoteSeparators(
   roles: ReservedNoteSeparatorRolesInput | undefined,
   stories: SelectedNoteSeparatorDefinitionsInput | undefined,
   endnoteStories: SelectedNoteSeparatorDefinitionsInput | undefined,
+  continuationNotice: SelectedNoteContinuationNoticeInput | undefined,
 ): BodyLayoutInput {
   const settings = input.noteLayoutSettings;
   if (settings?.reservedSeparators === undefined && settings?.footnoteSeparatorParagraphs === undefined
-    && settings?.endnoteSeparatorParagraphs === undefined) return input;
+    && settings?.endnoteSeparatorParagraphs === undefined
+    && settings?.footnoteContinuationNoticeParagraphs === undefined) return input;
   const { reservedSeparators: _reservedWire, footnoteSeparatorParagraphs: _storyWire,
-    endnoteSeparatorParagraphs: _endnoteWire, ...retained } = settings;
+    endnoteSeparatorParagraphs: _endnoteWire, footnoteContinuationNoticeParagraphs: _noticeWire,
+    ...retained } = settings;
   return {
     ...input,
     noteLayoutSettings: {
@@ -440,6 +449,7 @@ function withCanonicalNoteSeparators(
       ...(roles ? { reservedSeparatorRoles: roles } : {}),
       ...(stories ? { footnoteSeparatorStories: stories } : {}),
       ...(endnoteStories ? { endnoteSeparatorStories: endnoteStories } : {}),
+      ...(continuationNotice ? { footnoteContinuationNotice: continuationNotice } : {}),
     },
   };
 }
@@ -532,6 +542,11 @@ function buildLayoutSourceModelAdapter(
       });
     });
   });
+  separatorResourceParagraphs.push(...(separatorSettings?.footnoteContinuationNoticeParagraphs ?? [])
+    .map((paragraph, index) => ({
+      source: selectedContinuationNoticeSource([index]),
+      runs: (paragraph.runs ?? []) as unknown as readonly DocRun[],
+    })));
   const resources = projectDocumentSnapshotResources(
     privateDocument,
     privateProjections,
@@ -559,6 +574,10 @@ function buildLayoutSourceModelAdapter(
     : [paragraphs.separator, paragraphs.continuationSeparator].flatMap((story) =>
       // Story paragraphs are bare paragraph records (no block tag).
       story === undefined ? [] : [story.map((paragraph) => ({ ...paragraph, type: 'paragraph' }) as unknown as BodyElement)]));
+  const noticeStory = bodyLayoutInput.noteLayoutSettings?.footnoteContinuationNoticeParagraphs;
+  if (noticeStory) {
+    separatorStories.push(noticeStory.map((paragraph) => ({ ...paragraph, type: 'paragraph' }) as unknown as BodyElement));
+  }
   const hasPaginationFields = paginatedFlowHasPaginationDependentFields(
     privateDocument.body,
     footnotes,
@@ -699,10 +718,32 @@ function buildLayoutSourceModelAdapter(
     selectedNoteSeparatorParagraphAcquisitionInput,
     'endnote',
   );
+  // The ordinary DOCX footnote continuation notice (§17.18.33): its
+  // paragraphs as authored, under their own selected root. A producer's
+  // reserved notice and this one are never both retained.
+  const noticeParagraphs = settings?.footnoteContinuationNoticeParagraphs;
+  if (reservedSeparators?.roles.footnote && noticeParagraphs !== undefined) {
+    throw new Error('Native and DOCX footnote continuation notices cannot both be retained');
+  }
+  const continuationNotice: SelectedNoteContinuationNoticeInput | undefined = noticeParagraphs?.length
+    ? Object.freeze({
+        role: 'continuationNotice' as const,
+        root: selectedContinuationNoticeSource(),
+        paragraph: Object.freeze({ source: selectedContinuationNoticeSource([0]), hidden: false as const }),
+        paragraphCount: noticeParagraphs.length,
+      })
+    : undefined;
   const reservedNoteStories = [
     ...(reservedSeparators?.stories ?? []),
     ...(selectedSeparators?.stories ?? []),
     ...(selectedEndnoteSeparators?.stories ?? []),
+    ...(continuationNotice ? [Object.freeze({
+      source: continuationNotice.root,
+      body: Object.freeze(noticeParagraphs!.map((paragraph, index) => paragraphAcquisitionInput(
+        { ...(paragraph as unknown as DocParagraph), type: 'paragraph' } as never,
+        selectedContinuationNoticeSource([index]),
+      ))),
+    })] : []),
   ].map(({ source, body }) => {
     body.forEach((retained, index) => {
       const paragraphSource: SourceRef = { ...source, path: [index] };
@@ -813,7 +854,7 @@ function buildLayoutSourceModelAdapter(
   const source = sealLayoutSourceStore({
     bodyLayoutInput: withCanonicalNoteSeparators(
       bodyLayoutInput, reservedSeparators?.roles, selectedSeparators?.definitions,
-      selectedEndnoteSeparators?.definitions,
+      selectedEndnoteSeparators?.definitions, continuationNotice,
     ),
     blockRepository: {
       body: canonicalDocument.body as unknown as readonly LayoutStoryBlock[],
