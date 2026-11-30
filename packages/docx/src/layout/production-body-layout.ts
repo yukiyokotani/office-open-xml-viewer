@@ -2281,14 +2281,13 @@ function keptLeadFacts(
   const slice = completes ? layout : sliceParagraphLayout(layout, {
     lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
   });
-  const lastLine = slice.lines.at(-1)!;
   const extentPt = libreOfficeProportionalLineAdmissionExtentPt(slice, completes
     ? wordFinalParagraphAdmissionExtentPt({
         advancePt: layout.advancePt,
         retainedSpaceAfterPt: layout.spacing.afterPt,
         authoredSpaceAfterPt: element.spaceAfter ?? 0,
       })
-    : lastLine.bounds.yPt + lastLine.advancePt - slice.flowBounds.yPt);
+    : slice.advancePt);
   return {
     keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
     keptLeadParagraph: slice,
