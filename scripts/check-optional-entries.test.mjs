@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { checkLegacySource, checkOptionalRenderer, OPTIONAL_RENDERERS } from './check-optional-entries.mjs';
+import { checkLazyRenderer, checkLegacySource, checkOptionalRenderer, LAZY_RENDERERS, OPTIONAL_RENDERERS } from './check-optional-entries.mjs';
 
 function fixture(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'ooxml-optional-entries-'));
@@ -207,4 +207,46 @@ test('legacy sources: every leak of a reader is rejected', async (t) => {
   for (const [name, overrides, expected] of cases) {
     await assert.rejects(checkLegacy('doc', fixture(t, legacyDist(overrides))), expected, name);
   }
+});
+
+function lazyChartDist(overrides = {}) {
+  const { marker } = LAZY_RENDERERS['classic-chart'];
+  return {
+    ...defaultEntries,
+    'dist/docx.mjs': "import './shared.js';\nexport const load = () => import('./classic-chart-module-a1.js');\n",
+    'dist/xlsx.mjs': "import './shared.js';\nexport const load = () => import('./classic-chart-module-a1.js');\n",
+    'dist/pptx.mjs': "import './shared.js';\nexport const load = () => import('./classic-chart-module-a1.js');\n",
+    'dist/node.mjs': "export const load = () => import('./classic-chart-module-a1.js');\n",
+    'dist/classic-chart-module-a1.js': "export { renderChart, collectChartImageFillUsagesForCharts, chartImageFillStoreLookup } from './chart-impl.js';\n",
+    'dist/chart-impl.js': `// optional-renderer: ${marker}\nexport function renderChart() {}\nexport function collectChartImageFillUsagesForCharts() {}\nexport function chartImageFillStoreLookup() {}\n`,
+    ...overrides,
+  };
+}
+
+const checkLazy = (root) => checkLazyRenderer('classic-chart', { distDir: join(root, 'dist') });
+
+test('classic-chart: a chunk loaded only by import() passes', async (t) => {
+  assert.match(await checkLazy(fixture(t, lazyChartDist())), /bundle boundary verified/);
+});
+
+test('classic-chart: an entry that statically reaches the renderer fails', async (t) => {
+  for (const entry of ['index', 'docx', 'xlsx', 'pptx', 'node']) {
+    const root = fixture(t, lazyChartDist({
+      [`dist/${entry}.mjs`]: "import './chart-impl.js';\nexport const load = () => import('./classic-chart-module-a1.js');\n",
+    }));
+    await assert.rejects(checkLazy(root), new RegExp(`${entry}\\.mjs unexpectedly reaches`));
+  }
+});
+
+test('classic-chart: a format entry that never loads the chunk fails', async (t) => {
+  const root = fixture(t, lazyChartDist({ 'dist/pptx.mjs': "import './shared.js';\n" }));
+  await assert.rejects(checkLazy(root), /pptx\.mjs does not import the classic chart chunk/);
+});
+
+test('classic-chart: a missing or duplicated chunk fails', async (t) => {
+  const missing = lazyChartDist();
+  delete missing['dist/classic-chart-module-a1.js'];
+  await assert.rejects(checkLazy(fixture(t, missing)), /expected one classic chart chunk, found 0/);
+  const duplicated = lazyChartDist({ 'dist/classic-chart-module-b2.js': 'export {};\n' });
+  await assert.rejects(checkLazy(fixture(t, duplicated)), /expected one classic chart chunk, found 2/);
 });

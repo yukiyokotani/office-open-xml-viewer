@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
 import { prefetchImages, decodeImageSource, renderWorksheetViewport } from './render-orchestrator';
 import type { Worksheet, ParsedWorkbook, ImageAnchor } from './types';
 import {
@@ -17,6 +17,12 @@ import { isOptionalImageUnavailable } from './internal/optional-image-fallback.j
 import { captureInitialAnchorSizes, bindInitialAnchorSizes } from './internal/initial-anchor-sizes.js';
 import { getGridGeometryForWorksheet } from './renderer.js';
 import { GridGeometry } from './internal/grid-geometry.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 /**
  * The render orchestrator decodes embedded images lazily by zip path:

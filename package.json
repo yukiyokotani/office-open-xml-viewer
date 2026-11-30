@@ -141,6 +141,7 @@
     "check:optional-region-map": "node scripts/check-optional-entries.mjs region-map dist",
     "check:optional-chart-ex": "node scripts/check-optional-entries.mjs chart-ex dist",
     "check:optional-tiff": "node scripts/check-optional-entries.mjs tiff dist",
+    "check:lazy-classic-chart": "node scripts/check-optional-entries.mjs classic-chart dist",
     "check:font-source-tree-shaking": "node scripts/check-font-source-tree-shaking.mjs dist",
     "check:optional-legacy-doc": "node scripts/check-optional-entries.mjs doc packages/legacy-office/dist",
     "check:optional-legacy-ppt": "node scripts/check-optional-entries.mjs ppt packages/legacy-office/dist",

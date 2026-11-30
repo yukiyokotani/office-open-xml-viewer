@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { ChartModel } from '@silurus/ooxml-core';
 import { OFFICE_FONT_SUBSTITUTIONS } from '@silurus/ooxml-core/internal/font-sources';
 import { renderViewport } from './renderer.js';
 import { XlsxFontDemand } from './font-source-load.js';
 import type { ParsedWorkbook, Styles, Worksheet, XlsxLoadedFontSources } from './types.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 // Charts demand the faces they name and paint through the same loaded
 // substitution map as cell text (LoadOptions.fonts).

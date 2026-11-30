@@ -1,6 +1,6 @@
 import { acquireCanvasGlyphContours } from '../native-glyph-contours.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { type CjkLang } from '@silurus/ooxml-core';
+import { type CjkLang, preloadClassicChartRenderer } from '@silurus/ooxml-core';
 import {
   fontFamilyKey,
   type FontSubstitution,
@@ -590,6 +590,12 @@ export function createProductionLayoutServices(
     services,
     source.paintResources,
   );
+  // The document's charts are known now, before layout: start loading the
+  // lazily loaded chart renderer so the first page that paints one does not
+  // wait for it (core classic-chart-runtime).
+  if (source.paintResources.descriptors.some((descriptor) => descriptor.kind === 'chart')) {
+    preloadClassicChartRenderer();
+  }
   attachVerticalGlyphMeasurementService(services, options.verticalGlyphMeasurement);
   return services;
 }

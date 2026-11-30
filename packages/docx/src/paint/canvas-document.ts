@@ -18,6 +18,7 @@ import {
   chartImageFillUsageSize,
   collectChartImageFillUsages,
   collectChartImageFillUsagesForCharts,
+  ensureClassicChartRenderer,
   getCachedSvgImageByPath,
   preferVectorBlip,
 } from '@silurus/ooxml-core';
@@ -188,6 +189,14 @@ export async function renderSelectedDocumentPage<TTextRun>(
         return descriptor;
       })
     : options.registry.descriptors;
+  // The chart renderer is a lazily loaded chunk (core classic-chart-runtime);
+  // a page that holds a chart waits for it before anything below plans or
+  // paints the chart. Later renders of this canvas supersede this one, as
+  // after any other wait.
+  if (descriptors.some((descriptor) => descriptor.kind === 'chart')) {
+    const chartRenderer = ensureClassicChartRenderer();
+    if (chartRenderer) await chartRenderer;
+  }
   const hasDecodedImages = descriptors.some(
     descriptor => descriptor.kind === 'image'
       || descriptor.kind === 'picture-bullet'

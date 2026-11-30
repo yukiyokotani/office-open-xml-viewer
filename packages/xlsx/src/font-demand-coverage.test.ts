@@ -11,6 +11,12 @@ import { SYMBOL_ENCODED, symbolRealm } from './test-support/symbol-realm.js';
 import { metafileDemandScalars } from '@silurus/ooxml-core/internal/metafile-font-demand';
 import { storedZip } from '@silurus/ooxml-core/testing';
 import { emfTextFixture, metafilePaintedTexts, wmfFixture, wmfRecords } from '@silurus/ooxml-core/testing/metafile-paint';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 // Design §6 invariant: finite XLSX scalar demand is a superset of every scalar
 // the renderer measures or paints. A scalar outside the demand belongs to a
