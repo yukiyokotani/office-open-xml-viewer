@@ -488,7 +488,7 @@ describe('v0.91.0 release note', () => {
     const text = JSON.stringify(announcement);
     expect(text).toContain('regionalFormat');
     expect(text).toContain("regionalFormat: 'en-US'");
-    expect(text).toContain('No public option or method is removed or renamed');
+    expect(text).toContain('Apart from the deprecated `useGoogleFonts` option, no public option or method is removed or renamed');
     expect(text).not.toMatch(/\b(?:KB|KiB|MiB)\b|\bgzip\b/);
     expect(text).not.toMatch(/private\/|sample-\d+/i);
     expect(announcement?.sections.flatMap((section) => section.links ?? []).map(({ href }) => href)).toContain('/bundle-size');
