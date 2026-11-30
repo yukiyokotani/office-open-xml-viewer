@@ -27,8 +27,10 @@ viewers.
    PR ([documentation](docs/workflow/documentation.md)).
 2. A browser library cannot carry Office's fonts, so its rendering never
    matches Office exactly, and exact match is not the goal. Aim for
-   reasonable rendering whose layout does not break
-   ([core beliefs](docs/design-docs/core-beliefs.md)).
+   reasonable rendering whose layout does not break. Accept a difference only
+   when a font or web platform limit explains it; investigate the library's
+   own fallbacks and approximations, weighing a fix against bundle size and
+   layout time ([core beliefs](docs/design-docs/core-beliefs.md)).
 3. Be specification-first: consult the local `spec/` symlink (ECMA-376 /
    ISO-29500, then the Microsoft extension notes) before implementing OOXML
    behavior. No heuristics fitted to one sample or one font.
