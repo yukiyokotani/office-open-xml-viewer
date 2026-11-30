@@ -220,7 +220,8 @@ type SelfVrtCorpus = 'demo' | 'corpus' | 'private';
 
 // `query` holds the fixture parameters after the page index: the demo and
 // private corpora render at 612 px; the public specimens are A4 (595 pt) and
-// load their Roboto / Noto Sans JP faces offline (?fonts=corpus).
+// load their Noto Sans, Noto Sans JP, Noto Sans Arabic and Noto Sans Hebrew
+// faces offline (?fonts=corpus).
 function describeSelfRegression(
   title: string,
   corpus: SelfVrtCorpus,

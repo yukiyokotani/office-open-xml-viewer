@@ -234,7 +234,8 @@ type FastTierSelection = {
 };
 
 // `query` holds extra fixture parameters (the public specimens load their
-// Roboto / Noto Sans JP faces offline with ?fonts=corpus). `selection` limits
+// Noto Sans, Noto Sans JP, Noto Sans Arabic and Noto Sans Hebrew faces
+// offline with ?fonts=corpus). `selection` limits
 // a `private-fast` run to the selected slides; a file without any is skipped.
 function describeSelfRegression(
   title: string,

@@ -47,11 +47,6 @@ function specimenChanges(source, revision) {
   return changes;
 }
 
-/** Create a detached worktree of the checkout `source` at `base` in the new
- * directory `destination` and write into it the specimens that `source`'s
- * working tree adds or modifies relative to `base`. Returns the worktree's
- * real path and the copied repository paths. If the checkout or a write
- * fails, the worktree this call registered is removed again. */
 // Canonical form of a path that may not exist yet: the deepest existing
 // ancestor resolved, the missing components appended (Git records this form).
 function canonicalPath(path) {
@@ -79,6 +74,11 @@ function isInside(path, root) {
   }
 }
 
+/** Create a detached worktree of the checkout `source` at `base` in the new
+ * directory `destination` and write into it the specimens that `source`'s
+ * working tree adds or modifies relative to `base`. Returns the worktree's
+ * real path and the copied repository paths. If the checkout or a write
+ * fails, the worktree this call registered is removed again. */
 export function createBaselineWorktree({ source, destination: requested, base }) {
   assertPosixHost();
   // A `..` component is resolved lexically by path.resolve but through

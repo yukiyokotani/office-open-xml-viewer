@@ -1943,6 +1943,96 @@ describe('playEmf — clip rectangles and regions', () => {
     run([region(2, [[0, 0, 10, 10]])], (r) => reported.push(...r));
     expect(reported).toEqual(['EMR_EXTSELECTCLIPRGN (mode 2)']);
   });
+
+  // Clip replay is budgeted: a canvas clip cannot be moved or popped region
+  // by region, so each rebuild re-traces the whole intersection.
+  describe('clip replay budget', () => {
+    const OFFSETCLIPRGN = 26;
+    const CLIP_BUDGET = 4 * (0x200000 + 0x10000);
+    /** A ctx that only counts the calls made on it. */
+    function countingCtx() {
+      const counter = { calls: 0 };
+      const props: Record<PropertyKey, unknown> = {};
+      const noop = () => {
+        counter.calls++;
+      };
+      const ctx = new Proxy(props, {
+        get: (t, k) => (k in t ? t[k] : noop),
+        set: (t, k, v) => {
+          t[k] = v;
+          return true;
+        },
+      });
+      return { ctx: ctx as unknown as CanvasRenderingContext2D, counter };
+    }
+    const regionRecord = (mode: number, rects: number) =>
+      record(EXTSELECTCLIPRGN, (w) => {
+        w.u32(32 + rects * 16).u32(mode);
+        w.u32(32).u32(1).u32(rects).u32(rects * 16).i32(0).i32(0).i32(100).i32(100);
+        for (let i = 0; i < rects; i++) w.i32(i % 100).i32(0).i32((i % 100) + 1).i32(100);
+      });
+    const play = (records: Uint8Array[]) => {
+      const m = countingCtx();
+      const file = concat(emfHeader(), ...records, record(EMR.EOF, () => {}));
+      const start = performance.now();
+      let error: unknown;
+      let ok: boolean | undefined;
+      try {
+        ok = playEmf(file, m.ctx, 100, 100);
+      } catch (e) {
+        error = e;
+      }
+      return { ok, error, calls: m.counter.calls, ms: performance.now() - start };
+    };
+
+    it('rejects a maximal region offset over and over, quickly', () => {
+      const offset = record(OFFSETCLIPRGN, (w) => w.i32(1).i32(1));
+      const r = play([regionRecord(1, 0x10000), ...Array.from({ length: 0x10000 }, () => offset)]);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-path-commands', limit: CLIP_BUDGET,
+      }));
+      expect(r.calls).toBeLessThanOrEqual(CLIP_BUDGET + 0x20000);
+      expect(r.ms).toBeLessThan(5000);
+    });
+
+    it('rejects SAVEDC / INTERSECTCLIPRECT / RESTOREDC over a deep clip instead of quadratic work', () => {
+      const n = 3000;
+      const intersect = rect(INTERSECTCLIPRECT, 0, 0, 100, 100);
+      const records = Array.from({ length: n }, () => intersect);
+      const save = record(EMR.SAVEDC, () => {});
+      const restore = record(EMR.RESTOREDC, (w) => w.i32(-1));
+      for (let i = 0; i < n; i++) records.push(save, intersect, restore);
+      const r = play(records);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-path-commands', limit: CLIP_BUDGET,
+      }));
+      expect(r.calls).toBeLessThanOrEqual(CLIP_BUDGET + 0x20000);
+      expect(r.ms).toBeLessThan(5000);
+    });
+
+    it('caps the number of regions in the clip intersection', () => {
+      const r = play([regionRecord(4, 0x10000), regionRecord(4, 0x10000), rect(INTERSECTCLIPRECT, 0, 0, 50, 50)]);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-record-polygons', limit: 0x20000, observed: 0x20001,
+      }));
+    });
+
+    it('plays an ordinary clip-heavy metafile within the budget', () => {
+      // BLACK_BRUSH, so each polygon paints.
+      const records: Uint8Array[] = [record(EMR.SELECTOBJECT, (w) => w.u32(0x80000004)), regionRecord(1, 1000)];
+      for (let i = 0; i < 200; i++) {
+        records.push(
+          record(EMR.SAVEDC, () => {}), rect(INTERSECTCLIPRECT, i % 50, 0, 100, 100),
+          record(OFFSETCLIPRGN, (w) => w.i32(1).i32(0)),
+          record(EMR.POLYGON16, (w) => w.i32(0).i32(0).i32(10).i32(10).u32(3).i16(0).i16(0).i16(40).i16(0).i16(0).i16(40)),
+          record(EMR.RESTOREDC, (w) => w.i32(-1)),
+        );
+      }
+      const r = play(records);
+      expect(r.error).toBeUndefined();
+      expect(r.ok).toBe(true);
+    });
+  });
 });
 
 describe('playEmf — clip records inside an open path bracket ([MS-EMF] 2.3.2, 2.3.10)', () => {

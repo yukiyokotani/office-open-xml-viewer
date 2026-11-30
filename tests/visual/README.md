@@ -38,7 +38,7 @@ whitespace. The document manifest lists it with its SHA-256, under the same
 rules as an image: a missing, changed, unlisted or symlinked record fails the
 run. The items rendered before the failure are captured and compared as usual.
 The comparison passes when the candidate fails at the same item with the same
-message. A changed message, a failure at another item, a failure where the
+message, after the same reported item count and the same captured items. A changed message, a failure at another item, a failure where the
 baseline rendered and a render where the baseline failed are reported as
 differences, with both outcomes, to be adjudicated like any other.
 
@@ -93,10 +93,11 @@ the manifests bind every input by SHA-256 (threat model above), so a
 forgotten, renamed or stale copy fails the comparison. When the baseline
 revision's harness differs from this one (always when its `private-corpus.mjs`
 has no `routeSelfVrtInput`: it would write manifests without the `input`
-record), also copy `tests/visual/private-corpus.mjs`,
-`tests/visual/checked-read.mjs`, `tests/visual/corpus-features.mjs` and
-`packages/*/tests/visual/visual.spec.ts` and set
-`VRT_ALLOW_HARNESS_CHANGES=1` for both runs (harness bootstrap above).
+record), also copy every VRT harness file that differs (the allowlist `VRT_HARNESS_PATHS`
+in `tests/visual/private-corpus.mjs`: the package manifests, Playwright configs,
+fixtures and specs, the harness modules and `pnpm-lock.yaml`), then run
+`pnpm install` and set `VRT_ALLOW_HARNESS_CHANGES=1` for both runs (harness
+bootstrap above).
 
 ## Fast private tier (PPTX/XLSX)
 
