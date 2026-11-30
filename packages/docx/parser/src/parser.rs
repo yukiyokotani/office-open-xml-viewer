@@ -1891,10 +1891,15 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         }
     }
 
-    let section_character_deltas = body_children_with_cover_breaks(body_node)
+    // The sectPr of every body section, in body order (one scan for the
+    // character grids below and the note numbering after the body).
+    let body_section_properties: Vec<_> = body_children_with_cover_breaks(body_node)
         .into_iter()
         .filter_map(|(block, _)| body_block_section_properties(block))
-        .map(|sect_pr| section_character_grid_delta_pt(Some(sect_pr)))
+        .collect();
+    let section_character_deltas = body_section_properties
+        .iter()
+        .map(|sect_pr| section_character_grid_delta_pt(Some(*sect_pr)))
         .collect();
     let (body, diagnostics) = parse_body_elements_with_diagnostics(
         body_node,
@@ -1943,9 +1948,8 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     let mut environment = environment;
     attach_section_note_numbering(
         &mut environment.note_layout_settings,
-        body_children_with_cover_breaks(body_node)
+        body_section_properties
             .into_iter()
-            .filter_map(|(block, _)| body_block_section_properties(block))
             .map(section_note_numbering_wire)
             .collect(),
     );
@@ -2363,10 +2367,20 @@ fn finish_document(
     // Notes, comments and separator stories are parsed here, after the body:
     // their character-unit indents (`resolve_character_unit_indents`) use the
     // final section's character grid.
-    let delta = character_grid_delta_pt(section.doc_grid_type.as_deref(), section.doc_grid_char_space);
+    let delta = character_grid_delta_pt(
+        section.doc_grid_type.as_deref(),
+        section.doc_grid_char_space,
+    );
     with_character_grid_delta(delta, || {
         finish_document_in_final_section(
-            zip, environment, section, body, headers, footers, revisions, diagnostics,
+            zip,
+            environment,
+            section,
+            body,
+            headers,
+            footers,
+            revisions,
+            diagnostics,
         )
     })
 }
@@ -7863,9 +7877,11 @@ fn parse_paragraph_cond_at_depth(
 
 thread_local! {
     /// §17.6.5 character-grid delta (charSpace / 4096 pt) of the section whose
-    /// story is being parsed; `None` outside any section scope (comments).
-    /// Set by `with_character_grid_delta` around each main-body block, each
-    /// section's header/footer stories, and the notes parsed after the body.
+    /// story is being parsed; `None` (no delta) outside any scope. Set by
+    /// `with_character_grid_delta` around each main-body block and each
+    /// section's header/footer stories; the notes, comments and separator
+    /// stories parsed after the body take the final section's (a note in an
+    /// earlier section with another character grid is not distinguished).
     static ACTIVE_CHARACTER_GRID_DELTA: std::cell::Cell<Option<f64>> =
         const { std::cell::Cell::new(None) };
 }
@@ -7900,6 +7916,14 @@ fn section_character_grid_delta_pt(sect_pr: Option<roxmltree::Node>) -> f64 {
     )
 }
 
+/// The size of a paragraph's first character: its first text run with text.
+fn first_character_font_size_pt(runs: &[DocRun]) -> Option<f64> {
+    runs.iter().find_map(|run| match run {
+        DocRun::Text(text) if !text.text.is_empty() => Some(text.font_size),
+        _ => None,
+    })
+}
+
 /// ECMA-376 §17.3.1.12 character-unit indents. The standard does not define
 /// the character unit; MS-OI29500 (notes a and b on §17.3.1.12) says a
 /// non-zero character indent anywhere in the style hierarchy overrides the
@@ -7911,18 +7935,20 @@ fn section_character_grid_delta_pt(sect_pr: Option<roxmltree::Node>) -> f64 {
 /// Which font size is library evidence from the point companions Word writes
 /// beside every character indent (`w:firstLine` beside `w:firstLineChars`),
 /// over the private Word corpus (325 companions): the first-line and hanging
-/// axes follow the paragraph mark's size (221 of 238; the Normal style's size
-/// matches 78), the start and end axes the Normal style's size (85 of 87, the
-/// grid's own pitch), and a start indent written with a hanging indent stores
-/// `leftChars` cells plus the hanging width (the start edge of the first
-/// line sits `leftChars` cells in). The public specimen docx-034 confirms the
-/// grid case against Word for Windows: `firstLineChars="100"` under
-/// `linesAndChars charSpace=-3426` with 9pt text indents 8.16pt, and
-/// `leftChars="200"` 16.32pt.
+/// axes follow the size of the paragraph's first character, or of its mark
+/// when it has no text (227 of 238; the mark alone 221, the Normal style 99;
+/// where first character and mark differ, Word's own PDFs place the lines by
+/// the first character), the start and end axes the Normal style's size (85
+/// of 87, the grid's own pitch), and a start indent written with a hanging
+/// indent stores `leftChars` cells plus the hanging width (the start edge of
+/// the first line sits `leftChars` cells in; see the hanging case below).
+/// The public specimen docx-034 confirms the grid case against Word for
+/// Windows: `firstLineChars="100"` under `linesAndChars charSpace=-3426` with
+/// 9pt text indents 8.16pt, and `leftChars="200"` 16.32pt.
 fn resolve_character_unit_indents(
     chars: &ParaFmt,
     (indent_left, indent_first, indent_right): (f64, f64, f64),
-    mark_font_size_pt: f64,
+    first_character_size_pt: f64,
     style_map: &StyleMap,
 ) -> (f64, f64, f64) {
     let nonzero = |value: Option<f64>| value.filter(|v| *v != 0.0);
@@ -7932,7 +7958,9 @@ fn resolve_character_unit_indents(
     if left_chars.is_none() && right_chars.is_none() && first_chars.is_none() {
         return (indent_left, indent_first, indent_right);
     }
-    let delta = ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.get()).unwrap_or(0.0);
+    let delta = ACTIVE_CHARACTER_GRID_DELTA
+        .with(|active| active.get())
+        .unwrap_or(0.0);
     let normal_unit = || {
         style_map
             .resolve_normal_paragraph_style()
@@ -7941,10 +7969,52 @@ fn resolve_character_unit_indents(
             .unwrap_or(DEFAULT_FONT_SIZE)
             + delta
     };
-    let indent_first = first_chars.map_or(indent_first, |c| c * (mark_font_size_pt + delta));
-    let indent_left = left_chars.map_or(indent_left, |c| c * normal_unit() + (-indent_first).max(0.0));
+    let indent_first = first_chars.map_or(indent_first, |c| c * (first_character_size_pt + delta));
+    // A hanging indent in character units also places the start edge, from
+    // zero character units when no leftChars applies: Word stores w:left equal
+    // to the hanging width beside every hangingChars without leftChars (121
+    // companions in the private corpus), and the public specimen docx-039 (B)
+    // shows Word ignoring a 31680-twip w:left next to hangingChars.
+    let hanging_chars = first_chars.is_some_and(|c| c < 0.0);
+    let indent_left = match left_chars {
+        Some(c) => c * normal_unit() + (-indent_first).max(0.0),
+        None if hanging_chars => -indent_first,
+        None => indent_left,
+    };
     let indent_right = right_chars.map_or(indent_right, |c| c * normal_unit());
     (indent_left, indent_first, indent_right)
+}
+
+/// The character-unit indents of a numbered paragraph: the level's
+/// `w:ind` joins the cascade at the same layer as in
+/// `resolve_numbered_indent_axes` (above the paragraph style for direct
+/// numbering, below it for style-origin numbering), so its authored zero
+/// cancels a style's character indent (MS-OI29500 note a on §17.3.1.12).
+fn numbered_character_indents(
+    direct: &ParaFmt,
+    paragraph_style: &ParaFmt,
+    lower_layers: &ParaFmt,
+    level: &LevelDef,
+    direct_numbering: bool,
+) -> ParaFmt {
+    let axis = |pick: fn(&ParaFmt) -> Option<f64>, level_value: Option<f64>| {
+        if direct_numbering {
+            pick(direct)
+                .or(level_value)
+                .or(pick(paragraph_style))
+                .or(pick(lower_layers))
+        } else {
+            pick(direct)
+                .or(pick(paragraph_style))
+                .or(level_value)
+                .or(pick(lower_layers))
+        }
+    };
+    let mut chars = ParaFmt::default();
+    chars.indent_left_chars = axis(|f| f.indent_left_chars, level.indent_left_chars);
+    chars.indent_right_chars = axis(|f| f.indent_right_chars, level.indent_right_chars);
+    chars.indent_first_chars = axis(|f| f.indent_first_chars, level.indent_first_chars);
+    chars
 }
 
 /// Resolve the three paragraph-indent axes when a numbering level is active.
@@ -8292,16 +8362,16 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     };
     // A de-listed paragraph keeps only its direct indents (above), its
     // character-unit ones included.
-    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
-        if level.is_none() && base_para.num_id == Some(0) {
-            &direct_para
-        } else {
-            &base_para
-        },
-        (indent_left, indent_first, indent_right),
-        mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-        style_map,
-    );
+    // Owned before the runs are parsed: `level` borrows the numbering map.
+    let numbered_chars = level.map(|l| {
+        numbered_character_indents(
+            &direct_para,
+            &paragraph_style,
+            &base_para,
+            l,
+            direct_numbering,
+        )
+    });
 
     // Parse runs
     let mut runs = vec![];
@@ -8334,6 +8404,18 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     if run_revisions.iter().all(Option::is_none) {
         run_revisions.clear();
     }
+
+    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
+        match &numbered_chars {
+            Some(chars) => chars,
+            None if base_para.num_id == Some(0) => &direct_para,
+            None => &base_para,
+        },
+        (indent_left, indent_first, indent_right),
+        first_character_font_size_pt(&runs)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
+        style_map,
+    );
 
     // ECMA-376 §17.13.6.2 — bookmark destinations that start inside this
     // paragraph. A `<w:bookmarkStart w:name>` can sit directly under `<w:p>` or
@@ -14657,14 +14739,35 @@ fn extract_simple_paragraph_text(
                 .unwrap_or(0.0),
         )
     };
-    let mut chars = ParaFmt::default();
-    chars.indent_left_chars = direct_ind.indent_left_chars.or(style_para.indent_left_chars);
-    chars.indent_right_chars = direct_ind.indent_right_chars.or(style_para.indent_right_chars);
-    chars.indent_first_chars = direct_ind.indent_first_chars.or(style_para.indent_first_chars);
+    let chars = match level {
+        Some(l) => numbered_character_indents(
+            &direct_ind,
+            &paragraph_style,
+            &style_para,
+            l,
+            direct_numbering,
+        ),
+        None => {
+            let mut chars = ParaFmt::default();
+            chars.indent_left_chars = direct_ind
+                .indent_left_chars
+                .or(style_para.indent_left_chars);
+            chars.indent_right_chars = direct_ind
+                .indent_right_chars
+                .or(style_para.indent_right_chars);
+            chars.indent_first_chars = direct_ind
+                .indent_first_chars
+                .or(style_para.indent_first_chars);
+            chars
+        }
+    };
     let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
         &chars,
         (indent_left, indent_first, indent_right),
-        mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+        runs.iter()
+            .find(|run| !run.text.is_empty())
+            .map(|run| run.font_size_pt)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
         style_map,
     );
 
@@ -39980,7 +40083,9 @@ mod character_unit_indent_tests {
 
     /// Normal is 10pt; the "Big" paragraph style is 14pt.
     fn build(body: &str, header_body: &str) -> Vec<u8> {
-        let document = format!(r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#);
+        let document = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+        );
         let styles = format!(
             r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>
               <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
@@ -39989,9 +40094,13 @@ mod character_unit_indent_tests {
             </w:styles>"#
         );
         let header = format!(r#"<w:hdr xmlns:w="{W}">{header_body}</w:hdr>"#);
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:leftChars="0" w:left="420" w:hanging="420"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+        );
         let relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
           <Relationship Id="rStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
           <Relationship Id="rHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+          <Relationship Id="rNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
         </Relationships>"#;
         let mut bytes = Vec::new();
         {
@@ -40001,9 +40110,12 @@ mod character_unit_indent_tests {
                 ("word/document.xml", document.as_str()),
                 ("word/styles.xml", styles.as_str()),
                 ("word/header1.xml", header.as_str()),
+                ("word/numbering.xml", numbering.as_str()),
                 ("word/_rels/document.xml.rels", relationships),
             ] {
-                archive.start_file(path, SimpleFileOptions::default()).unwrap();
+                archive
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
                 archive.write_all(content.as_bytes()).unwrap();
             }
             archive.finish().unwrap();
@@ -40014,13 +40126,17 @@ mod character_unit_indent_tests {
     /// Both parsers (the whole-part one and the streamed cursor) must agree.
     fn parse_both(body: &str, header_body: &str) -> Vec<Document> {
         let data = build(body, header_body);
-        [parse as fn(&mut Zip) -> Result<Document, String>, parse_streamed]
-            .into_iter()
-            .map(|parser| {
-                let mut zip = open_zip(data.clone()).expect("test package opens");
-                zip.run_operation("character-unit-indents", parser).expect("parses")
-            })
-            .collect()
+        [
+            parse as fn(&mut Zip) -> Result<Document, String>,
+            parse_streamed,
+        ]
+        .into_iter()
+        .map(|parser| {
+            let mut zip = open_zip(data.clone()).expect("test package opens");
+            zip.run_operation("character-unit-indents", parser)
+                .expect("parses")
+        })
+        .collect()
     }
 
     fn indents(document: &Document) -> Vec<(f64, f64, f64)> {
@@ -40041,23 +40157,26 @@ mod character_unit_indent_tests {
         assert!(ok, "indents {actual:?}, expected {expected:?}");
     }
 
-    const GRID: &str = r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="-3426"/>"#;
+    const GRID: &str =
+        r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="-3426"/>"#;
 
     #[test]
-    fn first_line_and_hanging_cells_follow_the_mark_size_plus_the_grid_delta() {
+    fn first_line_and_hanging_cells_follow_the_first_character_plus_the_grid_delta() {
         let delta = -3426.0 / 4096.0;
         for document in parse_both(
             &format!(
-                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/><w:rPr><w:sz w:val="18"/></w:rPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>a</w:t></w:r></w:p>
                 <w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:hangingChars="50" w:firstLineChars="300"/></w:pPr></w:p>
                 <w:sectPr>{GRID}</w:sectPr>"#
             ),
             "",
         ) {
             let got = indents(&document);
+            // The 9pt first character, not the 12pt mark.
             close(got[0], (0.0, 9.0 + delta, 0.0));
-            // hangingChars wins over firstLineChars; the start indent is untouched.
-            close(got[1], (0.0, -0.5 * (14.0 + delta), 0.0));
+            // An empty paragraph: its mark (the Big style's 14pt).
+            // hangingChars wins over firstLineChars and places the start edge.
+            close(got[1], (0.5 * (14.0 + delta), -0.5 * (14.0 + delta), 0.0));
         }
     }
 
@@ -40126,8 +40245,47 @@ mod character_unit_indent_tests {
                 _ => None,
             });
             let header = section_break.expect("first section header");
-            let BodyElement::Paragraph(p) = &header.body[0] else { panic!("header paragraph") };
-            assert!((p.indent_first - (10.0 + delta)).abs() < 1e-9, "{}", p.indent_first);
+            let BodyElement::Paragraph(p) = &header.body[0] else {
+                panic!("header paragraph")
+            };
+            assert!(
+                (p.indent_first - (10.0 + delta)).abs() < 1e-9,
+                "{}",
+                p.indent_first
+            );
+        }
+    }
+
+    #[test]
+    fn a_hanging_in_character_units_places_the_start_edge_without_left_chars() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:ind w:left="31680" w:hangingChars="400" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="100" w:left="31680" w:hangingChars="1100" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:left="720" w:firstLineChars="100"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            close(got[0], (40.0, -40.0, 0.0));
+            close(got[1], (10.0 + 110.0, -110.0, 0.0));
+            // A first-line (not hanging) character indent leaves w:left alone.
+            close(got[2], (36.0, 10.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_numbering_level_cancels_the_style_character_indent_at_its_layer() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Indented"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            // Direct numbering: the level (leftChars 0, left 21pt, hanging
+            // 21pt) is above the style's leftChars 100 / firstLineChars 200
+            // on the start axis; the style's first-line characters still
+            // beat the level's point hanging (MS-OI29500 note b).
+            let got = indents(&document);
+            close(got[0], (21.0, 20.0, 0.0));
         }
     }
 }

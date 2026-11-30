@@ -4,7 +4,7 @@ import { docxPackage, header } from '../lib/docx.mjs';
 // Paragraph indents in character units (w:ind firstLineChars, hangingChars,
 // leftChars/startChars, rightChars), with no point companions, so Word must
 // compute every indent from its character unit. Normal is 9 pt; the caption
-// paragraphs are 8 pt, so the size each axis uses is visible:
+// paragraphs are 8 pt (mark and text), so the size each axis uses is visible:
 //   A. No character grid. A1 first line 10 units of a 9 pt paragraph, A2 the
 //      same on an 8 pt paragraph, A3 left 10 units on an 8 pt paragraph, A4
 //      left 5 and hanging 5 units, A5 right 10 units (right-aligned), A6 a
@@ -43,8 +43,8 @@ export default {
       title: 'Indents in character units',
       verify: [
         'Verify: each paragraph starts where its text says; a',
-        'unit is the paragraph font size for the first line and',
-        'the Normal size (9 pt) for the left and right indents.',
+        'unit is the size of the first character for the first',
+        'line, the Normal size (9 pt) for left and right indents.',
       ],
     }),
     { ...caption('A. No character grid'), at: at(2), before: 0 },
