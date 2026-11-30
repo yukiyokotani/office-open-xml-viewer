@@ -135,6 +135,15 @@ describe('section-break spacer suppresses spacing-before (Word/LibreOffice inter
     for (const [before, after] of [[20, 0], [0, 10], [50, 10]] as const) {
       expect(await baselineOf(withMark(before, after, 0, 0), 'B')).toBeCloseTo(reference, 3);
     }
+    // Word paints no number, border or shading of the mark and starts no
+    // page for its pageBreakBefore (#2405 decorated-mark controls).
+    const decorated = withMark(22, 0, 0, 0);
+    decorated[1] = {
+      ...(decorated[1] as unknown as DocParagraph),
+      pageBreakBefore: true,
+      shading: 'FFFF00',
+    } as unknown as BodyElement;
+    expect(await baselineOf(decorated, 'B')).toBeCloseTo(reference, 3);
     // The previous after and the follower before both apply across the
     // section start (20 + 12), unlike the max of an ordinary paragraph gap.
     expect(await baselineOf(withMark(22, 0, 20, 12), 'B') - reference).toBeCloseTo(32, 3);
