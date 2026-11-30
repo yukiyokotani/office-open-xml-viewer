@@ -1128,6 +1128,7 @@ function layoutBodyStory(
   })();
   const storyTableAcquisitions = new Map<string, RetainedTableAcquisition>();
   let bandDependent = false;
+  let pagePlacedFrames = false;
   const selectedBlocks = fieldBlockIndex === undefined ? root : [root[fieldBlockIndex]!];
   const blockInputs: StoryBlockInput[] = selectedBlocks.flatMap((element, selectedIndex): StoryBlockInput[] => {
     const index = fieldBlockIndex ?? selectedIndex;
@@ -1212,30 +1213,33 @@ function layoutBodyStory(
       // Page stories are laid out at the top of a page-sized container and
       // then translated into their header/footer band. A frame whose vertical
       // anchor moves with the story text (vAnchor="text") is placed at the
-      // story cursor. A header frame anchored to the page or margin
+      // story cursor. A header or footer frame anchored to the page or margin
       // (§17.3.1.11, ST_VAnchor: the page edge or text margins of the page
       // the story is on) is placed on the page: its box is stated through
       // the inverse of the band, so the band translation paints it at its
       // page position and following story paragraphs wrap where it is
-      // painted. The frame itself adds no story advance (header text its
-      // exclusion pushes down still does) and forms no story flow extent (pagePlacedStoryFrame), and it makes the
-      // story band dependent, so the accepted layout is the one laid out
-      // with its own band (body-paginator.ts layoutBandStory). A
-      // band-dependent header's band anchors its flow origin, so it does not
-      // depend on what the frame pushes. A footer's band depends on its
-      // advance, which a frame overlapping the footer text changes through
-      // the wrap, so the band can have no fixed point; without Word controls
-      // for that case, footer page/margin frames, drop caps and frames of
-      // other stories keep the in-flow fallback.
+      // painted. The frame itself adds no story advance (text its exclusion
+      // pushes down still does) and forms no story flow extent
+      // (pagePlacedStoryFrame). It makes the story band dependent, so the
+      // accepted layout is the one laid out with its own band
+      // (body-paginator.ts layoutBandStory). A band-dependent header's band
+      // anchors its flow origin, so it does not depend on what the frame
+      // pushes. A footer takes its band from its layout without these frames'
+      // wrap exclusions (WORD_FOOTER_PAGE_FRAME_FIXED_BAND,
+      // `pagePlacedFrameWrap: false`); the wraps then apply inside that band.
+      // Drop caps and frames of other stories keep the in-flow fallback.
       const pagePlacedFrame = frameGroup !== undefined
-        && request.source.story === 'header'
+        && (request.source.story === 'header' || request.source.story === 'footer')
         && (frameGroup.framePr.vAnchor === 'page' || frameGroup.framePr.vAnchor === 'margin');
       if (
         frameGroup &&
         (frameGroup.framePr.vAnchor === 'text' || pagePlacedFrame) &&
         frameGroup.framePr.dropCap === 'none'
       ) {
-        if (pagePlacedFrame) bandDependent = true;
+        if (pagePlacedFrame) {
+          bandDependent = true;
+          pagePlacedFrames = true;
+        }
         // Acquire each group once, at its owner (the first member, whose
         // cursor all members share because frames add no story advance),
         // and reuse it for the remaining members: re-acquiring per member
@@ -1266,7 +1270,14 @@ function layoutBodyStory(
             members: new Map(acquiredGroup.members.map((entry) => [entry.paragraph, entry])),
           };
           storyFrameAcquisitions.set(frameGroup, acquisition);
-          registerFrameFloat(box, frameGroup.framePr, candidate);
+          // WORD_FOOTER_PAGE_FRAME_FIXED_BAND: a footer's page-placed frame
+          // registers no exclusion while its band is found, and a wrap="none"
+          // one registers none at all.
+          const footerPageFrame = pagePlacedFrame && request.source.story === 'footer';
+          if (!footerPageFrame
+            || (request.pagePlacedFrameWrap !== false && frameGroup.framePr.wrap !== 'none')) {
+            registerFrameFloat(box, frameGroup.framePr, candidate);
+          }
         }
         const member = acquisition.members.get(paragraph);
         if (!member) throw new Error('Story frame acquisition omitted its retained member');
@@ -1636,6 +1647,7 @@ function layoutBodyStory(
   const retained = deepFreezePlainData({
     ...acquired,
     ...(bandDependent || textBoxBandDependent ? { bandDependent: true as const } : {}),
+    ...(pagePlacedFrames ? { pagePlacedFrames: true as const } : {}),
     blocks: Object.freeze(
       acquired.blocks.map((block, index) => {
         if (block.kind !== 'paragraph' && block.kind !== 'table') {

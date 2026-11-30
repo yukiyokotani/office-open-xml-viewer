@@ -207,16 +207,53 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(nodes.find((node) => textOf(node) === '77')!.flowBounds.yPt).toBeCloseTo(23);
   });
 
-  it('keeps page- and margin-anchored footer frames in ordinary flow', () => {
-    // A footer's band depends on its advance, which a frame overlapping the
-    // footer text would change through the wrap (no fixed band).
-    for (const over of [
-      { vAnchor: 'page', y: 118, wrap: 'notBeside' },
-      { vAnchor: 'margin', y: 95, wrap: 'around' },
-    ] as const) {
-      const footer = paragraphs(layout([paragraph('12', frame(over)), paragraph('')]).footer);
-      expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
+  // WORD_FOOTER_PAGE_FRAME_FIXED_BAND. Footer edge 130; the one-line anchor
+  // sits at 120..130 when nothing displaces it.
+  const footerFrame = (over: Partial<FramePr>, anchor = 'ab') => {
+    const nodes = paragraphs(layout([paragraph('12', frame({ xAlign: 'left', ...over })), paragraph(anchor)]).footer);
+    return {
+      framed: nodes.find((node) => textOf(node) === '12')!,
+      anchor: nodes.find((node) => textOf(node) === anchor)!,
+    };
+  };
+
+  it('places page- and margin-anchored footer frames on the page', () => {
+    const page = footerFrame({ vAnchor: 'page', y: 100 });
+    expect(page.framed.ordinaryFlow).toBe(false);
+    expect(page.framed.flowBounds.yPt).toBeCloseTo(100);
+    expect(page.anchor.flowBounds.yPt).toBeCloseTo(120);
+    // Margin band top = marginTop 20.
+    expect(footerFrame({ vAnchor: 'margin', y: 3 }).framed.flowBounds.yPt).toBeCloseTo(23);
+  });
+
+  it('pushes footer text a notBeside frame covers below it without moving the band', () => {
+    for (const y of [112, 115, 118, 120, 121, 125]) {
+      const { framed, anchor } = footerFrame({ vAnchor: 'page', y, wrap: 'notBeside' });
+      expect(framed.flowBounds.yPt).toBeCloseTo(y);
+      // The band is the unwrapped footer's: the anchor line moves to the
+      // frame bottom (one 10pt line below the frame's) and may extend below
+      // the footer edge.
+      const top = (node: typeof anchor) =>
+        node.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt;
+      expect(top(anchor)).toBeCloseTo(top(framed) + 10);
     }
+  });
+
+  it('keeps footer text beside an around frame and under a none frame', () => {
+    for (const wrap of ['around', 'none'] as const) {
+      for (const y of [115, 120]) {
+        const { anchor } = footerFrame({ vAnchor: 'page', y, wrap });
+        const top = anchor.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt;
+        const free = footerFrame({ vAnchor: 'page', y: 60, wrap }).anchor;
+        expect(top).toBeCloseTo(free.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt);
+      }
+    }
+  });
+
+  it('keeps the body reserve of a footer whose frame pushes its text', () => {
+    const layers = layout([paragraph('12', frame({ vAnchor: 'page', y: 112, wrap: 'notBeside' })), paragraph('')]);
+    const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;
+    expect(body.flowBounds.yPt).toBeCloseTo(20);
   });
 
   it('keeps page-anchored drop caps of a story in ordinary flow', () => {

@@ -4110,8 +4110,34 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
  * alone (e.g. a host whose notBeside/none exclusion starts to displace a
  * following story paragraph exactly where the band would place it clear)
  * has no fixed point and fails closed.
+ *
+ * A footer holding page- or margin-anchored frame paragraphs
+ * (StoryLayout.pagePlacedFrames) takes its band, and its body reserve
+ * (`extentPt`), from its layout without those frames' wrap exclusions; the
+ * accepted layout is laid out once more with that band and the wraps
+ * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). Text a frame pushes down then extends
+ * below the footer distance instead of moving the band. Every other story's
+ * `extentPt` is its own advance.
  */
 function layoutBandStory(
+  layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
+  kind: 'header' | 'footer',
+  geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
+  if (kind === 'footer') {
+    const unbanded = layoutStory();
+    if (unbanded.pagePlacedFrames) {
+      const { story: unwrapped, translation } = solveBandStory(
+        (band) => layoutStory(band, false), kind, geometry,
+      );
+      return { story: layoutStory(translation), translation, extentPt: unwrapped.advancePt };
+    }
+  }
+  const { story, translation } = solveBandStory(layoutStory, kind, geometry);
+  return { story, translation, extentPt: story.advancePt };
+}
+
+function solveBandStory(
   layoutStory: (band?: BandTranslation) => StoryLayout,
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
@@ -4337,7 +4363,7 @@ function measurePageHeaderFooterReserve(
       throw new Error('Header/footer story layout requires a story-capable layout session');
     }
     // The reserve measures the story exactly as composition lays it out.
-    const { story } = layoutBandStory((band) => layoutStory({
+    const { story, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -4354,8 +4380,9 @@ function measurePageHeaderFooterReserve(
         },
       },
       ...(band ? { bandTranslationPt: band } : {}),
+      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
     }), kind, section.geometry);
-    return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : story.advancePt;
+    return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt;
   };
   return Object.freeze({
     top: headerFooterOverflowReservePt(
@@ -4477,7 +4504,7 @@ function composePageStories(
     const acquire = (kind: 'header' | 'footer') => {
       const source = sourceFor(kind);
       if (source === null) return null;
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -4494,6 +4521,7 @@ function composePageStories(
           },
         },
         ...(band ? { bandTranslationPt: band } : {}),
+        ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
       }), kind, geometry);
       return translateStoryLayout(story, translation);
     };
@@ -4554,7 +4582,7 @@ function composePageStories(
       heightPt: bodyGeometry.pageHeight,
     });
     const pageObjectLayouts = (pageObjectSources.get(page.pageIndex) ?? []).map((source) => {
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
