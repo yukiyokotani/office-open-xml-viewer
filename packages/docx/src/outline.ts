@@ -48,15 +48,19 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
         const text = paragraphText(block.runs);
         if (text === '') return;
         // The parser splits a paragraph at a mid-paragraph page break
-        // (§17.3.3.1) into adjacent pieces that each keep the paragraph's
-        // outline level and w14:paraId; they are one heading.
+        // (§17.3.3.1) into pieces around a `pageBreak` block marked
+        // `sameParagraphAsPrevious`; each piece keeps the paragraph's outline
+        // level and w14:paraId, and together they are one heading.
         const previous = headings[headings.length - 1];
+        const between = blocks[index - 1];
         if (
           previous !== undefined
+          && between?.type === 'pageBreak'
+          && between.sameParagraphAsPrevious === true
           && block.paragraphId !== undefined
           && previous.paragraphId === block.paragraphId
           && previous.source.path.length === path.length
-          && previous.source.path.every((step, at) => at === path.length - 1 ? step === index - 1 : step === path[at])
+          && previous.source.path.every((step, at) => at === path.length - 1 ? step === index - 2 : step === path[at])
         ) {
           previous.text = `${previous.text} ${text}`;
           return;

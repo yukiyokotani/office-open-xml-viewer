@@ -119,12 +119,17 @@ describe('documentOutline (#2355)', () => {
   it('joins the pieces of a heading split at a mid-paragraph page break', () => {
     const { layout, source } = layOut([
       para([textRun('Part I')], { outlineLevel: 0, paragraphId: '00000001' }),
-      para([textRun('Introduction')], { outlineLevel: 0, paragraphId: '00000001', pageBreakBefore: true }),
-      para([textRun('Next')], { outlineLevel: 0, paragraphId: '00000002' }),
+      { type: 'pageBreak', sameParagraphAsPrevious: true } as BodyElement,
+      para([textRun('Introduction')], { outlineLevel: 0, paragraphId: '00000001' }),
+      // An adjacent heading that reuses the id (pasted content) stays its own.
+      para([textRun('Copy')], { outlineLevel: 0, paragraphId: '00000001' }),
+      { type: 'pageBreak' } as BodyElement,
+      para([textRun('Next')], { outlineLevel: 0, paragraphId: '00000001' }),
     ]);
     expect(documentOutline(source, layout).map(({ text, pageIndex }) => ({ text, pageIndex }))).toEqual([
       { text: 'Part I Introduction', pageIndex: 0 },
-      { text: 'Next', pageIndex: 1 },
+      { text: 'Copy', pageIndex: 1 },
+      { text: 'Next', pageIndex: 2 },
     ]);
   });
 
