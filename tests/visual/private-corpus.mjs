@@ -22,6 +22,11 @@
 // 3. Same images. A document's baseline directory holds exactly the items its
 //    manifest lists, each with the recorded SHA-256, reached without a
 //    symlink.
+// 4. Same outcome. A document whose rendering fails records that failure as
+//    part of the previous renderer's output: `error.json` beside its images
+//    (the item index and the trimmed message), listed in the same manifest
+//    with its SHA-256. The candidate must fail at the same item with the same
+//    message; a changed, vanished or new failure is a reported difference.
 //
 // Because (1) binds inputs by content, a specimen copied into the baseline
 // checkout needs no check of its own: a forgotten, renamed or stale copy
@@ -526,6 +531,15 @@ function generatedFiles(directory, pattern) {
 
 const ITEM_IMAGE = /^(page|sheet|slide)-\d+\.png$/;
 
+// A document whose rendering failed: the failing item and the renderer's
+// message, written beside the item images and bound by the same manifest.
+const ERROR_RECORD = 'error.json';
+
+/** A document's generated files: item images and its error record. */
+function isDocumentOutput(file) {
+  return ITEM_IMAGE.test(file) || file === ERROR_RECORD;
+}
+
 /** Fail when `tree`, which holds one directory per document, has images of a
  * document this run does not render (a removed or renamed input, a fast-tier
  * input that no longer has a selected item, or another run's output). The harness deletes nothing it did not write for the
@@ -561,7 +575,7 @@ function assertNoUnlistedDocuments(tree, files, directory) {
   const unlisted = entries
     .filter((entry) => entry.isDirectory())
     .map((entry) => join(tree, entry.name))
-    .filter((path) => !listed.has(identity(path)) && readdirSync(path).some((file) => ITEM_IMAGE.test(file)));
+    .filter((path) => !listed.has(identity(path)) && readdirSync(path).some(isDocumentOutput));
   if (unlisted.length > 0) {
     throw new Error(
       `self-VRT output holds images of documents this run does not render: ${unlisted.join(', ')}. `
@@ -758,10 +772,11 @@ export function prepareSelfVrtCorpus({
   }
 }
 
-/** A prior candidate run may have rendered more pages than this one. Remove
- * only this input's generated screenshots before capture, so downstream
- * reviews cannot mistake stale page-N files for the current renderer output.
- * Baselines and non-image evidence are never touched. */
+/** A prior candidate run may have rendered more pages than this one, or
+ * failed where this one does not. Remove only this input's generated
+ * screenshots and error record before capture, so downstream reviews cannot
+ * mistake stale page-N files for the current renderer output. Baselines and
+ * other evidence are never touched. */
 export function clearSelfVrtCandidateOutput({
   corpus,
   stem,
@@ -784,7 +799,8 @@ export function clearSelfVrtCandidateOutput({
     }
   }
   if (!existsSync(directory)) return;
-  for (const file of generatedFiles(directory, itemPattern(itemKind))) unlinkSync(join(directory, file));
+  const generated = new RegExp(`^(?:${itemKind}-\\d+\\.png|error\\.json)$`);
+  for (const file of generatedFiles(directory, generated)) unlinkSync(join(directory, file));
 }
 
 function itemPattern(itemKind) {
@@ -797,13 +813,75 @@ function sortedItems(files, itemKind) {
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
 }
 
+/** The error record a document's manifest binds: the failing item and the
+ * renderer's message, trimmed of surrounding whitespace and nothing else. */
+function errorRecord(itemKind, error) {
+  if (!error) return null;
+  if (!Number.isInteger(error.itemIndex) || error.itemIndex < 0 || typeof error.message !== 'string') {
+    throw new Error(`invalid self-VRT error outcome: ${JSON.stringify(error)}`);
+  }
+  return { itemKind, itemIndex: error.itemIndex, message: error.message.trim() };
+}
+
+function encodeErrorRecord(record) {
+  return `${JSON.stringify(record, null, 2)}\n`;
+}
+
+/** What a renderer produced for one document, for a difference report. */
+function describeOutcome({ itemKind, itemCount, names, error }) {
+  const count = itemCount ?? 'an unknown number of';
+  const rendered = `${names.length} ${itemKind} image(s) of ${count} ${itemKind}(s)`;
+  return error
+    ? `error at ${itemKind} ${error.itemIndex + 1} after ${rendered}: ${JSON.stringify(error.message)}`
+    : `rendered ${rendered}`;
+}
+
+/** Read the baseline document's error record, bound by the manifest's
+ * `error` entry like an image, or null when the manifest lists none. A record
+ * present without an entry, or an entry without its record, fails closed. */
+function readBaselineErrorRecord(location, directory, entry, itemKind) {
+  const path = join(directory, ERROR_RECORD);
+  if (entry === undefined) {
+    if (verifiedBaselinePath(location, path)) {
+      throw new Error(`previous-renderer error record is not listed in its manifest: ${path}`);
+    }
+    return null;
+  }
+  if (entry === null || typeof entry !== 'object' || entry.name !== ERROR_RECORD
+    || typeof entry.sha256 !== 'string' || Object.keys(entry).length !== 2) {
+    throw new Error(`invalid previous-renderer error entry at ${join(directory, 'manifest.json')}: `
+      + JSON.stringify(entry));
+  }
+  const verified = verifiedBaselinePath(location, path);
+  if (!verified) throw new Error(`missing previous-renderer error record: ${path}`);
+  const bytes = readRegularFile(verified);
+  if (sha256(bytes) !== entry.sha256) {
+    throw new Error(`previous-renderer error record changed since its snapshot: ${path}`);
+  }
+  const record = JSON.parse(bytes.toString('utf8'));
+  if (record?.itemKind !== itemKind || encodeErrorRecord(errorRecord(itemKind, record)) !== bytes.toString('utf8')) {
+    throw new Error(`invalid previous-renderer error record: ${path}`);
+  }
+  return record;
+}
+
 /** Verify that the baseline contains exactly the complete page/sheet/slide set
  * reported by the previous renderer (for a subset corpus, exactly the selected
  * `itemIndices`), each image unchanged since that checkout's snapshot run
  * recorded its SHA-256. An item-count reduction, a stale extra PNG or a
  * replaced image is therefore a hard failure.
+ *
+ * `error` is the renderer failure that ended the document: the index of the
+ * item being rendered and the message. The items before it are the ones
+ * captured; `itemCount` is null when the renderer failed before it reported
+ * one. A snapshot records it as `error.json`, bound in the manifest; a
+ * comparison returns a difference (never throws) when the outcome differs
+ * from the baseline's: another message or item, a failure where the baseline
+ * rendered, or a render where the baseline failed.
  * @param {{ corpus: string, format: string, stem: string, itemKind: string,
- *   itemCount: number, snapshot: boolean, itemIndices?: number[] }} options */
+ *   itemCount: number | null, snapshot: boolean, itemIndices?: number[],
+ *   error?: { itemIndex: number, message: string } }} options
+ * @returns {string | null} the outcome difference, if any */
 export function verifySelfVrtItemManifest({
   corpus,
   format,
@@ -812,6 +890,7 @@ export function verifySelfVrtItemManifest({
   itemCount,
   snapshot,
   itemIndices,
+  error,
 }) {
   const { selection, outputPrefix } = corpusConfig(corpus);
   if (Boolean(selection) !== Boolean(itemIndices)) {
@@ -819,15 +898,28 @@ export function verifySelfVrtItemManifest({
       ? `${corpus} self-VRT requires the selected item indices`
       : `${corpus} self-VRT renders every item; it does not take item indices`);
   }
-  const indices = itemIndices ?? Array.from({ length: itemCount }, (_, index) => index);
-  if (indices.some((index, position) => !Number.isInteger(index) || index < 0 || index >= itemCount
+  const record = errorRecord(itemKind, error);
+  if (itemCount === null ? !record : !Number.isInteger(itemCount)) {
+    throw new Error(`invalid ${itemKind} count for ${stem}: ${itemCount}`);
+  }
+  const indices = itemIndices ?? Array.from({ length: itemCount ?? 0 }, (_, index) => index);
+  if (indices.some((index, position) => !Number.isInteger(index) || index < 0
+    || (itemCount !== null && index >= itemCount)
     || (position > 0 && index <= indices[position - 1]))) {
     throw new Error(`invalid ${itemKind} selection for ${stem}: ${JSON.stringify(indices)} of ${itemCount}`);
+  }
+  if (record && ((itemCount !== null && record.itemIndex >= itemCount)
+    || (itemIndices && !itemIndices.includes(record.itemIndex)))) {
+    throw new Error(`${stem} failed at ${itemKind} ${record.itemIndex + 1}, which this run does not render`);
   }
   const location = baselineLocation({ snapshot });
   const directory = join(location.directory, `${outputPrefix}${stem}`);
   const path = join(directory, 'manifest.json');
-  const names = indices.map((index) => `${itemKind}-${index + 1}.png`);
+  const errorPath = join(directory, ERROR_RECORD);
+  // The items captured: all of them, or those before the failing one.
+  const names = indices
+    .filter((index) => !record || index < record.itemIndex)
+    .map((index) => `${itemKind}-${index + 1}.png`);
   const header = {
     schemaVersion: SCHEMA_VERSION,
     format,
@@ -838,11 +930,15 @@ export function verifySelfVrtItemManifest({
     itemCount,
   };
   if (snapshot) {
-    // Everything is checked before the first removal: the manifest
-    // destination, the type of every item image, and that this run captured
-    // every expected item.
+    // Everything is checked before the first removal: the manifest and error
+    // record destinations, the type of every generated file, and that this
+    // run captured every expected item.
     assertOutputWritable(path);
-    const present = sortedItems(generatedFiles(directory, itemPattern(itemKind)), itemKind);
+    assertOutputWritable(errorPath);
+    const generated = existsSync(directory)
+      ? generatedFiles(directory, new RegExp(`^(?:${itemKind}-\\d+\\.png|error\\.json)$`))
+      : [];
+    const present = sortedItems(generated, itemKind);
     const missing = names.filter((name) => !present.includes(name));
     if (missing.length > 0) {
       throw new Error(
@@ -850,16 +946,28 @@ export function verifySelfVrtItemManifest({
         + `expected ${JSON.stringify(names)}\nreceived ${JSON.stringify(present)}`,
       );
     }
-    // A previous snapshot in this checkout may have rendered more items.
+    // A previous snapshot in this checkout may have rendered more items, or
+    // failed where this one did not.
     for (const stale of present) {
       if (!names.includes(stale)) unlinkSync(join(directory, stale));
     }
+    if (!record && generated.includes(ERROR_RECORD)) unlinkSync(errorPath);
     const items = names.map((name) => ({ name, sha256: sha256(readRegularFile(join(directory, name))) }));
-    writeOutput(path, `${JSON.stringify({ ...header, items }, null, 2)}\n`);
-    return;
+    let errorEntry = {};
+    if (record) {
+      const bytes = encodeErrorRecord(record);
+      writeOutput(errorPath, bytes);
+      errorEntry = { error: { name: ERROR_RECORD, sha256: sha256(Buffer.from(bytes)) } };
+    }
+    writeOutput(path, `${JSON.stringify({ ...header, items, ...errorEntry }, null, 2)}\n`);
+    return null;
+  }
+  // The candidate's error record is kept beside its screenshots for review.
+  if (record) {
+    writeOutput(`tests/visual/screenshots/${outputPrefix}${stem}/${ERROR_RECORD}`, encodeErrorRecord(record));
   }
   const recorded = readBaselineJson(location, path);
-  const { items: recordedItems, ...recordedHeader } = recorded;
+  const { items: recordedItems, error: recordedError, ...recordedHeader } = recorded;
   if (recordedHeader.input === undefined) {
     throw new Error(
       `${path} has no "input" record: the baseline was captured by a harness without input binding. `
@@ -867,20 +975,31 @@ export function verifySelfVrtItemManifest({
       + 'set VRT_ALLOW_HARNESS_CHANGES=1 for both runs and capture the snapshot again',
     );
   }
-  assertExactManifest(recordedHeader, header, path);
-  if (!Array.isArray(recordedItems)
-    || JSON.stringify(recordedItems.map((item) => item?.name)) !== JSON.stringify(names)) {
+  const baselineError = readBaselineErrorRecord(location, directory, recordedError, itemKind);
+  // With a failure on either side the item count and the captured items may
+  // legitimately differ, so they are part of the outcome compared below; the
+  // rest of the header must still match exactly.
+  const failed = Boolean(record || baselineError);
+  const { itemCount: recordedCount, ...recordedFixed } = recordedHeader;
+  const { itemCount: _count, ...fixed } = header;
+  assertExactManifest(failed ? recordedFixed : recordedHeader, failed ? fixed : header, path);
+  const recordedNames = Array.isArray(recordedItems) ? recordedItems.map((item) => item?.name) : null;
+  // The baseline must hold exactly what its manifest lists; without a failure
+  // that is also exactly the candidate's item set.
+  const expectedNames = failed ? recordedNames : names;
+  if (!recordedNames || recordedNames.some((name) => typeof name !== 'string' || !itemPattern(itemKind).test(name))
+    || JSON.stringify(recordedNames) !== JSON.stringify(expectedNames)) {
     throw new Error(
       `previous-renderer item set mismatch at ${path}\n`
-      + `expected ${JSON.stringify(names)}\nreceived ${JSON.stringify(recordedItems)}`,
+      + `expected ${JSON.stringify(expectedNames)}\nreceived ${JSON.stringify(recordedItems)}`,
     );
   }
   const verifiedDirectory = verifiedBaselinePath(location, directory);
   const actualItems = sortedItems(verifiedDirectory ? readdirSync(verifiedDirectory) : [], itemKind);
-  if (JSON.stringify(actualItems) !== JSON.stringify(names)) {
+  if (JSON.stringify(actualItems) !== JSON.stringify(expectedNames)) {
     throw new Error(
       `previous-renderer item set mismatch at ${directory}\n`
-      + `expected ${JSON.stringify(names)}\nreceived ${JSON.stringify(actualItems)}`,
+      + `expected ${JSON.stringify(expectedNames)}\nreceived ${JSON.stringify(actualItems)}`,
     );
   }
   for (const { name, sha256: expected } of recordedItems) {
@@ -889,6 +1008,13 @@ export function verifySelfVrtItemManifest({
       throw new Error(`previous-renderer image changed since its snapshot: ${join(directory, name)}`);
     }
   }
+  if (!failed) return null;
+  const previous = { itemKind, itemCount: recordedCount, names: recordedNames, error: baselineError };
+  const current = { itemKind, itemCount, names, error: record };
+  if (JSON.stringify(previous) === JSON.stringify(current)) return null;
+  return `${stem} outcome differs from the previous renderer\n`
+    + `  previous renderer: ${describeOutcome(previous)}\n`
+    + `  candidate: ${describeOutcome(current)}`;
 }
 
 /** Persist the candidate artifact and return a diagnostic instead of throwing,

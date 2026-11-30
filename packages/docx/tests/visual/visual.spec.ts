@@ -243,7 +243,9 @@ function describeSelfRegression(
         // The fixture is given a harness URL in place of the file name; the
         // harness serves it the bytes its manifest records.
         const input = await routeSelfVrtInput(page, { corpus, file });
-        const openPage = async (pageIndex: number) => {
+        // A renderer failure ends the document: it is recorded as the
+        // renderer's output (verifySelfVrtItemManifest), not thrown.
+        const openPage = async (pageIndex: number): Promise<string | null> => {
           await page.goto(
             `/tests/visual/fixture.html?file=${encodeURIComponent(input)}`
             + `&page=${pageIndex}${query}`,
@@ -254,24 +256,37 @@ function describeSelfRegression(
             { timeout: 120_000 },
           );
           const status = await page.evaluate(() => document.body.dataset.status);
-          if (status === 'error') {
-            const message = await page.evaluate(() => document.body.dataset.errorMessage ?? '');
-            throw new Error(`${stem} page ${pageIndex + 1}: ${message}`);
-          }
+          return status === 'error'
+            ? await page.evaluate(() => document.body.dataset.errorMessage ?? '')
+            : null;
         };
 
-        await openPage(0);
-        const pageCount = Number(await page.evaluate(() => document.body.dataset.pageCount));
-        expect(pageCount, `${stem} must report its complete page count`).toBeGreaterThan(0);
+        let error: { itemIndex: number; message: string } | undefined;
+        const loadError = await openPage(0);
+        if (loadError !== null) error = { itemIndex: 0, message: loadError };
+        const reportedCount = await page.evaluate(() => document.body.dataset.pageCount);
+        const pageCount = reportedCount === undefined && error ? null : Number(reportedCount);
+        if (pageCount !== null) {
+          expect(pageCount, `${stem} must report its complete page count`).toBeGreaterThan(0);
+        }
         const differences: string[] = [];
-        for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+        for (let pageIndex = 0; !error && pageIndex < (pageCount ?? 0); pageIndex++) {
           if (pageIndex > 0) {
-            await page.evaluate(async (index) => {
+            const message = await page.evaluate(async (index) => {
               const render = (globalThis as unknown as {
                 renderDocxVrtPage(pageIndex: number): Promise<void>;
               }).renderDocxVrtPage;
-              await render(index);
+              try {
+                await render(index);
+                return null;
+              } catch (e) {
+                return e instanceof Error ? e.message : String(e);
+              }
             }, pageIndex);
+            if (message !== null) {
+              error = { itemIndex: pageIndex, message };
+              break;
+            }
           }
           const dataUrl = await page.evaluate(() =>
             (document.querySelector('canvas') as HTMLCanvasElement | null)?.toDataURL('image/png'));
@@ -282,9 +297,11 @@ function describeSelfRegression(
           });
           if (difference) differences.push(difference);
         }
-        verifySelfVrtItemManifest({
+        const outcome = verifySelfVrtItemManifest({
           corpus, format: 'docx', stem, itemKind: 'page', itemCount: pageCount, snapshot: SNAPSHOT,
+          ...(error ? { error } : {}),
         });
+        if (outcome) differences.push(outcome);
         expect(differences, differences.join('\n')).toEqual([]);
       });
     }

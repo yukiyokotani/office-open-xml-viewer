@@ -251,7 +251,9 @@ function describeSelfRegression(
         // The fixture is given a harness URL in place of the file name; the
         // harness serves it the bytes its manifest records.
         const input = await routeSelfVrtInput(page, { corpus, file });
-        const openSheet = async (sheetIndex: number) => {
+        // A renderer failure ends the document: it is recorded as the
+        // renderer's output (verifySelfVrtItemManifest), not thrown.
+        const openSheet = async (sheetIndex: number): Promise<string | null> => {
           await page.goto(
             `/tests/visual/fixture.html?file=${encodeURIComponent(input)}`
             + `&sheet=${sheetIndex}${query}`,
@@ -261,33 +263,46 @@ function describeSelfRegression(
             { timeout: 120_000 },
           );
           const status = await page.evaluate(() => document.body.dataset.status);
-          if (status === 'error') {
-            const message = await page.evaluate(() => document.body.dataset.errorMessage ?? '');
-            throw new Error(`${stem} sheet ${sheetIndex + 1}: ${message}`);
-          }
+          if (status === 'error') return await page.evaluate(() => document.body.dataset.errorMessage ?? '');
           await page.waitForTimeout(200);
+          return null;
         };
 
         const firstSheet = selected?.units[0] ?? 0;
-        await openSheet(firstSheet);
-        const sheetCount = Number(await page.evaluate(() => document.body.dataset.sheetCount));
-        expect(sheetCount, `${stem} must report its complete sheet count`).toBeGreaterThan(0);
-        if (selected && selected.unitCount !== sheetCount) {
+        let error: { itemIndex: number; message: string } | undefined;
+        const loadError = await openSheet(firstSheet);
+        if (loadError !== null) error = { itemIndex: firstSheet, message: loadError };
+        const reportedCount = await page.evaluate(() => document.body.dataset.sheetCount);
+        const sheetCount = reportedCount === undefined && error ? null : Number(reportedCount);
+        if (sheetCount !== null) {
+          expect(sheetCount, `${stem} must report its complete sheet count`).toBeGreaterThan(0);
+        }
+        if (selected && sheetCount !== null && selected.unitCount !== sheetCount) {
           throw new Error(
             `${stem}: renderer reports ${sheetCount} sheets but the fast-tier selection `
             + `expects ${selected.unitCount}; regenerate it with pnpm vrt:private:fast:select`,
           );
         }
-        const sheetIndices = selected?.units ?? Array.from({ length: sheetCount }, (_, index) => index);
+        const sheetIndices = selected?.units ?? Array.from({ length: sheetCount ?? 0 }, (_, index) => index);
         const differences: string[] = [];
         for (const sheetIndex of sheetIndices) {
+          if (error) break;
           if (sheetIndex !== firstSheet) {
-            await page.evaluate(async (index) => {
+            const message = await page.evaluate(async (index) => {
               const render = (globalThis as unknown as {
                 renderXlsxVrtSheet(sheetIndex: number): Promise<void>;
               }).renderXlsxVrtSheet;
-              await render(index);
+              try {
+                await render(index);
+              } catch (e) {
+                return e instanceof Error ? e.message : String(e);
+              }
+              return document.body.dataset.status === 'error' ? document.body.dataset.errorMessage ?? '' : null;
             }, sheetIndex);
+            if (message !== null) {
+              error = { itemIndex: sheetIndex, message };
+              break;
+            }
             await page.waitForTimeout(200);
           }
           const dataUrl = await page.evaluate(() =>
@@ -299,10 +314,12 @@ function describeSelfRegression(
           });
           if (difference) differences.push(difference);
         }
-        verifySelfVrtItemManifest({
+        const outcome = verifySelfVrtItemManifest({
           corpus, format: 'xlsx', stem, itemKind: 'sheet', itemCount: sheetCount, snapshot: SNAPSHOT,
           ...(selected ? { itemIndices: selected.units } : {}),
+          ...(error ? { error } : {}),
         });
+        if (outcome) differences.push(outcome);
         expect(differences, differences.join('\n')).toEqual([]);
       });
     }

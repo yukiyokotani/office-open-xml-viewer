@@ -16,7 +16,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { PNG } from 'pngjs';
@@ -1278,6 +1279,167 @@ test('a baseline captured without input binding is refused with the bootstrap st
       compare(fixture),
       /no "input" record[\s\S]*Harness bootstrap[\s\S]*VRT_ALLOW_HARNESS_CHANGES=1/,
     );
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+/** Render the demo deck as a fixture would: capture `images` (one value per
+ * slide, from slide 1), then finish the document with `itemCount` and, when
+ * rendering failed, the `error` it ended with. Returns every difference. */
+function outcomeRun({ checkout, base, revision }, snapshotRun, { images, itemCount, error }) {
+  const env = snapshotRun
+    ? { VRT_BASELINE_CHECKOUT: undefined, VRT_BASELINE_REVISION: revision }
+    : { VRT_BASELINE_CHECKOUT: base, VRT_BASELINE_REVISION: revision };
+  return inPackage(checkout, env, async () => {
+    prepareSelfVrtCorpus({ ...DEMO, files: ['demo/deck.pptx'], snapshot: snapshotRun });
+    if (!snapshotRun) clearSelfVrtCandidateOutput({ corpus: DEMO.corpus, stem: DEMO.stem, itemKind: DEMO.itemKind });
+    await loadInput('demo', 'demo/deck.pptx');
+    const differences = [];
+    images.forEach((value, itemIndex) => {
+      const difference = captureOrCompareSelfVrtItem({
+        ...DEMO, itemIndex, actual: png(value), snapshot: snapshotRun,
+      });
+      if (difference) differences.push(difference);
+    });
+    const outcome = verifySelfVrtItemManifest({
+      ...DEMO, itemCount, snapshot: snapshotRun, ...(error ? { error } : {}),
+    });
+    if (outcome) differences.push(outcome);
+    return differences;
+  });
+}
+
+const FAILED_AT_2 = { images: [7], itemCount: 3, error: { itemIndex: 1, message: '  slide 2 failed\n' } };
+const RENDERED_3 = { images: [7, 7, 7], itemCount: 3 };
+
+function outcomeSnapshot(fixture, run) {
+  return outcomeRun({ ...fixture, checkout: fixture.base }, true, run);
+}
+
+function outcomeCompare(fixture, run) {
+  return outcomeRun({ ...fixture, checkout: fixture.candidate }, false, run);
+}
+
+test('a renderer error is recorded as the previous renderer\'s output and the same error passes', async () => {
+  const fixture = selfVrtFixture();
+  const errorPath = join(fixture.base, 'packages/pptx/tests/visual/baseline/demo/deck/error.json');
+  try {
+    assert.deepEqual(await outcomeSnapshot(fixture, FAILED_AT_2), []);
+    // Only surrounding whitespace is normalised.
+    assert.deepEqual(JSON.parse(readFileSync(errorPath, 'utf8')), {
+      itemKind: 'slide', itemIndex: 1, message: 'slide 2 failed',
+    });
+    const manifest = JSON.parse(readFileSync(join(dirname(errorPath), 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.items.map((item) => item.name), ['slide-1.png']);
+    assert.equal(manifest.error.name, 'error.json');
+    assert.deepEqual(await outcomeCompare(fixture, {
+      ...FAILED_AT_2, error: { itemIndex: 1, message: 'slide 2 failed' },
+    }), []);
+    // Slides drawn before the error keep their pixel comparison.
+    assert.match(
+      (await outcomeCompare(fixture, { ...FAILED_AT_2, images: [8] })).join('\n'),
+      /slide-1\.png differs from the previous renderer/,
+    );
+
+    // A failure before the renderer reports an item count.
+    const atLoad = { images: [], itemCount: null, error: { itemIndex: 0, message: 'cannot open' } };
+    assert.deepEqual(await outcomeSnapshot(fixture, atLoad), []);
+    assert.deepEqual(await outcomeCompare(fixture, atLoad), []);
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+test('a changed renderer error is a reported difference that names both messages', async () => {
+  const fixture = selfVrtFixture();
+  try {
+    await outcomeSnapshot(fixture, FAILED_AT_2);
+    const [message] = await outcomeCompare(fixture, {
+      ...FAILED_AT_2, error: { itemIndex: 1, message: 'slide 2 failed differently' },
+    });
+    assert.match(
+      message,
+      /outcome differs[\s\S]*previous renderer: error at slide 2[^\n]*"slide 2 failed"\n[\s\S]*candidate: error at slide 2[^\n]*"slide 2 failed differently"/,
+    );
+    // The same message at another slide is a difference too.
+    assert.match(
+      (await outcomeCompare(fixture, {
+        images: [7, 7], itemCount: 3, error: { itemIndex: 2, message: 'slide 2 failed' },
+      })).join('\n'),
+      /missing previous-renderer baseline[\s\S]*candidate: error at slide 3/,
+    );
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+test('an error where the baseline rendered, or a render where it failed, is a reported difference', async () => {
+  const fixture = selfVrtFixture();
+  try {
+    await outcomeSnapshot(fixture, FAILED_AT_2);
+    assert.match(
+      (await outcomeCompare(fixture, RENDERED_3)).join('\n'),
+      /previous renderer: error at slide 2 after 1 slide image\(s\)[\s\S]*candidate: rendered 3 slide image\(s\)/,
+    );
+
+    // A clean snapshot over the failed one leaves no error record behind.
+    assert.deepEqual(await outcomeSnapshot(fixture, RENDERED_3), []);
+    assert.equal(existsSync(join(fixture.base, 'packages/pptx/tests/visual/baseline/demo/deck/error.json')), false);
+    assert.deepEqual(await outcomeCompare(fixture, RENDERED_3), []);
+    assert.match(
+      (await outcomeCompare(fixture, FAILED_AT_2)).join('\n'),
+      /previous renderer: rendered 3 slide image\(s\)[\s\S]*candidate: error at slide 2[^\n]*"slide 2 failed"/,
+    );
+    // The candidate's error record is kept for review and cleared by the next run.
+    const candidateError = join(fixture.candidate, 'packages/pptx/tests/visual/screenshots/demo/deck/error.json');
+    assert.equal(existsSync(candidateError), true);
+    assert.deepEqual(await outcomeCompare(fixture, RENDERED_3), []);
+    assert.equal(existsSync(candidateError), false);
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+test('a tampered, missing or unlisted error record fails closed', async () => {
+  const fixture = selfVrtFixture();
+  const directory = join(fixture.base, 'packages/pptx/tests/visual/baseline/demo/deck');
+  const errorPath = join(directory, 'error.json');
+  const manifestPath = join(directory, 'manifest.json');
+  try {
+    await outcomeSnapshot(fixture, FAILED_AT_2);
+    const genuine = readFileSync(errorPath, 'utf8');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
+    writeFileSync(errorPath, genuine.replace('slide 2 failed', 'slide 2 changed'));
+    await assert.rejects(outcomeCompare(fixture, FAILED_AT_2), /error record changed since its snapshot/);
+
+    rmSync(errorPath);
+    await assert.rejects(outcomeCompare(fixture, FAILED_AT_2), /missing previous-renderer error record/);
+
+    // A record the manifest does not list, beside a clean baseline.
+    writeFileSync(errorPath, genuine);
+    const { error, ...withoutError } = manifest;
+    assert.equal(error.name, 'error.json');
+    writeFileSync(manifestPath, JSON.stringify(withoutError));
+    await assert.rejects(outcomeCompare(fixture, FAILED_AT_2), /error record is not listed in its manifest/);
+
+    // A rewritten record whose digest is updated as well must still be well formed.
+    const rewritten = `${JSON.stringify({ itemKind: 'slide', itemIndex: 1, message: ' padded ' }, null, 2)}\n`;
+    writeFileSync(errorPath, rewritten);
+    writeFileSync(manifestPath, JSON.stringify({
+      ...manifest,
+      error: { name: 'error.json', sha256: createHash('sha256').update(rewritten).digest('hex') },
+    }));
+    await assert.rejects(outcomeCompare(fixture, FAILED_AT_2), /invalid previous-renderer error record/);
+
+    // A symlinked record is refused.
+    rmSync(errorPath);
+    const elsewhere = join(fixture.scratch, 'error.json');
+    writeFileSync(elsewhere, genuine);
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    symlinkSync(elsewhere, errorPath);
+    await assert.rejects(outcomeCompare(fixture, FAILED_AT_2), /must not contain symlinks/);
   } finally {
     rmSync(fixture.scratch, { recursive: true, force: true });
   }

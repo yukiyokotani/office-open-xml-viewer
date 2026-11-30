@@ -30,6 +30,18 @@ comparison establishes. In short:
 - **Same images.** A baseline document holds exactly the items its manifest
   lists, each with its recorded SHA-256, reached without a symlink.
 
+When the renderer fails on a document, the failure is recorded as the
+previous renderer's output for that document. The snapshot writes
+`error.json` beside the document's images: the index of the page, sheet or
+slide being rendered and the renderer's message, trimmed of surrounding
+whitespace. The document manifest lists it with its SHA-256, under the same
+rules as an image: a missing, changed, unlisted or symlinked record fails the
+run. The items rendered before the failure are captured and compared as usual.
+The comparison passes when the candidate fails at the same item with the same
+message. A changed message, a failure at another item, a failure where the
+baseline rendered and a render where the baseline failed are reported as
+differences, with both outcomes, to be adjudicated like any other.
+
 Inputs are bound by content, so it does not matter whether Git tracks, ignores
 or reports a file: a missing, renamed or different input changes the input
 list or a digest and fails the comparison.
@@ -88,8 +100,9 @@ record), also copy `tests/visual/private-corpus.mjs`,
 
 ## Fast private tier (PPTX/XLSX)
 
-The fast tier renders only the slides and sheets that a greedy cover of
-structural XML features needs. The features are element nesting, attributes,
+The fast tier renders the first slide or sheet of every file, so every file
+is opened, plus the slides and sheets that a greedy cover of structural XML
+features still needs. The features are element nesting, attributes,
 enum-like values, relationship types and media types, including parts reached
 through relationships (`corpus-features.mjs`).
 
@@ -114,6 +127,6 @@ The run fails closed in these cases:
 
 Fast-tier baselines are stored separately from full-tier ones. Structural
 features do not capture geometry-dependent behaviour such as text wrapping,
-autofit, pagination or value formatting. Run the full `vrt:private` before a
-release, or whenever a change affects layout geometry. DOCX has no fast tier
-yet.
+autofit, pagination or value formatting, so the full `vrt:private` runs after
+each batch merge and at release ([VRT tiers](../../docs/workflow/vrt.md#vrt-tiers)).
+DOCX has no fast tier yet.
