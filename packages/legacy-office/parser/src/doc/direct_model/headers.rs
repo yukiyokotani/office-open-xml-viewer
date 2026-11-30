@@ -61,15 +61,12 @@ impl<'a, 'h> Resolver<'a, 'h> {
         }
 
         let mut projected = Vec::with_capacity(6);
-        for (slot, entry) in self.inherited.into_iter().enumerate() {
-            // Slots 0, 1 and 4 are the even, default and first headers.
-            let header = matches!(slot, 0 | 1 | 4);
+        for entry in self.inherited {
             projected.push(
                 entry
                     .map(|entry| {
                         self.project_entry(
                             entry,
-                            header,
                             formatting,
                             pictures,
                             drawings,
@@ -97,7 +94,6 @@ impl<'a, 'h> Resolver<'a, 'h> {
     fn project_entry(
         &self,
         entry: &headers::Entry,
-        header: bool,
         formatting: &mut formatting::Formatting<'a>,
         pictures: &mut pictures::Store<'a>,
         drawings: &mut floating::Store<'a>,
@@ -105,6 +101,9 @@ impl<'a, 'h> Resolver<'a, 'h> {
         table_sequence: &mut usize,
     ) -> Result<HeaderFooter, String> {
         let source = self.source.expect("entry belongs to a header source");
+        // Entry index = section * 6 + slot; slots 0, 1 and 4 are the even,
+        // default and first headers (project_section).
+        let header = matches!(entry.index % 6, 0 | 1 | 4);
         let text = source.entry_text(entry);
         // Inherited entries are intentionally re-projected so no infallible
         // deep clone can allocate before admission. Charge their source bytes as
