@@ -318,8 +318,7 @@ export class PptxPresentation {
 
   private _regionalFormat = 'en-US';
   private _cjkFallback: CjkLang = 'jp';
-  /** Validated `LoadOptions.fonts` (normalised from the deprecated
-   *  `useGoogleFonts`); undefined without sources. */
+  /** Validated `LoadOptions.fonts`; undefined without sources. */
   private _fonts: readonly FontSourceDescriptor[] | undefined;
   /** Slides come from this package's own parser, so their text colour chains
    * are fully resolved (issue #1989). A caller-supplied model source sets this
@@ -466,9 +465,9 @@ export class PptxPresentation {
     source: string | ArrayBuffer,
     opts: LoadOptions = {},
   ): Promise<PptxPresentation> {
-    // Before anything else reads the options: `useGoogleFonts` becomes
-    // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
-    // `fonts` is validated. Nothing below reads `useGoogleFonts`.
+    // Before anything else reads the options: the removed `useGoogleFonts` is
+    // dropped (warned once per realm) and `fonts` is validated. Nothing below
+    // reads `useGoogleFonts`.
     opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
       const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');

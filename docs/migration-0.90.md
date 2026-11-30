@@ -7,8 +7,9 @@ requests no fonts from any network host and the canvas uses the fonts installed
 on the viewer's machine.
 
 `useGoogleFonts` worked in 0.90 as an alias, with a deprecation warning. Since
-0.91.0 it is ignored, with the same warning: no web fonts are loaded until you
-migrate, but passing it never throws.
+0.91.0 it is removed from the option types and ignored at run time, with the
+same warning: no web fonts are loaded until you migrate, but passing it never
+throws.
 
 ## Replace `useGoogleFonts`
 
@@ -628,7 +629,7 @@ and Noto families are licensed under the SIL Open Font License.
 
 ## `useGoogleFonts` in 0.91
 
-In 0.91.0 `useGoogleFonts` is still accepted by the `LoadOptions` type, marked
-deprecated, but it is ignored: a passed value only prints the deprecation
-warning, loads no web fonts, and never throws. Replace it with `fonts` before
-upgrading to keep loading Google Fonts.
+0.91.0 removes `useGoogleFonts` from the `LoadOptions` type. At run time a
+passed value is ignored with the deprecation warning: it loads no web fonts,
+and it never throws. Replace it with `fonts` before upgrading to keep loading
+Google Fonts.

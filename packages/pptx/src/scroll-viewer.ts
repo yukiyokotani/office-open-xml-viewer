@@ -1,4 +1,5 @@
 import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
   computeUniformVisibleWindow,
@@ -354,7 +355,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     owner: () => this._presentationOwner,
     acquire: (source) => PptxPresentation.load(source, {
       password: this._opts.password,
-      useGoogleFonts: this._opts.useGoogleFonts,
+      ...removedUseGoogleFonts(this._opts),
       fonts: this._opts.fonts,
       cjkFallback: this._opts.cjkFallback,
       regionalFormat: this._opts.regionalFormat,

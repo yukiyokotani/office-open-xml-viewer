@@ -3,6 +3,7 @@ import {
   type RenderOptions,
   type PptxTextRunInfo,
 } from './renderer';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
@@ -376,7 +377,7 @@ export class PptxViewer implements ZoomableViewer {
     try {
       const engine = await this.presentationOwner.replace(() => PptxPresentation.load(source, {
         password: this.opts.password,
-        useGoogleFonts: this.opts.useGoogleFonts,
+        ...removedUseGoogleFonts(this.opts),
         fonts: this.opts.fonts,
         cjkFallback: this.opts.cjkFallback,
         regionalFormat: this.opts.regionalFormat,

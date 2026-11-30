@@ -723,7 +723,8 @@ factories returned.
   `OoxmlError('font-source-limit')`; a limit reached while loading fails only
   the families concerned, with a `console.warn`.
 
-`useGoogleFonts: true` is deprecated and, since 0.91, ignored: it prints a
+`useGoogleFonts` is removed from the option types in 0.91 and ignored at run
+time: a value that is still passed prints a
 warning once per JavaScript realm and loads no web fonts (no error); `fonts`
 always wins. In 0.90 it was an alias of `fonts: [googleFonts()]`. See the
 [0.90 migration guide](docs/migration-0.90.md) for every source kind, the

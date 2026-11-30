@@ -137,13 +137,6 @@ export interface LoadOptions {
    */
   fonts?: readonly FontSource[];
   /**
-   * @deprecated Since 0.90. Ignored: no web fonts are loaded and it never
-   * throws; passing it (true or false) only emits a warning once per
-   * JavaScript realm. Replace `useGoogleFonts: true` with
-   * `fonts: [googleFonts()]`. When `fonts` is also given, `fonts` wins.
-   */
-  useGoogleFonts?: boolean;
-  /**
    * Regional preference used when Han text reaches font fallback and the
    * document has not already identified a region. The requested font remains
    * first; recognized regional CJK font names, an East Asian run language where

@@ -2,7 +2,8 @@
  * The `useGoogleFonts` → `fonts` migration (library API policy, not OOXML
  * behaviour).
  *
- * `useGoogleFonts` is deprecated and ignored: it never adds a font source, and
+ * `useGoogleFonts` is removed from the option types and ignored at run time: a
+ * value that untyped callers or casts still pass never adds a font source, and
  * its only effect is a once-per-realm warning (never a `TypeError`, so an
  * application that has not migrated keeps working, offline). Each load entry point
  * calls {@link normalizeFontOptions} before anything else reads its options,
@@ -28,7 +29,16 @@ export function resetFontDeprecationWarningsForTests(): void {
 /** The font fields a load entry point accepts. */
 export interface FontLoadOptions {
   readonly fonts?: readonly FontSource[];
-  readonly useGoogleFonts?: boolean;
+}
+
+/**
+ * The removed `useGoogleFonts` value of an options object, read untyped, as
+ * the one field a viewer forwards to its load entry point so that the realm
+ * that receives it emits the warning. Empty when the option is unset.
+ */
+export function removedUseGoogleFonts(options: object): { readonly useGoogleFonts?: unknown } {
+  const value = (options as { useGoogleFonts?: unknown }).useGoogleFonts;
+  return value === undefined ? {} : { useGoogleFonts: value };
 }
 
 /**
@@ -36,7 +46,7 @@ export interface FontLoadOptions {
  * the checked `fonts` (omitted when there are no sources; read their
  * descriptors with `optionFontSources`) and never `useGoogleFonts`.
  *
- * - `useGoogleFonts` (true or false) is dropped and adds no source;
+ * - `useGoogleFonts` (any value) is read untyped, dropped and adds no source;
  * - when `fonts` is given (even an empty list) it wins: the deprecated key
  *   adds nothing to it, whatever its value, and never throws;
  * - either value warns once per realm (the key was used);
@@ -46,8 +56,8 @@ export interface FontLoadOptions {
  */
 export function normalizeFontOptions<T extends FontLoadOptions>(
   options: T,
-): Omit<T, 'useGoogleFonts' | 'fonts'> & { readonly fonts?: readonly FontSource[] } {
-  const { useGoogleFonts, fonts, ...rest } = options;
+): Omit<T, 'fonts'> & { readonly fonts?: readonly FontSource[] } {
+  const { useGoogleFonts, fonts, ...rest } = options as T & { readonly useGoogleFonts?: unknown };
   if (useGoogleFonts !== undefined) {
     if (!warned) {
       warned = true;
@@ -57,5 +67,6 @@ export function normalizeFontOptions<T extends FontLoadOptions>(
   // Checked here, before anything else reads the options; the values stay
   // the factories' own (opaque) objects.
   if (fonts !== undefined) fontSourceDescriptors(fonts);
-  return fonts !== undefined && fonts.length > 0 ? { ...rest, fonts: Object.freeze([...fonts]) } : rest;
+  const kept = rest as unknown as Omit<T, 'fonts'>;
+  return fonts !== undefined && fonts.length > 0 ? { ...kept, fonts: Object.freeze([...fonts]) } : kept;
 }

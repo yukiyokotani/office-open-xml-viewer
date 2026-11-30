@@ -1,4 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { DocxDocument, docxModelSourcesConfigured, docxViewerLoadSignal } from './document';
 import type { DocxViewerLoadControl, LoadOptions } from './document';
 import {
@@ -311,7 +312,7 @@ export class DocxViewer implements ZoomableViewer {
       const doc = await this._documentOwner.replace(async () => {
         const loaded = await DocxDocument.load(source, {
           password: this._opts.password,
-          useGoogleFonts: this._opts.useGoogleFonts,
+          ...removedUseGoogleFonts(this._opts),
           fonts: this._opts.fonts,
           allowFootnoteContinuation: this._opts.allowFootnoteContinuation,
           cjkFallback: this._opts.cjkFallback,
