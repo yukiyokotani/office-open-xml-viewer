@@ -120,6 +120,7 @@ function visitAnchoredDrawings(
     for (const block of node.leading?.followingParagraphs ?? []) visit(block, frames);
     for (const block of node.story.blocks) visit(block, noteFrames);
     if (node.trailing?.paragraph) visit(node.trailing.paragraph, frames);
+    for (const block of node.trailing?.followingParagraphs ?? []) visit(block, frames);
     return;
   }
   if (node.kind === 'paragraph') {

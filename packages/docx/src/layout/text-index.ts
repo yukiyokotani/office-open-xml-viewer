@@ -871,6 +871,7 @@ function visitNode(
         visitNode(block, withClip(projection, node.story.clipBounds), context);
       }
       if (node.trailing?.paragraph) visitNode(node.trailing.paragraph, projection, context);
+      for (const block of node.trailing?.followingParagraphs ?? []) visitNode(block, projection, context);
       return;
     }
     case 'textbox':

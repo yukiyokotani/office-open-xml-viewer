@@ -88,7 +88,7 @@ import {
   placeNoteSeparatorOccurrence,
   reservedNoteSeparatorRole,
 } from './reserved-note-separators.js';
-import { selectedNoteSeparatorRole } from './selected-note-separators.js';
+import { isSelectedContinuationNotice, selectedNoteSeparatorRole } from './selected-note-separators.js';
 import { sourceKey } from './source-key.js';
 import type {
   ReservedNoteSeparatorDefinitionInput,
@@ -777,7 +777,8 @@ function acquireBodyStoryLayout(
   // cursor. Without fields it has no page-dependent content, so one
   // acquisition per width/section/font context serves every page occurrence.
   const reservedRole = reservedNoteSeparatorRole(request.source)
-    ?? selectedNoteSeparatorRole(request.source);
+    ?? selectedNoteSeparatorRole(request.source)
+    ?? (isSelectedContinuationNotice(request.source) ? 'continuationNotice' as const : undefined);
   const overflowingNote = (request.source.story === 'footnote' || request.source.story === 'endnote')
     && noteOverflowAllowed(services, request.source.story, [request.source.storyInstance]);
   const recoverySource = overflowingNote ? request.source : noteRecoveryOwnerOf(services);
@@ -1210,15 +1211,32 @@ function layoutBodyStory(
         ? (storyFrameGroups.get(paragraph) as BodyFrameGroup<LayoutParagraphBlock> | undefined)
         : undefined;
       // Page stories are laid out at the top of a page-sized container and
-      // then translated into their header/footer band, so only frames whose
-      // vertical anchor moves with the story text (vAnchor="text") keep
-      // their authored geometry. Page/margin-anchored frames and drop caps
-      // retain the historical in-flow fallback.
+      // then translated into their header/footer band. A frame whose vertical
+      // anchor moves with the story text (vAnchor="text") is placed at the
+      // story cursor. A header frame anchored to the page or margin
+      // (§17.3.1.11, ST_VAnchor: the page edge or text margins of the page
+      // the story is on) is placed on the page: its box is stated through
+      // the inverse of the band, so the band translation paints it at its
+      // page position and following story paragraphs wrap where it is
+      // painted. The frame itself adds no story advance (header text its
+      // exclusion pushes down still does) and forms no story flow extent (pagePlacedStoryFrame), and it makes the
+      // story band dependent, so the accepted layout is the one laid out
+      // with its own band (body-paginator.ts layoutBandStory). A
+      // band-dependent header's band anchors its flow origin, so it does not
+      // depend on what the frame pushes. A footer's band depends on its
+      // advance, which a frame overlapping the footer text changes through
+      // the wrap, so the band can have no fixed point; without Word controls
+      // for that case, footer page/margin frames, drop caps and frames of
+      // other stories keep the in-flow fallback.
+      const pagePlacedFrame = frameGroup !== undefined
+        && request.source.story === 'header'
+        && (frameGroup.framePr.vAnchor === 'page' || frameGroup.framePr.vAnchor === 'margin');
       if (
         frameGroup &&
-        frameGroup.framePr.vAnchor === 'text' &&
+        (frameGroup.framePr.vAnchor === 'text' || pagePlacedFrame) &&
         frameGroup.framePr.dropCap === 'none'
       ) {
+        if (pagePlacedFrame) bandDependent = true;
         // Acquire each group once, at its owner (the first member, whose
         // cursor all members share because frames add no story advance),
         // and reuse it for the remaining members: re-acquiring per member
@@ -1240,6 +1258,7 @@ function layoutBodyStory(
               },
               story: { story: block.source.story, storyInstance: block.source.storyInstance },
               borderEdgesFor: (member) => storyFrameBorderEdges(frameGroup, member),
+              ...(pagePlacedFrame && band ? { storyBandYPt: band.yPt } : {}),
             },
           );
           if (!acquiredGroup) throw new Error('Story frame acquisition omitted its retained group');
@@ -1257,7 +1276,11 @@ function layoutBodyStory(
         // Story flow owns every retained root it returns (layoutFlowBlocks
         // invariant); the positioned geometry itself is unchanged.
         return {
-          layout: Object.freeze({ ...member.fragment, flowDomainId: placement.container.id }),
+          layout: Object.freeze({
+            ...member.fragment,
+            flowDomainId: placement.container.id,
+            ...(pagePlacedFrame ? { pagePlacedStoryFrame: true as const } : {}),
+          }),
           nextCursor: placement.cursor,
         };
       }
@@ -2247,6 +2270,55 @@ function acquireReservedNoteSeparator(
  *   observation.
  * No paragraph layout is retained: the closed run-free shape has neither text
  * nor paragraph ink. */
+/**
+ * §17.3.1.14 keepNext keeps a paragraph on the page of the next paragraph's
+ * first line, and that line can only start there with the first fragment the
+ * next paragraph's own rules place there: all of it under keepLines
+ * (§17.3.1.15), and under widow control (§17.3.1.44, on when omitted) the
+ * first lines that leave no orphan or widow. Returned only when that fragment
+ * is more than the first line.
+ */
+function keptLeadFacts(
+  layout: ParagraphLayout,
+  element: Readonly<{ keepLines?: boolean; widowControl?: boolean; spaceAfter?: number }>,
+  leadLineBoxExtentPt: number,
+): Readonly<{
+  keptLeadExtentPt?: number;
+  keptLeadParagraph?: ParagraphLayout;
+  keptLeadCompletes?: boolean;
+  keptLeadFootnoteReferenceIds?: readonly string[];
+}> {
+  const total = layout.lines.length;
+  if (total < 2) return {};
+  let lineEnd = 1;
+  if (element.keepLines === true) lineEnd = total;
+  else if (element.widowControl !== false) {
+    while (lineEnd < total && (lineEnd === 1 || total - lineEnd === 1)) lineEnd += 1;
+  }
+  if (lineEnd === 1) return {};
+  // The slice the selector would place, charged as it charges a fragment
+  // (paragraph-pagination.ts): the paginator adds the grid allowance
+  // (WORD_GRID_LINE_CONTENT_FIT_ADMISSION) and, for a completing fragment,
+  // the vertical final-line admission.
+  const completes = lineEnd === total;
+  const slice = completes ? layout : sliceParagraphLayout(layout, {
+    lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
+  });
+  const extentPt = libreOfficeProportionalLineAdmissionExtentPt(slice, completes
+    ? wordFinalParagraphAdmissionExtentPt({
+        advancePt: layout.advancePt,
+        retainedSpaceAfterPt: layout.spacing.afterPt,
+        authoredSpaceAfterPt: element.spaceAfter ?? 0,
+      })
+    : slice.advancePt);
+  return {
+    keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
+    keptLeadParagraph: slice,
+    keptLeadCompletes: completes,
+    keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(slice.lines),
+  };
+}
+
 function acquireSelectedNoteSeparatorBand(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2500,6 +2572,7 @@ function measureFollowingBodyBlock(
       } : {}),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
+      ...keptLeadFacts(layout, element, leadLineBoxExtentPt),
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
     });
@@ -4026,6 +4099,9 @@ type FrameBoxAcquisitionOptions = Readonly<{
   ) => ReturnType<typeof bodyParagraphBorderEdgesFor>;
   /** Carried first-placement top (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH). */
   frozenYPt?: number;
+  /** A header/footer page/margin frame: the story band's vertical
+   * translation, so the page-coordinate box is stated in story coordinates. */
+  storyBandYPt?: number;
 }>;
 
 function resolveFrameBox(
@@ -4067,6 +4143,7 @@ function resolveFrameBox(
       pointPlacement.yPt,
       pointPlacement.anchorLineHeightPt,
       acquisition.frozenYPt ?? null,
+      acquisition.storyBandYPt ?? null,
       state.pageWidth,
       state.marginLeft,
       state.marginRight,
@@ -4085,7 +4162,8 @@ function resolveFrameBox(
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: a frame carried to this page keeps
       // the vertical position of its first placement; its size and horizontal
       // position do not depend on the flow cursor.
-      const frozenYPt = acquisition.frozenYPt;
+      const frozenYPt = acquisition.frozenYPt ?? (acquisition.storyBandYPt === undefined
+        ? undefined : resolved.y - acquisition.storyBandYPt);
       const box = frozenYPt === undefined ? resolved : {
         ...resolved,
         y: frozenYPt,

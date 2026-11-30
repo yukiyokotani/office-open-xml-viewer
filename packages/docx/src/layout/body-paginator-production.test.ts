@@ -1364,14 +1364,13 @@ describe('canonical body producer', () => {
       coordinateSpace: 'upright-physical' as const, xPt: 10, yPt: 10,
       sectionFlowOwnership: 'host-flow' as const,
     }],
-  ])('does not admit an %s table whose retained end crosses the region end beyond floating-point precision', (_kind, placement) => {
+  ])('does not admit an %s table whose retained end crosses the region end by one EMU', (_kind, placement) => {
     // Region 36.1..100.1: the extent rounds to 63.99999999999999 and the
-    // fragment charges 64.00000000000001. The charge exceeds the extent by
-    // less than a ULP of the page coordinates, but the retained end
-    // 36.1 + 64.00000000000001 = 100.10000000000002 is two ULPs past the
-    // region end, which page containment rejects. Admission must decide on
-    // that retained end, and must do so for upright placements, which
-    // containment does not re-check.
+    // fragment charges 64 pt plus one EMU, the smallest authored length
+    // difference. Its retained end lies one EMU past the region end, beyond
+    // the half-EMU layout resolution, which page containment rejects.
+    // Admission must decide on that retained end, and must do so for
+    // upright placements, which containment does not re-check.
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -1385,7 +1384,7 @@ describe('canonical body producer', () => {
             return { layout: table('lead', request.input.source, 26.1), blockExtentPt: 26.1 };
           }
           requestedExtentsPt.push(request.availableBlockExtentPt);
-          const extentPt = 64.00000000000001;
+          const extentPt = 64 + 1 / 12700;
           return {
             layout: table('boundary', request.input.source, extentPt),
             blockExtentPt: extentPt,

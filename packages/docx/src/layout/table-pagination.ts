@@ -2089,8 +2089,8 @@ function partialRow(
   // admitted unit where admission charged it, or a line admitted inside the
   // band would be painted beyond the clip and lost with the cursor already
   // past it. Its cells therefore materialize without the containment
-  // intervals admission left out (no row growth, no downward offset for a
-  // drawing above the text) and from their top: a centered or bottom vAlign
+  // intervals admission left out (no downward offset for a drawing above the
+  // text; the row is floored at the band instead) and from their top: a centered or bottom vAlign
   // (§17.4.84) aligns against the over-band row. Rotated cells keep their own
   // single-fragment geometry.
   const recovered = <Cell extends TableCellLayoutInput>(cell: Cell): Cell => (

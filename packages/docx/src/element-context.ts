@@ -90,6 +90,7 @@ function* nodeText(node: DeepReadonly<PaintNode>): Iterable<string> {
     for (const block of node.leading?.followingParagraphs ?? []) yield* nodeText(block);
     for (const block of node.story.blocks) yield* nodeText(block);
     if (node.trailing?.paragraph) yield* nodeText(node.trailing.paragraph);
+    for (const block of node.trailing?.followingParagraphs ?? []) yield* nodeText(block);
   } else if (node.kind === 'textbox') {
     for (const block of node.story.blocks) yield* nodeText(block);
   }

@@ -474,6 +474,12 @@ pub struct NoteLayoutSettingsWire {
     pub endnote_separator_story: Option<Vec<DocParagraph>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator_story: Option<Vec<DocParagraph>>,
+    /// Ordinary DOCX producer only: the paragraphs of the footnote
+    /// `continuationNotice` story (ECMA-376 §17.18.33), printed below the
+    /// note text of a page whose note continues on the next page. Parsed
+    /// like a note body; a story holding anything but paragraphs is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_continuation_notice_story: Option<Vec<DocParagraph>>,
     /// Reserved note separator stories (ECMA-376 §17.11.2/§17.11.10
     /// `w:footnote`/`w:endnote` of §17.18.33 type `separator`,
     /// `continuationSeparator` or `continuationNotice`) supplied as resolved

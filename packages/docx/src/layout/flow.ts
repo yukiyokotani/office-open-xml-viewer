@@ -93,10 +93,12 @@ export function layoutFlowBlocks(
     cursor = result.nextCursor;
   }
 
-  // A block with page-owned axes (a header/footer story-root cell-owner host
-  // placed by a page/margin frame) is not in this flow's coordinates, so it
-  // neither extends nor positions the flow's extent.
-  const flowOwned = blocks.filter((block) => block.kind !== 'table' || !block.ownerHostPageAxes);
+  // A block a page/margin frame places in a header/footer story (a story-root
+  // cell-owner host with page-owned axes, or a page-placed header frame)
+  // is not story flow, so it neither extends nor positions the flow's extent.
+  const flowOwned = blocks.filter((block) => (block.kind === 'table'
+    ? !block.ownerHostPageAxes
+    : block.pagePlacedStoryFrame !== true));
   return {
     source: input.source,
     container: input.container,

@@ -2574,6 +2574,14 @@ fn finish_document_in_final_section(
         settings.endnote_continuation_separator_story =
             endnote_stories.continuation_separator_story;
     }
+    // Only footnotes print a continuation notice here: the endnote flow does
+    // not reserve one (an endnote notice story is not represented).
+    if let Some(story) = footnote_stories.continuation_notice_story.take() {
+        environment
+            .note_layout_settings
+            .get_or_insert_with(Default::default)
+            .footnote_continuation_notice_story = Some(story);
+    }
 
     Ok(Document {
         section,
@@ -2909,6 +2917,10 @@ fn parse_notes(
     let mut out = Vec::new();
     let mut selected_stories = SelectedNoteSeparators::default();
     let (mut separator, mut continuation_separator) = (None, None);
+    // §17.18.33 continuationNotice (footnotes only): the story of that type
+    // listed in the note properties (§17.11.3/.9), else the typed story with
+    // the conventional id 1, as the separator roles select theirs.
+    let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
     }) {
@@ -2927,6 +2939,16 @@ fn parse_notes(
             None if id == "-1" => Some((&mut separator, "-1")),
             _ => None,
         };
+        if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
+            let value = note_id_value(&id);
+            let listed = value.is_some_and(|value| special_references.contains(&value));
+            let implicit = id == "1";
+            if (listed || implicit)
+                && continuation_notice.is_none_or(|(_, kept_listed)| listed && !kept_listed)
+            {
+                continuation_notice = Some((n, listed));
+            }
+        }
         let mut selected = false;
         if let Some((slot, implicit_id)) = role {
             if let Some(value) = note_id_value(&id) {
@@ -3037,6 +3059,34 @@ fn parse_notes(
     // continued footnotes with an unlisted role or a bare continuation mark.
     // The listed Windows control with a plain caption after the mark also
     // uses the ordinary story. Richer listed stories keep their own role.
+    // The notice is a note body like any other: its paragraphs keep their
+    // style cascade and content. Block content other than paragraphs is not
+    // represented (no notice is printed then).
+    selected_stories.continuation_notice_story = continuation_notice.and_then(|(node, _)| {
+        let content = num_map.with_isolated_counters(|num_map| {
+            parse_body_elements_in_story(
+                node,
+                style_map,
+                num_map,
+                &local_media_map,
+                &local_chart_map,
+                &local_rel_map,
+                theme,
+                &HashMap::new(),
+                TablePositioningContext::IgnoredStory,
+                None,
+                StoryFlow::Fixed,
+            )
+        });
+        let paragraphs: Option<Vec<DocParagraph>> = content
+            .into_iter()
+            .map(|element| match element {
+                BodyElement::Paragraph(paragraph) => Some(*paragraph),
+                _ => None,
+            })
+            .collect();
+        paragraphs.filter(|paragraphs| !paragraphs.is_empty())
+    });
     selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
         && (!continuation_listed
             || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
@@ -3218,6 +3268,8 @@ struct SelectedNoteSeparators {
     continuation_separator: Option<crate::types::NoteSeparatorMark>,
     separator_story: Option<Vec<DocParagraph>>,
     continuation_separator_story: Option<Vec<DocParagraph>>,
+    /// The `continuationNotice` story's paragraphs (§17.18.33).
+    continuation_notice_story: Option<Vec<DocParagraph>>,
     footnote_continuation_uses_separator: bool,
 }
 
@@ -4666,6 +4718,7 @@ fn parse_note_layout_settings(
         footnote_continuation_separator_story: None,
         endnote_separator_story: None,
         endnote_continuation_separator_story: None,
+        footnote_continuation_notice_story: None,
         reserved_separators: None,
     };
     if result.footnote_position.is_none()
