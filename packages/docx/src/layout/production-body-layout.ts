@@ -115,6 +115,7 @@ import {
   bodyTableAcquisitionState,
   measureBodyTableEntry,
   ownerSegmentedFlowExtents,
+  uprightTableFlowExtents,
 } from './body-table-measurement.js';
 import {
   finishOwnerHostLayout,
@@ -2512,11 +2513,13 @@ function measureFollowingBodyBlock(
   computeTablePtLayout(tableState, element, request.availableInlineExtentPt, sourceIndex);
   const acquisition = retainedTableRecord(tableState, sourceIndex).acquisition;
   const layout = acquisition.layout;
-  const ownerExtents = ownerSegmentedFlowExtents(
-    acquisition,
-    request.availableInlineExtentPt,
-    services,
-  );
+  const ownerExtents = tableState.uprightPhysicalTable === true
+    ? uprightTableFlowExtents(acquisition)
+    : ownerSegmentedFlowExtents(
+      acquisition,
+      request.availableInlineExtentPt,
+      services,
+    );
   return Object.freeze({
     fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
     leadContentExtentPt: ownerExtents?.leadContentExtentPt
