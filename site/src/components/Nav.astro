@@ -1,8 +1,16 @@
 ---
 interface Props {
-  active?: 'pptx' | 'docx' | 'xlsx' | 'announcements' | 'frameworks' | 'fonts' | 'opendocument';
+  active?: 'pptx' | 'docx' | 'xlsx' | 'announcements' | 'frameworks' | 'fonts' | 'opendocument' | 'legacy-office';
 }
 const { active } = Astro.props;
+// Integration guides share one menu so the bar keeps the formats in front.
+const guides = [
+  { key: 'frameworks', href: '/frameworks', label: 'Frameworks' },
+  { key: 'fonts', href: '/fonts', label: 'Fonts' },
+  { key: 'opendocument', href: '/opendocument', label: 'OpenDocument' },
+  { key: 'legacy-office', href: '/legacy-office', label: 'Legacy Office' },
+] as const;
+const guideActive = guides.some((guide) => guide.key === active);
 ---
 <nav class="nav">
   <div class="wrap nav-inner">
@@ -15,9 +23,14 @@ const { active } = Astro.props;
       <a href="/xlsx" class:list={[{ 'nav-on': active === 'xlsx' }]}>XLSX</a>
       <a href="/pptx" class:list={[{ 'nav-on': active === 'pptx' }]}>PPTX</a>
       <a href="/try">Try yours</a>
-      <a href="/frameworks" class:list={[{ 'nav-on': active === 'frameworks' }]}>Frameworks</a>
-      <a href="/fonts" class:list={['nav-guide', { 'nav-on': active === 'fonts' }]}>Fonts</a>
-      <a href="/opendocument" class:list={['nav-guide', { 'nav-on': active === 'opendocument' }]}>OpenDocument</a>
+      <details class="nav-menu" data-nav-menu>
+        <summary class:list={[{ 'nav-on': guideActive }]}>Guides</summary>
+        <div class="nav-menu-panel">
+          {guides.map((guide) => (
+            <a href={guide.href} class:list={[{ 'nav-on': active === guide.key }]} aria-current={active === guide.key ? 'page' : undefined}>{guide.label}</a>
+          ))}
+        </div>
+      </details>
       <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle color theme">
         <span class="theme-glyph" aria-hidden="true"></span>
         <span class="theme-label" aria-hidden="true"></span>
@@ -31,3 +44,18 @@ const { active } = Astro.props;
     </div>
   </div>
 </nav>
+
+<script>
+  // Close the guides menu on an outside click or Escape, as a menu does.
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-nav-menu]')) {
+    document.addEventListener('click', (event) => {
+      if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && menu.open) {
+        menu.open = false;
+        menu.querySelector('summary')?.focus();
+      }
+    });
+  }
+</script>
