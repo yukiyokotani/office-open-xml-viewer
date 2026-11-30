@@ -1,8 +1,8 @@
 /** Half of one EMU (1/12700 pt), in points: the resolution of every layout
  * length comparison. This is a chosen layout resolution, not a normative
- * value. It is anchored to the units Office writes: unqualified DrawingML
- * coordinates are integer EMUs (ST_CoordinateUnqualified, ECMA-376
- * §20.1.10.19), and WordprocessingML twips (1/20 pt) and half-points are
+ * value. It is anchored to the integer length units of the schema:
+ * unqualified DrawingML coordinates are integer EMUs
+ * (ST_CoordinateUnqualified, ECMA-376 §20.1.10.19), and WordprocessingML twips (1/20 pt) and half-points are
  * whole multiples of an EMU. Universal measures (§22.9.2.15) and computed
  * lengths (font-metric line heights, auto line spacing, percentages) are not
  * on that lattice, so values closer than half an EMU can be distinct; they
