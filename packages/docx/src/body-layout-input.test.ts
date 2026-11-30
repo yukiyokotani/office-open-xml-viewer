@@ -352,7 +352,7 @@ describe('canonical body layout input', () => {
     ]);
   });
 
-  it('projects the suppress-before role from the resolved incoming continuous section', () => {
+  it('collapses a spaced empty mark before the resolved incoming continuous section', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
       body: [
@@ -372,7 +372,7 @@ describe('canonical body layout input', () => {
         ? [entry.block.continuousSectionRole]
         : []);
     expect(roles).toEqual([
-      undefined, 'suppress-before', undefined,
+      undefined, 'collapse-mark', undefined,
     ]);
   });
 

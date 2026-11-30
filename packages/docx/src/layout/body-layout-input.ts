@@ -158,9 +158,9 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
-  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role. */
+  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
+   * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
   readonly continuousSectionRole?:
-    | 'suppress-before'
     | 'collapse-mark'
     | 'drop-previous-after';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];

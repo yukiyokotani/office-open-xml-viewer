@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { renderDocumentToCanvas } from './renderer.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, SectionProps } from './types';
 
-// Interop behaviour (NOT ECMA-376 — see isSectionBreakSpacerAt): an EMPTY
-// paragraph that carries a section break (an inkless paragraph immediately
-// followed by a `sectionBreak` element) has its spacing-BEFORE suppressed. Word
-// and LibreOffice both render such a "section-break spacer" flush below the
-// preceding paragraph (sample-13: the empty `mSectionBreak` between "Keywords"
-// and "1. INTRODUCTION" carries before=22pt but neither editor applies it). A
-// normal empty paragraph (not followed by a section break) keeps its before.
+// WORD_CONTINUOUS_SECTION_MARK_SPACING (observed Office behaviour, not
+// ECMA-376): an EMPTY paragraph that carries the properties of a section
+// followed by a continuous start takes no space at all, whatever its own
+// spacing; across it the previous paragraph keeps its space after and the
+// first paragraph of the new section keeps its space before. Windows Word
+// controls of #2405 vary the mark's before/after, line and size. A normal
+// empty paragraph (not followed by a section break) keeps its line and before.
 
 interface Call { text: string; y: number; }
 
@@ -94,7 +94,7 @@ async function baselineOf(body: BodyElement[], text: string): Promise<number> {
 const SPACER_BEFORE = 20;
 
 describe('section-break spacer suppresses spacing-before (Word/LibreOffice interop)', () => {
-  it('an empty paragraph followed by a section break drops its 20pt before', async () => {
+  it('an empty paragraph followed by a continuous section break takes no line or before', async () => {
     // [A] [empty before=20] [sectionBreak continuous] [B]
     const spacerBody: BodyElement[] = [
       para('A') as unknown as BodyElement,
@@ -114,12 +114,30 @@ describe('section-break spacer suppresses spacing-before (Word/LibreOffice inter
     const bSpacer = await baselineOf(spacerBody, 'B');
     const aControl = await baselineOf(controlBody, 'A');
     const bControl = await baselineOf(controlBody, 'B');
+    const bAdjacent = await baselineOf([para('A'), para('B')] as unknown as BodyElement[], 'B');
 
     // 'A' is at the same place in both (nothing above it changed).
     expect(aSpacer).toBeCloseTo(aControl, 3);
-    // The control applies the empty paragraph's 20pt before; the section-break
-    // spacer suppresses it, so B sits exactly 20pt higher.
-    expect(bControl - bSpacer).toBeCloseTo(SPACER_BEFORE, 1);
+    // The control lays out the empty paragraph's 20pt before and its line;
+    // the collapsed mark takes neither, so B sits right below A.
+    expect(bSpacer).toBeCloseTo(bAdjacent, 3);
+    expect(bControl - bSpacer).toBeGreaterThan(SPACER_BEFORE + 6);
+  });
+
+  it('collapses the mark whatever its spacing and keeps the surrounding spacing', async () => {
+    const withMark = (markBefore: number, markAfter: number, aAfter: number, bBefore: number) => [
+      para('A', 0, aAfter),
+      para('', markBefore, markAfter),
+      { type: 'sectionBreak', kind: 'continuous', geom: MATCHING_SECTION_GEOMETRY },
+      para('B', bBefore),
+    ] as unknown as BodyElement[];
+    const reference = await baselineOf(withMark(0, 0, 0, 0), 'B');
+    for (const [before, after] of [[20, 0], [0, 10], [50, 10]] as const) {
+      expect(await baselineOf(withMark(before, after, 0, 0), 'B')).toBeCloseTo(reference, 3);
+    }
+    // The previous after and the follower before both apply across the
+    // section start (20 + 12), unlike the max of an ordinary paragraph gap.
+    expect(await baselineOf(withMark(22, 0, 20, 12), 'B') - reference).toBeCloseTo(32, 3);
   });
 
   it('suppresses when the break MARKER is nextPage but the section resolves continuous (§17.6.22 — sample-13 shape)', async () => {
@@ -145,10 +163,12 @@ describe('section-break spacer suppresses spacing-before (Word/LibreOffice inter
       para('B') as unknown as BodyElement,
     ];
     const bBody = await baselineOf(body, 'B');
-    const bControl = await baselineOf(control, 'B');
-    // …but the section resolves continuous, so the SECOND empty's before is dropped
-    // (gap empty1→empty2 = 0): B is exactly 20pt higher than the no-break control.
-    expect(bControl - bBody).toBeCloseTo(SPACER_BEFORE, 1);
+    const bWithoutMark = await baselineOf([
+      para('A'), para('', SPACER_BEFORE), para('B'),
+    ] as unknown as BodyElement[], 'B');
+    // …but the section resolves continuous, so the SECOND empty (the mark)
+    // takes no space while the first keeps its line and before.
+    expect(bBody).toBeCloseTo(bWithoutMark, 3);
   });
 
   it('a NON-empty paragraph followed by a section break keeps its before (only empty spacers are suppressed)', async () => {
@@ -172,11 +192,10 @@ describe('section-break spacer suppresses spacing-before (Word/LibreOffice inter
 });
 
 describe('collapsed continuous-section spacer — Word section-mark collapse (sample-12)', () => {
-  // NEW-a (isCollapsedContinuousSpacer): a continuous-section spacer with NO
-  // space-before of its own renders NO paragraph-mark line box (sample-12 — Word
-  // shows ONE blank line, not two, and the heading sits ~24pt higher). A spacer
-  // WITH a space-before keeps its box (sample-13). Reconstructed from Word's output.
-  it('a zero-before continuous spacer drops its mark line; a non-zero-before one keeps it', async () => {
+  // A continuous-section spacer renders NO paragraph-mark line box (sample-12 —
+  // Word shows ONE blank line, not two, and the heading sits ~24pt higher),
+  // with or without a space-before of its own (#2405 Windows Word controls).
+  it('a continuous spacer drops its mark line with and without a space before', async () => {
     const collapse: BodyElement[] = [
       para('A') as unknown as BodyElement,
       para('') as unknown as BodyElement, // spacer before=0 → collapses (no line box)
@@ -195,10 +214,8 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     const bKeep = await baselineOf(keepBox, 'B');
     // 'A' is unchanged in both (nothing above it differs).
     expect(aCollapse).toBeCloseTo(aKeep, 3);
-    // The kept-box spacer adds one mark line; the collapsed one adds none — so B is
-    // strictly higher when the spacer collapses (by ~one line height). The spacer's
-    // own before is suppressed in BOTH cases, so the difference is purely the box.
-    expect(bKeep - bCollapse).toBeGreaterThan(6);
+    // Neither spacer adds a mark line or its before.
+    expect(bKeep).toBeCloseTo(bCollapse, 3);
   });
 
   // NEW-b (leadsCollapsedRun): the empty paragraph that begins the section-break
