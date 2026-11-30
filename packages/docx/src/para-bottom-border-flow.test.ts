@@ -353,7 +353,7 @@ describe('a bottom paragraph border reserves flow so following content clears it
     }
   });
 
-  it('extends double side rails to the outer top and bottom rails', async () => {
+  it('joins double rails outer to outer and inner to inner across the reserved band (#2406)', async () => {
     const edge = { style: 'double', color: BORDER_COLOR, width: 3, space: 4 };
     const { canvas, fillRects } = makeRecordingCanvas();
     await renderDocumentToCanvas(docOf(para('Box', { top: edge, bottom: edge, left: edge, right: edge })),
@@ -361,12 +361,28 @@ describe('a bottom paragraph border reserves flow so following content clears it
 
     const rails = fillRects.filter((fill) => fill.fillStyle === `#${BORDER_COLOR}`);
     const horizontal = rails.filter(({ w, h }) => w > h).sort((a, b) => a.y - b.y);
-    const vertical = rails.filter(({ w, h }) => h > w);
+    const vertical = rails.filter(({ w, h }) => h > w).sort((a, b) => a.x - b.x);
     expect(horizontal).toHaveLength(4);
     expect(vertical).toHaveLength(4);
-    for (const side of vertical) {
-      expect(side.y).toBeLessThan(horizontal[0]!.y + horizontal[0]!.h);
-      expect(side.y + side.h).toBeGreaterThan(horizontal[3]!.y);
+    // Top and bottom rails are w thick with a w gap: the pattern fills the
+    // 3w band the flow reserves.
+    expect(horizontal.map(({ h }) => h)).toEqual([3, 3, 3, 3]);
+    expect(horizontal[1]!.y - horizontal[0]!.y).toBe(6);
+    const [outerTop, innerTop, innerBottom, outerBottom] = horizontal;
+    const [outerLeft, innerLeft, innerRight, outerRight] = vertical;
+    for (const [side, top, bottom] of [
+      [outerLeft!, outerTop!, outerBottom!], [outerRight!, outerTop!, outerBottom!],
+      [innerLeft!, innerTop!, innerBottom!], [innerRight!, innerTop!, innerBottom!],
+    ] as const) {
+      expect(side.y).toBe(top.y);
+      expect(side.y + side.h).toBe(bottom.y + bottom.h);
+    }
+    for (const [rail, left, right] of [
+      [outerTop!, outerLeft!, outerRight!], [outerBottom!, outerLeft!, outerRight!],
+      [innerTop!, innerLeft!, innerRight!], [innerBottom!, innerLeft!, innerRight!],
+    ] as const) {
+      expect(rail.x).toBe(left.x);
+      expect(rail.x + rail.w).toBe(right.x + right.w);
     }
   });
 

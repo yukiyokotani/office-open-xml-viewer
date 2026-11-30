@@ -8161,11 +8161,24 @@ function projectAcquiredParagraph(
         // The outer horizontal strokes sit outside the shading box. Side
         // strokes reach their outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
+        const treatment = retainedBorderTreatment(edge.style, edge.width);
+        // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a double/compound pattern
+        // has its whole thickness (3w for double, summed rails and gaps for
+        // compound) on every side. Flow reserves it above and below the
+        // text; a side band grows outward from the box edge, so its inner
+        // edge stays put whatever w:sz is.
+        const bandPt = !options.frameGroupMember
+          && (treatment.style === 'double' || treatment.style === 'compound')
+          ? paragraphBorderStrokeOutsetPt(edge) : undefined;
+        const sideBandOutsetPt = !horizontal && bandPt !== undefined && bandPt > edge.width
+          ? bandPt / 2 : 0;
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
             : measured.contentStartYPt - topSpacePt - topStrokePt / 2
-          : borderBounds.xPt + (atEnd ? borderBounds.widthPt : 0);
+          : atEnd
+            ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
+            : borderBounds.xPt - sideBandOutsetPt;
         return [{
           edge: side,
           from: horizontal
@@ -8176,7 +8189,8 @@ function projectAcquiredParagraph(
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
-          ...retainedBorderTreatment(edge.style, edge.width),
+          ...treatment,
+          ...(bandPt !== undefined && bandPt > edge.width ? { paragraphBandPt: bandPt } : {}),
           ...(wave ? { wave } : {}),
         }];
       })
