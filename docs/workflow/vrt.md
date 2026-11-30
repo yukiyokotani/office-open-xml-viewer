@@ -128,27 +128,42 @@ that have the recorded SHA-256 ([`tests/visual/README.md`](../../tests/visual/RE
 harness runs Git with every `GIT_*` variable removed. A missing or mismatched
 baseline fails the run; it is not a successful regression check.
 
+## VRT tiers
+
+VRT runs at three levels, so a cheap run catches most regressions on every PR
+and the expensive runs happen once per batch and once per release. Each run
+compares with the previous renderer, as above; only the baseline differs.
+
+| Tier | When | Runs | Baseline |
+| --- | --- | --- | --- |
+| 1 | Every PR that can change rendering, before it is reported mergeable | `pnpm vrt:corpus` (public corpus, all formats) and `pnpm vrt:private:fast` (PPTX/XLSX structural cover of the private corpus). See the timings below. | head of the base branch |
+| 2 | After a batch of PRs is merged on `main` | the full public corpus and the full `vrt:private` for the formats the batch touched, and a performance A/B (load and first-page render time) against the `main` before the batch | `main` before the batch |
+| 3 | Release gate | the full public, demo and private corpora for every format, and the Office verdict ([release](release.md)) | previous release tag |
+
+- Tier 1 timings on an Apple-silicon Mac (2026-11-30), comparison run only:
+  DOCX about 2 min (public corpus, 92 specimens), PPTX about 1 min (public
+  corpus 22 s, fast tier 31 s), XLSX about 1.5 min (public corpus 30 s, fast
+  tier 62 s). The baseline snapshot takes about as long again, and building
+  the baseline worktree (`pnpm install`, `pnpm build:wasm`) about 3 min.
+- The fast private tier renders the first slide or sheet of every file plus
+  the slides and sheets a greedy cover of structural XML features adds
+  ([`tests/visual/README.md`](../../tests/visual/README.md)). It cannot see
+  wrapping, autofit or pagination, which is why Tier 2 runs the full private
+  corpus. DOCX has no fast tier yet, so a DOCX PR's Tier 1 is the public
+  corpus alone.
+- A difference that Tier 2 or 3 shows and Tier 1 did not becomes a new public
+  specimen ("Patterns from issue work" in
+  [corpus specimens](corpus-specimen.md)), so the next Tier 1 run sees it.
+
 ## Scoping a PR's VRT
 
-Run the VRT once per PR, after the adversarial review has passed: every review
-fix would invalidate an earlier run.
+Run the Tier 1 VRT once per PR, after the adversarial review has passed:
+every review fix would invalidate an earlier run.
 
-- Scope it to the formats and files the change can affect: the files named in
-  the diff or the findings, the files that exercise the changed code path
-  (grep the corpus for the feature), and pages that differed before. For a
-  change in `packages/core`, scope it to the samples that exercise that module.
-- A PR's VRT runs on the public specimen corpus and the demo files
-  (`pnpm vrt`); it needs no private files. The private corpus is not part of
-  routine VRT.
-- The private corpus runs once per release, in full (`vrt:private`), against
-  the previous tag. A difference it shows that no public specimen showed is
-  turned into a new specimen ("Patterns from issue work" in
-  [corpus specimens](corpus-specimen.md)), so the next routine run sees it.
-- The fast private tier for PPTX/XLSX
-  ([`tests/visual/README.md`](../../tests/visual/README.md)) renders only a
-  structural-feature cover of the private corpus and cannot see wrapping,
-  autofit or pagination. It is optional, for a quick check while the private
-  files are at hand; it replaces neither run above.
+- Scope it to the formats the change can affect. Within them the public
+  corpus and the fast tier run in full; also check by hand the files named
+  in the diff or the findings and pages that differed before. For a change in
+  `packages/core`, run every format that uses the changed module.
 - If the PR's base branch moves after the VRT and touches the PR's files,
   merge the base branch and rerun only the VRT, not the review. The base is
   `main`, or the release branch for a backport; never merge `main` into a

@@ -110,6 +110,14 @@ test('fast tier keeps only slides/sheets that add structural features', () => {
   assert.deepEqual(xlsxManifest.files[0].units, [0, 1]);
 });
 
+test('fast tier always renders unit 0 of every file, even one adding no features', () => {
+  const manifest = buildFastTierManifest('pptx', [
+    { name: 'pptx/a.pptx', bytes: pptx() },
+    { name: 'pptx/b.pptx', bytes: pptx() },
+  ]);
+  assert.deepEqual(manifest.files.map(({ units }) => units), [[0, 2], [0]]);
+});
+
 test('fast tier selection fails closed on a stale or incomplete manifest', () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'ooxml-fast-tier-'));
   try {

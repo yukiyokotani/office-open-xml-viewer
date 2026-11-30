@@ -525,10 +525,12 @@ function collectSheetStyleRefs(xml, xfIds, dxfIds, stringIds) {
 
 // ── Greedy cover ─────────────────────────────────────────────────────────────
 
-/** Greedy set cover over all (file, unit) candidates. Each candidate covers its
- * own features plus, while its file has no selected unit yet, the file-level
- * features. Ties prefer the smaller file, then the name, then the lower index.
- * Lazy evaluation is exact here because gains never increase. */
+/** Unit 0 of every file is always selected, so every file is opened and its
+ * first slide or sheet rendered (a load failure or a file-level regression
+ * cannot hide behind a file the cover skipped). A greedy set cover over the
+ * remaining (file, unit) candidates then adds units for features still
+ * uncovered. Ties prefer the smaller file, then the name, then the lower
+ * index. Lazy evaluation is exact here because gains never increase. */
 export function selectUnits(files) {
   const ids = new Map();
   const id = (feature) => {
@@ -561,12 +563,20 @@ export function selectUnits(files) {
     if (fa.name !== fb.name) return fa.name < fb.name;
     return a.unit < b.unit;
   };
+  const selected = files.map(() => []);
+  for (const candidate of candidates) {
+    if (candidate.unit !== 0) continue;
+    selected[candidate.fileIndex].push(0);
+    for (const f of candidate.features) covered[f] = 1;
+    fileSelected[candidate.fileIndex] = 1;
+    for (const f of fileLevel[candidate.fileIndex]) covered[f] = 1;
+  }
   const heap = new Heap(before);
   for (const candidate of candidates) {
+    if (candidate.unit === 0) continue;
     candidate.gain = gainOf(candidate);
     if (candidate.gain > 0) heap.push(candidate);
   }
-  const selected = files.map(() => []);
   while (heap.size > 0) {
     const top = heap.pop();
     top.gain = gainOf(top);
