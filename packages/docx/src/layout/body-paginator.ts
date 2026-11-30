@@ -134,6 +134,7 @@ import {
   libreOfficeProportionalLineRetainedSpaceAfterPt,
   wordFinalParagraphAdmissionExtentPt,
   wordGridLineAdmissionExtentPt,
+  wordVerticalRlFinalLineAdmissionExtentPt,
   wordParagraphFootnoteMayContinue,
   wordFootnoteLookaheadBoundary,
   wordEmptyKeepNextBridgesSuccessor,
@@ -3108,6 +3109,7 @@ function* paginateBodyPassSteps(
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
           let terminalLeadExtentPt = 0;
+          let terminalCompletes = false;
           let hasTerminalBlock = false;
           let keepSetBlockedByDeferral = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
@@ -3152,12 +3154,21 @@ function* paginateBodyPassSteps(
             const continues = nextBlock.kind === 'paragraph'
               && (nextBlock.keepNext || bridgeSuccessor);
             bridgeSuccessor = false;
+            // The terminal's first fragment under its own keepLines or widow
+            // control, unless that fragment and its notes cannot fit a fresh
+            // page anyway (then its first line, as without it).
+            const keptLead = !continues && following.keptLeadExtentPt !== undefined
+              && keepSetExtentPt + following.keptLeadExtentPt + footnoteAdmissionForIds(
+                [...keepSetReferenceIds, ...following.keptLeadFootnoteReferenceIds ?? []],
+                location.availableBounds.widthPt,
+              ).reservePt <= freshPageExtent(state);
+            const keptLineCount = keptLead ? following.keptLeadParagraph?.lines.length ?? 1 : 1;
             // A proven anchor-line deferral on a line this keep set must hold
             // ends the page above it, like an overflow
             // (word-page-anchor-line-deferral).
             const keptLines = continues
               ? following.pageOwnedAnchorKeysByLine
-              : following.pageOwnedAnchorKeysByLine?.slice(0, 1);
+              : following.pageOwnedAnchorKeysByLine?.slice(0, keptLineCount);
             if (keptLines?.some((keys) => anchorLineDeferred(keys))) {
               keepSetBlockedByDeferral = true;
             }
@@ -3165,13 +3176,9 @@ function* paginateBodyPassSteps(
             // host float and line bounds are already in page coordinates.
             if (hostFloatDeferralRegion && following.hostFloatsByLine
               && hostFloatBottomMarginPlan(following.hostFloatsByLine, unreservedBodyBottomPt!,
-                continues ? undefined : 1).line !== undefined) {
+                continues ? undefined : keptLineCount).line !== undefined) {
               keepSetBlockedByDeferral = true;
             }
-            // The terminal's first fragment under its own keepLines or widow
-            // control, unless that fragment cannot fit a fresh page anyway.
-            const keptLead = !continues && following.keptLeadExtentPt !== undefined
-              && keepSetExtentPt + following.keptLeadExtentPt <= freshPageExtent(state);
             keepSetExtentPt += continues
               ? following.fullExtentPt
               : keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
@@ -3180,9 +3187,9 @@ function* paginateBodyPassSteps(
               : keptLead ? following.keptLeadFootnoteReferenceIds : following.leadFootnoteReferenceIds;
             referenceIds?.forEach((id) => keepSetReferenceIds.add(id));
             if (!continues) {
-              // The grid allowance is a first-line slice; a longer kept lead
-              // is admitted at its full extent.
-              terminalGridParagraph = keptLead ? undefined : following.leadGridParagraph;
+              // The fragment the selector charges with the grid allowance.
+              terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
+              terminalCompletes = keptLead && following.keptLeadCompletes === true;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
               terminalLeadExtentPt = keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
             }
@@ -3200,12 +3207,22 @@ function* paginateBodyPassSteps(
             [...keepSetReferenceIds],
             location.availableBounds.widthPt,
           ).reservePt;
-          const terminalAdmissionPt = terminalGridParagraph
+          const terminalGridAdmissionPt = terminalGridParagraph
             ? wordGridLineAdmissionExtentPt(terminalGridParagraph,
               terminalWholeParagraphHasPlacements, terminalLeadExtentPt,
               unreservedBodyBottomPt, keepSetReservePt,
               compat.gridEdgeBesideFloatKeepsRelief)
             : terminalLeadExtentPt;
+          // A completing kept fragment: the selector's vertical final-line admission.
+          const terminalAdmissionPt = terminalCompletes && terminalGridParagraph
+            ? wordVerticalRlFinalLineAdmissionExtentPt({
+                paragraph: terminalGridParagraph,
+                writingMode: region.writingMode,
+                logicalLineBoxExtentPt: terminalGridAdmissionPt,
+                availableBlockExtentPt: location.availableBounds.heightPt
+                  - (keepSetExtentPt - terminalLeadExtentPt),
+              })
+            : terminalGridAdmissionPt;
           const keepSetAdmissionPt = keepSetExtentPt
             - (terminalLeadExtentPt - terminalAdmissionPt) + keepSetReservePt;
           if (

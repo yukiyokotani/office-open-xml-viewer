@@ -2259,7 +2259,12 @@ function keptLeadFacts(
   layout: ParagraphLayout,
   element: Readonly<{ keepLines?: boolean; widowControl?: boolean; spaceAfter?: number }>,
   leadLineBoxExtentPt: number,
-): Readonly<{ keptLeadExtentPt?: number; keptLeadFootnoteReferenceIds?: readonly string[] }> {
+): Readonly<{
+  keptLeadExtentPt?: number;
+  keptLeadParagraph?: ParagraphLayout;
+  keptLeadCompletes?: boolean;
+  keptLeadFootnoteReferenceIds?: readonly string[];
+}> {
   const total = layout.lines.length;
   if (total < 2) return {};
   let lineEnd = 1;
@@ -2268,18 +2273,27 @@ function keptLeadFacts(
     while (lineEnd < total && (lineEnd === 1 || total - lineEnd === 1)) lineEnd += 1;
   }
   if (lineEnd === 1) return {};
-  const lastLine = layout.lines[lineEnd - 1]!;
-  const extentPt = lineEnd === total
-    // The whole paragraph is admitted as its final fragment is.
+  // The slice the selector would place, charged as it charges a fragment
+  // (paragraph-pagination.ts): the paginator adds the grid allowance
+  // (WORD_GRID_LINE_CONTENT_FIT_ADMISSION) and, for a completing fragment,
+  // the vertical final-line admission.
+  const completes = lineEnd === total;
+  const slice = completes ? layout : sliceParagraphLayout(layout, {
+    lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
+  });
+  const lastLine = slice.lines.at(-1)!;
+  const extentPt = libreOfficeProportionalLineAdmissionExtentPt(slice, completes
     ? wordFinalParagraphAdmissionExtentPt({
         advancePt: layout.advancePt,
         retainedSpaceAfterPt: layout.spacing.afterPt,
         authoredSpaceAfterPt: element.spaceAfter ?? 0,
       })
-    : lastLine.bounds.yPt + lastLine.advancePt - layout.flowBounds.yPt;
+    : lastLine.bounds.yPt + lastLine.advancePt - slice.flowBounds.yPt);
   return {
     keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
-    keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(layout.lines.slice(0, lineEnd)),
+    keptLeadParagraph: slice,
+    keptLeadCompletes: completes,
+    keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(slice.lines),
   };
 }
 
