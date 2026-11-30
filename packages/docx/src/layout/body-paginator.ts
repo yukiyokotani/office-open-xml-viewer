@@ -68,6 +68,7 @@ import {
   createPageFlowState,
   followingColumnIndex,
   placeFlowNode,
+  type PageFlowState,
   UnsupportedPageFlowTransitionError,
 } from './paginator.js';
 
@@ -1295,6 +1296,12 @@ function* paginateBodyPassSteps(
   // physical page by automatic overflow. Compatibility rules:
   // word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing.
   let automaticPageStartEntryIndex: number | null = null;
+  // The same relocation into the next column of the current page, with the
+  // flow state that opened that column: the column is still empty while
+  // `state.flow` is that object. Only an overflow at the region end opens
+  // one, not a continuous section's balance cut. Compatibility rule:
+  // word-automatic-column-top-spacing.
+  let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
   let standaloneHardPageStartEntryIndex: number | null = null;
   const session = kernel.openBodyLayoutSession({
@@ -1541,6 +1548,12 @@ function* paginateBodyPassSteps(
     }
     return undefined;
   };
+  // The entry starts a page or column that automatic overflow opened for it,
+  // and nothing has been placed there yet.
+  const opensAutomaticFlowRegion = (entryIndex: number): boolean => (
+    (automaticPageStartEntryIndex === entryIndex && !state.flow.pageHasContent)
+    || (automaticColumnStart?.entryIndex === entryIndex && automaticColumnStart.flow === state.flow)
+  );
   let capturePageCheckpoint: (entryIndex: number) => void = () => {};
   let beforeNotePageClose = () => {};
   let resetNotePage = () => {};
@@ -1564,6 +1577,9 @@ function* paginateBodyPassSteps(
     const opensAutomaticPage = transition.events.some((event) => (
       event.type === 'next-page' && event.reason === 'overflow'
     ));
+    // A continuous section's balance target can end a column above the
+    // region end (word-automatic-column-top-spacing).
+    const outgoingColumnCutByBalance = activeBlockEndPt(state) < activeRegion(state).blockEndPt;
     const opensSamePageColumnRegion = transition.events.some((event) => (
       event.type === 'begin-section'
       && 'placement' in event
@@ -1581,6 +1597,7 @@ function* paginateBodyPassSteps(
       automaticPageStartEntryIndex = opensAutomaticPage && suppressFirstParagraphSpaceBefore
         ? nextEntryIndex
         : null;
+      automaticColumnStart = null;
       const nextLocation = acquisitionLocation(state);
       session.resetPageAcquisition(nextLocation);
       resetNotePage();
@@ -1608,6 +1625,15 @@ function* paginateBodyPassSteps(
       if (opensSamePageColumnRegion) {
         yield* prescanPageAnchors(state, nextEntryIndex);
       }
+      // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
+      // so an authored column break or a same-page section start never opens
+      // an automatic column start; nor does a column ended by balancing.
+      automaticColumnStart = suppressFirstParagraphSpaceBefore
+        && !opensSamePageColumnRegion
+        && !outgoingColumnCutByBalance
+        && transition.events.some((event) => event.type === 'next-column')
+        ? Object.freeze({ entryIndex: nextEntryIndex, flow: state.flow })
+        : null;
     }
   };
   const footnoteIdsByPage = new Map<number, Set<string>>();
@@ -2494,6 +2520,7 @@ function* paginateBodyPassSteps(
     const savedPendingFrame = pendingFrameRun;
     const savedAutomatic = automaticPageStartEntryIndex;
     const savedHard = standaloneHardPageStartEntryIndex;
+    const savedAutomaticColumn = automaticColumnStart;
     const savedContinuousNotePage = continuousSectionNotePage;
     const allocationCount = allocations.length;
     const anchorCount = anchorInputs.length;
@@ -2528,6 +2555,7 @@ function* paginateBodyPassSteps(
       pendingFrameRun = savedPendingFrame;
       automaticPageStartEntryIndex = savedAutomatic;
       standaloneHardPageStartEntryIndex = savedHard;
+      automaticColumnStart = savedAutomaticColumn;
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
       deferralPage = -1; appliedDeferralKeys.clear();
@@ -2958,8 +2986,7 @@ function* paginateBodyPassSteps(
               // Windows trr3 C: automatic overflow suppresses before for
               // empty marks as well as text. Objects remain outside the controls.
               && (block.inkless === true || block.onlyTextualContent === true)
-              && !state.flow.pageHasContent
-              && automaticPageStartEntryIndex === entryIndex
+              && opensAutomaticFlowRegion(entryIndex)
             )
             || (
               // Keep-with-next relocation owns a separate, content-independent
@@ -2967,8 +2994,7 @@ function* paginateBodyPassSteps(
               cursor.boundary === null
               && block.keepNext
               && block.inkless !== true
-              && !state.flow.pageHasContent
-              && automaticPageStartEntryIndex === entryIndex
+              && opensAutomaticFlowRegion(entryIndex)
             )
             || (
               cursor.boundary === null

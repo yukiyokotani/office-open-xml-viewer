@@ -163,6 +163,18 @@ export const WORD_AUTOMATIC_PARAGRAPH_TOP_SPACING = defineCompatibilityRule({
   description: 'trr3 family C controls: before=0/15pt pairs put After at the same position after automatic page overflow for empty, visible-text and line-break-only paragraphs, in modes 14/15 with keepNext off/on. This supersedes the earlier Mac empty-mark inference. ECMA-376 §17.3.1.33 defines the authored spacing, not this page-top suppression. Image-only and mixed-object paragraphs remain outside the controls and keep their existing ordinary-overflow spacing. Keep-next groups, table/float overflow, same-page columns and continuations have separate ownership. The auto=1.15/grid pitch discrepancies in these controls are not settled by the spacing pairs.',
 });
 
+export const WORD_AUTOMATIC_COLUMN_TOP_SPACING = defineCompatibilityRule({
+  id: 'word-automatic-column-top-spacing',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-019-mixed-columns',
+    application: 'Microsoft Word for Microsoft 365',
+    version: 'not recorded (PDF exports of 2026-11-19)',
+    platform: 'Windows and macOS',
+  },
+  description: 'The automatic overflow suppression of word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing also applies when overflow moves the paragraph to the next column of the same page. Public specimen docx-019-mixed-columns: in a two-column continuous section with exact 12pt lines, the paragraph "C0 measures ..." (w:spacing w:before="240") overflows into column 2 of page 2 and its first line sits on the first line of column 1 (Windows and macOS PDF exports, both 56.6pt from the page top), so column 2 holds 52 lines. ECMA-376 §17.3.1.33 defines the authored spacing, not this suppression. The suppression needs a column that overflowed at the end of its region. A continuous section balanced on its page keeps the space before at a balance cut: in docx-004-section-columns (same exports) the paragraph "At 9 point, ..." (w:before="240") opens column 2 of the balanced section 12pt below the first line of column 1. Only overflow opens such a column start: an authored column break (word-column-break-mark-next-column) and a nextColumn section start keep their own rules. The specimen shows only a text paragraph without keepNext; keep-with-next sets and empty marks follow the page rules at a column top without a column measurement of their own, and image-only and mixed-object paragraphs keep their spacing as on a page. Column balancing solves the retained extents, so a paragraph that the unbalanced pass moved to an overflow column top is solved without its space before.',
+});
+
 export const WORD_STANDALONE_HARD_PAGE_BREAK_TOP_SPACING = defineCompatibilityRule({
   id: 'word-standalone-hard-page-break-top-spacing',
   evidence: {
