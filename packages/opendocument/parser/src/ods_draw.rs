@@ -1189,6 +1189,7 @@ fn shape_info(
     let text = shape_text(ctx, node, chain)?;
     Ok(ShapeInfo {
         z_order: z,
+        is_connector: false,
         x: 0.0,
         y: 0.0,
         w: 1.0,

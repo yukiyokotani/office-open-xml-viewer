@@ -542,6 +542,7 @@ impl RetainedBytes for ShapeGeom {
 
 retained_struct!(ShapeInfo {
     z_order,
+    is_connector,
     x,
     y,
     w,

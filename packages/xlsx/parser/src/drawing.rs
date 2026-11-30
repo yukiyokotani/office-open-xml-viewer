@@ -1499,6 +1499,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: tag == "cxnSp",
                 x: nx,
                 y: ny,
                 w: nw,
@@ -1621,6 +1622,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: false,
                 x: nx,
                 y: ny,
                 w: nw,
@@ -5442,6 +5444,7 @@ mod connector_tests {
         let anchors = parse(&xml);
         assert_eq!(anchors.len(), 1, "cxnSp dropped");
         let shape = &anchors[0].shapes[0];
+        assert!(shape.is_connector);
         assert!(
             matches!(&shape.geom, ShapeGeom::Preset { name, .. } if name == "straightConnector1")
         );
