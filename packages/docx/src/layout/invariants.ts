@@ -270,15 +270,20 @@ function requireDrawingMLShapePlan(
   }
 }
 
-function strictlyLessBeyondFloatingPrecision(left: number, right: number): boolean {
-  return left < right && !atMostWithinFloatingPrecision(right, left);
+function strictlyLessBeyondFloatingPrecision(left: number, right: number, operandMagnitude = 0): boolean {
+  return left < right && !atMostWithinFloatingPrecision(right, left, operandMagnitude);
 }
 
-function overlaps(a: LayoutRect, b: LayoutRect): boolean {
-  return strictlyLessBeyondFloatingPrecision(a.xPt, b.xPt + b.widthPt)
-    && strictlyLessBeyondFloatingPrecision(b.xPt, a.xPt + a.widthPt)
-    && strictlyLessBeyondFloatingPrecision(a.yPt, b.yPt + b.heightPt)
-    && strictlyLessBeyondFloatingPrecision(b.yPt, a.yPt + a.heightPt);
+/** `operandMagnitude`: the page extent for flow geometry on one page. Every
+ * flow coordinate is formed from page coordinates no larger than it, so a
+ * shared boundary reached by different paths (body cursor plus advances, or
+ * the bottom-aligned note band's block end minus its reserve) agrees within
+ * its rounding, not only within the rounding of the smaller result. */
+function overlaps(a: LayoutRect, b: LayoutRect, operandMagnitude = 0): boolean {
+  return strictlyLessBeyondFloatingPrecision(a.xPt, b.xPt + b.widthPt, operandMagnitude)
+    && strictlyLessBeyondFloatingPrecision(b.xPt, a.xPt + a.widthPt, operandMagnitude)
+    && strictlyLessBeyondFloatingPrecision(a.yPt, b.yPt + b.heightPt, operandMagnitude)
+    && strictlyLessBeyondFloatingPrecision(b.yPt, a.yPt + a.heightPt, operandMagnitude);
 }
 
 function contains(outer: LayoutRect, inner: LayoutRect): boolean {
@@ -1101,6 +1106,10 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
       if (kind === 'body') bodyIndexes.push(index);
       if (kind === 'footnote' || kind === 'endnote') noteIndexes.push(index);
     });
+    const pageMagnitudePt = Math.max(
+      Math.abs(page.geometry.xPt) + page.geometry.widthPt,
+      Math.abs(page.geometry.yPt) + page.geometry.heightPt,
+    );
     for (let index = 0; index < ordinary.length; index += 1) {
       const node = ordinary[index]!;
       const kind = domains.get(node.flowDomainId)?.kind;
@@ -1130,7 +1139,7 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
           && (secondDomain?.kind === 'footnote' || secondDomain?.kind === 'endnote');
         if (
           (sameDomain || bodyAndNote || distinctNoteStories)
-          && overlaps(first.flowBounds, second.flowBounds)
+          && overlaps(first.flowBounds, second.flowBounds, pageMagnitudePt)
         ) {
           throw new LayoutInvariantError('FLOW_OVERLAP', `${first.id} overlaps ${second.id}`);
         }

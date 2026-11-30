@@ -3657,6 +3657,31 @@ function* paginateBodyPassSteps(
             assertAdmission(lastFootnoteAdmission.ids, lastFootnoteAdmission.reservePt, lastFootnoteAdmission.chargePt);
             if (lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > freshPageExtent(state)) break;
+            if (state.flow.pageHasContent && lastFootnoteAdmission.reservePt > 0
+              && admittedEndFits(flowChargePt(acquired), 0)) {
+              // ECMA-376 §17.11.23: a footnote is placed on the page of its
+              // reference. The fragment fits here alone but re-measuring
+              // returned it unchanged (its charge does not depend on the
+              // extent offered: a zero-advance cell-owner host), so this
+              // region cannot also hold its notes. A fresh page can (the
+              // oversized case broke out above): the fragment moves there
+              // with its notes, as a paragraph whose notes do not fit does.
+              acquired = Object.freeze({
+                ...acquired,
+                blockExtentPt: 0,
+                nextCursor: cursor ?? null,
+                requiresFreshFlowRegion: true,
+              });
+              break;
+            }
+            if (!state.flow.pageHasContent && acquired.placement?.coordinateSpace === 'upright-physical'
+              && lastFootnoteAdmission.chargePt > freshPageExtent(state)) {
+              // A §17.6.20 upright table charges its grid width as block
+              // advance (takeUprightFlowFragment, WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT),
+              // which no region reduces. Wider than a fresh band, it stays
+              // there and overflows it, as an indivisible block does (#2409).
+              break;
+            }
             throw new Error('Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);

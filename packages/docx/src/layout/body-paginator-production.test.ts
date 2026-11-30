@@ -1337,18 +1337,56 @@ describe('canonical body producer', () => {
     expect(requestedExtentsPt[0]).toBe(63.99999999999999);
   });
 
+  it('overflows a fresh band with an upright table whose grid is wider than the band', () => {
+    // §17.6.20: an upright table charges its grid width as block advance,
+    // which no region reduces. Word keeps such a table on a fresh page,
+    // overflowing (#2409); admission must not report non-convergence.
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: () => { throw new Error('unused'); },
+        measureTable: (request) => {
+          const extentPt = request.freshPageBlockExtentPt + 1;
+          return {
+            layout: table('wide-upright', request.input.source, extentPt),
+            blockExtentPt: extentPt,
+            placement: {
+              coordinateSpace: 'upright-physical' as const, xPt: 10, yPt: 10,
+              sectionFlowOwnership: 'host-flow' as const,
+            },
+          };
+        },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const input = {
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: bodyOwner(),
+      sequence: [{
+        kind: 'body-block',
+        block: { kind: 'table', source: source(0) },
+      }],
+    } as unknown as BodyLayoutInput;
+
+    expect(paginateBody(input, services, { currentDateMs: 0 }).pages).toHaveLength(1);
+  });
+
   it.each([
     ['horizontal', undefined],
-    ['upright', {
-      coordinateSpace: 'upright-physical' as const, xPt: 10, yPt: 10,
-      sectionFlowOwnership: 'host-flow' as const,
-    }],
   ])('still reports non-convergence for %s table overshoot beyond floating-point precision', (_kind, placement) => {
-    // A fresh-band allocation larger than the band (for example an upright
-    // table whose grid is wider than the vertical body band) is genuine
-    // overshoot, not rounding drift. Upright placements are not ordinary
-    // flow, so page containment does not re-check them; admission must not
-    // accept the repeated identical request.
+    // A fresh-band allocation of ordinary flow larger than the band is
+    // genuine overshoot, not rounding drift: the measurer splits ordinary
+    // tables, so admission must not accept the repeated identical request.
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
