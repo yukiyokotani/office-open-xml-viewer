@@ -797,11 +797,11 @@ function systemDateTimeFormatter(kind: SystemDateTimeKind, regionalFormat: strin
   return formatter;
 }
 
-/** An en-US regional format keeps the authored code, the en-US rendition the
- * file stores, so its output is unchanged; any other regional format paints
- * its own system format. */
+/** An en-US regional format (with or without extensions such as `-u-hc-h23`)
+ * keeps the authored code, the en-US rendition the file stores, so its output
+ * is unchanged; any other regional format paints its own system format. */
 function paintsSystemFormat(regionalFormat: string): boolean {
-  return regionalFormat !== 'en-US';
+  return regionalFormat !== 'en-US' && !regionalFormat.startsWith('en-US-');
 }
 
 /**

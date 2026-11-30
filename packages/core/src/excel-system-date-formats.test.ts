@@ -14,6 +14,7 @@ describe('system date/time sections and built-in 22 (#2347)', () => {
     // A full LCID with sort/calendar bits keeps the low-16-bit LANGID.
     expect(formatExcelDateTime(SERIAL, '[$-1F800]dddd, mmmm dd, yyyy', false, 'de-DE')).toBe('Mittwoch, 25. November 2026');
     expect(formatExcelDateTime(SERIAL, '[$-F800]dddd, mmmm dd, yyyy', false, 'en-US')).toBe('Wednesday, November 25, 2026');
+    expect(formatExcelDateTime(SERIAL, '[$-F400]h:mm:ss AM/PM', false, 'en-US-u-hc-h23')).toBe('1:05:00 PM');
   });
 
   it('formats built-ins 14 and 22 and nothing else', () => {
