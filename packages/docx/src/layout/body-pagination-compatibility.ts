@@ -641,6 +641,18 @@ export const WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK = defineCompatibilityRu
   description: 'ECMA-376 does not define how a vanished paragraph mark (§17.3.1.29, §17.3.2.41) interacts with paragraph properties. A run of consecutive hidden, unframed, inkless paragraphs joins the next paragraph and takes its properties, so a pageBreakBefore (§17.3.1.23) in the run is lost; when the run is followed directly by a table or by a non-drop-cap framed paragraph (§17.3.1.11) it cannot join, and the pageBreakBefore of the only break-carrying paragraph in the run applies. Evidence: PR #2195 Word 16 for Mac page counts on synthetic probes (hidden paragraphs with and without text; the break on the first or a later hidden paragraph; page-, margin- and text-anchored frames and a table keep the break; an ordinary following paragraph, directly or after another hidden paragraph, drops it). Untested and left on the previous behaviour (break dropped): runs ending at a section break, an explicit break, the end of the body or a hidden framed paragraph, hidden framed paragraphs themselves (they stay members of their frame group, §17.3.1.11), drop-cap successors, and runs in which more than one paragraph carries pageBreakBefore.',
 });
 
+export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
+  id: 'word-hidden-anchor-paragraph-joins-next',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-073-hidden-anchor-paragraph',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11 and macOS 26',
+  },
+  description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
+});
+
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
  * (swallowed) paragraph, or any other item, which may block the join. */
 export type WordHiddenParagraphRunFact =

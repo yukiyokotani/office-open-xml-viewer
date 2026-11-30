@@ -195,8 +195,12 @@ export function measureParagraph(
       - rightGridAdjustmentPt,
   );
   const paragraphXPt = placement.paragraphXPt + context.physicalIndentLeftPt;
-  const requestedSpaceBeforePt = context.spaceBeforePt;
-  const requestedSpaceAfterPt = context.spaceAfterPt;
+  // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
+  // paragraph's siblings): a hidden paragraph holding only floating drawings
+  // joins the next paragraph and owns no spacing or line of its own.
+  const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
+  const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
+  const requestedSpaceAfterPt = joinsNext ? 0 : context.spaceAfterPt;
   const recordedPlacement = Object.freeze({ ...placement });
   const fontFamilyClasses = measurer.fontFamilyClasses as Record<string, string>;
   // The `w:useFELayout` compatibility projection applies the Far East docGrid
@@ -294,7 +298,7 @@ export function measureParagraph(
       emptyMark,
       environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
     );
-    const markAdvancePt = markMetrics.advancePx;
+    const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
     if (placement.wrap) {
@@ -809,6 +813,13 @@ export function measureParagraph(
     const topYPt = allocation?.topYPt ?? (samePhysicalLine ? physicalTopPt : cursorPt);
     physicalLineIndex = line.physicalLineIndex;
     physicalTopPt = topYPt;
+    if (joinsNext) {
+      // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: its only line holds anchor
+      // hosts; it keeps its place (the drawings' paragraph top) and no extent.
+      measuredLines.push({ layout: { ...line, ascent: 0, descent: 0, intendedSingle: 0 }, topYPt, advancePt: 0 });
+      cursorPt = topYPt;
+      continue;
+    }
     measuredLines.push({ layout: line, topYPt, advancePt });
     cursorPt = topYPt + advancePt;
   }
