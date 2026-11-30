@@ -1,5 +1,5 @@
 import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildSegments,
   layoutLines,
@@ -17,6 +17,11 @@ import { wordIsOverflowPunctuation } from './layout/line-compatibility.js';
 import type { LayoutServices } from './layout/types.js';
 import type { DocParagraph, DocxTextRun } from './types.js';
 import type { VerticalGlyphMeasurementService } from './layout/measurement-capabilities.js';
+
+vi.mock('@silurus/ooxml-core', async (load) => {
+  const core = await load<typeof import('@silurus/ooxml-core')>();
+  return { ...core, graphemeClusterOffsets: vi.fn(core.graphemeClusterOffsets) };
+});
 
 const compressionPt = (segment: LayoutTextSeg): number | undefined => {
   const value = punctuationCompressionTotalPt(segment);
@@ -118,11 +123,14 @@ function punctuationMetricsServices(options: Readonly<{
   punctuationAdvancePt?: number;
   ideographicCellAdvancePt?: number;
   leadingInkStartPt?: number;
+  /** Named families draw all text, so run languages reach Canvas. */
+  admitsLanguages?: boolean;
 }> = {}): LayoutServices {
   const text: TextLayoutService = createTextLayoutService({
     fonts: createFontResolver([]),
     measurer: {
       fingerprint: 'punctuation-layout:tight-ink',
+      ...(options.admitsLanguages ? { namedFamiliesDraw: () => true } : {}),
       measure(request) {
         const scalarCount = [...request.text].length;
         const tightCharacters = new Set([
@@ -175,6 +183,22 @@ function punctuationMetricsServices(options: Readonly<{
 }
 
 describe('ECMA-376 East-Asian punctuation fit', () => {
+  it('bounds grapheme segmentation work on a 4200-character CJK run', () => {
+    const text = '漢字かな交じり文の段落です。'.repeat(300);
+    const segments = buildSegments([textRun(text)], {
+      pageIndex: 0, totalPages: 1, layoutServices: punctuationMetricsServices(),
+    });
+    const segmenter = vi.mocked(graphemeClusterOffsets);
+    segmenter.mockClear();
+    const wrapped = lines(segments, 470, false).map(textOf);
+    expect(wrapped.length).toBeGreaterThan(80);
+    expect(wrapped.join('')).toBe(text);
+    const units = segmenter.mock.calls.reduce((sum, [input]) => sum + input.length, 0);
+    // The stacked base used 1,504,233 UTF-16 units. The bounded windows use
+    // under 800,000 including the existing shaping and line-fitting work.
+    expect(units).toBeLessThanOrEqual(800_000);
+  });
+
   it('does not apply document-level punctuation compression over authored run spacing', () => {
     const authoredText = '独自文面の配置を確認します）。';
     const run = {
@@ -233,6 +257,33 @@ describe('ECMA-376 East-Asian punctuation fit', () => {
     expect(lines(segments, 25, false)[0].segments.map((segment) =>
       'text' in segment ? segment.measuredWidth : undefined,
     )).toEqual([25]);
+
+    // A language seam before the comma, with equal advances on both sides:
+    // the comma's ideographic cell is probed in the comma's own language
+    // state (here an automatic w:eastAsia, shaped untagged), not the piece's
+    // first, so the compression is the same as without the seam.
+    const seam = buildSegments([
+      textRun('甲'),
+      { ...textRun('、乙'), langEastAsiaAutomatic: true } as unknown as DocParagraph['runs'][number],
+    ], {
+      pageIndex: 0,
+      totalPages: 1,
+      characterSpacingControl: 'compressPunctuation',
+      layoutServices: punctuationMetricsServices({ admitsLanguages: true }),
+    }) as LayoutTextSeg[];
+    expect(seam.map((segment) => segment.text)).toEqual(['甲、乙']);
+    expect(seam[0]!.textShapeRequest?.canvasLanguagePin?.parts?.map((part) => part.lang))
+      .toEqual(['ja-jp', null]);
+    expect(compressionPt(seam[0]!)).toBe(-5);
+    // The same with a different East Asian language after the seam.
+    const zh = buildSegments([textRun('甲'), textRun('、乙', 'zh-cn')], {
+      pageIndex: 0,
+      totalPages: 1,
+      characterSpacingControl: 'compressPunctuation',
+      layoutServices: punctuationMetricsServices({ admitsLanguages: true }),
+    }) as LayoutTextSeg[];
+    expect(zh.map((segment) => segment.text)).toEqual(['甲、乙']);
+    expect(compressionPt(zh[0]!)).toBe(-5);
   });
 
   it.each([

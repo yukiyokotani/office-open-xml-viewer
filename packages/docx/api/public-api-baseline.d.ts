@@ -171,8 +171,8 @@ export interface BorderSpec {
     color: string | null;
     style: string;
 }
-export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string) => (s: string) => number, colors?: DocxHighlightColors): void;
-export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string) => (s: string) => number, pageIndex?: number): void;
+export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string, lang?: string) => (s: string) => number, colors?: DocxHighlightColors): void;
+export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string, lang?: string) => (s: string) => number, pageIndex?: number): void;
 export interface CellBorders {
     top: BorderSpec | null;
     bottom: BorderSpec | null;
@@ -516,6 +516,7 @@ export interface ChartModel {
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -901,6 +902,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -1182,6 +1185,8 @@ export interface CommentAnchorRange {
     readonly endRunIndex: number;
     readonly reference: CommentAnchorPoint;
     readonly geometryFallback?: CommentAnchorGeometryFallback;
+    readonly coveredGeometry?: true;
+    readonly cardOwner?: true;
 }
 export type DecodedImageBudgetStrategy = 'adaptive' | 'strict';
 export interface DocComment {
@@ -1339,6 +1344,19 @@ export interface DocTableRow {
     isHeader: boolean;
     cantSplit?: boolean;
 }
+export interface DocxClipRegion {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+    readonly transform?: string;
+    readonly rects?: readonly Readonly<{
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }>[];
+}
 export type DocxCommentAnchorKind = 'range' | 'point' | 'fallback';
 export interface DocxCommentHighlightRect {
     readonly x: number;
@@ -1346,6 +1364,7 @@ export interface DocxCommentHighlightRect {
     readonly width: number;
     readonly height: number;
     readonly transform?: string;
+    readonly clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxCommentMark {
     id: string;
@@ -1630,10 +1649,27 @@ export interface DocxTextRunInfo {
         font: string;
         scale: number;
     }>;
+    lang?: string;
     letterSpacingPx?: number;
+    clusterBoxes?: readonly Readonly<{
+        start: number;
+        end: number;
+        x: number;
+        width: number;
+        rtl: boolean;
+        trackingExcluded?: true;
+        glyphX?: number;
+        glyphWidth?: number;
+        y?: number;
+        height?: number;
+        glyphY?: number;
+        glyphHeight?: number;
+    }>[];
     transform?: string;
     hyperlink?: HyperlinkTarget;
     eastAsianVert?: boolean;
+    inlineContent?: 'tab' | 'object';
+    clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxTextSelectionContext {
     readonly format: 'docx';
@@ -1718,6 +1754,9 @@ export interface FieldRun {
     fieldType: string;
     instruction: string;
     fallbackText: string;
+    isLink?: boolean;
+    hyperlink?: string | null;
+    hyperlinkAnchor?: string | null;
     bold: boolean;
     italic: boolean;
     underline: boolean;
@@ -1979,6 +2018,7 @@ interface LoadOptions__emitterCollision1 {
     fonts?: readonly FontSource[];
     useGoogleFonts?: boolean;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
@@ -2146,6 +2186,7 @@ export interface ModelSourceResourcePolicy {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
 }
 export type ModelSourceTarget = 'docx' | 'xlsx' | 'pptx';
 export interface ModelSourceWorksheetLimits {
@@ -2222,6 +2263,15 @@ export interface OoxmlResourceLimits {
     maxArchiveEntryBytes?: OoxmlResourceLimit;
     maxTotalInflatedBytes?: OoxmlResourceLimit;
     maxArchiveEntries?: OoxmlResourceLimit;
+    /**
+     * Multiplier for internal work, byte, and count ceilings. A safe integer
+     * from 1 to 1024, defaulting to 1 in the browser and Node.
+     *
+     * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+     * higher values in isolated backends with their own timeouts and process
+     * recycling. Recursion and nesting depth ceilings stay fixed.
+     */
+    internalLimitScale?: number;
 }
 export type OoxmlResourceMetric = ExtensibleLiteral<'declared-inflated-bytes' | 'actual-inflated-bytes' | 'entry-count' | 'central-directory-bytes' | 'distinct-inflated-bytes' | 'bytes' | 'depth' | 'projected-bytes'>;
 export interface OoxmlResourceMetrics {
@@ -2253,6 +2303,7 @@ export interface OoxmlResourcePolicySnapshot {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
     readonly xlsxWorksheetLimits?: Readonly<{
         readonly maxRows: number;
         readonly maxCells: number;
@@ -2276,6 +2327,8 @@ export interface OoxmlResourceViolation {
     readonly limit: number;
     readonly observed: number;
     readonly configurable: boolean;
+    /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+    readonly scalable: boolean;
     readonly usage: OoxmlResourceUsageSnapshot;
 }
 export interface OoxmlUnsupportedContentDetails {
@@ -2383,6 +2436,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export interface RenderPageOptions {
     width?: number;
     dpr?: number;

@@ -7,8 +7,9 @@ import {
 } from '../character-spacing.js';
 export { CONDENSED_CONTEXT_GRAPHEMES, condensedClusterFloorPx };
 import { sliceTextBreakWindow } from './text-break-window.js';
+import { slicedLanguageRoute } from './language-parts.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { EAST_ASIAN_RE, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
+import { EAST_ASIAN_RE, languageRangeIndex, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
 import { wordBalancedSpaceCellAdjustmentApplies } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutSeg, type LayoutTextSeg } from './model.js';
 
@@ -159,6 +160,8 @@ export function widthBalanceSpaceAdjustmentForTextPt(
   seg: LayoutTextSeg,
   text: string,
   characterGrid?: DocGridCtx,
+  /** Offset of `text` in `seg.text`. */
+  start = 0,
 ): number {
   // Both properties replace the ordinary inline advance with their own
   // specification-defined region/cell width. Their interaction with Word's
@@ -168,6 +171,17 @@ export function widthBalanceSpaceAdjustmentForTextPt(
   if (!wordBalancedSpaceCellAdjustmentApplies(characterGrid?.type)) return 0;
   if (!seg.widthBalanceSpaceSequence || seg.widthBalanceSpaceAdjustmentPt === undefined) {
     return 0;
+  }
+  const parts = seg.widthBalanceSpaceAdjustmentParts;
+  if (parts) {
+    // Each space takes the adjustment of its own range (text crossing
+    // language ranges whose spaces differ in natural advance).
+    const offset = (seg.textShapeRequest?.substituteContext?.offset ?? 0) + start;
+    let total = 0;
+    for (let index = 0; index < text.length; index += 1) {
+      if (text.charCodeAt(index) === 0x20) total += parts[languageRangeIndex(parts, offset + index)]!.adjustmentPt;
+    }
+    return total;
   }
   let count = 0;
   for (const character of text) if (character === ' ') count += 1;
@@ -180,13 +194,29 @@ export function slicedPunctuationCompressions(
   start: number,
   end: number,
 ): LayoutTextSeg['punctuationCompressions'] {
-  const sliced = seg.punctuationCompressions
-    ?.filter((compression) => compression.end > start && compression.end <= end)
-    .map((compression) => Object.freeze({
+  const compressions = seg.punctuationCompressions;
+  if (!compressions) return undefined;
+  // The list is ascending by `end` (LayoutTextSeg.punctuationCompressions):
+  // the slice's first entry is found by binary search and only its own
+  // entries are read, so splitting a segment into many slices (one per
+  // applied-language stretch at line close) reads each entry once.
+  let index = 0;
+  let high = compressions.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (compressions[middle]!.end <= start) index = middle + 1;
+    else high = middle;
+  }
+  let sliced: Array<Readonly<{ end: number; adjustmentPt: number }>> | undefined;
+  for (; index < compressions.length; index += 1) {
+    const compression = compressions[index]!;
+    if (compression.end > end) break;
+    (sliced ??= []).push(Object.freeze({
       end: compression.end - start,
       adjustmentPt: compression.adjustmentPt,
     }));
-  return sliced && sliced.length > 0 ? Object.freeze(sliced) : undefined;
+  }
+  return sliced ? Object.freeze(sliced) : undefined;
 }
 
 
@@ -195,6 +225,8 @@ export function slicedNoBreakRanges(
   start: number,
   end: number,
 ): LayoutTextSeg['noBreakRanges'] {
+  // (A run with no-break ranges is never in a text sequence, so its
+  // segments cross no language ranges and are never split per stretch.)
   const sliced = seg.noBreakRanges
     ?.filter((range) => range.start >= start && range.end <= end)
     .map((range) => Object.freeze({
@@ -202,6 +234,32 @@ export function slicedNoBreakRanges(
       end: range.end - start,
     }));
   return sliced && sliced.length > 0 ? Object.freeze(sliced) : undefined;
+}
+
+
+/** The optional-hyphen opportunities of `seg` (ascending `offset`) in
+ * `(start, end]`, rebased; the first by binary search, then only its own. */
+export function slicedOptionalHyphenBreaks(
+  seg: LayoutTextSeg,
+  start: number,
+  end: number,
+): LayoutTextSeg['optionalHyphenBreaks'] {
+  const markers = seg.optionalHyphenBreaks;
+  if (!markers) return undefined;
+  let index = 0;
+  let high = markers.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (markers[middle]!.offset <= start) index = middle + 1;
+    else high = middle;
+  }
+  const sliced: Array<NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number]> = [];
+  for (; index < markers.length; index += 1) {
+    const marker = markers[index]!;
+    if (marker.offset > end) break;
+    sliced.push(Object.freeze({ ...marker, offset: marker.offset - start }));
+  }
+  return sliced;
 }
 
 
@@ -215,11 +273,23 @@ export function legalTextSplitAtOrBefore(
   proposed: number,
   minimum = 0,
 ): number {
+  if (proposed <= 0) return 0;
+  const { text } = seg;
+  // Keep the scalar at the candidate so a combining mark or variation
+  // selector can still invalidate the boundary just before it.
+  const lookaheadEnd = proposed + ((text.codePointAt(proposed) ?? 0) > 0xffff ? 2 : 1);
+  const window = text.slice(0, lookaheadEnd);
   const protectedOffsets = protectedNoBreakOffsets(seg);
-  return [0, ...graphemeClusterOffsets(seg.text), seg.text.length]
-    .filter((offset, index, all) => all.indexOf(offset) === index)
-    .filter((offset) => offset >= minimum && offset <= proposed && !protectedOffsets.has(offset))
-    .at(-1) ?? 0;
+  if (proposed >= text.length && text.length >= minimum && !protectedOffsets.has(text.length)) {
+    return text.length;
+  }
+  const offsets = graphemeClusterOffsets(window);
+  for (let index = offsets.length - 1; index >= 0; index -= 1) {
+    const offset = offsets[index]!;
+    if (offset < minimum) break;
+    if (offset <= proposed && !protectedOffsets.has(offset)) return offset;
+  }
+  return 0;
 }
 
 
@@ -244,7 +314,7 @@ export function slicedTextMetadata(
   start: number,
   end: number,
 ): Pick<LayoutTextSeg,
-  'punctuationCompressions' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
+  'punctuationCompressions' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'fontRoute' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
   | 'autoSpaceBeforePt' | 'autoSpaceLeadingPx' | 'nativeLevelUnit' | 'nativeVisiblePrefix'
 > {
   const slots = seg.semanticSlotSpans;
@@ -263,8 +333,13 @@ export function slicedTextMetadata(
       script: slots[semanticSlotStartIndex(slots, slotStart)]?.script ?? seg.script,
     } : {}),
     ...(seg.sourceTextOffset === undefined ? {} : { sourceTextOffset: seg.sourceTextOffset + start }),
+    // A segment holding several applied languages (language-parts.ts): the
+    // slice's request and route are those of its first character. (Other
+    // segments, all text without languages, slice as before languages.)
     ...(seg.textShapeRequest
-      ? { textShapeRequest: sliceTextShapeRequest(seg.textShapeRequest, start, end) }
+      ? seg.textShapeRequest.canvasLanguagePin?.parts
+        ? slicedLanguageRoute(seg, sliceTextShapeRequest(seg.textShapeRequest, start, end), start, end)
+        : { textShapeRequest: sliceTextShapeRequest(seg.textShapeRequest, start, end) }
       : {}),
     punctuationCompressions: slicedPunctuationCompressions(seg, start, end),
     // WORD_EAST_ASIAN_AUTO_SPACE: the gap precedes the first character only.
@@ -272,8 +347,7 @@ export function slicedTextMetadata(
     autoSpaceLeadingPx: start === 0 ? seg.autoSpaceLeadingPx : undefined,
     noBreakRanges: slicedNoBreakRanges(seg, start, end),
     explicitBreaks: sliceTextBreakWindow(seg.explicitBreaks, start, end),
-    optionalHyphenBreaks: seg.optionalHyphenBreaks?.filter(marker => marker.offset > start && marker.offset <= end)
-      .map(marker => Object.freeze({ ...marker, offset: marker.offset - start })),
+    optionalHyphenBreaks: seg.optionalHyphenBreaks ? slicedOptionalHyphenBreaks(seg, start, end) : undefined,
   };
 }
 
@@ -546,7 +620,7 @@ export function condensedCharacterAdjustments(
   const charScale = charScaleFactor(seg);
   const adjustmentPx = (start: number, end: number): number =>
     (compressionBefore[end + 1]! - compressionBefore[start + 1]!) * scale
-    + widthBalanceSpaceAdjustmentForTextPt(seg, seg.text.slice(start, end), grid) * scale * charScale;
+    + widthBalanceSpaceAdjustmentForTextPt(seg, seg.text.slice(start, end), grid, start) * scale * charScale;
   condensedAdjustmentCache.set(seg, {
     text: seg.text,
     compressions: seg.punctuationCompressions,

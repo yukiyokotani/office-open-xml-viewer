@@ -249,6 +249,10 @@ export interface DrawingLayout extends LayoutNodeBase {
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
+    /** A DOCX text-box story's VML shape placed from the page origin
+     * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
+     * the box's host frame, outside the box's transform and clip. */
+    storyPagePosition?: true;
   }>;
   readonly textBoxIds?: readonly LayoutNodeId[];
 }
@@ -309,9 +313,14 @@ export interface RetainedGlyphPaintOperation {
   readonly fontStyle: 'normal' | 'italic';
   readonly color: TextColorPolicy;
   /** Present when the operation paints a contextual span whose acquisition
-   * was pair-kerned (WORD_ARABIC_PAIR_KERNING); absent operations paint one
-   * grapheme, which has no pair to kern. */
-  readonly kerning?: 'normal';
+   * set the kerning: 'normal' when it was pair-kerned
+   * (WORD_ARABIC_PAIR_KERNING), 'none' for a planned vertical ruby guide
+   * (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). Absent operations paint one grapheme
+   * or keep the context's kerning. */
+  readonly kerning?: 'normal' | 'none';
+  /** The selected face's box (a horizontally shaped ruby guide unit): an
+   * upright frame centres a turned unit's box on its axis. */
+  readonly faceBoxPt?: Readonly<{ ascentPt: number; descentPt: number }>;
   /** Tight selected-face ink relative to this operation's baseline origin. */
   readonly inkBounds?: Readonly<{
     xMinPt: number;
@@ -319,6 +328,13 @@ export interface RetainedGlyphPaintOperation {
     ascentPt: number;
     descentPt: number;
   }>;
+  /** A vertical ruby guide cell (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE): painted
+   * like a vertical base text cell of the same orientation. */
+  readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  readonly verticalFeature?: true;
+  readonly glyphOffsetPt?: PointPt;
+  /** A ruby guide unit's own advance along the run (WORD_RUBY_ALIGN_PLACEMENT). */
+  readonly advancePt?: number;
 }
 
 export type RetainedMarkPath = Readonly<{
@@ -345,6 +361,11 @@ export interface TextClusterLayout {
   readonly range: TextRange;
   readonly offset: PointPt;
   readonly advancePt: number;
+  /** The advance paint draws the cluster's glyph at, from its pen: its font
+   * advance with character scaling, without tracking, justification,
+   * distribution, kashida or grid-cell padding (which belong to `advancePt`
+   * and the pens). Absent where the glyph fills its advance. */
+  readonly glyphAdvancePt?: number;
 }
 
 export interface TextPaintOp {
@@ -413,6 +434,11 @@ export interface RetainedRunTypographyFacts {
 }
 
 export interface TextPlacement {
+  /** The kashida plan's tatweel insertions (code point index into `text`,
+   * count) this piece paints: its one paint operation holds them while the
+   * retained clusters keep their natural advances. Geometry derived from the
+   * piece reads them (visual-cluster-geometry). */
+  readonly kashidaInsertions?: readonly Readonly<{ beforeCp: number; count: number }>[];
   readonly kind: 'text';
   /** Authored discretionary '-' ink has an empty logical source owner.
    * Paint still consumes text/paintOps; copy and find consume the typed owner. */
@@ -448,6 +474,8 @@ export interface TextPlacement {
   /** Immutable contextual paint operations. Normally one whole-run operation. */
   readonly paintOps: readonly TextPaintOp[];
   readonly color: TextColorPolicy;
+  /** The route the text was measured through; paint applies its shorthand
+   * and its language ({@link CanvasFontRoute.lang}, §17.3.2.20 w:lang). */
   readonly fontRoute: CanvasFontRoute;
   readonly fontSizePt: number;
   readonly fontWeight: number;
@@ -462,6 +490,10 @@ export interface TextPlacement {
   readonly verticalAlign?: 'super' | 'sub';
   readonly tateChuYoko?: boolean;
   readonly tateChuYokoCompress?: boolean;
+  /** A piece of a ruby base (§17.3.3.25): every piece of the cell carries
+   * it, whether or not a guide could be shaped; the first piece also carries
+   * the guide in `ruby`. */
+  readonly rubyBasePiece?: true;
   readonly ruby?: Readonly<{
     text: string;
     advancePt: number;
@@ -504,6 +536,9 @@ export interface TextPlacement {
 export interface TabPlacement {
   readonly kind: 'tab';
   readonly range: TextRange;
+  /** Parsed run occurrence of the tab character, for readers that address
+   * content by source run (comment ranges). */
+  readonly sourceRunIndex?: number;
   readonly bounds?: LayoutRect;
   readonly advancePt: number;
   readonly leader: 'none' | 'dot' | 'hyphen' | 'underscore' | 'heavy' | 'middleDot';
@@ -617,6 +652,9 @@ export interface ResourcePlacement {
    * testing and element bounds use its turned, line-clipped outline
    * (`resourcePlacementOutline` in resource-outline.ts). */
   readonly rotationDeg?: number;
+  /** WORD_CELL_CONTENT_CLIP: a VML picture, painted outside its table cell's
+   * content clip. */
+  readonly escapesCellClip?: true;
   readonly advancePt: number;
 }
 
@@ -639,6 +677,9 @@ export interface DrawingPlacement {
    * picture (ResourcePlacement.lineClip): top and bottom of the line box
    * relative to `bounds.yPt`. */
   readonly lineClip?: Readonly<{ topPt: number; bottomPt: number }>;
+  /** WORD_CELL_CONTENT_CLIP: the placeholder of a VML picture escapes the cell
+   * content clip like that picture. */
+  readonly escapesCellClip?: true;
   readonly advancePt: number;
 }
 
@@ -699,6 +740,16 @@ export interface BorderSegment {
   readonly style: 'solid' | 'double' | 'compound' | 'dotted' | 'dashed' | 'wavy';
   /** Final ST_Border cadence in point-space; empty for continuous/double rails. */
   readonly dashPatternPt?: readonly number[];
+  /** Whole thickness of a paragraph border whose double or compound pattern
+   * is wider than `widthPt` (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION): flow
+   * reserves it for top, between and bottom edges, and a side band lies
+   * outside the box edge. Paint fills this band, centred on the segment,
+   * instead of a pattern of total span `widthPt`. */
+  readonly paragraphBandPt?: number;
+  /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
+   * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
+   * segment, in place of a stroke of `widthPt`. */
+  readonly wave?: Readonly<{ bandPt: number; rows: 1 | 2; hairlinePt: number }>;
 }
 
 export type FillPaint = Readonly<{ color: string }>;
@@ -877,6 +928,11 @@ export interface TableCellLayout extends LayoutNodeBase {
   readonly vAlign: 'top' | 'center' | 'bottom';
   readonly background?: FillPaint;
   readonly blocks: readonly TableCellBlockLayout[];
+  /** WORD_CELL_CONTENT_CLIP: the box that clips the cell's own paragraphs
+   * (nested tables, anchored drawings and VML pictures are outside it).
+   * Absent for rotated cells, which clip all their blocks to the cell, and for
+   * suppressed merge continuations. */
+  readonly contentClipBounds?: LayoutRect;
   /** Present for rotated cell text: blocks are in the local frame. */
   readonly verticalText?: TableCellVerticalTextLayout;
 }
@@ -1121,6 +1177,8 @@ export interface NoteSeparatorLayout {
   readonly advancePt: number;
   /** The story's acquired paragraph; it paints its own decorations only. */
   readonly paragraph?: ParagraphLayout;
+  /** The story's later paragraphs, after {@link paragraph}, in order. */
+  readonly followingParagraphs?: readonly ParagraphLayout[];
   /** Ink of the U+0003/U+0004 control, emitted only here. */
   readonly rule?: Readonly<{
     mark: 'short' | 'full';
@@ -1200,6 +1258,8 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly textBoxes: readonly TextBoxLayout[];
   /** Plain-data Canvas frames from the root to the anchor encounter. */
   readonly frames: readonly PagePaintFrame[];
+  /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
+  readonly hostParagraphClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }
@@ -1374,6 +1434,13 @@ export interface NumberingMarkerShapeInput {
   readonly complexScript: boolean;
   readonly fontHint?: 'default' | 'eastAsia' | 'cs';
   readonly eastAsiaLanguage?: string;
+  /** The independent w:lang axes of numbering/paragraph-mark run properties. */
+  readonly language?: string;
+  readonly complexScriptLanguage?: string;
+  /** TextShapeRequest.canvasEastAsiaLanguage of those run properties. */
+  readonly canvasEastAsiaLanguage?: string | null;
+  /** TextShapeRequest.scriptClassLanguage of those run properties. */
+  readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
 }
 
@@ -1493,6 +1560,17 @@ export interface TableColumnLayoutInput {
    * past the saved grid toward their maximum content width; 'nonbinding'
    * only when every maximum fits the ceiling together. */
   readonly growUnpreferredColumns?: boolean | 'nonbinding';
+  /** WORD_AUTOFIT_CONTENT_RESOLUTION: resolve the columns from content and
+   * preferred widths, without the saved grid. */
+  readonly contentResolution?: boolean;
+  /** Half the table's outer rules, which the ceiling holds beside the grid
+   * (compatibility mode 15). */
+  readonly contentResolutionCeilingInsetPt?: number;
+  /** Whether the ceiling of an automatic table is a measured one; a table
+   * that would bind another ceiling is outside the rule. */
+  readonly contentResolutionCeilingEstablished?: boolean;
+  /** An absolute preferred table width is not held to the ceiling. */
+  readonly contentResolutionAbsoluteWidthUnbounded?: boolean;
   /** WORD_TABLE_CELL_SPACING_GEOMETRY: gaps are outside solver cell boxes. */
   readonly separatedCellSpacingPt?: number;
   /** Width of the uniform table border rule of the spaced geometry. */
@@ -1505,6 +1583,8 @@ export interface TableColumnLayoutInput {
   readonly gridWidthsPt: readonly number[];
   readonly gridWidthKeys?: readonly (string | null)[];
   readonly tablePreferredWidthPt: number | null;
+  /** The preferred table width is a share of its container. */
+  readonly tablePreferredWidthRelative?: boolean;
   readonly rows: readonly TableColumnRowConstraint[];
 }
 
@@ -1728,6 +1808,9 @@ export interface FlowContainer {
   readonly quarterTurnMath?: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
   readonly quarterTurned?: boolean;
+  /** The bodyPr frame's line metrics (WORD_VERTICAL_LINE_CENTRED_BOX).
+   * Stacked WordArt uses a quarter turn for projection only. */
+  readonly verticalFrameLines?: 'rotated' | 'upright';
 }
 
 export interface FlowCursor extends PointPt {}

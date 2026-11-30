@@ -168,6 +168,22 @@ function baselineRepository() {
   return { root, first, second };
 }
 
+async function withEnvAsync(values, run) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  try {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 function withEnv(values, run) {
   const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
   try {
@@ -380,6 +396,44 @@ test('a verified baseline checkout detects a changed slide and accepts an unchan
     await snapshot(fixture.base, fixture.revision);
     assert.equal(await compare(fixture), null);
     assert.match(await compare(fixture, 8), /differs from the previous renderer/);
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+test('a baseline rendered under another browser locale is rejected', async () => {
+  const fixture = selfVrtFixture();
+  try {
+    await withEnvAsync({ VRT_LOCALE: 'fr-FR' }, () => snapshot(fixture.base, fixture.revision));
+    await withEnvAsync({ VRT_LOCALE: undefined }, () => assert.rejects(
+      () => compare(fixture),
+      /previous-renderer manifest mismatch/,
+    ));
+    await withEnvAsync({ VRT_LOCALE: 'fr-FR' }, async () => assert.equal(await compare(fixture), null));
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  }
+});
+
+/** Remove `locale` from the demo corpus manifest, as a harness that predates
+ * the field would have written it. */
+function dropManifestLocale(base) {
+  const path = join(base, 'packages/pptx/tests/visual/baseline/demo/manifest.json');
+  const { locale, ...manifest } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(locale, 'en-US');
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+test('a baseline whose manifest records no locale must be regenerated', async () => {
+  const fixture = selfVrtFixture();
+  try {
+    await snapshot(fixture.base, fixture.revision);
+    assert.equal(await compare(fixture), null);
+    dropManifestLocale(fixture.base);
+    await assert.rejects(
+      () => compare(fixture),
+      /records no capture locale[\s\S]*VRT_ALLOW_HARNESS_CHANGES=1/,
+    );
   } finally {
     rmSync(fixture.scratch, { recursive: true, force: true });
   }

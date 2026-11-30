@@ -190,7 +190,7 @@ export {
   type OfficeFontFallbackRoute,
   type LoadedOfficeFontFallbacks,
 } from './fonts/office-fallback';
-export { canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
+export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
 export {
@@ -220,6 +220,8 @@ export {
   type CanvasFontBoxProbeContext,
   type CanvasFontBoxProbeOptions,
 } from './fonts/canvas-font-box';
+export { resolveRegionalFormat } from './regional-format.js';
+export type { RegionalFormat } from './types/load-options.js';
 export { resolveCjkFallback, cjkLangFromLanguage, type CjkFallback } from './fonts/cjk-fallback.js';
 export {
   classifyCjkFont,
@@ -256,7 +258,14 @@ export {
 } from './fonts/symbol-face';
 export { createSymbolFaceOracleCache, type SymbolFaceOracleCache } from './fonts/symbol-face-cache';
 export { renderChart, collectChartFillRenderedSizes, assertChartFillRenderedSizeCount } from './chart/renderer';
-export { formatLocalizedExcelShortDate, localizedExcelShortDateTexts } from './chart/chart-number-format';
+export {
+  formatLocalizedExcelBuiltinDate,
+  formatLocalizedExcelShortDate,
+  localizedExcelBuiltinDateTexts,
+  localizedExcelShortDateTexts,
+} from './chart/chart-number-format';
+export { hostNumberSymbols, groupDigits, formatSectionLocales, numberFormatSymbols, numberSymbolTexts, INVARIANT_NUMBER_SYMBOLS } from './number-symbols';
+export type { NumberSymbols } from './number-symbols';
 export { autoResize, type AutoResizeOptions } from './autoResize';
 export {
   buildCustomPath,
@@ -745,6 +754,7 @@ export { inkCenterAboveMiddlePx } from './text/vertical-glyph-metrics';
 export { excelSerialToUtcDate, utcDateToExcelSerial, isExcelDisplayDateSerial } from './excel-date';
 export {
   excelDateTimeSectionNameTexts,
+  excelSystemDateTimeTexts,
   formatExcelDateTime,
   generalSectionAffixes,
   isDateFormatSection,
@@ -862,7 +872,9 @@ export {
 } from './fonts/local-line-metrics';
 export { loadNativeRouteSentinels } from './fonts/route-sentinels';
 export {
+  createNamedFamilyOracle,
   measureNativeRouteNormalLines,
+  type NamedFamilyOracle,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
   type NativeRouteNormalLine,

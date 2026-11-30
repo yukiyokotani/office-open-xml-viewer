@@ -9,7 +9,9 @@ import {
   wordAlignedTableOriginPt,
   wordCollapsedBorderRowTrackFootprintPt,
   wordExactRowFloorPt,
+  wordCellContentClipBounds,
   wordExactRowVerticalClipBounds,
+  wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
   wordVerticalMergeInteriorBorderPt,
 } from './table-compatibility.js';
@@ -1462,6 +1464,30 @@ function placedChildInkBounds(
   };
 }
 
+const verticalBoundaryCache = new WeakMap<TableLayoutInput, ReturnType<typeof resolvedBoundaries>['vertical']>();
+
+/** WORD_ROTATED_CELL_RULE_INSET: the physical left and right content insets
+ * of a rotated cell in a collapsed-border table, from the widths of the
+ * cell's winning vertical rules. */
+function rotatedCellAcrossLineMargins(
+  input: TableLayoutInput,
+  rowIndex: number,
+  cell: TableCellLayoutInput,
+  margins: TableCellLayoutInput['margins'],
+): TableCellLayoutInput['margins'] {
+  let vertical = verticalBoundaryCache.get(input);
+  if (!vertical) {
+    vertical = resolvedBoundaries(input).vertical;
+    verticalBoundaryCache.set(input, vertical);
+  }
+  const start = cell.columnStart;
+  const end = cell.columnStart + cell.columnSpan;
+  const leftBoundary = input.bidiVisual ? end : start;
+  const rightBoundary = input.bidiVisual ? start : end;
+  const widthAt = (boundary: number) => vertical![boundary]?.[rowIndex]?.border.widthPt ?? 0;
+  return wordRotatedCellRuleInsets(margins, widthAt(leftBoundary), widthAt(rightBoundary));
+}
+
 /**
  * Place a rotated cell (ECMA-376 §17.4.72). The blocks keep the horizontal
  * geometry they were acquired with in a local frame whose width is the
@@ -1496,9 +1522,14 @@ function rotatedCellLayout(
         : -Math.min(0, flow.inkTopPt);
   const transform = verticalCellTransform(verticalText.mode, physicalContent);
   // Rotated lines can exceed the physical cell on either axis; clip them to
-  // the cell like an exact row so they never paint over neighbours.
-  const clipBounds = exactOwnedSpan
+  // the cell so they never paint over neighbours. An exact row bounds the
+  // block axis; the cell edges bound the inline axis, as for any cell
+  // (WORD_CELL_CONTENT_CLIP: Word cuts a tbRl cell at its edges).
+  const exactClip = exactOwnedSpan
     ? wordExactRowVerticalClipBounds({ ...cellFlowBounds, heightPt: exactClipHeightPt }, placement.availableBounds)
+    : undefined;
+  const clipBounds = exactClip
+    ? { ...exactClip, xPt: cellFlowBounds.xPt, widthPt: cellFlowBounds.widthPt }
     : cellFlowBounds;
   return {
     kind: 'table-cell',
@@ -1720,7 +1751,7 @@ function materializeTableRow(
       .every((ownedRow) => ownedRow.heightRule === 'exact');
     if (cell.verticalText && cell.verticalMerge !== 'continue') {
       return rotatedCellLayout(
-        { ...cell, margins },
+        { ...cell, margins: horizontalSpacingPt > 0 ? margins : rotatedCellAcrossLineMargins(input, rowIndex, cell, margins) },
         flow,
         { xPt: cellXPt, yPt: cellTopPt, widthPt: cellWidthPt, heightPt: cellHeightPt },
         physicalContentHeightPt,
@@ -1757,6 +1788,13 @@ function materializeTableRow(
           placement.availableBounds,
         )
       : undefined;
+    // WORD_CELL_CONTENT_CLIP
+    const contentClipBounds = cell.verticalMerge === 'continue' ? undefined : wordCellContentClipBounds({
+      cell: cellFlowBounds,
+      topInsetPt: margins.topPt,
+      bottomInsetPt: margins.bottomPt,
+      ...(clipBounds ? { exactVerticalClip: clipBounds } : {}),
+    });
     const blocks = cell.verticalMerge === 'continue'
       ? []
       : flow.blocks.map((block) => ({
@@ -1778,6 +1816,7 @@ function materializeTableRow(
       inkBounds: cellInkBounds,
       ...(clipBounds ? { clipBounds } : {}),
       contentBounds,
+      ...(contentClipBounds ? { contentClipBounds } : {}),
       advancePt: cellHeightPt,
       verticalMerge: cell.verticalMerge,
       vAlign: cell.vAlign,

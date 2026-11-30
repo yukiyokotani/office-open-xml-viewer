@@ -22,6 +22,7 @@ use ooxml_common::resource::HardResourceLimitKind;
 use quick_xml::events::Event;
 use quick_xml::NsReader;
 
+use crate::shared_formula::{SharedFormulaCell, SharedFormulaLimit, SharedFormulas};
 use crate::{
     attr_bool, parse_row_cells, resolve_implicit_ordinal, xlsx_understands_ns, Row, SharedString,
     SpreadsheetOrdinal,
@@ -352,13 +353,14 @@ fn inject_moved_element_namespaces(
     element: &mut quick_xml::events::BytesStart<'static>,
     element_context: &StreamedNamespaceContext,
     processed_parent_context: Option<&StreamedNamespaceContext>,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<(), WorksheetProjectorError> {
     bounded_xml::inject_missing_namespaces(
         element,
         element_context,
         processed_parent_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -386,6 +388,7 @@ fn append_projected_event(
 fn streamed_choice_is_understood(
     choice: &quick_xml::events::BytesStart<'_>,
     context: &StreamedNamespaceContext,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<bool, String> {
     use ooxml_common::mce::ChoiceRequiresClassification;
@@ -394,7 +397,7 @@ fn streamed_choice_is_understood(
         choice,
         context,
         &worksheet_understands_ns,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -486,10 +489,18 @@ fn flush_streamed_rows(
                     && is_x_ns(node.tag_name().namespace())
             })
             .ok_or_else(|| "streamed worksheet row lost its SpreadsheetML namespace".to_string())?;
-        let row = parse_row_node(&row_node, prev_row_idx, shared_strings, theme_colors)?;
+        let mut shared_formulas = Vec::new();
+        let row = parse_row_node(
+            &row_node,
+            prev_row_idx,
+            shared_strings,
+            theme_colors,
+            &mut shared_formulas,
+        )?;
         rows.push(ProjectedWorksheetRow {
             row,
             projected_bytes: source.projected_arena_bytes(),
+            shared_formulas,
         });
     }
     if rows.len() != pending.len() {
@@ -504,6 +515,7 @@ fn parse_row_node(
     prev_row_idx: &mut u32,
     shared_strings: &[SharedString],
     theme_colors: &[String],
+    shared_formulas: &mut Vec<SharedFormulaCell>,
 ) -> Result<Row, String> {
     // ECMA-376 §18.3.1.73 makes `@r` optional; honor an explicit value when
     // present. When omitted, take the running previous row + 1 (implicit
@@ -529,7 +541,14 @@ fn parse_row_node(
         .min(7);
     let collapsed = attr_bool(node, "collapsed").unwrap_or(false);
     let row_ph = attr_bool(node, "ph").unwrap_or(false);
-    let cells = parse_row_cells(node, row_idx, row_ph, shared_strings, theme_colors)?;
+    let cells = parse_row_cells(
+        node,
+        row_idx,
+        row_ph,
+        shared_strings,
+        theme_colors,
+        shared_formulas,
+    )?;
     Ok(Row {
         index: row_idx,
         height,
@@ -544,12 +563,12 @@ fn parse_row_node(
 fn derive_streamed_namespace_context(
     element: &quick_xml::events::BytesStart<'_>,
     inherited: &Rc<StreamedNamespaceContext>,
+    context_limit: usize,
     part: Option<&str>,
 ) -> Result<Rc<StreamedNamespaceContext>, WorksheetProjectorError> {
-    StreamedNamespaceContext::derive(element, inherited, STREAMED_XML_CONTEXT_BYTES, "worksheet")
-        .map_err(|error| {
-            map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part)
-        })
+    StreamedNamespaceContext::derive(element, inherited, context_limit, "worksheet").map_err(
+        |error| map_bounded_xml_error(error, WorksheetProjectorLimitKind::XmlContextBytes, part),
+    )
 }
 
 struct StreamedElementIdentity<'a> {
@@ -565,6 +584,7 @@ fn classify_streamed_element<R>(
     identity: StreamedElementIdentity<'_>,
     frames: &mut [StreamedElementFrame],
     namespace_context: &Rc<StreamedNamespaceContext>,
+    context_limit: usize,
 ) -> Result<(StreamedElementKind, Rc<StreamedMceScope>), WorksheetProjectorError> {
     let StreamedElementIdentity {
         namespace,
@@ -622,7 +642,7 @@ fn classify_streamed_element<R>(
         element,
         &inherited,
         namespace_context,
-        STREAMED_XML_CONTEXT_BYTES,
+        context_limit,
         "worksheet",
     )
     .map_err(|error| {
@@ -671,7 +691,8 @@ fn classify_streamed_element<R>(
                 );
             }
             *seen_choice = true;
-            !*selected_branch && streamed_choice_is_understood(element, namespace_context, part)?
+            !*selected_branch
+                && streamed_choice_is_understood(element, namespace_context, context_limit, part)?
         } else {
             if !*seen_choice {
                 return Err(WorksheetProjectorError::Xml(
@@ -977,9 +998,10 @@ pub(super) enum WorksheetProjectorItem {
 #[derive(Debug)]
 pub(super) struct ProjectedWorksheetRow {
     pub(super) row: Row,
-    /// Exact bytes retained for the row's standalone internal projection,
-    /// including inherited namespace wrapper overhead.
+    /// Standalone XML projection bytes (including its namespace wrapper)
+    /// plus the bytes of any expanded shared formulas in the row.
     pub(super) projected_bytes: usize,
+    shared_formulas: Vec<SharedFormulaCell>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1008,11 +1030,13 @@ where
     active_row: Option<ActiveStreamedRow>,
     row_batch: StreamedRowBatch,
     ready_rows: VecDeque<ProjectedWorksheetRow>,
+    shared_formulas: Option<SharedFormulas>,
     finished_tail: Option<StreamedWorksheetRows>,
     shared_strings: Option<S>,
     theme_colors: Option<T>,
     part: Option<String>,
     limit_reporter: Option<PackageLimitReporter>,
+    context_limit: usize,
     row_projection_limit: usize,
     shell_projection_limit: usize,
     state: WorksheetProjectorState,
@@ -1034,9 +1058,11 @@ where
             source,
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             None,
         )
     }
@@ -1085,11 +1111,15 @@ where
             active_row: None,
             row_batch: StreamedRowBatch::default(),
             ready_rows: VecDeque::new(),
+            // The test-only stream_sheet_data uses this default with no defined names and sheet index 0.
+            shared_formulas: Some(SharedFormulas::default()),
             finished_tail: None,
             shared_strings: Some(shared_strings),
             theme_colors: Some(theme_colors),
             part,
             limit_reporter,
+            context_limit: HardResourceLimitKind::XmlContextBytes
+                .limit_usize(STREAMED_XML_CONTEXT_BYTES),
             row_projection_limit,
             shell_projection_limit,
             state: WorksheetProjectorState::Reading,
@@ -1222,6 +1252,7 @@ where
         let namespace_context = derive_streamed_namespace_context(
             &start,
             &inherited_namespace_context,
+            self.context_limit,
             self.part.as_deref(),
         )?;
         let reader = self
@@ -1240,6 +1271,7 @@ where
             },
             &mut self.frames,
             &namespace_context,
+            self.context_limit,
         )?;
         #[cfg(test)]
         {
@@ -1276,6 +1308,7 @@ where
                         processed_parent
                             .as_ref()
                             .map(|parent| parent.namespace_context.as_ref()),
+                        self.context_limit,
                         self.part.as_deref(),
                     )?;
                 }
@@ -1351,6 +1384,7 @@ where
         let namespace_context = derive_streamed_namespace_context(
             &empty,
             &inherited_namespace_context,
+            self.context_limit,
             self.part.as_deref(),
         )?;
         let reader = self
@@ -1369,6 +1403,7 @@ where
             },
             &mut self.frames,
             &namespace_context,
+            self.context_limit,
         )?;
         #[cfg(test)]
         {
@@ -1403,6 +1438,7 @@ where
                         processed_parent
                             .as_ref()
                             .map(|parent| parent.namespace_context.as_ref()),
+                        self.context_limit,
                         self.part.as_deref(),
                     )?;
                 }
@@ -1643,6 +1679,7 @@ where
         self.shell_xml = Vec::new();
         self.row_batch = StreamedRowBatch::default();
         self.ready_rows = VecDeque::new();
+        self.shared_formulas.take();
         self.finished_tail = None;
         self.shared_strings.take();
         self.theme_colors.take();
@@ -1651,6 +1688,39 @@ where
     pub(super) fn next_item(&mut self) -> Result<WorksheetProjectorItem, WorksheetProjectorError> {
         let result = self
             .next_item_inner()
+            .and_then(|mut item| {
+                if let WorksheetProjectorItem::Row(row) = &mut item {
+                    let cells = std::mem::take(&mut row.shared_formulas);
+                    if let Some(formulas) = &mut self.shared_formulas {
+                        // Expand on delivery so a queued batch cannot multiply
+                        // the master's body before the cursor accounts for it.
+                        let remaining = self.row_projection_limit - row.projected_bytes;
+                        let expanded = formulas
+                            .resolve_row(&mut row.row, cells, remaining)
+                            .map_err(|error| match error {
+                                SharedFormulaLimit::RowBytes(bytes) => worksheet_projector_limit(
+                                    WorksheetProjectorLimitKind::RowProjectionBytes,
+                                    self.part.as_deref(),
+                                    self.row_projection_limit,
+                                    row.projected_bytes + bytes,
+                                ),
+                                SharedFormulaLimit::Worksheet { kind, limit, observed } => {
+                                    let error = self.limit_reporter.as_ref().map(|reporter| {
+                                        reporter.observe_policy_limit(kind, self.part.as_deref(), limit, observed)
+                                    });
+                                    WorksheetProjectorError::Xml(match error {
+                                        Some(Err(message)) => message,
+                                        _ => format!("worksheet shared formulas exceed configured limit: {observed} > {limit}"),
+                                    })
+                                }
+                            })?;
+                        row.projected_bytes += expanded;
+                    }
+                } else {
+                    self.shared_formulas.take();
+                }
+                Ok(item)
+            })
             .map_err(|error| report_projector_limit(self.limit_reporter.as_ref(), error));
         if result.is_err() {
             self.state = WorksheetProjectorState::Failed;
@@ -1686,16 +1756,21 @@ where
     ) -> Result<Self, String> {
         let part = entry.part_name().to_string();
         let reporter = entry.limit_reporter()?;
-        Ok(Self::with_limits_and_reporter(
+        let mut projector = Self::with_limits_and_reporter(
             BufReader::new(entry),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
-        ))
+        );
+        // Worksheet reference indexing only consumes cached values.
+        projector.shared_formulas = None;
+        Ok(projector)
     }
 }
 
@@ -1710,17 +1785,22 @@ where
         reporter: PackageLimitReporter,
         shared_strings: S,
         theme_colors: T,
+        shared_formulas: Option<SharedFormulas>,
     ) -> Self {
-        Self::with_limits_and_reporter(
+        let mut projector = Self::with_limits_and_reporter(
             BufReader::new(source),
             shared_strings,
             theme_colors,
-            STREAMED_XML_EVENT_BYTES,
-            STREAMED_ROW_PROJECTION_BYTES,
-            STREAMED_WORKSHEET_SHELL_BYTES,
+            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+            HardResourceLimitKind::WorksheetRowProjectionBytes
+                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+            HardResourceLimitKind::WorksheetShellProjectionBytes
+                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
             Some(part),
             Some(reporter),
-        )
+        );
+        projector.shared_formulas = shared_formulas;
+        projector
     }
 }
 
@@ -1753,9 +1833,11 @@ fn stream_worksheet_rows_with_part(
         Cursor::new(xml.as_bytes()),
         shared_strings,
         theme_colors,
-        STREAMED_XML_EVENT_BYTES,
-        STREAMED_ROW_PROJECTION_BYTES,
-        STREAMED_WORKSHEET_SHELL_BYTES,
+        HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+        HardResourceLimitKind::WorksheetRowProjectionBytes
+            .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
+        HardResourceLimitKind::WorksheetShellProjectionBytes
+            .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
         part.map(str::to_string),
     );
     drain_worksheet_projector(projector, visit_row)
@@ -1885,8 +1967,14 @@ mod worksheet_streaming_tests {
                     && is_x_ns(node.tag_name().namespace())
             })
             .map(|node| {
-                let row = parse_row_node(&node, &mut previous_row, shared_strings, theme_colors)
-                    .expect("reference worksheet row parses");
+                let row = parse_row_node(
+                    &node,
+                    &mut previous_row,
+                    shared_strings,
+                    theme_colors,
+                    &mut Vec::new(),
+                )
+                .expect("reference worksheet row parses");
                 heights.record(row.index, row.height);
                 row
             })
@@ -2705,8 +2793,14 @@ mod worksheet_streaming_tests {
         let mut exact = exact_base;
         exact.push_attribute(("pad", padding.as_str()));
         assert_eq!(exact.len() + injected_bytes, STREAMED_XML_CONTEXT_BYTES);
-        inject_moved_element_namespaces(&mut exact, &context, None, None)
-            .expect("exact escaped injection limit succeeds");
+        inject_moved_element_namespaces(
+            &mut exact,
+            &context,
+            None,
+            STREAMED_XML_CONTEXT_BYTES,
+            None,
+        )
+        .expect("exact escaped injection limit succeeds");
         assert_eq!(exact.len(), STREAMED_XML_CONTEXT_BYTES);
         assert!(String::from_utf8_lossy(exact.as_ref()).contains(r#"xmlns:f="urn:a&amp;b""#));
 
@@ -2719,8 +2813,14 @@ mod worksheet_streaming_tests {
             STREAMED_XML_CONTEXT_BYTES + 1
         );
         assert_eq!(
-            inject_moved_element_namespaces(&mut over, &context, None, None)
-                .expect_err("escaped injection limit + 1 fails before mutation"),
+            inject_moved_element_namespaces(
+                &mut over,
+                &context,
+                None,
+                STREAMED_XML_CONTEXT_BYTES,
+                None,
+            )
+            .expect_err("escaped injection limit + 1 fails before mutation"),
             WorksheetProjectorError::Limit {
                 kind: WorksheetProjectorLimitKind::XmlContextBytes,
                 part: None,

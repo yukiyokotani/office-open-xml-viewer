@@ -2,7 +2,7 @@
  * Exact prefix searches, joined admission and their grapheme scans (especially negative pitch) may revisit every candidate
  * on every queued tail. Bound their cumulative requested UTF-16 work per pass,
  * across semantic and emergency searches, before entering shaping. 16 Mi units
- * is a fixed work quota, not a width tolerance or a candidate-count truncation.
+ * is the default work quota, not a width tolerance or a candidate-count truncation.
  * Grapheme scans are charged before allocation. Cache hits count too: constructing their text/context keys also scans text.
  * Exhaustion aborts this layout pass; no incomplete lines or alternate fit rule
  * are returned. The pass owns this counter, so retries and documents share no
@@ -22,7 +22,7 @@ export function createPrefixWorkBudget(limit = PREFIX_WORK_LIMIT_UTF16): (utf16U
   return utf16Units => {
     const next = checkedPrefixWorkTotal(used, utf16Units, limit);
     if (next === undefined) {
-      throw new RangeError('DOCX line-break prefix search exceeded its UTF-16 work quota');
+      throw new RangeError(`DOCX line-break prefix search exceeded its UTF-16 work quota of ${limit}`);
     }
     used = next;
   };

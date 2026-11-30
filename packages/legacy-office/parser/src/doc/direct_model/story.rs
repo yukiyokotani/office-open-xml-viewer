@@ -690,7 +690,7 @@ pub(super) fn project(
                 same_paragraph_as_previous,
                 page_break_before: page_break_before.then_some(true),
             },
-            Block::ColumnBreak => BodyElement::ColumnBreak,
+            Block::ColumnBreak => BodyElement::ColumnBreak { leading_line: None },
         };
         budget.push(body, element)?;
     }
@@ -1005,6 +1005,10 @@ fn push_ruby(
                 italic: run.italic,
                 color: run.color,
                 language: language.map(str::to_ascii_lowercase),
+                // The guide's per-slot faces and script controls are not
+                // read from the binary run properties here: the guide is
+                // shaped in the base run's faces.
+                ..Default::default()
             });
             Ok(())
         },
@@ -1161,6 +1165,10 @@ fn evaluated_field_run(
             font_size_cs: run.font_size_cs,
             bold_cs: run.bold_cs,
             italic_cs: run.italic_cs,
+            lang: run.lang,
+            lang_script_class: run.lang_script_class,
+            lang_east_asia_automatic: run.lang_east_asia_automatic,
+            lang_bidi_automatic: run.lang_bidi_automatic,
             lang_bidi: run.lang_bidi,
             lang_east_asia: run.lang_east_asia,
             background: run.background,
@@ -1171,6 +1179,7 @@ fn evaluated_field_run(
             highlight: run.highlight,
             emphasis_mark: run.emphasis_mark,
             typography_acquisition: run.typography_acquisition,
+            ..docx_model::FieldRun::default()
         }))
     };
     let stored = field.agreeing_result_cp.map(&mut properties).transpose()?;

@@ -265,7 +265,7 @@ fn render_body(body: &[BodyElement], out: &mut MarkdownWriter) {
             BodyElement::Paragraph(p) => render_paragraph(p, out),
             BodyElement::Table(t) => render_table(t, out),
             BodyElement::PageBreak { .. }
-            | BodyElement::ColumnBreak
+            | BodyElement::ColumnBreak { .. }
             | BodyElement::SectionBreak { .. } => {
                 // Page / column / section breaks are layout, not content — skip
                 // in the projection.

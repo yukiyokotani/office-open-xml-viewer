@@ -147,6 +147,8 @@ struct Capture {
 pub(crate) struct DocumentBodyProjector<R: BufRead> {
     reader: BoundedXmlReader<R>,
     reporter: Option<PackageLimitReporter>,
+    context_limit: usize,
+    block_xml_limit: usize,
     renderable_chartex_rids: Rc<HashSet<String>>,
     frames: Vec<ElementFrame>,
     depth: usize,
@@ -171,8 +173,16 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         renderable_chartex_rids: Rc<HashSet<String>>,
     ) -> Self {
         Self {
-            reader: BoundedXmlReader::new(source, STREAMED_XML_EVENT_BYTES, "document body"),
+            reader: BoundedXmlReader::new(
+                source,
+                HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
+                "document body",
+            ),
             reporter,
+            context_limit: HardResourceLimitKind::XmlContextBytes
+                .limit_usize(STREAMED_XML_CONTEXT_BYTES),
+            block_xml_limit: HardResourceLimitKind::DocxBodyBlockXmlBytes
+                .limit_usize(HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize),
             renderable_chartex_rids,
             frames: Vec::new(),
             depth: 0,
@@ -211,7 +221,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let context = NamespaceContext::derive(
                         &start,
                         &inherited,
-                        STREAMED_XML_CONTEXT_BYTES,
+                        self.context_limit,
                         "document body",
                     )
                     .map_err(|error| {
@@ -269,7 +279,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let context = NamespaceContext::derive(
                         &empty,
                         &inherited,
-                        STREAMED_XML_CONTEXT_BYTES,
+                        self.context_limit,
                         "document body",
                     )
                     .map_err(|error| {
@@ -594,7 +604,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         } = &mut self.frames[parent].kind
         {
             if capability_provisional && verdict == Verdict::Parent {
-                // The 2015 token is unsupported outside this exact ChartEx
+                // The capability namespace is unsupported outside this ChartEx
                 // shape. Restore the parent's open selection state so a later
                 // Choice or the Fallback wins, and retain none of this branch.
                 self.capture
@@ -611,9 +621,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             }
         }
         // ECMA-376 Part 3 §§9.3–9.4: process MustUnderstand only after
-        // Choice selection. A 2015-only Choice is provisional until its exact
-        // ChartEx shape is known; a discarded ordinary drawing must not reject
-        // the document. Selected ChartEx branches keep the existing mismatch.
+        // Choice selection. A Choice requiring a ChartEx capability namespace
+        // is provisional until its exact shape is known; a discarded ordinary
+        // drawing must not reject the document. Selected ChartEx branches keep
+        // the existing mismatch.
         if deferred_error
             && !(capability_provisional && verdict == Verdict::Parent)
             && !Self::defer_must_understand_mismatch(self.frames.iter_mut().rev().skip(1))
@@ -744,7 +755,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             element,
             &inherited,
             context,
-            STREAMED_XML_CONTEXT_BYTES,
+            self.context_limit,
             "document",
         )
         .map_err(|error| self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes))?;
@@ -803,9 +814,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     .iter()
                     .any(|namespace| !docx_understands_namespace(namespace))
             {
-                // The parent leaves a 2015-only Choice unselected, so its
-                // MustUnderstand must remain inactive until the Choice has both
-                // the narrow ChartEx shape and processable MCE requirements.
+                // The base configuration leaves a Choice requiring a ChartEx
+                // capability namespace unselected. Its MustUnderstand stays
+                // inactive until the Choice has both the narrow ChartEx shape
+                // and processable MCE requirements.
                 choice_support = Some(ChoiceSupport {
                     understood: false,
                     capability_provisional: false,
@@ -989,7 +1001,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 mce: (!opaque).then_some((scope, &docx_understands_namespace)),
                 empty,
             },
-            HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize,
+            self.block_xml_limit,
         );
         if matches!(result, Err(BoundedXmlError::Limit { .. })) && self.discard_overflowing_choice()
         {
@@ -1007,11 +1019,24 @@ impl<R: BufRead> DocumentBodyProjector<R> {
     ) -> Result<ChoiceSupport, String> {
         use ooxml_common::mce::ChoiceRequiresClassification;
 
+        // Note numbering properties (§17.11.4/.11) read a WordprocessingML
+        // 2010 numFmt Choice, as their settings.xml reader does.
+        let in_note_properties = self.frames.iter().rev().nth(1).is_some_and(|frame| {
+            matches!(
+                &frame.kind,
+                ProcessedElementKind::Retained { namespace, local_name, .. }
+                    if is_w_ns(namespace.as_deref())
+                        && matches!(local_name.as_str(), "footnotePr" | "endnotePr")
+            )
+        });
         let classification = bounded_xml::classify_bounded_mce_choice_requires(
             choice,
             context,
-            &docx_understands_namespace,
-            STREAMED_XML_CONTEXT_BYTES,
+            &|namespace| {
+                docx_understands_namespace(namespace)
+                    || (in_note_properties && namespace == crate::xml_util::W14_NS)
+            },
+            self.context_limit,
             "document",
         )
         .map_err(|error| self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes))?;
@@ -1026,9 +1051,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     context,
                     &|namespace| {
                         docx_understands_namespace(namespace)
-                            || namespace == crate::chartex_choice::CHARTEX_CAPABILITY_NS
+                            || ooxml_common::chart::is_chartex_capability_namespace(namespace)
                     },
-                    STREAMED_XML_CONTEXT_BYTES,
+                    self.context_limit,
                     "document",
                 )
                 .map_err(|error| {
@@ -1252,10 +1277,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             if !observer.capability_provisional || observer.discarded {
                 return None;
             }
-            // The parent never retains a 2015-only Choice. If a provisional
-            // candidate cannot fit the parent's block budget before its
-            // ChartEx shape is known, fail closed to the parent-selected
-            // later Choice/Fallback instead of introducing a new limit.
+            // The base configuration skips a Choice requiring a ChartEx
+            // capability namespace. If a provisional candidate exceeds the
+            // block budget before its ChartEx shape is known, fall through to
+            // the later Choice or Fallback selected by the base configuration.
             observer.discarded = true;
             Some(observer.capture_checkpoint)
         });
@@ -1275,8 +1300,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
     fn append_capture(&mut self, event: Event<'_>) -> Result<(), String> {
         let projected = bounded_xml::projected_event_bytes(&event);
         let would_overflow = self.capture.as_ref().is_some_and(|capture| {
-            capture.xml.len().saturating_add(projected)
-                > HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize
+            capture.xml.len().saturating_add(projected) > self.block_xml_limit
         });
         if would_overflow && self.discard_overflowing_choice() {
             return Ok(());
@@ -1289,7 +1313,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             &mut capture.xml,
             &event,
             0,
-            HARD_MAX_DOCX_BODY_BLOCK_XML_BYTES as usize,
+            self.block_xml_limit,
             "document body block",
         )
         .map_err(|error| {

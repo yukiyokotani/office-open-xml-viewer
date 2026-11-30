@@ -14,12 +14,14 @@ export const DEFAULT_OOXML_RESOURCE_LIMITS = Object.freeze({
   maxArchiveEntryBytes: STANDARD_MAX_ARCHIVE_ENTRY_BYTES,
   maxTotalInflatedBytes: STANDARD_MAX_TOTAL_INFLATED_BYTES,
   maxArchiveEntries: STANDARD_MAX_ARCHIVE_ENTRIES,
+  internalLimitScale: 1,
 });
 
 export interface NormalizedOoxmlResourcePolicy {
   readonly maxArchiveEntryBytes: number | null;
   readonly maxTotalInflatedBytes: number | null;
   readonly maxArchiveEntries: number | null;
+  readonly internalLimitScale: number;
 }
 
 export interface NormalizedOoxmlResourceOptions {
@@ -50,6 +52,7 @@ function normalizeLimit(
 
 function normalizeEntryCount(
   value: OoxmlResourceLimit | undefined,
+  hardLimit: number,
 ): number | null {
   if (value === undefined) return DEFAULT_OOXML_RESOURCE_LIMITS.maxArchiveEntries;
   if (value === null) return null;
@@ -58,12 +61,25 @@ function normalizeEntryCount(
       'resourceLimits.maxArchiveEntries must be null or a positive safe integer',
     );
   }
-  if (value > HARD_MAX_ARCHIVE_ENTRIES) {
+  if (value > hardLimit) {
     throw new RangeError(
-      `resourceLimits.maxArchiveEntries must not exceed the internal hard ceiling of ${HARD_MAX_ARCHIVE_ENTRIES}`,
+      `resourceLimits.maxArchiveEntries must not exceed the internal hard ceiling of ${hardLimit}`,
     );
   }
   return value;
+}
+
+export function normalizeInternalLimitScale(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_OOXML_RESOURCE_LIMITS.internalLimitScale;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 1024) {
+    throw new RangeError('resourceLimits.internalLimitScale must be a safe integer between 1 and 1024');
+  }
+  return value;
+}
+
+/** Both operands are positive integers. Products above the safe range clamp. */
+export function scaleInternalLimit(base: number, scale = 1): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, base * scale);
 }
 
 function legacyEntryLimit(value: number | undefined): number | undefined {
@@ -95,6 +111,7 @@ export function normalizeResourcePolicy(
     );
   }
 
+  const internalLimitScale = normalizeInternalLimitScale(configured?.internalLimitScale);
   return Object.freeze({
     maxArchiveEntryBytes: normalizeLimit(
       'maxArchiveEntryBytes',
@@ -106,7 +123,11 @@ export function normalizeResourcePolicy(
       configured?.maxTotalInflatedBytes,
       DEFAULT_OOXML_RESOURCE_LIMITS.maxTotalInflatedBytes,
     ),
-    maxArchiveEntries: normalizeEntryCount(configured?.maxArchiveEntries),
+    maxArchiveEntries: normalizeEntryCount(
+      configured?.maxArchiveEntries,
+      scaleInternalLimit(HARD_MAX_ARCHIVE_ENTRIES, internalLimitScale),
+    ),
+    internalLimitScale,
   });
 }
 
@@ -132,13 +153,19 @@ export function normalizeLoadResourceOptions(
   });
 }
 
-/** Convert the normalized policy to the three scalar u64 WASM arguments. */
+/** Pull byte credit crosses a wasm32 ABI and a Rust Vec boundary. */
+export function scaleWasmByteCredit(base: number, scale = 1): number {
+  return Math.min(0x7fff_ffff, scaleInternalLimit(base, scale));
+}
+
+/** Convert the normalized policy to the archive and scale WASM arguments. */
 export function resourcePolicyForWasm(
   policy: NormalizedOoxmlResourcePolicy,
-): readonly [bigint, bigint, bigint] {
+): readonly [bigint, bigint, bigint, number] {
   return [
     policy.maxArchiveEntryBytes === null ? 0n : BigInt(policy.maxArchiveEntryBytes),
     policy.maxTotalInflatedBytes === null ? 0n : BigInt(policy.maxTotalInflatedBytes),
     policy.maxArchiveEntries === null ? 0n : BigInt(policy.maxArchiveEntries),
+    policy.internalLimitScale,
   ];
 }

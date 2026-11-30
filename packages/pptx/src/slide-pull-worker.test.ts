@@ -348,7 +348,7 @@ describe('SlidePullWorker', () => {
       stage: 'serialization',
       violation: {
         format: 'pptx', operation: 'slide-cursor', resource: 'slide-json', metric: 'bytes',
-        limit: 10, observed: 11, configurable: false, usage,
+        limit: 10, observed: 11, configurable: false, scalable: true, usage,
       },
     });
     const archive = makeArchive();
@@ -390,7 +390,7 @@ describe('SlidePullWorker', () => {
         stage: 'serialization',
         violation: {
           format: 'pptx', operation: 'slide-cursor', resource: 'slide-json', metric: 'bytes',
-          limit: 10, observed: 11, configurable: false, usage,
+          limit: 10, observed: 11, configurable: false, scalable: true, usage,
         },
       },
     })}`;
@@ -431,7 +431,7 @@ describe('SlidePullWorker', () => {
         stage: 'worker',
         violation: {
           format: 'pptx', operation: 'worker', resource: 'worker-model', metric: 'bytes',
-          limit: 1, observed: 2, configurable: false, usage,
+          limit: 1, observed: 2, configurable: false, scalable: true, usage,
         },
       });
     })).rejects.toBeInstanceOf(OoxmlResourceLimitError);
@@ -573,7 +573,7 @@ describe('SlidePullWorker', () => {
       stage: 'worker',
       violation: {
         format: 'pptx', operation: 'worker', resource: 'worker-model', metric: 'bytes',
-        limit: 1, observed: 2, configurable: false, usage,
+        limit: 1, observed: 2, configurable: false, scalable: true, usage,
       },
     });
     await expect(worker.run(() => { throw fatal; })).rejects.toBe(fatal);

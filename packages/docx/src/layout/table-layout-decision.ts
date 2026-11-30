@@ -6,6 +6,7 @@ import { wordFixedOccupiedGridInput,
   wordNonleadingIndentScope, wordUniformSpacedTableBorderPt, wordSpacedTableTranslationPt, wordTableEffectiveIndentPt, wordTableMarginHangScope, wordTableOriginTranslationPt,
   type WordTableMarginHangScope } from './table-compatibility.js';
 import { isVerticalTextDirection } from './section-orientation.js';
+import { hasContentResolutionStructure } from './table-columns.js';
 
 export interface TableDecisionEnvironment {
   /** Document compatibility profile; only its table facts are read here. */
@@ -81,11 +82,14 @@ interface MemberScopeExtensions {
   readonly spacedPreferredSized?: boolean;
   /** WORD_TABLE_CELL_SPACING_GEOMETRY, absent outside measured structures. */
   readonly spacingGeometry: SpacingGeometry | null;
+  /** WORD_AUTOFIT_CONTENT_RESOLUTION. */
+  readonly contentResolution: boolean;
 }
 /** `hostRuleInsetPt` narrows the width ceiling of a nested table. */
 type SpacingGeometry = Readonly<{ spacingPt: number; borderPt: number; hostRuleInsetPt?: number }>;
 const NO_SCOPE_EXTENSIONS: MemberScopeExtensions = Object.freeze({
   marginHang: 'none', nestedNegativeIndentIgnored: false, contentFitted: false, spacingGeometry: null,
+  contentResolution: false,
 });
 
 /** All compatibility selection lives at this boundary. A member receives facts
@@ -102,7 +106,7 @@ function memberContext(
   nonleadingIndentIgnored = false,
   extensions: MemberScopeExtensions = NO_SCOPE_EXTENSIONS,
 ) {
-  const { marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry } = extensions;
+  const { marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry, contentResolution } = extensions;
   const spacedPreferredSized = spacingGeometry !== null && extensions.spacedPreferredSized === true;
   const format = source.format;
   const firstRowException = format.firstRowException;
@@ -359,7 +363,9 @@ function memberContext(
     effectiveLayout,
     rowTranslationsPt: Object.freeze(rowTranslationsPt), maximumTableWidthPt,
     isFixedNestedTable, usesLeadingIndentBand, contentGrowth, forcedFitOuterMarginsPt,
-    percentWidthBasePt, spacingGeometry });
+    percentWidthBasePt, spacingGeometry, contentResolution,
+    // Measure with the mode 15 side inset when trying content resolution.
+    contentResolutionInset: contentResolution && state.compat.tableMode15Geometry });
 }
 
 export type TableMemberDecision = ReturnType<typeof memberContext>;
@@ -529,8 +535,22 @@ export function decideLogicalTable(
     rowOverrides,
     gridSkips,
   });
+  // WORD_AUTOFIT_CONTENT_RESOLUTION: one AutoFit table of a single-column
+  // body, or nested once in a body table cell.
+  const contentResolution = input.layout !== 'fixed' && singleTable && commonFrame && commonGrid
+    && environment.compat.tableOriginPlacementMode && environment.story === 'body'
+    && ((environment.topLevel && environment.singleColumn)
+      // Nested: mode 15, leading, left-to-right and unindented only.
+      || (environment.tableCellDepth === 1 && environment.compat.tableMode15Geometry && table.bidiVisual !== true
+        && (table.jc == null || table.jc === 'left' || table.jc === 'start') && origin.tableIndentPt === 0))
+    && !isVerticalTextDirection(environment.textDirection) && environment.quarterTurnedStory !== true
+    && format.ordinaryFlow && format.positioning == null && format.outerEdgeIndent !== true
+    && !rowOverrides && !gridSkips
+    && format.rows.every((row) => row.cellSpacingPt === 0
+      && row.cells.every((cell) => cell.dxaHorizontalMarginsOnly === true))
+    && hasContentResolutionStructure(input);
   const extensions: MemberScopeExtensions = Object.freeze({ marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry,
-    spacedPreferredSized: preferredSized });
+    spacedPreferredSized: preferredSized, contentResolution });
   const logical = memberContext(table, source, origin, measuredOrigin, contentWidthPt, environment,
     usesLogicalProperties, omittedMarginEndOrigin, nonleadingIndentIgnored, extensions);
   return Object.freeze({ measuredOrigin, usesLogicalProperties, dropsUnusedLeadingGrid, logical,

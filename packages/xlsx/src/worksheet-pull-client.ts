@@ -6,6 +6,7 @@ import {
   type PullSessionIdentity,
   type PullSessionResponse,
   type WorkerBridgeTransport,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { ParsedWorkbook, Row, Worksheet } from './types.js';
 import { XLSX_WORKSHEET_PULL_BYTES } from './worksheet-pull-worker.js';
@@ -41,6 +42,7 @@ export type XlsxWorksheetPullUnit =
     };
 
 export interface XlsxWorksheetPullClientOptions {
+  readonly internalLimitScale?: number;
   readonly generation?: number;
   readonly transport: WorkerBridgeTransport<PullSessionResponse<ArrayBuffer, number>>;
   readonly sharedStrings: ParsedWorkbook['sharedStrings'];
@@ -92,9 +94,10 @@ export class XlsxWorksheetPullClient {
       operationId: sessionId,
       generation: this.options.generation ?? 1,
     };
+    const maxByteCredit = scaleWasmByteCredit(XLSX_WORKSHEET_PULL_BYTES, this.options.internalLimitScale);
     const session = new BoundedPullSession(this.options.transport, {
       ...identity,
-      maxByteCredit: XLSX_WORKSHEET_PULL_BYTES,
+      maxByteCredit,
       timeoutMs: this.options.timeoutMs,
       disposeTransferred: this.options.disposeTransferred,
     });
@@ -105,7 +108,7 @@ export class XlsxWorksheetPullClient {
       await this.options.open(sheetIndex, sheetName, identity, this.options.timeoutMs);
       for (;;) {
         throwIfAborted(signal, ABORT_MESSAGE);
-        const chunk = await session.pull(XLSX_WORKSHEET_PULL_BYTES, { signal });
+        const chunk = await session.pull(maxByteCredit, { signal });
         try {
           const usage = chunk.usage ?? session.usageCheckpoint;
           if (usage) this.options.onUsage?.(usage);

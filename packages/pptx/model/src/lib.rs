@@ -285,6 +285,64 @@ pub struct TableElement {
     /// column 0 renders at the right edge. Skipped when false/absent.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rtl: bool,
+    /// How the renderer sizes the rows (TableRowHeightRule). A producer whose
+    /// row heights are not DrawingML `a:tr@h` minima sets FixedUnlessSlack. A
+    /// rule set by the source option that claimed the input wins over this
+    /// field. Skipped when ContentGrows (the default).
+    #[serde(default, skip_serializing_if = "TableRowHeightRule::is_content_grows")]
+    pub row_height_rule: TableRowHeightRule,
+}
+
+/// Row sizing of a table.
+///
+/// `ContentGrows` (the default): each row is max(its `a:tr@h`, the height its
+/// cells' text needs), PowerPoint's rule; the graphic-frame height takes no
+/// part. A merged cell's deficit goes to the last row it spans.
+///
+/// `FixedUnlessSlack`, for producers whose row heights are fixed or minimum
+/// heights of their own model: a positive row grows to its cells' text only
+/// when the graphic frame is taller than the sum of the row heights; a
+/// zero-height row always takes its content height. A merged cell is sized
+/// when the frame has that slack or when any row it spans has zero height,
+/// and its deficit is then spread evenly over all the rows it spans,
+/// positive rows included, so a merge over a zero-height row can grow
+/// positive rows without frame slack. In a cell whose rows are all positive,
+/// when its text is measured as flat text (the supported rotated and
+/// stacked `vert` tokens are measured by their box width instead) and shape
+/// autofit (spAutoFit) is off, a line without explicit line spacing is
+/// measured by its text size rather than its line box; with spAutoFit the
+/// line keeps its line box and may take the resolved font's design box.
+///
+/// Cells whose text is not effectively horizontal (rotated, stacked or
+/// unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
+/// holding an equation object follow `FixedUnlessSlack` in every table,
+/// and shrink-to-fit cells never grow a row. PowerPoint ignores
+/// `numCol` in a table cell: a cell set in several columns is sized and
+/// painted as one column at its full width (public corpus pptx-021
+/// slide 8 and a PowerPoint for Mac control). That column layout follows
+/// source admission, not the row rule: it applies to this package's PPTX
+/// parser input, `fixedUnlessSlack` tables included, while a model from
+/// any other source keeps its cells' columns under either rule, and a cell
+/// that keeps more than one column follows `FixedUnlessSlack` for row
+/// sizing in every table.
+///
+/// Precedence: a model source option may set a rule for every table of its
+/// slides (the `odp` option sets `FixedUnlessSlack`). That rule wins over the
+/// table's own `row_height_rule`, an explicit `ContentGrows` included; the Node
+/// session writes the winning rule into each table of the model it returns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum TableRowHeightRule {
+    #[default]
+    ContentGrows,
+    FixedUnlessSlack,
+}
+
+impl TableRowHeightRule {
+    pub fn is_content_grows(&self) -> bool {
+        *self == TableRowHeightRule::ContentGrows
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1249,12 +1307,10 @@ pub struct Paragraph {
     pub def_bold: Option<bool>,
     pub def_italic: Option<bool>,
     pub def_font_family: Option<String>,
-    /// Tab stops from pPr > tabLst
+    /// Stops from the nearest authored tabLst in the paragraph's style cascade.
     pub tab_stops: Vec<TabStop>,
-    /// `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — default tab interval in EMU.
-    /// A `\t` with no reachable explicit stop advances to the next multiple of
-    /// this grid (issue #1006). None when the paragraph carried no explicit
-    /// value; the renderer then applies PowerPoint's 1-inch (914400 EMU) default.
+    /// Resolved defTabSz (ECMA-376 §21.1.2.2.7), in EMU. Zero disables the
+    /// grid. None uses PowerPoint's 1-inch (914400 EMU) default.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     pub def_tab_sz: Option<i64>,

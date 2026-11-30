@@ -196,6 +196,9 @@ importers:
       '@storybook/html-vite':
         specifier: ^10.3.5
         version: 10.3.5(esbuild@0.27.7)(rollup@4.60.2)(storybook@10.3.5(@testing-library/dom@10.4.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(vite@8.0.16(@types/node@25.6.0)(esbuild@0.27.7))
+      '@swc/core':
+        specifier: ^1.15.26
+        version: 1.15.26
       '@types/node':
         specifier: ^25.6.0
         version: 25.6.0
@@ -550,6 +553,9 @@ importers:
       pngjs:
         specifier: ^7.0.0
         version: 7.0.0
+      skia-canvas:
+        specifier: ^2.0.0
+        version: 2.0.2
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

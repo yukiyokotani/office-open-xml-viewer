@@ -1,3 +1,4 @@
+import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { classifyCjkFont, type CjkLang, type NativeRouteLineRequest, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
 import {
   activeFontSet,
@@ -42,6 +43,7 @@ import {
 import {
   attachBodyLayoutKernel,
   attachLayoutSourceStore,
+  attachLayoutLimitScale,
   attachTextAdvancePlanner,
 } from './layout/runtime-state.js';
 
@@ -112,6 +114,7 @@ export async function prepareMainThreadNativeRouteMetrics(
 export function createLayoutServices(
   input: DocxDocumentModel | LayoutSourceStore,
   options: {
+    readonly internalLimitScale?: number;
     readonly localMetrics?: Readonly<Record<string, ResolvedFontMetric>>;
     readonly fontMetrics?: Readonly<Record<string, ResolvedFontMetric>>;
     readonly fontSubstitutes?: readonly FontSubstitution[];
@@ -119,6 +122,13 @@ export function createLayoutServices(
     readonly mathResources?: readonly MathLayoutResource[];
     readonly mathDrawables?: ReadonlyMap<string, CanvasImageSource>;
     readonly measureContext?: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    /** {@link measureContext} was made for these services alone: nothing
+     * else measures or paints with it (a render worker's measuring canvas). */
+    readonly exclusiveMeasureContext?: boolean;
+    /** The run-language oracle already built on {@link measureContext} (a
+     * render worker decides admission with it); otherwise the text service
+     * builds its own. */
+    readonly namedFamilyOracle?: import('@silurus/ooxml-core').NamedFamilyOracle;
     /** The factory that made {@link measureContext}'s canvas, when the caller
      * owns one (a Node session): symbol colour probes allocate their scratch
      * canvas through it, on the backend that measures and paints. */
@@ -154,9 +164,43 @@ export function createLayoutServices(
   // measured at its own size or at the reference em under a linear scale.
   // Every layout consumer measures through the same view, and retained paint
   // reads the same planner's decisions, so layout and glyphs agree.
-  const advancePlanner = canvasContext === null
+  let hasLang: boolean | undefined;
+  const engineHasLang = () => hasLang ??= canvasContext !== null && 'lang' in canvasContext;
+  // Assigning a Canvas `lang` re-resolves the context's font, and measurers
+  // select a run's language and restore the previous one around every
+  // measurement: text in one document language (a docDefaults w:lang is on
+  // nearly every document) would pay two assignments per measurement. On a
+  // context only these services use, the measuring view below keeps the
+  // language its callers selected (`selectedLang`) and assigns it to the
+  // context only when the context next measures: a measurement, a planner
+  // probe (core reference-advances.ts) or vertical planning. Every
+  // measurement still runs in exactly the language selected for it, and a
+  // document without languages never selects one, so it neither reads nor
+  // writes the context's language. A caller's own context (one that may
+  // also paint) is assigned at once, as callers select.
+  const deferLang = canvasContext !== null
+    && (options.measureContext == null || options.exclusiveMeasureContext === true);
+  let selectedLang: string | undefined;
+  // The language last assigned to the context. Only applyLang assigns it
+  // while deferring (vertical planning restores what it selects), so the
+  // context is never read back.
+  let appliedLang: string | undefined;
+  const applyLang = () => {
+    if (selectedLang === undefined || selectedLang === appliedLang) return;
+    (canvasContext as unknown as { lang: string }).lang = selectedLang;
+    appliedLang = selectedLang;
+  };
+  const planner = canvasContext === null
     ? null
     : createTextAdvancePlanner(canvasContext, { probeClusters: TEXT_ADVANCE_PROBE_CLUSTERS });
+  // A planner probe measures the context in its current language.
+  const advancePlanner = planner === null || !deferLang ? planner : Object.freeze({
+    planned: (font: string) => planner.planned(font),
+    plan: (font: string) => {
+      if (planner.planned(font) === undefined) applyLang();
+      return planner.plan(font);
+    },
+  });
   const measured = canvasContext === null || advancePlanner === null
     ? null
     : createReferenceAdvanceContext(canvasContext, advancePlanner);
@@ -166,7 +210,7 @@ export function createLayoutServices(
     : withReferenceAdvances(canvasContext, measured);
   const context: MeasurementTextContext | null = canvasContext === null || measured === null
     ? null
-    : Object.freeze({
+    : Object.freeze(Object.defineProperties({
         get textAlign() { return canvasContext.textAlign; },
         set textAlign(value: CanvasTextAlign | undefined) { if (value !== undefined) canvasContext.textAlign = value; },
         get direction() { return canvasContext.direction; },
@@ -177,8 +221,27 @@ export function createLayoutServices(
         set letterSpacing(value: string) { measured.letterSpacing = value; },
         get fontKerning() { return canvasContext.fontKerning; },
         set fontKerning(value: CanvasFontKerning) { canvasContext.fontKerning = value; },
-        measureText(text: string) { return measured.measureText(text); },
-      });
+        measureText(text: string) {
+          applyLang();
+          return measured.measureText(text);
+        },
+      }, {
+        // Canvas `lang` (language-specific glyphs), forwarded only where the
+        // engine has it. The engine is asked on first use, never at creation:
+        // untagged text selects no language, so its measurement reads and
+        // writes none of the caller context's language state. An engine
+        // without the attribute reads as no language and ignores writes.
+        lang: {
+          get: () => !engineHasLang() ? undefined
+            : selectedLang ?? (canvasContext as unknown as { lang: string }).lang,
+          set: (value: string) => {
+            if (!engineHasLang()) return;
+            if (deferLang) selectedLang = value;
+            else (canvasContext as unknown as { lang: string }).lang = value;
+          },
+          enumerable: true,
+        },
+      }));
   const canvasElement = canvasContext?.canvas as HTMLCanvasElement | undefined;
   const ownerCanvasConstructor =
     canvasElement?.ownerDocument?.defaultView?.HTMLCanvasElement;
@@ -199,19 +262,21 @@ export function createLayoutServices(
       : hasDomVerticalProbe
         ? 'vertical-glyph-measurement:dom-vert-probe-v3'
         : 'vertical-glyph-measurement:no-dom-vert-probe-v2',
-    measureRunInkExtra(text: string): number {
+    measureRunInkExtra(text: string, lang?: string): number {
       if (canvasContext === null || verticalContext === null) {
         throw new Error('Vertical glyph measurement requires a concrete text context');
       }
+      applyLang();
       return withVertFeatureCanvasScope(
         canvasContext,
-        () => verticalRunInkExtraPx(verticalContext, text),
+        () => verticalRunInkExtraPx(verticalContext, text, lang),
       );
     },
     planRun(input: Parameters<VerticalGlyphMeasurementService['planRun']>[0]) {
       if (canvasContext === null || verticalContext === null) {
         throw new Error('Vertical glyph planning requires a concrete text context');
       }
+      applyLang();
       // The vertical planner measures through the same reference-advance view
       // as horizontal acquisition (its `vert` toggles re-assign the logical
       // font, which re-applies the planned reference em).
@@ -221,6 +286,9 @@ export function createLayoutServices(
         const previousKerning = canvasContext.fontKerning;
         view.font = input.font;
         canvasContext.fontKerning = input.fontKerning;
+        // An untagged run neither selects nor restores a language.
+        const previousLang = input.lang === undefined
+          ? undefined : selectCanvasLanguage(canvasContext, input.lang);
         try {
           return planVerticalRunWithCapability(
             view,
@@ -229,12 +297,13 @@ export function createLayoutServices(
             input.letterSpacingPt,
             input.charScale,
             input.growTrRotateInk,
-            (cp) => verticalVertGlyphReachable(view, cp),
+            (cp) => verticalVertGlyphReachable(view, cp, input.lang),
             input.writingMode,
             input.characterGridDeltaPt,
             input.characterAdjustmentPt,
           );
         } finally {
+          if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);
           view.font = previousFont;
           canvasContext.fontKerning = previousKerning;
         }
@@ -255,6 +324,7 @@ export function createLayoutServices(
     measureContext: context,
     ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
     symbolProbeOwner: canvasContext,
+    ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
     ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
     // A caller canvas may belong to a popup/iframe. CSS face admission must
     // inspect the FontFaceSet that also shapes this context's glyphs.
@@ -266,6 +336,7 @@ export function createLayoutServices(
   // including caller-supplied or decoded embedded font metrics.
   const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
   attachLayoutSourceStore(services, source);
+  attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
   if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
   attachBodyLayoutKernel(
     services,

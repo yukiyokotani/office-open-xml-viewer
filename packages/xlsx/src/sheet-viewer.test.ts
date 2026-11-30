@@ -1518,7 +1518,7 @@ describe('XlsxSheetViewer canvas mount', () => {
       policy: {
         maxArchiveEntryBytes: null,
         maxTotalInflatedBytes: null,
-        maxArchiveEntries: null,
+        maxArchiveEntries: null, internalLimitScale: 1,
       },
       checkpoints: [],
     };
@@ -1562,7 +1562,7 @@ describe('XlsxSheetViewer canvas mount', () => {
       policy: {
         maxArchiveEntryBytes: null,
         maxTotalInflatedBytes: null,
-        maxArchiveEntries: null,
+        maxArchiveEntries: null, internalLimitScale: 1,
       },
       checkpoints: [],
       error: { code: 'ooxml-resource-limit', stage: 'package-open' },

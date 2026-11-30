@@ -677,6 +677,29 @@ function assertExactManifest(actual, expected, path) {
   }
 }
 
+/** The browser locale every package Playwright config pins (`VRT_LOCALE`,
+ * default en-US). Number separators and built-in date formats follow it, so
+ * the corpus manifest records it and a baseline rendered under another
+ * locale, or by a harness that did not record one, fails closed. */
+export function vrtLocale() {
+  return process.env.VRT_LOCALE || 'en-US';
+}
+
+/** A baseline manifest without `locale` was written by a harness that
+ * predates the field, so the locale it was captured under is unknown (a
+ * package config of that harness may already have honoured `VRT_LOCALE`).
+ * It is never assumed: such a baseline is captured again with this harness. */
+function assertBaselineRecordsLocale(actual, path) {
+  if (actual !== null && typeof actual === 'object' && Object.hasOwn(actual, 'locale')) return;
+  throw new Error(
+    `previous-renderer manifest records no capture locale: ${path}\n`
+    + 'It was written by a VRT harness that predates the locale field. Regenerate the baseline '
+    + 'with the locale-aware harness: copy the allowlisted VRT harness files into the baseline '
+    + 'worktree and run the snapshot and the comparison with VRT_ALLOW_HARNESS_CHANGES=1 '
+    + '(docs/workflow/vrt.md, "Harness bootstrap").',
+  );
+}
+
 /** Call from a suite hook (`beforeAll`), never while tests are being
  * collected: it writes the snapshot manifest and fails on leftover output,
  * which a list-only run must not do.
@@ -719,6 +742,7 @@ export function prepareSelfVrtCorpus({
     baselineRevision: baselineRevision(snapshot),
     checkout: location.checkout,
     ...(selection ? { selectionDigest } : {}),
+    locale: vrtLocale(),
     files: corpusFiles(corpus, format, files),
   };
   const { outputPrefix, directory: configured } = corpusConfig(corpus);
@@ -727,7 +751,9 @@ export function prepareSelfVrtCorpus({
     assertNoUnlistedDocuments(join(location.directory, `${outputPrefix}${directory}`), rendered, directory);
     writeOutput(path, `${JSON.stringify(manifest, null, 2)}\n`);
   } else {
-    assertExactManifest(readBaselineJson(location, path), manifest, path);
+    const actual = readBaselineJson(location, path);
+    assertBaselineRecordsLocale(actual, path);
+    assertExactManifest(actual, manifest, path);
     assertNoUnlistedDocuments(resolve(`tests/visual/screenshots/${outputPrefix}${directory}`), rendered, directory);
   }
 }

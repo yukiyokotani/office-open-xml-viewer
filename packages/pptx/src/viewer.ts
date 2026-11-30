@@ -7,7 +7,8 @@ import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
-import { PptxPresentation, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
+import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
 import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
 import type { DimOptions } from './types';
@@ -220,6 +221,10 @@ export class PptxViewer implements ZoomableViewer {
   private readonly opts: PptxViewerOptions;
   private currentSlide = 0;
   private _renderedSlide = -1;
+  private _renderedGeneration: number | undefined;
+  /** Table extents of the render on screen (`_renderedSlide`), committed with
+   * it (table-hit-extents.ts). */
+  private _renderedTableExtents: TableExtents | undefined;
   private _hiddenMode: HiddenSlideMode;
   /** Whether the running find leaves hidden slides out: `'skip'` with at least
    *  one shown slide. Decided once per find, after layout completes. */
@@ -374,6 +379,7 @@ export class PptxViewer implements ZoomableViewer {
         useGoogleFonts: this.opts.useGoogleFonts,
         fonts: this.opts.fonts,
         cjkFallback: this.opts.cjkFallback,
+        regionalFormat: this.opts.regionalFormat,
         maxZipEntryBytes: this.opts.maxZipEntryBytes,
         resourceLimits: this.opts.resourceLimits,
         debug: this.opts.debug,
@@ -399,6 +405,7 @@ export class PptxViewer implements ZoomableViewer {
         this._invalidateElementSelection(false);
         selectionInvalidated = true;
         this.renderDispatcher.begin();
+        invalidatePptxRenderTarget(this.canvas);
         this._invalidateFind();
         this.handle?.destroy();
         this.handle = null;
@@ -418,6 +425,8 @@ export class PptxViewer implements ZoomableViewer {
       this.currentSlide = await this._initialSlide(navigationGeneration);
       if (navigationGeneration !== this._navigationGeneration || engine !== this.engine) return;
       this._renderedSlide = -1;
+      this._renderedTableExtents = undefined;
+      this._lastReportedSlide = -1;
       // A new presentation invalidates any prior find state.
       this._invalidateFind();
       await this.renderCurrentSlide();
@@ -720,8 +729,11 @@ export class PptxViewer implements ZoomableViewer {
     if (!engine) return;
     const slide = this.currentSlide;
     const progressGeneration = ++this._renderProgressGeneration;
-    this._setLoading(slide >= this.availableSlideCount && !this.layoutComplete);
     const generation = this.renderDispatcher.begin();
+    // The next slide can still be waiting for progressive layout. Retire any
+    // earlier canvas writer before waiting for this slide to become available.
+    invalidatePptxRenderTarget(this.canvas);
+    this._setLoading(slide >= this.availableSlideCount && !this.layoutComplete);
     try {
       if (slide >= engine.availableSlideCount) {
         const ready = await this._waitForSlide(
@@ -732,7 +744,7 @@ export class PptxViewer implements ZoomableViewer {
             engine === this.engine &&
             slide === this.currentSlide,
         );
-        if (!ready) return;
+        if (!ready || !this.renderDispatcher.isCurrent(generation)) return;
       }
       const dim = this._hiddenMode === 'dim' && engine.isHidden(slide)
         ? this._dim()
@@ -755,21 +767,27 @@ export class PptxViewer implements ZoomableViewer {
       // `onTextRun`), so both modes populate the same `runs` array.
       const runs: PptxTextRunInfo[] = [];
       const onTextRun = (r: PptxTextRunInfo) => runs.push(r);
+      const commitBase = (extents: TableExtents | undefined) => {
+        this._renderedSlide = slide;
+        this._renderedGeneration = generation;
+        this._renderedTableExtents = extents;
+      };
 
       if (this.opts.enableMediaPlayback) {
         // presentSlide supports both modes (worker: base off-thread, video
         // overlay composited on the main thread).
-        const handle = await engine.presentSlide(this.canvas, slide, {
+        const handle = await viewerRenders.presentSlide(engine, this.canvas, slide, {
           width: targetWidth,
           dpr,
           imageResources: this.opts.imageResources,
           dim,
           onTextRun,
+          onBaseCommitted: commitBase,
           ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
           onError: (error) => {
             if (this.renderDispatcher.isCurrent(generation)) this._reportRenderError(error);
           },
-        });
+        }, () => this.renderDispatcher.isCurrent(generation));
         if (!this.renderDispatcher.isCurrent(generation)) {
           handle.destroy();
           return;
@@ -786,7 +804,10 @@ export class PptxViewer implements ZoomableViewer {
             ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
           },
         );
+        // Read before the commit, which may consume the bitmap.
+        const bitmapExtents = renderExtentsOf(bmp);
         if (!this.renderDispatcher.commitBitmap(generation, bmp)) return;
+        commitBase(bitmapExtents);
       } else {
         await renderPptxFocusedSlide(
           this.engine,
@@ -799,8 +820,8 @@ export class PptxViewer implements ZoomableViewer {
           },
         );
         if (!this.renderDispatcher.isCurrent(generation)) return;
+        commitBase(renderExtentsOf(this.canvas));
       }
-      this._renderedSlide = slide;
       this._emitSlideChange(true);
       // IX6 — identical overlay build for both modes: the run geometry the worker
       // shipped is the same shape `onTextRun` emits in main mode.
@@ -878,7 +899,9 @@ export class PptxViewer implements ZoomableViewer {
       );
       return;
     }
-    if (this._renderedSlide !== this.currentSlide) return;
+    // Layout updates follow the first slide-change notification, which still
+    // waits for media setup even though the base is already selectable.
+    if (this._lastReportedSlide !== this.currentSlide) return;
     this._emitSlideChange();
   }
 
@@ -1226,6 +1249,9 @@ export class PptxViewer implements ZoomableViewer {
       return this.destroyed ? null : this.getSelectionContext();
     }
     if (!this.opts.enableElementSelection) return this.getSelectionContext();
+    // Hit test only after the current render has committed its pixels and extents.
+    const renderedGeneration = this._renderedGeneration;
+    if (renderedGeneration === undefined || !this.renderDispatcher.isCurrent(renderedGeneration)) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       this._invalidateElementSelection();
@@ -1238,24 +1264,25 @@ export class PptxViewer implements ZoomableViewer {
       return null;
     }
     const generation = ++this.elementHitGeneration;
-    const slideIndex = this.currentSlide;
+    const slideIndex = this._renderedSlide;
     const point = {
       x: localX / rect.width * engine.slideWidth,
       y: localY / rect.height * engine.slideHeight,
     };
     let context: PptxElementContext | null;
     try {
-      context = await engine.getElementContextAt(slideIndex, point, {
+      // Grown tables are hit by the render on screen.
+      context = await elementContextAtRender(engine, slideIndex, point, {
         tolerance: this.elementHitTolerance / rect.width * engine.slideWidth,
         maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
-      });
+      }, this._renderedTableExtents);
     } catch (error) {
       if (this.destroyed || generation !== this.elementHitGeneration ||
-        slideIndex !== this.currentSlide || engine !== this.engine) return null;
+        !this.renderDispatcher.isCurrent(renderedGeneration) || engine !== this.engine) return null;
       throw error;
     }
     if (this.destroyed || generation !== this.elementHitGeneration ||
-      slideIndex !== this.currentSlide || engine !== this.engine) return null;
+      !this.renderDispatcher.isCurrent(renderedGeneration) || engine !== this.engine) return null;
     // Keep consumer callback exceptions outside the engine-error path. They are
     // application failures, not presentation/render failures.
     this._setElementContext(context);

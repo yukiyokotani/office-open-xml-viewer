@@ -21,6 +21,20 @@ export const WORD_PAGE_ANCHOR_LINE_DEFERRAL = defineCompatibilityRule({
   description: 'ECMA-376 does not say where a page-owned drawing goes when its own wrap exclusion pushes its anchor line off the page. Word tests anchor lines in flow order on each page: with the page-owned anchors already accepted on page N whose lines precede line L, plus the anchors on L, Word lays out N again; if L stays on N (any column of the region) those anchors are accepted and the earlier lines wrap around them. Otherwise page N keeps its layout without them, L starts a later page as if the page ended just above L (keepNext and widow control act as for an overflow; a mid-paragraph anchor line splits its paragraph), and the anchors go to the page where L lands. Counterexamples in the same controls: a line that still fits keeps its picture on N, and the first line of a page stays even when its picture pushes it past the body bottom. Unmeasured: a deferral whose line would otherwise fall in an earlier column of a multi-column page moves to the next page, not the next column.',
 });
 
+/** ECMA-376 §20.4.2.11 and §20.4.3.5 position a paragraph-relative float but
+ * do not say what happens when its box would end below the page's text area. */
+export const WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL = defineCompatibilityRule({
+  id: 'word-host-float-bottom-margin-deferral',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'host-float-bottom-margin',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 a square, topAndBottom, tight or through float positioned relative to its paragraph or line, whose box would end below the bottom of the text area, either rises to end at that bottom or moves its anchor line on; the box is the drawing extent (§20.4.2.7) widened by its effect extent (§20.4.2.6), not its wrap distances (§20.4.2.3). Windows Word 16.0.20625 controls, a float anchored in the 32nd line (top 740.2pt) of a page whose text area ends at 776.7pt: line2 L2b (20pt lines grid, 20pt float ending -0.5, +0.5, +3.5 and +20pt from the bottom): at -0.5pt the line stays; at +0.5, +3.5 and +20pt it starts the next page with its float, for square and topAndBottom wrap and paragraph- or line-relative positions alike; wrapNone, margin- and page-relative floats and every mode-14 control stay and overhang. line3 L3b: tight and through floats move their line in mode 15 and overhang in mode 14. line3 L3c: the moved line meets its own float with its content box (WORD_GRID_LINE_CONTENT_FIT_ADMISSION): a topAndBottom float starting 1pt or 3pt above the cell bottom, below the 9pt line\'s content box, leaves the line at the top of its new page and pushes the next line below it, one starting 4pt above pushes the line itself, and a square float below the content box does not narrow the line; mode 14 pushes or narrows the line for any overlap with its cell. line4 L4a: a box ending 0.5pt inside the body with distB 10pt keeps its line in modes 15 and 14; the same box with effectExtent b 10pt moves the line in mode 15. line4 L4b: without a lines grid, exact 20pt lines behave the same (+3.5pt moves, -0.5pt stays, mode 14 overhangs), and so does an exact line on a grid; when the anchor line is an automatic single 9pt Noto Sans line (about 12.3pt tall), the +3.5pt square float instead rises by 3.5pt to 756.7-776.7pt and the line stays, while mode 14 overhangs. line4 L4c (two columns, column-relative float, square or topAndBottom): the crossing float in column 1 moves its line to the top of column 2 with the float 20pt below it; in column 2 the line starts the next page; mode 14 overhangs. line4 L4d: a keepNext predecessor goes with the moved line. line4 L4e (a page-top paragraph with 730pt floats, ending 11pt below the bottom, anchored in its first and second lines): the first line stays and is not wrapped by its float, the second line starts page 2 with its float and stays there as that page\'s first line, and the third line, with no float, starts page 3. line4 L4f (a two-line paragraph, a 60pt float at offset 0 anchored in its second line): the first line stays on the page without wrapping, the second line moves, and the float is placed at offset 0 from the moved line\'s top; mode 14 wraps both lines and overhangs. line5 L5a (no grid, the automatic 9pt anchor line ending near 752.5pt, square floats at +20pt): a 23.7pt float rises to 753.0-776.7pt and the line stays; 24.7, 30 and 36pt floats, which would rise to start at 752.0, 746.7 and 740.7pt, move the line. line5 L5b (20pt grid, the float anchored in line 31, cell 720.2-740.2pt, at +40pt): 20 and 36.5pt floats rise to 756.7 and 740.2pt and the line stays; a 37pt float, which would start at 739.7pt, moves line 31 to the next page with its float 40pt below. line5 L5c: a topAndBottom float rises the same way (756.7-776.7pt) and pushes the next line to the next page. line5 L5d: with effectExtent t 10pt a 20pt float, which would rise to start its widened box at 746.7pt, moves the line; a 10pt float with effectExtent b 10pt rises to 756.7-766.7pt, its effect extent ending at the bottom. line5 L5e (a one-line page-top paragraph with a 730pt float): mode 15 keeps the line at x=72pt unwrapped and starts the next paragraph on page 2; mode 14 wraps the line and both following paragraphs beside the overhanging float on page 1; a two-line page-top paragraph with the float only in line 1 starts line 2 and the next paragraph on page 2. line5 L5f: in two columns, a mid-column line of column 2 with a 730pt float moves to page 2, stays there as its first line, and the next paragraph starts page 3, not column 2. Rule: a crossing float rises to end at the bottom when its risen box, widened by its effect extent, still starts at or below its anchor line\'s bottom (the whole cell of a grid line; equality rises); otherwise its anchor line moves to the next column or page as for an overflow, the lines left behind are laid out without the moved float, and the float follows the line. A line that already starts its region stays: its crossing floats take no part in text wrap, and the page ends after that line, also in a multi-column section. Library choices, unmeasured: a line at the top of a later column on a page with content moves like any other line; balanced columns and footnote areas keep the overhang. Other compatibility modes keep the overhang.',
+});
+
 export const LIBRARY_ANCHOR_LINE_CYCLE_RECOVERY = defineCompatibilityRule({
   id: 'library-anchor-line-cycle-recovery',
   evidence: {
@@ -215,6 +229,42 @@ export const WORD_TEXTBOX_VISIBLE_ANCHOR_EXTENT = defineCompatibilityRule({
     platform: 'macOS 26.5.2',
   },
   description: 'For DrawingML middle and bottom text anchoring, derive the positioned extent through the last visible retained block while preserving structural trailing empty paragraphs and terminal paragraph spacing in the complete story.',
+});
+
+export const WORD_STORY_ANCHOR_INLINE = defineCompatibilityRule({
+  id: 'word-story-anchor-inline',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'story-anchor-inline',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.4.2.3 positions a wp:anchor drawing on the page. Inside a text box story (w:txbxContent of a wps:txbx or a VML v:textbox) and inside a footnote or endnote story, Word instead lays the anchored drawing out inline at its run, like a wp:inline of the same wp:extent: its positionH/positionV offsets (column, paragraph or page relative), wrap mode (none, square, topAndBottom, tight) and behindDoc layer are ignored, the line grows to the object height, and the following text starts after the object. Evidence: Windows Word 16.0.20625 PDF exports of a 40x20pt picture (wrapNone, wrapSquare, wrapTopAndBottom, wrapTight, behindDoc, page-relative square) and a 60x30pt chart anchored 300pt from the column, each inside a DrawingML text box, a VML text box, a footnote and an endnote (28 controls). Word does not open documents with WordprocessingShape or WordprocessingGroup drawings in these stories (6 note and 4 text box controls), so no Office reference exists for them; they take the same inline route. VML shapes in these stories (w:pict) keep their own floating placement and are outside this rule.',
+});
+
+export const WORD_STORY_VML_PAGE_POSITION = defineCompatibilityRule({
+  id: 'word-story-vml-page-position',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'story-vml-page-position',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 Part 4 §19.1.2.19 positions an absolute VML shape against its mso-position-horizontal-relative / mso-position-vertical-relative frames. Inside a text box story (w:txbxContent of a wps:txbx or a VML v:textbox) and inside a footnote or endnote story, Word ignores those frames and places the shape at its margin-left / margin-top offsets from the page origin: the text box position, the host paragraph, the story position and the left margin do not move it. In a text box story a shape whose vertical frame is text or line and which wraps text (square, tight, through, topAndBottom) is held at or below the top page margin; margin- or page-relative and wrapNone shapes are not. Evidence: Windows Word 16.0.20625 PDF exports of a 40x20pt VML rect and VML pictures in DrawingML and VML text boxes (61 controls: margin-left 200/300, margin-top -20 to 100, every horizontal and vertical frame, every wrap type, text box offsets, host paragraph and story positions, top margins 36/72pt, left margins 72/144pt) and in footnotes and endnotes (24 controls with the same factors, none held at the margin). An alignment (mso-position-horizontal left/center/right/inside/outside, mso-position-vertical top/center/bottom) or a percentage position (mso-left-percent/mso-top-percent) instead keeps its authored frame: margin or page, the column for a horizontal text frame, while a vertical alignment against the text frame places the shape at the page top; inside and outside align as left and right on an odd page. For a note shape (word-note-vml-host-paragraph) the vertical margin frame ends at the top of the note area of its page (a bottom-aligned shape sits on the separator band). A shape in a table of the story is placed the same way (the cell is not its frame), and a rotated box does not rotate it. Alignment evidence: 44 further controls with margin-left 300pt and margin-top 50pt, in a DrawingML text box and in a footnote: each horizontal alignment against margin and page, each vertical alignment against margin and page, mso-left-percent 500 and mso-top-percent 200 against margin and page, and horizontal center and vertical bottom against the text frame.',
+});
+
+export const WORD_NOTE_VML_HOST_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-note-vml-host-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'note-vml-host-paragraph',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 Part 4 §19.1.2.19 anchors an absolutely positioned VML shape at the run that holds it. Word does not keep such a shape in a footnote or endnote: it takes every absolutely positioned VML shape, picture or group out of the notes and hosts them in one empty paragraph in the Normal style that it appends to the end of the main story, so the body ends one Normal paragraph later (endnotes start one Normal line plus its spacing lower) and the shapes are tagged after that paragraph. Body text after the reference does not move; the paragraph takes neither the note paragraph nor the reference paragraph formatting; two shapes in one note or in two notes share the one paragraph; an inline VML picture stays in its note. A note the main story does not reference is not laid out and gives up no shape (library policy). Evidence: Windows Word 16.0.20625 PDF exports and their tagged structure trees, 20 controls (footnotes and endnotes: text after the reference paragraph, two shapes in one note, two notes with one shape each, a 20pt note paragraph with 12pt after, Normal with 12pt after, a 20pt reference paragraph, an absolute and an inline VML picture, a VML group), with the 22 VML-rect note controls of the story position rule.',
 });
 
 export const WORD_OVERLAPPING_LAYOUT_IN_CELL_OVERLAY = defineCompatibilityRule({

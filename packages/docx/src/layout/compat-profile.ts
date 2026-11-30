@@ -64,6 +64,11 @@ export interface DocxCompatProfile {
    * @compatRule word-fixed-paragraph-spacing-additive-gap
    */
   readonly additiveParagraphGap: boolean;
+  /**
+   * Mode-15 continuous section depth includes a fitted leading column-break line.
+   * @compatRule word-leading-column-break-section-depth
+   */
+  readonly leadingColumnBreakLine: boolean;
 
   // Tables.
   /**
@@ -77,6 +82,7 @@ export interface DocxCompatProfile {
    * @compatRule word-table-origin-compatibility
    * @compatRule word-table-nonleading-indent-scope
    * @compatRule word-table-margin-hang-scope
+   * @compatRule word-autofit-content-resolution
    */
   readonly tableOriginPlacementMode: boolean;
   /**
@@ -84,6 +90,7 @@ export interface DocxCompatProfile {
    * @compatRule word-table-origin-compatibility
    * @compatRule word-table-cell-spacing-geometry
    * @compatRule word-table-margin-hang-scope
+   * @compatRule word-autofit-content-resolution
    */
   readonly tableMode15Geometry: boolean;
   /**
@@ -133,6 +140,30 @@ export interface DocxCompatProfile {
    * @compatRule word-specified-text-line-box
    */
   readonly specifiedTextLineBoxMode15: boolean;
+  /**
+   * Four-fifths axis for exact text lines in upright vertical sections.
+   * @compatRule word-vertical-line-centred-box
+   */
+  readonly verticalExactLineAxisMode15: boolean;
+  /**
+   * Compatibility mode 15: a wrapping float beside the trailing grid line
+   * leaves its grid page-edge relief.
+   * @compatRule word-grid-line-content-fit-admission
+   */
+  readonly gridEdgeBesideFloatKeepsRelief: boolean;
+  /**
+   * Compatibility mode 15: a snapped line-grid line meets floats with its
+   * content box, without its trailing grid leading.
+   * @compatRule word-grid-line-content-fit-admission
+   */
+  readonly gridLineWrapBandExcludesTrailingLeading: boolean;
+  /**
+   * Compatibility mode 15: a paragraph- or line-relative wrapping float that
+   * would cross the body bottom rises to end there or moves its anchor line
+   * to the next column or page.
+   * @compatRule word-host-float-bottom-margin-deferral
+   */
+  readonly hostFloatBottomMarginDeferral: boolean;
   /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
@@ -293,6 +324,7 @@ export function buildDocxCompatProfile(
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,
     additiveParagraphGap: flag(settings?.doNotUseHtmlParagraphAutoSpacing),
+    leadingColumnBreakLine: mode15,
     tableOriginMeasuredMode: measuredMode,
     tableOriginPlacementMode: omitted || measuredMode,
     tableMode15Geometry: mode15,
@@ -305,7 +337,11 @@ export function buildDocxCompatProfile(
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
     specifiedTextLineBoxMode: mode14 || mode15,
     specifiedTextLineBoxMode15: mode15,
+    verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
+    gridEdgeBesideFloatKeepsRelief: mode15,
+    hostFloatBottomMarginDeferral: mode15,
+    gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,

@@ -1,4 +1,4 @@
-import { resolveCjkFallback, type CjkFallback, type ModelSource } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type ModelSource } from '@silurus/ooxml-core';
 import type { DocxDocumentModel, DocxTextRunInfo } from '@silurus/ooxml-docx';
 import type {
   OoxmlResourceUsageSnapshot,
@@ -11,8 +11,6 @@ import {
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   type OoxmlResourceMetricsSession,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
@@ -130,9 +128,10 @@ export async function openDocxDocument(
   options: OpenDocxDocumentOptions,
 ): Promise<DocxDocumentSession> {
   if (!options?.factory) throw new TypeError('openDocxDocument requires a canvas factory');
+  const regionalFormat = resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyDoc !== undefined || options.odt !== undefined)) {
     const { openDocxSource } = await import('./docx-model-source.ts');
-    return openDocxSource(buffer, options, getDocxWasmModule);
+    return openDocxSource(buffer, options, getDocxWasmModule, regionalFormat);
   }
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const acquired = await acquireDocxNodeDocument(
@@ -146,6 +145,7 @@ export async function openDocxDocument(
     throwIfAborted(options.signal, ABORT_MESSAGE);
     const measurementCanvas = options.factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,
       // Symbol colour probes draw on this session's own canvas backend.
@@ -171,6 +171,8 @@ export async function openDocxDocument(
       acquired.usage,
       acquired.metrics,
       options.signal,
+      regionalFormat,
+      acquired.internalLimitScale,
     );
     acquired.metrics.observeUsage(session.resourceUsage);
     acquired.metrics.checkpoint('pagination ready');
@@ -193,6 +195,7 @@ export async function materializeDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
   options: OoxmlNodeSessionOptions & Pick<OpenDocxDocumentOptions, 'legacyDoc' | 'odt'> = {},
 ): Promise<DocxDocumentModel> {
+  resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyDoc !== undefined || options.odt !== undefined)) {
     const { materializeDocxSource } = await import('./docx-model-source.ts');
     return materializeDocxSource(buffer, options, getDocxWasmModule);
@@ -255,10 +258,7 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
   private resourceFailure: OoxmlResourceLimitError | null = null;
   /** Page rendering and getImage() share one retained byte owner per part,
    * bounded like the PPTX session's raw-part cache. */
-  private readonly rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly rawParts: BoundedRawPartCache;
   private readonly fetchImage = (path: string, mimeType: string): Promise<Blob> =>
     this.rawParts.get(path, mimeType, () => {
       // `state` is released just before the archive: an accepted render may
@@ -281,7 +281,10 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
     usage: OoxmlResourceUsageSnapshot | undefined,
     private readonly metrics: OoxmlResourceMetricsSession,
     private readonly signal?: AbortSignal,
+    private readonly regionalFormat = resolveRegionalFormat(),
+    internalLimitScale = 1,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this.state = { source, services };
     this.pageCount = layout.pages.length;
     this.lastResourceUsage = usage;
@@ -355,6 +358,7 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
           currentDate: this.defaultCurrentDateMs,
           defaultCurrentDateMs: this.defaultCurrentDateMs,
           layoutServices: state.services,
+          regionalFormat: this.regionalFormat,
           fetchImage: this.fetchImage,
         },
       ));

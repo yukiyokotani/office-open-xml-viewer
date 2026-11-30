@@ -53,8 +53,8 @@ fn vml_xdr_index(value: i64) -> u32 {
 }
 
 /// ECMA-376 Part 3 §9.3 "given application configuration" for the xlsx parser:
-/// the Microsoft chartEx extension (the 2014 payload namespace and Excel's
-/// 2015/9/8 MCE capability namespace), the 2010 drawing extensions (a14 — wraps
+/// the Microsoft chartEx extension (the 2014 payload namespace and supported
+/// MCE capability namespaces), the 2010 drawing extensions (a14 — wraps
 /// ordinary shapes/charts and OMML `a14:m` equations), and the 2009/9
 /// spreadsheet extensions (x14 — slicers and the OLE `objectPr` image preview).
 /// All have real render paths here.
@@ -62,10 +62,9 @@ pub(crate) fn xlsx_understands_ns(ns: &str) -> bool {
     matches!(
         ns,
         "http://schemas.microsoft.com/office/drawing/2014/chartex"
-            | "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"
             | "http://schemas.microsoft.com/office/drawing/2010/main"
             | "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
-    )
+    ) || ooxml_common::chart::is_chartex_capability_namespace(ns)
 }
 
 /// True when an `<xdr:sp>` / `<xdr:pic>` / `<xdr:grpSp>` (or `<xdr:cxnSp>`)
@@ -1500,6 +1499,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: tag == "cxnSp",
                 x: nx,
                 y: ny,
                 w: nw,
@@ -1622,6 +1622,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: false,
                 x: nx,
                 y: ny,
                 w: nw,
@@ -2208,7 +2209,7 @@ mod drawing_lifetime_tests {
         // Repeat relationships must remain legal within a distinct-entry ZIP
         // budget. Bound the lifetime, without changing inflation accounting.
         let mut archive =
-            crate::open_workbook_package(data, None, Some(distinct_bytes), None).unwrap();
+            crate::open_workbook_package(data, None, Some(distinct_bytes), None, None).unwrap();
         COUNTS.with(|counts| counts.set((0, 0, 0)));
         let actual = crate::parse_sheet_native_in(&mut archive, 0, "Sheet1").unwrap();
         assert_eq!(actual, expected, "empty drawings preserve exact JSON");
@@ -5443,6 +5444,7 @@ mod connector_tests {
         let anchors = parse(&xml);
         assert_eq!(anchors.len(), 1, "cxnSp dropped");
         let shape = &anchors[0].shapes[0];
+        assert!(shape.is_connector);
         assert!(
             matches!(&shape.geom, ShapeGeom::Preset { name, .. } if name == "straightConnector1")
         );

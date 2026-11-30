@@ -285,14 +285,12 @@ mod serialization_tests {
         assert_eq!(settings, r#"{"footnoteSeparator":"short"}"#);
         let story = serde_json::to_value(NoteLayoutSettingsWire {
             footnote_separator: Some(NoteSeparatorMark::Short),
-            footnote_separator_paragraph: Some(Box::default()),
+            footnote_separator_story: Some(vec![DocParagraph::default()]),
             ..NoteLayoutSettingsWire::default()
         })
         .unwrap();
-        assert!(story["footnoteSeparatorParagraph"].is_object());
-        assert!(story
-            .get("footnoteContinuationSeparatorParagraph")
-            .is_none());
+        assert!(story["footnoteSeparatorStory"].is_array());
+        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
     }
 
     #[test]
@@ -372,6 +370,27 @@ pub struct PageLayoutSettingsWire {
     pub print_two_on_one: Option<bool>,
 }
 
+/// word-note-vml-host-paragraph: the shapes one note gives up, with their
+/// anchor host characters.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct NoteShapeGroupWire {
+    /// "footnote" | "endnote".
+    pub kind: String,
+    /// The note's `@w:id`.
+    pub id: String,
+    pub runs: Vec<DocRun>,
+    /// Each moved run's revision, aligned with `runs` (empty when none has
+    /// one), carried into the host paragraph's run revisions.
+    #[serde(
+        rename = "__runRevisions",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub run_revisions: Vec<Option<RunRevision>>,
+}
+
 #[derive(Serialize, Debug, Clone, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -396,6 +415,23 @@ pub struct NoteLayoutSettingsWire {
     /// §17.11.20 document-wide `w:endnotePr/w:numStart/@w:val`. Absent means 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_number_start: Option<i64>,
+    /// §17.11.19 / §17.18.74 document-wide `w:footnotePr/w:numRestart/@w:val`.
+    /// Absent means continuous.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_number_restart: Option<String>,
+    /// §17.11.19 document-wide `w:endnotePr/w:numRestart/@w:val`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endnote_number_restart: Option<String>,
+    /// `w:numFmt/@w:format` of a document-wide footnote `custom` format.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_number_custom_format: Option<String>,
+    /// `w:numFmt/@w:format` of a document-wide endnote `custom` format.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endnote_number_custom_format: Option<String>,
+    /// §17.11.5 / §17.11.11 section-wide note numbering overrides, one entry
+    /// per section (`w:sectPr`) in body order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub section_note_numbering: Vec<SectionNoteNumberingWire>,
     /// ECMA-376 §17.11.1/.23: mark kind is independent of reserved story role.
     /// Absence retains the historical ordinary default; explicit Short stays
     /// authored. None represents the supported bare-empty DOCX observation.
@@ -409,20 +445,35 @@ pub struct NoteLayoutSettingsWire {
     pub footnote_continuation_separator: Option<NoteSeparatorMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endnote_continuation_separator: Option<NoteSeparatorMark>,
-    /// Ordinary DOCX producer only: the effective paragraph of a document-
-    /// listed (§17.11.3/.9) separator story whose one paragraph holds its
-    /// §17.11.23/§17.11.1 mark run, or is bare and empty. Present with a
-    /// matching Short/Full/None mark above. Layout measures inherited and
-    /// authored spacing and line facts (§17.3.1.33); no pPr does not mean zero
-    /// or a fixed gap. Missing and unsupported stories retain the fallback.
+    /// word-note-vml-host-paragraph: the empty Normal-style paragraph
+    /// appended to the end of the main story that hosts the absolutely
+    /// positioned VML shapes of the referenced footnotes and endnotes (its
+    /// runs are empty; `note_shapes` holds the shapes by note).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub footnote_separator_paragraph: Option<Box<DocParagraph>>,
+    pub note_shape_host_paragraph: Option<Box<DocParagraph>>,
+    /// The absolutely positioned VML shapes each note gives up, in part and
+    /// note order. Only notes referenced from the main story contribute.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_shapes: Vec<NoteShapeGroupWire>,
+    /// Word DOCX footnote continuations reuse the ordinary separator for an
+    /// unlisted role or a plain continuation mark with an optional caption.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub footnote_continuation_uses_separator: bool,
+    /// Ordinary DOCX producer only: the effective paragraphs of a
+    /// separator story, in order. At most one text run
+    /// is its §17.11.23/§17.11.1 marker (`note_separator_marker`); a story
+    /// without one draws no rule. Present with a matching Short/Full/None mark
+    /// above. Layout measures inherited and authored spacing and line facts
+    /// (§17.3.1.33); no pPr does not mean zero or a fixed gap. Missing and
+    /// unsupported stories retain the fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub footnote_continuation_separator_paragraph: Option<Box<DocParagraph>>,
+    pub footnote_separator_story: Option<Vec<DocParagraph>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub endnote_separator_paragraph: Option<Box<DocParagraph>>,
+    pub footnote_continuation_separator_story: Option<Vec<DocParagraph>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub endnote_continuation_separator_paragraph: Option<Box<DocParagraph>>,
+    pub endnote_separator_story: Option<Vec<DocParagraph>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endnote_continuation_separator_story: Option<Vec<DocParagraph>>,
     /// Reserved note separator stories (ECMA-376 §17.11.2/§17.11.10
     /// `w:footnote`/`w:endnote` of §17.18.33 type `separator`,
     /// `continuationSeparator` or `continuationNotice`) supplied as resolved
@@ -1057,6 +1108,39 @@ pub struct ColSpec {
     pub space_pt: f64,
 }
 
+/// Numbering facts of one footnote or endnote properties element
+/// (§17.11.4/.5/.11/.12): numFmt (§17.11.17/.18), numStart (§17.11.20) and
+/// numRestart (§17.11.19).
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct NoteNumberingWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// `w:numFmt/@w:format` when `format` is `custom`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart: Option<String>,
+}
+
+/// Section-wide note numbering overrides of one section, in body order.
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SectionNoteNumberingWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote: Option<NoteNumberingWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endnote: Option<NoteNumberingWire>,
+    /// §17.11.21 `w:pos` of the section's own footnotePr, which overrides
+    /// the document-wide position ([MS-OI29500] §2.1.309).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_position: Option<String>,
+}
+
 /** Parser-private section placement facts. This wire is deliberately emitted
  * under `__sectionPlacement` on SectionBreak and projected into an internal TS
  * sidecar; it is not part of the stable public BodyElement declaration. */
@@ -1179,13 +1263,17 @@ pub enum BodyElement {
         #[serde(rename = "__pageBreakBefore", skip_serializing_if = "Option::is_none")]
         page_break_before: Option<bool>,
     },
-    /// ECMA-376 §17.3.1.20 `<w:br w:type="column"/>` — force the following
+    /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the
     /// first column of the next page when already in the last column). Hoisted
     /// to the body level (mirroring `PageBreak`) so the paginator can act on it
     /// without inspecting runs mid-paragraph. In a single-column section it
     /// behaves like a page break.
-    ColumnBreak,
+    ColumnBreak {
+        /// The outgoing blank line of a leading direct-run break.
+        #[serde(rename = "__leadingLine", skip_serializing_if = "Option::is_none")]
+        leading_line: Option<Box<DocParagraph>>,
+    },
     /// ECMA-376 §17.6.x — a section boundary in the body. A `<w:sectPr>` carried
     /// in a paragraph's `pPr` (or a loose mid-body `<w:sectPr>`) defines the
     /// section that ENDS at that point; the FINAL section is the body-level
@@ -2166,6 +2254,16 @@ pub struct AnchorAcquisitionWire {
     pub wrap: AnchorWrapWire,
     pub behavior: AnchorBehaviorWire,
     pub group: Option<AnchorGroupWire>,
+    /// word-story-vml-page-position: a text-box story's text- or
+    /// line-relative wrapping VML shape stays at or below the page's top
+    /// margin. Serialized only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_top_margin_floor: bool,
+    /// word-story-vml-page-position: a text-box or note story's VML shape
+    /// placed from the page origin; its text box paints and indexes it in
+    /// the box's host frame. Serialized only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_page_position: bool,
 }
 
 /// VML §19.1.2.18 facts. Absolute offsets remain points; fractional offsets
@@ -2484,8 +2582,9 @@ pub struct ShapeRun {
     /// normalized to the shared core vocabulary (core `src/types/common.ts`
     /// `autoFit`): "none" (`<a:noAutofit/>`, fixed box — overflowing text is
     /// clipped except Word's stacked WordArt overflow), "sp" (`<a:spAutoFit/>`, box grows to text), or
-    /// "norm" (`<a:normAutofit/>`, text shrinks to fit). Absent ⇒ None (renderer
-    /// treats as the spec default: overflow visible / no clip).
+    /// "norm" (`<a:normAutofit/>`, text shrinks to fit). A bodyPr without an
+    /// auto-fit child is "none" (§21.1.2.1.2 implies noAutofit); None only
+    /// without a bodyPr.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_autofit: Option<String>,
     /// ECMA-376 §21.1.2.1.1 bodyPr@wrap: preserve the authored wrapping policy.
@@ -2873,6 +2972,34 @@ pub struct RunFontFacts {
     pub lang_bidi: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kerning: Option<f64>,
 }
@@ -2929,6 +3056,9 @@ pub struct UnderlineTypographyWire {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TypographyLanguagesWire {
+    /// ECMA-376 §17.3.2.20 w:lang/@w:val (non-East-Asian, non-cs text).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub val: Option<String>,
     pub east_asia: Option<String>,
     pub bidi: Option<String>,
 }
@@ -2946,14 +3076,36 @@ pub struct EastAsianLayoutTypographyWire {
 #[derive(Serialize, Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
+pub struct RubyGuideRunFontsWire {
+    pub ascii: Option<String>,
+    pub high_ansi: Option<String>,
+    pub east_asia: Option<String>,
+    pub complex_script: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct RubyGuideRunTypographyWire {
     pub text: String,
     pub font_family: Option<String>,
+    /// The guide run's resolved §17.3.2.26 rFonts slots (theme references
+    /// resolved), so each guide letter selects its own face by script.
+    pub fonts: RubyGuideRunFontsWire,
     pub font_size_pt: Option<f64>,
     pub bold: bool,
     pub italic: bool,
     pub color: Option<String>,
     pub language: Option<String>,
+    /// The guide run's own script controls, which select among its rFonts
+    /// slots: §17.3.2.26 rFonts@hint, §17.3.2.30 rtl and §17.3.2.7 cs.
+    pub font_hint: Option<String>,
+    pub rtl: bool,
+    pub cs: bool,
+    /// §17.3.2.2 bCs and §17.3.2.17 iCs: the weight and slant of the run's
+    /// complex-script text, independent of `bold` and `italic`.
+    pub bold_cs: bool,
+    pub italic_cs: bool,
 }
 
 #[derive(Serialize, Debug, Clone, Default, PartialEq)]
@@ -3050,6 +3202,13 @@ pub struct FieldRun {
     pub instruction: String,
     /// fallback text captured between fldChar separate and end (shown if field_type is "other")
     pub fallback_text: String,
+    /// §17.16.22 hyperlink enclosing the visible field result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_link: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_anchor: Option<String>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
@@ -3082,6 +3241,34 @@ pub struct FieldRun {
     pub lang_bidi: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     pub background: Option<String>,
     /// "super" | "sub" | None
     pub vert_align: Option<String>,
@@ -3122,6 +3309,14 @@ pub struct TextRun {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub optional_hyphen: bool,
+    /// A §17.3.3.25 w:rubyBase run after the first: it belongs to the ruby
+    /// annotation the first base run carries, so every base run forms one
+    /// ruby cell.
+    #[serde(
+        rename = "__rubyBaseContinuation",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub ruby_base_continuation: bool,
     /// An explicit advance in points for every U+0020 in this run, replacing
     /// the space glyph's own advance as a width that horizontal scaling does
     /// not change (character spacing still applies). DOCX never sets it; other producers set it
@@ -3287,6 +3482,34 @@ pub struct TextRun {
     /// Resolved ECMA-376 §17.3.2.20 w:lang/@w:eastAsia.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 `w:lang/@w:val` — the language of non-East-Asian,
+    /// non-complex-script text, lower-cased (e.g. "sr-latn-rs"). Drives
+    /// language-sensitive OpenType forms (`locl`) of ascii/highAnsi text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The one language of all this run's text, where the source format
+    /// resolves a language per run from its own script classification (ODF 1.3
+    /// Part 3 §20.358 Table 22 selects fo:language, style:language-asian or
+    /// style:language-complex). When present it names the language of every
+    /// character for language-sensitive glyph forms, instead of the
+    /// §17.3.2.26 slot choice among the axes above; an empty string records a
+    /// class that names no language while an axis above names one. The axes
+    /// keep their own values (regional font selection reads `lang_east_asia`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_script_class: Option<String>,
+    /// ECMA-376 §17.3.2.20: true where the deepest level that names
+    /// w:eastAsia names it with an empty value, which leaves that axis to
+    /// automatic determination there, while an outer level names a tag
+    /// (`lang_east_asia`). Such text takes no Canvas (language-sensitive
+    /// glyph form) language; `lang_east_asia` keeps the inherited tag for
+    /// regional font selection. A `<w:lang>` that omits w:eastAsia inherits
+    /// the axis, as Word does. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    /// As `lang_east_asia_automatic`, for w:bidi (complex-script text);
+    /// `lang_bidi` keeps its per-attribute merge for bidi digit classes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     /// ECMA-376 §17.3.2.34 `<w:snapToGrid>` — run participation in the section
     /// character grid. `Some(false)` opts this run out; `None` inherits.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3353,6 +3576,13 @@ pub struct TextRun {
     /// the note's 1-based position, not the raw id). `None` for ordinary runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_ref: Option<NoteRef>,
+    /// Parser-private: this empty run stands for the §17.11.23/§17.11.1
+    /// separator marker of a separator story, with its run properties.
+    #[serde(
+        rename = "__noteSeparatorMarker",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub note_separator_marker: bool,
     #[serde(
         rename = "__typographyAcquisition",
         skip_serializing_if = "Option::is_none"
@@ -3800,7 +4030,8 @@ pub struct UnavailableDrawingRun {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flip_v: bool,
     /// Parser-private §17.3.2.24 position of the hosting run of an inline
-    /// picture placeholder, as on the available picture (`ImageRun`).
+    /// picture or chart placeholder, as on the available resource
+    /// (`ImageRun`, `ChartRun`).
     #[serde(rename = "__inlinePosition", skip_serializing_if = "Option::is_none")]
     pub inline_position: Option<f64>,
     /// Parser-private font facts of the hosting run of an inline picture
@@ -3930,6 +4161,11 @@ pub struct ChartRun {
         skip_serializing_if = "Option::is_none"
     )]
     pub anchor_acquisition: Option<AnchorAcquisitionWire>,
+    /// ECMA-376 §17.3.2.24 `w:position` (pt, positive raises) of the run that
+    /// hosts this inline chart, as on `ImageRun`. Parser-private; absent for
+    /// anchors and an unpositioned run.
+    #[serde(rename = "__inlinePosition", skip_serializing_if = "Option::is_none")]
+    pub inline_position: Option<f64>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]

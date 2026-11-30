@@ -667,7 +667,7 @@ page count, or completion state changes), `onVisibleSlideChange` (fires when the
 top-most visible slide or PPTX completion state changes; its slide count is
 final from first paint), and `onError` (async per-page render failures are routed
 here instead of crashing the scroll loop). The parse/render knobs from the
-headless engines (`mode`, `fonts`, `cjkFallback`, `resourceLimits`, the deprecated
+headless engines (`mode`, `fonts`, `cjkFallback`, `regionalFormat`, `resourceLimits`, the deprecated
 `maxZipEntryBytes` alias, `math`, `dpr`) are accepted too.
 
 ### Font sources
@@ -728,6 +728,20 @@ factories returned.
 wins. From 0.91 it is ignored with the same warning (no web fonts, no error). See the
 [0.90 migration guide](docs/migration-0.90.md) for every source kind, the
 resolver contract, CSP and CORS requirements, and the limits.
+
+### Regional number and date formats
+
+Set `regionalFormat: 'de-DE'` on a document load or viewer to use German
+decimal and grouping separators and the German short date. The option also
+selects names in untagged date codes. It applies to spreadsheet cells
+(including CSV, TSV and ODS), charts in XLSX, DOCX and PPTX, and Node rendering.
+
+The default, `'auto'`, snapshots the first valid tag in `navigator.languages`,
+then `navigator.language`, then the default locale reported by
+`Intl.DateTimeFormat`. Browser language preferences approximate the reader’s
+OS regional settings. The page’s HTML language describes its content and
+guides CJK font fallback. Explicit tags use BCP 47 and invalid values throw
+`TypeError` at load.
 
 ### CJK fallback region
 
@@ -1348,7 +1362,9 @@ from the file, so treat them as untrusted text: put them in the DOM with
     },
   });
   ```
-  `maxArchiveEntryBytes` applies to every XML, text, image, media, and other package part that the parser reads. `maxTotalInflatedBytes` counts the largest amount actually read from each distinct part during the lifetime of the loaded package; reading the same part again does not consume that budget twice. `maxArchiveEntries` bounds central-directory entries before the ZIP library allocates its owned index. Set an individual field to `null` to disable that configurable budget. Internal hard safety ceilings still apply, so disabling a budget does not make arbitrary archives acceptable. Values other than `null` must be positive safe integers; byte fields are expressed in bytes and the entry field is a count.
+  `maxArchiveEntryBytes` applies to every XML, text, image, media, and other package part that the parser reads. `maxTotalInflatedBytes` counts the largest amount actually read from each distinct part during the lifetime of the loaded package; reading the same part again does not consume that budget twice. `maxArchiveEntries` bounds central-directory entries before the ZIP library allocates its owned index. Set an individual field to `null` to disable that configurable budget. Internal hard safety ceilings still apply, so disabling a budget does not make arbitrary archives acceptable. Values other than `null` must be positive safe integers. The byte fields are expressed in bytes and the entry field is a count.
+
+  `internalLimitScale` defaults to 1 and accepts safe integers up to 1024. Higher values raise internal byte, count and work ceilings and accept additional CPU, memory and out-of-memory risk. Use higher values in isolated backends with timeouts and process recycling. Recursion and nesting depth ceilings stay fixed.
 
   A violation rejects with `OoxmlResourceLimitError` (`code === 'ooxml-resource-limit'`). Its structured `details.violation` reports the resource, metric, limit, observed value, usage snapshot, and part name when a particular part caused the failure. The deprecated `maxZipEntryBytes` option remains as a compatibility alias for `resourceLimits.maxArchiveEntryBytes`, but is scheduled for removal in a future breaking release; new code should use `resourceLimits`.
   Applications can collect the same data as a machine-readable `OoxmlResourceMetrics` report without enabling console output. This is useful for choosing limits from representative files in the application's own domain:

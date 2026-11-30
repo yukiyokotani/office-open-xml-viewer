@@ -3,13 +3,14 @@ import {
   canvasFontString,
   withVertFeature,
 } from '@silurus/ooxml-core';
+import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText } from './canvas-text-fill.js';
-import type { Matrix2DData, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
-import type { CanvasPaintContext } from './types.js';
+import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
+import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
 import { paintRetainedResource } from './canvas-resource.js';
 import { paintTableLayout } from './canvas-table.js';
-import { oneDevicePixelCssWidth, paintStrokeSegment } from './canvas-border.js';
+import { oneDevicePixelCssWidth, paintParagraphBorders, paintStrokeSegment } from './canvas-border.js';
 import {
   composeAffine,
   scaleAffine,
@@ -113,16 +114,38 @@ function paintRetainedGlyph(
   ctx.font = font;
   const previousKerning = ctx.fontKerning;
   if (operation.kerning) ctx.fontKerning = operation.kerning;
-  if (upright) {
-    ctx.save();
+  const lang = operation.fontRoute.lang;
+  const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
+  const offsetXPt = operation.glyphOffsetPt?.xPt ?? 0;
+  const offsetYPt = operation.glyphOffsetPt?.yPt ?? 0;
+  if (operation.glyphOrientation === 'upright' || operation.glyphOrientation === 'rotate') {
+    // WORD_VERTICAL_RUBY_UPRIGHT_GUIDE: a planned vertical guide cell paints
+    // centred on its origin exactly like a base cell of that orientation.
+    if (lang === undefined) ctx.save();
+    else saveCanvasState(ctx, lang);
+    ctx.translate(operation.origin.xPt, operation.origin.yPt);
+    if (operation.glyphOrientation === 'upright') ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const draw = (): void => fillRetainedText(context, font, operation.text, offsetXPt, offsetYPt, lang);
+    if (operation.verticalFeature) withVertFeature(ctx as CanvasRenderingContext2D, draw);
+    else draw();
+    ctx.restore();
+  } else if (operation.glyphOrientation === 'sideways') {
+    fillRetainedText(context, font, operation.text,
+      operation.origin.xPt + offsetXPt, operation.origin.yPt + offsetYPt, lang);
+  } else if (upright) {
+    if (lang === undefined) ctx.save();
+    else saveCanvasState(ctx, lang);
     ctx.translate(operation.origin.xPt, operation.origin.yPt);
     ctx.rotate(-Math.PI / 2);
-    fillRetainedText(context, font, operation.text, 0, 0);
+    fillRetainedText(context, font, operation.text, 0, 0, lang);
     ctx.restore();
   } else {
-    fillRetainedText(context, font, operation.text, operation.origin.xPt, operation.origin.yPt);
+    fillRetainedText(context, font, operation.text, operation.origin.xPt, operation.origin.yPt, lang);
   }
   if (operation.kerning) ctx.fontKerning = previousKerning;
+  if (lang !== undefined) restoreCanvasLanguage(ctx, previousLang);
 }
 
 function paintRetainedMarkPath(
@@ -151,60 +174,72 @@ function textBoxesForDrawing(
   node: ParagraphLayout,
   drawing: import('../layout/types.js').DrawingLayout,
 ): readonly TextBoxLayout[] {
+  if (!drawing.textBoxIds?.length) return [];
   const textBoxesById = new Map(node.textBoxes.map((textBox) => [textBox.id, textBox]));
-  return (drawing.textBoxIds ?? []).flatMap((id) => {
+  return drawing.textBoxIds.flatMap((id) => {
     const textBox = textBoxesById.get(id);
     return textBox ? [textBox] : [];
   });
 }
 
-export function paintDrawingWithOwnedTextBoxes(
-  drawing: import('../layout/types.js').DrawingLayout,
-  textBoxes: readonly TextBoxLayout[],
-  context: CanvasPaintContext,
-): void {
-  const translation = context.layoutTranslationPt;
-  const undoX = drawing.anchorLayer?.horizontalOwnership === 'page'
-    ? -(translation?.xPt ?? 0) : 0;
-  const undoY = drawing.anchorLayer?.verticalOwnership === 'page'
-    ? -(translation?.yPt ?? 0) : 0;
-  if (undoX !== 0 || undoY !== 0) {
-    context.ctx.save();
-    context.ctx.translate(undoX, undoY);
-  }
-  const paintOwnedContents = (paintContext: CanvasPaintContext): void => {
-    paintDrawingLayout(drawing, paintContext);
-    for (const textBox of textBoxes) {
-      paintTextBoxLayout(textBox, { ...paintContext, omitAnchoredDrawings: false });
-    }
-  };
-  try {
-    if (drawing.orientation === 'upright-physical') {
-      if (!drawing.transform) {
-        throw new Error('Upright physical drawing requires its retained logical transform');
-      }
-      const pointToCss = composeAffine(
-        context.pointToCss ?? scaleAffine(context.scale),
-        drawing.transform,
-      );
-      const frame = canvasPaintFrame(context.ctx, () => {
-        applyCanvasTransform(context.ctx, drawing.transform!);
-      });
-      frame(() => paintOwnedContents({ ...context, pointToCss }))();
-    } else {
-      paintOwnedContents(context);
-    }
-  } finally {
-    if (undoX !== 0 || undoY !== 0) context.ctx.restore();
-  }
+function clipRect(ctx: PaintCanvas2D, bounds: LayoutRect): void {
+  ctx.beginPath();
+  ctx.rect(bounds.xPt, bounds.yPt, bounds.widthPt, bounds.heightPt);
+  ctx.clip();
 }
 
-function paintParagraphDrawingLayout(
-  node: ParagraphLayout,
-  drawing: import('../layout/types.js').DrawingLayout,
+// A drawing and its stories share transforms. A page-positioned story
+// shape can leave the paragraph's clips while keeping that drawing frame.
+type DrawingPaintScope = (paint: (context: CanvasPaintContext) => void, storyAnchor?: true) => void;
+
+export function paintDrawingWithOwnedTextBoxes(
+  drawing: DrawingLayout,
+  textBoxes: readonly TextBoxLayout[],
   context: CanvasPaintContext,
+  hostParagraphClip?: LayoutRect,
 ): void {
-  paintDrawingWithOwnedTextBoxes(drawing, textBoxesForDrawing(node, drawing), context);
+  paintDrawingInScope(drawing, textBoxes, (paint, storyAnchor) => {
+    if (hostParagraphClip && !storyAnchor) {
+      canvasPaintFrame(context.ctx, () => clipRect(context.ctx, hostParagraphClip))(() => paint(context))();
+    } else paint(context);
+  });
+}
+
+function paintDrawingInScope(
+  drawing: DrawingLayout,
+  textBoxes: readonly TextBoxLayout[],
+  scope: DrawingPaintScope,
+): void {
+  const drawingScope: DrawingPaintScope = (paint, storyAnchor) => scope((context) => {
+    const translation = context.layoutTranslationPt;
+    const undoX = drawing.anchorLayer?.horizontalOwnership === 'page'
+      ? -(translation?.xPt ?? 0) : 0;
+    const undoY = drawing.anchorLayer?.verticalOwnership === 'page'
+      ? -(translation?.yPt ?? 0) : 0;
+    const transform = drawing.orientation === 'upright-physical' ? drawing.transform : undefined;
+    if (drawing.orientation === 'upright-physical' && !transform) {
+      throw new Error('Upright physical drawing requires its retained logical transform');
+    }
+    if (undoX === 0 && undoY === 0 && !transform) {
+      paint(context);
+      return;
+    }
+    const frame = canvasPaintFrame(context.ctx, () => {
+      if (undoX !== 0 || undoY !== 0) context.ctx.translate(undoX, undoY);
+      if (transform) applyCanvasTransform(context.ctx, transform);
+    });
+    const pointToCss = transform
+      ? composeAffine(context.pointToCss ?? scaleAffine(context.scale), transform)
+      : context.pointToCss;
+    frame(() => paint({ ...context, pointToCss }))();
+  }, storyAnchor);
+  drawingScope((context) => paintDrawingLayout(drawing, context));
+  for (const textBox of textBoxes) {
+    paintTextBoxInScope(textBox, (paint, storyAnchor) => drawingScope(
+      (context) => paint({ ...context, omitAnchoredDrawings: false }),
+      storyAnchor,
+    ));
+  }
 }
 
 /** The retained `lineFrame` contract (layout/types.ts ParagraphLayout):
@@ -218,15 +253,23 @@ function lineFrameMatrix(
   return { a: 1, b: 0, c: 0, d: -1, e: 0, f: 2 * line.bounds.yPt + line.bounds.heightPt };
 }
 
+/** WORD_CELL_CONTENT_CLIP: paints the placements `[start, end)` of a line,
+ * and its bar-tab rules when `barTabs` is set. */
+type LinePlacementRun = Readonly<{ start: number; end: number; barTabs: boolean }>;
+
 function paintLineContents(
   line: ParagraphLayout['lines'][number],
   context: CanvasPaintContext,
+  run?: LinePlacementRun,
 ): void {
   const { ctx } = context;
-  for (const rule of line.barTabRules ?? []) {
-    paintStrokeSegment(rule, context, oneDevicePixelCssWidth(context));
+  if (run?.barTabs ?? true) {
+    for (const rule of line.barTabRules ?? []) {
+      paintStrokeSegment(rule, context, oneDevicePixelCssWidth(context));
+    }
   }
-  for (const placement of line.placements) {
+  const placements = run ? line.placements.slice(run.start, run.end) : line.placements;
+  for (const placement of placements) {
     if (placement.kind === 'resource') {
       if (!context.resources) {
         throw new Error(`Missing retained resource painter for ${placement.resourceKey}`);
@@ -316,6 +359,11 @@ function paintLineContents(
     ctx.textBaseline = 'alphabetic';
     const previousLetterSpacing = ctx.letterSpacing;
     const previousKerning = ctx.fontKerning;
+    // The route's language is part of what layout measured; draw in it too.
+    // Untagged routes (no language) save and draw exactly as before.
+    const lang = placement.fontRoute.lang;
+    // An untagged route takes the direct path: no language helper is called.
+    const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
     for (const op of placement.paintOps) {
       // §17.3.3.29: an unselected optional hyphen must not affect display.
       // Strip only the paint string, preserving all retained UTF-16 source
@@ -331,7 +379,8 @@ function paintLineContents(
       const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
       const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
       if (op.glyphOrientation === 'upright') {
-        ctx.save();
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
         ctx.translate(originXPt, originYPt);
         ctx.rotate(-Math.PI / 2);
         // The enclosing vertical page transform maps the run's advance axis
@@ -344,35 +393,38 @@ function paintLineContents(
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        const draw = (): void => fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt);
+        const draw = (): void => fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
         if (op.verticalFeature) {
           withVertFeature(ctx as CanvasRenderingContext2D, draw);
         }
         else draw();
         ctx.restore();
       } else if (op.glyphOrientation === 'rotate') {
-        ctx.save();
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
         ctx.translate(originXPt, originYPt);
         if (op.scaleX !== 1) ctx.scale(op.scaleX, 1);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt);
+        fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
         ctx.restore();
       } else if (op.scaleX !== 1) {
-        ctx.save();
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
         ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
         ctx.scale(op.scaleX, 1);
         ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        fillRetainedText(context, font, text, 0, 0);
+        fillRetainedText(context, font, text, 0, 0, lang);
         ctx.restore();
       } else {
         ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        fillRetainedText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
+        fillRetainedText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
       }
     }
     ctx.letterSpacing = previousLetterSpacing;
     ctx.fontKerning = previousKerning;
+    if (lang !== undefined) restoreCanvasLanguage(ctx, previousLang);
     if (placement.ruby) {
       const uprightRuby = context.textBoxVerticalMode === 'eaVert'
         || context.textBoxVerticalMode === 'mongolianVert';
@@ -389,11 +441,48 @@ function paintLineContents(
   }
 }
 
-function paintParagraphContents(node: ParagraphLayout, context: CanvasPaintContext): void {
+function paragraphHasPagePositionedStoryAnchors(node: ParagraphLayout): boolean {
+  return node.textBoxes.some((box) => someStoryPagePositionedAnchor(box.story.blocks, () => true));
+}
+
+/** WORD_CELL_CONTENT_CLIP: a cell paragraph has content outside the cell's
+ * content clip (VML pictures, or anchored drawings this paint owns). Without
+ * it the whole paragraph is painted under the clip. */
+export function paragraphEscapesCellClip(node: ParagraphLayout, omitAnchoredDrawings: boolean | undefined): boolean {
+  return (!omitAnchoredDrawings && node.drawings.some((drawing) => drawing.anchorLayer))
+    || paragraphHasPagePositionedStoryAnchors(node)
+    || node.lines.some((line) => line.placements.some((placement) =>
+      (placement.kind === 'resource' || placement.kind === 'drawing') && placement.escapesCellClip === true));
+}
+
+function paintParagraphContents(
+  node: ParagraphLayout,
+  clipContext: CanvasPaintContext,
+  paragraphClip?: ParagraphLayout['clipBounds'],
+): void {
+  const cellClip = clipContext.cellContentClip;
+  const context = cellClip ? { ...clipContext, cellContentClip: undefined } : clipContext;
   const { ctx } = context;
+  const clipped = (paint: () => void, useCellClip = true): void => {
+    const cellBounds = useCellClip ? cellClip : undefined;
+    if (!paragraphClip && !cellBounds) {
+      paint();
+      return;
+    }
+    canvasPaintFrame(ctx, () => {
+      if (paragraphClip) clipRect(ctx, paragraphClip);
+      if (cellBounds) clipRect(ctx, cellBounds);
+    })(paint)();
+  };
+  const drawingScope = (useCellClip: boolean): DrawingPaintScope => (paint, storyAnchor) => {
+    if (storyAnchor) paint(context);
+    else clipped(() => paint(context), useCellClip);
+  };
   const ownedTextBoxIds = new Set(node.drawings.flatMap((drawing) => drawing.textBoxIds ?? []));
-  const paintDrawingWithTextBoxes = (drawing: import('../layout/types.js').DrawingLayout): void =>
-    paintParagraphDrawingLayout(node, drawing, context);
+  const paintDrawingWithTextBoxes = (drawing: import('../layout/types.js').DrawingLayout): void => {
+    if (context.omitPageOwnedAnchoredDrawings && isStoryPagePositionedDrawing(drawing)) return;
+    paintDrawingInScope(drawing, textBoxesForDrawing(node, drawing), drawingScope(false));
+  };
   const behind = node.drawings
     .filter((drawing) => drawing.anchorLayer?.behindDoc === true)
     .sort((a, b) => a.anchorLayer!.relativeHeight - b.anchorLayer!.relativeHeight
@@ -401,30 +490,33 @@ function paintParagraphContents(node: ParagraphLayout, context: CanvasPaintConte
   if (!context.omitAnchoredDrawings) {
     for (const drawing of behind) paintDrawingWithTextBoxes(drawing);
   }
-  for (const retained of node.lineNumbers ?? []) {
-    for (const operation of retained.paintOps) {
-      ctx.fillStyle = operation.color;
-      ctx.font = operation.font;
-      ctx.textAlign = operation.textAlign;
-      ctx.textBaseline = 'alphabetic';
-      fillRetainedText(context, operation.font, operation.text, operation.origin.xPt, operation.origin.yPt);
+  // Each clipped group opens a Canvas frame only when it paints something.
+  if ((node.lineNumbers?.length ?? 0) > 0 || node.shading) clipped(() => {
+    for (const retained of node.lineNumbers ?? []) {
+      for (const operation of retained.paintOps) {
+        ctx.fillStyle = operation.color;
+        ctx.font = operation.font;
+        ctx.textAlign = operation.textAlign;
+        ctx.textBaseline = 'alphabetic';
+        fillRetainedText(context, operation.font, operation.text, operation.origin.xPt, operation.origin.yPt);
+      }
     }
-  }
-  if (node.shading) {
-    ctx.fillStyle = node.shading.color;
-    const boxes = node.lines.some(line => line.wrapBounds || line.wrapFragments)
-      ? node.lines.flatMap(line => line.wrapFragments ?? [line.wrapBounds ?? {
-          xPt: node.inkBounds.xPt, yPt: line.bounds.yPt,
-          widthPt: node.inkBounds.widthPt, heightPt: line.bounds.heightPt,
-        }])
-      : [node.paragraphMark?.wrapBounds ?? node.inkBounds];
-    for (const box of boxes) ctx.fillRect(box.xPt, box.yPt, box.widthPt, box.heightPt);
-  }
-  for (const line of node.lines) {
+    if (node.shading) {
+      ctx.fillStyle = node.shading.color;
+      const boxes = node.lines.some(line => line.wrapBounds || line.wrapFragments)
+        ? node.lines.flatMap(line => line.wrapFragments ?? [line.wrapBounds ?? {
+            xPt: node.inkBounds.xPt, yPt: line.bounds.yPt,
+            widthPt: node.inkBounds.widthPt, heightPt: line.bounds.heightPt,
+          }])
+        : [node.paragraphMark?.wrapBounds ?? node.inkBounds];
+      for (const box of boxes) ctx.fillRect(box.xPt, box.yPt, box.widthPt, box.heightPt);
+    }
+  });
+  const paintLine = (line: ParagraphLayout['lines'][number], run?: LinePlacementRun): void => {
     const lineFrame = lineFrameMatrix(node, line, context);
     if (!lineFrame) {
-      paintLineContents(line, context);
-      continue;
+      paintLineContents(line, context, run);
+      return;
     }
     const lineContext: CanvasPaintContext = {
       ...context,
@@ -432,16 +524,68 @@ function paintParagraphContents(node: ParagraphLayout, context: CanvasPaintConte
       pointToCss: composeAffine(context.pointToCss ?? scaleAffine(context.scale), lineFrame),
     };
     canvasPaintFrame(ctx, () => applyCanvasTransform(ctx, lineFrame))(
-      () => paintLineContents(line, lineContext),
+      () => paintLineContents(line, lineContext, run),
     )();
+  };
+  if (!cellClip) {
+    for (const line of node.lines) paintLine(line);
+  } else {
+    // Maximal runs of placements on the same side of the clip, in paint
+    // order; consecutive clipped runs, across lines too, share one frame.
+    const segments: Array<Readonly<{ line: ParagraphLayout['lines'][number]; run: LinePlacementRun; escapes: boolean }>> = [];
+    for (const line of node.lines) {
+      // Bar-tab rules are line ink under the clip, never escaping content.
+      if ((line.barTabRules?.length ?? 0) > 0) {
+        segments.push({ line, run: { start: 0, end: 0, barTabs: true }, escapes: false });
+      }
+      const escapes = line.placements.map((placement) => placement.kind === 'resource' && placement.escapesCellClip === true);
+      for (let start = 0; start < escapes.length;) {
+        let end = start + 1;
+        while (end < escapes.length && escapes[end] === escapes[start]) end++;
+        segments.push({ line, run: { start, end, barTabs: false }, escapes: escapes[start] === true });
+        start = end;
+      }
+    }
+    for (let start = 0; start < segments.length;) {
+      let end = start + 1;
+      while (end < segments.length && segments[end]!.escapes === segments[start]!.escapes) end++;
+      const group = segments.slice(start, end);
+      if (group[0]!.escapes) group.forEach(({ line, run }) => paintLine(line, run));
+      else clipped(() => group.forEach(({ line, run }) => paintLine(line, run)));
+      start = end;
+    }
   }
   // Keep authored paragraph-border geometry in retained layout, while matching
   // Word's raster treatment of subpixel rules with at least one device pixel
   // of coverage. Text decorations and run borders retain their own widths.
-  const paragraphBorderMinimumCssWidthPx = oneDevicePixelCssWidth(context);
-  for (const border of node.borders) {
-    paintStrokeSegment(border, context, paragraphBorderMinimumCssWidthPx);
+  if (node.borders.length > 0) clipped(() => paintParagraphBorders(node.borders, context));
+  // Placeholders of escaping VML pictures are drawings of their line.
+  const escapingDrawingIds = new Set(cellClip ? node.lines.flatMap((line) => line.placements.flatMap(
+    (placement) => placement.kind === 'drawing' && placement.escapesCellClip ? [placement.drawingId] : [],
+  )) : []);
+  paintInlineParagraphDrawings(node, (drawing) => drawingScope(!escapingDrawingIds.has(drawing.id)));
+  if (!context.omitAnchoredDrawings) {
+    const front = node.drawings
+      .filter((drawing) => drawing.anchorLayer && !drawing.anchorLayer.behindDoc)
+      .sort((a, b) => a.anchorLayer!.relativeHeight - b.anchorLayer!.relativeHeight
+        || a.anchorLayer!.sourceOrder - b.anchorLayer!.sourceOrder);
+    for (const drawing of front) paintDrawingWithTextBoxes(drawing);
   }
+  for (const textBox of node.textBoxes) {
+    if (!ownedTextBoxIds.has(textBox.id)) {
+      // A free-standing text-box story owns its descendant anchors.
+      paintTextBoxInScope(textBox, (paint, storyAnchor) => drawingScope(true)(
+        (context) => paint({ ...context, omitAnchoredDrawings: false }),
+        storyAnchor,
+      ));
+    }
+  }
+}
+
+function paintInlineParagraphDrawings(
+  node: ParagraphLayout,
+  scopeForDrawing: (drawing: DrawingLayout) => DrawingPaintScope,
+): void {
   // An inline drawing (shape, group, placeholder, preview) is line content:
   // it and the stories it owns paint in its owning line's frame.
   const inlineDrawingLines = new Map<string, ParagraphLayout['lines'][number]>();
@@ -454,61 +598,68 @@ function paintParagraphContents(node: ParagraphLayout, context: CanvasPaintConte
   }
   for (const drawing of node.drawings.filter((item) => !item.anchorLayer)) {
     const line = inlineDrawingLines.get(drawing.id);
-    const lineFrame = line ? lineFrameMatrix(node, line, context) : null;
-    if (!lineFrame) {
-      paintDrawingWithTextBoxes(drawing);
-      continue;
-    }
-    const lineContext: CanvasPaintContext = {
-      ...context,
-      lineFramed: true,
-      pointToCss: composeAffine(context.pointToCss ?? scaleAffine(context.scale), lineFrame),
-    };
-    canvasPaintFrame(ctx, () => applyCanvasTransform(ctx, lineFrame))(
-      () => paintParagraphDrawingLayout(node, drawing, lineContext),
-    )();
-  }
-  const front = node.drawings
-    .filter((drawing) => drawing.anchorLayer && !drawing.anchorLayer.behindDoc)
-    .sort((a, b) => a.anchorLayer!.relativeHeight - b.anchorLayer!.relativeHeight
-      || a.anchorLayer!.sourceOrder - b.anchorLayer!.sourceOrder);
-  if (!context.omitAnchoredDrawings) {
-    for (const drawing of front) paintDrawingWithTextBoxes(drawing);
-  }
-  for (const textBox of node.textBoxes) {
-    if (!ownedTextBoxIds.has(textBox.id)) {
-      // Page materialization owns only anchors in the retained page root.
-      // A free-standing text-box story is a local stacking context, so its
-      // descendant anchors must not inherit the root's suppression flag.
-      paintTextBoxLayout(textBox, { ...context, omitAnchoredDrawings: false });
-    }
+    const around = scopeForDrawing(drawing);
+    paintDrawingInScope(drawing, textBoxesForDrawing(node, drawing), (paint, storyAnchor) => around((context) => {
+      const lineFrame = line ? lineFrameMatrix(node, line, context) : null;
+      if (!lineFrame) {
+        paint(context);
+        return;
+      }
+      const lineContext: CanvasPaintContext = {
+        ...context,
+        lineFramed: true,
+        pointToCss: composeAffine(context.pointToCss ?? scaleAffine(context.scale), lineFrame),
+      };
+      canvasPaintFrame(context.ctx, () => applyCanvasTransform(context.ctx, lineFrame))(
+        () => paint(lineContext),
+      )();
+    }, storyAnchor));
   }
 }
 
 /** Paints only retained point geometry. Text acquisition and measurement are not
  * available through this contract, so zoom cannot alter line partitioning. */
 export function paintParagraphLayout(node: ParagraphLayout, context: CanvasPaintContext): void {
-  if (!node.clipBounds) {
-    paintParagraphContents(node, context);
+  if (!node.clipBounds || paragraphHasPagePositionedStoryAnchors(node)) {
+    paintParagraphContents(node, context, node.clipBounds);
     return;
   }
-  const clipBounds = node.clipBounds;
-  const frame = canvasPaintFrame(context.ctx, () => {
-    context.ctx.beginPath();
-    context.ctx.rect(
-      clipBounds.xPt,
-      clipBounds.yPt,
-      clipBounds.widthPt,
-      clipBounds.heightPt,
-    );
-    context.ctx.clip();
-  });
-  frame(() => paintParagraphContents(node, context))();
+  const bounds = node.clipBounds;
+  canvasPaintFrame(context.ctx, () => clipRect(context.ctx, bounds))(
+    () => paintParagraphContents(node, context),
+  )();
 }
 
-/** Paints an acquired text box. All line partitioning, glyph shaping and point
- * geometry are owned by acquisition; this function only traverses paint data. */
+/** Paints an acquired text box, whose geometry and lines are already retained. */
 export function paintTextBoxLayout(node: TextBoxLayout, context: CanvasPaintContext): void {
+  paintTextBoxInScope(node, (paint) => paint(context));
+}
+
+function paintTextBoxInScope(node: TextBoxLayout, scope: DrawingPaintScope): void {
+  // Page-positioned story VML stays in the host frame, outside the box's
+  // transform and the paragraph and cell-content clips of the box's host.
+  const anchors = storyPagePositionedAnchors(node.story.blocks);
+  const paintStoryAnchors = (behindDoc: boolean): void => {
+    for (const { owner, drawing } of anchors) {
+      if ((drawing.anchorLayer!.behindDoc === true) !== behindDoc) continue;
+      scope((context) => {
+        if (context.omitAnchoredDrawings) return;
+        const documentDefaultTextColor = context.documentDefaultTextColor ?? context.defaultTextColor ?? '#000000';
+        paintDrawingWithOwnedTextBoxes(drawing, textBoxesForDrawing(owner, drawing), {
+          ...context,
+          omitPageOwnedAnchoredDrawings: false,
+          documentDefaultTextColor,
+          defaultTextColor: node.defaultTextColor ?? documentDefaultTextColor,
+        });
+      }, true);
+    }
+  };
+  paintStoryAnchors(true);
+  scope((context) => paintTextBoxStory(node, context, anchors.length > 0));
+  paintStoryAnchors(false);
+}
+
+function paintTextBoxStory(node: TextBoxLayout, context: CanvasPaintContext, hasPageAnchors: boolean): void {
   const paintStory = (storyContext: CanvasPaintContext): void => {
     for (const block of node.story.blocks) {
       if (block.kind === 'paragraph') {
@@ -561,12 +712,15 @@ export function paintTextBoxLayout(node: TextBoxLayout, context: CanvasPaintCont
     documentDefaultTextColor,
     defaultTextColor: node.defaultTextColor ?? documentDefaultTextColor,
     ...(node.verticalMode ? { textBoxVerticalMode: node.verticalMode } : {}),
+    omitPageOwnedAnchoredDrawings: false,
   };
   transformFrame(() => {
-    if (clipFrame) clipFrame(() => paintStory(storyContext))();
-    else paintStory(storyContext);
+    const blocksContext = hasPageAnchors ? { ...storyContext, omitPageOwnedAnchoredDrawings: true } : storyContext;
+    if (clipFrame) clipFrame(() => paintStory(blocksContext))();
+    else paintStory(blocksContext);
   })();
 }
+
 
 /** Paints an absolute point-space text box into a CSS-pixel canvas viewport. */
 export function paintPlacedTextBoxLayout(
@@ -603,4 +757,42 @@ export function paintPlacedParagraphLayout(
     layoutTranslationPt: { xPt: dxPt, yPt: dyPt },
   };
   frame(() => paintParagraphLayout(node, placedContext))();
+}
+
+/** A DOCX text-box story's VML shape placed from the page origin
+ * (WORD_STORY_VML_PAGE_POSITION). Other producers' page-owned drawings keep
+ * their text box's transform and clip. The element index reads the same
+ * marker (layout/story-page-anchors.ts). */
+function isStoryPagePositionedDrawing(drawing: DrawingLayout): boolean {
+  return drawing.anchorLayer?.storyPagePosition === true;
+}
+
+function someStoryPagePositionedAnchor(
+  blocks: readonly PaintNode[],
+  match: (owner: ParagraphLayout, drawing: DrawingLayout) => boolean,
+): boolean {
+  const visit = (block: PaintNode): boolean => {
+    if (block.kind === 'paragraph') {
+      return block.drawings.some((drawing) => isStoryPagePositionedDrawing(drawing) && match(block, drawing));
+    }
+    if (block.kind === 'table') {
+      return block.rows.some((row) => row.cells.some((cell) => cell.blocks.some(({ layout }) => visit(layout))));
+    }
+    return false;
+  };
+  return blocks.some(visit);
+}
+
+/** A text-box story's page-positioned VML drawings with their owning
+ * paragraphs, table cells included, in stacking order. */
+function storyPagePositionedAnchors(
+  blocks: readonly PaintNode[],
+): Array<Readonly<{ owner: ParagraphLayout; drawing: DrawingLayout }>> {
+  const found: Array<Readonly<{ owner: ParagraphLayout; drawing: DrawingLayout }>> = [];
+  someStoryPagePositionedAnchor(blocks, (owner, drawing) => {
+    found.push({ owner, drawing });
+    return false;
+  });
+  return found.sort((a, b) => a.drawing.anchorLayer!.relativeHeight - b.drawing.anchorLayer!.relativeHeight
+    || a.drawing.anchorLayer!.sourceOrder - b.drawing.anchorLayer!.sourceOrder);
 }

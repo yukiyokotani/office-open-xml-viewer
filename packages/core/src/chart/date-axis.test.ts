@@ -41,7 +41,7 @@ describe('classic chart date-axis planning', () => {
     expect(minorMonths).toEqual([1, 3, 5]);
   });
 
-  it('keeps integral calendar units and fails closed for every fractional month/year unit', () => {
+  it('keeps integral calendar units and fails closed for fractional month/year steps above one', () => {
     const integral = planDateCategoryAxis({
       categories: ['45292', '45536'],
       baseTimeUnit: 'days',
@@ -54,7 +54,7 @@ describe('classic chart date-axis planning', () => {
     expect(integral?.majorTicks.map(tick =>
       excelSerialToUtcDate(tick.serial).getUTCMonth()))
       .toEqual([0, 4, 8]);
-    for (const value of [0.5, 1.01, 1.5, 1.99, 2.01, 2.5, 2.99, 3.01, 3.5, 3.99, 4.1]) {
+    for (const value of [1.01, 1.5, 1.99, 2.01, 2.5, 2.99, 3.01, 3.5, 3.99, 4.1]) {
       const fractional = planDateCategoryAxis({
         categories: ['45292', '46753'],
         baseTimeUnit: 'days',
@@ -126,7 +126,7 @@ describe('classic chart date-axis planning', () => {
     expect(plan!.positions.at(-1)).toBeLessThan(1);
   });
 
-  it('terminates when a finite day step is below Date precision', () => {
+  it('clamps a tiny day step and honors a fractional minimum', () => {
     const plan = planDateCategoryAxis({
       categories: ['45658', '45659'],
       baseTimeUnit: 'days',
@@ -139,8 +139,20 @@ describe('classic chart date-axis planning', () => {
     });
 
     expect(plan).not.toBeNull();
-    expect(plan!.majorTicks).toEqual([]);
+    expect(plan!.majorTicks).toEqual([{ serial: 45659, fraction: 1 }]);
     expect(plan!.minorTicks).toEqual([]);
+  });
+
+  it.each([
+    { unit: 'months', serials: [45658, 45689, 45717] },
+    { unit: 'years', serials: [45292, 45658, 46023] },
+  ])('clamps half-unit major and minor intervals in $unit', ({ unit, serials }) => {
+    const options = { categories: serials.map(String), baseTimeUnit: unit };
+    const major = planDateCategoryAxis({ ...options, majorUnit: 0.5 });
+    const minor = planDateCategoryAxis({ ...options, minorUnit: 0.5 });
+
+    expect(major?.majorTicks.map(tick => tick.serial)).toEqual(serials);
+    expect(minor?.minorTicks.map(tick => tick.serial)).toEqual(serials);
   });
 
   it('plans large valid caches without spreading them into function arguments', () => {

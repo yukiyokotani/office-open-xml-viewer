@@ -43,6 +43,11 @@ const COMMON = {
   // page-object-wire.ts, parser-model.ts, core math); they are deliberately
   // not part of the public model types. Each one is listed, so a new channel
   // needs a reviewed entry.
+  'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
@@ -61,6 +66,7 @@ const COMMON = {
   'ChartLabelBox.effectStyleIndex: ts-only': 'derived by core chart code',
   'ChartModel.fontSubstitutions: ts-only': 'derived by core chart code',
   'ChartModel.linkedChartStyleRoles: ts-only': 'derived by core chart code',
+  'ChartModel.regionalFormat: ts-only': 'attached by the chart host to the render-time view',
   'ChartModel.varyingPointChartStyleRoles: ts-only': 'derived by core chart code',
   'ChartModel.varyingPointChartStyleRolesByGroup: ts-only': 'derived by core chart code',
 
@@ -144,9 +150,11 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     // needs a reviewed entry.
     'AnchorHostMetrics<type=anchorHost>.__anchorOccurrenceId: missing-in-ts': 'internal channel',
     'AnchorHostMetrics<type=anchorHost>.__listLabel: missing-in-ts': 'internal channel',
+    'BodyElement<type=columnBreak>.__leadingLine: missing-in-ts': 'internal channel',
     'BodyElement<type=pageBreak>.__pageBreakBefore: missing-in-ts': 'internal channel',
     'BodyElement<type=sectionBreak>.__sectionPlacement: missing-in-ts': 'internal channel',
     'ChartRun<type=chart>.__anchorAcquisition: missing-in-ts': 'internal channel',
+    'ChartRun<type=chart>.__inlinePosition: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__complexFieldBoundaries: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__indentsFromFloats: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__justifiedCompression: missing-in-ts': 'internal channel',
@@ -190,6 +198,8 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__noteSeparatorMarker: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__rubyBaseContinuation: missing-in-ts': 'internal channel consumed by DOCX parser-model acquisition',
     'TextRun<type=text>.__noBreakHyphenOffsets: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__optionalHyphen: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__spaceAdvancePt: missing-in-ts': 'internal channel',
@@ -212,6 +222,10 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.italicCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langBidi: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langEastAsia: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.lang: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langScriptClass: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langEastAsiaAutomatic: missing-in-ts': 'typography acquisition input',
+    'FieldRun<type=field>.langBidiAutomatic: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.rtl: missing-in-ts': 'typography acquisition input',
     'NumberingInfo.fontFacts: missing-in-ts': 'read by parser-model.ts',
     'ShapeRun<type=shape>.textBoxContent: missing-in-ts': 'textbox acquisition input',
@@ -235,6 +249,10 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.fontHint: missing-in-ts': 'typography acquisition input',
     'TextRun<type=text>.fontSlots: missing-in-ts': 'typography acquisition input',
     'TextRun<type=text>.langEastAsia: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.lang: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langScriptClass: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langEastAsiaAutomatic: missing-in-ts': 'typography acquisition input',
+    'TextRun<type=text>.langBidiAutomatic: missing-in-ts': 'typography acquisition input',
 
     // ---- Intentional: ShapeRun.vmlPicture projection ------------------------
     // `ShapeRun.vmlPicture` is a full Rust ImageRun; TS deliberately types it as
@@ -324,6 +342,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   xlsx: {
     ...COMMON,
+    'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page
@@ -634,7 +653,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'shading', 'styleId',
       ],
       'DocTableCell': ['marginBottom', 'marginLeft', 'marginRight', 'marginTop'],
-      'FieldRun<type=field>': ['highlight'],
+      // Text and field runs accept the same nullable hyperlink inputs.
+      'FieldRun<type=field>': ['highlight', 'hyperlink', 'hyperlinkAnchor'],
       'ImageRun(ts Pick)': ['srcRect'],
       'ImageRun<type=image>': [
         'anchorXAlign', 'anchorXRelativeFrom', 'anchorYAlign', 'anchorYRelativeFrom', 'srcRect',

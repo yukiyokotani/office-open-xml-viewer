@@ -230,8 +230,8 @@ describe('buildPageLayers', () => {
       { kind: 'clip', clip: table.clipBounds },
       { kind: 'clip', clip: table.rows[0]!.cells[0]!.clipBounds },
       { kind: 'transform', transform: { a: 1, b: 0, c: 0, d: 1, e: 15, f: 27 } },
-      { kind: 'clip', clip: paragraphClip },
     ]);
+    expect(entry.hostParagraphClip).toEqual(paragraphClip);
     expect(structuredClone(layers).paintOrder).toEqual(layers.paintOrder);
     expect(Object.isFrozen(layers.paintOrder)).toBe(true);
     expect(Object.isFrozen(entry.frames)).toBe(true);

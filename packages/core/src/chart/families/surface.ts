@@ -16,7 +16,7 @@ import {
 } from '../layout.js';
 import { automaticSurfaceMajorUnit, MAX_AXIS_TICKS } from '../axis-scale.js';
 import { axisLineWidthPx, resolveGridline, isCrossBetween } from '../axis-style.js';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { chartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 
 import {
   categoryMinorGridlineFractions,
@@ -60,7 +60,8 @@ import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { strokeAxisSegment, axisTickLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx } from '../shared/axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { chartCategories } from '../category-spacing.js';
+import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
+import { localizedCategoryText } from '../chart-number-format.js';
 import { MAX_CANVAS_MARKER_GRADIENT_STOPS, MAX_CANVAS_MARKER_PAINT_COMPONENTS } from '../shared/paint-limits.js';
 import { axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
@@ -118,6 +119,7 @@ export function renderSurfaceChart(
 ): void {
   const { x, y, w, h } = r;
   const categories = chartCategories(chart);
+  const categoriesNumeric = chartCategoriesNumeric(chart);
   const rows = chart.series;
   const columnCount = categories.length;
   const rowCount = rows.length;
@@ -573,7 +575,7 @@ export function renderSurfaceChart(
   const bandLabels = Array.from({ length: bandCount }, (_, index) => {
     const lower = surfaceMin + index * step;
     const upper = Math.min(surfaceMax, lower + step);
-    return `${formatChartVal(lower)}-${formatChartVal(upper)}`;
+    return `${formatChartVal(lower, chart.regionalFormat)}-${formatChartVal(upper, chart.regionalFormat)}`;
   });
   const legendChart: ChartModel = {
     ...chart,
@@ -1394,7 +1396,7 @@ export function renderSurfaceChart(
     ctx.textAlign = anchor.textAlign;
     fillAuthoredText(
       ctx,
-      categories[column] ?? '',
+      localizedCategoryText(categories[column] ?? '', categoriesNumeric, chart.regionalFormat),
       point.x,
       point.y + categoryLabelOffsetPx(8, chart.catAxisLabelOffsetPercent),
       axisLabelLineHeightPx(catFontPx),
@@ -1489,7 +1491,7 @@ export function renderSurfaceChart(
         const point = projection.project(valueAxisX, toValueY(value), nearDepth);
         fillAuthoredText(
           ctx,
-          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chart.valAxisFormatDivisors),
+          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat),
           point.x + (left ? -6 : 6),
           point.y,
           axisLabelLineHeightPx(valFontPx),

@@ -1,4 +1,6 @@
+import { layoutLimitScaleOf } from './runtime-state.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
+import { rubyCellOf } from '../line-breaker/ruby-cell.js';
 import { sameNativeLevelUnit } from '../line-breaker/native-unit-contract.js';
 import { textBreakWindow, textBreakOffsets } from '../line-breaker/text-break-window.js';
 import { uprightResourceOrientation } from './coordinate-space.js';
@@ -29,7 +31,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, sliceTextShapeRequest } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import type { ParagraphLayoutSource, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -50,6 +52,8 @@ export interface TableCellIntrinsicWidths {
   readonly maxWidthPt: number;
   /** Intrinsic text width without first-line positioning, for w:noWrap. */
   readonly noWrapWidthPt?: number;
+  /** A cell's own result: the side insets its widths include. */
+  readonly horizontalInsetPt?: number;
 }
 
 export interface TableCellIntrinsicWidthDependencies {
@@ -107,6 +111,7 @@ export function measureTableCellIntrinsicWidths(
   return {
     minWidthPt: (unbrokenMinimum ? noWrapContentWidthPt : minContentWidthPt) + horizontalMarginsPt,
     maxWidthPt: Math.max(minContentWidthPt, maxContentWidthPt) + horizontalMarginsPt,
+    horizontalInsetPt: horizontalMarginsPt,
   };
 }
 
@@ -115,12 +120,12 @@ export function measureTableCellIntrinsicWidths(
  *
  * Every component is a primitive or an array of them, so `JSON.stringify` is
  * already an injective canonical encoding; no key sorting is needed. The text
- * service is compared separately by its fingerprint (`compatibleText`): that
+ * service is compared separately by its fingerprint (mergeCompatibleTextSegments): that
  * identity embeds the service's whole font and metric snapshot, and
  * canonicalizing and percent-encoding it again for every neighbouring segment
  * pair dominated table intrinsic-width measurement.
  */
-function compatibleTextKey(segment: LayoutTextSeg): string {
+function compatibleTextKey(segment: LayoutTextSeg, applied?: AppliedLanguageState): string {
   const request = segment.textShapeRequest;
   const slots = (value: TextFontSlots | undefined) => value
     ? [
@@ -130,8 +135,10 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
         value.complexScript ?? null,
       ]
     : null;
-  return JSON.stringify([
-    request ? [
+  // The request part of an untagged key is exactly the request part it had
+  // before languages; a request naming a language appends its language
+  // component (languageKeyPart), tested by direct field reads.
+  const requestKey: unknown[] | null = request ? [
       slots(request.fonts),
       slots(request.themeFonts),
       request.themeFontPresence ? [
@@ -150,12 +157,32 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
       request.genericFamily ?? null,
       request.letterSpacingPt ?? null,
       request.kerning ?? null,
-    ] : null,
+    ] : null;
+  if (applied) {
+    // One applied state: the applied language (with the one slot group and
+    // route that carry it), never the raw fields, so a withheld piece keys as
+    // untagged text; the raw w:bidi stays, as an input of the punctuation
+    // layout rules (the regional w:eastAsia is keyed above).
+    if (applied.lang !== undefined) requestKey!.push(['applied', applied.lang, applied.group, applied.route]);
+    if (segment.overflowPunctuationBidiLanguage !== undefined) requestKey!.push(['bidi', segment.overflowPunctuationBidiLanguage]);
+  } else if (request && (request.language !== undefined || request.complexScriptLanguage !== undefined
+    || request.scriptClassLanguage !== undefined || request.canvasEastAsiaLanguage !== undefined)) {
+    const language = languageKeyPart(request);
+    if (language !== undefined) requestKey!.push(language);
+  }
+  const key: unknown[] = [
+    requestKey,
     segment.bold,
     segment.italic,
     calcEffectiveFontPx(segment, 1),
     segment.fontFamily,
-    segment.fontRoute ? [segment.fontRoute.familyList, segment.fontRoute.scope] : null,
+    // The route identity includes its language (CanvasFontRoute.lang): pieces
+    // painted in different language states never merge, and a merged probe
+    // shapes through the route both were acquired with. The key of a route
+    // without a language is unchanged.
+    segment.fontRoute ? segment.fontRoute.lang === undefined
+      ? [segment.fontRoute.familyList, segment.fontRoute.scope]
+      : [segment.fontRoute.familyList, segment.fontRoute.scope, segment.fontRoute.lang] : null,
     segment.charScale ?? 1,
     segment.charSpacing ?? 0,
     segment.fitTextPerGapPx ?? null,
@@ -176,21 +203,88 @@ function compatibleTextKey(segment: LayoutTextSeg): string {
     // adjacent runs with identical fonts remain two cells, so their source-run
     // boundary is semantic rather than a shaping-only seam.
     segment.tateChuYoko ? (segment.sourceRunIndex ?? null) : null,
-    // Ruby belongs to its authored base run. Extending that base across a run
-    // seam would change the annotation's ownership during the intrinsic probe.
-    segment.ruby ? [
-      segment.sourceRunIndex ?? null,
-      segment.ruby.text,
-      segment.ruby.fontSizePt,
-      segment.ruby.hpsRaisePt ?? null,
-    ] : null,
     segment.verticalRun ?? false,
-  ]);
+  ];
+  // Per-range width-balance corrections (text crossing language ranges);
+  // absent, and keyed as before, without languages.
+  if (segment.widthBalanceSpaceAdjustmentParts) {
+    key.push(segment.widthBalanceSpaceAdjustmentParts.map((part) => [part.end, part.adjustmentPt]));
+  }
+  return JSON.stringify(key);
 }
 
-function compatibleText(left: LayoutTextSeg, right: LayoutTextSeg): boolean {
-  return (left.textLayoutService?.fingerprint ?? null) === (right.textLayoutService?.fingerprint ?? null)
-    && compatibleTextKey(left) === compatibleTextKey(right);
+/**
+ * The one applied Canvas language state of a piece naming §17.3.2.20
+ * languages, as the text service shapes it: every span in `lang` (undefined:
+ * withheld alike, by a scoped substitute route or by the named-family
+ * oracle), through one slot group and route where a language is admitted.
+ * Its regional w:eastAsia and raw w:bidi (the inputs of the face selection
+ * and punctuation layout rules) are uniform over the piece. Undefined for a
+ * piece without one such state, and for text naming no language beyond the
+ * regional w:eastAsia (all text of a document without languages), which
+ * keeps its raw key and takes no shaping call here.
+ *
+ * Pieces of one applied state merge whatever raw languages they name: the
+ * merged probe shapes in that state (appliedStateRequest), as paint draws
+ * each piece, so a language seam that changes nothing Canvas shapes changes
+ * no intrinsic width.
+ */
+type AppliedLanguageState = Readonly<{ lang: string | undefined; group: string | null; route: string | null }>;
+
+function appliedLanguageState(segment: LayoutTextSeg): AppliedLanguageState | undefined {
+  const request = segment.textShapeRequest;
+  const service = segment.textLayoutService;
+  if (!request || !service) return undefined;
+  // (Field reads first: text without languages calls nothing here.)
+  if (request.languageRanges === undefined && request.canvasLanguagePin?.parts === undefined
+    && ((request.language === undefined && request.complexScriptLanguage === undefined
+      && request.scriptClassLanguage === undefined && request.canvasEastAsiaLanguage === undefined)
+      || languageKeyPart(request) === undefined)) return undefined;
+  const offset = request.substituteContext?.offset ?? 0;
+  const end = offset + segment.text.length;
+  if (request.languageRanges) {
+    for (let index = languageRangeIndex(request.languageRanges, offset); index < request.languageRanges.length; index += 1) {
+      const range = request.languageRanges[index]!;
+      if (range.eastAsiaLanguage !== request.eastAsiaLanguage) return undefined;
+      if (range.end >= end) break;
+    }
+  }
+  if (segment.languageRanges) {
+    for (let index = languageRangeIndex(segment.languageRanges, offset); index < segment.languageRanges.length; index += 1) {
+      const range = segment.languageRanges[index]!;
+      if (range.langEastAsia !== segment.eastAsiaLanguage
+        || range.langBidi !== segment.overflowPunctuationBidiLanguage) return undefined;
+      if (range.end >= end) break;
+    }
+  }
+  const spans = service.shape({ ...request, measure: false, clusterGeometry: false }).spans;
+  const lang = spans[0]?.fontRoute.lang;
+  let group: string | null = null;
+  let route: string | null = null;
+  for (const span of spans) {
+    if (span.fontRoute.lang !== lang) return undefined;
+    if (lang === undefined) continue;
+    const spanGroup = languageSlotGroup(span.script);
+    if ((group !== null && group !== spanGroup) || (route !== null && route !== span.font.route.fingerprint)) return undefined;
+    group = spanGroup;
+    route = span.font.route.fingerprint;
+  }
+  return { lang, group, route };
+}
+
+/** `request` (of a merged probe of pieces in the one applied `state`) shaped
+ * in that state alone: no raw Canvas language, language range or retained
+ * decision, the regional w:eastAsia kept as a face-selection input; an
+ * admitted language is retained as the decision of its slot group and route. */
+function appliedStateRequest(request: TextShapeRequest, state: AppliedLanguageState): TextShapeRequest {
+  return {
+    ...request,
+    language: undefined, complexScriptLanguage: undefined, scriptClassLanguage: undefined,
+    canvasEastAsiaLanguage: request.eastAsiaLanguage !== undefined ? null : undefined,
+    languageRanges: undefined, faceText: undefined,
+    canvasLanguagePin: state.lang !== undefined
+      ? { group: state.group as CanvasLanguagePin['group'], route: state.route!, lang: state.lang } : undefined,
+  };
 }
 
 /** Kerned pieces of one run text keep that run's context when joined, so a
@@ -211,13 +305,23 @@ function mergeCompatibleTextSegments(
   const merged: LayoutSeg[] = [];
   let activeBreakOffsets: number[] | undefined;
   let activeOptionalBreaks: NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number][] | undefined;
+  // The key and applied language state of the last merged entry: those of
+  // its first piece, which every piece merged into it shares (a merged
+  // probe is never keyed again).
+  let previousKey: string | undefined;
+  let previousState: AppliedLanguageState | undefined;
   for (const segment of segments) {
     const previous = merged.at(-1);
+    const state = 'text' in segment ? appliedLanguageState(segment) : undefined;
+    const key = 'text' in segment ? compatibleTextKey(segment, state) : undefined;
     if (
       previous
       && 'text' in previous
       && 'text' in segment
       && sameNativeLevelUnit(previous, segment)
+      // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell's pieces are its own; joining
+      // one with its neighbour would move text into or out of the cell.
+      && !rubyCellOf(previous) && !rubyCellOf(segment)
       && !previous.optionalHyphen && !segment.optionalHyphen
       // Keep a conditional endpoint's following protected seam addressable
       // for the same eligibility predicate consumed by actual line breaking.
@@ -225,6 +329,19 @@ function mergeCompatibleTextSegments(
       // A compound grapheme owns one shape/paint unit; extending it here
       // would lose that proof when the shaper rejects a multi-grapheme probe.
       && !previous.semanticSlotSpans && !segment.semanticSlotSpans
+      // A piece crossing §17.3.2.20 language ranges keeps its own request:
+      // the ranges and retained decisions are offsets in its run context
+      // (TextShapeRequest.languageRanges), which a merged probe replaces.
+      // So does a piece retaining several language decisions (one per
+      // applied-language stretch, CanvasLanguagePin.parts, offsets in its run
+      // context): a merged probe keeps the first request, whose decisions
+      // would stand for the other piece's text. A piece in one applied
+      // language state (appliedLanguageState) has no such offsets to keep:
+      // its merged probe shapes in that state.
+      && (previousState !== undefined
+        || (!previous.textShapeRequest?.languageRanges && !previous.textShapeRequest?.canvasLanguagePin?.parts))
+      && (state !== undefined
+        || (!segment.textShapeRequest?.languageRanges && !segment.textShapeRequest?.canvasLanguagePin?.parts))
       // A WORD_EAST_ASIAN_AUTO_SPACE seam owns its gap.
       && segment.autoSpaceBeforePt === undefined
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
@@ -253,7 +370,8 @@ function mergeCompatibleTextSegments(
       && !(segment.textShapeRequest?.kerning === true
         && (previous.sourceRunIndex !== segment.sourceRunIndex
           || previous.sourceTextSequence !== segment.sourceTextSequence))
-      && compatibleText(previous, segment)
+      && (previous.textLayoutService?.fingerprint ?? null) === (segment.textLayoutService?.fingerprint ?? null)
+      && previousKey === key
       // Included and excluded spans depend on the full run. Losing a Latin
       // base can turn its attached Arabic mark into standalone proof; losing
       // Arabic proof can exclude following digits. Keep contiguous ranges in
@@ -301,14 +419,20 @@ function mergeCompatibleTextSegments(
           ? punctuationCompressions
           : undefined,
         textShapeRequest: previous.textShapeRequest
-          ? { ...previous.textShapeRequest, text,
+          ? { ...(previousState || state
+              ? appliedStateRequest(previous.textShapeRequest, (previousState ?? state)!) : previous.textShapeRequest), text,
               substituteContext: previous.substituteScope !== undefined || segment.substituteScope !== undefined
                 || (previous.textShapeRequest.kerning === true && contiguousContext(previous, segment))
                 ? previous.textShapeRequest.substituteContext : { text, offset: 0 } }
           : undefined,
+        // Uniform over both pieces (appliedLanguageState): the punctuation
+        // inputs are the merged piece's own fields.
+        ...(previousState || state ? { languageRanges: undefined } : {}),
       };
       continue;
     }
+    previousKey = key;
+    previousState = state;
     if (activeBreakOffsets) Object.freeze(activeBreakOffsets);
     if (activeOptionalBreaks) Object.freeze(activeOptionalBreaks);
     activeOptionalBreaks = 'text' in segment && segment.optionalHyphenBreaks
@@ -448,24 +572,28 @@ function measureTextRange(
             ...graphemeClusterOffsets(text),
             text.length,
           ])].sort((a, b) => a - b);
-      const ranges = shapedClusters?.map((cluster) => ({
-        start: cluster.range.start,
-        end: cluster.range.end,
-        naturalWidthPt: segAdvanceWidth(
-          {
-            ...candidate,
-            text: text.slice(cluster.range.start, cluster.range.end),
-            punctuationCompressions: slicedPunctuationCompressions(
-              candidate,
-              cluster.range.start,
-              cluster.range.end,
-            ),
-          },
-          cluster.advancePt,
-          characterGrid,
-          1,
-        ),
-      })) ?? boundaries!.slice(0, -1).map((clusterStart, index) => {
+      const ranges = shapedClusters?.map((cluster) => {
+        const piece = {
+          ...candidate,
+          text: text.slice(cluster.range.start, cluster.range.end),
+          punctuationCompressions: slicedPunctuationCompressions(
+            candidate,
+            cluster.range.start,
+            cluster.range.end,
+          ),
+        };
+        // Per-range width-balance corrections (text crossing language
+        // ranges) are read at the cluster's own run-context offset.
+        if (candidate.widthBalanceSpaceAdjustmentParts && candidate.textShapeRequest) {
+          piece.textShapeRequest = sliceTextShapeRequest(
+            candidate.textShapeRequest, cluster.range.start, cluster.range.end);
+        }
+        return {
+          start: cluster.range.start,
+          end: cluster.range.end,
+          naturalWidthPt: segAdvanceWidth(piece, cluster.advancePt, characterGrid, 1),
+        };
+      }) ?? boundaries!.slice(0, -1).map((clusterStart, index) => {
         const clusterEnd = boundaries![index + 1]!;
         const cluster = {
           ...candidate,
@@ -579,6 +707,9 @@ function visitTextAtomWidths(
   for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
     const segment = segments[segmentIndex];
     if (!('text' in segment) || segment.text.length === 0) continue;
+    // A ruby cell is one atom, measured where it is laid out
+    // (measureParagraphIntrinsicWidths).
+    if (rubyCellOf(segment)) continue;
     const pieces: Array<{ segment: LayoutTextSeg; start: number; end: number }> = [];
     let joinedText = '';
     const append = (piece: LayoutTextSeg): void => {
@@ -589,7 +720,7 @@ function visitTextAtomWidths(
     append(segment);
     while (segmentIndex + 1 < segments.length) {
       const following = segments[segmentIndex + 1];
-      if (!('text' in following) || following.joinPrev !== true) break;
+      if (!('text' in following) || following.joinPrev !== true || rubyCellOf(following)) break;
       append(following);
       segmentIndex += 1;
     }
@@ -753,6 +884,9 @@ export function measureParagraphIntrinsicWidths(
     false,
     undefined,
     context.cjkClosingMarkHang,
+    undefined,
+    undefined,
+    layoutLimitScaleOf(environment.layoutServices),
   );
   const oppositeIndentPt = context.baseRtl
     ? context.physicalIndentLeftPt
@@ -781,8 +915,17 @@ export function measureParagraphIntrinsicWidths(
   for (const line of lines) {
     let penPt = 0;
     const lineWidthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
+    // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is indivisible, so its whole
+    // advance as laid out (every piece, its widening and its grid cells) is
+    // one atom. The unbounded layout above places every cell whole.
+    let rubyCell: ReturnType<typeof rubyCellOf>;
+    let rubyCellPt = 0;
     for (const segment of line.segments) {
       penPt += segment.measuredWidth;
+      const cell = 'text' in segment ? rubyCellOf(segment) : undefined;
+      rubyCellPt = cell && cell === rubyCell ? rubyCellPt + segment.measuredWidth : cell ? segment.measuredWidth : 0;
+      rubyCell = cell;
+      minimumAtomPt = Math.max(minimumAtomPt, rubyCellPt);
       if ('imagePath' in segment && !segment.anchor) {
         minimumAtomPt = Math.max(minimumAtomPt, segment.measuredWidth);
       } else if ('math' in segment) {
@@ -855,4 +998,35 @@ export function measureParagraphIntrinsicWidths(
     Math.max(0, minRightPt - minLeftPt + oppositeIndentPt),
   );
   return { minWidthPt, maxWidthPt };
+}
+
+/** The language component of {@link compatibleTextKey} for a piece without
+ * one applied language state (appliedLanguageState), undefined when the
+ * request names no effective Canvas language.
+ *
+ * A language seam inside a piece of text is no segment boundary
+ * (segment-builder.ts pushSegmentPiece): such a piece is one segment, which
+ * keeps its own request and merges here only in one applied state. For
+ * other neighbouring pieces the
+ * applied language enters through the route (CanvasFontRoute.lang) and the
+ * raw w:eastAsia tag
+ * beside this component, which holds the effective Canvas language of each
+ * axis (as scriptSlotLanguage selects it): w:val by its effective tag and not
+ * at all on a forced complex-script request, w:bidi by its effective tag, and
+ * the East Asian Canvas axis only where it differs from the w:eastAsia tag. */
+function languageKeyPart(request: TextShapeRequest): unknown[] | undefined {
+  const western = request.complexScript ? undefined : canvasLanguageTag(request.language);
+  const bidi = canvasLanguageTag(request.complexScriptLanguage);
+  const scriptClass = request.scriptClassLanguage;
+  // A forced complex-script request keeps the East Asian slot only through
+  // w:hint="eastAsia" (§17.3.2.26).
+  const eastAsiaCanvas = (!request.complexScript || request.fontHint === 'eastAsia') && scriptClass === undefined
+    && request.canvasEastAsiaLanguage !== undefined
+    && canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) !== canvasLanguageTag(request.eastAsiaLanguage)
+    ? canvasLanguageTag(request.canvasEastAsiaLanguage ?? undefined) ?? null : undefined;
+  if (western === undefined && bidi === undefined && scriptClass === undefined
+    && eastAsiaCanvas === undefined) return undefined;
+  return ['lang', western ?? null, bidi ?? null,
+    ...(scriptClass !== undefined ? [canvasLanguageTag(scriptClass) ?? ''] : []),
+    ...(eastAsiaCanvas !== undefined ? [['ea', eastAsiaCanvas]] : [])];
 }

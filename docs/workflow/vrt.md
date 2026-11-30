@@ -53,9 +53,14 @@ acceptance checks). Specs that need a private sample load it from
 
 Baselines are produced from a clean, detached worktree at the baseline
 revision. Snapshot mode rejects a dirty tracked checkout and writes a manifest
-binding the baseline to `VRT_BASELINE_REVISION`, the SHA-256 of each input and
-the exact page/sheet/slide set. The candidate run verifies that manifest and
+binding the baseline to `VRT_BASELINE_REVISION`, the SHA-256 of each input,
+the exact page/sheet/slide set and the browser locale every package
+Playwright config pins (`VRT_LOCALE`, default `en-US`; number separators and
+built-in date formats follow it). The candidate run verifies that manifest and
 reads the images from the baseline worktree named by `VRT_BASELINE_CHECKOUT`.
+A manifest without the locale, written by a harness that predates the field,
+is rejected: its capture locale is unknown. Regenerate that baseline through
+the [harness bootstrap](#harness-bootstrap).
 Use distinct ports so a candidate server can never satisfy the baseline run.
 
 The default commands include the public specimen corpus, so the baseline
@@ -158,7 +163,9 @@ when its `tests/visual/private-corpus.mjs` has no `routeSelfVrtInput`.
 For the one-time bootstrap, copy only the allowlisted VRT harness files listed in
 `tests/visual/private-corpus.mjs` (with `tests/visual/checked-read.mjs`) into the baseline worktree and set
 `VRT_ALLOW_HARNESS_CHANGES=1` for both the snapshot and the comparison run.
-Renderer and parser changes remain forbidden.
+Renderer and parser changes remain forbidden. A baseline revision older than
+the manifest's `locale` field needs this bootstrap: the copied harness and
+package Playwright configs pin and record the capture locale.
 
 ## Fidelity scores
 

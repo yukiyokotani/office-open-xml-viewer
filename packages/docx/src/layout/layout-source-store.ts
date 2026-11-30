@@ -21,6 +21,8 @@ import {
   reservedNoteSeparatorRole,
 } from './reserved-note-separators.js';
 import {
+  isAcquiredNoteSeparatorStoryRuns,
+  isNoteSeparatorMarkerRun,
   isSelectedNoteSeparatorInstance,
   selectedNoteSeparatorSource,
 } from './selected-note-separators.js';
@@ -132,6 +134,10 @@ export interface LayoutSourceStoreInput {
   readonly paintDescriptors: readonly PaintResourceDescriptor[];
   readonly hasPaginationFields: boolean;
   readonly requiresDomVerticalGlyphLayout: boolean;
+  /** Whether any text names a §17.3.2.20 run language (run-language-
+   * capability.ts). False: no run language is ever judged, so the text
+   * service keeps the measurer identity and work of untagged text. */
+  readonly carriesRunLanguage?: boolean;
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -212,16 +218,21 @@ function validateReservedNoteSeparatorRoles(
         ? role === 'separator' ? settings?.endnoteSeparator : settings?.endnoteContinuationSeparator
         : role === 'separator' ? settings?.footnoteSeparator : settings?.footnoteContinuationSeparator;
       const root = selectedNoteSeparatorSource(role, [], kind);
+      const count = definition?.paragraphCount;
+      const markerIndex = definition?.paragraph.path[0];
       if (!definition || definition.role !== role || sourceKey(definition.root) !== sourceKey(root)
-        || sourceKey(definition.paragraph) !== sourceKey({ ...root, path: [0] })
+        || !Number.isSafeInteger(count) || count! < 1 || definition.paragraph.path.length !== 1
+        || !Number.isSafeInteger(markerIndex) || markerIndex! < 0 || markerIndex! >= count!
+        || sourceKey(definition.paragraph) !== sourceKey({ ...root, path: [markerIndex!] })
         || (mode !== 'short' && mode !== 'full' && mode !== 'none')) {
         throw new TypeError(`Invalid note separator story definition: ${kind}:${role}`);
       }
       defined.add(sourceKey(root));
       const story = blocks.storyRoot(root);
       const paragraph = blocks.resolve(definition.paragraph);
-      if (story.length !== 1 || story[0] !== paragraph || paragraph.type !== 'paragraph'
-        || paragraph.runs.length !== 0) {
+      if (story.length !== count || story[markerIndex!] !== paragraph
+        || story.some((block) => block.type !== 'paragraph' || !isAcquiredNoteSeparatorStoryRuns(block.runs))
+        || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
         throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
       }
     }
@@ -643,6 +654,7 @@ function sealLayoutSourceStoreWithBody(
     imageMetadata: input.imageMetadata,
     hasPaginationFields: input.hasPaginationFields,
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
+    ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),

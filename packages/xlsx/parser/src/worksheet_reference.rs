@@ -3,11 +3,17 @@ use crate::{attr_bool, resolve_sheet_path, Row};
 use crate::{CellRange, CellValue, SharedString, SheetMeta, XlsxZip};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
-use ooxml_common::resource::{observe_hard_limit, HardResourceLimitKind};
+use ooxml_common::resource::{
+    observe_clamped_limit, HardResourceLimitKind, MAX_WASM_LIMIT_WITH_PROBE,
+};
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const MAX_REFERENCE_CELLS: usize = 1_000_000;
 pub(crate) const MAX_TOTAL_REFERENCE_CELLS: usize = 1_000_000;
+// Fixed contiguous wasm32 allocation bound for one value vector. Visibility
+// uses Vec<bool> separately and does not need this per-element bound.
+const MAX_DENSE_REFERENCE_CELLS: usize =
+    i32::MAX as usize / std::mem::size_of::<ReferencedCellValue>();
 const MAX_TOTAL_REFERENCE_STRING_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TOTAL_INDEXED_CELLS: usize = MAX_TOTAL_REFERENCE_CELLS;
 const MAX_TOTAL_INDEXED_STRING_BYTES: usize = MAX_TOTAL_REFERENCE_STRING_BYTES;
@@ -21,7 +27,26 @@ fn reference_limit(kind: HardResourceLimitKind, limit: usize, observed: usize) -
     if observed <= limit {
         return Some(());
     }
-    let _ = observe_hard_limit(kind, None, limit as u64, observed as u64);
+    let representation_limit = match kind {
+        HardResourceLimitKind::WorksheetReferenceRepresentationCells => {
+            MAX_DENSE_REFERENCE_CELLS as u64
+        }
+        // Index refusals report remaining capacity. Subtract the consumed
+        // budget from the representation ceiling as well.
+        HardResourceLimitKind::WorksheetReferenceIndexStringBytes => {
+            let total = kind.limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES);
+            MAX_WASM_LIMIT_WITH_PROBE - total.saturating_sub(limit) as u64
+        }
+        _ => MAX_WASM_LIMIT_WITH_PROBE,
+    };
+    let _ = observe_clamped_limit(
+        None,
+        kind,
+        None,
+        limit as u64,
+        observed as u64,
+        representation_limit,
+    );
     None
 }
 
@@ -92,7 +117,12 @@ pub(crate) struct WorksheetCellLookupBuilder {
 
 impl WorksheetCellLookupBuilder {
     pub(crate) fn bounded() -> Self {
-        Self::new(MAX_TOTAL_INDEXED_CELLS, MAX_TOTAL_INDEXED_STRING_BYTES)
+        Self::new(
+            HardResourceLimitKind::WorksheetReferenceIndexCells
+                .limit_usize(MAX_TOTAL_INDEXED_CELLS),
+            HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+                .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
+        )
     }
 
     pub(crate) fn new(max_cells: usize, max_string_bytes: usize) -> Self {
@@ -301,12 +331,20 @@ impl Default for WorksheetReferenceSession {
         Self {
             sheets: HashMap::new(),
             current_sheet: CurrentSheetLookupEntry::Unseeded,
-            remaining_cells: MAX_TOTAL_REFERENCE_CELLS,
-            remaining_string_bytes: MAX_TOTAL_REFERENCE_STRING_BYTES,
-            remaining_indexed_cells: MAX_TOTAL_INDEXED_CELLS,
-            remaining_indexed_string_bytes: MAX_TOTAL_INDEXED_STRING_BYTES,
-            remaining_physical_indexed_cells: MAX_TOTAL_INDEXED_CELLS,
-            remaining_physical_indexed_string_bytes: MAX_TOTAL_INDEXED_STRING_BYTES,
+            remaining_cells: HardResourceLimitKind::WorksheetReferenceCells
+                .limit_usize(MAX_TOTAL_REFERENCE_CELLS),
+            remaining_string_bytes: HardResourceLimitKind::WorksheetReferenceStringBytes
+                .limit_usize(MAX_TOTAL_REFERENCE_STRING_BYTES),
+            remaining_indexed_cells: HardResourceLimitKind::WorksheetReferenceIndexCells
+                .limit_usize(MAX_TOTAL_INDEXED_CELLS),
+            remaining_indexed_string_bytes:
+                HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+                    .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
+            remaining_physical_indexed_cells: HardResourceLimitKind::WorksheetReferenceIndexCells
+                .limit_usize(MAX_TOTAL_INDEXED_CELLS),
+            remaining_physical_indexed_string_bytes:
+                HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+                    .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
             chart_source_styles: Default::default(),
         }
     }
@@ -372,15 +410,32 @@ impl WorksheetReferenceSession {
         let total = reference_cell_count(range).unwrap_or(usize::MAX);
         reference_limit(
             HardResourceLimitKind::WorksheetReferenceCells,
-            MAX_REFERENCE_CELLS,
+            HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_REFERENCE_CELLS),
             total,
         )?;
         reference_limit(
             HardResourceLimitKind::WorksheetReferenceCells,
-            MAX_TOTAL_REFERENCE_CELLS,
-            (MAX_TOTAL_REFERENCE_CELLS - self.remaining_cells).saturating_add(total),
+            HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_TOTAL_REFERENCE_CELLS),
+            (HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_TOTAL_REFERENCE_CELLS)
+                - self.remaining_cells)
+                .saturating_add(total),
         )?;
         Some(total)
+    }
+
+    /// Reference cells this session may still resolve.
+    #[cfg(test)]
+    pub(crate) fn remaining_cells(&self) -> usize {
+        self.remaining_cells
+    }
+
+    /// A session with only `cells` reference cells left to resolve.
+    #[cfg(test)]
+    pub(crate) fn with_remaining_cells(cells: usize) -> Self {
+        Self {
+            remaining_cells: cells,
+            ..Self::default()
+        }
     }
 
     fn consume_result(&mut self, cell_count: usize, string_bytes: usize) {
@@ -731,7 +786,9 @@ fn extract_from_sparse_cells(
     range: &CellRange,
 ) -> Option<(Vec<ReferencedCellValue>, Vec<bool>)> {
     let total = reference_cell_count(range)?;
-    if total > MAX_REFERENCE_CELLS {
+    if total > HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_REFERENCE_CELLS)
+        || total > MAX_DENSE_REFERENCE_CELLS
+    {
         return None;
     }
     let col_count = (range.right - range.left + 1) as usize;
@@ -756,7 +813,7 @@ fn extract_visibility_from_sparse_cells(
     range: &CellRange,
 ) -> Option<Vec<bool>> {
     let total = reference_cell_count(range)?;
-    if total > MAX_REFERENCE_CELLS {
+    if total > HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_REFERENCE_CELLS) {
         return None;
     }
     let col_count = (range.right - range.left + 1) as usize;
@@ -777,14 +834,17 @@ pub(crate) fn extract_reference_cells(
     range: &CellRange,
     shared_strings: &[SharedString],
 ) -> Vec<ReferencedCellValue> {
-    if reference_cell_count(range).is_none_or(|total| total > MAX_REFERENCE_CELLS) {
+    if reference_cell_count(range).is_none_or(|total| {
+        total > HardResourceLimitKind::WorksheetReferenceCells.limit_usize(MAX_REFERENCE_CELLS)
+    }) {
         return Vec::new();
     }
     parse_worksheet_cells(
         sheet_xml,
         shared_strings,
-        MAX_TOTAL_INDEXED_CELLS,
-        MAX_TOTAL_INDEXED_STRING_BYTES,
+        HardResourceLimitKind::WorksheetReferenceIndexCells.limit_usize(MAX_TOTAL_INDEXED_CELLS),
+        HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+            .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
     )
     .as_ref()
     .and_then(|worksheet| extract_from_sparse_cells(worksheet, range))
@@ -917,6 +977,13 @@ fn resolve_worksheet_reference_projected(
     // even for oversized ranges or after earlier results exhausted the budget.
     let worksheet = session.sheets.get(sheet_name).and_then(Option::as_ref)?;
     let cell_count = session.reservable_cell_count(&range)?;
+    if include_values {
+        reference_limit(
+            HardResourceLimitKind::WorksheetReferenceRepresentationCells,
+            MAX_DENSE_REFERENCE_CELLS,
+            cell_count,
+        )?;
+    }
     // Count only resolved cells in the admitted range, without cloning strings
     // or scanning unrelated index entries. Both output budgets are admitted
     // before allocating the dense vectors or any duplicated string payload.
@@ -932,8 +999,11 @@ fn resolve_worksheet_reference_projected(
     }
     reference_limit(
         HardResourceLimitKind::WorksheetReferenceStringBytes,
-        MAX_TOTAL_REFERENCE_STRING_BYTES,
-        (MAX_TOTAL_REFERENCE_STRING_BYTES - session.remaining_string_bytes)
+        HardResourceLimitKind::WorksheetReferenceStringBytes
+            .limit_usize(MAX_TOTAL_REFERENCE_STRING_BYTES),
+        (HardResourceLimitKind::WorksheetReferenceStringBytes
+            .limit_usize(MAX_TOTAL_REFERENCE_STRING_BYTES)
+            - session.remaining_string_bytes)
             .saturating_add(string_bytes),
     )?;
     let (values, hidden) = if include_values {
@@ -1032,6 +1102,31 @@ mod tests {
     use crate::{parse_worksheet, CellRange, SharedString, SheetVisibility};
     use std::{fmt::Write as _, io::Write as _};
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn representation_clamp_for_remaining_index_string_bytes_is_not_scalable() {
+        use ooxml_common::resource::{OoxmlFormat, ResourceGovernor};
+
+        let kind = HardResourceLimitKind::WorksheetReferenceIndexStringBytes;
+        for (scale, scalable) in [(31, true), (32, false)] {
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Xlsx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
+            let _scope = governor.scope("parse-chart");
+            let remaining = kind.limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES) - 10;
+            report_index_limit((kind, remaining, remaining + 1));
+            let error = governor.first_error().unwrap();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], remaining);
+            assert_eq!(violation["scalable"], scalable, "scale {scale}");
+        }
+    }
 
     fn reduced_session(index_cells: usize, string_bytes: usize) -> WorksheetReferenceSession {
         WorksheetReferenceSession {

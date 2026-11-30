@@ -12,7 +12,7 @@ self.onmessage = (event: MessageEvent<DelimitedTextParseRequest>): void => {
     const policy = normalizeXlsxWorksheetPolicy({
       xlsxWorksheetLimits: request.worksheetPolicy?.worksheet,
     });
-    const { workbook, worksheet } = parseDelimitedWorksheet(request.data, request.options, policy);
+    const { workbook, worksheet } = parseDelimitedWorksheet(request.data, request.options, policy, request.internalLimitScale);
     const worksheetJson = new TextEncoder().encode(JSON.stringify(worksheet)).buffer as ArrayBuffer;
     const response: DelimitedTextParseResponse = {
       type: 'delimitedTextParsed',

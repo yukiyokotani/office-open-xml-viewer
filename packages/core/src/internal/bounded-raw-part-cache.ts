@@ -1,3 +1,8 @@
+import { scaleInternalLimit } from '../worker/resource-policy.js';
+import {
+  HARD_MAX_RAW_PART_CACHE_BYTES,
+  HARD_MAX_RAW_PART_CACHE_ENTRIES,
+} from '../worker/resource-policy.generated.js';
 import { BoundedAsyncLruCache } from './bounded-async-lru-cache.js';
 
 export interface BoundedRawPartCacheOptions {
@@ -25,6 +30,13 @@ export interface BoundedRawPartCacheUsage {
  */
 export class BoundedRawPartCache {
   readonly #cache: BoundedAsyncLruCache<string, Blob>;
+
+  static forPackage(internalLimitScale = 1): BoundedRawPartCache {
+    return new BoundedRawPartCache({
+      maxEntries: scaleInternalLimit(HARD_MAX_RAW_PART_CACHE_ENTRIES, internalLimitScale),
+      maxBytes: scaleInternalLimit(HARD_MAX_RAW_PART_CACHE_BYTES, internalLimitScale),
+    });
+  }
 
   constructor(options: BoundedRawPartCacheOptions) {
     this.#cache = new BoundedAsyncLruCache({

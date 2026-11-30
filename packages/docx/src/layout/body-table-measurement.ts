@@ -1,6 +1,9 @@
 import { FLOAT_OVERLAP_EPS } from '../float-layout.js';
 import { resolveFloatingTableBoxPt } from '../float-table-geometry.js';
-import { wordGridFramePreservesEmptyCarrierReference } from './table-compatibility.js';
+import {
+  WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT,
+  wordGridFramePreservesEmptyCarrierReference,
+} from './table-compatibility.js';
 import { frameWrapExclusionMode } from '../frame-geometry.js';
 import type { FramePr } from '../types.js';
 import type {
@@ -219,15 +222,11 @@ export function measureBodyTableEntry(
         }),
       }, acquisitionState);
     }
-    if (request.cursor) {
-      throw new Error('An upright physical table must remain atomic');
-    }
-    const physical = state.verticalPhys;
-    const tableWidthPt = retained.layout.columnWidthsPt.reduce((sum, width) => sum + width, 0);
-    if (
-      tableWidthPt > request.availableBlockExtentPt &&
-      request.availableBlockExtentPt < request.freshPageBlockExtentPt
-    ) {
+    const taken = takeUprightFlowFragment(
+      context, request, operations, retained, cursor,
+      cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0, acquisitionState,
+    );
+    if (taken.kind === 'fresh-flow-region') {
       return Object.freeze({
         layout: retained.layout,
         blockExtentPt: 0,
@@ -235,25 +234,13 @@ export function measureBodyTableEntry(
         requiresFreshFlowRegion: true,
       });
     }
-    const origin = uprightBlockPhysicalOrigin(
-      physical, request.location.cursorPt, tableWidthPt, retained.layout.advancePt,
-    );
-    const physicalLeftPt = origin.xPt;
-    const physicalTopPt = origin.yPt;
-    const upright = takeUprightTableFragment(context, request, operations, retained, {
-      xPt: physicalLeftPt,
-      yPt: physicalTopPt,
-    }, acquisitionState);
     return Object.freeze({
-      layout: upright,
-      blockExtentPt: tableWidthPt,
-      nextCursor: null,
-      placement: Object.freeze({
-        coordinateSpace: 'upright-physical' as const,
-        xPt: physicalLeftPt + upright.flowBounds.xPt,
-        yPt: physicalTopPt + upright.flowBounds.yPt,
-        sectionFlowOwnership: 'host-flow' as const,
-      }),
+      layout: taken.layout,
+      blockExtentPt: taken.blockExtentPt,
+      nextCursor: taken.nextCursor
+        ? Object.freeze({ kind: 'table' as const, cursor: taken.nextCursor })
+        : null,
+      placement: taken.placement,
     });
   }
   if (segments) {
@@ -307,11 +294,35 @@ function takeUprightTableFragment(
   translationPt: Readonly<{ xPt: number; yPt: number }>,
   owner: BodyAcquisitionState,
 ) {
+  const upright = takeUprightTableRows(
+    context, request, operations, retained, startTableFragmentCursor(), translationPt, owner,
+  );
+  if (!upright.fragment || upright.nextCursor || upright.requiresFreshPage) {
+    throw new Error('Upright table final-frame layout must remain atomic');
+  }
+  return upright.fragment;
+}
+
+/** Rows of a §17.6.20 upright physical table from `cursor`, laid out in the
+ * physical page frame and translated to `translationPt`. Without
+ * `bandHeightPt` every remaining row is taken (the atomic placement); with
+ * it, whole rows are taken while they fit that physical band, and a first
+ * row taller than the band is taken alone (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT). */
+function takeUprightTableRows(
+  context: BodyTableMeasurementContext,
+  request: BodyTableRequest,
+  operations: BodyTableMeasurementOperations,
+  retained: RetainedTableAcquisition,
+  cursor: TableCursor,
+  translationPt: Readonly<{ xPt: number; yPt: number }>,
+  owner: BodyAcquisitionState,
+  bandHeightPt?: number,
+) {
   const { dependencies, services, state } = context;
   const physical = state.verticalPhys;
   if (!physical) throw new Error('An upright table requires a vertical section');
   const tableWidthPt = retained.layout.columnWidthsPt.reduce((sum, width) => sum + width, 0);
-  const physicalBandHeightPt = Math.max(
+  const physicalBandHeightPt = bandHeightPt ?? Math.max(
     retained.layout.advancePt,
     physical.pageHeight - physical.marginTop - physical.marginBottom,
   );
@@ -323,7 +334,7 @@ function takeUprightTableFragment(
     heightPt: Math.max(0, physical.pageHeight - physical.marginTop - physical.marginBottom),
   };
   const physicalPage = { xPt: 0, yPt: 0, widthPt: physical.pageWidth, heightPt: physical.pageHeight };
-  const upright = takeTableFragment(retained, startTableFragmentCursor(), {
+  return takeTableFragment(retained, cursor, {
     availableHeightPt: physicalBandHeightPt,
     freshPageHeightPt: physicalBandHeightPt,
     placement: {
@@ -367,10 +378,128 @@ function takeUprightTableFragment(
       margin: physicalMargin,
     }, translationPt, owner),
   });
-  if (!upright.fragment || upright.nextCursor || upright.requiresFreshPage) {
-    throw new Error('Upright table final-frame layout must remain atomic');
+}
+
+type UprightFlowFragment =
+  | Readonly<{ kind: 'fresh-flow-region' }>
+  | Readonly<{
+      kind: 'fragment';
+      layout: ReturnType<typeof takeUprightTableFragment>;
+      blockExtentPt: number;
+      nextCursor: TableCursor | null;
+      placement: Readonly<{
+        coordinateSpace: 'upright-physical';
+        xPt: number;
+        yPt: number;
+        sectionFlowOwnership: 'host-flow';
+      }>;
+    }>;
+
+/**
+ * An in-flow upright table, or an ordinary owner segment of one, at the
+ * request cursor: one fragment whose physical width is its block advance.
+ *
+ * WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT, in a one-column section: the rows are
+ * placed down the physical band from the column top. When the remaining rows
+ * do not fit that band and content precedes the table (`atStart`) on the
+ * page, it starts the next page; otherwise whole rows fill the band and the
+ * rest continues on the next page, a first row taller than the band alone.
+ * A table of a multi-column section is never split, so it stays one atomic
+ * fragment. Too wide for the block extent left, it starts a fresh region.
+ */
+function takeUprightFlowFragment(
+  context: BodyTableMeasurementContext,
+  request: BodyTableRequest,
+  operations: BodyTableMeasurementOperations,
+  retained: RetainedTableAcquisition,
+  cursor: TableCursor,
+  atStart: boolean,
+  owner: BodyAcquisitionState,
+): UprightFlowFragment {
+  void WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT;
+  const physical = context.state.verticalPhys;
+  if (!physical) throw new Error('An upright table requires a vertical section');
+  const tableWidthPt = retained.layout.columnWidthsPt.reduce((sum, width) => sum + width, 0);
+  if (
+    tableWidthPt > request.availableBlockExtentPt &&
+    request.availableBlockExtentPt < request.freshPageBlockExtentPt
+  ) {
+    return Object.freeze({ kind: 'fresh-flow-region' as const });
   }
-  return upright.fragment;
+  const paginates = request.location.section.columns.length <= 1;
+  if (!paginates && (cursor.rowIndex !== 0 || cursor.rowFragmentIndex !== 0 || cursor.cells.length !== 0)) {
+    throw new Error('An upright physical table must remain atomic');
+  }
+  const bandHeightPt = paginates ? Math.max(0, request.availableInlineExtentPt) : undefined;
+  // Content precedes the table on its page: it occupies the page and has
+  // taken block extent, so the next page offers more. Both facts are
+  // required, so a table that moves always reaches a page it can start. A
+  // table after a keepNext paragraph splits where it is instead (library
+  // scope of WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT): moving it would leave that paragraph
+  // behind, and the keep-with-next look-ahead charges the table only the
+  // block extent of its first fragment (uprightTableFlowExtents).
+  const followsContent = request.pageHasContent === true
+    && request.followsKeepWithNext !== true
+    && request.availableBlockExtentPt < request.freshPageBlockExtentPt;
+  // The physical origin of a counter-clockwise frame depends on the taken
+  // extent (its block ends at the column's physical bottom): take the rows at
+  // the origin of the extent they are expected to take, and once more at the
+  // origin of the extent they took when the two differ. The other frames
+  // place the origin independently of the extent.
+  let expectedAdvancePt = retained.layout.advancePt;
+  for (let attempt = 0; ; attempt += 1) {
+    const origin = uprightBlockPhysicalOrigin(
+      physical, request.location.cursorPt, tableWidthPt, expectedAdvancePt,
+    );
+    let taken = takeUprightTableRows(
+      context, request, operations, retained, cursor, origin, owner, bandHeightPt,
+    );
+    // A fragment must take a body row past the cursor: header rows alone
+    // would repeat on every continuation without progress.
+    let headerCount = 0;
+    while (retained.input.rows[headerCount]?.repeatedHeader === true) headerCount += 1;
+    const next = taken.nextCursor;
+    const takesBodyRow = next === null || (next.rowIndex > headerCount && (
+      next.rowIndex > cursor.rowIndex
+      || (next.rowIndex === cursor.rowIndex && next.rowFragmentIndex > cursor.rowFragmentIndex)
+    ));
+    if (!taken.fragment || taken.requiresFreshPage || !takesBodyRow) {
+      if (followsContent) return Object.freeze({ kind: 'fresh-flow-region' as const });
+      // No body row fits even a band the table starts (a repeated header
+      // block that, with the next body row, overflows the band): the
+      // remaining rows are taken whole and overflow it, as every upright
+      // table was before rows were fitted.
+      taken = takeUprightTableRows(context, request, operations, retained, cursor, origin, owner);
+      if (!taken.fragment || taken.requiresFreshPage || taken.nextCursor) {
+        throw new Error('Upright table final-frame layout must remain atomic');
+      }
+    }
+    if (taken.nextCursor && atStart && followsContent) {
+      return Object.freeze({ kind: 'fresh-flow-region' as const });
+    }
+    const fragment = taken.fragment;
+    if (fragment.advancePt !== expectedAdvancePt && attempt === 0) {
+      const moved = uprightBlockPhysicalOrigin(
+        physical, request.location.cursorPt, tableWidthPt, fragment.advancePt,
+      );
+      if (moved.xPt !== origin.xPt || moved.yPt !== origin.yPt) {
+        expectedAdvancePt = fragment.advancePt;
+        continue;
+      }
+    }
+    return Object.freeze({
+      kind: 'fragment' as const,
+      layout: fragment,
+      blockExtentPt: tableWidthPt,
+      nextCursor: taken.nextCursor,
+      placement: Object.freeze({
+        coordinateSpace: 'upright-physical' as const,
+        xPt: origin.xPt + fragment.flowBounds.xPt,
+        yPt: origin.yPt + fragment.flowBounds.yPt,
+        sectionFlowOwnership: 'host-flow' as const,
+      }),
+    });
+  }
 }
 
 type InFlowTableFragment =
@@ -1528,13 +1657,15 @@ function measureOwnerHost(
 
 /**
  * A §17.6.20 vertical section consumes the same owner-run projection over its
- * upright physical table (library policy). Every segment stays
- * atomic, as every upright table does, so no header row ever repeats:
- * - an ordinary segment is an upright block of its own at the flow position,
- *   advancing the vertical flow by its physical grid width, at the same
- *   physical origin an unsegmented upright table takes in the section's own
- *   frame (uprightBlockPhysicalOrigin);
- * - a host resolves its carrier in the upright physical page frame — the
+ * upright physical table (library policy):
+ * - an ordinary segment is an upright table of its own rows at the flow
+ *   position (takeUprightFlowFragment), advancing the vertical flow by its
+ *   physical grid width, at the same physical origin an unsegmented upright
+ *   table takes in the section's own frame (uprightBlockPhysicalOrigin). In a
+ *   one-column section its rows paginate like that table's and a
+ *   continuation repeats the source table's header rows; in a multi-column
+ *   section it stays atomic;
+ * - a host stays atomic. It resolves its carrier in the upright physical page frame — the
  *   frame this path already gives nested floating tables: physical page and
  *   margin, a text anchor's horizontal band is the physical margin box and its
  *   vertical band starts at the physical top of the current column
@@ -1560,9 +1691,9 @@ function measureUprightOwnerSegment(
   if (!physical) throw new Error('An upright owner segment requires a vertical section');
   const { retained, segments, cursor } = owner;
   const segment = ownerSegmentAt(segments, cursor.rowIndex);
-  if (cursor.rowIndex !== segment.rowStart || cursor.rowFragmentIndex !== 0 || cursor.cells.length !== 0) {
-    throw new Error('An upright owner segment must remain atomic');
-  }
+  const atSegmentStart = cursor.rowIndex === segment.rowStart
+    && cursor.rowFragmentIndex === 0
+    && cursor.cells.length === 0;
   const nextCursor = segment.rowEnd < retained.input.rows.length
     ? owner.continuation(
         Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) }),
@@ -1571,41 +1702,51 @@ function measureUprightOwnerSegment(
     : null;
   const gridWidthPt = retained.input.columnWidthsPt.reduce((sum, width) => sum + width, 0);
   if (!segment.carrier) {
+    // An ordinary segment is placed as an upright table of its own rows
+    // (takeUprightFlowFragment). A fragment that resumes inside the segment,
+    // or whose segment start moved to a new region, continues the source
+    // table and repeats its leading header rows, as in the horizontal
+    // owner-segmented path (measureOwnerSegmentedTable).
+    // A multi-column section never splits the table, so its segments stay
+    // atomic and repeat no header row.
+    const paginates = request.location.section.columns.length <= 1;
+    const continuesSource = paginates
+      && (!atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region');
+    const leadingRows = continuesSource ? ownerSegmentHeaderPrefix(retained.input, segment) : [];
+    const shift = segment.rowStart - leadingRows.length;
     const local = ownerSegmentAcquisition(
-      retained, segment, [], request.availableInlineExtentPt, services,
+      retained, segment, leadingRows, request.availableInlineExtentPt, services,
     );
-    if (gridWidthPt > request.availableBlockExtentPt
-      && request.availableBlockExtentPt < request.freshPageBlockExtentPt) {
+    const taken = takeUprightFlowFragment(
+      context, request, operations, local,
+      Object.freeze({ ...cursor, rowIndex: cursor.rowIndex - shift }),
+      atSegmentStart, acquisitionOwner,
+    );
+    if (taken.kind === 'fresh-flow-region') {
       return Object.freeze({
         layout: local.layout,
         blockExtentPt: 0,
         nextCursor: owner.continuation(
           cursor,
-          segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
+          atSegmentStart && segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
         ),
         requiresFreshFlowRegion: true,
       });
     }
-    const origin = uprightBlockPhysicalOrigin(
-      physical, request.location.cursorPt, gridWidthPt, local.layout.advancePt,
-    );
-    const physicalLeftPt = origin.xPt;
-    const physicalTopPt = origin.yPt;
-    const layout = takeUprightTableFragment(context, request, operations, local, {
-      xPt: physicalLeftPt,
-      yPt: physicalTopPt,
-    }, acquisitionOwner);
     return Object.freeze({
-      layout,
-      blockExtentPt: gridWidthPt,
-      nextCursor,
-      placement: Object.freeze({
-        coordinateSpace: 'upright-physical' as const,
-        xPt: physicalLeftPt + layout.flowBounds.xPt,
-        yPt: physicalTopPt + layout.flowBounds.yPt,
-        sectionFlowOwnership: 'host-flow' as const,
-      }),
+      layout: taken.layout,
+      blockExtentPt: taken.blockExtentPt,
+      nextCursor: taken.nextCursor
+        ? owner.continuation(
+            Object.freeze({ ...taken.nextCursor, rowIndex: taken.nextCursor.rowIndex + shift }),
+            {},
+          )
+        : nextCursor,
+      placement: taken.placement,
     });
+  }
+  if (!atSegmentStart) {
+    throw new Error('An upright owner host must remain atomic');
   }
   const framePr = segment.carrier.framePr;
   const local = ownerSegmentAcquisition(
@@ -1730,5 +1871,25 @@ export function ownerSegmentedFlowExtents(
   return Object.freeze({
     fullExtentPt: extents.reduce((sum, extent) => sum + extent.advancePt, 0),
     leadContentExtentPt: extents[0]?.leadPt ?? 0,
+  });
+}
+
+/**
+ * Keep-with-next look-ahead extent of a §17.6.20 upright table along the
+ * section's block axis (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT), the same charge measurement makes
+ * (takeUprightFlowFragment, measureUprightOwnerSegment): an ordinary run of
+ * rows advances the flow by its physical width, a cell-owner host by 0.
+ */
+export function uprightTableFlowExtents(
+  retained: RetainedTableAcquisition,
+): Readonly<{ fullExtentPt: number; leadContentExtentPt: number }> {
+  const widthPt = retained.layout.columnWidthsPt.reduce((sum, width) => sum + width, 0);
+  const segments = tableOwnerSegments(retained.input);
+  if (!segments) return Object.freeze({ fullExtentPt: widthPt, leadContentExtentPt: widthPt });
+  const gridWidthPt = retained.input.columnWidthsPt.reduce((sum, width) => sum + width, 0);
+  const extents = segments.map((segment) => (segment.kind === 'host' ? 0 : gridWidthPt));
+  return Object.freeze({
+    fullExtentPt: extents.reduce((sum, extent) => sum + extent, 0),
+    leadContentExtentPt: extents[0] ?? 0,
   });
 }

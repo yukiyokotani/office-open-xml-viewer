@@ -1,4 +1,5 @@
 import { pptxPartFailureLog } from './part-failures.js';
+import type { TableExtents } from './table-hit-extents';
 import { vi } from 'vitest';
 import type { PptxPresentation, PresentSlideOptions, RenderSlideOptions, RenderSlideToBitmapOptions } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
@@ -574,6 +575,43 @@ export class FakePptxEngine {
       await this._layoutDeferred;
     }
     if (this._layoutFailure !== undefined) throw this._layoutFailure;
+  }
+  /** The viewers' render path (viewerRenders): the public methods here; a
+   *  render hands `onExtents` the extents `tableExtentsFor` gives. */
+  _renderSlide(
+    canvas: unknown, slide: number, opts: RenderSlideOptions,
+    onExtents?: (extents: TableExtents) => void,
+  ): Promise<void> {
+    const render = this.renderSlide(canvas, slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then(() => onExtents(extents)) : render;
+  }
+  _renderSlideToBitmap(
+    slide: number, opts: RenderSlideToBitmapOptions,
+    onExtents?: (bitmap: ImageBitmap, extents: TableExtents) => void,
+  ): Promise<ImageBitmap> {
+    const render = this.renderSlideToBitmap(slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then((bitmap) => { onExtents(bitmap, extents); return bitmap; }) : render;
+  }
+  _presentSlide(canvas: unknown, slide: number, opts: PresentSlideOptions, _publish: boolean): Promise<PresentationHandle> {
+    return this.presentSlide(canvas, slide, opts);
+  }
+  /** Table extents a render of `slide` attaches to its result (bitmap or
+   *  canvas), as the real presentation does (table-hit-extents.ts). */
+  tableExtentsFor?: (slide: number) => TableExtents | undefined;
+  /** The extents each viewer hit test passed (elementContextAtRender). */
+  readonly elementContextExtents: (TableExtents | undefined)[] = [];
+  /** The viewers' hit-test path: records the extents, then answers like
+   *  getElementContextAt (which tests may replace). */
+  _elementContextAt(
+    slideIndex: number,
+    point: PptxSlidePoint,
+    options: PptxElementContextOptions,
+    tableExtents: TableExtents | undefined,
+  ): Promise<PptxElementContext | null> {
+    this.elementContextExtents.push(tableExtents);
+    return this.getElementContextAt(slideIndex, point, options);
   }
   getElementContextAt(
     slideIndex: number,

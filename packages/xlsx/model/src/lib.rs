@@ -914,6 +914,9 @@ pub struct ShapeAnchor {
 pub struct ShapeInfo {
     /// Document-order byte position of this leaf in the drawing part.
     pub z_order: u64,
+    /// Authored as `xdr:cxnSp` (§20.5.2.13), even with custom geometry.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_connector: bool,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -2233,6 +2236,9 @@ pub struct NumFmt {
     /// emitted by the SpreadsheetML parser) means no section divides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub section_divisors: Vec<f64>,
+    /// Internal locale metadata for separators, in numeric section order.
+    #[serde(rename = "__sectionLocales", skip_serializing_if = "Vec::is_empty")]
+    pub section_locales: Vec<Option<String>>,
 }
 
 #[derive(Debug, Serialize)]

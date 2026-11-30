@@ -1,10 +1,12 @@
 import { compatOf } from '../layout/compat-profile.js';
+import { rubyCellOf } from './ruby-cell.js';
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-budget.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
 import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
 import { fitsLineWidth } from './fit-search.js';
+import { segmentPunctuationRange } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
@@ -43,7 +45,7 @@ export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, contex
 
 function ordinary(segment: LayoutSeg | undefined, runs: readonly ParagraphLayoutSource['runs'][number][]): segment is LayoutTextSeg {
   if (!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
-    || segment.metricOnly || segment.verticalRun || segment.ruby || segment.rubyPiece || segment.tateChuYoko
+    || segment.metricOnly || segment.verticalRun || rubyCellOf(segment) || segment.tateChuYoko
     || segment.optionalHyphen || segment.optionalHyphenGlyph || segment.optionalHyphenWord
     || segment.optionalHyphenBreaks?.length || segment.noBreakRanges?.length
     || segment.fitTextRegionIndex !== undefined || segment.fitTextPerGapPx !== undefined
@@ -67,7 +69,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   if (runs.some(run => {
     if (run.type !== 'text') return true;
     const source: ParagraphTextBearingRun = run;
-    return source.ruby || source.optionalHyphen || source.noteRef || source.fitTextVal != null
+    return source.ruby || source.rubyBaseContinuation || source.optionalHyphen || source.noteRef || source.fitTextVal != null
       || source.noBreakRanges?.length || source.noBreakBefore || source.noBreakAfter
       || source.eastAsianVert || source.allCaps || source.smallCaps || /[\p{Cc}\p{Cf}]/u.test(run.text);
   })) return;
@@ -75,8 +77,11 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
     if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
-    const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
-    if (language != null && language !== 'ja-jp') continue;
+    const ranged = segment.languageRanges !== undefined;
+    if (!ranged) {
+      const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
+      if (language != null && language !== 'ja-jp') continue;
+    }
     const ranges: Array<{ start: number; end: number }> = [], pairs: string[] = [];
     let compressionIndex = 0;
     for (let start = 0; start < segment.text.length; start++) {
@@ -98,6 +103,12 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
       while (compressionIndex < (segment.punctuationCompressions?.length ?? 0)
         && segment.punctuationCompressions![compressionIndex]!.end < start + 1) compressionIndex++;
       if (!isClosingPair(pair) || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
+      // The first mark owns the adjustment: its own range's w:eastAsia is
+      // the eligibility input, whatever language the follower carries.
+      if (ranged) {
+        const language = segmentPunctuationRange(segment, start)?.langEastAsia?.toLowerCase();
+        if (language != null && language !== 'ja-jp') continue;
+      }
       ranges.push({ start, end: start + 1 }); pairs.push(pair);
     }
     if (ranges.length) groups.push({ segment, ranges, pairs });
@@ -200,16 +211,34 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
         || !span.font.resourceIdentity?.startsWith('office-local:')) continue;
       const face = plans[i]!.faces![spanIndex]!.find(f => f.resolvedFamily === span.font.resolvedFamily
         && f.weight === span.font.weight && f.style === span.font.style);
-      if (!face?.coverageProbeFamily || !service.ownsGlyphs({ text: pair + '一', weight: span.font.weight,
-        style: span.font.style, coverageProbeFamily: face.coverageProbeFamily })
+      // Both proofs certify the text in the language of the route it is
+      // measured and painted through (the probe family is no route).
+      if (!face?.coverageProbeFamily || !service.ownsGlyphs(span.fontRoute.lang === undefined
+        ? { text: pair + '一', weight: span.font.weight, style: span.font.style,
+          coverageProbeFamily: face.coverageProbeFamily }
+        : { text: pair + '一', weight: span.font.weight, style: span.font.style,
+          coverageProbeFamily: face.coverageProbeFamily, lang: span.fontRoute.lang })
         || !service.sameGlyphRaster({ text: pair + '一', route: span.fontRoute, faceFamily: face.resolvedFamily,
           weight: span.font.weight, style: span.font.style })) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
-      const a = acquire(sliceTextShapeRequest(request, range.start, range.end));
-      const c = acquire({ ...independentTextShapeRequest(request, '一'), fontHint: 'eastAsia' });
-      const p = acquire(range.end < request.text.length ? sliceTextShapeRequest(request, range.start, range.end + 1)
-        : independentTextShapeRequest(request, pair));
-      const b = acquire(independentTextShapeRequest(request, pair[1]!));
+      const first = sliceTextShapeRequest(request, range.start, range.end);
+      // First owner: the cell, pair and follower probes all stand in for the
+      // first mark's allocation and are shaped in the language state of the
+      // range holding that mark (a seam between the marks or after them
+      // changes no comparand); the contextual advance is still checked
+      // against the actual first mark below. Without ranges that state is
+      // the segment's, as before languages.
+      const ranged = request.languageRanges !== undefined;
+      const owner = ranged ? first : request;
+      const a = acquire(first);
+      const c = acquire({ ...independentTextShapeRequest(owner, '一'), fontHint: 'eastAsia' });
+      const p = acquire(range.end < request.text.length
+        ? ranged ? textShapeRequestAtStart(sliceTextShapeRequest(request, range.start, range.end + 1))
+          : sliceTextShapeRequest(request, range.start, range.end + 1)
+        : independentTextShapeRequest(owner, pair));
+      const b = acquire(independentTextShapeRequest(owner, pair[1]!));
+      // Every comparand must be shaped through the span's route, whose
+      // identity includes its language.
       const same = (shape: TextShapeResult) => shape.spans.length === 1
         && shape.spans[0]!.fontRoute.fingerprint === span.fontRoute.fingerprint
         && shape.spans[0]!.font.resourceIdentity === span.font.resourceIdentity

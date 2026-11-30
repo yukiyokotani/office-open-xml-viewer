@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChartModel, ChartexRegionMap } from '../types/chart.js';
 import {
   projectRegionMapPoint,
@@ -152,6 +152,34 @@ describe('offline ChartEx Region Map renderer', () => {
     expect(rec.texts).toContain('United States');
     expect(rec.texts).not.toContain('Atlantis');
     expect(rec.nonFiniteArguments).toEqual([]);
+  });
+
+  // #2346: a numeric-source label paints the host decimal separator; the
+  // geographic lookup still keys on the label and entity id as stored.
+  it('localizes a numeric region label without touching the lookup key', () => {
+    const paint = (locale: string, numeric: boolean | undefined): string[] => {
+      vi.stubGlobal('navigator', { language: locale });
+      try {
+        const rec = recordingContext();
+        renderRegionMapChart(rec.ctx, {
+          ...chart({
+            rows: [{ label: '1.25', entityId: 'USA', value: 850 }, { label: 'Canada', value: 420 }],
+            regionLabelLayout: 'showAll',
+            geography: { projectionType: 'robinson', cachePresent: false },
+          }),
+          categoriesNumeric: numeric,
+        }, { x: 0, y: 0, w: 640, h: 360 }, 4 / 3);
+        return rec.texts;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    expect(paint('en-US', true)).toEqual(paint('en-US', undefined));
+    expect(paint('en-US', true)).toContain('1.25');
+    expect(paint('fr-FR', true)).toContain('1,25');
+    expect(paint('fr-FR', true)).toContain('Canada');
+    // Authored text that reads like a number stays verbatim.
+    expect(paint('fr-FR', undefined)).toContain('1.25');
   });
 
   it('derives the rendered automatic ramp from the workbook accent instead of fixed blue', () => {

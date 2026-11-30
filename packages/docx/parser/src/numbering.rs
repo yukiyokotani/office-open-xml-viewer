@@ -545,6 +545,15 @@ fn parse_level_def(
 }
 
 impl NumberingMap {
+    /// Resolve formatting for separator candidates without advancing a
+    /// numbered story's counters, even if a candidate is rejected.
+    pub(crate) fn with_isolated_counters<T>(&mut self, resolve: impl FnOnce(&mut Self) -> T) -> T {
+        let counters = std::mem::take(&mut self.counters);
+        let result = resolve(self);
+        self.counters = counters;
+        result
+    }
+
     /// Resolve every picture bullet's natural size from its media part.
     pub fn resolve_picture_bullet_natural_sizes(
         &mut self,
@@ -1305,8 +1314,8 @@ mod tests {
             ("arabicAbjad", &[(1, "أ"), (12, "ل"), (28, "ظ"), (29, "أأ")]),
             ("russianLower", &[(1, "а"), (29, "я"), (30, "аа")]),
             ("thaiLetters", &[(1, "ก"), (41, "ฮ"), (42, "กก")]),
-            ("chosung", &[(1, "ㄱ"), (14, "ㅎ"), (15, "ㄱㄱ")]),
-            ("ganada", &[(1, "가"), (14, "하"), (15, "가가")]),
+            ("chosung", &[(1, "ㄱ"), (14, "ㅎ"), (15, "ㄱ")]),
+            ("ganada", &[(1, "가"), (14, "하"), (15, "가")]),
             ("hindiVowels", &[(1, "क"), (37, "ह"), (38, "कक")]),
             (
                 "hindiConsonants",
@@ -1374,10 +1383,10 @@ mod tests {
                 ],
             ),
             // aiueo: half-width katakana, 46-entry set (no archaic forms), wo/n at
-            // 45/46; repeat past 46.
+            // 45/46; restart at 1 past 46.
             (
                 "aiueo",
-                &[(1, "ｱ"), (44, "ﾜ"), (45, "ｦ"), (46, "ﾝ"), (47, "ｱｱ")],
+                &[(1, "ｱ"), (44, "ﾜ"), (45, "ｦ"), (46, "ﾝ"), (47, "ｱ")],
             ),
             // Documented residual / spell-outs fall back to decimal.
             ("cardinalText", &[(5, "5")]),

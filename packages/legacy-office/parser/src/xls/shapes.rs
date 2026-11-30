@@ -903,6 +903,7 @@ impl Leaf {
         };
         let info = xlsx_model::ShapeInfo {
             z_order: self.order,
+            is_connector: false,
             // Placement is resolved with the anchor size.
             x: 0.0,
             y: 0.0,
@@ -1050,6 +1051,7 @@ fn picture_leaf(order: u64, picture: &drawing_anchors::PictureReference) -> xlsx
     let [top, bottom, left, right] = picture.crop.map(|value| f64::from(value) / 65_536.0);
     xlsx_model::ShapeInfo {
         z_order: order,
+        is_connector: false,
         x: 0.0,
         y: 0.0,
         w: 1.0,

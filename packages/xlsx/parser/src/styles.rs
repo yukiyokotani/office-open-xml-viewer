@@ -292,6 +292,7 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
                     num_fmt_id,
                     format_code,
                     section_divisors: Vec::new(),
+                    section_locales: Vec::new(),
                 });
             }
             _ => {}
@@ -317,6 +318,7 @@ pub(crate) fn parse_num_fmts(doc: &roxmltree::Document) -> Vec<NumFmt> {
                     num_fmt_id,
                     format_code,
                     section_divisors: Vec::new(),
+                    section_locales: Vec::new(),
                 });
             }
             break;

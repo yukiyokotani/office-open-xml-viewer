@@ -389,8 +389,10 @@ pub(super) fn parse_chartex_series_labels(
         font_hidden: series_text_paint.hidden.then_some(true),
         format_code: child(labels, "numFmt").and_then(|node| attr(&node, "formatCode")),
         format_divisors: None,
+        format_locales: Vec::new(),
         percent_format_code: None,
         percent_format_divisors: None,
+        percent_format_locales: Vec::new(),
         separator: child(labels, "separator").map(|node| node.text().unwrap_or("").to_owned()),
         font_bold: chart_text_bool_from_present_props(series_run_props, "b"),
         font_italic: chart_text_bool_from_present_props(series_run_props, "i"),
@@ -434,6 +436,7 @@ pub(super) fn parse_chartex_series_labels(
         })
         .count();
     let mut overrides = Vec::with_capacity(override_count);
+    let point_limit = chart_cache_points_limit();
     for label in labels
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "dataLabel")
@@ -448,7 +451,7 @@ pub(super) fn parse_chartex_series_labels(
         // pre-order hierarchy node. It may legitimately exceed `value_count`
         // for treemap/sunburst, but it must never resize a sparse color vector
         // from an XML attribute (e.g. idx=4294967295).
-        if index >= MAX_CHART_CACHE_POINTS {
+        if index >= point_limit {
             continue;
         }
         let tx_pr = child(label, "txPr");
@@ -544,7 +547,7 @@ pub(super) fn parse_chartex_series_labels(
         };
         if usize::try_from(idx)
             .ok()
-            .is_none_or(|index| index >= MAX_CHART_CACHE_POINTS)
+            .is_none_or(|index| index >= point_limit)
         {
             continue;
         }
@@ -726,17 +729,15 @@ impl ChartexBuild {
     }
 }
 
-#[derive(Default)]
 struct ChartexRetainedCheckpoint {
+    byte_limit: u64,
     violation: Option<u64>,
 }
 
 impl ChartexRetainedCheckpoint {
     fn observe_series(&mut self, series: &impl RetainedBytes) -> bool {
-        use crate::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES;
-
         let retained = series.heap_bytes();
-        if retained > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+        if retained > self.byte_limit {
             self.violation = Some(retained);
             false
         } else {
@@ -755,10 +756,6 @@ pub(super) enum ChartexPreparseViolation {
 /// vector is materialized. Invalid declarations saturate so increasing or
 /// corrupting a width can never make a document more likely to pass.
 pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPreparseViolation> {
-    use crate::resource::{
-        HARD_MAX_CHARTEX_ALLOCATION_BYTES, HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS,
-    };
-
     fn declared_width(level: Node) -> u64 {
         let declared = level
             .attribute("ptCount")
@@ -800,6 +797,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .unwrap_or(0)
     }
 
+    let byte_limit = chartex_bytes_limit();
     let mut lower = 0u64;
     let series_count = root
         .descendants()
@@ -807,7 +805,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         .count() as u64;
     lower = lower
         .saturating_add(series_count.saturating_mul(std::mem::size_of::<ChartSeries>() as u64));
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let box_series_count = root
@@ -823,13 +821,14 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             .saturating_mul(box_series_count)
             .saturating_mul(std::mem::size_of::<String>() as u64),
     );
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         return Err(ChartexPreparseViolation::Bytes(lower));
     }
     let data_nodes = root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "data")
         .collect::<Vec<_>>();
+    let element_limit = chartex_elements_limit();
     for series in root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "series")
@@ -848,7 +847,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
             node.is_element() && matches!(node.tag_name().name(), "numDim" | "strDim")
         }) {
             let width = dimension_width(dimension);
-            if width > HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+            if width > element_limit {
                 return Err(ChartexPreparseViolation::Elements(width));
             }
             let element = if dimension.tag_name().name() == "numDim" {
@@ -901,7 +900,7 @@ pub(super) fn chartex_preparse_lower_bound(root: Node) -> Result<u64, ChartexPre
         );
     }
     lower = lower.saturating_add(inherited_run_strings.saturating_mul(series_count.max(1)));
-    if lower > HARD_MAX_CHARTEX_ALLOCATION_BYTES {
+    if lower > byte_limit {
         Err(ChartexPreparseViolation::Bytes(lower))
     } else {
         Ok(lower)
@@ -917,7 +916,10 @@ pub(super) fn build_chartex_canonical(
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
 ) -> ChartexBuild {
-    let mut checkpoint = ChartexRetainedCheckpoint::default();
+    let mut checkpoint = ChartexRetainedCheckpoint {
+        byte_limit: chartex_bytes_limit(),
+        violation: None,
+    };
     let mut projection = ChartexProjection::default();
     let canonical = ChartexCanonical {
         model: parse_chartex_impl(
@@ -1413,22 +1415,36 @@ fn parse_chartex_impl(
     let chartex_accents = theme_accents;
 
     // ── chartEx box-and-whisker structured parse ─────────────────────────────
+    // `categories_are_numbers` follows the flat category list through every
+    // branch that can supply it (`ChartModel::categories_numeric`).
+    let mut categories_are_numbers = false;
     let chartex_box = if chart_type == "boxWhisker" {
-        parse_chartex_boxwhisker(root, resolver, references, image_resolver)
+        parse_chartex_boxwhisker(root, resolver, references, image_resolver).map(
+            |(data, numbers)| {
+                categories_are_numbers = numbers;
+                data
+            },
+        )
     } else {
         None
     };
 
     // ── chartEx sunburst structured parse ────────────────────────────────────
     let chartex_sunburst = if chart_type == "sunburst" {
-        parse_chartex_sunburst(primary_data, references)
+        parse_chartex_sunburst(primary_data, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
     } else {
         None
     };
 
     // ── chartEx treemap structured parse ────────────────────────────────────
     let chartex_treemap = if chart_type == "treemap" {
-        parse_chartex_treemap(primary_data, series_node, references)
+        parse_chartex_treemap(primary_data, series_node, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
     } else {
         None
     };
@@ -1437,7 +1453,12 @@ fn parse_chartex_impl(
     // MS-ODRAWXML §2.24.3.77/79: source identities and color values are data;
     // provider/geocoding/geometry remain a renderer/host responsibility.
     let chartex_region_map = if chart_type == "regionMap" {
-        parse_chartex_region_map(primary_data, series_node, resolver, references)
+        parse_chartex_region_map(primary_data, series_node, resolver, references).map(
+            |(data, numbers)| {
+                categories_are_numbers = numbers;
+                data
+            },
+        )
     } else {
         None
     };
@@ -1467,8 +1488,11 @@ fn parse_chartex_impl(
         }
         values
     } else {
-        chartex_string_levels(primary_data, references)
-            .and_then(|levels| levels.into_iter().next())
+        chartex_string_levels_with_kind(primary_data, &["cat"], references)
+            .and_then(|(levels, numbers)| {
+                categories_are_numbers = numbers;
+                levels.into_iter().next()
+            })
             .unwrap_or_default()
     };
 
@@ -1519,6 +1543,7 @@ fn parse_chartex_impl(
             aggregate_chartex_data(primary_data, references, allow_presentation_frequencies)
         {
             categories = aggregation.categories;
+            categories_are_numbers = aggregation.categories_are_numbers;
             raw_values = aggregation.values;
             if let Some(frequencies) = aggregation.presentation_frequencies {
                 projection
@@ -1689,6 +1714,8 @@ fn parse_chartex_impl(
         explosion: None,
         data_label_colors,
         categories: None,
+        category_outer_levels: None,
+        categories_numeric: None,
         bubble_x_source_is_string: None,
         bubble_sizes: None,
         bubble_3d_group_default: None,
@@ -1778,6 +1805,7 @@ fn parse_chartex_impl(
         pareto_series.chartex_format_idx = Some(series_format_index(pareto_node));
         pareto_series.values = pareto_values;
         pareto_series.categories = None;
+        pareto_series.categories_numeric = None;
         pareto_series.color = pareto_line_color.clone().or(pareto_color);
         pareto_series.chartex_style = pareto_chartex_style;
         pareto_series.line_color = pareto_line_color;
@@ -1839,21 +1867,29 @@ fn parse_chartex_impl(
                     aggregate_chartex_data(extra_data, references, allow_presentation_frequencies)
                 })
                 .flatten();
-            let (extra_categories, extra_values) = if let Some(aggregation) = aggregation {
-                if let Some(frequencies) = aggregation.presentation_frequencies {
-                    projection
-                        .presentation_aggregation_frequencies
-                        .push((series.len(), frequencies));
-                }
-                (aggregation.categories, aggregation.values)
-            } else {
-                (
-                    chartex_string_levels(extra_data, references)
-                        .and_then(|levels| levels.into_iter().next())
-                        .unwrap_or_default(),
-                    chartex_number_values(extra_data, &["val"], references).unwrap_or_default(),
-                )
-            };
+            let (extra_categories, extra_are_numbers, extra_values) =
+                if let Some(aggregation) = aggregation {
+                    if let Some(frequencies) = aggregation.presentation_frequencies {
+                        projection
+                            .presentation_aggregation_frequencies
+                            .push((series.len(), frequencies));
+                    }
+                    (
+                        aggregation.categories,
+                        aggregation.categories_are_numbers,
+                        aggregation.values,
+                    )
+                } else {
+                    let (labels, numbers) =
+                        chartex_string_levels_with_kind(extra_data, &["cat"], references)
+                            .map(|(levels, numbers)| (levels.into_iter().next(), numbers))
+                            .unwrap_or((None, false));
+                    (
+                        labels.unwrap_or_default(),
+                        numbers,
+                        chartex_number_values(extra_data, &["val"], references).unwrap_or_default(),
+                    )
+                };
             let extra_name = series_name_for(extra_node, references);
             let extra_color =
                 child(extra_node, "spPr").and_then(|shape| resolver.resolve_shape_fill(shape));
@@ -1873,6 +1909,9 @@ fn parse_chartex_impl(
             extra.name = extra_name;
             extra.chartex_format_idx = Some(series_format_index(extra_node));
             extra.values = extra_values;
+            extra.categories_numeric = (extra_are_numbers
+                && labels_carry_decimal_point(&extra_categories))
+            .then_some(true);
             extra.categories = (!extra_categories.is_empty()).then_some(extra_categories);
             extra.val_format_code = chartex_number_format(extra_data, &["val"], references);
             extra.color = extra_color;
@@ -2166,6 +2205,8 @@ fn parse_chartex_impl(
     projection.presentation_show_unpaired_percentage_axis =
         presentation_show_unpaired_percentage_axis;
 
+    let categories_numeric =
+        (categories_are_numbers && labels_carry_decimal_point(&categories)).then_some(true);
     let mut model = ChartModel {
         chart_type: chart_type.clone(),
         title: chartex_title,
@@ -2176,6 +2217,7 @@ fn parse_chartex_impl(
         categories,
         category_source_hidden: None,
         category_levels: None,
+        categories_numeric,
         series,
         plot_groups: None,
         // chartEx layouts color by branch/series index, not §21.2.2.227
@@ -2279,6 +2321,7 @@ fn parse_chartex_impl(
         data_label_font_baseline: None,
         val_axis_format_code,
         val_axis_format_divisors: None,
+        val_axis_format_locales: Vec::new(),
         val_axis_number_format: None,
         val_axis_display_units: None,
         cat_axis_display_units: None,
@@ -2382,6 +2425,7 @@ fn parse_chartex_impl(
         val_axis_crosses_at: None,
         cat_axis_format_code: None,
         cat_axis_format_divisors: None,
+        cat_axis_format_locales: Vec::new(),
         cat_axis_number_format: None,
         cat_axis_min: None,
         cat_axis_max: None,
@@ -2520,7 +2564,7 @@ pub(super) fn parse_chartex_boxwhisker(
     resolver: &dyn ColorResolver,
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
-) -> Option<ChartexBoxWhisker> {
+) -> Option<(ChartexBoxWhisker, bool)> {
     // Series nodes, in document order (one column each).
     let all_series_count = root
         .descendants()
@@ -2550,6 +2594,7 @@ pub(super) fn parse_chartex_boxwhisker(
 
     // Per-series raw (category-label, value) points, resolving each series' own
     // <cx:dataId> -> <cx:data>.
+    let mut categories_are_numbers = true;
     let mut per_series_points = Vec::with_capacity(series_nodes.len());
     for s in &series_nodes {
         let data_id = s
@@ -2563,11 +2608,17 @@ pub(super) fn parse_chartex_boxwhisker(
                     && attr(node, "id").as_deref() == Some(id.as_str())
             })
         });
-        let points = match data {
+        let samples = match data {
             Some(d) => chartex_data_cat_val_points(d, references),
-            None => Some(Vec::with_capacity(0)),
+            None => Some(ChartexCatValPoints {
+                points: Vec::with_capacity(0),
+                categories_are_numbers: true,
+            }),
         }?;
-        per_series_points.push(points);
+        // Every series that contributes a category label must be numeric.
+        categories_are_numbers &= samples.categories_are_numbers
+            || samples.points.iter().all(|(label, _)| label.is_none());
+        per_series_points.push(samples.points);
     }
 
     let mut series_names = Vec::with_capacity(series_nodes.len());
@@ -2602,7 +2653,7 @@ pub(super) fn parse_chartex_boxwhisker(
         .iter()
         .map(Vec::len)
         .fold(0usize, usize::saturating_add);
-    let mut categories = Vec::with_capacity(category_capacity);
+    let mut categories = chartex_vector_buffer(category_capacity)?;
     for pts in &per_series_points {
         for (cat, _) in pts {
             if let Some(cat) = cat {
@@ -2630,8 +2681,8 @@ pub(super) fn parse_chartex_boxwhisker(
         let name = series_names[si].to_owned();
 
         // Bin this series' raw points into the shared category order.
-        let empty_values = Vec::with_capacity(0);
-        let mut values_by_category = vec![empty_values; categories.len()];
+        let mut values_by_category = chartex_vector_buffer(categories.len())?;
+        values_by_category.resize_with(categories.len(), Vec::new);
         for (cat, v) in &per_series_points[si] {
             if one_box_per_series {
                 values_by_category[si].push(*v);
@@ -2693,11 +2744,24 @@ pub(super) fn parse_chartex_boxwhisker(
         });
     }
 
-    Some(ChartexBoxWhisker {
-        one_box_per_series,
-        categories,
-        series,
-    })
+    // Series names standing in for categories are text.
+    let categories_are_numbers = categories_are_numbers && !one_box_per_series;
+    Some((
+        ChartexBoxWhisker {
+            one_box_per_series,
+            categories,
+            series,
+        },
+        categories_are_numbers,
+    ))
+}
+
+/// The aligned (category label, value) samples of a chartEx data part.
+pub(super) struct ChartexCatValPoints {
+    pub(super) points: Vec<(Option<String>, f64)>,
+    /// Provenance of the category labels
+    /// ([`chartex_string_levels_with_kind`]).
+    pub(super) categories_are_numbers: bool,
 }
 
 /// Collect a chartEx data part's aligned category/value samples. Authored
@@ -2707,11 +2771,14 @@ pub(super) fn parse_chartex_boxwhisker(
 pub(super) fn chartex_data_cat_val_points(
     data: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<Vec<(Option<String>, f64)>> {
-    let categories =
-        chartex_string_levels(data, references).and_then(|levels| levels.into_iter().next());
+) -> Option<ChartexCatValPoints> {
+    let (categories, categories_are_numbers) =
+        match chartex_string_levels_with_kind(data, &["cat"], references) {
+            Some((levels, numbers)) => (levels.into_iter().next(), numbers),
+            None => (None, false),
+        };
     let values = chartex_number_values(data, &["val", "size"], references).unwrap_or_default();
-    let mut points = Vec::with_capacity(values.len());
+    let mut points = chartex_vector_buffer(values.len())?;
     for (index, value) in values.into_iter().enumerate() {
         let Some(value) = value.filter(|value| value.is_finite()) else {
             continue;
@@ -2724,7 +2791,10 @@ pub(super) fn chartex_data_cat_val_points(
         let category = category.map(ToOwned::to_owned);
         points.push((category, value));
     }
-    Some(points)
+    Some(ChartexCatValPoints {
+        points,
+        categories_are_numbers,
+    })
 }
 
 /// Parse the structured hierarchy of a chartEx `sunburst`.
@@ -2737,7 +2807,7 @@ pub(super) fn chartex_data_cat_val_points(
 /// deepest level — and the `size` value at that `idx`. Returns `None` when
 /// there is no size dimension or no rows.
 pub(super) fn bounded_chartex_point_count(level: Node) -> Option<usize> {
-    let width_limit = crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS;
+    let width_limit = chartex_elements_limit();
     if let Some(declared) = attr(&level, "ptCount") {
         let count = declared.parse::<u64>().ok()?;
         if count > width_limit {
@@ -2774,6 +2844,8 @@ fn aggregation_category_present(value: Option<&str>, numeric: Option<f64>) -> bo
 
 struct ChartexAggregation {
     categories: Vec<String>,
+    /// Provenance of `categories` ([`chartex_string_levels_with_kind`]).
+    categories_are_numbers: bool,
     values: Vec<Option<f64>>,
     presentation_frequencies: Option<Vec<u32>>,
 }
@@ -2788,9 +2860,11 @@ fn aggregate_chartex_data(
             && node.tag_name().name() == "strDim"
             && attr(node, "type").as_deref() == Some("cat")
     })?;
+    let mut categories_are_numbers = false;
     let category_slots: Vec<Option<String>> = if let Some(level) = child(cat, "lvl") {
         let count = bounded_chartex_point_count(level)?;
-        let mut slots = vec![None; count];
+        let mut slots = chartex_vector_buffer(count)?;
+        slots.resize(count, None);
         for point in level
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -2804,9 +2878,9 @@ fn aggregate_chartex_data(
         }
         slots
     } else {
-        let level = chartex_string_levels(data, references)?
-            .into_iter()
-            .next()?;
+        let (levels, numbers) = chartex_string_levels_with_kind(data, &["cat"], references)?;
+        categories_are_numbers = numbers;
+        let level = levels.into_iter().next()?;
         level.into_iter().map(Some).collect::<Vec<_>>()
     };
     let values = chartex_number_values(data, &["val"], references)?;
@@ -2891,6 +2965,7 @@ fn aggregate_chartex_data(
     // is admitted, keeping fallback and resource verdicts host independent.
     Some(ChartexAggregation {
         categories,
+        categories_are_numbers,
         values: sums,
         presentation_frequencies: frequencies,
     })
@@ -2901,6 +2976,19 @@ pub(super) fn chartex_string_levels_for_types(
     dimension_types: &[&str],
     references: &mut dyn ChartReferenceResolver,
 ) -> Option<Vec<Vec<String>>> {
+    chartex_string_levels_with_kind(root, dimension_types, references).map(|(levels, _)| levels)
+}
+
+/// [`chartex_string_levels_for_types`] with the provenance of the labels it
+/// returns (`ChartModel::categories_numeric`): `true` only for a formula-only
+/// dimension the host resolved to a single level of numeric worksheet cells.
+/// Authored `<cx:lvl>` strings and hierarchies are text. The flag comes from
+/// the resolution that supplied the labels.
+pub(super) fn chartex_string_levels_with_kind(
+    root: Node,
+    dimension_types: &[&str],
+    references: &mut dyn ChartReferenceResolver,
+) -> Option<(Vec<Vec<String>>, bool)> {
     let cat_dim = root.descendants().find(|n| {
         n.is_element()
             && n.tag_name().name() == "strDim"
@@ -2931,8 +3019,8 @@ pub(super) fn chartex_string_levels_for_types(
         }
         let mut output = Vec::with_capacity(levels.len());
         for (level, point_count) in levels.into_iter().zip(level_counts) {
-            let empty = ("").to_owned();
-            let mut values = vec![empty; point_count];
+            let mut values = chartex_vector_buffer(point_count)?;
+            values.resize(point_count, String::new());
             for point in level
                 .children()
                 .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -2948,7 +3036,7 @@ pub(super) fn chartex_string_levels_for_types(
             }
             output.push(values);
         }
-        return Some(output);
+        return Some((output, false));
     }
     let formula = cat_dim
         .children()
@@ -2958,24 +3046,24 @@ pub(super) fn chartex_string_levels_for_types(
         .filter(|formula| !formula.is_empty())?;
     let formula_count = chartex_a1_range_point_count(formula);
     if let Some(count) = formula_count {
-        if u64::try_from(count).ok()? > crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+        if u64::try_from(count).ok()? > chartex_elements_limit() {
             return None;
         }
     }
-    let mut levels = references
-        .resolve_string_levels(formula)
-        .or_else(|| formula_count.map(|count| vec![vec![String::new(); count]]))?;
+    let (mut levels, numbers) = references
+        .resolve_string_levels_with_kind(formula)
+        .or_else(|| formula_count.map(|_| (vec![Vec::new()], false)))?;
+    let numbers = numbers && levels.len() == 1;
     levels.truncate(crate::depth::MAX_XML_DEPTH as usize);
     if let Some(count) = formula_count {
         for level in &mut levels {
-            if level.len() < count {
-                level.resize(count, String::new());
-            }
+            pad_chartex_vector(level, count, String::new())?;
         }
     }
-    Some(levels)
+    Some((levels, numbers))
 }
 
+#[cfg(test)]
 pub(super) fn chartex_string_levels(
     root: Node,
     references: &mut dyn ChartReferenceResolver,
@@ -2998,7 +3086,8 @@ pub(super) fn chartex_number_values(
         .find(|n| n.is_element() && n.tag_name().name() == "lvl")
     {
         let point_count = bounded_chartex_point_count(level)?;
-        let mut values = vec![None; point_count];
+        let mut values = chartex_vector_buffer(point_count)?;
+        values.resize(point_count, None);
         for point in level
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -3021,17 +3110,15 @@ pub(super) fn chartex_number_values(
         .filter(|formula| !formula.is_empty())?;
     let formula_count = chartex_a1_range_point_count(formula);
     if let Some(count) = formula_count {
-        if u64::try_from(count).ok()? > crate::resource::HARD_MAX_CHARTEX_ALLOCATION_ELEMENTS {
+        if u64::try_from(count).ok()? > chartex_elements_limit() {
             return None;
         }
     }
     let mut values = references
         .resolve_numbers(formula)
-        .or_else(|| formula_count.map(|count| vec![None; count]))?;
+        .or_else(|| formula_count.map(|_| Vec::new()))?;
     if let Some(count) = formula_count {
-        if values.len() < count {
-            values.resize(count, None);
-        }
+        pad_chartex_vector(&mut values, count, None)?;
     }
     Some(values)
 }
@@ -3104,17 +3191,53 @@ pub(super) fn chartex_number_format(
     references.resolve_number_format(formula)
 }
 
+// ChartEx projections can be wider than the slots of the source dimensions. Only
+// contiguous allocation representability is checked here. Retained allocation
+// work is charged independently by the ChartEx model checkpoints.
+fn check_chartex_vector_capacity<T>(count: usize) -> Option<()> {
+    use crate::resource::{observe_hard_limit, HardResourceLimitKind};
+    let bytes = (count as u64).saturating_mul(std::mem::size_of::<T>() as u64);
+    if bytes > CHARTEX_REPRESENTATION_BYTES {
+        let _ = observe_hard_limit(
+            HardResourceLimitKind::ChartexRepresentationBytes,
+            None,
+            CHARTEX_REPRESENTATION_BYTES,
+            bytes,
+        );
+        return None;
+    }
+    Some(())
+}
+
+fn chartex_vector_buffer<T>(count: usize) -> Option<Vec<T>> {
+    check_chartex_vector_capacity::<T>(count)?;
+    Some(Vec::with_capacity(count))
+}
+
+fn pad_chartex_vector<T: Clone>(values: &mut Vec<T>, count: usize, empty: T) -> Option<()> {
+    if count > values.len() {
+        check_chartex_vector_capacity::<T>(count)?;
+        values.reserve_exact(count - values.len());
+        values.resize(count, empty);
+    }
+    Some(())
+}
+
+/// The rows, and the provenance of their labels
+/// ([`chartex_string_levels_with_kind`]): `true` only for a formula-only
+/// dimension resolved to one level of numeric cells, where each row's path is
+/// that single label.
 pub(super) fn parse_chartex_hierarchy_rows(
     root: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<Vec<ChartexSunburstRow>> {
-    let levels = chartex_string_levels(root, references)?;
+) -> Option<(Vec<ChartexSunburstRow>, bool)> {
+    let (levels, labels_are_numbers) = chartex_string_levels_with_kind(root, &["cat"], references)?;
     let sizes = chartex_number_values(root, &["size", "val"], references)?;
     let n = sizes
         .len()
         .max(levels.iter().map(Vec::len).max().unwrap_or(0));
 
-    let mut rows = Vec::with_capacity(n);
+    let mut rows = chartex_vector_buffer(n)?;
     for idx in 0..n {
         let size = sizes.get(idx).copied().flatten().unwrap_or(0.0);
         // Build path root→leaf: iterate levels from LAST (Branch/root) to FIRST
@@ -3136,7 +3259,7 @@ pub(super) fn parse_chartex_hierarchy_rows(
     if rows.is_empty() {
         return None;
     }
-    Some(rows)
+    Some((rows, labels_are_numbers))
 }
 
 pub(super) fn parse_chartex_value_color_stop(
@@ -3164,19 +3287,23 @@ pub(super) fn parse_chartex_region_map(
     series: Node,
     resolver: &dyn ColorResolver,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexRegionMap> {
-    let labels = chartex_string_levels_for_types(data, &["cat"], references)
-        .and_then(|levels| levels.into_iter().next())
-        .unwrap_or_default();
+) -> Option<(ChartexRegionMap, bool)> {
+    // The flag is the provenance of the row labels
+    // ([`chartex_string_levels_with_kind`]).
+    let (labels, labels_are_numbers) =
+        match chartex_string_levels_with_kind(data, &["cat"], references) {
+            Some((levels, numbers)) => (levels.into_iter().next().unwrap_or_default(), numbers),
+            None => (Vec::new(), false),
+        };
     let entity_ids = chartex_string_levels_for_types(data, &["entityId"], references)
         .and_then(|levels| levels.into_iter().next())
         .unwrap_or_default();
     let values = chartex_number_values(data, &["colorVal"], references).unwrap_or_default();
     let row_count = labels.len().max(entity_ids.len()).max(values.len());
-    if row_count == 0 || row_count > MAX_CHART_CACHE_POINTS {
+    if row_count == 0 || row_count > chart_cache_points_limit() {
         return None;
     }
-    let mut rows = Vec::with_capacity(row_count);
+    let mut rows = chartex_vector_buffer(row_count)?;
     for index in 0..row_count {
         let label = (labels.get(index).map_or("", String::as_str)).to_owned();
         let entity_id = entity_ids
@@ -3259,19 +3386,23 @@ pub(super) fn parse_chartex_region_map(
         None
     };
 
-    Some(ChartexRegionMap {
-        rows,
-        region_label_layout,
-        geography,
-        colors,
-    })
+    Some((
+        ChartexRegionMap {
+            rows,
+            region_label_layout,
+            geography,
+            colors,
+        },
+        labels_are_numbers,
+    ))
 }
 
 pub(super) fn parse_chartex_sunburst(
     data: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexSunburst> {
-    parse_chartex_hierarchy_rows(data, references).map(|rows| ChartexSunburst { rows })
+) -> Option<(ChartexSunburst, bool)> {
+    parse_chartex_hierarchy_rows(data, references)
+        .map(|(rows, numbers)| (ChartexSunburst { rows }, numbers))
 }
 
 /// Parse a chartEx treemap. Its category and size dimensions use the same
@@ -3281,14 +3412,17 @@ pub(super) fn parse_chartex_treemap(
     data: Node,
     series: Node,
     references: &mut dyn ChartReferenceResolver,
-) -> Option<ChartexTreemap> {
-    let rows = parse_chartex_hierarchy_rows(data, references)?;
+) -> Option<(ChartexTreemap, bool)> {
+    let (rows, labels_are_numbers) = parse_chartex_hierarchy_rows(data, references)?;
     let parent_label_layout = series
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "parentLabelLayout")
         .and_then(|layout| attr(&layout, "val"));
-    Some(ChartexTreemap {
-        rows,
-        parent_label_layout,
-    })
+    Some((
+        ChartexTreemap {
+            rows,
+            parent_label_layout,
+        },
+        labels_are_numbers,
+    ))
 }

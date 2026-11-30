@@ -124,7 +124,7 @@ describe('DrawingML gradient geometry', () => {
     return { ctx, calls };
   }
 
-  it('scales the linear vector by the fill dimensions (§20.1.8.41)', () => {
+  it('applies the inverse transpose of the frame scale to a scaled linear angle (§20.1.8.41)', () => {
     const { ctx, calls } = gradientContext();
     resolveFill({
       fillType: 'gradient',
@@ -134,11 +134,52 @@ describe('DrawingML gradient geometry', () => {
       scaled: true,
     }, ctx, 0, 0, 200, 100);
 
-    expect(calls[0].kind).toBe('linear');
-    expect(calls[0].args).toHaveLength(4);
-    [0, 0, 200, 100].forEach((value, index) => {
-      expect(calls[0].args[index]).toBeCloseTo(value);
-    });
+    // direction (cos/200, sin/100) normalised = (1, 2)/sqrt(5); the length is
+    // the frame projected on it, so the 45 degree iso-colour line is the
+    // anti-diagonal of the frame.
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(Math.atan2(2, 1) * 180 / Math.PI);
+    expect(Math.hypot(x1 - x0, y1 - y0)).toBeCloseTo(200 * Math.cos(Math.atan2(2, 1)) + 100 * Math.sin(Math.atan2(2, 1)));
+    expect((x0 + x1) / 2).toBeCloseTo(100);
+    expect((y0 + y1) / 2).toBeCloseTo(50);
+  });
+
+  it('matches a measured PowerPoint axial direction for a wide text frame', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 45,
+      gradType: 'linear',
+      scaled: true,
+    }, ctx, 0, 0, 226.4, 48);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(78.0, 0);
+  });
+
+  it('matches the measured PowerPoint direction for 30 degrees on a 377.6x96 frame', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 30,
+      gradType: 'linear',
+      scaled: true,
+    }, ctx, 0, 0, 377.6, 96);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(66.2, 0);
+  });
+
+  it('keeps the plain angle when scaled is not set', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 45,
+      gradType: 'linear',
+    }, ctx, 0, 0, 200, 100);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(45);
   });
 
   it('uses the authored circle focus and tile rectangles', () => {

@@ -13,6 +13,7 @@ import type { RenderWorkerResponse } from './worker-protocol.js';
 
 const mocks = vi.hoisted(() => ({
   render: vi.fn(async (..._args: unknown[]) => undefined),
+  elements: [] as unknown[],
 }));
 
 class FakePptxArchive {
@@ -28,7 +29,7 @@ class FakePptxArchive {
   pull_slide(): Uint8Array {
     return new TextEncoder().encode(JSON.stringify({
       index: 0, slideNumber: 1, partName: 'ppt/slides/slide1.xml',
-      background: null, elements: [], notes: null, hidden: false,
+      background: null, elements: mocks.elements, notes: null, hidden: false,
     }));
   }
   slide_cursor_resource_usage(): Uint8Array {
@@ -92,7 +93,7 @@ class LoopbackWorker implements WorkerLike {
   terminate(): void {}
 }
 
-async function loadWorker(variant: 'parser' | 'model-source' = 'parser') {
+async function loadWorker(variant: 'parser' | 'model-source' | 'odp-source' = 'parser') {
   vi.resetModules();
   const scope = {
     onmessage: null as ((event: MessageEvent) => Promise<void>) | null,
@@ -106,11 +107,12 @@ async function loadWorker(variant: 'parser' | 'model-source' = 'parser') {
   await dispatch({ kind: 'init', wasmUrl: 'x' });
   await dispatch({
     kind: 'parse', id: 100, buffer: new ArrayBuffer(1),
-    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
-    ...(variant === 'model-source' ? {
+    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
+    ...(variant !== 'parser' ? {
       source: { protocol: 'ooxml-model-source-module/v2', target: 'pptx', moduleUrl: 'x', config: {} },
       sourceOwnerUrl: new URL('./test-support/worker-source-owner.ts', import.meta.url).href,
     } : {}),
+    ...(variant === 'odp-source' ? { tableRowHeightRule: 'fixedUnlessSlack' } : {}),
   });
   expect(worker.received).toContainEqual(expect.objectContaining({ kind: 'presentationReady', id: 100 }));
   const bridge = new WorkerBridge<RenderWorkerResponse>(worker, {
@@ -139,7 +141,9 @@ function expectCallerSurface(worker: LoopbackWorker, kind: string): FakeOffscree
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  mocks.render.mockClear();
+  mocks.render.mockReset();
+  mocks.render.mockImplementation(async () => undefined);
+  mocks.elements = [];
   FakeOffscreenCanvas.created = [];
 });
 
@@ -179,6 +183,59 @@ describe('PPTX render worker bitmap surface', () => {
   });
 });
 
+describe('PPTX render worker table row sizing', () => {
+  // The model-source loader sets the row sizing of a LoadOptions.odp parse;
+  // the render worker carries it to every render, so the source's tables are
+  // sized fixedUnlessSlack without a model field.
+  it.each([['parser', false], ['model-source', false], ['odp-source', true]] as const)(
+    'passes tableRowHeightRule for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { tableRowHeightRule?: string }).tableRowHeightRule === 'fixedUnlessSlack').toBe(expected);
+      }
+    },
+  );
+});
+
+describe('PPTX render worker table cell text columns', () => {
+  // One-column table cells are a PPTX parser rule; a model source's
+  // (legacyPpt, odp) cells keep their authored columns.
+  it.each([['parser', 'single'], ['model-source', undefined], ['odp-source', undefined]] as const)(
+    'passes tableCellTextColumns for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { tableCellTextColumns?: string }).tableCellTextColumns).toBe(expected);
+      }
+    },
+  );
+});
+
+describe('PPTX render worker lone-tab line break', () => {
+  it.each([['parser', true], ['model-source', false], ['odp-source', false]] as const)(
+    'passes loneTabAtLeftStop for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { loneTabAtLeftStop?: boolean }).loneTabAtLeftStop).toBe(expected);
+      }
+    },
+  );
+});
+
 describe('PPTX render worker parsed text-colour chain', () => {
   // Issue #1989's hard black default needs the built-in parser's resolved
   // colour chain; a model source keeps the 0.89.7 fallback.
@@ -195,4 +252,66 @@ describe('PPTX render worker parsed text-colour chain', () => {
       }
     },
   );
+});
+
+describe('PPTX render worker table hit testing', () => {
+  // A table whose rows grow paints beyond its authored frame. The worker
+  // keeps no hit state: a completed paint sends its table extents with its
+  // bitmap, and a hit test uses the extents its request carries (those of
+  // the render the caller shows), else the authored frames.
+  const EMU = 12700;
+  const table = {
+    type: 'table', x: 0, y: 0, width: 100 * EMU, height: 20 * EMU, rotation: 0, flipH: false, flipV: false,
+    cols: [100 * EMU], rows: [{ height: 20 * EMU, cells: [] }],
+  };
+  const grid = (heightPt: number) => ({ height: heightPt * EMU, width: 100 * EMU });
+  const reporting = (heightPt: number, complete = true) =>
+    async (...args: unknown[]): Promise<undefined> => {
+      const opts = args[4] as {
+        onTableExtent?: (index: number, extent: { height: number; width: number }) => void;
+        onPaintComplete?: () => void;
+      };
+      opts.onTableExtent?.(0, grid(heightPt));
+      if (complete) opts.onPaintComplete?.();
+      return undefined;
+    };
+  let nextId = 100;
+  const reply = (worker: LoopbackWorker, id: number) =>
+    worker.received.find((message) => (message as { id?: number }).id === id) as Record<string, unknown>;
+  const hits = async (
+    dispatch: (data: unknown) => Promise<void>, worker: LoopbackWorker, yPt: number,
+    tableExtents?: unknown,
+  ) => {
+    const id = nextId++;
+    await dispatch({
+      kind: 'hitTestElement', id, slideIndex: 0, point: { x: 10 * EMU, y: yPt * EMU }, options: {},
+      ...(tableExtents ? { tableExtents } : {}),
+    });
+    return (reply(worker, id).context as { elementType: string } | null)?.elementType === 'table';
+  };
+
+  it('sends a completed paint\'s extents with its bitmap and hit tests by the request\'s', async () => {
+    mocks.elements = [table];
+    const { worker, dispatch } = await loadWorker();
+    mocks.render.mockImplementation(reporting(24));
+    await dispatch({ kind: 'renderSlide', id: 7, slideIndex: 0, width: 320, dpr: 1 });
+    const extents = reply(worker, 7).tableExtents;
+    expect(extents).toEqual([[0, grid(24)]]);
+    // The worker keeps nothing: without the caller's extents the authored
+    // frame answers; with them, the painted strip.
+    expect(await hits(dispatch, worker, 22)).toBe(false);
+    expect(await hits(dispatch, worker, 22, extents)).toBe(true);
+    expect(await hits(dispatch, worker, 25, extents)).toBe(false);
+  });
+
+  it('sends no extents for an incomplete paint or a runs collection', async () => {
+    mocks.elements = [table];
+    const { worker, dispatch } = await loadWorker();
+    mocks.render.mockImplementation(reporting(24, false));
+    await dispatch({ kind: 'renderSlide', id: 7, slideIndex: 0, width: 320, dpr: 1 });
+    expect(reply(worker, 7).tableExtents).toBeUndefined();
+    mocks.render.mockImplementation(reporting(24));
+    await dispatch({ kind: 'collectRuns', id: 8, slideIndex: 0, width: 320 });
+    expect(reply(worker, 8).tableExtents).toBeUndefined();
+  });
 });

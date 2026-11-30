@@ -1,6 +1,7 @@
 import { bidiClass } from '@silurus/ooxml-core/internal/bidi-line';
+import { rubyCellOf } from './ruby-cell.js';
 import { lineOrderEngineIdentity, sameEngineState, resolveNativeSourceLevelUnits } from '../bidi-line.js';
-import { nativeVisiblePrefixMatches, sliceTextShapeRequest } from '../layout/text.js';
+import { nativeVisiblePrefixMatches } from '../layout/text.js';
 import type { ParagraphLayoutRun } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
@@ -65,7 +66,7 @@ export function acquireNativeSourceUnits(
   let hasVisibleCut = false;
   let unitIndex = 0;
   for (const segment of original) {
-    if (!('text' in segment) || !segment.textShapeRequest || segment.metricOnly || segment.ruby
+    if (!('text' in segment) || !segment.textShapeRequest || segment.metricOnly || rubyCellOf(segment)
       || segment.tateChuYoko || segment.vertAlign != null || segment.script === 'eastAsia'
       || segment.latinSpaceCompressionEligible || segment.mixedSpaceAverageWidthRatio !== undefined
       || segment.widthBalanceSpaceSequence || segment.fitTextRegionIndex !== undefined || segment.verticalRun
@@ -92,11 +93,12 @@ export function acquireNativeSourceUnits(
       const start = first - cursor, finish = last - cursor;
       const text = segment.text.slice(start, finish);
       if (!text.trimEnd() || text.replace(/ +$/u, '').includes(' ')) return original;
+      const sliced = slicedTextMetadata(segment, start, finish);
       candidate.push({ ...segment, ...RESET_SLICED_TEXT_MEASUREMENT,
-        ...slicedTextMetadata(segment, start, finish), text, measuredWidth: 0,
+        ...sliced, text, measuredWidth: 0,
         // Native cuts inside a physical word are NOT legal source word breaks.
         joinPrev: start > 0 ? true : segment.joinPrev,
-        textShapeRequest: { ...sliceTextShapeRequest(request, start, finish), baseDirection: unit.baseDirection },
+        textShapeRequest: { ...sliced.textShapeRequest!, baseDirection: unit.baseDirection },
         nativeLevelUnit: Object.freeze({ sourceText: sourceText, ...unit }),
       });
     }
