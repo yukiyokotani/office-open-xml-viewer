@@ -244,8 +244,7 @@ export class XlsxWorkbook {
   private tiff: TiffRenderer | undefined;
   /** Web-font registrations are per FontFaceSet. Same-origin child windows have
    * their own set even when they share this workbook instance. */
-  /** Validated `LoadOptions.fonts` (normalised from the deprecated
-   *  `useGoogleFonts`); undefined without sources. */
+  /** Validated `LoadOptions.fonts`; undefined without sources. */
   private fonts: readonly FontSourceDescriptor[] | undefined;
   /** The workbook's incremental font-source demand (main realm), and the
    *  installed-family probe every delta passes before it registers. */
@@ -432,9 +431,9 @@ export class XlsxWorkbook {
   /** Parse an XLSX from a URL or ArrayBuffer. Cell-font theme selection uses a
    * snapshot of the viewer language; re-open to apply a language change. */
   static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<XlsxWorkbook> {
-    // Before anything else reads the options: `useGoogleFonts` becomes
-    // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
-    // `fonts` is validated. Nothing below reads `useGoogleFonts`.
+    // Before anything else reads the options: the removed `useGoogleFonts` is
+    // dropped (warned once per realm) and `fonts` is validated. Nothing below
+    // reads `useGoogleFonts`.
     opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
     const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };

@@ -2016,7 +2016,6 @@ export interface LoadOptions extends LoadOptions__emitterCollision1 {
 }
 interface LoadOptions__emitterCollision1 {
     fonts?: readonly FontSource[];
-    useGoogleFonts?: boolean;
     cjkFallback?: CjkFallback;
     regionalFormat?: RegionalFormat;
     password?: string;
