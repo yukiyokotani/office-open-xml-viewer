@@ -1849,6 +1849,27 @@ export interface DocxStorySource {
   path: readonly number[];
 }
 
+/** One heading of the document outline returned by
+ * {@link DocxDocument.getOutline}: a body paragraph whose resolved ECMA-376
+ * §17.3.1.20 `w:outlineLvl` (direct or through its style chain, as the
+ * built-in Heading 1–9 styles set it) is 0–8 and whose text is not empty. */
+export interface DocxOutlineEntry {
+  /** Outline level, 1–9 (`w:outlineLvl` + 1, so Heading 1 is level 1). */
+  readonly level: number;
+  /** The heading's final-state plain text (deleted and moved-away runs are
+   *  left out), whitespace collapsed. List numbering is not included. */
+  readonly text: string;
+  /** Authored `w14:paraId`, the same id {@link DocxTextRunInfo.paragraphId}
+   *  reports, when the paragraph carries one. */
+  readonly paragraphId?: string;
+  /** Structural source of the paragraph, the same value
+   *  {@link DocxTextRunInfo.source} reports. Always the `body` story. */
+  readonly source: Readonly<DocxStorySource>;
+  /** 0-based page the heading begins on, in the active layout view. Absent
+   *  while that page is not yet laid out (progressive loading). */
+  readonly pageIndex?: number;
+}
+
 /** Information about a rendered text segment for overlays and read-only integrations. */
 /** A clip region in canvas CSS px; see {@link DocxTextRunInfo.clips}. */
 export interface DocxClipRegion {

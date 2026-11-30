@@ -1046,6 +1046,28 @@ export type SplitRunIndex = ReadonlyMap<string, ReadonlyMap<number, Readonly<{
   continues: readonly number[];
 }>>>;
 
+/** The first page holding laid-out runs of each wanted paragraph source key
+ * (the page a paragraph crossing a page break begins on). Stops as soon as
+ * every key is placed; a key with no laid-out run (outside the published
+ * prefix) is absent. */
+export function firstPagesOfSources(
+  layout: DocumentLayout,
+  wanted: ReadonlySet<string>,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  for (let pageIndex = 0; pageIndex < layout.pages.length && result.size < wanted.size; pageIndex += 1) {
+    const { sourceRuns } = pageGeometryIndex(layout, pageIndex, {
+      collectTextRuns: false,
+      collectTextRunSources: true,
+      collectDrawings: false,
+    });
+    for (const key of sourceRuns.keys()) {
+      if (wanted.has(key) && !result.has(key)) result.set(key, pageIndex);
+    }
+  }
+  return result;
+}
+
 /** Build every index needed by comment/revision projection in one canonical
  * geometry traversal. Progressive publications call this only when review data
  * exists; combining the indexes avoids walking the growing prefix twice. */

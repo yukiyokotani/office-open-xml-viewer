@@ -1,5 +1,5 @@
 import type { LayoutDiagnostic } from './layout/types.js';
-import type { DocComment, DocNote, DocRevision, RenderPageOptions, WorkerResponse } from './types';
+import type { DocComment, DocNote, DocRevision, DocxOutlineEntry, RenderPageOptions, WorkerResponse } from './types';
 import type { CommentAnchorPlacement, CommentAnchorRange } from './comments';
 import type { RevisionAnchorRange } from './revisions';
 import type { DocxTextRunInfo } from './renderer';
@@ -179,7 +179,9 @@ export type RenderWorkerRequest =
     }
   | { type: 'extractImage'; id: number; path: string }
   | { type: 'resourceUsage'; id: number }
-  | { type: 'toMarkdown'; id: number };
+  | { type: 'toMarkdown'; id: number }
+  // The body heading outline, with pages read from the layout of the given view.
+  | { type: 'outline'; id: number; currentDateMs: number; showTrackedChanges: boolean };
 
 export type RenderWorkerWireRequest =
   | RenderWorkerRequest
@@ -245,4 +247,5 @@ export type RenderWorkerResponse =
   // has given up its request timeout for the duration of a background layout.
   // This is what tells it the worker is alive rather than wedged.
   | { type: 'layoutProgress'; forId: number; committedPages: number }
-  | { type: 'elementHit'; id: number; context: DocxElementContext | null };
+  | { type: 'elementHit'; id: number; context: DocxElementContext | null }
+  | { type: 'outlineCollected'; id: number; outline: readonly DocxOutlineEntry[] };
