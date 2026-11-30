@@ -271,7 +271,10 @@ describe('canonical body producer', () => {
         kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
         keepLines: false, keepNext: keepNext && index === 5, widowControl: true,
         spaceBeforePt: index === 5 ? 6 : 0, spaceAfterPt: 0,
-        contextualSpacing: false, styleId: null, onlyTextualContent: true,
+        contextualSpacing: false, styleId: null,
+        // The keep set's leader is not text-only, so only the keep-with-next
+        // branch can suppress its spacing.
+        onlyTextualContent: !(keepNext && index === 5),
       },
     });
     // Column 1 holds four 15pt paragraphs (60 of 80pt); paragraph 5 needs 21pt.
