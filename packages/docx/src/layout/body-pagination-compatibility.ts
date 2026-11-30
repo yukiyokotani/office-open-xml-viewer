@@ -118,7 +118,7 @@ export const WORD_CONTINUOUS_SECTION_MARK_SPACING = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
   },
-  description: 'The retained body input projects the established continuous-section empty-mark spacing behavior into one mutually exclusive role before pagination. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #595, where Word and LibreOffice agree; no ECMA-376 or Microsoft note covers it.',
+  description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before or after is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section keeps its space before, added rather than folded (the section start resets paragraph-gap folding). Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at a page or column bottom, and document grids other than linePitch 360 without a grid type. The drop-previous-after role (an empty paragraph before a zero-before empty mark drops the space after above it) is the earlier corpus observation of PR #595, where Word and LibreOffice agree, and is not covered by these controls.',
 });
 
 export const WORD_CONTEXTUAL_SPACING_PER_SIDE = defineCompatibilityRule({
@@ -608,8 +608,7 @@ export function wordContinuousSectionRole(
   const suppressBefore = entry.block.inkless === true
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
-  if (suppressBefore && entry.block.spaceBeforePt === 0) return 'collapse-mark';
-  if (suppressBefore) return 'suppress-before';
+  if (suppressBefore) return 'collapse-mark';
   return entry.block.inkless === true
     && next?.kind === 'body-block'
     && next.block.kind === 'paragraph'

@@ -2911,7 +2911,7 @@ function* paginateBodyPassSteps(
       const spacing = resumed?.kind === 'paragraph'
         ? { suppressBefore: resumed.suppressBefore, overlap: 0 }
         : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
-          block.continuousSectionRole === 'suppress-before' ? 0 : block.spaceBeforePt,
+          block.spaceBeforePt,
           paragraphGapFoldOf(compat));
       const spacingOverlap = block.continuousSectionRole === 'drop-previous-after'
         ? previousAfterPt
@@ -2952,7 +2952,6 @@ function* paginateBodyPassSteps(
           location,
           availableInlineExtentPt: location.availableBounds.widthPt,
           suppressSpaceBefore: cursor.boundary !== null
-            || block.continuousSectionRole === 'suppress-before'
             || spacing.suppressBefore
             || (
               cursor.boundary === null
@@ -3099,12 +3098,14 @@ function* paginateBodyPassSteps(
               : nextEntry.block;
             let suppressSpaceBefore = false;
             if (nextBlock.kind === 'paragraph') {
+              // WORD_CONTINUOUS_SECTION_MARK_SPACING: a collapsed mark takes
+              // no space here either; the section start that follows ends the set.
+              if (nextBlock.continuousSectionRole === 'collapse-mark') continue;
               if (nextBlock.pageBreakBefore) break;
               const previousAfterPt = previousKeepParagraph.spaceAfterPt;
-              const suppressBefore = nextBlock.continuousSectionRole === 'suppress-before';
               const gap = paragraphGapAdjustment(previousKeepParagraph, nextBlock, previousAfterPt,
-                suppressBefore ? 0 : nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
-              suppressSpaceBefore = suppressBefore || gap.suppressBefore;
+                nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
+              suppressSpaceBefore = gap.suppressBefore;
               if (!nextBlock.textFrameMember) {
                 const overlap = nextBlock.continuousSectionRole === 'drop-previous-after'
                   ? previousAfterPt : gap.overlap;
