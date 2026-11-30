@@ -8161,6 +8161,12 @@ function projectAcquiredParagraph(
         // The outer horizontal strokes sit outside the shading box. Side
         // strokes reach their outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
+        const treatment = retainedBorderTreatment(edge.style, edge.width);
+        // Flow reserves the whole double/compound pattern (3w for double,
+        // summed rails and gaps for compound); paint fills that band.
+        const bandPt = horizontal && !options.frameGroupMember
+          && (treatment.style === 'double' || treatment.style === 'compound')
+          ? paragraphBorderStrokeOutsetPt(edge) : undefined;
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
@@ -8176,7 +8182,8 @@ function projectAcquiredParagraph(
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
-          ...retainedBorderTreatment(edge.style, edge.width),
+          ...treatment,
+          ...(bandPt !== undefined && bandPt > edge.width ? { paragraphBandPt: bandPt } : {}),
           ...(wave ? { wave } : {}),
         }];
       })

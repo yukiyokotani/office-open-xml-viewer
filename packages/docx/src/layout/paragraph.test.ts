@@ -708,7 +708,7 @@ describe('layoutParagraph', () => {
         top: { style: 'dotDash', width: 2, space: 0, color: '123456' },
         right: null,
         bottom: { style: 'double', width: 3, space: 0, color: '654321' },
-        left: null,
+        left: { style: 'thinThickSmallGap', width: 3, space: 0, color: '654321' },
         between: null,
       },
     } as unknown as DocParagraph;
@@ -718,9 +718,16 @@ describe('layoutParagraph', () => {
     expect(node.borders.find((border) => border.edge === 'top')).toMatchObject({
       authoredStyle: 'dotDash', style: 'dashed', dashPatternPt: [2, 4, 6, 4],
     });
+    expect(node.borders.find((border) => border.edge === 'top')).not.toHaveProperty('paragraphBandPt');
+    // A flow bottom double reserves and paints its whole 3w band (#2406);
+    // side rails keep their authored span.
     expect(node.borders.find((border) => border.edge === 'bottom')).toMatchObject({
-      authoredStyle: 'double', style: 'double', dashPatternPt: [],
+      authoredStyle: 'double', style: 'double', dashPatternPt: [], widthPt: 3, paragraphBandPt: 9,
     });
+    expect(node.borders.find((border) => border.edge === 'left')).toMatchObject({
+      authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3,
+    });
+    expect(node.borders.find((border) => border.edge === 'left')).not.toHaveProperty('paragraphBandPt');
   });
 
   it('extends paragraph shading through visible border spacing', () => {

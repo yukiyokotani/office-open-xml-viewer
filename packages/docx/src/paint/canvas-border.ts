@@ -3,7 +3,7 @@ import {
   docxBorderDashArray,
   doubleRailGeometry,
 } from '@silurus/ooxml-core';
-import type { BorderSegment, TextDecorationLayout } from '../layout/types.js';
+import type { BorderSegment, Matrix2DData, TextDecorationLayout } from '../layout/types.js';
 import {
   inverseMapAffinePoint,
   inverseMapAffineVector,
@@ -157,6 +157,170 @@ export function oneDevicePixelCssWidth(
   context: Pick<CanvasPaintContext, 'dpr'>,
 ): number {
   return 1 / context.dpr;
+}
+
+/** Device-space interval of one rail across its edge, low < high. */
+type RailSpan = Readonly<{ lowDev: number; highDev: number }>;
+
+const paragraphEdgeIsHorizontal = (edge: BorderSegment['edge']): boolean =>
+  edge === 'top' || edge === 'bottom' || edge === 'between';
+
+/** A flow top/between/bottom paragraph border paints its double or compound
+ * pattern across the whole band its layout reserves. */
+function paragraphBandSegment(border: BorderSegment): BorderSegment {
+  return border.paragraphBandPt !== undefined && border.paragraphBandPt > border.widthPt
+    ? { ...border, widthPt: border.paragraphBandPt }
+    : border;
+}
+
+/** The rails of an axis-aligned paragraph border in device space, ascending
+ * across the edge. Double and compound rails use exactly the snapped geometry
+ * of `paintStrokeSegment` (`doubleRailGeometry` / `compoundBorderBands`, each
+ * band at least one device pixel). A continuous single rule is one stroke of
+ * at least one device pixel, crisp-snapped as `paintStrokeSegment` strokes it. */
+function paragraphBorderRails(
+  border: BorderSegment,
+  acrossCss: number,
+  scale: number,
+  context: CanvasPaintContext,
+): readonly RailSpan[] | null {
+  const { dpr } = context;
+  const thicknessCss = border.widthPt * scale;
+  if (border.style === 'double') {
+    const { railDev, gapDev, spanDev } = doubleRailGeometry(thicknessCss, dpr);
+    const startDev = Math.round(acrossCss * dpr - spanDev / 2);
+    return [
+      { lowDev: startDev, highDev: startDev + railDev },
+      { lowDev: startDev + railDev + gapDev, highDev: startDev + spanDev },
+    ];
+  }
+  if (border.style === 'compound') {
+    const compound = compoundBorderBands(border.authoredStyle, thicknessCss, dpr);
+    if (!compound) return null;
+    const startDev = Math.round(acrossCss * dpr - compound.spanDev / 2);
+    return compound.bands.map((band) => ({
+      lowDev: startDev + band.offsetDev,
+      highDev: startDev + band.offsetDev + band.widthDev,
+    }));
+  }
+  if (border.style === 'solid' && !border.wave) {
+    const widthCss = Math.max(thicknessCss, oneDevicePixelCssWidth(context));
+    const centreDev = (acrossCss + crispOffset(acrossCss, widthCss, dpr)) * dpr;
+    return [{ lowDev: centreDev - widthCss * dpr / 2, highDev: centreDev + widthCss * dpr / 2 }];
+  }
+  return null;
+}
+
+/** Paint the borders of one paragraph box. Without a double or compound edge,
+ * or under a transform that is not an axis-aligned scale, each edge paints on
+ * its own (a flow double/compound edge still fills its reserved band).
+ * Otherwise double and compound edges paint as rails joined at the corners:
+ * counting rails from the outside of the box, a rail ends at the outer edge of
+ * the corresponding rail of the adjacent side (or that side's outermost rail
+ * when the rail counts differ), so outer rails meet outer rails and every gap
+ * stays open, as in a closed table frame. A between rule ends at the inner
+ * edge of the side rails. Single edges keep their stroke and only give their
+ * extent to the join. */
+export function paintParagraphBorders(
+  borders: readonly BorderSegment[],
+  context: CanvasPaintContext,
+): void {
+  const minimumCssWidthPx = oneDevicePixelCssWidth(context);
+  const pointToCss = context.pointToCss ?? scaleAffine(context.scale);
+  const axisAligned = pointToCss.b === 0 && pointToCss.c === 0 && pointToCss.a > 0 && pointToCss.d > 0;
+  const joined = axisAligned && borders.some((border) => border.edge !== undefined
+    && (border.style === 'double' || border.style === 'compound'));
+  if (!joined) {
+    for (const border of borders) paintStrokeSegment(paragraphBandSegment(border), context, minimumCssWidthPx);
+    return;
+  }
+  type Edge = Readonly<{
+    border: BorderSegment;
+    horizontal: boolean;
+    rails: readonly RailSpan[] | null;
+    fromCss: Readonly<{ xPt: number; yPt: number }>;
+    toCss: Readonly<{ xPt: number; yPt: number }>;
+  }>;
+  const edges = borders.map((retained): Edge => {
+    const border = paragraphBandSegment(retained);
+    const horizontal = paragraphEdgeIsHorizontal(border.edge);
+    const fromCss = mapAffinePoint(pointToCss, border.from);
+    const toCss = mapAffinePoint(pointToCss, border.to);
+    const straight = horizontal ? border.from.yPt === border.to.yPt : border.from.xPt === border.to.xPt;
+    const rails = straight && border.edge !== undefined
+      ? paragraphBorderRails(
+          border,
+          horizontal ? fromCss.yPt : fromCss.xPt,
+          horizontal ? pointToCss.d : pointToCss.a,
+          context,
+        )
+      : null;
+    return { border, horizontal, rails, fromCss, toCss };
+  });
+  const railsOf = (edge: BorderSegment['edge']): readonly RailSpan[] | undefined =>
+    edges.find((candidate) => candidate.border.edge === edge)?.rails ?? undefined;
+  const left = railsOf('left');
+  const right = railsOf('right');
+  const top = railsOf('top');
+  const bottom = railsOf('bottom');
+  const { dpr } = context;
+  for (const edge of edges) {
+    const { border, horizontal, rails } = edge;
+    if (!rails || (border.style !== 'double' && border.style !== 'compound')) {
+      paintStrokeSegment(border, context, minimumCssWidthPx);
+      continue;
+    }
+    // Start/end adjacent sides; the far side's rails count from the high end.
+    const before = horizontal ? (border.edge === 'between' ? undefined : left) : top;
+    const after = horizontal ? (border.edge === 'between' ? undefined : right) : bottom;
+    const startCss = horizontal ? Math.min(edge.fromCss.xPt, edge.toCss.xPt) : Math.min(edge.fromCss.yPt, edge.toCss.yPt);
+    const endCss = horizontal ? Math.max(edge.fromCss.xPt, edge.toCss.xPt) : Math.max(edge.fromCss.yPt, edge.toCss.yPt);
+    const outsideAtHigh = border.edge === 'bottom' || border.edge === 'right';
+    context.ctx.fillStyle = border.color;
+    rails.forEach((rail, index) => {
+      const fromOutside = outsideAtHigh ? rails.length - 1 - index : index;
+      const corresponding = (adjacent: readonly RailSpan[]): number =>
+        adjacent.length === rails.length ? fromOutside : 0;
+      let startDev = startCss * dpr;
+      let endDev = endCss * dpr;
+      if (border.edge === 'between') {
+        if (left) startDev = left[left.length - 1]!.highDev;
+        if (right) endDev = right[0]!.lowDev;
+      } else {
+        if (before) startDev = before[corresponding(before)]!.lowDev;
+        if (after) endDev = after[after.length - 1 - corresponding(after)]!.highDev;
+      }
+      if (!(endDev > startDev)) return;
+      if (horizontal) {
+        fillFinalCssRect(context, pointToCss, startDev / dpr, rail.lowDev / dpr,
+          (endDev - startDev) / dpr, (rail.highDev - rail.lowDev) / dpr);
+      } else {
+        fillFinalCssRect(context, pointToCss, rail.lowDev / dpr, startDev / dpr,
+          (rail.highDev - rail.lowDev) / dpr, (endDev - startDev) / dpr);
+      }
+    });
+    context.ctx.setLineDash([]);
+  }
+}
+
+/** Fill a rectangle given in final CSS space through the current local transform. */
+function fillFinalCssRect(
+  context: CanvasPaintContext,
+  pointToCss: Matrix2DData,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  const corners = [
+    { xPt: x, yPt: y }, { xPt: x + width, yPt: y },
+    { xPt: x, yPt: y + height }, { xPt: x + width, yPt: y + height },
+  ].map((point) => inverseMapAffinePoint(pointToCss, point));
+  if (corners.some((point) => point === null)) return;
+  const local = corners.filter((point): point is { xPt: number; yPt: number } => point !== null);
+  const xs = local.map((point) => point.xPt);
+  const ys = local.map((point) => point.yPt);
+  context.ctx.fillRect(Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 }
 
 const MAX_PARAGRAPH_WAVE_VERTICES = 4096;
