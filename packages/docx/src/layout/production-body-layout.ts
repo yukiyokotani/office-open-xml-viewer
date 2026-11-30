@@ -2247,6 +2247,42 @@ function acquireReservedNoteSeparator(
  *   observation.
  * No paragraph layout is retained: the closed run-free shape has neither text
  * nor paragraph ink. */
+/**
+ * §17.3.1.14 keepNext keeps a paragraph on the page of the next paragraph's
+ * first line, and that line can only start there with the first fragment the
+ * next paragraph's own rules place there: all of it under keepLines
+ * (§17.3.1.15), and under widow control (§17.3.1.44, on when omitted) the
+ * first lines that leave no orphan or widow. Returned only when that fragment
+ * is more than the first line.
+ */
+function keptLeadFacts(
+  layout: ParagraphLayout,
+  element: Readonly<{ keepLines?: boolean; widowControl?: boolean; spaceAfter?: number }>,
+  leadLineBoxExtentPt: number,
+): Readonly<{ keptLeadExtentPt?: number; keptLeadFootnoteReferenceIds?: readonly string[] }> {
+  const total = layout.lines.length;
+  if (total < 2) return {};
+  let lineEnd = 1;
+  if (element.keepLines === true) lineEnd = total;
+  else if (element.widowControl !== false) {
+    while (lineEnd < total && (lineEnd === 1 || total - lineEnd === 1)) lineEnd += 1;
+  }
+  if (lineEnd === 1) return {};
+  const lastLine = layout.lines[lineEnd - 1]!;
+  const extentPt = lineEnd === total
+    // The whole paragraph is admitted as its final fragment is.
+    ? wordFinalParagraphAdmissionExtentPt({
+        advancePt: layout.advancePt,
+        retainedSpaceAfterPt: layout.spacing.afterPt,
+        authoredSpaceAfterPt: element.spaceAfter ?? 0,
+      })
+    : lastLine.bounds.yPt + lastLine.advancePt - layout.flowBounds.yPt;
+  return {
+    keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
+    keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(layout.lines.slice(0, lineEnd)),
+  };
+}
+
 function acquireSelectedNoteSeparatorBand(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2500,6 +2536,7 @@ function measureFollowingBodyBlock(
       } : {}),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
+      ...keptLeadFacts(layout, element, leadLineBoxExtentPt),
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
     });

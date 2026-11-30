@@ -3168,17 +3168,23 @@ function* paginateBodyPassSteps(
                 continues ? undefined : 1).line !== undefined) {
               keepSetBlockedByDeferral = true;
             }
+            // The terminal's first fragment under its own keepLines or widow
+            // control, unless that fragment cannot fit a fresh page anyway.
+            const keptLead = !continues && following.keptLeadExtentPt !== undefined
+              && keepSetExtentPt + following.keptLeadExtentPt <= freshPageExtent(state);
             keepSetExtentPt += continues
               ? following.fullExtentPt
-              : following.leadContentExtentPt;
+              : keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
             const referenceIds = continues
               ? following.fullFootnoteReferenceIds
-              : following.leadFootnoteReferenceIds;
+              : keptLead ? following.keptLeadFootnoteReferenceIds : following.leadFootnoteReferenceIds;
             referenceIds?.forEach((id) => keepSetReferenceIds.add(id));
             if (!continues) {
-              terminalGridParagraph = following.leadGridParagraph;
+              // The grid allowance is a first-line slice; a longer kept lead
+              // is admitted at its full extent.
+              terminalGridParagraph = keptLead ? undefined : following.leadGridParagraph;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
-              terminalLeadExtentPt = following.leadContentExtentPt;
+              terminalLeadExtentPt = keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
             }
             if (!continues || keepSetBlockedByDeferral) {
               hasTerminalBlock = true;
