@@ -22,7 +22,7 @@ explanation the user approves.
 ## Release gate: no regression against Office
 
 Before tagging, run a release-level VRT of the candidate against the
-**previous release tag** over the full demo and private corpora ([VRT](vrt.md), with
+**previous release tag** over the full public, demo and private corpora ([VRT](vrt.md), with
 the tag's SHA as the baseline). Judge every changed page, sheet or
 slide against its Office PDF and classify it as closer, farther or equal.
 
