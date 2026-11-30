@@ -1,6 +1,6 @@
 import { requireResolvedDrawingMLGeometry } from '@silurus/ooxml-core';
 import { LayoutInvariantError } from './diagnostics.js';
-import { atMostWithinFloatingPrecision } from './floating-precision.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import {
   createSectionRegionCoordinateSpace,
   logicalPageExtent,
@@ -270,8 +270,8 @@ function requireDrawingMLShapePlan(
   }
 }
 
-function strictlyLessBeyondFloatingPrecision(left: number, right: number, operandMagnitude = 0): boolean {
-  return left < right && !atMostWithinFloatingPrecision(right, left, operandMagnitude);
+function strictlyLessBeyondLayoutPrecision(left: number, right: number, operandMagnitude = 0): boolean {
+  return left < right && !atMostWithinLayoutPrecision(right, left, operandMagnitude);
 }
 
 /** `operandMagnitude`: the page extent for flow geometry on one page. Every
@@ -280,28 +280,28 @@ function strictlyLessBeyondFloatingPrecision(left: number, right: number, operan
  * the bottom-aligned note band's block end minus its reserve) agrees within
  * its rounding, not only within the rounding of the smaller result. */
 function overlaps(a: LayoutRect, b: LayoutRect, operandMagnitude = 0): boolean {
-  return strictlyLessBeyondFloatingPrecision(a.xPt, b.xPt + b.widthPt, operandMagnitude)
-    && strictlyLessBeyondFloatingPrecision(b.xPt, a.xPt + a.widthPt, operandMagnitude)
-    && strictlyLessBeyondFloatingPrecision(a.yPt, b.yPt + b.heightPt, operandMagnitude)
-    && strictlyLessBeyondFloatingPrecision(b.yPt, a.yPt + a.heightPt, operandMagnitude);
+  return strictlyLessBeyondLayoutPrecision(a.xPt, b.xPt + b.widthPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(b.xPt, a.xPt + a.widthPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(a.yPt, b.yPt + b.heightPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(b.yPt, a.yPt + a.heightPt, operandMagnitude);
 }
 
 function contains(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.xPt, inner.xPt)
-    && atMostWithinFloatingPrecision(outer.yPt, inner.yPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.xPt, inner.xPt)
+    && atMostWithinLayoutPrecision(outer.yPt, inner.yPt)
+    && atMostWithinLayoutPrecision(
       inner.xPt + inner.widthPt,
       outer.xPt + outer.widthPt,
     )
-    && atMostWithinFloatingPrecision(
+    && atMostWithinLayoutPrecision(
       inner.yPt + inner.heightPt,
       outer.yPt + outer.heightPt,
     );
 }
 
 function containsInlineExtent(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.xPt, inner.xPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.xPt, inner.xPt)
+    && atMostWithinLayoutPrecision(
       inner.xPt + inner.widthPt,
       outer.xPt + outer.widthPt,
     );
@@ -312,13 +312,13 @@ function containsBlockInterval(
   blockEndPt: number,
   inner: LayoutRect,
 ): boolean {
-  return atMostWithinFloatingPrecision(blockStartPt, inner.yPt)
-    && atMostWithinFloatingPrecision(inner.yPt + inner.heightPt, blockEndPt);
+  return atMostWithinLayoutPrecision(blockStartPt, inner.yPt)
+    && atMostWithinLayoutPrecision(inner.yPt + inner.heightPt, blockEndPt);
 }
 
 function containsBlockExtent(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.yPt, inner.yPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.yPt, inner.yPt)
+    && atMostWithinLayoutPrecision(
       inner.yPt + inner.heightPt,
       outer.yPt + outer.heightPt,
     );
@@ -443,8 +443,8 @@ function requireNoteSeparatorOwnership(node: PaintNode, path: string): void {
     const occurrencePath = `${path}.${label}`;
     requireRect(occurrence.flowBounds, `${occurrencePath}.flowBounds`);
     requireFinite(occurrence.advancePt, `${occurrencePath}.advancePt`);
-    if (!atMostWithinFloatingPrecision(node.flowBounds.yPt, occurrence.flowBounds.yPt)
-      || !atMostWithinFloatingPrecision(
+    if (!atMostWithinLayoutPrecision(node.flowBounds.yPt, occurrence.flowBounds.yPt)
+      || !atMostWithinLayoutPrecision(
         occurrence.flowBounds.yPt + occurrence.advancePt,
         node.flowBounds.yPt + node.flowBounds.heightPt,
       )) {
@@ -1035,7 +1035,7 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
             `${node.id} references a body flow domain without a section region`,
           );
         }
-        if (!atMostWithinFloatingPrecision(
+        if (!atMostWithinLayoutPrecision(
           node.flowBounds.yPt + node.flowBounds.heightPt,
           bodyRegion.blockEndPt,
         )) {
