@@ -204,7 +204,8 @@ function paragraphBorderRails(
     }));
   }
   if (border.style === 'solid' && !border.wave) {
-    const widthCss = Math.max(thicknessCss, oneDevicePixelCssWidth(context));
+    // The same minimum as paintStrokeSegment: one device pixel in context CSS.
+    const widthCss = Math.max(border.widthPt, oneDevicePixelCssWidth(context) / context.scale) * scale;
     const centreDev = (acrossCss + crispOffset(acrossCss, widthCss, dpr)) * dpr;
     return [{ lowDev: centreDev - widthCss * dpr / 2, highDev: centreDev + widthCss * dpr / 2 }];
   }

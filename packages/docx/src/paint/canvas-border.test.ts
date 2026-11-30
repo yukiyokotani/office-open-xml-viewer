@@ -275,26 +275,27 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
     dashPatternPt: [],
     ...(bandPt !== undefined ? { paragraphBandPt: bandPt } : {}),
   });
-  // A double box of w:sz 24 (w = 3 pt): flow reserves 3w = 9 pt for the top
-  // and bottom bands, centred at y 10 and y 50; the sides run from the outer
-  // edge of the top band to the outer edge of the bottom band.
+  // A double box of w:sz 24 (w = 3 pt) on the box 0..100: every side paints
+  // a 3w = 9 pt band. Flow reserves the top and bottom bands (centred at y 10
+  // and y 50); the side bands lie outside x 0 and x 100 and run from the
+  // outer edge of the top band to the outer edge of the bottom band.
   const doubleBox = (): BorderSegment[] => [
     edge('top', [0, 10], [100, 10], 3, 'double', 9),
-    edge('right', [100, 5.5], [100, 54.5], 3),
+    edge('right', [104.5, 5.5], [104.5, 54.5], 3, 'double', 9),
     edge('bottom', [0, 50], [100, 50], 3, 'double', 9),
-    edge('left', [0, 5.5], [0, 54.5], 3),
+    edge('left', [-4.5, 5.5], [-4.5, 54.5], 3, 'double', 9),
   ];
 
   it('paints the horizontal pattern across the band and joins corresponding rails', () => {
     const operations: unknown[] = [];
     paintParagraphBorders(doubleBox(), context(operations));
-    // Top rails [6,9] and [12,15]; left rails [-1,0] and [1,2]; right
-    // [99,100] and [101,102]; bottom [46,49] and [52,55].
+    // Top rails [6,9] and [12,15]; left [-9,-6] and [-3,0]; right [100,103]
+    // and [106,109]; bottom [46,49] and [52,55]. Every rail is w thick.
     expect(fills(operations).map((fill) => fill.slice(1))).toEqual([
-      [-1, 6, 103, 3], [1, 12, 99, 3],
-      [99, 12, 1, 37], [101, 6, 1, 49],
-      [1, 46, 99, 3], [-1, 52, 103, 3],
-      [-1, 6, 1, 49], [1, 12, 1, 37],
+      [-9, 6, 118, 3], [-3, 12, 106, 3],
+      [100, 12, 3, 37], [106, 6, 3, 49],
+      [-3, 46, 106, 3], [-9, 52, 118, 3],
+      [-9, 6, 3, 49], [-3, 12, 3, 37],
     ]);
   });
 
@@ -303,9 +304,9 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
       const operations: unknown[] = [];
       paintParagraphBorders([
         edge('top', [0, 10], [100, 10], 0.5, 'double', 1.5),
-        edge('right', [100, 9.25], [100, 40.75], 0.5),
+        edge('right', [100.75, 9.25], [100.75, 40.75], 0.5, 'double', 1.5),
         edge('bottom', [0, 40], [100, 40], 0.5, 'double', 1.5),
-        edge('left', [0, 9.25], [0, 40.75], 0.5),
+        edge('left', [-0.75, 9.25], [-0.75, 40.75], 0.5, 'double', 1.5),
       ], context(operations, dpr, scale));
       const painted = fills(operations);
       expect(painted).toHaveLength(8);
@@ -322,13 +323,13 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
     const operations: unknown[] = [];
     paintParagraphBorders([
       edge('between', [0, 10], [100, 10], 3, 'double', 9),
-      edge('right', [100, 0], [100, 40], 3),
-      edge('left', [0, 0], [0, 40], 3),
+      edge('right', [104.5, 0], [104.5, 40], 3, 'double', 9),
+      edge('left', [-4.5, 0], [-4.5, 40], 3, 'double', 9),
     ], context(operations));
     const painted = fills(operations).map((fill) => fill.slice(1));
-    expect(painted.slice(0, 2)).toEqual([[2, 6, 97, 3], [2, 12, 97, 3]]);
+    expect(painted.slice(0, 2)).toEqual([[0, 6, 100, 3], [0, 12, 100, 3]]);
     // Sides keep their own extent.
-    expect(painted.slice(2)).toEqual([[99, 0, 1, 40], [101, 0, 1, 40], [-1, 0, 1, 40], [1, 0, 1, 40]]);
+    expect(painted.slice(2)).toEqual([[100, 0, 3, 40], [106, 0, 3, 40], [-9, 0, 3, 40], [-3, 0, 3, 40]]);
   });
 
   it('meets the whole band of an edge with a different rail count', () => {

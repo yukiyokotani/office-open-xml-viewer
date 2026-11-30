@@ -720,14 +720,17 @@ describe('layoutParagraph', () => {
     });
     expect(node.borders.find((border) => border.edge === 'top')).not.toHaveProperty('paragraphBandPt');
     // A flow bottom double reserves and paints its whole 3w band (#2406);
-    // side rails keep their authored span.
+    // a compound side paints its whole band outside the box edge.
     expect(node.borders.find((border) => border.edge === 'bottom')).toMatchObject({
       authoredStyle: 'double', style: 'double', dashPatternPt: [], widthPt: 3, paragraphBandPt: 9,
     });
-    expect(node.borders.find((border) => border.edge === 'left')).toMatchObject({
-      authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3,
+    const left = node.borders.find((border) => border.edge === 'left');
+    const top = node.borders.find((border) => border.edge === 'top');
+    expect(left).toMatchObject({
+      authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3, paragraphBandPt: 4.5,
     });
-    expect(node.borders.find((border) => border.edge === 'left')).not.toHaveProperty('paragraphBandPt');
+    // The band centre lies half the band outside the dotDash top's box edge.
+    expect(left!.from.xPt).toBeCloseTo(top!.from.xPt - 2.25, 6);
   });
 
   it('extends paragraph shading through visible border spacing', () => {

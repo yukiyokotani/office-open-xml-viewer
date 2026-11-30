@@ -740,10 +740,11 @@ export interface BorderSegment {
   readonly style: 'solid' | 'double' | 'compound' | 'dotted' | 'dashed' | 'wavy';
   /** Final ST_Border cadence in point-space; empty for continuous/double rails. */
   readonly dashPatternPt?: readonly number[];
-  /** Whole reserved thickness of a flow top, between or bottom paragraph
-   * border whose double or compound pattern is wider than `widthPt`
-   * (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). Paint fills this band, centred
-   * on the segment, instead of a pattern of total span `widthPt`. */
+  /** Whole thickness of a paragraph border whose double or compound pattern
+   * is wider than `widthPt` (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION): flow
+   * reserves it for top, between and bottom edges, and a side band lies
+   * outside the box edge. Paint fills this band, centred on the segment,
+   * instead of a pattern of total span `widthPt`. */
   readonly paragraphBandPt?: number;
   /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
    * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
