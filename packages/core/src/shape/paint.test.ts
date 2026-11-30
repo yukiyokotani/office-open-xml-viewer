@@ -157,6 +157,19 @@ describe('DrawingML gradient geometry', () => {
     expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(78.0, 0);
   });
 
+  it('matches the measured PowerPoint direction for 30 degrees on a 377.6x96 frame', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 30,
+      gradType: 'linear',
+      scaled: true,
+    }, ctx, 0, 0, 377.6, 96);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(66.2, 0);
+  });
+
   it('keeps the plain angle when scaled is not set', () => {
     const { ctx, calls } = gradientContext();
     resolveFill({
