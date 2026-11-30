@@ -50,7 +50,7 @@ export const announcements: readonly Announcement[] = [
     version: 'v0.91.0',
     title: 'Regional formats, Word page backgrounds and on-demand chart code in v0.91.0',
     summary: 'v0.91.0 adds the regionalFormat option, which sets the regional settings used for spreadsheet numbers and dates, renders Word document backgrounds, footnotes beneath the text and per-page footnote numbering, and shapes Word text in its run language. Documents without classic charts no longer load the chart renderer. Many layout fixes bring DOCX, XLSX and PPTX closer to Office.',
-    audience: 'All Viewer and Node integrations. No API is removed or renamed. Applications shown in non-English browsers, applications with pixel baselines and applications that compile against the low-level model types should read Upgrading.',
+    audience: 'All Viewer and Node integrations. No API is removed or renamed. Applications that still pass useGoogleFonts, applications shown in non-English browsers, applications with pixel baselines and applications that compile against the low-level model types should read Upgrading.',
     sections: [
       {
         title: 'In short',
@@ -65,6 +65,7 @@ export const announcements: readonly Announcement[] = [
           'The classic chart renderer is loaded only when a document has a chart. Documents with charts render as before.',
           'Layout fixes for Word tables, text boxes, vertical text, ruby, book-fold printing and Windows hosts; PowerPoint table rows, tabs and gradient text; and Excel formulas, hit testing and charts.',
           'The experimental legacy DOC, XLS and PPT readers render many structures they used to reject, and DOC sources support `toMarkdown()`.',
+          'The deprecated `useGoogleFonts` option is now ignored, as announced in v0.90.0; use `fonts: [googleFonts()]` to load Google Fonts.',
         ],
       },
       {
@@ -136,11 +137,11 @@ await viewer.load(await file.arrayBuffer());`,
       {
         title: 'Upgrading',
         paragraphs: [
-          'No public option or method is removed or renamed, and most integrations need no code changes.',
+          'No public option or method is removed or renamed, and most integrations need no code changes. Applications that still pass `useGoogleFonts: true` must switch to `fonts` to keep loading web fonts.',
           'In a browser whose language is not English, spreadsheet numbers and dates now follow that language by default: number separators, built-in format 22, the system date and time formats and month and day names in untagged date codes change where v0.90.0 painted the en-US forms. To keep the en-US forms for every reader, pass `regionalFormat: \'en-US\'`; built-in format 14, which already followed the browser language, then uses en-US as well.',
           'The release intentionally changes rendering for Word documents with backgrounds, footnotes beneath the text, per-page footnote numbering, endnotes without a number format, run languages and the layout rules listed above, and for PowerPoint tables whose text overflowed their rows. Applications with pixel baselines should review those differences against the authored document or an Office-produced reference.',
           'Applications that draw `DocxTextRunInfo` overlays from `onTextRun` or `collectPageRuns()` should apply the new `clips` field, so overlays stop where the clipped text stops. TypeScript users of the low-level model types gain optional fields: `categoriesNumeric` and `categoryOuterLevels` on the chart model and `rowHeightRule` (`TableRowHeightRule`) on PowerPoint tables.',
-          '`useGoogleFonts` remains deprecated. If you still pass it, replace `useGoogleFonts: true` with `fonts: [googleFonts()]`.',
+          'As announced in v0.90.0, `useGoogleFonts` is now ignored: it prints the same deprecation warning once per JavaScript realm and loads no web fonts, but never throws. If you still pass `useGoogleFonts: true`, replace it with `fonts: [googleFonts()]`, which sends the same requests; omit `useGoogleFonts: false`.',
           'Upgrade `@silurus/ooxml-legacy-office` and `@silurus/ooxml-opendocument` together with `@silurus/ooxml`; their versions must match exactly.',
         ],
         links: [{ label: 'Font sources guide, including migration', href: '/fonts#migration' }],
