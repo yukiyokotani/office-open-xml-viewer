@@ -37,6 +37,9 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
   const cached = HEADINGS_BY_SOURCE.get(source);
   if (cached) return cached;
   const headings: OutlineHeading[] = [];
+  // The block of the last heading piece, so later pieces of the same split
+  // paragraph join it.
+  let lastPiece: { blocks: readonly LayoutStoryBlock[]; index: number } | undefined;
   // Same paths as layout-source-model-adapter's traversal: a body block by
   // its index, a cell block by [...tablePath, row, cell, index].
   const visit = (blocks: readonly LayoutStoryBlock[], prefix: readonly number[]): void => {
@@ -55,16 +58,18 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
         const between = blocks[index - 1];
         if (
           previous !== undefined
+          && lastPiece?.blocks === blocks
+          && lastPiece.index === index - 2
           && between?.type === 'pageBreak'
           && between.sameParagraphAsPrevious === true
           && block.paragraphId !== undefined
           && previous.paragraphId === block.paragraphId
-          && previous.source.path.length === path.length
-          && previous.source.path.every((step, at) => at === path.length - 1 ? step === index - 2 : step === path[at])
         ) {
           previous.text = `${previous.text} ${text}`;
+          lastPiece = { blocks, index };
           return;
         }
+        lastPiece = { blocks, index };
         headings.push({
           level: level + 1,
           text,
