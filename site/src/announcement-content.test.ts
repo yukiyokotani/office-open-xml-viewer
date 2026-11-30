@@ -472,3 +472,25 @@ describe('resource-governance announcement', () => {
     expect(articlePage).toContain('overflow-x: auto;');
   });
 });
+
+describe('v0.91.0 release note', () => {
+  const announcement = announcements.find((item) => item.slug === 'v091-regional-formats-and-word-layout');
+
+  it('leads the announcements with the summary, upgrade guidance and a final technical note', () => {
+    expect(announcements[0]).toBe(announcement);
+    expect(announcement).toMatchObject({ label: 'Release note', version: 'v0.91.0' });
+    expect(announcement?.sections[0]).toMatchObject({ title: 'In short', kind: 'summary' });
+    expect(announcement?.sections.at(-2)?.title).toBe('Upgrading');
+    expect(announcement?.sections.at(-1)?.title).toBe('Technical note');
+  });
+
+  it('states the default regional-format change and keeps measurements on the bundle-size page', () => {
+    const text = JSON.stringify(announcement);
+    expect(text).toContain('regionalFormat');
+    expect(text).toContain("regionalFormat: 'en-US'");
+    expect(text).toContain('No public option or method is removed or renamed');
+    expect(text).not.toMatch(/\b(?:KB|KiB|MiB)\b|\bgzip\b/);
+    expect(text).not.toMatch(/private\/|sample-\d+/i);
+    expect(announcement?.sections.flatMap((section) => section.links ?? []).map(({ href }) => href)).toContain('/bundle-size');
+  });
+});
