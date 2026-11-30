@@ -2206,6 +2206,7 @@ export type ShapeImageSize = {
 };
 export interface ShapeInfo {
     zOrder?: number;
+    isConnector?: boolean;
     x: number;
     y: number;
     w: number;
