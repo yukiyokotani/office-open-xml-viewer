@@ -3677,9 +3677,9 @@ function* paginateBodyPassSteps(
             if (!state.flow.pageHasContent && acquired.placement?.coordinateSpace === 'upright-physical'
               && lastFootnoteAdmission.chargePt > freshPageExtent(state)) {
               // A §17.6.20 upright table charges its grid width as block
-              // advance (takeUprightFlowFragment), which no region reduces.
-              // Wider than a fresh band, it stays there and overflows, as
-              // Word does (Windows Word exports of tbRl/tbLrV sections, #2409).
+              // advance (takeUprightFlowFragment, WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT),
+              // which no region reduces. Wider than a fresh band, it stays
+              // there and overflows it, as an indivisible block does (#2409).
               break;
             }
             throw new Error('Table footnote admission did not converge');
