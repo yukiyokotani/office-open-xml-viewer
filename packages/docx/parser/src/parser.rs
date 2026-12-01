@@ -2980,7 +2980,9 @@ fn parse_notes(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             Some(&mut local_diagnostics),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: element_name == "footnote",
+            },
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
         let mut content = content;
@@ -3075,7 +3077,9 @@ fn parse_notes(
                 &HashMap::new(),
                 TablePositioningContext::IgnoredStory,
                 None,
-                StoryFlow::Fixed,
+                StoryFlow::Fixed {
+                    breaks_end_lines: false,
+                },
             )
         });
         let paragraphs: Option<Vec<DocParagraph>> = content
@@ -3358,7 +3362,9 @@ fn selected_note_separator_story(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             None,
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: false,
+            },
         )
     });
     PARSING_SEPARATOR_STORY.with(|flag| flag.set(false));
@@ -5983,15 +5989,19 @@ fn logical_table_sequence_contexts(
 /// as an inline run of its unsplit paragraph, which layout treats as it
 /// already treats a page or column break in a table cell or a text box (an
 /// ignored character, see the line breaker's segment builder). A stray sectPr
-/// or Cover Pages gallery in such a story starts nothing either. Whether Word
-/// ends the line at such a break is unmeasured.
+/// or Cover Pages gallery in such a story starts nothing either. Word ends the
+/// line at such a break in a header or footnote paragraph (measured, see
+/// `Fixed`); footers, endnotes and other containers stay unmeasured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoryFlow {
     /// The main document body. splitPgBreakAndParaMark (Part 4 §14.8.3.38)
     /// is body-only normalization.
     MainBody { split_pg_break_and_para_mark: bool },
-    /// A header, footer, footnote or endnote story.
-    Fixed,
+    /// A header, footer, footnote or endnote story. `breaks_end_lines` is set
+    /// for header and footnote stories (WORD_STORY_BREAK_LINE_ADVANCE in
+    /// layout/line-compatibility.ts): a page or column break in one of their
+    /// own unframed paragraphs becomes a textWrapping break.
+    Fixed { breaks_end_lines: bool },
 }
 
 impl Default for StoryFlow {
@@ -6187,8 +6197,21 @@ impl BodyParseCursor {
                     } => split_pg_break_and_para_mark,
                     // See StoryFlow: the paragraph stays whole, its page and
                     // column breaks inline, and a paragraph sectPr is ignored.
-                    StoryFlow::Fixed => {
+                    StoryFlow::Fixed { breaks_end_lines } => {
                         remove_rendered_page_hints(&mut result);
+                        // Unmeasured containers keep the ignored break: a
+                        // framed paragraph (§17.18.4 ignores page breaks in
+                        // frames), table cells and text boxes, which are not
+                        // parsed through this block path.
+                        if breaks_end_lines && result.frame_pr.is_none() {
+                            for run in &mut result.runs {
+                                if let DocRun::Break { break_type } = run {
+                                    if matches!(break_type, BreakType::Page | BreakType::Column) {
+                                        *break_type = BreakType::Line;
+                                    }
+                                }
+                            }
+                        }
                         output.push(BodyElement::Paragraph(Box::new(result)));
                         return Self::commit_block(
                             output,
@@ -6308,7 +6331,7 @@ impl BodyParseCursor {
                 );
                 output.push(BodyElement::Table(Box::new(table)));
             }
-            "sectPr" if !is_final_body_sect_pr && self.flow != StoryFlow::Fixed => {
+            "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
                 output.push(section_break_element(
                     child,
                     section_hf,
@@ -6467,7 +6490,7 @@ fn parse_story_body_elements(
         // in Word — the following content (even a "continuous" section) starts on
         // the next page. Emit the page break after the cover's content.
         // Fixed stories start no page (see StoryFlow).
-        if cover_break_after && cursor.flow != StoryFlow::Fixed {
+        if cover_break_after && !matches!(cursor.flow, StoryFlow::Fixed { .. }) {
             cover_break_positions.push(body.len());
             body.push(BodyElement::PageBreak {
                 origin: Some(PageBreakOrigin::CoverPageSynthetic),
@@ -7583,7 +7606,9 @@ fn load_header_footer_set(
             &local_rel_map,
             theme,
             &HashMap::new(),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: root_tag == "hdr",
+            },
             Vec::new(),
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);

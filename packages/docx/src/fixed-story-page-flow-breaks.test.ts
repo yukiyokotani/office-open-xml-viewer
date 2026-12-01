@@ -15,10 +15,11 @@ import type { DocxDocumentModel } from './types.js';
 // region, so a page or column break (§17.18.4), a paragraph sectPr (§17.6.18)
 // or a Cover Pages building block (§17.5.2) in it can start no page or column.
 // Through the real parser, such a story must lay out, on one page, exactly as
-// the same story with a page or column break replaced by a textWrapping break
-// (Word ends the line there: WORD_STORY_BREAK_LINE_ADVANCE, docx-086 Word PDFs),
-// and a sectPr or Cover Pages block removed (StoryFlow in the parser). A page or
-// column break in a table cell or text box is treated alike.
+// the same story with a sectPr or Cover Pages block removed (StoryFlow in the
+// parser) and a page or column break replaced by a textWrapping break in a
+// header or footnote (Word ends the line there: WORD_STORY_BREAK_LINE_ADVANCE)
+// or by an ignored lastRenderedPageBreak hint (§17.3.3.13) in the unmeasured
+// footer and endnote stories.
 // Synthetic linear metrics are a test measurement service only.
 
 beforeAll(async () => {
@@ -151,34 +152,36 @@ const field = (result: string) => '<w:fldChar w:fldCharType="begin"/><w:instrTex
 const cover = (content: string) => '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Cover Pages"/>'
   + `</w:docPartObj></w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
 
-/** [construct, its block, the control block without a page-flow effect]. */
-const CONSTRUCTS: ReadonlyArray<readonly [string, string, string]> = [
+/** [construct, its block, the control block without a page-flow effect];
+ *  `stop` stands for a page or column break in the control: a textWrapping
+ *  break in a header or footnote, the ignored hint in a footer or endnote. */
+const constructs = (stop: string): ReadonlyArray<readonly [string, string, string]> => [
   ...(['page', 'column'] as const).flatMap((type) => {
     const br = `<w:br w:type="${type}"/>`;
     return [
-      [`${type} break inside a paragraph`, p(`<w:t>X1</w:t>${br}<w:t>X2</w:t>`), p(`<w:t>X1</w:t>${HINT}${LINE}<w:t>X2</w:t>`)],
-      [`${type} break as the only run`, p(br), p(LINE)],
+      [`${type} break inside a paragraph`, p(`<w:t>X1</w:t>${br}<w:t>X2</w:t>`), p(`<w:t>X1</w:t>${HINT}${stop}<w:t>X2</w:t>`)],
+      [`${type} break as the only run`, p(br), p(stop)],
     ] as const;
   }),
-  ['page break opening a paragraph', p('<w:br w:type="page"/><w:t>X2</w:t>'), p(`${LINE}<w:t>X2</w:t>`)],
-  ['page break ending a paragraph', p('<w:t>X1</w:t><w:br w:type="page"/>'), p(`<w:t>X1</w:t>${LINE}`)],
+  ['page break opening a paragraph', p('<w:br w:type="page"/><w:t>X2</w:t>'), p(`${stop}<w:t>X2</w:t>`)],
+  ['page break ending a paragraph', p('<w:t>X1</w:t><w:br w:type="page"/>'), p(`<w:t>X1</w:t>${stop}`)],
   // A complex field (§17.16.18) around both a hint and a break: removing them
   // must keep the field boundaries on the retained runs.
   ['page break inside a field result', p(`${field(`<w:t>X1</w:t>${HINT}<w:br w:type="page"/><w:t>X2</w:t>`)}`),
-    p(field(`<w:t>X1</w:t>${HINT}${LINE}<w:t>X2</w:t>`))],
+    p(field(`<w:t>X1</w:t>${HINT}${stop}<w:t>X2</w:t>`))],
   ['paragraph sectPr', p('<w:t>X1</w:t>', '<w:sectPr><w:type w:val="continuous"/></w:sectPr>'), p('<w:t>X1</w:t>')],
   ['Cover Pages block', cover(p('<w:t>X1</w:t>')), p('<w:t>X1</w:t>')],
 ];
 
-const STORIES: ReadonlyArray<readonly [string, (block: string) => Stories]> = [
-  ['header', (block) => ({ body: para('A'), header: para('H') + block + para('H2') })],
-  ['footer', (block) => ({ body: para('A'), footer: para('F') + block + para('F2') })],
-  ['footnote', (block) => ({ body: noteReference('footnote') + para('A'), footnote: para('N') + block + para('N2') })],
-  ['endnote', (block) => ({ body: noteReference('endnote') + para('A'), endnote: para('E') + block + para('E2') })],
+const STORIES: ReadonlyArray<readonly [string, (block: string) => Stories, string]> = [
+  ['header', (block) => ({ body: para('A'), header: para('H') + block + para('H2') }), LINE],
+  ['footer', (block) => ({ body: para('A'), footer: para('F') + block + para('F2') }), HINT],
+  ['footnote', (block) => ({ body: noteReference('footnote') + para('A'), footnote: para('N') + block + para('N2') }), LINE],
+  ['endnote', (block) => ({ body: noteReference('endnote') + para('A'), endnote: para('E') + block + para('E2') }), HINT],
 ];
 
-describe.each(STORIES)('a %s story', (_story, build) => {
-  it.each(CONSTRUCTS)('lays out a %s as if it started nothing', (_construct, block, control) => {
+describe.each(STORIES)('a %s story', (_story, build, stop) => {
+  it.each(constructs(stop))('lays out a %s as if it started nothing', (_construct, block, control) => {
     const result = observed(layout(build(block)));
     expect(result.pageCount).toBe(1);
     expect(result).toEqual(observed(layout(build(control))));
@@ -201,7 +204,40 @@ it.each([
     runs: ReadonlyArray<{ type: string; text?: string; breakType?: string }>;
     __complexFieldBoundaries?: ReadonlyArray<{ boundary: string; runIndex: number }>;
   };
-  expect(paragraph.runs.map((run) => run.text ?? run.breakType)).toEqual(['X1', 'page', 'X2']);
+  expect(paragraph.runs.map((run) => run.text ?? run.breakType)).toEqual(['X1', 'line', 'X2']);
   expect(paragraph.__complexFieldBoundaries?.map(({ boundary, runIndex }) => [boundary, runIndex]))
     .toEqual([['start', 0], ['end', 3]]);
+});
+
+// WORD_STORY_BREAK_LINE_ADVANCE, the docx-086 Word PDFs: with exact 12pt lines
+// a header paragraph of text + page break + column break and no text after
+// puts the next paragraph 36pt (three lines) below it, and a footnote of
+// text + page break + column break + text puts the second text 24pt (two
+// lines) below the first.
+describe('page and column breaks in a header or footnote paragraph', () => {
+  const exact12 = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="${12 * TW}" w:lineRule="exact"/></w:pPr>`;
+  const BREAKS = '<w:br w:type="page"/><w:br w:type="column"/>';
+  const top = (result: DocumentLayout, text: string) => {
+    const run = textRunGeometryForPage(result, 0).find((entry) => entry.placement.text === text);
+    expect(run).toBeDefined();
+    return run!.placement.bounds.yPt;
+  };
+
+  it('advances a header three lines for text, two breaks and the paragraph end', () => {
+    const result = layout({
+      body: para('A'),
+      header: `<w:p>${exact12}<w:r><w:t>H1</w:t>${BREAKS}</w:r></w:p><w:p>${exact12}<w:r><w:t>H2</w:t></w:r></w:p>`,
+    });
+    expect(result.pages).toHaveLength(1);
+    expect(top(result, 'H2') - top(result, 'H1')).toBeCloseTo(36, 3);
+  });
+
+  it('advances a footnote two lines between text around two breaks', () => {
+    const result = layout({
+      body: noteReference('footnote') + para('A'),
+      footnote: `<w:p>${exact12}<w:r><w:t>N1</w:t>${BREAKS}<w:t>N2</w:t></w:r></w:p>`,
+    });
+    expect(result.pages).toHaveLength(1);
+    expect(top(result, 'N2') - top(result, 'N1')).toBeCloseTo(24, 3);
+  });
 });
