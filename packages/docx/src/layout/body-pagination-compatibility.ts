@@ -943,14 +943,17 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr) a two-column section ends on a page whose long note 4 continues, and a one-column nextPage section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Library rule, scoped to what the specimen proves: before a section that starts on a new page (nextPage, oddPage, evenPage, or a continuous break promoted to a new page) and whose effective footnote layout differs from the outgoing one (note column count, or the footnotePr position), the waiting tails are laid out on pages of the outgoing section until none is left. Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): a new-page section with the same footnote layout; how drained tail pages interact with oddPage/evenPage parity blanks; a change of other section footnotePr facts (numbering, numStart, restart). Continuous and nextColumn sections keep their own note policies.',
+  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr, no w15:footnoteColumns) a two-column section ends on a page whose long note 4 continues, and an authored nextPage one-column section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Handled case only: an authored nextPage section break, neither section authoring w15:footnoteColumns (so the note columns follow the body columns), and a different body column count on the two sides; the waiting tails are then laid out on pages of the outgoing section until none is left. Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): the same column count; oddPage and evenPage breaks and their parity blanks; a continuous break promoted to a new page; a section that authors w15:footnoteColumns; a change of footnotePr position or numbering alone. Continuous and nextColumn sections keep their own note policies.',
 });
 
-/** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a new-page
- * section changes the effective footnote layout. */
-export function wordSectionFootnoteLayoutChanges(
-  outgoing: Readonly<{ columnCount: number; position: string }>,
-  incoming: Readonly<{ columnCount: number; position: string }>,
+/** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a section
+ * start drains the waiting note tails first. */
+export function wordNextPageSectionDrainsFootnoteTails(
+  effectiveStartType: string,
+  outgoing: Readonly<{ footnoteColumnsAuthored: boolean; bodyColumnCount: number }>,
+  incoming: Readonly<{ footnoteColumnsAuthored: boolean; bodyColumnCount: number }>,
 ): boolean {
-  return outgoing.columnCount !== incoming.columnCount || outgoing.position !== incoming.position;
+  return effectiveStartType === 'nextPage'
+    && !outgoing.footnoteColumnsAuthored && !incoming.footnoteColumnsAuthored
+    && outgoing.bodyColumnCount !== incoming.bodyColumnCount;
 }

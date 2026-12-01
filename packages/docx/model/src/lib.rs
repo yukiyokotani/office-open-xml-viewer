@@ -1145,6 +1145,11 @@ pub struct SectionNoteNumberingWire {
     /// the document-wide position ([MS-OI29500] §2.1.309).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footnote_position: Option<String>,
+    /// [MS-DOCX] `w15:footnoteColumns` of the section: its `w:val`, or an
+    /// empty string when the element carries none. Presence alone keeps a
+    /// section out of WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_columns: Option<String>,
 }
 
 /** Parser-private section placement facts. This wire is deliberately emitted

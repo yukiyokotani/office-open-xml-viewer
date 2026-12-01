@@ -4036,6 +4036,22 @@ mod note_separator_tests {
     }
 
     #[test]
+    fn reads_the_section_footnote_columns() {
+        let read = |inner: &str| {
+            let xml = format!(
+                r#"<w:sectPr xmlns:w="{}" xmlns:w15="{}">{inner}</w:sectPr>"#,
+                crate::xml_util::W_NS,
+                W15_NS
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            section_note_numbering_wire(doc.root_element()).footnote_columns
+        };
+        assert_eq!(read(r#"<w15:footnoteColumns w:val="1"/>"#).as_deref(), Some("1"));
+        assert_eq!(read("<w15:footnoteColumns/>").as_deref(), Some(""));
+        assert_eq!(read(r#"<w:cols w:num="2"/>"#), None);
+    }
+
+    #[test]
     fn reads_the_section_footnote_position() {
         let xml = format!(
             r#"<w:sectPr xmlns:w="{}"><w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr></w:sectPr>"#,
@@ -4802,6 +4818,14 @@ fn section_note_numbering_wire(sect_pr: roxmltree::Node) -> crate::types::Sectio
         footnote_position: child_w(sect_pr, "footnotePr")
             .and_then(|properties| child_w(properties, "pos"))
             .and_then(|node| attr_w(node, "val")),
+        footnote_columns: sect_pr
+            .children()
+            .find(|node| {
+                node.is_element()
+                    && node.tag_name().namespace() == Some(W15_NS)
+                    && node.tag_name().name() == "footnoteColumns"
+            })
+            .map(|node| attr_w(node, "val").unwrap_or_default()),
     }
 }
 

@@ -143,7 +143,7 @@ import {
   wordPreBreakInlineDrawingResource,
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
-  wordSectionFootnoteLayoutChanges,
+  wordNextPageSectionDrainsFootnoteTails,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
@@ -1569,20 +1569,20 @@ function* paginateBodyPassSteps(
   let beforeNotePageClose = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
-  // The section facts that place footnotes (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
-  const footnotePositionBySection = new Map<string, string>();
+  // Sections that author w15:footnoteColumns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
+  const footnoteColumnsAuthoredBySection = new Set<string>();
   {
-    const positions = input.noteLayoutSettings?.sectionFootnotePositions;
-    const fallback = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
-    [input.initialSection, ...input.sequence.flatMap((entry) =>
-      entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
-      footnotePositionBySection.set(section.sectionOccurrenceId,
-        positions === undefined ? fallback : positions[index] ?? 'pageBottom');
-    });
+    const authored = input.noteLayoutSettings?.sectionFootnoteColumnsAuthored;
+    if (authored !== undefined) {
+      [input.initialSection, ...input.sequence.flatMap((entry) =>
+        entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
+        if (authored[index]) footnoteColumnsAuthoredBySection.add(section.sectionOccurrenceId);
+      });
+    }
   }
-  const footnoteLayoutOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
-    columnCount: section.columns.length,
-    position: footnotePositionBySection.get(sectionOccurrenceId) ?? 'pageBottom',
+  const footnoteColumnsOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
+    footnoteColumnsAuthored: footnoteColumnsAuthoredBySection.has(sectionOccurrenceId),
+    bodyColumnCount: section.columns.length,
   });
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
@@ -2924,15 +2924,16 @@ function* paginateBodyPassSteps(
       const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
-      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a section that starts on a
-      // new page with another footnote layout waits until the outgoing
+      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: an authored nextPage section
+      // whose implicit note column count differs waits until the outgoing
       // section's note tails end; their pages keep the outgoing section's
       // geometry and hold no body text.
-      if ((effectiveStartType !== 'continuous' && effectiveStartType !== 'nextColumn')
-        && pendingFootnotes.size > 0
-        && wordSectionFootnoteLayoutChanges(
-          footnoteLayoutOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
-          footnoteLayoutOf(entry.section.sectionOccurrenceId, incomingContext),
+      if (pendingFootnotes.size > 0
+        && effectiveStartType === entry.section.startType
+        && wordNextPageSectionDrainsFootnoteTails(
+          entry.section.startType,
+          footnoteColumnsOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
+          footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
         )) {
         yield* drainPendingFootnotes(entryIndex);
       }

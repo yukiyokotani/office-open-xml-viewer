@@ -188,12 +188,24 @@ it('keeps a table whose own long footnote fits on its page with that note (#2384
 // no body text; the new section starts after it.
 const longNote = (count: number) => Array.from({ length: count }, (_, i) => exactLine(run(`N${i + 1}`), 18)).join('');
 const longNoteText = (count: number) => Array.from({ length: count }, (_, i) => `N${i + 1}`).join('');
-function sectionAfterTail(incomingCols: string, incomingStart = 'nextPage', incomingBody = exactLine(run('Next'))) {
+const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
+function sectionAfterTail(incoming: string, incomingStart = 'nextPage', outgoing = '') {
   const body = exactLine(run('A') + ref(1))
-    + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
-    + incomingBody
-    + `<w:sectPr><w:type w:val="${incomingStart}"/>${a4Geometry}${incomingCols}</w:sectPr>`;
+    + `<w:p><w:pPr><w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Next'))
+    + `<w:sectPr xmlns:w15="${W15}"><w:type w:val="${incomingStart}"/>${a4Geometry}${incoming}</w:sectPr>`;
   return parse(body, noteXml(1, longNote(120)), mode15);
+}
+
+/** The earlier behaviour: the incoming section's first page takes the tail. */
+function expectIncomingPageTakesTail(layout: DocumentLayout) {
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(0);
+  expect(bodies.slice(1, next).every(lines => lines.every(line => line === ''))).toBe(true);
+  expect(next).toBe(bodies.findIndex((_, i) => i > 0 && layout.pages[i]!.layers.body.length > 0));
+  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
 }
 
 it('starts a nextPage section with another note layout after the outgoing note tail ends', () => {
@@ -213,24 +225,24 @@ it('starts a nextPage section with another note layout after the outgoing note t
   expect(notesByPage(layout)[next]).toEqual([]);
 });
 
-it('keeps a same-layout nextPage section on the page that takes the waiting tail', () => {
-  const layout = render(sectionAfterTail('<w:cols w:num="2"/>'));
-  const bodies = bodyByPage(layout);
-  expect(bodies[1]).toContain('Next');
-  expect(notesOnPage(layout.pages[1]!).length).toBeGreaterThan(0);
-  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+it.each([
+  { name: 'a nextPage section with the same column count', outgoing: '', incoming: '<w:cols w:num="2"/>', start: 'nextPage' },
+  { name: 'an outgoing section that authors w15:footnoteColumns', outgoing: '<w15:footnoteColumns w:val="1"/>', incoming: '', start: 'nextPage' },
+  { name: 'an incoming section that authors w15:footnoteColumns', outgoing: '', incoming: '<w15:footnoteColumns w:val="2"/>', start: 'nextPage' },
+  { name: 'a footnotePr position change alone', outgoing: '', incoming: '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr><w:cols w:num="2"/>', start: 'nextPage' },
+  { name: 'an evenPage section', outgoing: '', incoming: '', start: 'evenPage' },
+])('keeps the waiting tail on the incoming page for $name', ({ outgoing, incoming, start }) => {
+  expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
 });
 
-// A continuous break promoted to a new page (the page size changes) drains
-// the tail; the tail pages do not scan the incoming body for page anchors,
-// so the scan count does not grow with the number of tail pages.
+// The drained tail pages do not scan the incoming body for page anchors, so
+// the scan count does not grow with the number of tail pages.
 function incomingAnchorScans(tailLines: number): { reads: number; tailPages: number } {
   const incoming = Array.from({ length: 300 }, (_, i) => exactLine(run(`P${i}`))).join('');
   const model = parse(exactLine(run('A') + ref(1))
     + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
     + incoming
-    + '<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11000" w:h="16838"/>'
-    + '<w:pgMar w:top="1200" w:bottom="1600" w:left="800" w:right="1800"/></w:sectPr>',
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}</w:sectPr>`,
   noteXml(1, longNote(tailLines)), mode15);
   let reads = 0;
   const services = createLayoutServices(model, { measureContext: context, allowFootnoteContinuation: true });

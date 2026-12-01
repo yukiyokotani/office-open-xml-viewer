@@ -373,6 +373,8 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
       endnote?: InternalNoteNumberingWire;
       /** §17.11.21 w:pos of the section's own footnotePr (§17.11.11). */
       footnotePosition?: string;
+      /** The section's w15:footnoteColumns w:val ('' without one). */
+      footnoteColumns?: string;
     }>[];
     footnoteSeparator?: NoteSeparatorMark;
     endnoteSeparator?: NoteSeparatorMark;
@@ -459,6 +461,8 @@ interface InternalNoteNumberingWire {
 export interface DocumentNoteLayoutSettingsInput {
   readonly footnotePosition: string;
   readonly sectionFootnotePositions?: readonly string[];
+  /** Whether each body section authors w15:footnoteColumns, in section order. */
+  readonly sectionFootnoteColumnsAuthored?: readonly boolean[];
   readonly endnotePosition: string;
   readonly footnoteNumbering: NoteNumberingInput;
   readonly endnoteNumbering: NoteNumberingInput;
@@ -682,6 +686,9 @@ function documentNoteLayoutSettingsInput(
       .find((position) => position !== 'pageBottom') ?? 'pageBottom',
     ...(settings?.sectionNoteNumbering?.some((section) => section.footnotePosition !== undefined) ? {
       sectionFootnotePositions: settings.sectionNoteNumbering.map((section) => section.footnotePosition ?? 'pageBottom'),
+    } : {}),
+    ...(settings?.sectionNoteNumbering?.some((section) => section.footnoteColumns !== undefined) ? {
+      sectionFootnoteColumnsAuthored: settings.sectionNoteNumbering.map((section) => section.footnoteColumns !== undefined),
     } : {}),
     endnotePosition: settings?.endnotePosition ?? 'docEnd',
     footnoteNumbering: noteNumberingInput('footnote', footnoteWire, word),
