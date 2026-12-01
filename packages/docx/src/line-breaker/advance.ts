@@ -29,6 +29,7 @@ export const RESET_SLICED_TEXT_MEASUREMENT = {
   snapGridLeadingPadPx: undefined,
   snapGridTrailingPadPx: undefined,
   snapGridCellPitchPx: undefined,
+  snapGridClusterCells: undefined,
 } as const;
 
 

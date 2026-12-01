@@ -147,6 +147,13 @@ export interface RubyGroup {
   cell?: RubyCellGeometry;
 }
 
+/** §17.6.5 snapToChars cells allocated to one East Asian cluster. */
+export interface SnapGridClusterCells {
+  readonly start: number;
+  readonly end: number;
+  readonly cells: number;
+}
+
 export interface LayoutTextSeg extends LayoutSegSource {
   text: string;
   /** An authored zero-advance discretionary boundary. The retained glyph
@@ -187,6 +194,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   snapGridLeadingPadPx?: number;
   snapGridTrailingPadPx?: number;
   snapGridCellPitchPx?: number;
+  /** The whole cells the fitter allocated to each East Asian cluster
+   * (offsets into `text`), for paint and hit testing. */
+  snapGridClusterCells?: readonly SnapGridClusterCells[];
   /** Registered Word projection of ECMA-376 §17.15.3.3 onto a `linesAndChars`
    * grid: half of `charSpace` for SBCS and the observed space classes, full
    * delta for DBCS. Present only when width balancing is enabled. */

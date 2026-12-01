@@ -1834,6 +1834,16 @@ function pushSegmentPiece(
 /** The shape request of one piece of the run's display text in the
  * language state `emissionState.r`, before its route language is acquired
  * (withAcquiredRouteLanguage). */
+/** ECMA-376 §20.1.10.83 eaVert/mongolianVert and the §17.18.93 `V` cell
+ * directions keep East Asian glyphs upright in vertical lines, as a tbRl
+ * section (§17.6.20) does: the same UAX #50 / OpenType `vert` glyph plan
+ * (vertical forms of punctuation and brackets, corner placement) applies to
+ * the glyphs of such a frame. Its line geometry stays the frame's own
+ * (verticalFrameLines); only glyph routing joins the section path. */
+function verticalGlyphFlow(environment: LineLayoutEnvironment): boolean {
+  return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
+}
+
 function unpinnedPieceShapeRequest(
   emissionState: SegmentEmissionState,
   text: string,
@@ -1884,12 +1894,12 @@ function unpinnedPieceShapeRequest(
       kerning: wordKerningApplies(fontSizePt, effectiveKerningThreshold),
       measure: false,
     };
-    if (r.langEastAsia !== undefined && environment.verticalCJK && r.eastAsianVert !== true) {
+    if (r.langEastAsia !== undefined && verticalGlyphFlow(environment) && r.eastAsianVert !== true) {
       request.verticalForms = true;
     }
     return Object.freeze(request);
   }
-  const verticalForms = environment.verticalCJK && r.eastAsianVert !== true;
+  const verticalForms = verticalGlyphFlow(environment) && r.eastAsianVert !== true;
   return Object.freeze({
         text,
         ...(retainedContext ? { substituteContext: retainedContext } : {}),
@@ -2408,7 +2418,9 @@ function emitResolvedTextSegment(
     // #1014 — an upright-vertical (tbRl) per-glyph segment (NOT a 縦中横 cell,
     // which is one drawTateChuYokoRun cell). Marks the segment for the vo=Tr
     // rotate-fallback ink-extent advance correction in the measure passes.
-    verticalRun: environment.verticalCJK && r.eastAsianVert !== true ? true : undefined,
+    // An upright vertical frame (eaVert/mongolianVert text box, tbRlV cell)
+    // sets its East Asian glyphs as a tbRl section does (verticalGlyphFlow).
+    verticalRun: verticalGlyphFlow(environment) && r.eastAsianVert !== true ? true : undefined,
   });
   // A piece crossing language ranges keeps them: its eastAsiaLanguage and
   // overflowPunctuationBidiLanguage above are then read per character

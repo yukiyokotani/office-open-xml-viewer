@@ -20,6 +20,13 @@ export function eastAsianUprightPaintOps(
    * (turned) clusters from the line axis the upright glyphs are centred on. */
   sidewaysOffsetPt = 0,
 ): TextPlacement['paintOps'] {
+  // A run already planned by the vertical glyph planner (verticalGlyphFlow in
+  // line-breaker/segment-builder.ts: every upright frame outside stacked
+  // WordArt) carries the tbRl section's per-glyph orientation, vertical forms
+  // and placement; re-splitting it by cluster would discard them.
+  if (placement.paintOps.some((operation) => operation.glyphOrientation !== undefined)) {
+    return placement.paintOps;
+  }
   return placement.clusters.map((cluster) => {
     const text = placement.optionalHyphenGlyph ? placement.text : placement.text.slice(
       cluster.range.start - placement.range.start,
@@ -84,4 +91,20 @@ export function uprightFrameRuby(placement: TextPlacement): TextPlacement['ruby'
       return { ...op, glyphOrientation: 'sideways' as const, ...(offset !== 0 ? { glyphOffsetPt: { xPt: 0, yPt: offset } } : {}) };
     }),
   };
+}
+
+/** For each cluster range (in source order), the index of the planned
+ * vertical cell that contains it, or -1. Clusters and planned cells are both
+ * ordered by source offset, so one forward cursor walks them together:
+ * O(clusters + cells), however long the run. */
+export function plannedCellOwners(
+  cells: readonly Readonly<{ range: Readonly<{ start: number; end: number }> }>[],
+  clusters: readonly Readonly<{ start: number; end: number }>[],
+): number[] {
+  let cursor = 0;
+  return clusters.map(({ start, end }) => {
+    while (cursor < cells.length && cells[cursor]!.range.end <= start) cursor++;
+    const cell = cells[cursor];
+    return cell && cell.range.start <= start && cell.range.end >= end ? cursor : -1;
+  });
 }

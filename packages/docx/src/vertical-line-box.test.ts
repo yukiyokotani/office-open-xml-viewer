@@ -8,6 +8,7 @@ import { createTextLayoutService } from './layout/text.js';
 import { testFontSnapshot } from './layout/test-font-snapshot.js';
 import { paragraphMarkLineMetrics } from './line-layout.js';
 import { wordVerticalSingleLinePx } from './layout/line-compatibility.js';
+import { clusterBoxes } from './layout/visual-cluster-geometry.js';
 
 // WORD_VERTICAL_LINE_CENTRED_BOX, WORD_VERTICAL_RUBY_UPRIGHT_GUIDE and
 // WORD_RUBY_ALIGN_PLACEMENT over a stub face (0.8/0.2 em box, one em per
@@ -19,10 +20,22 @@ const JOINED_RE = /\p{Mn}|\u200d\p{Extended_Pictographic}?/gu;
 /** Characters every stub context has measured (a work counter). */
 let measuredCharacters = 0;
 
+/** Symmetric ink half-width the stub reports for a lone long-vowel mark, in
+ * ems (its advance stays one em); null where the test does not set it. */
+let longVowelInkHalfEm: number | null = null;
+
+/** Advance of U+0020 in the stub contexts, in ems. */
+let spaceEm = 1;
+
+/** Whether the stub contexts carry Canvas `lang`, so a run's \u00a717.3.2.20
+ * language is applied and a segment splits into its language stretches. */
+let canvasLang = false;
+
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
   return {
+    ...(canvasLang ? { lang: 'inherit' } : {}),
     get font() { return font; },
     set font(value: string) { font = value; },
     measureText: (text: string) => {
@@ -34,9 +47,13 @@ function makeCtx(): CanvasRenderingContext2D {
         // One em per character (a nonspacing mark, a variation selector and
         // the rest of an emoji joiner sequence have no advance); the pair
         // "AV" kerns 0.2 em tighter.
-        width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2,
+        width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2
+          - (spaceEm === 1 ? 0 : (text.match(/ /g)?.length ?? 0) * size * (1 - spaceEm)),
         fontBoundingBoxAscent: size * 0.8 * box, fontBoundingBoxDescent: size * 0.2 * box,
         actualBoundingBoxAscent: size * 0.8 * box, actualBoundingBoxDescent: size * 0.2 * box,
+        ...(longVowelInkHalfEm !== null && text === '\u30FC' ? {
+          actualBoundingBoxLeft: size * longVowelInkHalfEm, actualBoundingBoxRight: size * longVowelInkHalfEm,
+        } : {}),
       } as TextMetrics;
     },
     save() {}, restore() {}, fillText() {}, strokeText() {}, beginPath() {},
@@ -122,7 +139,11 @@ function layoutBody(
   } as unknown as DocxDocumentModel;
   return layoutDocument(
     document,
-    createLayoutServices(document, { measureContext: makeCtx() }),
+    createLayoutServices(document, {
+      measureContext: makeCtx(),
+      // With Canvas `lang`, every named family draws the stub's text.
+      ...(canvasLang ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true } } : {}),
+    }),
     { currentDateMs: 0 },
   ).pages[0]!;
 }
@@ -156,6 +177,7 @@ function layoutCell(
   sectionExtra: Partial<SectionProps> = {},
   rulePt = 0,
   marginPt = 0,
+  settings?: DocxDocumentModel['settings'],
 ): Readonly<{ lines: readonly LineLayout[]; cellTransform?: { a: number; b: number; c: number; d: number; e: number; f: number } }> {
   const cell = {
     content: [paragraphOf(runs)], colSpan: 1, vMerge: null,
@@ -170,7 +192,7 @@ function layoutCell(
     cellMarginTop: marginPt, cellMarginBottom: marginPt, cellMarginLeft: marginPt, cellMarginRight: marginPt,
     jc: 'left', layout: 'fixed',
   } as unknown as BodyElement;
-  const page = layoutBody([table], undefined, sectionExtra);
+  const page = layoutBody([table], undefined, sectionExtra, settings);
   const found: LineLayout[] = [];
   let cellTransform: { a: number; b: number; c: number; d: number; e: number; f: number } | undefined;
   const visit = (node: unknown): void => {
@@ -1979,6 +2001,171 @@ describe('ruby cells in generated paragraphs (WORD_RUBY_ALIGN_PLACEMENT)', () =>
         expect(content(laid).map((entry) => entry.advancePt), `${index} of ${context}`)
           .toEqual(content(line).map((entry) => entry.advancePt));
       }
+    });
+  });
+});
+
+describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
+  // 14pt cells (the 10pt character and 4pt of w:charSpace). The long-vowel
+  // mark advances 10pt and its rotated ink is 21pt, so it takes two cells:
+  // \u6587 [0,14), \u30FC [14,42), \u6587 [42,56) along the column.
+  const grid = { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 4 * 4096 } as Partial<SectionProps>;
+  const TEXT = ['\u6587', '\u30FC', '\u6587'];
+  /** Each character's cell (its advance box) and paint origin along the
+   * column, from the first cell's start. With `seam`, the runs alternate an
+   * explicit and an automatic w:eastAsia: one applied-language stretch each. */
+  const placed = (alignment: string, seam: boolean) => {
+    longVowelInkHalfEm = 1.05;
+    canvasLang = seam;
+    try {
+      const paragraph = {
+        ...paragraphOf(TEXT.map((text, index) => ({
+          text,
+          ...(seam ? { extra: { langEastAsia: 'ja-jp', ...(index % 2 ? { langEastAsiaAutomatic: true } : {}) } } : {}),
+        }))),
+        alignment,
+      } as DocParagraph & BodyElement;
+      const page = layoutBody([paragraph], 'tbRl', { ...grid, pageHeight: 60 + 80 + 100 });
+      const node = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+      const placements = textPlacements(node.lines[0]!);
+      expect(placements).toHaveLength(seam ? 3 : 1);
+      const originPt = placements[0]!.bounds.xPt;
+      return placements.flatMap((placement) => clusterBoxes(
+        placement, 0, placement.clusters.length, placement.range.start, placement.range.end, originPt,
+      ).map((box, index) => {
+        const operation = placement.paintOps.find((op) => op.range.start === placement.clusters[index]!.range.start)!;
+        return {
+          text: operation.text,
+          cell: [box.xPt, box.xPt + box.widthPt],
+          glyphWidthPt: box.glyphWidthPt,
+          paintPt: placement.origin.xPt + operation.offset.xPt - originPt,
+        };
+      }));
+    } finally {
+      longVowelInkHalfEm = null;
+      canvasLang = false;
+    }
+  };
+
+  // A distributed line spreads its slack between the language stretches (a
+  // snapped piece has no gap inside): 100pt of column, 56pt of cells, two
+  // 22pt gaps, each owned by the advance box before it.
+  it.each([
+    ['left', false, [0, 14, 42], 0],
+    ['distribute', false, [0, 14, 42], 0],
+    ['left', true, [0, 14, 42], 0],
+    ['distribute', true, [0, 14 + 22, 42 + 44], 22],
+  ] as const)('paints each glyph on its cell midpoint and keeps the cells apart (%s, language seam %s)', (alignment, seam, starts, gap) => {
+    const cells = placed(alignment, seam);
+    expect(cells.map((cell) => cell.text)).toEqual(TEXT);
+    const widths = [14, 28, 14];
+    cells.forEach((cell, index) => {
+      // The advance box starts at the fitted cell start and spans the cells
+      // (with the distributed gap after them).
+      expect(cell.cell[0], `start of ${index}`).toBeCloseTo(starts[index]!, 6);
+      expect(cell.cell[1], `end of ${index}`)
+        .toBeCloseTo(starts[index]! + widths[index]! + (index < cells.length - 1 ? gap : 0), 6);
+      // The glyph is painted on the midpoint of its cells.
+      expect(cell.paintPt, `paint origin of ${index}`).toBeCloseTo(starts[index]! + widths[index]! / 2, 6);
+      expect(cell.glyphWidthPt, `glyph of ${index}`).toBeCloseTo(10, 6);
+      // Successive advance boxes are disjoint.
+      if (index > 0) expect(cell.cell[0], `overlap before ${index}`).toBeGreaterThanOrEqual(cells[index - 1]!.cell[1] - 1e-6);
+    });
+  });
+});
+
+describe('cluster geometry of a planned vertical run', () => {
+  // The planner advances a rotated long-vowel mark by its 21pt ink, not its
+  // 10pt horizontal advance: caret and selection intervals follow the cells
+  // the glyphs are painted in, in a tbRl section and in an upright frame.
+  const boxesOf = (line: LineLayout) => {
+    const placements = textPlacements(line);
+    const originPt = placements[0]!.bounds.xPt;
+    return placements.flatMap((placement) => clusterBoxes(
+      placement, 0, placement.clusters.length, placement.range.start, placement.range.end, originPt,
+    ).map((box, index) => {
+      const start = placement.clusters[index]!.range.start;
+      const operation = placement.paintOps.find((op) => op.range.start <= start && op.range.end > start)!;
+      return {
+        text: placement.text.slice(start - placement.range.start, placement.clusters[index]!.range.end - placement.range.start),
+        box: [box.xPt, box.xPt + box.widthPt],
+        glyph: [box.glyphXPt, box.glyphXPt + box.glyphWidthPt],
+        paintPt: placement.origin.xPt + operation.offset.xPt - originPt,
+        orientation: operation.glyphOrientation,
+      };
+    }));
+  };
+  const lineOf = (text: string, frame: 'section' | 'cell'): LineLayout => {
+    longVowelInkHalfEm = 1.05;
+    try {
+      return frame === 'section'
+        ? layoutParagraph([{ text }], 'tbRl').lines[0]!
+        : layoutCellParagraph([{ text }], 'tbRlV')[0]!;
+    } finally {
+      longVowelInkHalfEm = null;
+    }
+  };
+
+  it.each(['section', 'cell'] as const)('keeps each advance box on its painted cell (%s)', (frame) => {
+    const boxes = boxesOf(lineOf('\u6587\u30FC\u6587', frame));
+    expect(boxes.map((entry) => entry.text)).toEqual(['\u6587', '\u30FC', '\u6587']);
+    const cells = [[0, 10], [10, 31], [31, 41]];
+    boxes.forEach((entry, index) => {
+      expect(entry.box[0], `start of ${index}`).toBeCloseTo(cells[index]![0]!, 6);
+      expect(entry.box[1], `end of ${index}`).toBeCloseTo(cells[index]![1]!, 6);
+      // The glyph is painted on the middle of its own advance box.
+      expect(entry.paintPt, `paint origin of ${index}`).toBeCloseTo((cells[index]![0]! + cells[index]![1]!) / 2, 6);
+    });
+  });
+
+  it.each(['section', 'cell'] as const)('keeps the graphemes of a sideways run after a grown cell (%s)', (frame) => {
+    const boxes = boxesOf(lineOf('\u30FC\u6587abc', frame));
+    const sideways = boxes.filter((entry) => entry.orientation === 'sideways');
+    expect(sideways.map((entry) => entry.text)).toEqual(['a', 'b', 'c']);
+    // One box per grapheme, tiled from the operation's pen at the shaped
+    // 10pt advances, with each glyph in its own box.
+    sideways.forEach((entry, index) => {
+      expect(entry.box[0], `start of ${index}`).toBeCloseTo(sideways[0]!.paintPt + 10 * index, 6);
+      expect(entry.box[1] - entry.box[0], `advance of ${index}`).toBeCloseTo(10, 6);
+      expect(entry.glyph[0], `glyph of ${index}`).toBeCloseTo(entry.box[0], 6);
+    });
+    // The ideograph before them ends where the sideways run's lead begins.
+    const ideograph = boxes[1]!;
+    expect(ideograph.box[0]).toBeCloseTo(21, 6);
+    expect(ideograph.paintPt).toBeCloseTo(26, 6);
+    expect(sideways[0]!.box[0]).toBeGreaterThanOrEqual(ideograph.box[1] - 1e-6);
+  });
+
+  // \u00a717.15.3.3 width balance gives each authored space half of the East
+  // Asian cell: line fitting reserves that advance, which the plan's sideways
+  // cell (the natural width of its text) does not carry.
+  it.each(['section', 'cell'] as const)('keeps the fitted advance of each width-balanced space (%s)', (frame) => {
+    const grid = { docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: -4096 } as Partial<SectionProps>;
+    const settings = { balanceSingleByteDoubleByteWidth: true } as unknown as DocxDocumentModel['settings'];
+    const runs = [{ text: 'B    word' }, { text: '\u65E5\u672C' }];
+    let lines: readonly LineLayout[];
+    // A quarter-em space, widened by the balance.
+    spaceEm = 0.25;
+    try {
+      if (frame === 'section') {
+        const page = layoutBody([paragraphOf(runs)], 'tbRl', grid, settings);
+        lines = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!.lines;
+      } else {
+        lines = layoutCell(runs, 'tbRlV', grid, 0, 0, settings).lines;
+      }
+    } finally {
+      spaceEm = 1;
+    }
+    const boxes = boxesOf(lines[0]!);
+    expect(boxes.map((entry) => entry.text).join('')).toBe('B    word\u65E5\u672C');
+    // B and each letter: 10pt less half of the 1pt grid delta. Each space:
+    // half of the 10pt cell, less the same half delta.
+    const advances = [9.5, 4.5, 4.5, 4.5, 4.5, 9.5, 9.5, 9.5, 9.5];
+    let startPt = 0;
+    advances.forEach((advancePt, index) => {
+      expect(boxes[index]!.box[0], `start of ${index}`).toBeCloseTo(startPt, 6);
+      expect(boxes[index]!.box[1] - boxes[index]!.box[0], `advance of ${index}`).toBeCloseTo(advancePt, 6);
+      startPt += advancePt;
     });
   });
 });

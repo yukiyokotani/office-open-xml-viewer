@@ -18,6 +18,7 @@ afterEach(() => vi.restoreAllMocks());
 import {
   acquireAndPaintShapeTextBox,
   acquireShapeTextBoxForTest,
+  shapeAcquisitionState,
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
@@ -267,6 +268,73 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(lat, 'Latin glyph drawn').toBeDefined();
     expect(NEAR(norm(cjk!.angleDeg), 0), `CJK @${cjk!.angleDeg}`).toBe(true);
     expect(NEAR(norm(lat!.angleDeg), 90), `Latin @${lat!.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert: punctuation and brackets take the vertical-section glyph plan', () => {
+    // ECMA-376 §20.1.10.83 eaVert sets East Asian text as a tbRl section does
+    // (§17.18.93): the same UAX #50 / vert routing chooses each glyph form.
+    // The mock canvas proves no `vert` feature, so the routing falls back to
+    // the Unicode vertical presentation forms.
+    const { ctx, glyphs } = makeMatrixCtx();
+    acquireAndPaintShapeTextBox(richTextbox([run('「経、。」（経）')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    const drawn = glyphs.map((g) => g.text).join('');
+    for (const form of ['\uFE41', '\uFE11', '\uFE12', '\uFE42', '\uFE35', '\uFE36']) {
+      expect(drawn, `vertical form U+${form.codePointAt(0)!.toString(16)}`).toContain(form);
+    }
+    for (const horizontal of ['、', '。', '「', '」', '（', '）']) expect(drawn).not.toContain(horizontal);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert: a grapheme cluster stays one upright glyph with its base (UAX #50 §3.2.1)', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const dakuten = '\u304B\u3099';
+    const ivs = '\u845B\u{E0100}';
+    acquireAndPaintShapeTextBox(richTextbox([run(dakuten + ivs)], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    expect(glyphs.map((g) => g.text)).toEqual([dakuten, ivs]);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert on a snapToChars grid keeps each planned glyph in its own cell', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const state = {
+      ...shapeAcquisitionState(ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    acquireAndPaintShapeTextBox(richTextbox([run('「文」')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {}, new Map(), state);
+    expect(glyphs.map((g) => g.text)).toEqual(['\uFE41', '文', '\uFE42']);
+    // 14pt cells (10pt + 4pt): each 10pt glyph is centred in its own cell, so
+    // successive upright glyphs sit one pitch apart down the column.
+    expect(glyphs[1]!.devY - glyphs[0]!.devY).toBeCloseTo(14, 6);
+    expect(glyphs[2]!.devY - glyphs[1]!.devY).toBeCloseTo(14, 6);
+  });
+
+  it('eaVert on a snapToChars grid keeps the fitter\'s cells for an ink-grown glyph', () => {
+    // A vo=Tr long-vowel mark whose 21pt ink outgrows its 10pt advance takes
+    // two 14pt cells in the fitter (§17.6.5); paint and hit testing keep them.
+    const recording = makeMatrixCtx();
+    const measure = recording.ctx.measureText.bind(recording.ctx);
+    recording.ctx.measureText = ((text: string) => {
+      const metrics = measure(text);
+      return text === '\u30FC'
+        ? { ...metrics, actualBoundingBoxLeft: 10.5, actualBoundingBoxRight: 10.5 } as TextMetrics
+        : metrics;
+    }) as typeof recording.ctx.measureText;
+    const state = {
+      ...shapeAcquisitionState(recording.ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    const shape = richTextbox([run('\u6587\u30FC\u6587')], 'eaVert');
+    const box = acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, recording.ctx, 1, {}, state)!;
+    const [paragraph] = box.story.blocks;
+    if (paragraph?.kind !== 'paragraph') throw new Error('Expected text box paragraph');
+    const placement = paragraph.lines[0]!.placements.find((p) => p.kind === 'text');
+    if (placement?.kind !== 'text') throw new Error('Expected text placement');
+    expect(placement.clusters.map((c) => c.advancePt)).toEqual([14, 28, 14]);
+    acquireAndPaintShapeTextBox(shape, 0, 0, 200, 100, recording.ctx, 1, {}, new Map(), state);
+    const outer = recording.glyphs.filter((g) => g.text === '\u6587');
+    expect(outer[1]!.devY - outer[0]!.devY).toBeCloseTo(42, 6);
   });
 
   it.each([

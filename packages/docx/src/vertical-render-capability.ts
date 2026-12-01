@@ -2,6 +2,10 @@ import { recordNamesRunLanguage } from './run-language-capability.js';
 import type { DocxDocumentModel } from './types.js';
 
 const DOM_VERTICAL_PAGE_DIRECTIONS = new Set(['tbRl', 'tbRlV', 'tbLrV']);
+// §20.1.10.83 text-box directions that keep East Asian glyphs upright take the
+// tbRl glyph plan (verticalGlyphFlow in line-breaker/segment-builder.ts), whose
+// OpenType `vert` probe needs the DOM canvas, as an upright section does.
+const DOM_VERTICAL_TEXT_BOX_DIRECTIONS = new Set(['eaVert', 'mongolianVert']);
 
 /** Document-wide facts that decide where a document can be laid out. */
 export interface DocumentRenderCapabilities {
@@ -122,8 +126,9 @@ export function documentRenderCapabilities(
     }
     for (const key of Object.keys(record)) {
       const field = record[key];
-      if (!requiresDomVerticalGlyphLayout && key === 'textDirection'
-        && typeof field === 'string' && DOM_VERTICAL_PAGE_DIRECTIONS.has(field)) {
+      if (!requiresDomVerticalGlyphLayout && typeof field === 'string'
+        && ((key === 'textDirection' && DOM_VERTICAL_PAGE_DIRECTIONS.has(field))
+          || (key === 'textVert' && DOM_VERTICAL_TEXT_BOX_DIRECTIONS.has(field)))) {
         if (stopOnVerticalLayout) return { requiresDomVerticalGlyphLayout: true };
         requiresDomVerticalGlyphLayout = true;
       }
