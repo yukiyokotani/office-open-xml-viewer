@@ -59,6 +59,11 @@ pub struct RunFmt {
     /// ECMA-376 §17.3.2.26 rFonts@hint, resolved through the run style chain.
     pub font_hint: Option<String>,
     pub background: Option<String>, // hex 6
+    /// `shading_over_auto_fill` of the run `w:shd` that set no `background`.
+    pub background_over_auto_fill: Option<String>,
+    /// True only for runs of a body-story paragraph with no shading beneath
+    /// them, the one context where `background_over_auto_fill` is painted.
+    pub auto_fill_shading_surface: bool,
     /// "super" | "sub" — mapped from w:vertAlign val="superscript|subscript"
     pub vert_align: Option<String>,
     /// All caps (w:caps)
@@ -261,6 +266,8 @@ pub struct ParaFmt {
     pub run: RunFmt,
     /// Paragraph background hex color (w:shd fill on paragraph)
     pub shading: Option<String>,
+    /// `shading_over_auto_fill` of the paragraph `w:shd` that set no `shading`.
+    pub shading_over_auto_fill: Option<String>,
     /// Force page break before paragraph (w:pageBreakBefore)
     pub page_break_before: Option<bool>,
     /// Suppress spacing between adjacent same-style paragraphs (w:contextualSpacing)
@@ -1364,8 +1371,14 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
             }
         }
     }
+    // A later explicit fill replaces an auto-fill composite from beneath.
     if src.shading.is_some() {
         dst.shading = src.shading.clone();
+        dst.shading_over_auto_fill = None;
+    } else if src.shading_over_auto_fill.is_some() {
+        // `shading` keeps the inherited value: outside the measured surface
+        // the auto-fill layer still paints nothing, as before.
+        dst.shading_over_auto_fill = src.shading_over_auto_fill.clone();
     }
     if src.page_break_before.is_some() {
         dst.page_break_before = src.page_break_before;
@@ -1574,6 +1587,9 @@ pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     }
     if src.background.is_some() {
         dst.background = src.background.clone();
+        dst.background_over_auto_fill = None;
+    } else if src.background_over_auto_fill.is_some() {
+        dst.background_over_auto_fill = src.background_over_auto_fill.clone();
     }
     if src.vert_align.is_some() {
         dst.vert_align = src.vert_align.clone();
@@ -1864,6 +1880,9 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // Paragraph shading
     if let Some(shd) = child_w(ppr, "shd") {
         fmt.shading = shading_fill(shd);
+        if fmt.shading.is_none() {
+            fmt.shading_over_auto_fill = shading_over_auto_fill(shd);
+        }
     }
 
     // Page break before paragraph
@@ -2549,6 +2568,9 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // local to runs; paragraph/cell/shape patterns have different paint paths.
     if let Some(shd) = child_w(rpr, "shd") {
         fmt.background = shading_fill(shd);
+        if fmt.background.is_none() {
+            fmt.background_over_auto_fill = shading_over_auto_fill(shd);
+        }
     }
 
     // Vertical alignment (superscript / subscript)
@@ -2727,75 +2749,52 @@ fn shd_fill_color(shd: roxmltree::Node) -> Option<String> {
     }
 }
 
-/// ECMA-376 `w:shd` (paragraph §17.3.1.31, run §17.3.2.32, table cell and
-/// table-style cell §17.4.32/§17.4.33) as one displayed fill. The element has
-/// the same semantics in every location: ST_Shd `pctN` (§17.18.78) is an N%
-/// `w:color` pattern over `w:fill`, which Word paints as one solid color (its
-/// PDF of a `pct15` run with an automatic pattern color over white is
-/// #D9D9D9). Other patterns keep the fill-only projection.
-///
-/// An automatic `w:fill` is no fill for `clear`/`nil`, but a `pctN` or
-/// `solid` pattern over it is still painted: Word's PDF of docx-037 shows
-/// `pct15`/`pct50` black patterns over `w:fill="auto"` as #D9D9D9/#7F7F7F,
-/// i.e. composited over white, and `solid` (a 100% pattern) as `w:color`.
-pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
-    let val = attr_w(shd, "val");
-    let pattern_color = || match attr_w(shd, "color") {
+/// ST_Shd `pctN` (§17.18.78) in tenths of a percent. pct12/pct37/pct62/pct87
+/// mean 12.5/37.5/62.5/87.5%, not the integer encoded in their names; tenths
+/// keep the Office-observed 8-bit coverage conversion in `blend_pattern` exact.
+fn shd_percent_tenths(val: &str) -> Option<u16> {
+    match val {
+        "pct5" => Some(50),
+        "pct10" => Some(100),
+        "pct12" => Some(125),
+        "pct15" => Some(150),
+        "pct20" => Some(200),
+        "pct25" => Some(250),
+        "pct30" => Some(300),
+        "pct35" => Some(350),
+        "pct37" => Some(375),
+        "pct40" => Some(400),
+        "pct45" => Some(450),
+        "pct50" => Some(500),
+        "pct55" => Some(550),
+        "pct60" => Some(600),
+        "pct62" => Some(625),
+        "pct65" => Some(650),
+        "pct70" => Some(700),
+        "pct75" => Some(750),
+        "pct80" => Some(800),
+        "pct85" => Some(850),
+        "pct87" => Some(875),
+        "pct90" => Some(900),
+        "pct95" => Some(950),
+        _ => None,
+    }
+}
+
+/// The `w:shd` pattern color (`w:color`) as hex; an automatic or absent
+/// color is black, as Word paints it. None for a malformed value.
+fn shd_pattern_color(shd: roxmltree::Node) -> Option<String> {
+    match attr_w(shd, "color") {
         None => Some("000000".to_string()),
         Some(color) if color == "auto" => Some("000000".to_string()),
         Some(color) if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) => {
             Some(color.to_lowercase())
         }
         _ => None,
-    };
-    if val.as_deref() == Some("solid") {
-        if let Some(color) = pattern_color() {
-            return Some(color);
-        }
     }
-    let is_pct = val.as_deref().is_some_and(|v| v.starts_with("pct"));
-    let fill = match shd_fill_color(shd) {
-        Some(fill) => fill,
-        None if is_pct && attr_w(shd, "fill").is_none_or(|f| f == "auto") => "ffffff".to_string(),
-        None => return None,
-    };
-    // ST_Shd's pct12/pct37/pct62/pct87 mean 12.5/37.5/62.5/87.5%,
-    // respectively (§17.18.78), not the integer encoded in their names.
-    // Represent every legal percentage shade in tenths of a percent so the
-    // Office-observed 8-bit coverage conversion below stays exact.
-    let Some(percent_tenths): Option<u16> =
-        attr_w(shd, "val").as_deref().and_then(|value| match value {
-            "pct5" => Some(50),
-            "pct10" => Some(100),
-            "pct12" => Some(125),
-            "pct15" => Some(150),
-            "pct20" => Some(200),
-            "pct25" => Some(250),
-            "pct30" => Some(300),
-            "pct35" => Some(350),
-            "pct37" => Some(375),
-            "pct40" => Some(400),
-            "pct45" => Some(450),
-            "pct50" => Some(500),
-            "pct55" => Some(550),
-            "pct60" => Some(600),
-            "pct62" => Some(625),
-            "pct65" => Some(650),
-            "pct70" => Some(700),
-            "pct75" => Some(750),
-            "pct80" => Some(800),
-            "pct85" => Some(850),
-            "pct87" => Some(875),
-            "pct90" => Some(900),
-            "pct95" => Some(950),
-            _ => None,
-        })
-    else {
-        return Some(fill);
-    };
-    let Some(foreground) = pattern_color() else {
-        return Some(fill);
-    };
+}
+
+fn blend_pattern(fill: &str, foreground: &str, percent_tenths: u16) -> Option<String> {
     // PDF color operands reveal an 8-bit foreground coverage before mixing:
     // pct50 over white is 127/255 (not the 128 from a direct 50% gray round).
     let alpha = ((u32::from(percent_tenths) * 255 + 500) / 1000) as u16;
@@ -2810,6 +2809,67 @@ pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
         blend(2)?,
         blend(4)?
     ))
+}
+
+/// ECMA-376 `w:shd` (paragraph §17.3.1.31, run §17.3.2.32, table cell and
+/// table-style cell §17.4.32/§17.4.33) as one displayed fill. The element has
+/// the same semantics in every location: ST_Shd `pctN` (§17.18.78) is an N%
+/// `w:color` pattern over `w:fill`, which Word paints as one solid color (its
+/// PDF of a `pct15` run with an automatic pattern color over white is
+/// #D9D9D9). Other patterns keep the fill-only projection, and an automatic
+/// fill is no fill here; see `shading_over_auto_fill` for the measured case.
+pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
+    let fill = shd_fill_color(shd)?;
+    let Some(percent_tenths) = attr_w(shd, "val").as_deref().and_then(shd_percent_tenths) else {
+        return Some(fill);
+    };
+    let Some(foreground) = shd_pattern_color(shd) else {
+        return Some(fill);
+    };
+    blend_pattern(&fill, &foreground, percent_tenths)
+}
+
+/// The fill of a `solid` or `pctN` pattern over an automatic (or absent)
+/// `w:fill`, which `shading_fill` leaves unpainted. Word's PDFs of docx-037
+/// paint run `pct15`/`pct50` black patterns over `w:fill="auto"` as
+/// #D9D9D9/#7F7F7F (the pattern composited over white) and `solid` (a 100%
+/// pattern, §17.18.78) as `w:color`; a paragraph `pct15` over auto paints
+/// #D9D9D9 as well.
+///
+/// Only that context is measured: a run or paragraph with no shading beneath
+/// it on the page. The caller applies this value only there. Unmeasured, and
+/// therefore left unpainted as before: a pattern over auto fill in a table
+/// cell or table style, in a text box, or over an underlying shaded
+/// paragraph or cell (whether the "auto" fill there is white or the shading
+/// beneath has not been checked against Word). Theme pattern/fill colors
+/// (`w:themeColor`/`w:themeFill`, §17.3.5) are not resolved for shading
+/// anywhere in the parser, so a theme-colored pattern also stays unpainted
+/// rather than taking the automatic black/white defaults.
+/// The run fill shown on the page: an auto-fill composite only on the
+/// measured surface (see `shading_over_auto_fill`), otherwise as before.
+pub(crate) fn run_displayed_background(fmt: &RunFmt) -> Option<String> {
+    if fmt.auto_fill_shading_surface {
+        fmt.background_over_auto_fill
+            .clone()
+            .or_else(|| fmt.background.clone())
+    } else {
+        fmt.background.clone()
+    }
+}
+
+pub(crate) fn shading_over_auto_fill(shd: roxmltree::Node) -> Option<String> {
+    if !attr_w(shd, "fill").is_none_or(|fill| fill == "auto") {
+        return None;
+    }
+    if shd.attributes().any(|a| a.name().starts_with("theme")) {
+        return None;
+    }
+    let val = attr_w(shd, "val")?;
+    if val == "solid" {
+        return shd_pattern_color(shd);
+    }
+    let percent_tenths = shd_percent_tenths(&val)?;
+    blend_pattern("ffffff", &shd_pattern_color(shd)?, percent_tenths)
 }
 
 fn parse_edge_border(node: roxmltree::Node) -> EdgeBorder {
@@ -3654,50 +3714,74 @@ mod tests {
     fn pattern_shading_over_auto_fill_composites_over_white() {
         // §17.18.78 ST_Shd: a pctN / solid w:color pattern over an automatic
         // w:fill. Word's PDF of docx-037 paints #D9D9D9, #7F7F7F and the
-        // solid pattern color; clear/nil over auto stay unshaded.
-        let bg = |shd: &str| run_fmt_from(shd).background;
-        assert_eq!(
-            bg(r#"<w:shd w:val="pct15" w:color="000000" w:fill="auto"/>"#).as_deref(),
-            Some("d9d9d9")
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#).as_deref(),
-            Some("7f7f7f")
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="pct50" w:color="000000"/>"#).as_deref(),
-            Some("7f7f7f")
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="solid" w:color="12BFD8" w:fill="auto"/>"#).as_deref(),
-            Some("12bfd8")
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>"#).as_deref(),
-            Some("000000")
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="clear" w:color="000000" w:fill="auto"/>"#),
-            None
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="nil" w:color="000000" w:fill="auto"/>"#),
-            None
-        );
-        assert_eq!(
-            bg(r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#).as_deref(),
-            Some("ffff00")
-        );
+        // solid pattern color. The composite is kept apart from `background`
+        // so only the measured surface paints it.
+        let over = |shd: &str| {
+            let fmt = run_fmt_from(shd);
+            assert_eq!(fmt.background, None, "{shd}");
+            fmt.background_over_auto_fill
+        };
+        let cases: [(&str, Option<&str>); 9] = [
+            (
+                r#"<w:shd w:val="pct15" w:color="000000" w:fill="auto"/>"#,
+                Some("d9d9d9"),
+            ),
+            (
+                r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#,
+                Some("7f7f7f"),
+            ),
+            (r#"<w:shd w:val="pct50" w:color="000000"/>"#, Some("7f7f7f")),
+            (
+                r#"<w:shd w:val="solid" w:color="12BFD8" w:fill="auto"/>"#,
+                Some("12bfd8"),
+            ),
+            (
+                r#"<w:shd w:val="clear" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            (
+                r#"<w:shd w:val="nil" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            // A malformed percentage is not a supported pattern.
+            (
+                r#"<w:shd w:val="pct100" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            // Theme pattern/fill colors are not resolved for shading; they
+            // must not take the automatic black-over-white defaults.
+            (
+                r#"<w:shd w:val="pct20" w:themeColor="accent6" w:themeFill="accent3"/>"#,
+                None,
+            ),
+            (r#"<w:shd w:val="solid" w:themeColor="accent1"/>"#, None),
+        ];
+        for (shd, expected) in cases {
+            assert_eq!(over(shd).as_deref(), expected, "{shd}");
+        }
+        // An explicit fill keeps the existing projection.
+        let fmt = run_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#);
+        assert_eq!(fmt.background.as_deref(), Some("ffff00"));
+        assert_eq!(fmt.background_over_auto_fill, None);
     }
 
     #[test]
-    fn paragraph_pattern_shading_over_auto_fill_is_painted() {
+    fn paragraph_pattern_shading_over_auto_fill_is_kept_apart() {
         // docx-037 section F: w:pPr/w:shd pct15 over w:fill="auto" inside a
-        // box border; Word's PDF paints #D9D9D9 (the same shading_fill path).
+        // box border; Word's PDF paints #D9D9D9.
         let fmt = para_fmt_from(r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#);
-        assert_eq!(fmt.shading.as_deref(), Some("d9d9d9"));
-        let fmt = para_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#);
         assert_eq!(fmt.shading, None);
+        assert_eq!(fmt.shading_over_auto_fill.as_deref(), Some("d9d9d9"));
+        let fmt = para_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(fmt.shading_over_auto_fill, None);
+    }
+
+    #[test]
+    fn run_displayed_background_uses_the_composite_only_on_the_surface() {
+        let mut fmt = run_fmt_from(r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(run_displayed_background(&fmt), None);
+        fmt.auto_fill_shading_surface = true;
+        assert_eq!(run_displayed_background(&fmt).as_deref(), Some("7f7f7f"));
     }
 
     #[test]
@@ -4331,9 +4415,10 @@ mod tests {
                 Some("00ff00"),
             ),
             (
-                // An automatic fill is white under a pattern (docx-037 PDF).
+                // Outside the measured surface an automatic fill stays
+                // unpainted; see `shading_over_auto_fill`.
                 r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#,
-                Some("d9d9d9"),
+                None,
             ),
         ] {
             assert_eq!(run_fmt_from(shd).background.as_deref(), expected, "{shd}");

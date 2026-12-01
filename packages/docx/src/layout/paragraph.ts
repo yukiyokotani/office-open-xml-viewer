@@ -2840,10 +2840,15 @@ function textPlacement(
       ...(sourceMetrics ? { sourceMetrics } : {}),
     };
   }
+  // Automatic text contrasts with the colour actually visible behind it: a
+  // highlight (§17.3.2.15) paints over the run shading (§17.3.2.32).
+  const autoBackground = segment.highlight
+    ? retainedHighlightColor(segment.highlight)
+    : segment.background ? `#${segment.background}` : undefined;
   const color: TextPlacement['color'] = segment.color
     ? { kind: 'explicit', color: `#${segment.color}` }
     : segment.colorAuto
-      ? { kind: 'auto', ...(segment.background ? { background: `#${segment.background}` } : {}) }
+      ? { kind: 'auto', ...(autoBackground ? { background: autoBackground } : {}) }
       : { kind: 'default' };
   const fontRoute = segment.fontRoute ?? createCanvasFontRoute(
     segment.fontFamily ? quoteCssFontFamily(segment.fontFamily) : 'sans-serif',
@@ -3277,7 +3282,9 @@ function retainEffectiveTextBackground(
     const placements = line.placements.map((placement) => {
       if (placement.kind !== 'text') return placement;
       // `word-auto-text-contrast-effective-background`
-      const effectiveBackground = placement.background
+      // The highlight paints over the run shading, so it is the visible colour.
+      const effectiveBackground = placement.highlight
+        ?? placement.background
         ?? paragraphBackground
         ?? containerBackground;
       if (!effectiveBackground || placement.color.kind === 'explicit') return placement;

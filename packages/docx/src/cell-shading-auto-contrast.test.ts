@@ -199,4 +199,13 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
   });
+  it('contrasts automatic text with a highlight that covers dark run shading', async () => {
+    // §17.3.2.15 highlight paints over §17.3.2.32 run shading, so the
+    // visible colour behind the glyphs is the white highlight.
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('H', { colorAuto: true, background: '000000', highlight: 'white' }))], null),
+    ])).find((x) => x.text.includes('H'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
 });
