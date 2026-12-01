@@ -213,16 +213,19 @@ function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphL
 
 /** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency.
  * §17.3.1.24 groups paragraphs with identical border settings; a four-sided
- * box also needs the same physical edges (see boxEdgesSplitGroup). */
+ * box also needs the same physical edges (see boxEdgesSplitGroup) where
+ * `splitChangedBox` (DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange)
+ * selects that policy. */
 export function paragraphsShareBorderBox(
   previous: ParagraphLayoutSource | null,
   current: ParagraphLayoutSource | null,
+  splitChangedBox = false,
 ): boolean {
   if (!previous || !current || previous.framePr || current.framePr) return false;
   return hasVisibleParagraphBorder(previous.borders)
     && hasVisibleParagraphBorder(current.borders)
     && sameParagraphBorders(previous.borders, current.borders)
-    && !boxEdgesSplitGroup(previous, current);
+    && !(splitChangedBox && boxEdgesSplitGroup(previous, current));
 }
 
 /** Resolves edge ownership once for any retained paragraph flow container. */
@@ -231,6 +234,7 @@ export function resolveParagraphBorderEdges(
   current: ParagraphLayoutSource,
   next: ParagraphLayoutSource | null,
   groupedFrameFlow = false,
+  splitChangedBox = false,
 ): ParagraphBorderEdges {
   const shares = (left: ParagraphLayoutSource | null, right: ParagraphLayoutSource | null): boolean =>
     groupedFrameFlow
@@ -239,7 +243,7 @@ export function resolveParagraphBorderEdges(
         && hasVisibleParagraphBorder(left.borders)
         && hasVisibleParagraphBorder(right.borders)
         && sameParagraphBorders(left.borders, right.borders)
-      : paragraphsShareBorderBox(left, right);
+      : paragraphsShareBorderBox(left, right, splitChangedBox);
   const joinsPrevious = shares(previous, current);
   const joinsNext = shares(current, next);
   const between = current.borders?.between;

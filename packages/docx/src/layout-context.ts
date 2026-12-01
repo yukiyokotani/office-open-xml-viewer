@@ -265,7 +265,8 @@ export function resolveDocumentLayoutSettings(
   // This document-level resolver is the session boundary shared by production
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
-  prepareBodyFrameMetadata(document.body);
+  const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
+  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
   return {
     kinsoku: resolveKinsokuRules(document.settings),
     ...(document.settings?.noLineBreaksBefore !== undefined || document.settings?.noLineBreaksAfter !== undefined
@@ -275,7 +276,7 @@ export function resolveDocumentLayoutSettings(
     mathDefJc: document.settings?.mathDefJc,
     documentHasEastAsianText: documentHasEastAsianText(document.body),
     normalStyleFontSizePt: typography.normalStyleFontSizePt,
-    compat: buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined),
+    compat,
   };
 }
 

@@ -197,7 +197,7 @@ export function createProductionBodyLayoutRuntime(
   resolvedLocalFonts: Readonly<Record<string, ResolvedFontMetric>>,
   cjkFallback?: CjkLang,
 ) {
-  prepareBodyFrameMetadata(source.blocks.body);
+  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange);
   const model = source.acquisition;
   const bodyAcquisitionInputProjections = model.acquisitionInputs;
   const effectiveTablePositioning = model.effectiveTablePositioning;
@@ -301,6 +301,8 @@ function buildMeasureState(
     layoutServices: effectiveLayoutServices,
     retainedTableAcquisition: {
       layoutServices: (state) => state.layoutServices,
+      splitsChangedBorderBox: (state) =>
+        state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -1351,7 +1353,10 @@ function layoutBodyStory(
         );
       }
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
-      const borderEdges = resolveParagraphBorderEdges(previous, paragraph, next);
+      const borderEdges = resolveParagraphBorderEdges(
+        previous, paragraph, next, false,
+        state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      );
       const topBorder = paragraphContextWithTopBorder(
         context,
         paragraph,

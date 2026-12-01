@@ -210,6 +210,13 @@ export interface DocxCompatProfile {
    * @compatRule word-through-wrap-line-step-advance
    */
   readonly throughWrapStepsLines: boolean;
+  /**
+   * Compatibility mode 15, the mode of the measured control. Every other
+   * mode keeps the ECMA-376 §17.3.1.24 group; that includes a binary Word
+   * document, whose model is compatibility mode 11.
+   * @compatRule word-paragraph-border-flow-reservation
+   */
+  readonly paragraphBorderBoxSplitsOnEdgeChange: boolean;
 
   // Line breaking.
   /**
@@ -356,6 +363,7 @@ export function buildDocxCompatProfile(
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
+    paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
     // OpenType independence is measured in mode 14 only.
     latinInterwordXavgFloor: authoredPreMode15
