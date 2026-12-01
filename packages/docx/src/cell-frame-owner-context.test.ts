@@ -344,30 +344,11 @@ const alignedHost = (yAlign: 'center' | 'bottom', childYPt: number) => table([
 ], [GRID_PT / 2, GRID_PT / 2], CELL_TOP_PT, false);
 
 // word-header-footer-displayed-extent: Word cuts a tall header table between
-// rows. Page 400pt, header distance 20: the page shows the lines ending
-// within 160pt, so up to page y 180.
+// rows; the library shows a straddling table's story whole. Page 400pt,
+// header distance 20: the page shows the lines ending within 160pt, so up to
+// page y 180.
 describe('a header table taller than the displayed extent', () => {
-  it('keeps the bottom border of the last kept row inside the border clip', () => {
-    const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
-    const cell = (text: string, index: number) => `<w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/>`
-      + (index === 4 ? '<w:tcBorders><w:bottom w:val="single" w:sz="24" w:space="0" w:color="000000"/></w:tcBorders>' : '')
-      + `</w:tcPr>${para(text)}</w:tc>`;
-    const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace(/<w:tr>[\s\S]*<\/w:tr>/, '')
-      .replace('</w:tbl>', rows.map((text, index) => `<w:tr>${cell(text, index)}</w:tr>`).join('') + '</w:tbl>');
-    const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl });
-    const header = result.pages[0]!.layers.header;
-    const cutTable = header.find((node) => node.kind === 'table');
-    expect(cutTable?.kind).toBe('table');
-    if (cutTable?.kind !== 'table') return;
-    // Row 5 ends at 164; its 3pt rule fills 164-167 and stays painted.
-    const rule = cutTable.borders.find((segment) => segment.from.yPt === segment.to.yPt && segment.widthPt === 3);
-    expect(rule?.from.yPt).toBeCloseTo(165.5);
-    const clip = cutTable.borderClipBounds!;
-    expect(clip.yPt + clip.heightPt).toBeCloseTo(167);
-    expect(cutTable.borders.every((segment) => Math.min(segment.from.yPt, segment.to.yPt) <= 167 + 1e-6)).toBe(true);
-  });
-
-  it('shows its leading whole rows and drops the straddling row and what follows', () => {
+  it('shows a table that straddles the cutoff whole, with the story unchanged', () => {
     const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
     const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace('</w:tr></w:tbl>', '</w:tr>'
       + rows.slice(1).map((text) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/></w:tcPr>${para(text)}</w:tc></w:tr>`).join('')
@@ -375,11 +356,11 @@ describe('a header table taller than the displayed extent', () => {
     const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl + para('AFTER') });
     const shown = (text: string) => result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
       .some((run) => run.placement.text === text);
-    // LEAD 20..44, row k 44 + 24(k - 1) .. 44 + 24k: R5 ends at 164, R6 at 188.
-    expect(rows.filter(shown)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5']);
-    expect(shown('AFTER')).toBe(false);
-    expect(placedOnce(result, 'R5').y).toBe(140);
-    // The body still starts below the whole story: 44 + 8 * 24 + 24.
+    // LEAD 20..44, row k 44 + 24(k - 1) .. 44 + 24k: R6 straddles 180. Word
+    // cuts between rows (measured); the library shows the story whole.
+    expect(rows.filter(shown)).toEqual(rows);
+    expect(shown('AFTER')).toBe(true);
+    expect(placedOnce(result, 'R8').y).toBe(212);
     expect(placedOnce(result, 'BODY').y).toBe(260);
   });
 });

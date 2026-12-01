@@ -107,7 +107,6 @@ import {
 } from './anchor-line-deferral.js';
 import { paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
 import { unionLayoutRects } from './rect-union.js';
-import { pageEndClipBounds } from './table-pagination.js';
 import {
   createFootnotePartitioner,
   moveContinuationNotice,
@@ -4128,7 +4127,7 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
  * `word-header-footer-displayed-extent`: keeps the leading flow lines of a
  * header or footer story whose line box (without its paragraph's space
  * after) ends within `extentPt` of its flow top, and drops the rest whole. A
- * paragraph is cut between lines and a table between rows; whatever follows
+ * paragraph is cut between lines; whatever follows
  * the cut is dropped, with the drawings and fields its lines carry (as
  * Word). Only stories of plain blocks are cut ({@link plainStoryBlock}); the
  * others are unmeasured and shown whole. The kept story ends at
@@ -4168,11 +4167,11 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     }
     cut = true;
     if (block.kind === 'table') {
-      const cutTable = truncateTableToRows(block, limitPt);
-      if (cutTable) {
-        kept.push(cutTable);
-        bottomPt = cutTable.flowBounds.yPt + cutTable.flowBounds.heightPt;
-      }
+      // Word cuts a straddling table between rows (measured), but a cut
+      // table needs the page-split fragment border pipeline: such a story is
+      // shown whole, as before this rule. A table wholly past the cutoff is
+      // dropped with what follows.
+      if (block.flowBounds.yPt < limitPt - 1e-6) return story;
       continue;
     }
     if (block.kind !== 'paragraph') continue;
@@ -4229,43 +4228,6 @@ function plainStoryBlock(block: PaintNode): boolean {
       : layout.exclusions.length === 0 && layout.drawings.length === 0 && layout.textBoxes.length === 0
         && (layout.anchorFrames?.length ?? 0) === 0
   ))));
-}
-
-/** The leading whole rows of a header or footer table that end within
- * `limitPt`, clipped there as a page-end table fragment is
- * (table-pagination.ts); null when its first row does not fit. Word cuts a
- * tall header or footer table between rows (a row straddling the extent is
- * dropped whole). */
-function truncateTableToRows(table: TableLayout, limitPt: number): TableLayout | null {
-  let rowEnd = 0;
-  while (rowEnd < table.rows.length) {
-    const row = table.rows[rowEnd]!.flowBounds;
-    if (row.yPt + row.heightPt > limitPt + 1e-6) break;
-    rowEnd += 1;
-  }
-  if (rowEnd === 0) return null;
-  const lastRow = table.rows[rowEnd - 1]!.flowBounds;
-  const flowBounds = Object.freeze({ ...table.flowBounds, heightPt: lastRow.yPt + lastRow.heightPt - table.flowBounds.yPt });
-  const cutPt = flowBounds.yPt + flowBounds.heightPt;
-  // A horizontal rule on the cut boundary occupies the band below it
-  // (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT, table.ts), so the border
-  // clip reaches that stroke's bottom; rules of dropped rows go.
-  const horizontal = (segment: (typeof table.borders)[number]) => segment.from.yPt === segment.to.yPt;
-  const borders = table.borders.filter((segment) => !horizontal(segment)
-    || segment.from.yPt - segment.widthPt / 2 <= cutPt + 1e-6);
-  const strokeBottomPt = borders.reduce((bottom, segment) => (horizontal(segment)
-    ? Math.max(bottom, segment.from.yPt + segment.widthPt / 2) : bottom), cutPt);
-  const borderClip = pageEndClipBounds(table.inkBounds, flowBounds);
-  return Object.freeze({
-    ...table,
-    rows: Object.freeze(table.rows.slice(0, rowEnd)),
-    flowBounds,
-    inkBounds: flowBounds,
-    clipBounds: flowBounds,
-    borders: Object.freeze(borders),
-    borderClipBounds: Object.freeze({ ...borderClip, heightPt: Math.max(borderClip.heightPt, strokeBottomPt - borderClip.yPt) }),
-    advancePt: flowBounds.heightPt,
-  });
 }
 
 /**
