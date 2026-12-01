@@ -144,7 +144,11 @@ export function hasVisibleParagraphBorder(
     .some((edge) => edge != null && edge.style !== 'none');
 }
 
-/** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency. */
+/** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency.
+ * §17.3.1.24 groups paragraphs whose border settings are identical; the box a
+ * border group draws spans the paragraphs' indents, so Word also requires the
+ * same left and right indents. A paragraph whose indents differ starts a new
+ * box with all four edges of its own (public specimen docx-025, section C). */
 export function paragraphsShareBorderBox(
   previous: ParagraphLayoutSource | null,
   current: ParagraphLayoutSource | null,
@@ -152,7 +156,9 @@ export function paragraphsShareBorderBox(
   if (!previous || !current || previous.framePr || current.framePr) return false;
   return hasVisibleParagraphBorder(previous.borders)
     && hasVisibleParagraphBorder(current.borders)
-    && sameParagraphBorders(previous.borders, current.borders);
+    && sameParagraphBorders(previous.borders, current.borders)
+    && (previous.indentLeft ?? 0) === (current.indentLeft ?? 0)
+    && (previous.indentRight ?? 0) === (current.indentRight ?? 0);
 }
 
 /** Resolves edge ownership once for any retained paragraph flow container. */

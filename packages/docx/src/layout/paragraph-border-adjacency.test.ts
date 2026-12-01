@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ParagraphBorders } from '../types.js';
-import { bottomBorderExtentPt, topBorderExtentPt, wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
+import { bottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
+import type { ParagraphLayoutSource } from './text.js';
 
 describe('paragraph border flow extent', () => {
   it('reserves spacing plus the whole visible bottom stroke (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
@@ -53,5 +54,30 @@ describe('wordParagraphBorderThicknessPt (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION
       expect(wordParagraphBorderThicknessPt('wave', sz / 8)).toBe(sz === 12 ? 3.75 : 3);
       expect(wordParagraphBorderThicknessPt('doubleWave', sz / 8)).toBe(5.25);
     }
+  });
+});
+
+describe('paragraph border groups (§17.3.1.24)', () => {
+  const edge = { style: 'single', width: 0.5, space: 4 };
+  const box = { top: edge, left: edge, bottom: edge, right: edge, between: null } as ParagraphBorders;
+  const paragraph = (indentLeft: number, indentRight: number) =>
+    ({ borders: box, indentLeft, indentRight }) as unknown as ParagraphLayoutSource;
+
+  it('starts a new box with all four edges where the indents change', () => {
+    const p1 = paragraph(18, 18);
+    const p2 = paragraph(72, 18);
+    const p3 = paragraph(18, 18);
+    // P1 keeps its own full-width bottom and P3 its own full-width top; P2
+    // draws its own narrower top and bottom.
+    expect(resolveParagraphBorderEdges(null, p1, p2)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(resolveParagraphBorderEdges(p1, p2, p3)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(resolveParagraphBorderEdges(p2, p3, null)).toEqual({ top: 'top', bottom: 'bottom' });
+  });
+
+  it('keeps one box across paragraphs with the same borders and indents', () => {
+    const a = paragraph(18, 18);
+    const b = paragraph(18, 18);
+    expect(resolveParagraphBorderEdges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(resolveParagraphBorderEdges(a, b, null)).toEqual({ top: 'none', bottom: 'bottom' });
   });
 });
