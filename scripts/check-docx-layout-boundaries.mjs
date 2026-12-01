@@ -143,6 +143,9 @@ const EXACT_ACQUISITION_SURFACE_MEMBERS = new Map([
       // Language is shaping input; this capability still excludes paint.
       'lang',
       'measureText',
+      // Optional save/restore of the applied measuring font; no paint state.
+      'saveFont',
+      'restoreFont',
     ])],
     ['VerticalGlyphMeasurementService', new Set([
       'fingerprint',
