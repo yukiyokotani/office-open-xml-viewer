@@ -2,7 +2,11 @@ import { referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
-import { wordNumberingSpaceSuffixUsesArial, wordNumberingSuffixAcceptsCoincidentListTab } from './line-compatibility.js';
+import {
+  wordNumberingSpaceSuffixUsesArial,
+  wordNumberingSuffixAcceptsCoincidentListTab,
+  wordNumberingSuffixBodyFloorPt,
+} from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import { allowsReferenceFontMetric, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
@@ -332,21 +336,14 @@ export function resolveNumberingMarkerGeometry(
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;
     }
   }
-  // ECMA-376 §17.9.28: a nothing or space suffix places the first-line body
-  // directly after the marker (plus one space), even inside the hanging
-  // region of §17.3.1.12; only the tab suffix reaches the start indent, and
-  // continuation lines keep that indent. Word on Windows and Mac does this
-  // in corpus docx-039 section A (left = hanging, marker at the margin).
-  // That evidence is left-to-right only, so right-to-left paragraphs keep the
-  // earlier clamp at the start indent (and their established suffix paths in
-  // applyNumberingBodyOffset and the float-window admission) until a Word
-  // control measures them.
-  // A left-to-right body may enter the hanging region but never precede the
-  // paragraph's own frame edge (column, table cell, text box or frame): the
-  // floor is the start indent itself, and a negative start indent keeps the
-  // earlier clamp at it. docx-039 measures only bodies that stay inside it.
+  // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix
+  // body may start inside the hanging region (§17.9.28), never before the
+  // paragraph frame edge; right-to-left keeps the clamp at the start indent.
   bodyOffsetPt = Math.max(
-    input.baseRtl ? 0 : -Math.max(0, input.physicalIndentLeftPt),
+    wordNumberingSuffixBodyFloorPt({
+      baseRtl: input.baseRtl === true,
+      physicalIndentLeftPt: input.physicalIndentLeftPt,
+    }),
     bodyOffsetPt,
   );
   return {
