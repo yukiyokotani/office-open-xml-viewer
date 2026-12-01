@@ -91,6 +91,21 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(resolveParagraphBorderEdges(a, b, null).top).toBe('between');
   });
 
+  it('keeps one group when a side border is missing', () => {
+    const noSides = { top: edge, bottom: edge, between: edge, left: null, right: null } as unknown as ParagraphBorders;
+    const a = { borders: noSides, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: noSides, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(a, b, null).top).toBe('between');
+  });
+
+  it('compares the painted box, including a hanging indent', () => {
+    const flat = { borders: box, indentLeft: 18, indentRight: 0, indentFirst: 0 } as unknown as ParagraphLayoutSource;
+    const hanging = { borders: box, indentLeft: 36, indentRight: 0, indentFirst: -18 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, flat, hanging).bottom).toBe('none');
+    const deeper = { borders: box, indentLeft: 36, indentRight: 0, indentFirst: 0 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, flat, deeper).bottom).toBe('bottom');
+  });
+
   it('keeps one box across paragraphs with the same borders and indents', () => {
     const a = paragraph(18, 18);
     const b = paragraph(18, 18);

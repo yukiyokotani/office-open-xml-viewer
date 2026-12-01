@@ -148,22 +148,40 @@ export function hasVisibleParagraphBorder(
  * w:leftChars resolved through a font size vs the same w:left in twips). */
 const BORDER_BOX_EDGE_TOLERANCE_PT = 1 / 40;
 
-/** Physical left and right box edges: w:ind start/end swap under w:bidi. */
-function physicalBoxIndents(paragraph: ParagraphLayoutSource): readonly [number, number] {
-  const start = paragraph.indentLeft ?? 0;
-  const end = paragraph.indentRight ?? 0;
-  return paragraph.bidi ? [end, start] : [start, end];
+/** How far a hanging indent (negative w:ind/@firstLine or @hanging) carries
+ * the painted border box past the start indent, on the physical side it
+ * lies (the left for LTR, the right under w:bidi). Shared by the paint box
+ * (paragraphDecorationBox) and border grouping. */
+export function paragraphBorderHangingOutsetPt(
+  paragraph: Readonly<{ indentFirst?: number; bidi?: boolean }>,
+): Readonly<{ leftPt: number; rightPt: number }> {
+  const hanging = Math.max(0, -(paragraph.indentFirst ?? 0));
+  return paragraph.bidi ? { leftPt: 0, rightPt: hanging } : { leftPt: hanging, rightPt: 0 };
 }
 
-/** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a four-sided box (top and bottom
- * edges among the shared borders) splits where its physical left or right
- * edge moves. Separator-only groups (no top/bottom) keep one group whatever
- * the indents, until a Word control shows otherwise. */
+/** The painted box's physical left and right insets from the container,
+ * before numbering markers widen it: w:ind start/end (swapped under w:bidi)
+ * less the hanging outset. */
+function paintedBoxInsets(paragraph: ParagraphLayoutSource): readonly [number, number] {
+  const start = paragraph.indentLeft ?? 0;
+  const end = paragraph.indentRight ?? 0;
+  const [left, right] = paragraph.bidi ? [end, start] : [start, end];
+  const outset = paragraphBorderHangingOutsetPt(paragraph);
+  return [left - outset.leftPt, right - outset.rightPt];
+}
+
+function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): boolean {
+  return !!effectiveEdge(borders?.top) && !!effectiveEdge(borders?.bottom)
+    && !!effectiveEdge(borders?.left) && !!effectiveEdge(borders?.right);
+}
+
+/** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a box with visible borders on all
+ * four sides splits where its painted left or right edge moves. Every other
+ * group stays one group whatever the indents. */
 function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
-  const borders = current.borders;
-  if (!effectiveEdge(borders?.top) || !effectiveEdge(borders?.bottom)) return false;
-  const [pl, pr] = physicalBoxIndents(previous);
-  const [cl, cr] = physicalBoxIndents(current);
+  if (!visibleBorderOnAllSides(current.borders)) return false;
+  const [pl, pr] = paintedBoxInsets(previous);
+  const [cl, cr] = paintedBoxInsets(current);
   return Math.abs(pl - cl) > BORDER_BOX_EDGE_TOLERANCE_PT
     || Math.abs(pr - cr) > BORDER_BOX_EDGE_TOLERANCE_PT;
 }
