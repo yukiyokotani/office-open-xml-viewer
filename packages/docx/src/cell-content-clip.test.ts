@@ -775,3 +775,34 @@ describe('tate-chu-yoko cluster boxes', () => {
     expect(boxes.at(-1)).toMatchObject({ xPt: 6, widthPt: 6, trackingExcluded: true });
   });
 });
+
+describe('layoutInCell floating drawings in an exact row', () => {
+  it('are not clipped horizontally at the cell edge', () => {
+    // A behindDoc wrapNone picture anchored in the cell from the page left,
+    // 600pt wide, past the cell and the page (the docx-048 B band).
+    const anchored = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+      + 'relativeHeight="1" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
+      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+      + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
+      + '<wp:docPr id="2" name="B"/>'
+      + '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>'
+      + '<pic:nvPicPr><pic:cNvPr id="2" name="B"/><pic:cNvPicPr/></pic:nvPicPr>'
+      + '<pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+      + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+      + '</wp:anchor></w:drawing></w:r>';
+    const page = layoutPage(docx(`<w:p>${anchored}<w:r><w:t>Band</w:t></w:r></w:p>`, undefined,
+      '<w:trHeight w:val="960" w:hRule="exact"/>'));
+    const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
+    const cell = table.rows[0]!.cells[0]!;
+    expect(cell.clipBounds).toBeDefined();
+    const [band] = paintTable(table).painted;
+    expect(band).toBeDefined();
+    expect(band!.bounds.widthPt).toBeCloseTo(600, 6);
+    const right = band!.bounds.xPt + band!.bounds.widthPt;
+    expect(right).toBeGreaterThan(cell.flowBounds.xPt + cell.flowBounds.widthPt);
+    // No active clip cuts the band at the cell edge.
+    for (const clip of band!.clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
+  });
+});

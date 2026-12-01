@@ -1202,3 +1202,39 @@ describe('line-relative wrap frames across containers and objects', () => {
     expect(result.lines[0]!.bounds.yPt).toBe(20);
   });
 });
+
+describe('layoutInCell vertical alignment against the page or margin', () => {
+  for (const relativeFrom of ['margin', 'page'] as const) {
+    for (const align of ['bottom', 'center', 'top'] as const) {
+      it(`places a ${relativeFrom} ${align}-aligned square object at the cell top`, () => {
+        const runs = anchoredImageRuns({
+          occurrenceId: `cell-${relativeFrom}-${align}`,
+          verticalRelativeFrom: relativeFrom,
+          widthPt: 40,
+          heightPt: 48,
+          wrapKind: 'square',
+        });
+        const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+        image.__anchorAcquisition = {
+          ...image.__anchorAcquisition,
+          vertical: {
+            ...image.__anchorAcquisition.vertical,
+            choice: { kind: 'align', value: align },
+          },
+        };
+        const paragraphs = cellParagraphs(model([
+          paragraph([textRun('A'.repeat(4))]),
+          paragraph([...runs, textRun('B'.repeat(4))]),
+        ]));
+        const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
+          candidate.anchorLayer?.occurrenceId.endsWith(`cell-${relativeFrom}-${align}`));
+        expect(drawing).toBeDefined();
+        // `word-layout-in-cell-vertical-align`: the cell grows to hold the
+        // object, so Word aligns it against the cell top, not the page foot.
+        // Drawing frames are in the owning cell's coordinate space.
+        const top = drawing!.flowBounds.yPt;
+        expect(top).toBeCloseTo(0, 3);
+      });
+    }
+  }
+});

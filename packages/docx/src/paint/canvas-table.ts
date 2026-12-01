@@ -20,6 +20,9 @@ import { paintParagraphLayout, paragraphEscapesCellClip } from './canvas-text.js
 import { canvasPaintFrame } from './deferred-paint-frame.js';
 import type { CanvasPaintContext } from './types.js';
 
+/** Half-width of a clip rectangle that bounds one axis only. */
+const UNBOUNDED_CLIP_PT = 1e6;
+
 function outwardRasterClipBounds(
   bounds: LayoutRect,
   context: CanvasPaintContext,
@@ -243,21 +246,37 @@ function paintTableContents(
       // Exact-height cells own an exact content clip. Expanding this clip to a
       // device-pixel boundary lets text, fills, and resources bleed into the
       // next row at fractional viewport scales.
-      const contentFrame = canvasPaintFrame(context.ctx, () => {
+      const exactClip = cell.clipBounds;
+      // WORD_CELL_CONTENT_CLIP: floating drawings are not clipped at the
+      // horizontal edges of the exact clip (docx-048 B: a layoutInCell band
+      // runs past the cell to the page edge in Word). A paragraph holding
+      // content that escapes the cell clip (paragraphEscapesCellClip) takes
+      // only the vertical interval of the exact row here; its text and inline
+      // content stay under the horizontal cell edges of its own content clip.
+      // Other paragraphs and nested tables keep the whole exact clip.
+      const exactFrame = (horizontal: boolean) => canvasPaintFrame(context.ctx, () => {
         context.ctx.beginPath();
-        context.ctx.rect(
-          cell.clipBounds!.xPt,
-          cell.clipBounds!.yPt,
-          cell.clipBounds!.widthPt,
-          cell.clipBounds!.heightPt,
-        );
+        if (horizontal) {
+          context.ctx.rect(exactClip.xPt, exactClip.yPt, exactClip.widthPt, exactClip.heightPt);
+        } else {
+          context.ctx.rect(-UNBOUNDED_CLIP_PT, exactClip.yPt, 2 * UNBOUNDED_CLIP_PT, exactClip.heightPt);
+        }
         context.ctx.clip();
       });
       // Direct nested-table strokes may be centred exactly on the cell edge.
       // Paint their content once under the exact clip, withholding only their
       // own border pass; then paint those retained strokes under an outward
       // raster-coverage clip. No text/fill/resource receives the larger clip.
-      contentFrame(() => paintBlocks(context, false))();
+      for (const block of cell.blocks) {
+        const isParagraph = block.layout.kind === 'paragraph';
+        const escapes = isParagraph && contentClip !== undefined
+          && paragraphEscapesCellClip(block.layout, context.omitAnchoredDrawings);
+        exactFrame(!escapes)(() => paintPlacedChild(
+          block.layout, placeBlock(block), context,
+          block.layout.kind !== 'table',
+          isParagraph ? contentClip : undefined,
+        ))();
+      }
       if (cell.blocks.some((block) => block.layout.kind === 'table')) {
         const borderClip = outwardRasterClipBounds(cell.clipBounds, context);
         const borderFrame = canvasPaintFrame(context.ctx, () => {

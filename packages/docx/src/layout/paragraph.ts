@@ -176,6 +176,7 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
+  wordLayoutInCellVerticalAlign,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
@@ -5494,8 +5495,19 @@ function acquireAnchorOccurrence(
         pageParity: baseFrames?.pageParity ?? null,
         pageBandDistances: baseFrames?.pageBandDistances ?? null,
       };
+  const authoredAcquisition = outer.run.anchorAcquisitionInput;
+  const verticalChoice = authoredAcquisition.vertical.choice;
+  // `word-layout-in-cell-vertical-align`: the cell grows to hold the object.
+  const cellAlign = layoutInCellFrame && verticalChoice.kind === 'align'
+    ? wordLayoutInCellVerticalAlign(authoredAcquisition.vertical.relativeFrom, verticalChoice.value)
+    : null;
   const acquiredResult = resolveAnchorFrame({
-    acquisition: outer.run.anchorAcquisitionInput,
+    acquisition: cellAlign !== null && verticalChoice.kind === 'align' && cellAlign !== verticalChoice.value
+      ? {
+          ...authoredAcquisition,
+          vertical: { ...authoredAcquisition.vertical, choice: { kind: 'align', value: cellAlign } },
+        }
+      : authoredAcquisition,
     frames: referenceFrames,
   });
   if (acquiredResult.status !== 'resolved') {
