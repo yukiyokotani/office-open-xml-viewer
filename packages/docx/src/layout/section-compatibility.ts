@@ -200,3 +200,21 @@ export const WORD_VERTICAL_UNDERLINE_OVER_SIDE = defineCompatibilityRule({
   },
   description: 'In an upright vertical section (tbRl, tbLrV; not the all-rotated btLr) a §17.3.2.40 underline lies on the physical right of the glyph column, the over side of the vertical line, for East Asian and turned Latin text alike; strikethrough stays across the column centre. Library implementation: each underline keeps its horizontal geometry and, where the line\'s paint frame turns the logical top to the physical right (the clockwise tbRl frame), is reflected across the centre of its own run\'s or tab\'s font box. The decision uses the composed paint frame (section frame with the line frame): tbRl lines and tbLrV lines, whose block-reflected line frame composes with the vertical-lr section frame to the same turn, are both reflected. Evidence: Windows Word PDF exports of tbRl sections on 36pt and 18pt line grids and a tbLrV section on a 36pt grid with 10.5pt MS Mincho single, double and thick underlines, a 21pt single underline, a Latin-only underlined run and a strikethrough: every underline lay against the right edge of its glyph column (10.5pt single 0.6pt wide from the column edge outward, 21pt single 0.2pt outside, double 0.6pt apart, thick straddling the edge), the strikethrough at the column centre. Exact offsets and widths follow the run font\'s own underline metrics and are not fitted.',
 });
+
+export const WORD_HEADER_FOOTER_DISPLAYED_EXTENT = defineCompatibilityRule({
+  id: 'word-header-footer-displayed-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-095-tall-header-footer',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.10 sets no limit on the extent of a header or footer, and [MS-OI29500] adds none. Word reserves the whole story above or below the body (body-paginator.ts measurePageHeaderFooterReserve) but shows only its first lines that fit a displayed extent, dropping whole lines (the exported pages carry no clip path) rather than clipping one. A footer is placed by its shown lines, so its last shown line ends at the footer distance. Evidence: public specimen docx-095, Windows and Mac Word PDF exports alike (A4 841.9pt, margins 56.7/65.2pt, header distance 32.7pt, footer distance 41.2pt, one-line 12pt paragraphs): headers of 59, 62 and 70 lines and footers of 59 and 70 lines all show their lines 1 to 28 (336pt), the header from 32.7pt and the footer from 464.7pt to 800.7pt; a header and footer of 36 lines each show 28 lines each; a header of 20 lines shows all of them. The body keeps the whole extent: under the 62-line header it starts at 776.7pt, under the 36-line pair at 464.7pt over the shown footer lines. So the displayed extent is at least 336pt and below 348pt on that page. Library choice within that bound: 40% of the page height (336.8pt there), independent of the distances, since both stories show the same number of lines although their distances differ. Another page size or other distances would tell this apart from pageHeight / 2 - headerDistance - footerDistance (347.1pt there). Library choices, unmeasured: the story\'s first line stays even when it alone is taller; a paragraph whose lines all fit stays whole when only its space after reaches past the extent; a table that does not end within the extent is dropped with what follows it; page-placed frames and owner-host tables, outside the story flow, stay.',
+});
+
+/** `word-header-footer-displayed-extent`: the largest header or footer story
+ * extent a page shows. */
+export function headerFooterDisplayedExtentPt(pageHeightPt: number): number {
+  return pageHeightPt * 0.4;
+}

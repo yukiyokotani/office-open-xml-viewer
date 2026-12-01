@@ -314,22 +314,26 @@ describe('headers and footers taller than the body area', () => {
     }
   });
 
-  it('lays out a header taller than the page in full and puts the body at the page bottom', () => {
+  it('puts the body below a header taller than the page and shows only the lines within 40% of the page height', () => {
     const pages = pagesWith(20, 0);
     expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+    // 40% of 140pt is 56pt: five 10pt lines (50pt) fit, a sixth does not.
     const header = paragraphs(pages[0]!.layers.header);
-    expect(header).toHaveLength(20);
-    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(200);
+    expect(header.map(textOf)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(50);
+  });
+
+  it('shows the first lines of a tall footer within 40% of the page height, ending at the footer distance', () => {
+    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(80);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
   });
 
   it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
     for (const lines of [13, 20]) {
       expect(bodyTops(pagesWith(0, lines))).toEqual([[['b1', 20]], [['b2', 20]], [['b3', 20]]]);
     }
-    // Bottom-anchored: the last footer line ends at the footer distance.
-    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
-    expect(footer).toHaveLength(20);
-    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
   });
 
   it('puts the body at the header bottom when the header and footer together cover the body area', () => {

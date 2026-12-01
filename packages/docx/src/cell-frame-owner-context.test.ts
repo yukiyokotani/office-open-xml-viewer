@@ -367,8 +367,11 @@ describe('a page-aligned header-root host whose extent depends on its page posit
     expect(placedOnce(result, 'ANCH')).toEqual({ x: 150, y: 200 });
     expect(placedOnce(result, 'F6')).toEqual({ x: 40, y: 140 });
     // notBeside: FOLLOW (164–188 meets 166–234) resumes on the first line
-    // clear of the host the page shows, at its bottom 234.
-    expect(placedOnce(result, 'FOLLOW')).toEqual({ x: 40, y: 234 });
+    // clear of the host, at its bottom 234. That line ends past the header
+    // extent the page shows (40% of the 400pt page from the 20pt header
+    // distance, word-header-footer-displayed-extent), so the page drops it.
+    expect(result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+      .filter((run) => run.placement.text === 'FOLLOW')).toHaveLength(0);
   });
 
   it('fails closed when no placement is consistent with its own extent', () => {
