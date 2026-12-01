@@ -131,6 +131,20 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(resolveParagraphBorderEdges(null, offToo, off).bottom).toBe('bottom');
   });
 
+  it('keeps an authored between separator across different indents', () => {
+    const between = { style: 'single', width: 0.5, space: 1, color: '00FF00' };
+    const withBetween = { ...box, between } as ParagraphBorders;
+    const a = { borders: withBetween, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: withBetween, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(resolveParagraphBorderEdges(a, b, null)).toEqual({ top: 'between', bottom: 'bottom' });
+    // A between border of style none is no separator.
+    const none = { ...box, between: { style: 'none', width: 0.5, space: 1 } } as ParagraphBorders;
+    const c = { borders: none, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const d = { borders: none, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, c, d).bottom).toBe('bottom');
+  });
+
   it('keeps one box across paragraphs with the same borders and indents', () => {
     const a = paragraph(18, 18);
     const b = paragraph(18, 18);

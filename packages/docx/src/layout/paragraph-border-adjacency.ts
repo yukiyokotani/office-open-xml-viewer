@@ -197,9 +197,12 @@ function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): 
  * four sides splits where its painted left or right edge moves. The split
  * is decided only where both painted boxes are known from the paragraph
  * properties alone; any other pair keeps the §17.3.1.24 group, as does every
- * group that is not a four-sided box. */
+ * group that is not a four-sided box or that has a visible between border. */
 function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
   if (!visibleBorderOnAllSides(current.borders)) return false;
+  // An authored w:between rule is the group's own separator (§17.3.1.7);
+  // the split would replace it with a bottom and a top edge.
+  if (effectiveEdge(current.borders?.between)) return false;
   if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
   if (!sameGridRightAdjustment(previous, current)) return false;
   const [pl, pr] = paintedBoxInsets(previous);
