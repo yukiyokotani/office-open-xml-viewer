@@ -52,6 +52,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     mode14TightAnchor: mode === 14,
     mode14ColumnLineStartOrigin: mode === 14,
     throughWrapStepsLines: mode === 15,
+    paragraphBorderBoxSplitsOnEdgeChange: mode === 15,
     tabDisplacedReadingFrame: mode === undefined || mode < 15,
     compressedSpaceLineFitMode: mode !== undefined && mode < 15,
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),

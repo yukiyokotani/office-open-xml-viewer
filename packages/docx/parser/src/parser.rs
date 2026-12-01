@@ -34,7 +34,7 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
+    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
     parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
@@ -2993,7 +2993,9 @@ fn parse_notes(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             Some(&mut local_diagnostics),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: element_name == "footnote",
+            },
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
         let mut content = content;
@@ -3088,7 +3090,9 @@ fn parse_notes(
                 &HashMap::new(),
                 TablePositioningContext::IgnoredStory,
                 None,
-                StoryFlow::Fixed,
+                StoryFlow::Fixed {
+                    breaks_end_lines: false,
+                },
             )
         });
         let paragraphs: Option<Vec<DocParagraph>> = content
@@ -3371,7 +3375,9 @@ fn selected_note_separator_story(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             None,
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: false,
+            },
         )
     });
     PARSING_SEPARATOR_STORY.with(|flag| flag.set(false));
@@ -5996,8 +6002,9 @@ fn logical_table_sequence_contexts(
 /// as an inline run of its unsplit paragraph, which layout treats as it
 /// already treats a page or column break in a table cell or a text box (an
 /// ignored character, see the line breaker's segment builder). A stray sectPr
-/// or Cover Pages gallery in such a story starts nothing either. Whether Word
-/// ends the line at such a break is unmeasured.
+/// or Cover Pages gallery in such a story starts nothing either. Word ends the
+/// line at such a break in a header or footnote paragraph (measured, see
+/// `Fixed`); footers, endnotes and other containers stay unmeasured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoryFlow {
     /// The main document body. splitPgBreakAndParaMark (Part 4 §14.8.3.38)
@@ -6009,8 +6016,11 @@ enum StoryFlow {
         /// `page_background_is_white_paper`.
         white_paper: bool,
     },
-    /// A header, footer, footnote or endnote story.
-    Fixed,
+    /// A header, footer, footnote or endnote story. `breaks_end_lines` is set
+    /// for header and footnote stories (WORD_STORY_BREAK_LINE_ADVANCE in
+    /// layout/line-compatibility.ts): a page or column break in one of their
+    /// own unframed paragraphs becomes a textWrapping break.
+    Fixed { breaks_end_lines: bool },
 }
 
 /// Whether the §17.2.1 page background leaves white paper under the body:
@@ -6224,6 +6234,25 @@ impl BodyParseCursor {
                         }
                     ),
                 );
+                // Only breaks authored in this paragraph end lines, before
+                // REF synthesis copies a bookmarked break into a field result.
+                // Unmeasured containers keep the ignored break: a framed
+                // paragraph (§17.18.4 ignores page breaks in frames), table
+                // cells and text boxes, which are not parsed through this path.
+                if self.flow
+                    == (StoryFlow::Fixed {
+                        breaks_end_lines: true,
+                    })
+                    && result.frame_pr.is_none()
+                {
+                    for run in &mut result.runs {
+                        if let DocRun::Break { break_type } = run {
+                            if matches!(break_type, BreakType::Page | BreakType::Column) {
+                                *break_type = BreakType::Line;
+                            }
+                        }
+                    }
+                }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
                 let split_pg_break_and_para_mark = match self.flow {
                     StoryFlow::MainBody {
@@ -6232,7 +6261,7 @@ impl BodyParseCursor {
                     } => split_pg_break_and_para_mark,
                     // See StoryFlow: the paragraph stays whole, its page and
                     // column breaks inline, and a paragraph sectPr is ignored.
-                    StoryFlow::Fixed => {
+                    StoryFlow::Fixed { .. } => {
                         remove_rendered_page_hints(&mut result);
                         output.push(BodyElement::Paragraph(Box::new(result)));
                         return Self::commit_block(
@@ -6353,7 +6382,7 @@ impl BodyParseCursor {
                 );
                 output.push(BodyElement::Table(Box::new(table)));
             }
-            "sectPr" if !is_final_body_sect_pr && self.flow != StoryFlow::Fixed => {
+            "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
                 output.push(section_break_element(
                     child,
                     section_hf,
@@ -6512,7 +6541,7 @@ fn parse_story_body_elements(
         // in Word — the following content (even a "continuous" section) starts on
         // the next page. Emit the page break after the cover's content.
         // Fixed stories start no page (see StoryFlow).
-        if cover_break_after && cursor.flow != StoryFlow::Fixed {
+        if cover_break_after && !matches!(cursor.flow, StoryFlow::Fixed { .. }) {
             cover_break_positions.push(body.len());
             body.push(BodyElement::PageBreak {
                 origin: Some(PageBreakOrigin::CoverPageSynthetic),
@@ -7628,7 +7657,9 @@ fn load_header_footer_set(
             &local_rel_map,
             theme,
             &HashMap::new(),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: root_tag == "hdr",
+            },
             Vec::new(),
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
@@ -8370,7 +8401,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // drift: an earlier hand-written copy here omitted para_borders / shading /
         // pageBreakBefore / contextualSpacing / keepNext / keepLines / widowControl,
         // dropping every DIRECT pBdr (sample-14's full-width references rule).
-        apply_para(&mut base_para, &direct_para);
+        apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
@@ -35392,7 +35423,7 @@ mod numbering_marker_font_tests {
             &HashMap::new(),
             TablePositioningContext::Normal,
             None,
-            StoryFlow::Fixed,
+            StoryFlow::Fixed { breaks_end_lines: true },
         )
         .into_iter()
         .find_map(|element| match element {

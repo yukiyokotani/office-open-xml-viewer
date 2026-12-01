@@ -6,6 +6,18 @@ import type { OpenTypeLineMetrics, ResolvedFontMetric } from '@silurus/ooxml-cor
 import type { LineSpacing, TabStop } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 
+export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
+  id: 'word-story-break-line-advance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-086-story-breaks',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 defines page and column breaks for the main document flow and does not say what one does inside a header or note, and [MS-OI29500] has no note on br. In a header or footnote paragraph Word adds no page or column for such a break but ends the line at it, as a textWrapping break does; the parser (StoryFlow::Fixed breaks_end_lines) turns the break into a textWrapping break there. Evidence: public corpus specimen docx-086 (issue #2274), Word for Windows and Word for Mac PDF exports, both pages: the header paragraph "Header text" + page break + column break, with exact 12pt lines and no text after the breaks, puts the next paragraph 36pt (three lines) below the first line, and the footnote "Note text" + page break + column break + "and after the breaks" puts its second text line 24pt (two lines) below the first. Unmeasured, and kept as ignored characters: footers (the docx-086 footer is missing from both PDFs), endnotes, framed paragraphs (§17.18.4 ignores page breaks in frames), table cells and text boxes. Also unmeasured: the height of the empty line with mixed font sizes or auto line spacing.',
+});
+
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({
   id: 'word-section-note-numbering',
   evidence: {
@@ -1357,7 +1369,7 @@ export const WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/fit-text.test.ts#distributes (val − Σnatural)/(n−1) as the inter-character gap, no trailing gap',
   },
-  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula.',
+  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula. A region whose natural width (with w:w) exceeds w:val is compressed instead, as ECMA-376 §17.3.2.14 decreases the size of each character: every glyph is scaled horizontally by w:val / natural on top of its w:w, with no gap and no padding. Evidence: public specimen docx-038 section A (12 full-width 9 pt glyphs in two runs sharing one id, w:val = 8 characters), Word PDFs for Windows and Mac: the glyphs are drawn narrowed rather than overlapped (Mac content stream: horizontal scale 0.649 with about 0.075 pt of per-glyph tracking, pitch 5.99 pt; Windows: pitch 5.93 pt; both regions are 72 pt wide). Scaling by target / natural with zero tracking (0.667, pitch 6 pt) is the library approximation of that geometry; it differs from both exports by under 0.1 pt per glyph.',
 });
 
 export const WORD_FIT_TEXT_OMITTED_ID_LINKING = defineCompatibilityRule({

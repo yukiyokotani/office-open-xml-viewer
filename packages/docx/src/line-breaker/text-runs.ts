@@ -186,6 +186,40 @@ export function findNearbyFontSize(
 }
 
 
+/** The {@link findNearbyFontSize} answer for a run index. The first lookup
+ *  scans directly, as one break needs no table; a second lookup fills a table
+ *  in two linear passes, so a paragraph of many breaks stays linear. */
+export function nearbyFontSizeLookup(
+  runs: readonly ParagraphLayoutRun[],
+): (idx: number) => number {
+  let lookups = 0;
+  let sizes: Float64Array | undefined;
+  return (idx) => {
+    if (++lookups === 1) return findNearbyFontSize(runs, idx);
+    if (!sizes) {
+      const own = (r: ParagraphLayoutRun): number | undefined =>
+        r.type === 'text' ? (r as unknown as DocxTextRun).fontSize
+          : r.type === 'field' ? (r as unknown as FieldRun).fontSize
+            : undefined;
+      const previous: (number | undefined)[] = new Array(runs.length);
+      let last: number | undefined;
+      for (let i = 0; i < runs.length; i++) {
+        previous[i] = last;
+        const size = own(runs[i]);
+        if (size !== undefined) last = size;
+      }
+      sizes = new Float64Array(runs.length);
+      let next: number | undefined;
+      for (let i = runs.length - 1; i >= 0; i--) {
+        sizes[i] = previous[i] ?? next ?? 10; // pt fallback, as findNearbyFontSize
+        const size = own(runs[i]);
+        if (size !== undefined) next = size;
+      }
+    }
+    return sizes[idx] ?? 10;
+  };
+}
+
 export function resolveFieldText(f: FieldRun, environment: LineLayoutEnvironment): string {
   if (f.fieldType === 'page') {
     // ECMA-376 §17.16.5.44 PAGE — "the number of the current page". Use the
