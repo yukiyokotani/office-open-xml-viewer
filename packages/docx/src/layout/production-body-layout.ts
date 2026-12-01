@@ -4025,6 +4025,9 @@ function acquireTableColumnInput(
     ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry && table.bidiVisual !== true
       && !tableDecisionEnvironment(state).inTableCell && (table.jc == null || table.jc === 'left' || table.jc === 'start')
       ? { contentResolutionAbsoluteWidthUnbounded: true } : {}),
+    // The one-line share of a span is measured for a top-level table only.
+    ...(decision.contentResolution && !tableDecisionEnvironment(state).inTableCell
+      ? { contentResolutionSpanOneLine: true } : {}),
     // The ceiling an automatic table is held to is measured for the leading
     // indent band and, in mode 15, for an unindented or nested table.
     contentResolutionCeilingEstablished: decision.usesLeadingIndentBand

@@ -1583,6 +1583,9 @@ export interface TableColumnLayoutInput {
   readonly contentResolutionCeilingEstablished?: boolean;
   /** An absolute preferred table width is not held to the ceiling. */
   readonly contentResolutionAbsoluteWidthUnbounded?: boolean;
+  /** A top-level table, whose spans may ask for their content on one line
+   * (the measured one-line share of WORD_AUTOFIT_CONTENT_RESOLUTION). */
+  readonly contentResolutionSpanOneLine?: boolean;
   /** WORD_TABLE_CELL_SPACING_GEOMETRY: gaps are outside solver cell boxes. */
   readonly separatedCellSpacingPt?: number;
   /** Width of the uniform table border rule of the spaced geometry. */
