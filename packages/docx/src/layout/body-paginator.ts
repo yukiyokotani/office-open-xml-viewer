@@ -4130,18 +4130,20 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
  * after) ends within `extentPt` of its flow top, and drops the rest whole. A
  * paragraph is cut between lines and a table between rows; whatever follows
  * the cut is dropped, with the drawings and fields its lines carry (as
- * Word). Blocks outside the story flow (page-placed frames and owner-host
- * tables) are kept, as they do not extend the story. The kept story ends at
+ * Word). Only stories of plain blocks are cut ({@link plainStoryBlock}); the
+ * others are unmeasured and shown whole. The kept story ends at
  * its last kept block's flow bottom, so a whole kept paragraph still counts
  * its space after (a footer is placed by it, as Word).
  */
 function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): StoryLayout {
+  // Only the measured shape is cut: plain paragraphs and plain tables in
+  // ordinary flow. Any other story (frames, page-owned or anchored table
+  // hosts, positioned nested tables, wrap exclusions, a band-dependent
+  // story) is shown whole, as before the rule, so its band is solved from
+  // exactly the same inputs.
+  if (story.bandDependent || story.pagePlacedFrames || !story.blocks.every(plainStoryBlock)) return story;
   const topPt = story.flowBounds.yPt;
   const limitPt = topPt + extentPt;
-  const outOfFlow = (block: PaintNode) => (block.kind === 'table'
-    ? block.ownerHostPageAxes !== undefined
-    : block.kind === 'paragraph' && block.pagePlacedStoryFrame === true);
-  const inFlow = story.blocks.filter((block) => !outOfFlow(block));
   const lastLineBottomPt = (block: PaintNode): number => {
     if (block.kind === 'paragraph' && block.lines.length > 0) {
       const line = block.lines.at(-1)!.bounds;
@@ -4149,12 +4151,11 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     }
     return block.flowBounds.yPt + block.flowBounds.heightPt;
   };
-  if (inFlow.every((block) => lastLineBottomPt(block) <= limitPt + 1e-6)) return story;
+  if (story.blocks.every((block) => lastLineBottomPt(block) <= limitPt + 1e-6)) return story;
   const kept: PaintNode[] = [];
   let bottomPt = topPt;
   let cut = false;
   for (const block of story.blocks) {
-    if (outOfFlow(block)) { kept.push(block); continue; }
     if (cut) continue;
     if (lastLineBottomPt(block) <= limitPt + 1e-6) {
       kept.push(block);
@@ -4163,7 +4164,6 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
       continue;
     }
     cut = true;
-    const keptInFlow = kept.some((other) => !outOfFlow(other));
     if (block.kind === 'table') {
       const cutTable = truncateTableToRows(block, limitPt);
       if (cutTable) {
@@ -4182,7 +4182,7 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     // The story's first line stays even when it alone is taller than the
     // extent (library choice: a single tall line, such as a large inline
     // object, is unmeasured).
-    if (lineEnd === 0 && keptInFlow) continue;
+    if (lineEnd === 0 && kept.length > 0) continue;
     lineEnd = Math.max(lineEnd, Math.min(1, block.lines.length));
     if (lineEnd === 0) continue;
     const lastLine = block.lines[lineEnd - 1]!.bounds;
@@ -4197,6 +4197,28 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     inkBounds: Object.freeze(unionLayoutRects(kept.map((block) => block.inkBounds)) ?? flowBounds),
     advancePt: bottomPt - topPt,
   });
+}
+
+/** A paragraph or table of the shape the displayed-extent controls measured:
+ * ordinary flow, no wrap exclusion, no frame or owner host, and (in a table)
+ * no positioned nested table or floating drawing a cell owns. Anchored
+ * drawings without wrap in a story paragraph are measured (dropped with
+ * their line). */
+function plainStoryBlock(block: PaintNode): boolean {
+  if (!block.ordinaryFlow) return false;
+  if (block.kind === 'paragraph') {
+    return block.pagePlacedStoryFrame !== true && block.exclusions.length === 0
+      && (block.anchorFrames?.length ?? 0) === 0;
+  }
+  if (block.kind !== 'table') return false;
+  if (block.cellOwnerHost || block.ownerHostPageAxes || (block.floatingTables?.length ?? 0) > 0
+    || (block.resolvedFloatingTables?.length ?? 0) > 0) return false;
+  return block.rows.every((row) => row.cells.every((cell) => cell.blocks.every(({ layout }) => (
+    layout.kind === 'table'
+      ? plainStoryBlock(layout)
+      : layout.exclusions.length === 0 && layout.drawings.length === 0 && layout.textBoxes.length === 0
+        && (layout.anchorFrames?.length ?? 0) === 0
+  ))));
 }
 
 /** The leading whole rows of a header or footer table that end within
