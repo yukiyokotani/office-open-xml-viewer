@@ -3154,6 +3154,11 @@ pub struct RunTypographyWire {
     pub caps: bool,
     pub small_caps: bool,
     pub color_auto: bool,
+    /// The run's displayed background is an auto-fill pattern composite
+    /// (the parser's `shading_over_auto_fill`), whose automatic text color
+    /// follows Word's docx-037 PDFs rather than the shared contrast picker.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub auto_fill_shading: bool,
     pub vertical_align: TypographyValueWire<String>,
     pub position_pt: TypographyValueWire<f64>,
     pub snap_to_grid: Option<bool>,

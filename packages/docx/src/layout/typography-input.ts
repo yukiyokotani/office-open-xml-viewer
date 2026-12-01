@@ -37,6 +37,8 @@ export interface InternalRunTypographyWire {
   readonly caps: boolean;
   readonly smallCaps: boolean;
   readonly colorAuto: boolean;
+  /** The displayed run background is an auto-fill pattern composite. */
+  readonly autoFillShading?: boolean;
   readonly verticalAlign: TypographyValueInput<'super' | 'sub'>;
   readonly positionPt: TypographyValueInput<number>;
   readonly snapToGrid: boolean | null;
