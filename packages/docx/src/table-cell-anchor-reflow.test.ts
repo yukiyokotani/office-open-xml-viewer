@@ -218,7 +218,7 @@ function model(paragraphs: DocParagraph[] = [
     ...anchoredImageRuns(),
     textRun('B'.repeat(8)),
   ]),
-], cellWidthPt = 160, exactRowHeightPt?: number): DocxDocumentModel {
+], cellWidthPt = 160, rowHeightPt?: number, rowHeightRule: 'exact' | 'atLeast' = 'exact'): DocxDocumentModel {
   const cell = {
     content: paragraphs,
     colSpan: 1,
@@ -230,8 +230,8 @@ function model(paragraphs: DocParagraph[] = [
   } as unknown as DocTableCell;
   const row = {
     cells: [cell],
-    rowHeight: exactRowHeightPt ?? null,
-    rowHeightRule: exactRowHeightPt === undefined ? 'auto' : 'exact',
+    rowHeight: rowHeightPt ?? null,
+    rowHeightRule: rowHeightPt === undefined ? 'auto' : rowHeightRule,
     isHeader: false,
   } as unknown as DocTableRow;
   const table = {
@@ -1239,7 +1239,7 @@ describe('layoutInCell vertical alignment against the page or margin', () => {
   }
 });
 
-describe('layoutInCell alignment in an exact row', () => {
+describe('layoutInCell alignment in an at-least row', () => {
   const cases = [['bottom', 124], ['center', 62], ['top', 0]] as const;
   for (const relativeFrom of ['margin', 'page'] as const) {
     for (const [align, expectedTopPt] of cases) {
@@ -1253,7 +1253,7 @@ describe('layoutInCell alignment in an exact row', () => {
           ...image.__anchorAcquisition,
           vertical: { ...image.__anchorAcquisition.vertical, choice: { kind: 'align', value: align } },
         };
-        const paragraphs = cellParagraphs(model([paragraph([...runs, textRun('B')])], 160, 144));
+        const paragraphs = cellParagraphs(model([paragraph([...runs, textRun('B')])], 160, 144, 'atLeast'));
         const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
           candidate.anchorLayer?.occurrenceId.endsWith(occurrenceId));
         // §20.4.2.3 + §20.4.3.2: the authored alignment against the cell box.
@@ -1294,14 +1294,14 @@ function allCellDrawings(document: DocxDocumentModel) {
 describe('word-layout-in-cell-reference-box carried through layout', () => {
   it('keeps the cell box when a PAGE field reacquires the paragraph', () => {
     const { runs } = alignedRuns('field-bottom', 'bottom');
-    const drawings = allCellDrawings(model([paragraph([pageFieldRun(), ...runs])], 160, 144));
+    const drawings = allCellDrawings(model([paragraph([pageFieldRun(), ...runs])], 160, 144, 'atLeast'));
     expect(drawings).toHaveLength(1);
     expect(drawings[0]!.flowBounds.yPt).toBeCloseTo(124, 3);
   });
 
   it('does not reuse a cached placement across cells of different heights', () => {
-    const first = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 144);
-    const second = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 60);
+    const first = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 144, 'atLeast');
+    const second = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 60, 'atLeast');
     first.body = [...first.body, ...second.body];
     const drawings = allCellDrawings(first);
     expect(drawings.map((drawing) => Math.round(drawing.flowBounds.yPt))).toEqual([124, 40]);
@@ -1331,23 +1331,14 @@ describe('word-layout-in-cell-reference-box carried through layout', () => {
     });
   });
 
-  it('aligns in a rotated cell along its physical width', () => {
-    const { runs } = alignedRuns('rotated-bottom', 'bottom');
-    const document = model([paragraph([...runs, textRun('B')])], 160, 48);
-    const table = document.body[0] as unknown as DocTable;
-    (table.rows[0]!.cells[0] as { textDirection?: string }).textDirection = 'tbRl';
-    const drawing = allCellDrawings(document)[0]!;
-    // The local block axis of a tbRl cell is its 160pt physical width.
-    expect(drawing.flowBounds.yPt).toBeCloseTo(140, 3);
-  });
 });
 
 describe('word-layout-in-cell-reference-box against the retained cell geometry', () => {
-  /** The painted top of a 20pt bottom-aligned overlay below the top of its
-   * cell, in a row of the given exact height. */
-  const overlayTopPt = (rowHeightPt: number, mutate: (table: DocTable) => void): number => {
+  /** The 20pt bottom-aligned overlay of a one-cell 100pt row: its painted
+   * top below the cell top, and its anchor layer. */
+  const overlay = (rule: 'exact' | 'atLeast', mutate: (table: DocTable) => void = () => {}) => {
     const { runs } = alignedRuns('geometry-bottom', 'bottom');
-    const document = model([paragraph([...runs, textRun('B')])], 160, rowHeightPt);
+    const document = model([paragraph([...runs, textRun('B')])], 160, 100, rule);
     mutate(document.body[0] as unknown as DocTable);
     const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
     const page = layout.pages[0]!;
@@ -1355,33 +1346,51 @@ describe('word-layout-in-cell-reference-box against the retained cell geometry',
     const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
     if (table?.kind !== 'table' || entry?.kind !== 'drawing') throw new Error('expected a table and its overlay');
     const translationPt = entry.frames.reduce((sum, frame) => frame.kind === 'transform' ? sum + frame.transform.f : sum, 0);
-    return translationPt + entry.node.flowBounds.yPt - table.rows[0]!.cells[0]!.flowBounds.yPt;
+    const cell = table.rows[0]!.cells[0]!;
+    return {
+      topPt: translationPt + entry.node.flowBounds.yPt - cell.flowBounds.yPt,
+      contentHeightPt: cell.contentBounds.heightPt,
+      layer: entry.node.anchorLayer!,
+    };
+  };
+  const set = (key: string, value: unknown) => (table: DocTable) => {
+    (table.rows[0]!.cells[0] as unknown as Record<string, unknown>)[key] = value;
   };
 
-  it('aligns in the 100pt exact row at 80pt', () => {
-    expect(overlayTopPt(100, () => {})).toBeCloseTo(80, 3);
+  it('aligns in the at-least row at 80pt', () => {
+    expect(overlay('atLeast').topPt).toBeCloseTo(80, 3);
   });
 
   it('places the overlay from the cell content top whatever the cell vAlign', () => {
-    for (const vAlign of ['center', 'bottom']) {
-      expect(overlayTopPt(100, (table) => { (table.rows[0]!.cells[0] as { vAlign: string }).vAlign = vAlign; }))
-        .toBeCloseTo(80, 3);
-    }
+    for (const vAlign of ['center', 'bottom']) expect(overlay('atLeast', set('vAlign', vAlign)).topPt).toBeCloseTo(80, 3);
   });
 
-  it('keeps the content height an exact row has above a bottom cell margin', () => {
-    // word-exact-row-height-bottom-padding: the row is 110pt, its content 100pt.
-    expect(overlayTopPt(100, (table) => { (table as unknown as { cellMarginBottom: number }).cellMarginBottom = 10; }))
-      .toBeCloseTo(80, 3);
+  it('aligns against the content height an at-least row keeps below a 6pt top rule', () => {
+    const rule = { style: 'single', width: 6, color: '000000' };
+    const ruled = overlay('atLeast', (table) => {
+      (table as unknown as { borders: Record<string, unknown> }).borders = { ...noBorders(), top: rule, bottom: rule };
+    });
+    expect(ruled.contentHeightPt).toBeCloseTo(100, 3);
+    expect(ruled.topPt).toBeCloseTo(6 + 80, 3);
   });
 
-  it('keeps the page and margin frames in a vertically merged cell', () => {
-    const merged = overlayTopPt(50, (table) => {
+  it('gives no cell box to an exact row, a vertically merged cell or a rotated cell', () => {
+    const merge = (table: DocTable) => {
       const row = table.rows[0]!;
       (row.cells[0] as { vMerge: boolean | null }).vMerge = true;
       table.rows.push({ ...row, cells: [{ ...row.cells[0]!, content: [], vMerge: false }] } as never);
-    });
-    // No cell box: the frames are the cell with the page band height, as before.
-    expect(merged).toBeCloseTo(180, 3);
+    };
+    const rotate = set('textDirection', 'tbRl');
+    const cases = [
+      overlay('exact'),
+      overlay('atLeast', merge),
+      overlay('atLeast', (table) => { rotate(table); set('vAlign', 'bottom')(table); }),
+      overlay('atLeast', (table) => { rotate(table); merge(table); }),
+    ];
+    // No overlay is placed from a cell box, so none takes a vAlign shift back.
+    for (const { layer } of cases) expect(layer.cellTopVertical).toBeUndefined();
+    // The frames are the cell with the page band height, as before the rule.
+    expect(cases[0]!.topPt).toBeCloseTo(180, 3);
+    expect(cases[1]!.topPt).toBeCloseTo(180, 3);
   });
 });

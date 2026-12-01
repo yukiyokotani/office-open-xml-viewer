@@ -2640,7 +2640,7 @@ export interface ParagraphAcquisitionOptions {
    * height of the cell box a horizontal-section layoutInCell anchor aligns
    * in before the anchor grows it to its own extent
    * (`word-layout-in-cell-reference-box`). Null when the cell has no cell
-   * box (a vertically merged cell). */
+   * box (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
   readonly anchorCellContentHeightPt?: number | null;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned

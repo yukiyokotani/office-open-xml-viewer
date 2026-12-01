@@ -3,7 +3,6 @@ import type {
   CellBorders,
   TableBorders,
 } from '../types.js';
-import { wordExactRowFloorPt } from './table-compatibility.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import {
@@ -57,8 +56,7 @@ export interface RetainedTableAcquisitionDependencies<State> {
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
     verticalMode: TableCellVerticalMode | undefined,
     /** layoutInCellAnchorCellHeightPt: the content height of the cell box
-     * its layoutInCell anchors align in; null for a vertically merged cell,
-     * which has no cell box. */
+     * its layoutInCell anchors align in; null where the cell has none. */
     anchorCellMinimumHeightPt?: number | null): State;
   acquireParagraph(
     state: State,
@@ -769,13 +767,8 @@ export function acquireRetainedTable<State>(
           - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
-      // A rotated cell lays its blocks out in its local frame, whose block
-      // axis is the physical cell width.
-      const anchorCellContentHeightPt = verticalMode
-        ? physicalContentWidthPt
-        : layoutInCellAnchorCellHeightPt(rowFormat?.height ?? null, formatMargins, cell.vMerge,
-            () => row.cells.map((rowCell, index) => rowFormat?.cells[index]?.marginsPt?.bottom
-              ?? rowCell.marginBottom ?? table.cellMarginBottom));
+      const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
+        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined);
       const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -1045,22 +1038,20 @@ export function acquireRetainedTable<State>(
 /** ECMA-376 §20.4.2.3: the content height of the cell box a layoutInCell
  * anchor positions against (word-layout-in-cell-reference-box). The cell's
  * text height is not known while its own anchors are resolved, so the box is
- * the content height the row geometry gives the authored height (table.ts
- * semanticRowFloor less the cell's top and bottom margins: an exact row adds
- * the row's largest bottom cell margin, word-exact-row-height-bottom-padding);
- * 0 for an automatic row. A rotated cell uses its physical content width
- * instead, the block axis of its local frame. The anchor grows the box to its
- * own extent (paragraph.ts). Null for a vertically merged cell: its height
- * spans rows, so it has no cell box and keeps the page and margin frames. */
+ * the authored minimum row height less the cell's top and bottom margins, or
+ * 0 for an automatic row; the anchor grows it to its own extent
+ * (paragraph.ts). Null where the cell has no cell box and keeps the page and
+ * margin frames: an exact row, whose content height also leaves out the
+ * collapsed rules resolved only once the rows are laid out together
+ * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), a vertically merged cell,
+ * whose height spans rows, and a rotated cell. */
 function layoutInCellAnchorCellHeightPt(
   height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
   margins: Readonly<{ top: number; bottom: number }>,
   vMerge: boolean | null | undefined,
-  rowBottomMarginsPt: () => readonly number[],
+  rotated: boolean,
 ): number | null {
-  if (vMerge === true || vMerge === false) return null;
+  if (vMerge === true || vMerge === false || rotated || height?.rule === 'exact') return null;
   if (!height || height.rule === 'auto' || height.valuePt === null) return 0;
-  const rowHeightPt = height.rule === 'exact'
-    ? wordExactRowFloorPt(height.valuePt, rowBottomMarginsPt()) : height.valuePt;
-  return Math.max(0, rowHeightPt - margins.top - margins.bottom);
+  return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }
