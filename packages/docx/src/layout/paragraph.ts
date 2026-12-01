@@ -86,7 +86,7 @@ import {
   calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, LIST_LABEL_PICTURE_INSET_PT,
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
-import { eastAsianUprightPaintOps, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
+import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
@@ -3729,11 +3729,19 @@ function textPlanSegment(
     const leadPt = (segment.leadingWordBoundaryPx ?? 0) + (segment.autoSpaceLeadingPx ?? 0)
       + rubyBaseOffsetPx(segment);
     let precedingCells = 0;
+    // The fitter's per-cluster allocation (it counts a vertical glyph's ink
+    // growth), walked with one forward cursor over the ordered ranges.
+    const fittedCells = segment.snapGridClusterCells;
+    let fittedIndex = 0;
     clusters = clusters.map((cluster, index) => {
-      const cells = wordSnapToCharsEastAsianCellCount(
-        cluster.advancePt,
-        cellPitchPt,
-      );
+      const relativeStart = cluster.range.start - sourceOffset;
+      while (fittedCells && fittedIndex < fittedCells.length
+        && fittedCells[fittedIndex]!.start < relativeStart) fittedIndex++;
+      const fitted = fittedCells?.[fittedIndex];
+      const cells = fitted && fitted.start === relativeStart
+        && fitted.end === cluster.range.end - sourceOffset
+        ? fitted.cells
+        : wordSnapToCharsEastAsianCellCount(cluster.advancePt, cellPitchPt);
       const allocatedAdvancePt = cells * cellPitchPt;
       const centeredOffsetPt = leadPt + precedingCells * cellPitchPt
         + (allocatedAdvancePt - cluster.advancePt) / 2;
@@ -3969,10 +3977,14 @@ function textPlanSegment(
             startPt += cell.advancePt;
             return { cell, operation: unpaddedPaintOps[index]!, startPt: startOfCell };
           });
-          return clusters.map((cluster) => {
+          const owners = plannedCellOwners(plannedCells, clusters.map((cluster) => ({
+            start: cluster.range.start - sourceOffset,
+            end: cluster.range.end - sourceOffset,
+          })));
+          return clusters.map((cluster, clusterIndex) => {
             const start = cluster.range.start - sourceOffset;
             const end = cluster.range.end - sourceOffset;
-            const owner = placed.find(({ cell }) => cell.range.start <= start && cell.range.end >= end);
+            const owner = owners[clusterIndex]! >= 0 ? placed[owners[clusterIndex]!] : undefined;
             if (!owner) {
               return {
                 ...template,

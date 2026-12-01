@@ -357,6 +357,9 @@ export function splitLineLanguageParts(
         ...(segment.snapGridClass !== undefined ? {
           snapGridClass: segment.snapGridClass,
           snapGridCellPitchPx: segment.snapGridCellPitchPx,
+          snapGridClusterCells: segment.snapGridClusterCells
+            ?.filter((cluster) => cluster.start >= part.start && cluster.end <= part.end)
+            .map((cluster) => ({ ...cluster, start: cluster.start - part.start, end: cluster.end - part.start })),
           snapGridLeadingPadPx: first ? segment.snapGridLeadingPadPx : 0,
           snapGridTrailingPadPx: last ? segment.snapGridTrailingPadPx : 0,
           snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)

@@ -309,6 +309,34 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(glyphs[2]!.devY - glyphs[1]!.devY).toBeCloseTo(14, 6);
   });
 
+  it('eaVert on a snapToChars grid keeps the fitter\'s cells for an ink-grown glyph', () => {
+    // A vo=Tr long-vowel mark whose 21pt ink outgrows its 10pt advance takes
+    // two 14pt cells in the fitter (§17.6.5); paint and hit testing keep them.
+    const recording = makeMatrixCtx();
+    const measure = recording.ctx.measureText.bind(recording.ctx);
+    recording.ctx.measureText = ((text: string) => {
+      const metrics = measure(text);
+      return text === '\u30FC'
+        ? { ...metrics, actualBoundingBoxLeft: 10.5, actualBoundingBoxRight: 10.5 } as TextMetrics
+        : metrics;
+    }) as typeof recording.ctx.measureText;
+    const state = {
+      ...shapeAcquisitionState(recording.ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    const shape = richTextbox([run('\u6587\u30FC\u6587')], 'eaVert');
+    const box = acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, recording.ctx, 1, {}, state)!;
+    const [paragraph] = box.story.blocks;
+    if (paragraph?.kind !== 'paragraph') throw new Error('Expected text box paragraph');
+    const placement = paragraph.lines[0]!.placements.find((p) => p.kind === 'text');
+    if (placement?.kind !== 'text') throw new Error('Expected text placement');
+    expect(placement.clusters.map((c) => c.advancePt)).toEqual([14, 28, 14]);
+    acquireAndPaintShapeTextBox(shape, 0, 0, 200, 100, recording.ctx, 1, {}, new Map(), state);
+    const outer = recording.glyphs.filter((g) => g.text === '\u6587');
+    expect(outer[1]!.devY - outer[0]!.devY).toBeCloseTo(42, 6);
+  });
+
   it.each([
     ['vert', (20 - 11) / 2 + 8.8],
     ['vert270', (20 - 11) / 2 + 8.8],
