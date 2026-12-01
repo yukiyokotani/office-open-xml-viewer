@@ -2529,6 +2529,7 @@ fn finish_document_in_final_section(
                 None,
                 &mut FieldState::default(),
                 &mut Vec::new(),
+                false,
             );
             host.runs = Vec::new();
             // The moved anchor characters take the host paragraph's mark
@@ -6179,6 +6180,9 @@ impl BodyParseCursor {
                     None,
                     &mut self.field,
                     &mut child_diagnostics,
+                    // Headers, footers and notes are unmeasured for the
+                    // auto-fill composite; only the main body paints it.
+                    matches!(self.flow, StoryFlow::MainBody { .. }),
                 );
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
                 let split_pg_break_and_para_mark = match self.flow {
@@ -7862,6 +7866,7 @@ fn parse_paragraph(
         table_style_id,
         field,
         &mut ignored_diagnostics,
+        true,
     )
 }
 
@@ -7877,6 +7882,8 @@ fn parse_paragraph_with_diagnostics(
     table_style_id: Option<&str>,
     field: &mut FieldState,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
+    // The main-body story only; see `parse_paragraph_cond_at_depth_with_diagnostics`.
+    auto_fill_shading_surface: bool,
 ) -> DocParagraph {
     parse_paragraph_cond_at_depth_with_diagnostics(
         node,
@@ -7891,7 +7898,7 @@ fn parse_paragraph_with_diagnostics(
         field,
         DepthGuard::root(),
         diagnostics,
-        true,
+        auto_fill_shading_surface,
     )
 }
 
@@ -8272,7 +8279,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     field: &mut FieldState,
     depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
-    // True only for a body-story paragraph (not a table cell or text box):
+    // True only for a main-body-story paragraph (not a header, footer, note,
+    // table cell or text box):
     // the one context where `shading_over_auto_fill` is measured.
     auto_fill_shading_surface: bool,
 ) -> DocParagraph {
@@ -8434,8 +8442,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // `shading_over_auto_fill` (styles.rs) paints only on the measured
     // surface: a body-story paragraph, and its runs when the paragraph itself
     // shows no shading beneath them.
-    if auto_fill_shading_surface && base_para.shading.is_none() {
-        base_para.shading = base_para.shading_over_auto_fill.clone();
+    if auto_fill_shading_surface {
+        base_para.shading = base_para.shading_surface.displayed();
     }
     base_run.auto_fill_shading_surface = auto_fill_shading_surface && base_para.shading.is_none();
 
@@ -35308,6 +35316,98 @@ mod numbering_marker_font_tests {
         assert_eq!(first_text_background(&paragraphs[1]), None);
         assert_eq!(paragraphs[2].shading.as_deref(), Some("ffff00"));
         assert_eq!(first_text_background(&paragraphs[2]), None);
+    }
+
+    fn styles_with(doc_defaults: &str, styles: &str) -> StyleMap {
+        StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:docDefaults>{doc_defaults}</w:docDefaults>
+                <w:style w:type="paragraph" w:default="1" w:styleId="Normal"/>{styles}</w:styles>"#,
+            ns = W_NS
+        ))
+    }
+
+    #[test]
+    fn auto_fill_pattern_stays_unpainted_outside_the_main_body() {
+        // Headers, footers and notes (StoryFlow::Fixed) are unmeasured.
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{ns}"><w:p><w:pPr>{AUTO_PCT50}</w:pPr>
+                <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>h</w:t></w:r></w:p></w:hdr>"#,
+            ns = W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        let paragraph = parse_body_elements_in_story(
+            doc.root_element(),
+            &phase_styles(),
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+            TablePositioningContext::Normal,
+            None,
+            StoryFlow::Fixed,
+        )
+        .into_iter()
+        .find_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .expect("header paragraph");
+        assert_eq!(paragraph.shading, None);
+        assert_eq!(first_text_background(&paragraph), None);
+    }
+
+    #[test]
+    fn explicit_clear_shading_cancels_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            &format!(
+                "<w:rPrDefault><w:rPr>{AUTO_PCT50}</w:rPr></w:rPrDefault>\
+                 <w:pPrDefault><w:pPr>{AUTO_PCT50}</w:pPr></w:pPrDefault>"
+            ),
+            "",
+        );
+        let clear = r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#;
+        let paragraphs = body_paragraphs(
+            &format!(
+                r#"<w:p><w:pPr>{clear}</w:pPr><w:r><w:rPr>{clear}</w:rPr><w:t>x</w:t></w:r></w:p>
+                <w:p><w:r><w:t>y</w:t></w:r></w:p>"#
+            ),
+            &styles,
+        );
+        assert_eq!(paragraphs[0].shading, None);
+        assert_eq!(first_text_background(&paragraphs[0]), None);
+        // Without the override the inherited composite paints the paragraph
+        // (its run then sits over shading and stays unpainted).
+        assert_eq!(paragraphs[1].shading.as_deref(), Some("7f7f7f"));
+        assert_eq!(first_text_background(&paragraphs[1]), None);
+    }
+
+    #[test]
+    fn folded_character_style_keeps_the_later_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="character" w:styleId="Red"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Gray"><w:basedOn w:val="Red"/>
+                    <w:rPr>{AUTO_PCT50}</w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:r><w:rPr><w:rStyle w:val="Gray"/></w:rPr><w:t>x</w:t></w:r></w:p>
+            <w:p><w:r><w:rPr><w:rStyle w:val="Red"/></w:rPr><w:t>y</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[1]).as_deref(),
+            Some("ff0000")
+        );
     }
 
     #[test]

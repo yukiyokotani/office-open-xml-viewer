@@ -59,10 +59,11 @@ pub struct RunFmt {
     /// ECMA-376 §17.3.2.26 rFonts@hint, resolved through the run style chain.
     pub font_hint: Option<String>,
     pub background: Option<String>, // hex 6
-    /// `shading_over_auto_fill` of the run `w:shd` that set no `background`.
-    pub background_over_auto_fill: Option<String>,
+    /// The run `w:shd` cascade including auto-fill composites; see
+    /// `SurfaceShading`. Painted only where `auto_fill_shading_surface`.
+    pub background_surface: SurfaceShading,
     /// True only for runs of a body-story paragraph with no shading beneath
-    /// them, the one context where `background_over_auto_fill` is painted.
+    /// them, the one context where `background_surface` is painted.
     pub auto_fill_shading_surface: bool,
     /// "super" | "sub" — mapped from w:vertAlign val="superscript|subscript"
     pub vert_align: Option<String>,
@@ -266,8 +267,9 @@ pub struct ParaFmt {
     pub run: RunFmt,
     /// Paragraph background hex color (w:shd fill on paragraph)
     pub shading: Option<String>,
-    /// `shading_over_auto_fill` of the paragraph `w:shd` that set no `shading`.
-    pub shading_over_auto_fill: Option<String>,
+    /// The paragraph `w:shd` cascade including auto-fill composites; see
+    /// `SurfaceShading`. Painted only for a body-story paragraph.
+    pub shading_surface: SurfaceShading,
     /// Force page break before paragraph (w:pageBreakBefore)
     pub page_break_before: Option<bool>,
     /// Suppress spacing between adjacent same-style paragraphs (w:contextualSpacing)
@@ -1371,15 +1373,10 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
             }
         }
     }
-    // A later explicit fill replaces an auto-fill composite from beneath.
     if src.shading.is_some() {
         dst.shading = src.shading.clone();
-        dst.shading_over_auto_fill = None;
-    } else if src.shading_over_auto_fill.is_some() {
-        // `shading` keeps the inherited value: outside the measured surface
-        // the auto-fill layer still paints nothing, as before.
-        dst.shading_over_auto_fill = src.shading_over_auto_fill.clone();
     }
+    dst.shading_surface.apply(&src.shading_surface);
     if src.page_break_before.is_some() {
         dst.page_break_before = src.page_break_before;
     }
@@ -1587,10 +1584,8 @@ pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     }
     if src.background.is_some() {
         dst.background = src.background.clone();
-        dst.background_over_auto_fill = None;
-    } else if src.background_over_auto_fill.is_some() {
-        dst.background_over_auto_fill = src.background_over_auto_fill.clone();
     }
+    dst.background_surface.apply(&src.background_surface);
     if src.vert_align.is_some() {
         dst.vert_align = src.vert_align.clone();
     }
@@ -1880,9 +1875,7 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // Paragraph shading
     if let Some(shd) = child_w(ppr, "shd") {
         fmt.shading = shading_fill(shd);
-        if fmt.shading.is_none() {
-            fmt.shading_over_auto_fill = shading_over_auto_fill(shd);
-        }
+        fmt.shading_surface = SurfaceShading::from_shd(shd, fmt.shading.as_deref());
     }
 
     // Page break before paragraph
@@ -2568,9 +2561,7 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // local to runs; paragraph/cell/shape patterns have different paint paths.
     if let Some(shd) = child_w(rpr, "shd") {
         fmt.background = shading_fill(shd);
-        if fmt.background.is_none() {
-            fmt.background_over_auto_fill = shading_over_auto_fill(shd);
-        }
+        fmt.background_surface = SurfaceShading::from_shd(shd, fmt.background.as_deref());
     }
 
     // Vertical alignment (superscript / subscript)
@@ -2829,6 +2820,65 @@ pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
     blend_pattern(&fill, &foreground, percent_tenths)
 }
 
+/// One `w:shd` layer's effect in cascade order (§17.7.2), keeping the
+/// auto-fill composite of `shading_over_auto_fill` apart from the plain fill
+/// (`shading_fill`) that every other context paints.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SurfaceShading {
+    /// No layer had a `w:shd`.
+    #[default]
+    Unset,
+    /// `shading_fill` painted a fill.
+    Fill(String),
+    /// A pattern over an automatic fill (`shading_over_auto_fill`).
+    Composite(String),
+    /// A `w:shd` that paints nothing (e.g. `clear` over an automatic fill).
+    Cleared,
+}
+
+impl SurfaceShading {
+    fn from_shd(shd: roxmltree::Node, fill: Option<&str>) -> Self {
+        match (fill, shading_over_auto_fill(shd)) {
+            (Some(fill), _) => Self::Fill(fill.to_string()),
+            (None, Some(composite)) => Self::Composite(composite),
+            (None, None) => Self::Cleared,
+        }
+    }
+
+    /// Layer `src` over `self`. A fill or composite replaces what lies
+    /// beneath. A clearing `w:shd` replaces an inherited composite but keeps
+    /// an inherited fill, which is what the fill-only cascade has always
+    /// painted (`shading_fill` gives no value to override it with).
+    fn apply(&mut self, src: &Self) {
+        match src {
+            Self::Unset => {}
+            Self::Fill(_) | Self::Composite(_) => *self = src.clone(),
+            Self::Cleared => {
+                if matches!(self, Self::Composite(_)) {
+                    *self = Self::Cleared;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn displayed(&self) -> Option<String> {
+        match self {
+            Self::Fill(fill) | Self::Composite(fill) => Some(fill.clone()),
+            Self::Unset | Self::Cleared => None,
+        }
+    }
+}
+
+/// The run fill shown on the page: the cascade with auto-fill composites on
+/// the measured surface (see `shading_over_auto_fill`), otherwise as before.
+pub(crate) fn run_displayed_background(fmt: &RunFmt) -> Option<String> {
+    if fmt.auto_fill_shading_surface {
+        fmt.background_surface.displayed()
+    } else {
+        fmt.background.clone()
+    }
+}
+
 /// The fill of a `solid` or `pctN` pattern over an automatic (or absent)
 /// `w:fill`, which `shading_fill` leaves unpainted. Word's PDFs of docx-037
 /// paint run `pct15`/`pct50` black patterns over `w:fill="auto"` as
@@ -2845,19 +2895,7 @@ pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
 /// (`w:themeColor`/`w:themeFill`, §17.3.5) are not resolved for shading
 /// anywhere in the parser, so a theme-colored pattern also stays unpainted
 /// rather than taking the automatic black/white defaults.
-/// The run fill shown on the page: an auto-fill composite only on the
-/// measured surface (see `shading_over_auto_fill`), otherwise as before.
-pub(crate) fn run_displayed_background(fmt: &RunFmt) -> Option<String> {
-    if fmt.auto_fill_shading_surface {
-        fmt.background_over_auto_fill
-            .clone()
-            .or_else(|| fmt.background.clone())
-    } else {
-        fmt.background.clone()
-    }
-}
-
-pub(crate) fn shading_over_auto_fill(shd: roxmltree::Node) -> Option<String> {
+fn shading_over_auto_fill(shd: roxmltree::Node) -> Option<String> {
     if !attr_w(shd, "fill").is_none_or(|fill| fill == "auto") {
         return None;
     }
@@ -3719,7 +3757,7 @@ mod tests {
         let over = |shd: &str| {
             let fmt = run_fmt_from(shd);
             assert_eq!(fmt.background, None, "{shd}");
-            fmt.background_over_auto_fill
+            fmt.background_surface.displayed()
         };
         let cases: [(&str, Option<&str>); 9] = [
             (
@@ -3762,7 +3800,10 @@ mod tests {
         // An explicit fill keeps the existing projection.
         let fmt = run_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#);
         assert_eq!(fmt.background.as_deref(), Some("ffff00"));
-        assert_eq!(fmt.background_over_auto_fill, None);
+        assert_eq!(
+            fmt.background_surface,
+            SurfaceShading::Fill("ffff00".into())
+        );
     }
 
     #[test]
@@ -3771,9 +3812,12 @@ mod tests {
         // box border; Word's PDF paints #D9D9D9.
         let fmt = para_fmt_from(r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#);
         assert_eq!(fmt.shading, None);
-        assert_eq!(fmt.shading_over_auto_fill.as_deref(), Some("d9d9d9"));
+        assert_eq!(
+            fmt.shading_surface,
+            SurfaceShading::Composite("d9d9d9".into())
+        );
         let fmt = para_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#);
-        assert_eq!(fmt.shading_over_auto_fill, None);
+        assert_eq!(fmt.shading_surface, SurfaceShading::Cleared);
     }
 
     #[test]

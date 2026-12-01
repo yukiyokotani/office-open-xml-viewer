@@ -208,4 +208,11 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
   });
+  it('keeps automatic text black on a pct50 #7F7F7F run shading (docx-037 Word PDFs)', async () => {
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('P', { colorAuto: true, background: '7F7F7F' }))], null),
+    ])).find((x) => x.text.includes('P'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
 });

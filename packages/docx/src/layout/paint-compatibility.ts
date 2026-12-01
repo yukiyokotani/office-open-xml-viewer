@@ -1,3 +1,4 @@
+import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
@@ -57,8 +58,16 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
     kind: 'regression-test',
     reference: 'packages/docx/src/cell-shading-auto-contrast.test.ts#paints a color-less run white inside a near-black cell',
   },
-  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy.',
+  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word: its docx-037 PDFs (Windows and Mac) paint automatic text black on a pct50 #7F7F7F run shading.',
 });
+
+/** Automatic text color for a DOCX background (`word-auto-text-contrast-effective-background`).
+ * White only below a rounded luma of 127: the shared core picker switches at 128, which
+ * turns #7F7F7F (luma 127, a pct50 black pattern over white) white, while
+ * Word's docx-037 PDFs paint black text there. */
+export function wordAutoTextColor(background: string): '#000000' | '#FFFFFF' {
+  return Math.round(relativeLuma(background)) < 127 ? '#FFFFFF' : '#000000';
+}
 
 export const WORD_RUN_DECORATION_JUSTIFIED_ADVANCE = defineCompatibilityRule({
   id: 'word-run-decoration-justified-advance',

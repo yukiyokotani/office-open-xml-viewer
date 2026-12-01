@@ -42,7 +42,6 @@ import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from '.
 import { wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
 import {
-  autoContrastColor,
   canvasFontString,
   createCanvasFontRoute,
   hasStrongRtl,
@@ -87,7 +86,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordAutoTextColor, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -3344,7 +3343,7 @@ function paragraphDecorationBox(
 
 function retainedColorString(color: TextPlacement['color']): string {
   if (color.kind === 'explicit') return color.color;
-  if (color.kind === 'auto') return autoContrastColor(color.background ?? '#FFFFFF');
+  if (color.kind === 'auto') return wordAutoTextColor(color.background ?? '#FFFFFF');
   return '#000000';
 }
 
