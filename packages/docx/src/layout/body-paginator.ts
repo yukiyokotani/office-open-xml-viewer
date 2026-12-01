@@ -1300,7 +1300,8 @@ function* paginateBodyPassSteps(
   // The same relocation into the next column of the current page, with the
   // flow state that opened that column: the column is still empty while
   // `state.flow` is that object. Only an overflow at the region end opens
-  // one, not a continuous section's balance cut. Compatibility rule:
+  // one, not a continuous section's balance cut, and only in a region that
+  // starts at the page's body top. Compatibility rule:
   // word-automatic-column-top-spacing.
   let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
@@ -1628,10 +1629,14 @@ function* paginateBodyPassSteps(
       }
       // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
       // so an authored column break or a same-page section start never opens
-      // an automatic column start; nor does a column ended by balancing.
+      // an automatic column start; nor does a column ended by balancing. The
+      // column top must also be the page's body top: a region that a
+      // continuous section opened below earlier content on the page keeps the
+      // space before at its column tops.
       automaticColumnStart = suppressFirstParagraphSpaceBefore
         && !opensSamePageColumnRegion
         && !outgoingColumnCutByBalance
+        && state.flow.regionStartBlockPt <= state.flow.pageContentStartBlockPt
         && transition.events.some((event) => event.type === 'next-column')
         ? Object.freeze({ entryIndex: nextEntryIndex, flow: state.flow })
         : null;
