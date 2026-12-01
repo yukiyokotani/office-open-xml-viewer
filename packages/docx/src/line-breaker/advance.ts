@@ -413,6 +413,13 @@ export function contextualHorizontalGraphemeAdvances(
  * advance. A following glyph's left ink edge also participates in the collision
  * equation. Resolve this after all source runs have been segmented so a
  * formatting seam cannot reintroduce the overlap.
+ *
+ * The contextual floor belongs to the mark itself, so it also applies to a
+ * mark that no glyph follows (the paragraph's last mark, or one before an
+ * object or a vertical run): only the collision term needs a follower.
+ * Otherwise a pair the platform already kerned (。）) keeps the isolated
+ * reduction on its second mark, and both marks share one reduced paint
+ * operation in which the platform kerns the first mark once more.
  */
 export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void {
   let pending: Readonly<{
@@ -425,8 +432,48 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
     LayoutTextSeg,
     Array<{ end: number; adjustmentPt: number }>
   >();
+  const settle = (
+    settled: NonNullable<typeof pending>,
+    // Undefined when no measurable glyph follows.
+    followingInk: Readonly<{ xMinPt: number }> | undefined,
+  ): void => {
+    const adjustments = adjustedBySegment.get(settled.segment)
+      ?? settled.segment.punctuationCompressions!.map((compression) => ({
+        ...compression,
+      }));
+    const compression = adjustments[settled.compressionIndex]!;
+    const retainedExtentPt = Math.max(
+      0,
+      settled.ink.advancePt + compression.adjustmentPt,
+    );
+    const retainedExtentAdjustmentPt = Math.min(
+      0,
+      retainedExtentPt - settled.contextualAdvancePt,
+    );
+    const collisionSafeAdjustmentPt = followingInk
+      ? Math.min(
+          0,
+          settled.ink.xMaxPt
+            - followingInk.xMinPt
+            - settled.contextualAdvancePt,
+        )
+      : Number.NEGATIVE_INFINITY;
+    const adjustmentPt = Math.max(
+      compression.adjustmentPt,
+      retainedExtentAdjustmentPt,
+      collisionSafeAdjustmentPt,
+    );
+    if (adjustmentPt !== compression.adjustmentPt) {
+      adjustments[settled.compressionIndex] = {
+        end: compression.end,
+        adjustmentPt,
+      };
+      adjustedBySegment.set(settled.segment, adjustments);
+    }
+  };
   for (const candidate of segs) {
     if (!('text' in candidate) || candidate.verticalRun) {
+      if (pending) settle(pending, undefined);
       pending = undefined;
       continue;
     }
@@ -447,39 +494,7 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
       const currentInk = pending || compressionIndex !== undefined
         ? tightHorizontalGraphemeInk(segment, segment.text.slice(start, end), start)
         : undefined;
-      if (pending && currentInk) {
-        const adjustments = adjustedBySegment.get(pending.segment)
-          ?? pending.segment.punctuationCompressions!.map((compression) => ({
-            ...compression,
-          }));
-        const compression = adjustments[pending.compressionIndex]!;
-        const retainedExtentPt = Math.max(
-          0,
-          pending.ink.advancePt + compression.adjustmentPt,
-        );
-        const retainedExtentAdjustmentPt = Math.min(
-          0,
-          retainedExtentPt - pending.contextualAdvancePt,
-        );
-        const collisionSafeAdjustmentPt = Math.min(
-          0,
-          pending.ink.xMaxPt
-            - currentInk.xMinPt
-            - pending.contextualAdvancePt,
-        );
-        const adjustmentPt = Math.max(
-          compression.adjustmentPt,
-          retainedExtentAdjustmentPt,
-          collisionSafeAdjustmentPt,
-        );
-        if (adjustmentPt !== compression.adjustmentPt) {
-          adjustments[pending.compressionIndex] = {
-            end: compression.end,
-            adjustmentPt,
-          };
-          adjustedBySegment.set(pending.segment, adjustments);
-        }
-      }
+      if (pending) settle(pending, currentInk);
       pending = compressionIndex !== undefined && currentInk
         ? {
             segment,
@@ -491,6 +506,7 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
         : undefined;
     }
   }
+  if (pending) settle(pending, undefined);
   for (const [segment, adjusted] of adjustedBySegment) {
     segment.punctuationCompressions = Object.freeze(
       adjusted.map((compression) => Object.freeze(compression)),
