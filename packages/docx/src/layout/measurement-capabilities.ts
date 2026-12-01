@@ -15,6 +15,12 @@ export interface MeasurementTextContext {
   /** Canvas `lang`, present only where the engine supports it. */
   lang?: string;
   measureText(text: string): TextMetrics;
+  /** Save and restore the applied font state around a measurement, where
+   * the context offers it (both or neither): a reference-advance view
+   * restores the saved plan without a planner lookup
+   * (core reference-advances.ts). Elsewhere callers reassign `font`. */
+  saveFont?(): object;
+  restoreFont?(state: object): void;
 }
 
 /** Document-scoped vertical glyph measurement bound to the same concrete
