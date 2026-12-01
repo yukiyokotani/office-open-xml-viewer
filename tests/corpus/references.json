@@ -751,6 +751,14 @@
     "source": "8828643ba0ae1eb3bcdd5047e95262e1df2e781ea4edb07779ac1027ac5fada8",
     "pdf": "ce5350fdc68b149b64654bff54a8d0f9e44e24c22d340e9745d64446b66c5d5e"
   },
+  "docx-097-column-top-spacing.mac.pdf": {
+    "source": "0e393b517ca530da5b567f4e4c4e47e0319519491951d6469b3971106e6fd2e0",
+    "pdf": "b3bb9f169d274d9edd32a718bcd429cb04334ad34b40545e78507a9f6aceb071"
+  },
+  "docx-097-column-top-spacing.win.pdf": {
+    "source": "0e393b517ca530da5b567f4e4c4e47e0319519491951d6469b3971106e6fd2e0",
+    "pdf": "cf7086048856b70fd15e5dd5acc9a9e6c288f215834115f7fd9e0c3a2e2c159c"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
