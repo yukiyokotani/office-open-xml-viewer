@@ -285,8 +285,8 @@ export function wordLayoutInCellOwnsRowContainment(
   return !allowOverlap || wrapKind !== 'none';
 }
 
-export const WORD_LAYOUT_IN_CELL_VERTICAL_ALIGN = defineCompatibilityRule({
-  id: 'word-layout-in-cell-vertical-align',
+export const WORD_LAYOUT_IN_CELL_REFERENCE_BOX = defineCompatibilityRule({
+  id: 'word-layout-in-cell-reference-box',
   evidence: {
     kind: 'office-observation',
     syntheticFixtureId: 'docx-043-floating-placement',
@@ -294,17 +294,16 @@ export const WORD_LAYOUT_IN_CELL_VERTICAL_ALIGN = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows and macOS',
   },
-  description: 'ECMA-376 §20.4.2.3 layoutInCell positions the object relative to the cell and resizes the cell as needed, which makes an alignment against the bottom or center of that cell self-referential: the cell height depends on the object it aligns. Windows and Mac Word 16 PDFs of the docx-043 specimen (section B: a 48 pt square-wrapped shape, positionH margin align right, positionV margin align bottom, anchored in the second paragraph of a three-line one-cell table) place the shape with its top on the cell top and its right edge on the cell right edge; the row grows from 36 pt to the 48 pt of the shape and the text wraps to its left. So a vertical wp:align against page or margin inside a layoutInCell cell resolves as top of the cell. Horizontal alignment keeps the cell box (right alignment was measured). Unmeasured: an object shorter than the cell content (whether bottom or center then align against the grown cell), inside and outside, and topMargin/bottomMargin references; they follow the same rule.',
+  description: 'ECMA-376 §20.4.2.3 layoutInCell positions the object relative to the cell, which is resized as needed; §20.4.3.1/§20.4.3.2 alignment and offsets keep their meaning against that box. In a horizontal section the page and margin references (positionH and positionV, align, offset and percentage) of a layoutInCell anchor are therefore the cell content box: horizontally the cell content width, vertically from the cell content top with the height of the authored row (exact or at-least height less the cell top and bottom margins; 0 for an automatic row and a vertically merged cell), grown to the object extent plus its effect extent when the object is taller. positionH column is the cell content width as well. Because page and margin are the same box, the margin-edge references (leftMargin, rightMargin, topMargin, bottomMargin, anchor-frame.ts marginEdgeBase) are empty bands at the cell box edges, and inside/outside alignment against them stays the alignment of §20.4.3.1 within the cell box. Evidence: Windows and Mac Word 16 PDFs of the docx-043 specimen (section B: a 48 pt square-wrapped shape, positionH margin align right, positionV margin align bottom, in an automatic three-line one-cell row): the shape sits at the cell top and right edge and the row grows from 36 pt to 48 pt, which this box reproduces (the 48 pt box makes top, center and bottom coincide). Library reading, unmeasured: the cell text height is not part of the box, because it is not known while the cell anchors are resolved, so an object shorter than the text of an automatic row aligns as if the cell were as tall as the object; alignment against an exact or at-least row height, percentage positions, the margin-edge references, vertical sections (which keep the cell image of verticalSectionReferenceFrames) and merged cells.',
 });
 
-/** Compatibility projection governed by {@link WORD_LAYOUT_IN_CELL_VERTICAL_ALIGN}:
- * the vertical align value used for a layoutInCell object whose reference is
- * the page or margin box (both replaced by the cell). */
-export function wordLayoutInCellVerticalAlign(
-  relativeFrom: string | null,
-  align: string,
-): string {
-  return relativeFrom === 'page' || relativeFrom === 'margin' ? 'top' : align;
+/** Compatibility projection governed by {@link WORD_LAYOUT_IN_CELL_REFERENCE_BOX}:
+ * the height of the cell box a layoutInCell anchor positions against. */
+export function wordLayoutInCellReferenceHeightPt(
+  cellContentHeightPt: number,
+  objectExtentPt: number,
+): number {
+  return Math.max(cellContentHeightPt, objectExtentPt);
 }
 
 function paragraphContributesTextBoxAnchorExtent(paragraph: ParagraphLayout): boolean {

@@ -176,7 +176,7 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
-  wordLayoutInCellVerticalAlign,
+  wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
@@ -2636,6 +2636,11 @@ export interface ParagraphAcquisitionOptions {
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   /** Present only while acquiring a paragraph hosted by a table cell. */
   readonly anchorCellBounds?: LayoutRect;
+  /** The authored content height of that cell (0 when it has none): the
+   * height of the cell box a horizontal-section layoutInCell anchor aligns
+   * in before the anchor grows it to its own extent
+   * (`word-layout-in-cell-reference-box`). */
+  readonly anchorCellContentHeightPt?: number;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -5495,20 +5500,33 @@ function acquireAnchorOccurrence(
         pageParity: baseFrames?.pageParity ?? null,
         pageBandDistances: baseFrames?.pageBandDistances ?? null,
       };
-  const authoredAcquisition = outer.run.anchorAcquisitionInput;
-  const verticalChoice = authoredAcquisition.vertical.choice;
-  // `word-layout-in-cell-vertical-align`: the cell grows to hold the object.
-  const cellAlign = layoutInCellFrame && verticalChoice.kind === 'align'
-    ? wordLayoutInCellVerticalAlign(authoredAcquisition.vertical.relativeFrom, verticalChoice.value)
-    : null;
+  // `word-layout-in-cell-reference-box`: in a horizontal section the page and
+  // margin references of a layoutInCell object are the cell box, as tall as
+  // the cell's authored content height grown to the object's own extent.
+  const cellReferenceFrames: AnchorReferenceFramesInput = layoutInCellFrame && !coordinateSpace
+    ? (() => {
+        const size = resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames);
+        if (!size) return referenceFrames;
+        const effects = outer.run.anchorAcquisitionInput.parentEffectExtent;
+        const cellBox = {
+          ...layoutInCellFrame,
+          heightPt: wordLayoutInCellReferenceHeightPt(
+            options.anchorCellContentHeightPt ?? 0,
+            size.heightPt
+              + (effects.topStatus === 'valid' ? effects.topPt ?? 0 : 0)
+              + (effects.bottomStatus === 'valid' ? effects.bottomPt ?? 0 : 0),
+          ),
+        };
+        return {
+          ...referenceFrames,
+          page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
+          margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+        };
+      })()
+    : referenceFrames;
   const acquiredResult = resolveAnchorFrame({
-    acquisition: cellAlign !== null && verticalChoice.kind === 'align' && cellAlign !== verticalChoice.value
-      ? {
-          ...authoredAcquisition,
-          vertical: { ...authoredAcquisition.vertical, choice: { kind: 'align', value: cellAlign } },
-        }
-      : authoredAcquisition,
-    frames: referenceFrames,
+    acquisition: outer.run.anchorAcquisitionInput,
+    frames: cellReferenceFrames,
   });
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };

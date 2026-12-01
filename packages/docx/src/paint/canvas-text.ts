@@ -17,6 +17,7 @@ import {
   translationAffine,
 } from './affine.js';
 import { canvasPaintFrame } from './deferred-paint-frame.js';
+import { wordExactRowDrawingEscapesCellEdges, wordExactRowFloatingDrawingClipBounds } from '../layout/table-compatibility.js';
 import { applyCanvasTransform } from './canvas-transform.js';
 
 function validateTextSlices(placement: import('../layout/types.js').TextPlacement): void {
@@ -461,27 +462,45 @@ function paintParagraphContents(
   paragraphClip?: ParagraphLayout['clipBounds'],
 ): void {
   const cellClip = clipContext.cellContentClip;
-  const context = cellClip ? { ...clipContext, cellContentClip: undefined } : clipContext;
+  const exactRowClip = clipContext.exactRowClip;
+  const context = cellClip || exactRowClip
+    ? { ...clipContext, cellContentClip: undefined, exactRowClip: undefined }
+    : clipContext;
   const { ctx } = context;
-  const clipped = (paint: () => void, useCellClip = true): void => {
+  // `exactRow`: 'full' keeps the exact-row clip whole, 'vertical' keeps only
+  // its vertical interval (a layoutInCell floating drawing).
+  const clipped = (paint: () => void, useCellClip = true, exactRow: 'full' | 'vertical' = 'full'): void => {
     const cellBounds = useCellClip ? cellClip : undefined;
-    if (!paragraphClip && !cellBounds) {
+    const rowBounds = exactRowClip
+      ? exactRow === 'full' ? exactRowClip : wordExactRowFloatingDrawingClipBounds(exactRowClip)
+      : undefined;
+    if (!paragraphClip && !cellBounds && !rowBounds) {
       paint();
       return;
     }
     canvasPaintFrame(ctx, () => {
+      if (rowBounds) clipRect(ctx, rowBounds);
       if (paragraphClip) clipRect(ctx, paragraphClip);
       if (cellBounds) clipRect(ctx, cellBounds);
     })(paint)();
   };
-  const drawingScope = (useCellClip: boolean): DrawingPaintScope => (paint, storyAnchor) => {
-    if (storyAnchor) paint(context);
-    else clipped(() => paint(context), useCellClip);
+  // Content outside the paragraph and cell clips still keeps the exact row.
+  const rowClipped = (paint: () => void): void => {
+    if (!exactRowClip) {
+      paint();
+      return;
+    }
+    canvasPaintFrame(ctx, () => clipRect(ctx, exactRowClip))(paint)();
+  };
+  const drawingScope = (useCellClip: boolean, exactRow: 'full' | 'vertical' = 'full'): DrawingPaintScope => (paint, storyAnchor) => {
+    if (storyAnchor) rowClipped(() => paint(context));
+    else clipped(() => paint(context), useCellClip, exactRow);
   };
   const ownedTextBoxIds = new Set(node.drawings.flatMap((drawing) => drawing.textBoxIds ?? []));
   const paintDrawingWithTextBoxes = (drawing: import('../layout/types.js').DrawingLayout): void => {
     if (context.omitPageOwnedAnchoredDrawings && isStoryPagePositionedDrawing(drawing)) return;
-    paintDrawingInScope(drawing, textBoxesForDrawing(node, drawing), drawingScope(false));
+    paintDrawingInScope(drawing, textBoxesForDrawing(node, drawing), drawingScope(false,
+      wordExactRowDrawingEscapesCellEdges(drawing) ? 'vertical' : 'full'));
   };
   const behind = node.drawings
     .filter((drawing) => drawing.anchorLayer?.behindDoc === true)
@@ -550,7 +569,7 @@ function paintParagraphContents(
       let end = start + 1;
       while (end < segments.length && segments[end]!.escapes === segments[start]!.escapes) end++;
       const group = segments.slice(start, end);
-      if (group[0]!.escapes) group.forEach(({ line, run }) => paintLine(line, run));
+      if (group[0]!.escapes) rowClipped(() => group.forEach(({ line, run }) => paintLine(line, run)));
       else clipped(() => group.forEach(({ line, run }) => paintLine(line, run)));
       start = end;
     }

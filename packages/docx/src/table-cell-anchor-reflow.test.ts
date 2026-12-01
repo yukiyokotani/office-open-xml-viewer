@@ -218,7 +218,7 @@ function model(paragraphs: DocParagraph[] = [
     ...anchoredImageRuns(),
     textRun('B'.repeat(8)),
   ]),
-], cellWidthPt = 160): DocxDocumentModel {
+], cellWidthPt = 160, exactRowHeightPt?: number): DocxDocumentModel {
   const cell = {
     content: paragraphs,
     colSpan: 1,
@@ -230,8 +230,8 @@ function model(paragraphs: DocParagraph[] = [
   } as unknown as DocTableCell;
   const row = {
     cells: [cell],
-    rowHeight: null,
-    rowHeightRule: 'auto',
+    rowHeight: exactRowHeightPt ?? null,
+    rowHeightRule: exactRowHeightPt === undefined ? 'auto' : 'exact',
     isHeader: false,
   } as unknown as DocTableRow;
   const table = {
@@ -1229,11 +1229,35 @@ describe('layoutInCell vertical alignment against the page or margin', () => {
         const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
           candidate.anchorLayer?.occurrenceId.endsWith(`cell-${relativeFrom}-${align}`));
         expect(drawing).toBeDefined();
-        // `word-layout-in-cell-vertical-align`: the cell grows to hold the
-        // object, so Word aligns it against the cell top, not the page foot.
+        // `word-layout-in-cell-reference-box`: in an automatic row the cell
+        // box is as tall as the object, so every alignment lands on its top.
         // Drawing frames are in the owning cell's coordinate space.
         const top = drawing!.flowBounds.yPt;
         expect(top).toBeCloseTo(0, 3);
+      });
+    }
+  }
+});
+
+describe('layoutInCell alignment in an exact row', () => {
+  const cases = [['bottom', 124], ['center', 62], ['top', 0]] as const;
+  for (const relativeFrom of ['margin', 'page'] as const) {
+    for (const [align, expectedTopPt] of cases) {
+      it(`aligns a 20pt ${relativeFrom} ${align} object in a 144pt cell at ${expectedTopPt}pt`, () => {
+        const occurrenceId = `exact-${relativeFrom}-${align}`;
+        const runs = anchoredImageRuns({
+          occurrenceId, verticalRelativeFrom: relativeFrom, widthPt: 20, heightPt: 20, wrapKind: 'none',
+        });
+        const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+        image.__anchorAcquisition = {
+          ...image.__anchorAcquisition,
+          vertical: { ...image.__anchorAcquisition.vertical, choice: { kind: 'align', value: align } },
+        };
+        const paragraphs = cellParagraphs(model([paragraph([...runs, textRun('B')])], 160, 144));
+        const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
+          candidate.anchorLayer?.occurrenceId.endsWith(occurrenceId));
+        // §20.4.2.3 + §20.4.3.2: the authored alignment against the cell box.
+        expect(drawing!.flowBounds.yPt).toBeCloseTo(expectedTopPt, 3);
       });
     }
   }

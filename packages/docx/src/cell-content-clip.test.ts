@@ -776,41 +776,81 @@ describe('tate-chu-yoko cluster boxes', () => {
   });
 });
 
+/** A behindDoc wrapNone picture anchored in the cell from the page left,
+ * 600pt wide, past the cell and the page (the docx-048 B band). */
+const wideAnchor = (layoutInCell: boolean) => '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+  + `relativeHeight="1" behindDoc="1" locked="0" layoutInCell="${layoutInCell ? 1 : 0}" allowOverlap="1">`
+  + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+  + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+  + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
+  + '<wp:docPr id="2" name="B"/>'
+  + '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>'
+  + '<pic:nvPicPr><pic:cNvPr id="2" name="B"/><pic:cNvPicPr/></pic:nvPicPr>'
+  + '<pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+  + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
+  + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+  + '</wp:anchor></w:drawing></w:r>';
+const EXACT_ROW = '<w:trHeight w:val="960" w:hRule="exact"/>';
+
+function exactRowBand(layoutInCell: boolean) {
+  const page = layoutPage(docx(`<w:p>${wideAnchor(layoutInCell)}<w:r><w:t>Band</w:t></w:r></w:p>`, undefined, EXACT_ROW));
+  const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
+  const cell = table.rows[0]!.cells[0]!;
+  const [band] = paintTable(table).painted;
+  const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+  const planClips = entry?.kind === 'drawing'
+    ? entry.frames.flatMap((frame) => frame.kind === 'clip' ? [frame.clip] : [])
+    : [];
+  return { cell, band: band!, planClips, right: band!.bounds.xPt + band!.bounds.widthPt };
+}
+
 describe('layoutInCell floating drawings in an exact row', () => {
   it('are not clipped horizontally at the cell edge', () => {
-    // A behindDoc wrapNone picture anchored in the cell from the page left,
-    // 600pt wide, past the cell and the page (the docx-048 B band).
-    const anchored = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
-      + 'relativeHeight="1" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
-      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
-      + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
-      + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
-      + '<wp:docPr id="2" name="B"/>'
-      + '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>'
-      + '<pic:nvPicPr><pic:cNvPr id="2" name="B"/><pic:cNvPicPr/></pic:nvPicPr>'
-      + '<pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
-      + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
-      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
-      + '</wp:anchor></w:drawing></w:r>';
-    const page = layoutPage(docx(`<w:p>${anchored}<w:r><w:t>Band</w:t></w:r></w:p>`, undefined,
-      '<w:trHeight w:val="960" w:hRule="exact"/>'));
+    const { cell, band, planClips, right } = exactRowBand(true);
+    expect(cell.clipBounds).toBeDefined();
+    expect(band.bounds.widthPt).toBeCloseTo(600, 6);
+    expect(right).toBeGreaterThan(cell.flowBounds.xPt + cell.flowBounds.widthPt);
+    // Neither direct paint nor the page paint plan cuts the band at the cell.
+    for (const clip of band.clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
+    expect(planClips.length).toBeGreaterThan(0);
+    for (const clip of planClips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
+    // The vertical interval of the exact row still applies.
+    for (const clip of [...band.clips, ...planClips]) {
+      expect(clip.yPt).toBeGreaterThanOrEqual(cell.clipBounds!.yPt - 1);
+    }
+  });
+
+  it('keeps the whole exact clip for an anchor without layoutInCell', () => {
+    const { cell, band, planClips } = exactRowBand(false);
+    const exactRight = cell.clipBounds!.xPt + cell.clipBounds!.widthPt;
+    expect(band.clips.some((clip) => clip.xPt + clip.widthPt <= exactRight + 1)).toBe(true);
+    expect(planClips.some((clip) => clip.xPt + clip.widthPt <= exactRight + 1)).toBe(true);
+  });
+
+  it('keeps the whole exact clip for an oversized inline VML picture', () => {
+    const page = layoutPage(docx(`<w:p>${vml(0).replace('width:40pt', 'width:600pt')}</w:p>`, undefined, EXACT_ROW));
     const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
     const cell = table.rows[0]!.cells[0]!;
-    expect(cell.clipBounds).toBeDefined();
-    const [band] = paintTable(table).painted;
-    expect(band).toBeDefined();
-    expect(band!.bounds.widthPt).toBeCloseTo(600, 6);
-    const right = band!.bounds.xPt + band!.bounds.widthPt;
-    expect(right).toBeGreaterThan(cell.flowBounds.xPt + cell.flowBounds.widthPt);
-    // No active clip cuts the band at the cell edge.
-    for (const clip of band!.clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
-    // The page paint plan paints the drawing under the same frames.
-    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
-    expect(entry?.kind).toBe('drawing');
-    const clips = entry!.kind === 'drawing'
-      ? entry!.frames.flatMap((frame) => frame.kind === 'clip' ? [frame.clip] : [])
-      : [];
-    expect(clips.length).toBeGreaterThan(0);
-    for (const clip of clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
+    const [picture] = paintTable(table).painted;
+    const exactRight = cell.clipBounds!.xPt + cell.clipBounds!.widthPt;
+    expect(picture!.clips.some((clip) => clip.xPt + clip.widthPt <= exactRight + 1)).toBe(true);
+  });
+
+  it('shares one exact clip frame among anchor-free paragraphs', () => {
+    const paragraphs = Array.from({ length: 3 }, (_, index) => `<w:p><w:r><w:t>P${index}</w:t></w:r></w:p>`).join('');
+    const page = layoutPage(docx(paragraphs, undefined, EXACT_ROW));
+    const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
+    const exact = table.rows[0]!.cells[0]!.clipBounds!;
+    const rects: LayoutRect[] = [];
+    const ctx = new Proxy({
+      rect(xPt: number, yPt: number, widthPt: number, heightPt: number) { rects.push({ xPt, yPt, widthPt, heightPt }); },
+      measureText: () => ({ width: 0 }),
+    }, {
+      get(target, key) { return key in target ? target[key as keyof typeof target] : () => undefined; },
+      set() { return true; },
+    }) as unknown as PaintCanvas2D;
+    paintTableLayout(table, { ctx, scale: 1, dpr: 1, resources: { paint() {} } } as unknown as CanvasPaintContext);
+    expect(rects.filter((rect) => rect.xPt === exact.xPt && rect.yPt === exact.yPt
+      && rect.widthPt === exact.widthPt && rect.heightPt === exact.heightPt)).toHaveLength(1);
   });
 });

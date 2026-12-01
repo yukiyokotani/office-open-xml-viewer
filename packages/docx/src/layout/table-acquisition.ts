@@ -54,7 +54,11 @@ export interface RetainedTableAcquisitionDependencies<State> {
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
-    verticalMode: TableCellVerticalMode | undefined): State;
+    verticalMode: TableCellVerticalMode | undefined,
+    /** Authored exact or minimum content height of the cell's row (the row
+     * height less the cell's top and bottom margins), or 0 when the row has
+     * none or the cell continues a vertical merge. */
+    anchorCellMinimumHeightPt?: number): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -787,7 +791,8 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode),
+              dependencies.createCellState(state, width, sourceCell, verticalMode,
+                layoutInCellAnchorCellHeightPt(rowFormat?.height ?? null, formatMargins, cell.vMerge)),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -1027,4 +1032,19 @@ export function acquireRetainedTable<State>(
       'RetainedTableAcquisition.floatingTables',
     ) as readonly NestedFloatingTableOccurrence[],
   });
+}
+
+/** ECMA-376 §20.4.2.3: the cell box a layoutInCell anchor positions against
+ * (word-layout-in-cell-reference-box). Its content height is not known while
+ * the cell's own anchors are resolved, so the box is the authored exact or
+ * minimum row height less the cell margins; a vertically merged cell (whose
+ * height spans rows) and an auto row give 0. The anchor grows it to its own
+ * extent (paragraph.ts). */
+function layoutInCellAnchorCellHeightPt(
+  height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
+  margins: Readonly<{ top: number; bottom: number }>,
+  vMerge: boolean | null | undefined,
+): number {
+  if (vMerge === true || vMerge === false || !height || height.rule === 'auto' || height.valuePt === null) return 0;
+  return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }

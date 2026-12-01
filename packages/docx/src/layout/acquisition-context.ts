@@ -146,6 +146,9 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
    * first), in story coordinates: the text frame of the cell's
    * page-positioned story shapes (WORD_STORY_VML_PAGE_POSITION). */
   storyColumnFrame?: Readonly<{ xPt: number; widthPt: number }>;
+  /** The authored content height of the table cell this state lays out
+   * (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
+  anchorCellMinimumHeightPt?: number;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;
