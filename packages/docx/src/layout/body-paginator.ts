@@ -105,7 +105,8 @@ import {
   type HostFloatBottomMarginPlan,
   type PageAnchorInputEvent,
 } from './anchor-line-deferral.js';
-import { paragraphContinuingPrefixAdvancesPt } from './paragraph.js';
+import { paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
+import { unionLayoutRects } from './rect-union.js';
 import {
   createFootnotePartitioner,
   moveContinuationNotice,
@@ -147,6 +148,7 @@ import {
 import {
   wordContinuousSectionRestartDisplayNumber,
   wordTrailingEmptyMarkAdmissionAllowancePt,
+  headerFooterDisplayedExtentPt,
 } from './section-compatibility.js';
 import {
   bodyOccurrenceKey,
@@ -4122,6 +4124,116 @@ type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
 const HEADER_STORY_FLOW_ORIGIN_PT = 0;
 
 /**
+ * `word-header-footer-displayed-extent`: keeps the leading flow lines of a
+ * header or footer story whose line box (without its paragraph's space
+ * after) ends within `extentPt` of its flow top, and drops the rest whole. A
+ * paragraph is cut between lines; whatever follows
+ * the cut is dropped, with the drawings and fields its lines carry (as
+ * Word). Only stories of plain blocks are cut ({@link plainStoryBlock}); the
+ * others are unmeasured and shown whole. The kept story ends at
+ * its last kept block's flow bottom, so a whole kept paragraph still counts
+ * its space after (a footer is placed by it, as Word).
+ */
+function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): StoryLayout {
+  // Only the measured shape is cut: plain paragraphs and plain tables in
+  // ordinary flow. Any other story (frames, page-owned or anchored table
+  // hosts, positioned nested tables, wrap exclusions, a band-dependent
+  // story) is shown whole, as before the rule, so its band is solved from
+  // exactly the same inputs.
+  // A story that fits (its whole advance within the extent) is never cut:
+  // return before the eligibility walk over table descendants.
+  if (story.advancePt <= extentPt + 1e-6) return story;
+  if (story.bandDependent || story.pagePlacedFrames || !story.blocks.every(plainStoryBlock)) return story;
+  const topPt = story.flowBounds.yPt;
+  const limitPt = topPt + extentPt;
+  const lastLineBottomPt = (block: PaintNode): number => {
+    if (block.kind === 'paragraph' && block.lines.length > 0) {
+      const line = block.lines.at(-1)!.bounds;
+      return line.yPt + line.heightPt;
+    }
+    return block.flowBounds.yPt + block.flowBounds.heightPt;
+  };
+  if (story.blocks.every((block) => lastLineBottomPt(block) <= limitPt + 1e-6)) return story;
+  const kept: PaintNode[] = [];
+  let bottomPt = topPt;
+  let cut = false;
+  for (const block of story.blocks) {
+    if (cut) continue;
+    if (lastLineBottomPt(block) <= limitPt + 1e-6) {
+      kept.push(block);
+      // The story ends at its last kept block (a paragraph's advance
+      // carries its space after, its flow box does not); an earlier
+      // block's advance may hold space after that contextual spacing
+      // suppressed, so it never sets the end.
+      bottomPt = block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt);
+      continue;
+    }
+    cut = true;
+    if (block.kind === 'table') {
+      // Word cuts a straddling table between rows (measured), but a cut
+      // table needs the page-split fragment border pipeline: such a story is
+      // shown whole, as before this rule. A table wholly past the cutoff is
+      // dropped with what follows.
+      if (block.flowBounds.yPt < limitPt - 1e-6) return story;
+      continue;
+    }
+    if (block.kind !== 'paragraph') continue;
+    let lineEnd = 0;
+    while (lineEnd < block.lines.length) {
+      const line = block.lines[lineEnd]!.bounds;
+      if (line.yPt + line.heightPt > limitPt + 1e-6) break;
+      lineEnd += 1;
+    }
+    // The story's first line stays even when it alone is taller than the
+    // extent (library choice: a single tall line, such as a large inline
+    // object, is unmeasured).
+    if (lineEnd === 0 && kept.length > 0) continue;
+    lineEnd = Math.max(lineEnd, Math.min(1, block.lines.length));
+    if (lineEnd === 0) continue;
+    if (lineEnd === block.lines.length) {
+      // Every line is kept (a story's oversized only line): the paragraph
+      // stays intact, with its space after and bottom border.
+      kept.push(block);
+      bottomPt = block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt);
+      continue;
+    }
+    const lastLine = block.lines[lineEnd - 1]!.bounds;
+    kept.push(sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
+    bottomPt = lastLine.yPt + lastLine.heightPt;
+  }
+  const flowBounds = Object.freeze({ ...story.flowBounds, heightPt: bottomPt - topPt });
+  return Object.freeze({
+    ...story,
+    blocks: Object.freeze(kept),
+    flowBounds,
+    inkBounds: Object.freeze(unionLayoutRects(kept.map((block) => block.inkBounds)) ?? flowBounds),
+    advancePt: bottomPt - topPt,
+  });
+}
+
+/** A paragraph or table of the shape the displayed-extent controls measured:
+ * ordinary flow, no wrap exclusion, no frame or owner host, and (in a table)
+ * no positioned nested table or floating drawing a cell owns. Anchored
+ * drawings without wrap in a story paragraph are measured (dropped with
+ * their line). */
+function plainStoryBlock(block: PaintNode): boolean {
+  if (!block.ordinaryFlow) return false;
+  if (block.kind === 'paragraph') {
+    return block.pagePlacedStoryFrame !== true && block.exclusions.length === 0
+      && (block.anchorFrames?.length ?? 0) === 0;
+  }
+  if (block.kind !== 'table') return false;
+  if (block.cellOwnerHost || block.ownerHostPageAxes || (block.floatingTables?.length ?? 0) > 0
+    || (block.resolvedFloatingTables?.length ?? 0) > 0) return false;
+  return block.rows.every((row) => row.cells.every((cell) => cell.blocks.every(({ layout }) => (
+    layout.kind === 'table'
+      ? plainStoryBlock(layout)
+      : layout.exclusions.length === 0 && layout.drawings.length === 0 && layout.textBoxes.length === 0
+        && (layout.anchorFrames?.length ?? 0) === 0
+  ))));
+}
+
+/**
  * A header or footer story and the band translation that places it: the
  * header's flow top (a band-dependent header's flow origin) at
  * headerDistance, the footer's flow end at footerDistance above the page
@@ -4476,6 +4588,7 @@ function composePageStories(
   endnotesByPage: ReadonlyMap<number, readonly NoteLayout[]>,
   pageObjects: BodyLayoutInput['pageObjects'] = undefined,
   backgroundStory: SourceRef | null = null,
+  headerFooterDisplayedExtent = true,
 ): DocumentLayout {
   const storyDiagnostics: LayoutDiagnostic[] = [];
   const pageObjectSources = new Map<number, SourceRef[]>();
@@ -4546,7 +4659,12 @@ function composePageStories(
     const acquire = (kind: 'header' | 'footer') => {
       const source = sourceFor(kind);
       if (source === null) return null;
-      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => session.layoutStory!({
+      // As measurePageHeaderFooterReserve, the story is laid out unbounded
+      // (§17.10), but the page shows only its lines within the displayed
+      // extent; a footer is placed by those lines.
+      const displayedExtentPt = headerFooterDisplayedExtent
+        ? headerFooterDisplayedExtentPt(geometry.pageHeight) : Number.POSITIVE_INFINITY;
+      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -4566,7 +4684,7 @@ function composePageStories(
         },
         ...(band ? { bandTranslationPt: band } : {}),
         ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
-      }), kind, geometry);
+      }), displayedExtentPt), kind, geometry);
       return translateStoryLayout(story, translation);
     };
     const header = page.parityBlank ? null : acquire('header');
@@ -6381,6 +6499,7 @@ function composeBodyPaginationResult(
     pass.endnoteLayoutsByPage,
     input.pageObjects,
     input.pageBackground?.story ?? null,
+    (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent,
   );
   // Section-scoped beneathText is supported outside per-column note bands.
   // Each retained footnote is

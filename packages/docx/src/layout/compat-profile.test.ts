@@ -22,6 +22,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
+    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories !== true,
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
@@ -119,7 +120,7 @@ function* settingsCases(): Generator<DocxCompatSettingsInput> {
               enableOpenTypeFeatures,
               lineWrapLikeWord6,
               ...(shared ? {
-                footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, adjustLineHeightInTable: true,
+                footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, __wholeHeaderFooterStories: true, adjustLineHeightInTable: true,
                 useFeLayout: true, balanceSingleByteDoubleByteWidth: true, ulTrailSpace: true,
                 doNotExpandShiftReturn: true, doNotUseHtmlParagraphAutoSpacing: true,
               } : {}),

@@ -1450,6 +1450,29 @@ export const WORD_NUMBERING_SPACE_SUFFIX_ARIAL = defineCompatibilityRule({
   description: 'A numbering level with w:suff="space" separates marker and body by one U+0020 space in Arial at the marker font size, independently of marker, paragraph-mark, run, docDefaults and Normal-style fonts. All 48 rows of blk-0898-numsp-{nostyles,styles}-mode{none,14,15} identify the suffix PDF span as ArialMT at the marker size. Measured classes (PDF space advance in pt; nominal Arial comparison): level Courier New 12, mark absent or Verdana 16, run Courier New 12 or Georgia 18: 3.38 (Arial 12 = 3.33; Courier New 12 = 7.20, Verdana 16 = 5.63, Georgia 18 = 4.34); level Courier New without size, mark Verdana 16: marker Courier New 16, space 4.48 (Arial 16 = 4.44); level size 12 only, mark Verdana 16: marker Verdana 12, space 3.33 (Verdana 12 = 4.22); no level rPr, mark Verdana 16: marker Verdana 16, space 4.41 (Arial 16 = 4.44); level Verdana 16, mark Courier New 12: space 4.41 (Arial 16 = 4.44); docDefaults Tahoma 8 and Normal Trebuchet MS 10, no level/mark rPr: marker Trebuchet MS 10, space 2.72 (Arial 10 = 2.78; Trebuchet 10 = 3.01); no styles part or level/mark rPr: built-in host default YuMincho 10.5, space 2.90 (Arial 10.5 = 2.92). Identical in modes unset, 14 and 15, the only measured modes; unmeasured modes 11/12/13 and all other explicit modes keep the previous marker-font space. Scope: the measured classes only — left-to-right paragraphs, regular (not bold or italic, not complex-script) markers in ordinary Latin and East Asian faces, picture bullets excluded. Right-to-left paragraphs, bold or italic markers, complex-script markers, symbol-encoded markers (Private Use Area text or text the shared symbol-font table remaps) and modes 11/12/13 are unmeasured and keep the previous marker-face space. Advances come from TextLayoutService font data and its metric-compatible fallback, never these comparison numbers or a fitted em fraction. ECMA-376 §17.9.28 and §17.18.46 specify the space character, not this font choice.',
 });
 
+export const WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY = defineCompatibilityRule({
+  id: 'word-numbering-hanging-region-suffix-body',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-039-indent-resolution',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows and Mac (public corpus PDF exports)',
+  },
+  description: 'ECMA-376 §17.9.28 places the first-line body directly after the numbering marker for w:suff nothing, and after the marker and one space for w:suff space; only the tab suffix advances to a stop. Public specimen docx-039 section A (w:ind left equal to hanging, so the marker starts at the margin) shows Word on Windows and Mac starting that body inside the hanging region: "1." spans 70.8 to 78.4 pt, the suffix-space body starts at 80.9 pt and the suffix-nothing body follows the number directly, while the suffix-tab body and every continuation line start at the 191.3 pt left indent. Scope: left-to-right paragraphs only, and the body never precedes the paragraph frame edge (the start indent; a negative start indent keeps the clamp at it) so it stays inside a column, table cell, text box or frame. Right-to-left paragraphs are unmeasured and keep the clamp at the start indent.',
+});
+
+/** Lowest first-line body offset, from the start indent, that
+ * WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY admits: the paragraph frame edge
+ * for left-to-right paragraphs, the start indent itself otherwise. */
+export function wordNumberingSuffixBodyFloorPt(input: Readonly<{
+  baseRtl: boolean;
+  physicalIndentLeftPt: number;
+}>): number {
+  void WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY;
+  return input.baseRtl ? 0 : -Math.max(0, input.physicalIndentLeftPt);
+}
+
 /** WORD_NUMBERING_SPACE_SUFFIX_ARIAL admission: the measured classes only;
  * everything else keeps the space in the marker's own face. */
 export function wordNumberingSpaceSuffixUsesArial(input: Readonly<{

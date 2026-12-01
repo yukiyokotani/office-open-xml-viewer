@@ -251,6 +251,11 @@ import type {
 
 const EMPTY_NOTE_NUMBERS: ReadonlyMap<string, number> = new Map();
 
+function finitePt(value: number, name: string): number {
+  if (!Number.isFinite(value)) throw new RangeError(`${name} must be finite`);
+  return value;
+}
+
 function finiteNonNegative(value: number, name: string): number {
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${name} must be finite and non-negative`);
@@ -495,7 +500,8 @@ export interface PlanLineInput {
   readonly underlineOverSide?: true;
   readonly firstLineIndentPt?: number;
   readonly numbering?: Readonly<{
-    /** Resolved logical-start offset of the first-line body after the marker. */
+    /** Resolved logical-start offset of the first-line body after the marker;
+     * negative when the body starts inside the hanging region. */
     bodyOffsetPt: number;
   }>;
   /** Decimal stop relative to paragraphXPt for Word's numeric no-tab alignment. */
@@ -1625,7 +1631,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   const logicalStartOffsetPt = (!input.isFirstLine
     ? 0
     : input.numbering
-      ? finiteNonNegative(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
+      // A nothing or space suffix can start the body inside the hanging
+      // region (§17.9.28), so the offset may be negative like a first indent.
+      ? finitePt(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
       : input.firstLineIndentPt ?? 0)
     // An end- or centre-aligned list label starts before its position.
     - (input.listLabelShiftPt ?? 0);
@@ -4809,13 +4817,25 @@ function planMeasuredLines(
       : planned;
     return raw.availWidth !== undefined && (raw.availWidth < availableWidthPt || (raw.xOffset ?? 0) !== 0)
       ? sealLineCopy({ ...retained, wrapBounds: {
-          xPt: paragraphXPt + (raw.xOffset ?? 0) + (lineIndex === 0 ? Math.min(0, context.firstIndentPt) : 0),
+          xPt: paragraphXPt + (raw.xOffset ?? 0) + firstLineWrapShiftPt(raw, lineIndex, context),
           yPt: measuredLine.topYPt,
-          widthPt: raw.availWidth - (lineIndex === 0 ? Math.min(0, context.firstIndentPt) : 0),
+          widthPt: raw.availWidth - firstLineWrapShiftPt(raw, lineIndex, context),
           heightPt: measuredLine.advancePt,
         } }, [retained])
       : retained;
   }), measured.lines.map((line, index) => line.layout.physicalLineIndex ?? index));
+}
+
+/** A first line extends its wrap bounds back over a negative first indent,
+ * except a numbered first line a float window already moved: its window
+ * edge is the resolved start (the marker sits there), so shading stays out
+ * of the float's exclusion. */
+function firstLineWrapShiftPt(
+  raw: Readonly<{ numberingFirstLine?: unknown }>,
+  lineIndex: number,
+  context: ParagraphLayoutContext,
+): number {
+  return lineIndex === 0 && raw.numberingFirstLine === undefined ? Math.min(0, context.firstIndentPt) : 0;
 }
 
 /** Retain §17.18.84 bar-tab rules for every laid-out line. A bar is measured
@@ -5963,6 +5983,9 @@ function textBoxParagraphContext(
     endsAtHardBreak: _hostEndsAtHardBreak,
     cjkClosingMarkHang: _hostCjkClosingMarkHang,
     lineEdgeRules: _hostLineEdgeRules,
+    // The host's resolved marker geometry describes the host paragraph; a
+    // numbered child resolves its own from its own indents and marker.
+    numberingMarkerGeometry: _hostNumberingMarkerGeometry,
     documentKinsoku,
     ...host
   } = inherited;
@@ -7488,8 +7511,19 @@ export function acquireParagraphResult(
   );
   const numberingPlan = continuation || options.continuesFromPrevious
     ? undefined : retainedNumberingPlan(paragraph, options.context, options);
+  // A context without retained geometry (a text-box paragraph) breaks its
+  // first line at the same resolved body offset it is placed at, with the
+  // admission of applyNumberingBodyOffset (numbering-marker.ts).
+  const resolvesBodyOffset = numberingPlan !== undefined && !options.context.numberingMarkerGeometry
+    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null)
+    && (!options.context.baseRtl
+      || ((paragraph.numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0));
   const acquisitionOptions = numberingPlan && !options.context.numberingMarkerGeometry
-    ? { ...options, context: { ...options.context, numberingMarkerGeometry: numberingPlan } }
+    ? { ...options, context: {
+        ...options.context,
+        numberingMarkerGeometry: numberingPlan,
+        ...(resolvesBodyOffset ? { firstIndentPt: numberingPlan.bodyOffsetPt } : {}),
+      } }
     : options;
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
