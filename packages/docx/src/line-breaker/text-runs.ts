@@ -186,13 +186,16 @@ export function findNearbyFontSize(
 }
 
 
-/** The {@link findNearbyFontSize} answer for every run index, computed in
- *  two linear passes on first use, so a paragraph of many breaks stays linear. */
+/** The {@link findNearbyFontSize} answer for a run index. The first lookup
+ *  scans directly, as one break needs no table; a second lookup fills a table
+ *  in two linear passes, so a paragraph of many breaks stays linear. */
 export function nearbyFontSizeLookup(
   runs: readonly ParagraphLayoutRun[],
 ): (idx: number) => number {
+  let lookups = 0;
   let sizes: Float64Array | undefined;
   return (idx) => {
+    if (++lookups === 1) return findNearbyFontSize(runs, idx);
     if (!sizes) {
       const own = (r: ParagraphLayoutRun): number | undefined =>
         r.type === 'text' ? (r as unknown as DocxTextRun).fontSize

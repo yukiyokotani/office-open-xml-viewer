@@ -7,7 +7,8 @@ import { p, r } from '../lib/wml.mjs';
 // holds <w:br w:type="page"/> and <w:br w:type="column"/>; the header also has
 // a paragraph carrying an empty <w:pPr><w:sectPr/></w:pPr>. The body opens with
 // a w:sdt whose w:docPartGallery is "Cover Pages". Breaks inside stories start
-// no page or column but end the line, as in Word's PDFs, so the document keeps
+// no page or column (in the header and footnote they end the line, as in
+// Word's PDFs; the footer is unmeasured), so the document keeps
 // its authored two pages: the cover (sdt) on page 1, then (page break before
 // the furniture) body text with a footnote on page 2.
 const PAGE = '<w:r><w:br w:type="page"/></w:r>';
