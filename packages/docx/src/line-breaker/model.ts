@@ -494,6 +494,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fitTextPerGapPx?: number;
   /** Region residual carried after its final glyph; scale-resolved like the gap. */
   fitTextTrailingPadPx?: number;
+  /** The authored §17.3.2.43 w:w scale before a compressing fit region
+   *  multiplied its glyph scale into `charScale` (own key ⇒ resolved once). */
+  fitTextAuthoredCharScale?: number;
   fitTextRegionStart?: boolean;
   fitTextRegionEnd?: boolean;
   /** ECMA-376 §17.3.2.24 `<w:position>` — baseline raise(+)/lower(−) in POINTS,

@@ -124,4 +124,34 @@ describe('ECMA-376 §17.3.2.14 fitText layout integration', () => {
 
     expect(textSegments(measured[0].segments)[0].measuredWidth).toBeCloseTo(240, 9);
   });
+
+  it('compresses a cross-run region through the w:w glyph scale (docx-038 shape)', () => {
+    // 法人の場合は + 代表者の氏名: 12 glyphs (Σ 144 px) into 8 full-width
+    // characters (96 pt = 1920 twips). Each glyph is scaled 96/144 and the
+    // pitch carries no negative gap, so glyphs do not overlap.
+    const fit = { fitTextVal: 1920, fitTextId: 2 };
+    const lines = layoutLines(
+      makeLinearCtx(),
+      buildSegments([textRun('法人の場合は', fit), textRun('代表者の氏名', fit), textRun('後')], ENV),
+      1000, 0, 1,
+    );
+    const segs = textSegments(lines[0].segments);
+    expect(segs[0].charScale).toBeCloseTo(2 / 3, 9);
+    expect(segs[1].charScale).toBeCloseTo(2 / 3, 9);
+    expect(segs[0].fitTextPerGapPx).toBe(0);
+    expect(segs[0].measuredWidth).toBeCloseTo(48, 9);
+    expect(segs[0].measuredWidth + segs[1].measuredWidth).toBeCloseTo(96, 9);
+    expect(segs[2].charScale ?? 1).toBe(1);
+  });
+
+  it('re-resolving at another scale does not compound the compression scale', () => {
+    const fit = { fitTextVal: 1920, fitTextId: 2, charScale: 0.5 };
+    const segs0 = buildSegments([textRun('法人の場合は代表者の氏名', fit)], ENV);
+    layoutLines(makeLinearCtx(), segs0, 1000, 0, 1);
+    const lines = layoutLines(makeLinearCtx(), segs0, 2000, 0, 2);
+    const seg = textSegments(lines[0].segments)[0];
+    // natural at w:w 50% = 72 px per scale unit ⇒ 96/72 > 1 ⇒ expansion, w:w kept.
+    expect(seg.charScale).toBeCloseTo(0.5, 9);
+    expect(seg.measuredWidth).toBeCloseTo(192, 9);
+  });
 });
