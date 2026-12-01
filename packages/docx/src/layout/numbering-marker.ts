@@ -79,15 +79,9 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
     && (numbering.text !== '' || numbering.picBulletImagePath != null);
-  // Placement always starts the first-line body at the resolved offset, so
-  // line breaking and AutoFit sizing must use it too, in either direction.
-  // A right-to-left tab suffix without a hanging indent keeps the authored
-  // first indent (its established path); nothing and space suffixes have no
-  // stop to resolve, and their body follows the marker (§17.9.28).
   const usesResolvedBodyOffset = hasMarker
     && (!context.baseRtl
-      || (numbering?.suff || 'tab') !== 'tab'
-      || input.authoredFirstIndentPt < 0);
+      || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
   if (!numbering || !markerInput || !service || !usesResolvedBodyOffset) return context;
   const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {
     authoredFirstIndentPt: input.authoredFirstIndentPt,
@@ -343,6 +337,11 @@ export function resolveNumberingMarkerGeometry(
   // region of §17.3.1.12; only the tab suffix reaches the start indent, and
   // continuation lines keep that indent. Word on Windows and Mac does this
   // in corpus docx-039 section A (left = hanging, marker at the margin).
+  // That evidence is left-to-right only, so right-to-left paragraphs keep the
+  // earlier clamp at the start indent (and their established suffix paths in
+  // applyNumberingBodyOffset and the float-window admission) until a Word
+  // control measures them.
+  if (input.baseRtl) bodyOffsetPt = Math.max(0, bodyOffsetPt);
   return {
     bodyOffsetPt,
     markerText,

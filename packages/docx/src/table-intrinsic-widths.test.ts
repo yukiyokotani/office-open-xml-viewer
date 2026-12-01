@@ -709,12 +709,12 @@ describe('table intrinsic content widths', () => {
   });
 
   it.each(['nothing', 'space'] as const)(
-    'breaks, sizes and places a right-to-left %s-suffix first line from one origin',
+    'keeps a right-to-left %s-suffix marker and body inside the AutoFit cell',
     (suff) => {
-      // The right-to-left mirror of the case above: start = hanging = 36. Line
-      // breaking, AutoFit and placement must all start the first-line body
-      // at the resolved marker-and-suffix offset, so the body (y at 95) and
-      // the marker stay inside the 95pt cell.
+      // The right-to-left mirror of the case above: start = hanging = 36. No
+      // Word control measures right-to-left nothing/space suffixes, so they
+      // keep the established clamped path (numbering-marker.ts) and its
+      // line-independent tab fold (intrinsic-width.ts): 36 + 95 = 131pt.
       const run = { ...textRun('\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\t\u05d8'), rtl: true };
       const numbered = paragraph([run as DocParagraph['runs'][number]], {
         bidi: true,
@@ -740,8 +740,9 @@ describe('table intrinsic content widths', () => {
       const marker = line.placements.find((placement) => 'role' in placement
         && placement.role === 'numbering-marker')!;
       const cellWidthPt = retained.columnWidthsPt[0]!;
-      expect(cellWidthPt).toBe(95);
+      expect(cellWidthPt).toBe(131);
       expect(line.bounds.xPt).toBeGreaterThanOrEqual(0);
+      expect(line.bounds.xPt + line.bounds.widthPt).toBeLessThanOrEqual(cellWidthPt);
       expect(marker.bounds!.xPt + marker.bounds!.widthPt).toBeLessThanOrEqual(cellWidthPt);
     },
   );

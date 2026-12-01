@@ -425,6 +425,18 @@ describe('resolveNumberingMarkerGeometry', () => {
     },
   );
 
+  it.each(['nothing', 'space'] as const)(
+    'keeps the start-indent clamp for a right-to-left %s suffix (no Word control)',
+    (suffix) => {
+      expect(resolveNumberingMarkerGeometry(
+        { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 36, tab: 36, suff: suffix, jc: 'left' },
+        { fontSizePt: 10, fonts: { ascii: 'serif', eastAsia: 'serif' }, weight: 400, style: 'normal', complexScript: false },
+        { authoredFirstIndentPt: -36, physicalIndentLeftPt: 36, tabStops: [], defaultTabPt: 36, baseRtl: true },
+        textService(10),
+      ).bodyOffsetPt).toBe(0);
+    },
+  );
+
   it.each([
     ['nothing', 2],
     ['space', 12],

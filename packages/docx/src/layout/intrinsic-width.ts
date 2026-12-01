@@ -915,8 +915,8 @@ export function measureParagraphIntrinsicWidths(
   }
   let minimumAtomPt = minimumTextAtomWidthPt(segments, context, measurer);
   let tabOrdinal = 0;
-  // A tab constraint spans from the start of the line that owns it, so it is
-  // kept in paragraph coordinates instead of joining the line-independent
+  // A left-to-right tab constraint spans from the start of the line that owns
+  // it, so it is kept in paragraph coordinates instead of joining the line-independent
   // atoms: a first-line body inside the hanging region (§17.9.28 nothing or
   // space suffix) must not be measured again from the continuation indent.
   let tabRightPt = 0;
@@ -941,9 +941,7 @@ export function measureParagraphIntrinsicWidths(
         minimumAtomPt = Math.max(minimumAtomPt, segment.measuredWidth);
       } else if ('isTab' in segment) {
         const glueWidthPt = glueWidthsPt[tabOrdinal++];
-        tabRightPt = Math.max(
-          tabRightPt,
-          lineStartPt + (
+        const spanPt = (
           // Within WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope a leading
           // (left/start, either direction) stop needs the room up to its stop
           // plus the word glued to it. Outside it the earlier minimum stays:
@@ -952,8 +950,11 @@ export function measureParagraphIntrinsicWidths(
           glueWidthPt !== undefined && segment.resolvedAlignment !== undefined
             && tabAlignmentRole(segment.resolvedAlignment) === 'leading'
             ? penPt + glueWidthPt
-            : !context.baseRtl && segment.resolvedAlignment === 'left' ? penPt : lineWidthPt),
-        );
+            : !context.baseRtl && segment.resolvedAlignment === 'left' ? penPt : lineWidthPt);
+        // Right-to-left keeps the earlier line-independent fold: its numbered
+        // first line keeps the clamped body offset (numbering-marker.ts).
+        if (context.baseRtl) minimumAtomPt = Math.max(minimumAtomPt, spanPt);
+        else tabRightPt = Math.max(tabRightPt, lineStartPt + spanPt);
       }
     }
   });
