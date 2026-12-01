@@ -304,7 +304,7 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0) => ({
+      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null) => ({
         ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
@@ -377,7 +377,8 @@ function buildMeasureState(
               heightPt: cellState.pageH,
             },
             // `word-layout-in-cell-reference-box`
-            anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt ?? 0,
+            anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt === undefined
+              ? 0 : cellState.anchorCellMinimumHeightPt,
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
@@ -3273,7 +3274,7 @@ function reacquireBodyTableBlock(
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
       request.verticalCellMode,
     ),
-    anchorCellMinimumHeightPt: request.anchorCellContentHeightPt ?? 0,
+    anchorCellMinimumHeightPt: request.anchorCellContentHeightPt === undefined ? 0 : request.anchorCellContentHeightPt,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,

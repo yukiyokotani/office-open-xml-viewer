@@ -31,6 +31,7 @@ const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/mai
   + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
   + 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" '
   + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+  + 'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" '
   + 'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"';
 const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const encode = (text: string) => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${text}`);
@@ -793,37 +794,44 @@ const wideAnchor = (layoutInCell: boolean) => '<w:r><w:drawing><wp:anchor distT=
   + '</wp:anchor></w:drawing></w:r>';
 const EXACT_ROW = '<w:trHeight w:val="960" w:hRule="exact"/>';
 
-/** The band's cell, and its clips and extent in the page paint plan, which
- * paints every anchored drawing of a body table. */
-function exactRowBand(layoutInCell: boolean) {
-  const page = layoutPage(docx(`<w:p>${wideAnchor(layoutInCell)}<w:r><w:t>Band</w:t></w:r></w:p>`, undefined, EXACT_ROW));
-  const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
-  const cell = table.rows[0]!.cells[0]!;
-  const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
-  if (entry?.kind !== 'drawing') throw new Error('expected the band in the page paint plan');
-  const planClips = entry.frames.flatMap((frame) => frame.kind === 'clip' ? [frame.clip] : []);
-  return { cell, widthPt: entry.node.flowBounds.widthPt, planClips };
-}
+/** A 600 x 20pt wrapNone DrawingML group anchored in the cell from the page
+ * left, past the cell and the page (the docx-048 B band), holding `child`. */
+const wideGroup = (layoutInCell: boolean, child: string) => '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" '
+  + `simplePos="0" relativeHeight="1" behindDoc="1" locked="0" layoutInCell="${layoutInCell ? 1 : 0}" allowOverlap="1">`
+  + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+  + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+  + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
+  + '<wp:docPr id="2" name="G"/><wp:cNvGraphicFramePr/>'
+  + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp>'
+  + `<wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/>`
+  + `<a:chOff x="0" y="0"/><a:chExt cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm></wpg:grpSpPr>${child}`
+  + '</wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
+const groupChild = (content: string) => '<wps:wsp><wps:cNvPr id="3" name="C"/>'
+  + `<wps:cNvSpPr${content ? ' txBox="1"' : ''}/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
+  + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="000000"/></a:solidFill></wps:spPr>'
+  + (content ? `<wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx>` : '')
+  + '<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr></wps:wsp>';
+/** A story paragraph holding an absolutely positioned VML shape, which its
+ * text box paints outside the box, from the page. */
+const STORY_SHAPE = '<w:p><w:r><w:pict><v:rect id="S" style="position:absolute;margin-left:0;margin-top:0;'
+  + 'width:600pt;height:10pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:text" '
+  + 'fillcolor="black"/></w:pict></w:r></w:p>';
+/** An absolutely positioned 600pt VML shape; allowincell defaults to true. */
+const WIDE_VML_SHAPE = '<w:r><w:pict><v:rect id="V" style="position:absolute;margin-left:0;margin-top:0;width:600pt;'
+  + 'height:10pt;z-index:-1;mso-position-horizontal-relative:page" fillcolor="black"/></w:pict></w:r>';
 
-/** A layoutInCell floating text box whose story holds an absolutely
- * positioned VML shape (painted outside the box, from the page), in an exact row. */
-function storyAnchorBoxDocx(): Uint8Array {
-  const story = '<w:p><w:r><w:pict><v:rect id="S" style="position:absolute;margin-left:0;margin-top:0;'
-    + 'width:600pt;height:10pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:text" '
-    + 'fillcolor="black"/></w:pict></w:r></w:p>';
-  const box = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
-    + 'relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
-    + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
-    + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
-    + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
-    + '<wp:docPr id="3" name="T"/>'
-    + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp>'
-    + `<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
-    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr>'
-    + `<wps:txbx><w:txbxContent>${story}</w:txbxContent></wps:txbx>`
-    + '<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr>'
-    + '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
-  return docx(`<w:p>${box}<w:r><w:t>Box</w:t></w:r></w:p>`, undefined, EXACT_ROW);
+/** The exact-row cell holding `anchor`, and the page paint plan entries of
+ * its anchored drawings (the plan paints every one of a body table). */
+function exactRowAnchors(anchor: string) {
+  const layout = layoutDocx(docx(`<w:p>${anchor}<w:r><w:t>Band</w:t></w:r></w:p>`, undefined, EXACT_ROW));
+  const page = layout.pages[0]!;
+  const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
+  const entries = page.layers.paintOrder.flatMap((entry) => entry.kind === 'drawing' ? [entry] : []);
+  if (entries.length === 0) throw new Error('expected an anchored drawing in the page paint plan');
+  return {
+    layout, entries, exact: table.rows[0]!.cells[0]!.clipBounds!,
+    planClips: entries.map((entry) => entry.frames.flatMap((frame) => frame.kind === 'clip' ? [frame.clip] : [])),
+  };
 }
 
 /** `clip` in page points; these clips are only translated. */
@@ -831,59 +839,47 @@ const pageClip = (clip: ElementClipGeometry): LayoutRect => ({
   ...clip.bounds, xPt: clip.bounds.xPt + clip.pointToPage.e, yPt: clip.bounds.yPt + clip.pointToPage.f,
 });
 
-describe('layoutInCell floating drawings in an exact row', () => {
+describe('layoutInCell DrawingML groups in an exact row', () => {
   it('are not clipped horizontally at the cell edge', () => {
-    const { cell, widthPt, planClips } = exactRowBand(true);
-    const exact = cell.clipBounds!;
-    expect(widthPt).toBeCloseTo(600, 6);
+    const { exact, planClips } = exactRowAnchors(wideGroup(true, groupChild('')));
     // The plan keeps the row's block interval and no horizontal bound of the
     // exact clip.
-    expect(planClips.length).toBeGreaterThan(0);
-    expect(planClips).toContainEqual(expect.objectContaining({ yPt: exact.yPt, heightPt: exact.heightPt }));
-    for (const clip of planClips) {
-      expect(clip.xPt).toBeLessThanOrEqual(0);
-      expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(600);
+    for (const clips of planClips) {
+      expect(clips).toContainEqual(expect.objectContaining({ yPt: exact.yPt, heightPt: exact.heightPt }));
+      for (const clip of clips) {
+        expect(clip.xPt).toBeLessThanOrEqual(0);
+        expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(600);
+      }
     }
   });
 
-  it('keeps the whole exact clip for the story anchors of a layoutInCell text box in the page plan', () => {
-    const page = layoutPage(storyAnchorBoxDocx());
-    const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
-    const exact = table.rows[0]!.cells[0]!.clipBounds!;
-    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing'
-      && candidate.textBoxes.length > 0);
-    expect(entry?.kind).toBe('drawing');
-    if (entry?.kind !== 'drawing') return;
-    // The box itself takes only the row interval; the story anchors it owns
-    // keep the whole clip, as direct paint gives them.
+  it('keep the whole exact clip for the story anchors of their text boxes, in the plan and the element index', () => {
+    const { layout, entries, exact } = exactRowAnchors(wideGroup(true, groupChild(STORY_SHAPE)));
+    const entry = entries.find((candidate) => candidate.textBoxes.length > 0)!;
     const shift = entry.frames.reduce((sum, frame) => frame.kind === 'transform'
       ? { xPt: sum.xPt + frame.transform.e, yPt: sum.yPt + frame.transform.f } : sum, { xPt: 0, yPt: 0 });
-    expect(entry.storyAnchorClip).toEqual({
-      ...exact, xPt: exact.xPt - shift.xPt, yPt: exact.yPt - shift.yPt,
-    });
-  });
-
-  it('indexes the story anchors of a layoutInCell text box under the whole exact clip', () => {
-    const layout = layoutDocx(storyAnchorBoxDocx());
-    const table = layout.pages[0]!.layers.body.find((node) => node.kind === 'table') as TableLayout;
-    const exact = table.rows[0]!.cells[0]!.clipBounds!;
+    expect(entry.storyAnchorClip).toEqual({ ...exact, xPt: exact.xPt - shift.xPt, yPt: exact.yPt - shift.yPt });
+    // The shape is selectable only where the canvas paints it: it keeps the
+    // exact clip its box is free of.
     const elements = elementGeometryForPage(layout, 0).filter((element) => 'drawing' in element);
     const shape = elements.find((element) => element.drawing.anchorLayer?.storyPagePosition === true);
     const box = elements.find((element) => element.textBoxes.length > 0);
-    expect(shape).toBeDefined();
-    // The shape is selectable only where the canvas paints it: the 600pt
-    // shape keeps the exact clip the box itself is free of.
-    const exactRight = exact.xPt + exact.widthPt;
     expect(shape!.clips.map(pageClip)).toContainEqual({
       xPt: expect.closeTo(exact.xPt, 9), yPt: expect.closeTo(exact.yPt, 9),
       widthPt: expect.closeTo(exact.widthPt, 9), heightPt: expect.closeTo(exact.heightPt, 9),
     });
-    for (const clip of box!.clips.map(pageClip)) expect(clip.xPt + clip.widthPt).toBeGreaterThan(exactRight);
+    for (const clip of box!.clips.map(pageClip)) expect(clip.xPt + clip.widthPt).toBeGreaterThan(exact.xPt + exact.widthPt);
   });
 
-  it('keeps the whole exact clip for an anchor without layoutInCell', () => {
-    const { cell, planClips } = exactRowBand(false);
-    expect(planClips).toContainEqual(cell.clipBounds);
+  it('leave the whole exact clip to every anchor class that was not measured', () => {
+    for (const anchor of [
+      wideGroup(false, groupChild('')), // a group without layoutInCell
+      wideAnchor(true), // a single layoutInCell DrawingML picture
+      WIDE_VML_SHAPE, // a VML shape, layoutInCell by default
+    ]) {
+      const { exact, planClips } = exactRowAnchors(anchor);
+      for (const clips of planClips) expect(clips).toContainEqual(exact);
+    }
   });
 
   it('never meets one in a table painted directly, in a text box story', () => {

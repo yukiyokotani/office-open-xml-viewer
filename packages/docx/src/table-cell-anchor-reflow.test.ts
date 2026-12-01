@@ -1341,3 +1341,47 @@ describe('word-layout-in-cell-reference-box carried through layout', () => {
     expect(drawing.flowBounds.yPt).toBeCloseTo(140, 3);
   });
 });
+
+describe('word-layout-in-cell-reference-box against the retained cell geometry', () => {
+  /** The painted top of a 20pt bottom-aligned overlay below the top of its
+   * cell, in a row of the given exact height. */
+  const overlayTopPt = (rowHeightPt: number, mutate: (table: DocTable) => void): number => {
+    const { runs } = alignedRuns('geometry-bottom', 'bottom');
+    const document = model([paragraph([...runs, textRun('B')])], 160, rowHeightPt);
+    mutate(document.body[0] as unknown as DocTable);
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    const page = layout.pages[0]!;
+    const table = page.layers.body.find((node) => node.kind === 'table');
+    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+    if (table?.kind !== 'table' || entry?.kind !== 'drawing') throw new Error('expected a table and its overlay');
+    const translationPt = entry.frames.reduce((sum, frame) => frame.kind === 'transform' ? sum + frame.transform.f : sum, 0);
+    return translationPt + entry.node.flowBounds.yPt - table.rows[0]!.cells[0]!.flowBounds.yPt;
+  };
+
+  it('aligns in the 100pt exact row at 80pt', () => {
+    expect(overlayTopPt(100, () => {})).toBeCloseTo(80, 3);
+  });
+
+  it('places the overlay from the cell content top whatever the cell vAlign', () => {
+    for (const vAlign of ['center', 'bottom']) {
+      expect(overlayTopPt(100, (table) => { (table.rows[0]!.cells[0] as { vAlign: string }).vAlign = vAlign; }))
+        .toBeCloseTo(80, 3);
+    }
+  });
+
+  it('keeps the content height an exact row has above a bottom cell margin', () => {
+    // word-exact-row-height-bottom-padding: the row is 110pt, its content 100pt.
+    expect(overlayTopPt(100, (table) => { (table as unknown as { cellMarginBottom: number }).cellMarginBottom = 10; }))
+      .toBeCloseTo(80, 3);
+  });
+
+  it('keeps the page and margin frames in a vertically merged cell', () => {
+    const merged = overlayTopPt(50, (table) => {
+      const row = table.rows[0]!;
+      (row.cells[0] as { vMerge: boolean | null }).vMerge = true;
+      table.rows.push({ ...row, cells: [{ ...row.cells[0]!, content: [], vMerge: false }] } as never);
+    });
+    // No cell box: the frames are the cell with the page band height, as before.
+    expect(merged).toBeCloseTo(180, 3);
+  });
+});

@@ -40,7 +40,7 @@ import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
-import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
+import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
 import {
   autoContrastColor,
   canvasFontString,
@@ -2639,8 +2639,9 @@ export interface ParagraphAcquisitionOptions {
   /** The authored content height of that cell (0 when it has none): the
    * height of the cell box a horizontal-section layoutInCell anchor aligns
    * in before the anchor grows it to its own extent
-   * (`word-layout-in-cell-reference-box`). */
-  readonly anchorCellContentHeightPt?: number;
+   * (`word-layout-in-cell-reference-box`). Null when the cell has no cell
+   * box (a vertically merged cell). */
+  readonly anchorCellContentHeightPt?: number | null;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -5507,7 +5508,7 @@ function acquireAnchorOccurrence(
   // (sizeFrames), so a size relative to the page or margin is not resolved
   // again against a box it has itself grown. The page band insets of `inside`
   // and `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
-  const objectSize = layoutInCellFrame && !coordinateSpace
+  const objectSize = layoutInCellFrame && !coordinateSpace && options.anchorCellContentHeightPt !== null
     ? resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames) : null;
   let cellFrames: AnchorReferenceFramesInput | null = null;
   if (layoutInCellFrame && objectSize) {
@@ -5835,6 +5836,8 @@ function acquireAnchorOccurrence(
       }
     }
   }
+  const containsInCell = behavior.layoutInCell && options.anchorCellBounds !== undefined
+    && wordLayoutInCellOwnsRowContainment(behavior.allowOverlap, effectiveResult.geometry.wrap.kind);
   const drawing: DrawingLayout = {
     kind: 'drawing',
     id: `${options.id}:anchor-drawing:${occurrenceId}`,
@@ -5868,14 +5871,18 @@ function acquireAnchorOccurrence(
       ...(behavior.layoutInCell && options.anchorCellBounds
         ? { layoutInCell: true as const }
         : {}),
-      ...(behavior.layoutInCell
-        && wordLayoutInCellOwnsRowContainment(
-          behavior.allowOverlap,
-          effectiveResult.geometry.wrap.kind,
-        )
-        && options.anchorCellBounds
-        ? { cellContainment: true as const }
-        : {}),
+      ...(containsInCell ? { cellContainment: true as const } : {}),
+      // `word-layout-in-cell-reference-box`: an overlay aligned in the cell
+      // box. A drawing the row contains, or one that wraps text, stays with
+      // its paragraph.
+      ...(cellFrames && !containsInCell
+        && acquiredResult.axes.vertical.status === 'resolved'
+        && ['page', 'margin', 'topMargin', 'bottomMargin'].includes(acquiredResult.axes.vertical.referenceFrame)
+        ? { cellTopVertical: true as const } : {}),
+      ...(options.anchorCellBounds && wordExactRowDrawingKeepsBlockIntervalOnly({
+        layoutInCell: behavior.layoutInCell,
+        drawingMlGroupMember: outer.run.anchorAcquisitionInput.group !== null,
+      }) ? { exactRowBlockClip: true as const } : {}),
       ...(outer.run.anchorAcquisitionInput.storyPagePosition === true
         ? { storyPagePosition: true as const } : {}),
     },
@@ -7230,7 +7237,8 @@ function paragraphAcquisitionKey(
         : null,
     ] : null,
     lineOnly || !hasAnchoredPayload ? null : JSON.stringify(options.anchorCellBounds ?? null),
-    lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellContentHeightPt ?? null,
+    lineOnly || options.anchorCellBounds === undefined ? null
+      : options.anchorCellContentHeightPt === null ? 'none' : options.anchorCellContentHeightPt ?? 0,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt

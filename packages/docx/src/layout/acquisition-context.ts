@@ -148,7 +148,7 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   storyColumnFrame?: Readonly<{ xPt: number; widthPt: number }>;
   /** The authored content height of the table cell this state lays out
    * (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
-  anchorCellMinimumHeightPt?: number;
+  anchorCellMinimumHeightPt?: number | null;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;

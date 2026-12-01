@@ -234,16 +234,21 @@ function visitTableAnchoredDrawings(
         }
         continue;
       }
-      // WORD_CELL_CONTENT_CLIP: a layoutInCell floating drawing of a cell
-      // paragraph takes only the block interval of the exact-row clip; the
-      // story anchors of its text boxes (painted outside the box,
-      // WORD_STORY_VML_PAGE_POSITION) keep the whole clip, in the paragraph
-      // coordinates the drawing's frames end in. Every anchored drawing of a
-      // body, header, footer or note table is painted from this plan; a
-      // table painted directly (in a text box story) holds no such drawing,
-      // because its anchors are inline (word-story-anchor-inline) or
-      // page-positioned (WORD_STORY_VML_PAGE_POSITION).
-      let layoutInCellFrames: readonly PagePaintFrame[] | undefined;
+      // Two retained anchor facts change a cell paragraph's drawing here.
+      // `word-layout-in-cell-reference-box` (cellTopVertical): an overlay
+      // aligned in the cell box is placed from the cell content top, so the
+      // cell's vAlign shift of its paragraph is taken back.
+      // WORD_CELL_CONTENT_CLIP (exactRowBlockClip): the drawing takes only
+      // the block interval of the exact-row clip; the story anchors of its
+      // text boxes (painted outside the box, WORD_STORY_VML_PAGE_POSITION)
+      // keep the whole clip, in the paragraph coordinates the drawing's
+      // frames end in. Every anchored drawing of a body, header, footer or
+      // note table is painted from this plan; a table painted directly (in
+      // a text box story) holds neither, because its anchors are inline
+      // (word-story-anchor-inline) or page-positioned
+      // (WORD_STORY_VML_PAGE_POSITION).
+      const shiftPt = cell.verticalAlignShiftPt ?? 0;
+      let blockClipFrames: readonly PagePaintFrame[] | undefined;
       for (const block of cell.blocks) {
         const firstCandidate = candidates.length;
         const placement = {
@@ -253,24 +258,31 @@ function visitTableAnchoredDrawings(
             + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
         };
         visitPlacedTableChild(block.layout, placement, root, cellFrames, layoutTranslationPt, candidates);
-        if (!cell.clipBounds || block.layout.kind !== 'paragraph') continue;
+        if (block.layout.kind !== 'paragraph' || (!cell.clipBounds && shiftPt === 0)) continue;
         const dxPt = placement.xPt - block.layout.flowBounds.xPt;
-        const dyPt = placement.yPt - block.layout.flowBounds.yPt;
         for (let index = firstCandidate; index < candidates.length; index += 1) {
           const candidate = candidates[index]!;
+          const layer = candidate.drawing.anchorLayer;
+          const unshiftPt = layer?.cellTopVertical ? shiftPt : 0;
+          const blockClip = cell.clipBounds && layer?.exactRowBlockClip ? cell.clipBounds : undefined;
           // A page-positioned story shape carries no frames.
-          if (candidate.drawing.anchorLayer?.layoutInCell !== true || candidate.frames.length === 0) continue;
-          layoutInCellFrames ??= Object.freeze([
-            ...tableFrames, clipFrame(wordExactRowLayoutInCellDrawingClipBounds(cell.clipBounds)),
-          ]);
+          if (candidate.frames.length === 0 || (unshiftPt === 0 && !blockClip)) continue;
+          const dyPt = placement.yPt - block.layout.flowBounds.yPt - unshiftPt;
+          if (blockClip) {
+            blockClipFrames ??= Object.freeze([
+              ...tableFrames, clipFrame(wordExactRowLayoutInCellDrawingClipBounds(blockClip)),
+            ]);
+          }
           candidates[index] = Object.freeze({
             ...candidate,
-            frames: Object.freeze([...layoutInCellFrames, candidate.frames[candidate.frames.length - 1]!]),
-            storyAnchorClip: Object.freeze({
-              ...cell.clipBounds,
-              xPt: cell.clipBounds.xPt - dxPt,
-              yPt: cell.clipBounds.yPt - dyPt,
+            frames: Object.freeze([...(blockClip ? blockClipFrames! : cellFrames), transformFrame(dxPt, dyPt)]),
+            layoutTranslationPt: Object.freeze({
+              xPt: candidate.layoutTranslationPt.xPt,
+              yPt: candidate.layoutTranslationPt.yPt - unshiftPt,
             }),
+            ...(blockClip ? {
+              storyAnchorClip: Object.freeze({ ...blockClip, xPt: blockClip.xPt - dxPt, yPt: blockClip.yPt - dyPt }),
+            } : {}),
           });
         }
       }

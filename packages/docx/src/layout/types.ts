@@ -249,6 +249,15 @@ export interface DrawingLayout extends LayoutNodeBase {
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
+    /** @internal `word-layout-in-cell-reference-box`: the vertical position
+     * of this overlay is stated from the cell content top, not from the
+     * paragraph a centered or bottom cell vAlign moves
+     * (TableCellLayout.verticalAlignShiftPt). */
+    cellTopVertical?: true;
+    /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
+     * only the block interval of the cell clip
+     * (wordExactRowDrawingKeepsBlockIntervalOnly). */
+    exactRowBlockClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */
@@ -944,6 +953,9 @@ export interface TableCellLayout extends LayoutNodeBase {
    * Absent for rotated cells, which clip all their blocks to the cell, and for
    * suppressed merge continuations. */
   readonly contentClipBounds?: LayoutRect;
+  /** How far a centered or bottom vAlign (§17.4.84) moved the cell's blocks
+   * down from their top-aligned place. Absent when 0 and for rotated cells. */
+  readonly verticalAlignShiftPt?: number;
   /** Present for rotated cell text: blocks are in the local frame. */
   readonly verticalText?: TableCellVerticalTextLayout;
 }
@@ -1720,8 +1732,9 @@ export interface TableCellLayoutInput {
   readonly columnSpan: number;
   /** @internal The content height of the cell box its layoutInCell anchors
    * position against (table-acquisition.ts layoutInCellAnchorCellHeightPt),
-   * carried to page-dependent block reacquisition. Absent when 0. */
-  readonly anchorCellContentHeightPt?: number;
+   * carried to page-dependent block reacquisition. Absent when 0; null when
+   * the cell has no cell box. */
+  readonly anchorCellContentHeightPt?: number | null;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
   readonly margins: Readonly<{
     topPt: number;
