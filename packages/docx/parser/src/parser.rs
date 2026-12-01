@@ -2706,7 +2706,7 @@ struct CommentExtendedInfo {
     parent_para_id: Option<String>,
 }
 
-const W15_NS: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
+pub(crate) const W15_NS: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
 
 fn collapse_xml_schema_whitespace(value: &str) -> String {
     value
@@ -4046,7 +4046,10 @@ mod note_separator_tests {
             let doc = roxmltree::Document::parse(&xml).unwrap();
             section_note_numbering_wire(doc.root_element()).footnote_columns
         };
-        assert_eq!(read(r#"<w15:footnoteColumns w:val="1"/>"#).as_deref(), Some("1"));
+        assert_eq!(
+            read(r#"<w15:footnoteColumns w:val="1"/>"#).as_deref(),
+            Some("1")
+        );
         assert_eq!(read("<w15:footnoteColumns/>").as_deref(), Some(""));
         assert_eq!(read(r#"<w:cols w:num="2"/>"#), None);
     }
@@ -4818,15 +4821,38 @@ fn section_note_numbering_wire(sect_pr: roxmltree::Node) -> crate::types::Sectio
         footnote_position: child_w(sect_pr, "footnotePr")
             .and_then(|properties| child_w(properties, "pos"))
             .and_then(|node| attr_w(node, "val")),
-        footnote_columns: sect_pr
-            .children()
-            .find(|node| {
-                node.is_element()
-                    && node.tag_name().namespace() == Some(W15_NS)
-                    && node.tag_name().name() == "footnoteColumns"
-            })
+        footnote_columns: section_footnote_columns(sect_pr)
             .map(|node| attr_w(node, "val").unwrap_or_default()),
     }
+}
+
+/// [MS-DOCX] `w15:footnoteColumns` of one `w:sectPr`. Inside
+/// `mc:AlternateContent` it takes the branch a consumer that understands
+/// WordprocessingML 2012 selects (Part 3 §10.2), as the body projector does.
+fn section_footnote_columns<'a, 'input>(
+    sect_pr: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let own = |parent: roxmltree::Node<'a, 'input>| {
+        parent.children().find(|node| {
+            node.is_element()
+                && node.tag_name().namespace() == Some(W15_NS)
+                && node.tag_name().name() == "footnoteColumns"
+        })
+    };
+    let understood = |namespace: &str| {
+        crate::document_projector::docx_understands_namespace(namespace) || namespace == W15_NS
+    };
+    own(sect_pr).or_else(|| {
+        sect_pr
+            .children()
+            .filter(|node| {
+                node.tag_name().namespace() == Some(ooxml_common::bounded_xml::MCE_NS)
+                    && node.tag_name().name() == "AlternateContent"
+            })
+            .find_map(|node| {
+                ooxml_common::mce::select_alternate_content(node, &understood).and_then(own)
+            })
+    })
 }
 
 /// §17.6.17–18: inspect one logical body block, in the same order as
@@ -38200,6 +38226,46 @@ mod streamed_body_equivalence_tests {
             let final_footnote = final_section.footnote.as_ref().unwrap();
             assert_eq!(final_footnote.format.as_deref(), Some("lowerLetter"));
             assert_eq!(final_footnote.restart.as_deref(), Some("eachSect"));
+        }
+    }
+
+    #[test]
+    fn mce_projection_keeps_the_section_footnote_columns() {
+        // w15 is not a namespace the parser understands in general, so both
+        // an Ignorable w15 element and a Choice requiring w15 would be dropped
+        // by MCE processing without the section-property exception.
+        let w15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+        let choice = r#"<mc:AlternateContent><mc:Choice Requires="w15"><w15:footnoteColumns w:val="1"/></mc:Choice><mc:Fallback/></mc:AlternateContent>"#;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w15="{w15}" mc:Ignorable="w15"><w:body>
+                <w:p><w:pPr><w:sectPr><w:cols w:num="2"/><w15:footnoteColumns w:val="2"/></w:sectPr></w:pPr></w:p>
+                <w:p><w:pPr><w:sectPr>{choice}</w:sectPr></w:pPr></w:p>
+                <w:p><w:pPr><w:sectPr><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
+                <w:p/>
+                <w:sectPr>{choice}</w:sectPr>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let data = build_docx(&xml);
+        for parser in [parse, parse_streamed] {
+            let document = parse_with(&data, parser);
+            let columns: Vec<_> = document
+                .note_layout_settings
+                .unwrap()
+                .section_note_numbering
+                .into_iter()
+                .map(|section| section.footnote_columns)
+                .collect();
+            assert_eq!(
+                columns,
+                [
+                    Some("2".to_string()),
+                    Some("1".to_string()),
+                    None,
+                    Some("1".to_string())
+                ]
+            );
         }
     }
 

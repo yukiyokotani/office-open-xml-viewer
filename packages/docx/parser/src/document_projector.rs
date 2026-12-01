@@ -928,8 +928,14 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             ));
         }
 
+        // The parser reads a section's w15:footnoteColumns ([MS-DOCX]), so an
+        // Ignorable w15 declaration does not drop that element.
+        let read_extension =
+            namespace == Some(crate::parser::W15_NS) && local_name == "footnoteColumns";
         if let Some(namespace) = namespace.filter(|namespace| {
-            attributes.scope.is_ignorable(namespace) && !docx_understands_namespace(namespace)
+            !read_extension
+                && attributes.scope.is_ignorable(namespace)
+                && !docx_understands_namespace(namespace)
         }) {
             if attributes.scope.processes_content(namespace, &local_name) {
                 bounded_xml::validate_mce_process_content_element(
@@ -1029,12 +1035,22 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         && matches!(local_name.as_str(), "footnotePr" | "endnotePr")
             )
         });
+        // A section's w15:footnoteColumns ([MS-DOCX]) is read by the parser,
+        // so a Choice of the section properties requiring w15 is understood.
+        let in_section_properties = self.frames.iter().rev().nth(1).is_some_and(|frame| {
+            matches!(
+                &frame.kind,
+                ProcessedElementKind::Retained { namespace, local_name, .. }
+                    if is_w_ns(namespace.as_deref()) && local_name == "sectPr"
+            )
+        });
         let classification = bounded_xml::classify_bounded_mce_choice_requires(
             choice,
             context,
             &|namespace| {
                 docx_understands_namespace(namespace)
                     || (in_note_properties && namespace == crate::xml_util::W14_NS)
+                    || (in_section_properties && namespace == crate::parser::W15_NS)
             },
             self.context_limit,
             "document",

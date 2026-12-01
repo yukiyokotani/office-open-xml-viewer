@@ -189,12 +189,15 @@ it('keeps a table whose own long footnote fits on its page with that note (#2384
 const longNote = (count: number) => Array.from({ length: count }, (_, i) => exactLine(run(`N${i + 1}`), 18)).join('');
 const longNoteText = (count: number) => Array.from({ length: count }, (_, i) => `N${i + 1}`).join('');
 const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
-function sectionAfterTail(incoming: string, incomingStart = 'nextPage', outgoing = '') {
+function sectionAfterTail(
+  incoming: string, incomingStart = 'nextPage', outgoing = '',
+  settings: string | undefined = mode15, nextRuns = run('Next'),
+) {
   const body = exactLine(run('A') + ref(1))
     + `<w:p><w:pPr><w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
-    + exactLine(run('Next'))
+    + exactLine(nextRuns)
     + `<w:sectPr xmlns:w15="${W15}"><w:type w:val="${incomingStart}"/>${a4Geometry}${incoming}</w:sectPr>`;
-  return parse(body, noteXml(1, longNote(120)), mode15);
+  return parse(body, noteXml(1, longNote(120)) + noteXml(2, exactLine(run('M'))), settings);
 }
 
 /** The earlier behaviour: the incoming section's first page takes the tail. */
@@ -233,6 +236,25 @@ it.each([
   { name: 'an evenPage section', outgoing: '', incoming: '', start: 'evenPage' },
 ])('keeps the waiting tail on the incoming page for $name', ({ outgoing, incoming, start }) => {
   expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
+});
+
+// Without a compatibility mode the notes of both sections use one page-wide
+// band, so the column change does not change the note layout.
+it('keeps the waiting tail on the incoming page when no compatibility mode is authored', () => {
+  expectIncomingPageTakesTail(render(sectionAfterTail('', 'nextPage', '', '')));
+});
+
+// The second case admits a new note beside the repeated reference, so the
+// incoming page is laid out again from its checkpoint.
+it.each([
+  { name: 'alone', refs: ref(1), own: [] },
+  { name: 'beside a new note', refs: ref(1) + ref(2), own: ['M'] },
+])('prints a drained note once when the incoming section refers to it again $name', ({ refs, own }) => {
+  const layout = render(sectionAfterTail('', 'nextPage', '', mode15, run('Next') + refs));
+  const next = bodyByPage(layout).findIndex(lines => lines.some(line => line.startsWith('Next')));
+  expect(next).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout).slice(next)).toEqual([own]);
 });
 
 // The drained tail pages do not scan the incoming body for page anchors, so
