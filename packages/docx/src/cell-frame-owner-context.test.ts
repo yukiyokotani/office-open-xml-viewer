@@ -343,6 +343,67 @@ const alignedHost = (yAlign: 'center' | 'bottom', childYPt: number) => table([
   pageChild(childYPt) + para('ANCH'),
 ], [GRID_PT / 2, GRID_PT / 2], CELL_TOP_PT, false);
 
+// word-header-footer-displayed-extent: Word cuts a tall header table between
+// rows; the library shows a straddling table's story whole. Page 400pt,
+// header distance 20: the page shows the lines ending within 160pt, so up to
+// page y 180.
+describe('a header table taller than the displayed extent', () => {
+  it('shows a table that straddles the cutoff whole, with the story unchanged', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
+    const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace('</w:tr></w:tbl>', '</w:tr>'
+      + rows.slice(1).map((text) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/></w:tcPr>${para(text)}</w:tc></w:tr>`).join('')
+      + '</w:tbl>');
+    const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl + para('AFTER') });
+    const shown = (text: string) => result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+      .some((run) => run.placement.text === text);
+    // LEAD 20..44, row k 44 + 24(k - 1) .. 44 + 24k: R6 straddles 180. Word
+    // cuts between rows (measured); the library shows the story whole.
+    expect(rows.filter(shown)).toEqual(rows);
+    expect(shown('AFTER')).toBe(true);
+    expect(placedOnce(result, 'R8').y).toBe(212);
+    expect(placedOnce(result, 'BODY').y).toBe(260);
+  });
+});
+
+// word-header-footer-displayed-extent cuts only stories of plain paragraphs
+// and tables; a story with frames, owner hosts or positioned nested tables is
+// unmeasured and stays whole, with the band solved as before the rule.
+describe('tall header and footer stories outside the measured shape', () => {
+  const lines = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => para(`${prefix}${index + 1}`)).join('');
+  const shown = (result: DocumentLayout, text: string) => result.pages
+    .flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+    .some((run) => run.placement.text === text);
+
+  it('renders a tall footer beside a page-anchored notBeside host near the footer', () => {
+    // Seven 24pt lines, 40pt after the last, host at page y 340-360.
+    const footer = lines('L', 6) + para('L7', '').replace(exact24,
+      `<w:spacing w:before="0" w:after="${40 * TW}" w:line="${24 * TW}" w:lineRule="exact"/>`)
+      + hostTable(1, { kind: 'page', yPt: 340 });
+    const { result } = layout({ body: para('BODY'), footer });
+    expect(shown(result, 'L1')).toBe(true);
+    expect(shown(result, 'L7')).toBe(true);
+  });
+
+  it('keeps a header with a positioned nested table whole, its child included', () => {
+    const tbl = table([lines('R', 4) + pageChild(300) + lines('S', 4)], [GRID_PT], 0, false);
+    const { result } = layout({ body: para('BODY'), header: tbl + para('AFTER') });
+    expect(shown(result, 'S4')).toBe(true);
+    expect(shown(result, 'AFTER')).toBe(true);
+    expect(placedOnce(result, 'CHILD')).toEqual({ x: 150, y: 300 });
+  });
+
+  it('keeps a header with a text-anchored frame whole', () => {
+    const { result } = layout({ body: para('BODY'), header: para('FR', framePr('around', 0)) + lines('L', 9) });
+    expect(shown(result, 'L9')).toBe(true);
+  });
+
+  it('keeps a header with a page-owned host whole', () => {
+    const { result } = layout({ body: para('BODY'), header: hostTable(1, { kind: 'page', yPt: 200 }) + lines('L', 9) });
+    expect(shown(result, 'L9')).toBe(true);
+  });
+});
+
 describe('a page-aligned header-root host whose extent depends on its page position', () => {
   // Six 24pt fillers from the 20pt header distance end at 164; FOLLOW, the
   // seventh line, is the first header line the host's exclusion can reach.
@@ -367,7 +428,8 @@ describe('a page-aligned header-root host whose extent depends on its page posit
     expect(placedOnce(result, 'ANCH')).toEqual({ x: 150, y: 200 });
     expect(placedOnce(result, 'F6')).toEqual({ x: 40, y: 140 });
     // notBeside: FOLLOW (164–188 meets 166–234) resumes on the first line
-    // clear of the host the page shows, at its bottom 234.
+    // clear of the host the page shows, at its bottom 234. A story holding a
+    // host is outside word-header-footer-displayed-extent, so it stays whole.
     expect(placedOnce(result, 'FOLLOW')).toEqual({ x: 40, y: 234 });
   });
 
