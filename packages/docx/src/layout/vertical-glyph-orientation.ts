@@ -20,6 +20,13 @@ export function eastAsianUprightPaintOps(
    * (turned) clusters from the line axis the upright glyphs are centred on. */
   sidewaysOffsetPt = 0,
 ): TextPlacement['paintOps'] {
+  // A run already planned by the vertical glyph planner (verticalGlyphFlow in
+  // line-breaker/segment-builder.ts: every upright frame outside stacked
+  // WordArt) carries the tbRl section's per-glyph orientation, vertical forms
+  // and placement; re-splitting it by cluster would discard them.
+  if (placement.paintOps.some((operation) => operation.glyphOrientation !== undefined)) {
+    return placement.paintOps;
+  }
   return placement.clusters.map((cluster) => {
     const text = placement.optionalHyphenGlyph ? placement.text : placement.text.slice(
       cluster.range.start - placement.range.start,

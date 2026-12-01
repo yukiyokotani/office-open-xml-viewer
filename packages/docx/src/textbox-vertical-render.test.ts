@@ -269,6 +269,21 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(NEAR(norm(lat!.angleDeg), 90), `Latin @${lat!.angleDeg}`).toBe(true);
   });
 
+  it('eaVert: punctuation and brackets take the vertical-section glyph plan', () => {
+    // ECMA-376 §20.1.10.83 eaVert sets East Asian text as a tbRl section does
+    // (§17.18.93): the same UAX #50 / vert routing chooses each glyph form.
+    // The mock canvas proves no `vert` feature, so the routing falls back to
+    // the Unicode vertical presentation forms.
+    const { ctx, glyphs } = makeMatrixCtx();
+    acquireAndPaintShapeTextBox(richTextbox([run('「経、。」（経）')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    const drawn = glyphs.map((g) => g.text).join('');
+    for (const form of ['\uFE41', '\uFE11', '\uFE12', '\uFE42', '\uFE35', '\uFE36']) {
+      expect(drawn, `vertical form U+${form.codePointAt(0)!.toString(16)}`).toContain(form);
+    }
+    for (const horizontal of ['、', '。', '「', '」', '（', '）']) expect(drawn).not.toContain(horizontal);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
   it.each([
     ['vert', (20 - 11) / 2 + 8.8],
     ['vert270', (20 - 11) / 2 + 8.8],
