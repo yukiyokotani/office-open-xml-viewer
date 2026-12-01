@@ -355,7 +355,7 @@ export interface TableIntrinsicWidths {
 
 export function contentResolutionIntrinsicWidths(input: TableColumnLayoutInput): TableIntrinsicWidths | null {
   if (input.contentResolution !== true) return null;
-  const resolved = contentResolutionColumns(input, requiredColumnCount(input));
+  const resolved = contentResolutionColumns(input, requiredColumnCount(input), false);
   if (!resolved) return null;
   // The nested table holds its content at least and, unconstrained, the
   // width it resolves to; a percentage of its container asks for nothing.
@@ -734,6 +734,7 @@ export function hasContentResolutionStructure(input: TableColumnLayoutInput): bo
 function contentResolutionColumns(
   input: TableColumnLayoutInput,
   columnCount: number,
+  oneLine: boolean,
 ): ContentResolutionColumns | null {
   if (input.contentResolution !== true) return null;
   const structure = contentResolutionStructure(input, columnCount);
@@ -786,8 +787,8 @@ function contentResolutionColumns(
   // span's minimum is placed, and each span reads the maxima that pass left,
   // so neither the order of the rows nor another span's share changes it.
   // Other tables, spans and columns are unmeasured and keep the minimum
-  // share alone.
-  if (input.contentResolutionSpanOneLine === true && input.tablePreferredWidthPt === null) {
+  // share alone; contentResolutionWidthsPt decides whether the share stands.
+  if (oneLine && input.contentResolutionSpanOneLine === true && input.tablePreferredWidthPt === null) {
     const placed = [...maximums];
     for (const cell of spans) {
       const start = cell.columnStart;
@@ -845,12 +846,39 @@ function interpolateToward(
 export function contentResolutionWidthsPt(
   input: TableColumnLayoutInput, columnCount = requiredColumnCount(input),
 ): number[] | null {
-  const columns = contentResolutionColumns(input, columnCount);
+  const columns = contentResolutionColumns(input, columnCount, false);
   if (!columns) return null;
+  // The one-line share of spans was measured only where the table takes
+  // its maxima unconstrained (docx-021). When the grown maxima would bind
+  // the ceiling, or meet a protected noWrap width, how Word fits them is
+  // unmeasured: the table keeps the resolution without the share.
+  if (input.contentResolutionSpanOneLine === true) {
+    const grown = contentResolutionColumns(input, columnCount, true);
+    if (grown && !grown.protectedColumns
+      && grown.maximums.some((width, column) => width > columns.maximums[column]! + EPSILON_PT)) {
+      const ceilingPt = contentResolutionCeilingPt(input);
+      const desiredPt = contentResolutionDesiredWidthPt(grown);
+      if (Number.isFinite(desiredPt) && desiredPt <= ceilingPt + EPSILON_PT
+        && grown.minimums.reduce((sum, width) => sum + width, 0) <= ceilingPt + EPSILON_PT) {
+        const widths = resolveContentResolutionColumns(input, grown, columnCount);
+        if (widths) return widths;
+      }
+    }
+  }
+  return resolveContentResolutionColumns(input, columns, columnCount);
+}
+
+function contentResolutionCeilingPt(input: TableColumnLayoutInput): number {
+  return input.availableWidthPt === null ? Infinity
+    : Math.max(0, finiteNonNegative(input.availableWidthPt) - finiteNonNegative(input.contentResolutionCeilingInsetPt));
+}
+
+function resolveContentResolutionColumns(
+  input: TableColumnLayoutInput, columns: ContentResolutionColumns, columnCount: number,
+): number[] | null {
   const { kinds, minimums, maximums, fractions } = columns;
   const minimumPt = minimums.reduce((sum, width) => sum + width, 0);
-  const ceilingPt = input.availableWidthPt === null ? Infinity
-    : Math.max(0, finiteNonNegative(input.availableWidthPt) - finiteNonNegative(input.contentResolutionCeilingInsetPt));
+  const ceilingPt = contentResolutionCeilingPt(input);
   const binds = minimumPt > ceilingPt + EPSILON_PT || (input.tablePreferredWidthPt === null
     && contentResolutionDesiredWidthPt(columns) > ceilingPt + EPSILON_PT);
   if (binds && input.contentResolutionCeilingEstablished === false) return null;

@@ -275,6 +275,28 @@ describe('AutoFit column widths from content and preferred widths', () => {
     expectWidths(columns(body)[which], expected);
   });
 
+  // The share was measured only where the table takes its maxima unbound.
+  // Where the grown maxima would bind the ceiling (mode 14 here), the table
+  // keeps the widths and row heights it has without the share.
+  const headingOf = (pt: number) => Array.from({ length: Math.round((pt - 1) / 5.25 / 4) }, () => 'aaa').join(' ');
+  const spanTwo = (text: string) => cell(text, null, '<w:gridSpan w:val="2"/>');
+  it.each<[string, string, number[], number[]]>([
+    ['overlapping headings that would bind the ceiling', table(AUTO, [150, 150, 150], [
+      spanTwo(headingOf(400)) + cell(TWO, 150),
+      cell(TWO, 150) + spanTwo(headingOf(290)),
+      cell(TWO, 150) + cell(TWO, 150) + cell(TWO, 150)]), [150, 150, 150], [21.5, 11, 11.5]],
+    ['a long heading beside a column without a width, centred', table(AUTO + '<w:jc w:val="center"/>', [100, 100, 50], [
+      spanTwo(headingOf(600)) + cell(TWO),
+      cell(TWO, 100) + cell(TWO, 100) + cell(TWO)]), [100, 100, 10.5], [42.5, 11.5]],
+    ['a long heading over a noWrap column', table(AUTO, [100, 100], [
+      spanTwo(headingOf(300)),
+      cell(TWO, 100, '<w:noWrap/>') + cell(TWO, 100)]), [100, 100], [21.5, 11.5]],
+  ])('keeps the widths without the one-line share: %s', (_name, body, widths, heights) => {
+    const laidOut = tableNode(body, 14);
+    expectWidths(laidOut.columnWidthsPt, widths);
+    expectWidths(laidOut.rows.map((row) => row.heightPt), heights);
+  });
+
   describe('nested tables', () => {
     const nested = (tableWidth: string, cells: readonly [string, Width?][], layout = '') =>
       table(tableWidth, [50, 50], [cells.map(([text, width]) => cell(text, width ?? null)).join('')], layout);

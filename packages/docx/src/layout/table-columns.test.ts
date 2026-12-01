@@ -330,10 +330,9 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
 });
 
 describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
-  // Two overlapping spans without preferred widths over dxa columns, at a
-  // binding ceiling: the one-line share runs after every span's minimum is
-  // placed, so the row order changes nothing and every column keeps its
-  // content.
+  // Two overlapping spans without preferred widths over dxa columns. Their
+  // one-line shares would bind the 390 pt ceiling, which is unmeasured, so
+  // the table keeps the resolution without them in either row order.
   const dxa = (value: number) => ({ kind: 'dxa' as const, value });
   const plain = (column: number) => ({ columnStart: column, columnSpan: 1,
     preferredWidth: dxa([90, 72, 120][column]!),
@@ -343,18 +342,17 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
   const narrow = { before: null, after: null, cells: [
     plain(0), { columnStart: 1, columnSpan: 2, preferredWidth: null, minContentWidthPt: 300, maxContentWidthPt: 300 }] };
   const plainRow = { before: null, after: null, cells: [plain(0), plain(1), plain(2)] };
-  const solve = (rows: TableColumnLayoutInput['rows']) => resolveTableColumnWidths(input({
+  const solve = (rows: TableColumnLayoutInput['rows'], oneLine: boolean) => resolveTableColumnWidths(input({
     layout: 'autofit', availableWidthPt: 390, gridWidthsPt: [90, 72, 120], rows: [plainRow, ...rows],
-    contentResolution: true, contentResolutionCeilingEstablished: true, contentResolutionSpanOneLine: true,
+    contentResolution: true, contentResolutionCeilingEstablished: true, contentResolutionSpanOneLine: oneLine,
   }));
 
-  it('resolves overlapping spans the same in either row order and keeps every minimum', () => {
-    const first = solve([wide, narrow]);
-    const second = solve([narrow, wide]);
-    first.forEach((width, column) => expect(width).toBeCloseTo(second[column]!, 8));
-    expect(first.reduce((sum, width) => sum + width, 0)).toBeCloseTo(390, 8);
-    expect(first[0]).toBeGreaterThanOrEqual(90);
-    expect(first[1]! + first[2]!).toBeGreaterThanOrEqual(300);
-    expect(first[2]).toBeGreaterThanOrEqual(120);
+  it('keeps the resolution without the share when it would bind, in either row order', () => {
+    const without = solve([wide, narrow], false);
+    for (const rows of [[wide, narrow], [narrow, wide]]) {
+      solve(rows, true).forEach((width, column) => expect(width).toBeCloseTo(without[column]!, 8));
+    }
+    expect(without[0]).toBeCloseTo(90, 8);
+    expect(without[1]! + without[2]!).toBeCloseTo(300, 8);
   });
 });
