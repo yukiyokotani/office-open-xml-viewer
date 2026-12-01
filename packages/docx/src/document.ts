@@ -2377,7 +2377,11 @@ export class DocxDocument {
    * except that `point` is the centre of `bounds` in physical page points.
    * `bounds` is the axis-aligned extent of the drawing's ink, or of an
    * inline picture's visible outline (turned as painted and clipped to its
-   * line); enclosing text-box or cell clips are not applied.
+   * line); enclosing text-box or cell clips are not applied. A picture its
+   * line clips away entirely paints nothing and is not listed. A DrawingML
+   * group is one drawing and so one context (its bounds, and the MIME type of
+   * its first picture), as getElementContextAt reports it; its members are
+   * not listed separately.
    *
    * Options and their defaults are those of getElementContextAt: the active
    * layout view unless `currentDate` / `showTrackedChanges` override it, and

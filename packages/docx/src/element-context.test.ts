@@ -240,6 +240,74 @@ describe('DOCX element context', () => {
     expect(hitTestDocxElementContext(layout, 0, context.point, registry)?.bounds).toEqual(context.bounds);
   });
 
+  it('skips a picture its line clips away entirely, as hit testing does, keeping elementIndex', () => {
+    // A picture raised above an exact line: the line band (relative 70..82
+    // from bounds.yPt) misses the whole 60 pt picture, so nothing paints.
+    const hidden = inlineImageParagraph('hidden', source([0]), 'image:1', bounds, 0, undefined, {
+      lineClip: { topPt: 70, bottomPt: 82 },
+    });
+    const visible = inlineImageParagraph('visible', source([1]), 'image:1',
+      { xPt: 10, yPt: 200, widthPt: 100, heightPt: 60 }, 0);
+    const layout = layoutFor([]);
+    Object.assign(layout.pages[0], {
+      layers: buildPageLayers([{ layer: 'body', node: hidden }, { layer: 'body', node: visible }]),
+      readingOrder: [hidden.id, visible.id],
+    });
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const contexts = collectDocxElementContexts(layout, 0, registry);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]).toMatchObject({ elementIndex: 1, source: { path: [1, 0] } });
+    expect(hitTestDocxElementContext(layout, 0, contexts[0].point, registry)).toEqual(contexts[0]);
+    expect(hitTestDocxElementContext(layout, 0, { xPt: 60, yPt: 50 }, registry)).toBeNull();
+  });
+
+  it('resolves picture MIME types by key, without scanning the registry', () => {
+    const layout = layoutFor([drawing('a', 0, 'image', 'image:1', 1), drawing('b', 1, 'image', 'image:1', 2)]);
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const keyedOnly = new Proxy(registry, {
+      get(target, property, receiver) {
+        if (property === 'descriptors') throw new Error('element context must not scan the registry');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    expect(collectDocxElementContexts(layout, 0, keyedOnly).map(({ mimeType }) => mimeType))
+      .toEqual(['image/png', 'image/png']);
+  });
+
+  it('stops reading text-box placements at the text budget and keeps line breaks', () => {
+    const shapeDrawing: DrawingLayout = {
+      ...drawing('shape', 0, 'image', 'image:1', 1),
+      commands: [{ kind: 'fill-rect', rect: bounds, fill: '#000' }],
+      textBoxIds: ['box'],
+    };
+    const text = (value: string) => ({ kind: 'text', range: { start: 0, end: 1 }, text: value });
+    const unread = {
+      kind: 'text', range: { start: 0, end: 1 },
+      get text(): string { throw new Error('read past the text budget'); },
+    };
+    const line = (placements: unknown[]) => ({
+      range: { start: 0, end: 1 }, bounds, baselinePt: 30, advancePt: 20, placements,
+    });
+    const story = { ...paragraph([]), id: 'story', lines: [
+      line([text('ab'), text('cd')]), line([text('ef'), unread]),
+    ] } as unknown as ParagraphLayout;
+    const layout = layoutFor([shapeDrawing]);
+    const root = layout.pages[0].layers.roots[0].node as ParagraphLayout;
+    Object.assign(root, { textBoxes: [textBox('box', story)] });
+    Object.assign(layout.pages[0], { layers: buildPageLayers([{ layer: 'body', node: root }]) });
+    const registry = createPaintResourceRegistry([]);
+    expect(collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: 6 })[0])
+      .toMatchObject({ elementType: 'shape', text: 'abcd\ne', truncated: true });
+    expect(collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: 4 })[0])
+      .toMatchObject({ text: 'abcd', truncated: true });
+  });
+
   it('uses retained page paint order and returns bounded chart context', () => {
     const image = drawing('image', 0, 'image', 'image:1', 1);
     const topChart = drawing('chart', 1, 'chart', 'chart:1', 2);

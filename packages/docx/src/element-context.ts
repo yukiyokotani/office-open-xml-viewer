@@ -45,16 +45,23 @@ export interface SelectedDocxElementContextOptions extends DocxElementContextOpt
 export const MAX_DOCX_ELEMENT_TEXT_CHARACTERS = MAX_CHART_CONTEXT_TEXT_CHARACTERS;
 const DEFAULT_DOCX_ELEMENT_TEXT_CHARACTERS = 16_384;
 
-function boundedText(parts: Iterable<string>, maxTextCharacters: number): {
+/** One piece of element text; `beginsPart` starts a new line or text item,
+ * joined to the previous part by a newline. */
+interface TextPiece {
+  readonly text: string;
+  readonly beginsPart: boolean;
+}
+
+function boundedText(pieces: Iterable<TextPiece>, maxTextCharacters: number): {
   readonly text?: string;
   readonly truncated: boolean;
 } {
   const chunks: string[] = [];
   let length = 0;
   let truncated = false;
-  for (const value of parts) {
+  for (const { text: value, beginsPart } of pieces) {
     if (value.length === 0) continue;
-    if (length > 0) {
+    if (beginsPart && length > 0) {
       if (length >= maxTextCharacters) { truncated = true; break; }
       chunks.push('\n');
       length++;
@@ -68,12 +75,17 @@ function boundedText(parts: Iterable<string>, maxTextCharacters: number): {
   return { ...(text.length === 0 ? {} : { text }), truncated };
 }
 
-function* nodeText(node: DeepReadonly<PaintNode>): Iterable<string> {
+function* nodeText(node: DeepReadonly<PaintNode>): Iterable<TextPiece> {
   if (node.kind === 'paragraph') {
+    // Placement by placement, so the text budget stops reading a long line
+    // instead of joining it first; a line's first text begins a part.
     for (const line of node.lines) {
-      const text = line.placements.flatMap((placement) =>
-        placement.kind === 'text' && !placement.optionalHyphenGlyph ? [placement.text] : []).join('');
-      if (text) yield text;
+      let beginsPart = true;
+      for (const placement of line.placements) {
+        if (placement.kind !== 'text' || placement.optionalHyphenGlyph || !placement.text) continue;
+        yield { text: placement.text, beginsPart };
+        beginsPart = false;
+      }
     }
     return;
   }
@@ -96,9 +108,9 @@ function* nodeText(node: DeepReadonly<PaintNode>): Iterable<string> {
   }
 }
 
-function* shapeTextParts(geometry: DrawingGeometry): Iterable<string> {
+function* shapeTextParts(geometry: DrawingGeometry): Iterable<TextPiece> {
   for (const command of geometry.drawing.commands) {
-    if (command.kind === 'text' || command.kind === 'watermark-text') yield command.text;
+    if (command.kind === 'text' || command.kind === 'watermark-text') yield { text: command.text, beginsPart: true };
   }
   for (const textBox of geometry.textBoxes) yield* nodeText(textBox);
 }
@@ -253,10 +265,10 @@ function contextForElement(
     const resourceKey = 'drawing' in geometry
       ? resourceCommand(geometry.drawing, 'image')!.resourceKey
       : geometry.placement.resourceKey;
-    const descriptor = registry.descriptors.find((candidate) =>
-      candidate.resourceKey === resourceKey && candidate.kind === 'image' &&
-      'mimeType' in candidate);
-    if (!descriptor) throw new Error(`Unknown image paint resource: ${resourceKey}`);
+    // Keyed lookup: a page enumeration resolves every picture, so a scan of
+    // the registry per picture would cost pictures x resources.
+    const descriptor: object = registry.resolve(resourceKey, 'image');
+    if (!('mimeType' in descriptor)) throw new Error(`Unknown image paint resource: ${resourceKey}`);
     mimeType = (descriptor as { readonly mimeType: string }).mimeType;
   } else {
     const bounded = boundedText(shapeTextParts(geometry as DrawingGeometry), maxTextCharacters);
@@ -322,6 +334,10 @@ export function collectDocxElementContexts(
 ): DocxElementContext[] {
   const maxTextCharacters = normalizedMax(options.maxTextCharacters);
   return elementGeometryForPage(layout, pageIndex).flatMap((geometry, index) => {
+    // A picture its line clip removes entirely paints nothing and hit testing
+    // never reaches it (containsElement); skip it, keeping the geometry index
+    // as elementIndex so the other contexts match hit testing.
+    if (!('drawing' in geometry) && resourcePlacementOutline(geometry.placement).length <= 2) return [];
     const bounds = mappedBounds(geometry);
     const point = {
       xPt: bounds.xPt + bounds.widthPt / 2,

@@ -1645,6 +1645,14 @@ export class PptxPresentation {
    * that grid only for slides this instance has rendered, so collected table
    * extents do not depend on what was rendered. Collection does not paint.
    *
+   * Equation recovery is the one place where this differs from paint. When
+   * an equation fails to convert at render time, the render paints the
+   * branch's preview shapes in place of the authored shapes of that branch.
+   * Whether that happens depends on the render's math conversion, which
+   * collection does not run. Collection lists the authored shapes, which are
+   * the elements getElementContextAt hits while the preview is shown, not
+   * the preview's own shapes.
+   *
    * `maxTextCharacters` bounds the text of each context as in
    * getElementContextAt; pass a small value when only geometry is needed, as
    * the text of every shape, table and chart is returned. Main-thread and

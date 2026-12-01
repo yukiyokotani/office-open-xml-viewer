@@ -206,6 +206,17 @@ describe('collectPptxSlideElementContexts', () => {
     expect(contexts[2]).toEqual(hitTestPptxSlideContext(0, target, contexts[2].point));
   });
 
+  it('lists the authored equation branch, never its recovery preview, as hit testing does', () => {
+    // A render paints `preview` in place of all three authored shapes only
+    // when the equation fails to convert; collection does not convert math.
+    const preview = shape({ id: '90', name: 'Preview' });
+    const equation = shape({ id: '2', mathFallback: { before: 1, after: 1, elements: [preview] } });
+    const target = slide([shape({ id: '1' }), equation, shape({ id: '3' })]);
+    const contexts = collectPptxSlideElementContexts(0, target);
+    expect(contexts.map(({ shapeId }) => shapeId)).toEqual(['1', '2', '3']);
+    expect(contexts[2]).toEqual(hitTestPptxSlideContext(0, target, contexts[2].point));
+  });
+
   it('bounds the text of every context and returns detached results', () => {
     const target = slide([shape({ textBody: titled('\ud83d\ude00x') }), shape({ textBody: titled('abc') })]);
     const contexts = collectPptxSlideElementContexts(0, target, { maxTextCharacters: 1 });

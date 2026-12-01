@@ -305,7 +305,10 @@ export function hitTestPptxSlideContext(
  * hit testing walks backward), including overlapping and fully covered ones.
  * Group children are separate elements, as the parser flattens groups and as
  * hit testing reports them. `point` is the centre of the authored frame, which
- * rotation and flips leave in place. */
+ * rotation and flips leave in place. An equation recovery preview, which a
+ * render paints in place of an authored branch only after a runtime math
+ * conversion failure, is not listed: like hit testing, collection reads the
+ * authored elements (PptxPresentation.collectSlideElements). */
 export function collectPptxSlideElementContexts(
   slideIndex: number,
   slide: Slide,
