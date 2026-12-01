@@ -4140,6 +4140,9 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
   // hosts, positioned nested tables, wrap exclusions, a band-dependent
   // story) is shown whole, as before the rule, so its band is solved from
   // exactly the same inputs.
+  // A story that fits (its whole advance within the extent) is never cut:
+  // return before the eligibility walk over table descendants.
+  if (story.advancePt <= extentPt + 1e-6) return story;
   if (story.bandDependent || story.pagePlacedFrames || !story.blocks.every(plainStoryBlock)) return story;
   const topPt = story.flowBounds.yPt;
   const limitPt = topPt + extentPt;
