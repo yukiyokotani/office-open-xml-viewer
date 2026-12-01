@@ -42,6 +42,7 @@ function renderCell(column: number, spacing = 0, firstIndent = indent) {
   const retained = acquireRetainedTable(table, { widthsPt: [column] }, column, { yPt: 0 },
     { story: 'body', storyInstance: 'body', path: [0] }, {
       layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
       tableFormat: () => format,
       resolveColumns: () => ({ widthsPt: [] }),
       createCellState: (state) => state,

@@ -40,6 +40,8 @@ export interface TableCellBlockAcquisitionDependencies<State> {
     acquireNestedCellBlocks: AcquireNestedCellBlocks<State>,
   ): FlowFragment;
   advanceState(state: State, advancePt: number): void;
+  /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
+  splitsChangedBorderBox(state: State): boolean;
 }
 
 export interface AcquireTableCellBlocksInput<State> {
@@ -242,6 +244,8 @@ export function acquireTableCellBlocks<State>(
           paragraph,
           nextElement?.type === 'paragraph'
             ? nextElement : null,
+          false,
+          dependencies.splitsChangedBorderBox(cellState),
         ),
       );
       blocks.push(block);

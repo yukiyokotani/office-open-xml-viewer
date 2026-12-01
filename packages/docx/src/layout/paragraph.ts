@@ -131,6 +131,7 @@ import {
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
+  paragraphBorderHangingOutsetPt,
   paragraphBorderStrokeOutsetPt,
   topBorderExtentPt,
   wordParagraphWaveBorder,
@@ -3312,10 +3313,9 @@ function paragraphDecorationBox(
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
-  if (paragraph.indentFirst < 0) {
-    if (paragraph.bidi) rightPt -= paragraph.indentFirst;
-    else leftPt += paragraph.indentFirst;
-  }
+  const hangingOutset = paragraphBorderHangingOutsetPt(paragraph);
+  leftPt -= hangingOutset.leftPt;
+  rightPt += hangingOutset.rightPt;
   for (const placement of lines.flatMap((line) => line.placements)) {
     const marker = placement.kind === 'text' && placement.role === 'numbering-marker'
       || placement.kind === 'resource' && placement.resourceKind === 'picture-bullet';

@@ -125,7 +125,10 @@ const bodyFrameGroups = new WeakMap<ParagraphLayoutSource, BodyFrameGroup>();
 const bodyParagraphBorderEdges = new WeakMap<ParagraphLayoutSource, ParagraphBorderEdges>();
 
 /** Prepare body identity/adjacency metadata independently of layout services. */
-export function prepareBodyFrameMetadata(body: readonly (BodyElement | LayoutStoryBlock)[]): void {
+export function prepareBodyFrameMetadata(
+  body: readonly (BodyElement | LayoutStoryBlock)[],
+  splitChangedBorderBox: boolean,
+): void {
   const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body);
   for (let index = 0; index < body.length; index += 1) {
     const element = body[index]!;
@@ -151,6 +154,8 @@ export function prepareBodyFrameMetadata(body: readonly (BodyElement | LayoutSto
       previous?.type === 'paragraph' ? previous : null,
       element,
       next?.type === 'paragraph' ? next : null,
+      false,
+      splitChangedBorderBox,
     ));
   }
 }

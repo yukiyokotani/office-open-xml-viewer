@@ -197,7 +197,7 @@ export function createProductionBodyLayoutRuntime(
   resolvedLocalFonts: Readonly<Record<string, ResolvedFontMetric>>,
   cjkFallback?: CjkLang,
 ) {
-  prepareBodyFrameMetadata(source.blocks.body);
+  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange);
   const model = source.acquisition;
   const bodyAcquisitionInputProjections = model.acquisitionInputs;
   const effectiveTablePositioning = model.effectiveTablePositioning;
@@ -301,6 +301,10 @@ function buildMeasureState(
     layoutServices: effectiveLayoutServices,
     retainedTableAcquisition: {
       layoutServices: (state) => state.layoutServices,
+      // Measured in the main body only: cells of a header, footer, note or
+      // text-box table keep the group.
+      splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
+        && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -1351,6 +1355,8 @@ function layoutBodyStory(
         );
       }
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
+      // A detached story (header, footer, note, text box) keeps the
+      // §17.3.1.24 group: the changed-box split is main-body policy.
       const borderEdges = resolveParagraphBorderEdges(previous, paragraph, next);
       const topBorder = paragraphContextWithTopBorder(
         context,
