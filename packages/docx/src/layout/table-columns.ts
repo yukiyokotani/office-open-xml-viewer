@@ -778,19 +778,27 @@ function contentResolutionColumns(
         maximums[column] = Math.max(maximums[column]!, minimums[column]!);
       }
     }
-    // Without a dxa preferred width, the span's content on one line beyond
-    // the maxima of its columns is shared by those maxima, as a column
-    // without a preferred width takes its one-line content. With one, the
-    // preferred width stands in for that content, as in a column.
-    if (cell.preferredWidth?.kind !== 'dxa') {
+  }
+  // The measured one-line share (docx-021): in a top-level table without a
+  // preferred table width, a span without a dxa preferred width over
+  // columns that all have one asks for its content on one line; what passes
+  // the maxima of its columns is shared by those maxima. It runs once every
+  // span's minimum is placed, and each span reads the maxima that pass left,
+  // so neither the order of the rows nor another span's share changes it.
+  // Other tables, spans and columns are unmeasured and keep the minimum
+  // share alone.
+  if (input.contentResolutionSpanOneLine === true && input.tablePreferredWidthPt === null) {
+    const placed = [...maximums];
+    for (const cell of spans) {
+      const start = cell.columnStart;
+      const end = start + cell.columnSpan;
+      if (cell.preferredWidth?.kind === 'dxa') continue;
+      if (!kinds.slice(start, end).every((kind) => kind === 'dxa')) continue;
       const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
-      const maximumPt = spanSum(maximums, start, cell.columnSpan);
-      if (oneLinePt > maximumPt + EPSILON_PT) {
-        for (let column = start; column < end; column += 1) {
-          maximums[column] = maximumPt > EPSILON_PT
-            ? oneLinePt * maximums[column]! / maximumPt
-            : oneLinePt / cell.columnSpan;
-        }
+      const maximumPt = spanSum(placed, start, cell.columnSpan);
+      if (oneLinePt <= maximumPt + EPSILON_PT || maximumPt <= EPSILON_PT) continue;
+      for (let column = start; column < end; column += 1) {
+        maximums[column] = Math.max(maximums[column]!, oneLinePt * placed[column]! / maximumPt);
       }
     }
   }

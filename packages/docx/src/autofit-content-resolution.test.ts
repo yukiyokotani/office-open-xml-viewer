@@ -258,14 +258,21 @@ describe('AutoFit column widths from content and preferred widths', () => {
     expectWidths(columns(body).outer, [38.72, 38.72, 86.31]);
   });
 
-  // Not measured: columns without tcW take the same share, by the one-line
-  // content that is their M (22 and 32.5 pt under a 163.75 pt heading).
-  it('shares a spanning cell’s one-line content over columns without widths by maximum', () => {
-    const body = table(AUTO, [72, 108], [
-      cell('aaa bbb ccc ddd eee fff ggg hhh', null, '<w:gridSpan w:val="2"/>'),
-      cell('aaaa', null) + cell('aaaaaa', null),
-    ]);
-    expectWidths(columns(body).outer, [66.1, 97.65]);
+  // Outside that measured shape a span keeps the minimum share alone: the
+  // widths are those before the one-line share existed.
+  const HEADING = 'aaa bbb ccc ddd eee fff ggg hhh';
+  const spanThree = cell(HEADING, null, '<w:gridSpan w:val="3"/>');
+  const dxaRow = cell(TWO, 24) + cell(TWO, 24) + cell(word(53.5), 24);
+  it.each<[string, string, 'outer' | 'nested', number[]]>([
+    ['over columns without widths', table(AUTO, [72, 108], [
+      cell(HEADING, null, '<w:gridSpan w:val="2"/>'), cell('aaaa') + cell('aaaaaa')]), 'outer', [22, 32.5]],
+    ['over a column with a width and one without', table(AUTO, [72, 108], [
+      cell(HEADING, null, '<w:gridSpan w:val="2"/>'), cell(TWO, 24) + cell('aaaaaa')]), 'outer', [24, 32.5]],
+    ['in a table with a preferred width', table(dxa(150), [60, 72, 108], [spanThree, dxaRow]), 'outer', [35.47, 35.47, 79.06]],
+    ['in a nested table', table(AUTO, [300], [cell('', null, '', table(AUTO, [60, 72, 108], [spanThree, dxaRow]))]),
+      'nested', [24, 24, 53.5]],
+  ])('keeps a spanning cell’s one-line content out of the widths %s', (_name, body, which, expected) => {
+    expectWidths(columns(body)[which], expected);
   });
 
   describe('nested tables', () => {
