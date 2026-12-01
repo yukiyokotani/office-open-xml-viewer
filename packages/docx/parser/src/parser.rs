@@ -6190,6 +6190,25 @@ impl BodyParseCursor {
                     &mut self.field,
                     &mut child_diagnostics,
                 );
+                // Only breaks authored in this paragraph end lines, before
+                // REF synthesis copies a bookmarked break into a field result.
+                // Unmeasured containers keep the ignored break: a framed
+                // paragraph (§17.18.4 ignores page breaks in frames), table
+                // cells and text boxes, which are not parsed through this path.
+                if self.flow
+                    == (StoryFlow::Fixed {
+                        breaks_end_lines: true,
+                    })
+                    && result.frame_pr.is_none()
+                {
+                    for run in &mut result.runs {
+                        if let DocRun::Break { break_type } = run {
+                            if matches!(break_type, BreakType::Page | BreakType::Column) {
+                                *break_type = BreakType::Line;
+                            }
+                        }
+                    }
+                }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
                 let split_pg_break_and_para_mark = match self.flow {
                     StoryFlow::MainBody {
@@ -6197,21 +6216,8 @@ impl BodyParseCursor {
                     } => split_pg_break_and_para_mark,
                     // See StoryFlow: the paragraph stays whole, its page and
                     // column breaks inline, and a paragraph sectPr is ignored.
-                    StoryFlow::Fixed { breaks_end_lines } => {
+                    StoryFlow::Fixed { .. } => {
                         remove_rendered_page_hints(&mut result);
-                        // Unmeasured containers keep the ignored break: a
-                        // framed paragraph (§17.18.4 ignores page breaks in
-                        // frames), table cells and text boxes, which are not
-                        // parsed through this block path.
-                        if breaks_end_lines && result.frame_pr.is_none() {
-                            for run in &mut result.runs {
-                                if let DocRun::Break { break_type } = run {
-                                    if matches!(break_type, BreakType::Page | BreakType::Column) {
-                                        *break_type = BreakType::Line;
-                                    }
-                                }
-                            }
-                        }
                         output.push(BodyElement::Paragraph(Box::new(result)));
                         return Self::commit_block(
                             output,

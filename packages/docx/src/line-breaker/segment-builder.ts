@@ -56,7 +56,7 @@ import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
-  findNearbyFontSize,
+  nearbyFontSizeLookup,
   formatNoteNumber,
   hasCJKBreakOpportunity,
   isRtlBidiLang,
@@ -2576,6 +2576,7 @@ function appendRunsToSegments(
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
+  const nearbyFontSize = nearbyFontSizeLookup(runs);
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
     const sequence = sequences.get(runIndex);
@@ -2826,7 +2827,7 @@ function appendRunsToSegments(
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
         // Determine font size for the line break height from surrounding text runs
-        const fontSize = findNearbyFontSize(runs, runs.indexOf(run));
+        const fontSize = nearbyFontSize(runIndex);
         segs.push({ lineBreak: true, fontSize, measuredWidth: 0 });
       }
       // page/column breaks handled at the document level (splitPages)
@@ -2848,7 +2849,7 @@ function appendRunsToSegments(
     } else if (run.type === 'math') {
       // The parser resolves the paragraph font size; fall back to a nearby run only
       // if it is somehow absent.
-      const fontSize = run.fontSize || findNearbyFontSize(runs, runs.indexOf(run));
+      const fontSize = run.fontSize || nearbyFontSize(runIndex);
       const resourceKey = 'resourceKey' in run ? run.resourceKey : undefined;
       if (environment.layoutServices && !resourceKey) {
         throw new Error('Service-backed math layout requires a normalized structural resource key');
@@ -2875,7 +2876,7 @@ function appendRunsToSegments(
       // the paragraph's tab stops) and fills the gap with the run's leader.
       segs.push({
         isTab: true,
-        fontSize: run.fontSize || findNearbyFontSize(runs, runs.indexOf(run)),
+        fontSize: run.fontSize || nearbyFontSize(runIndex),
         measuredWidth: 0,
         leader: run.leader,
         ptab: { alignment: run.alignment, relativeTo: run.relativeTo },

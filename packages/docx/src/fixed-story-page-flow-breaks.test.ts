@@ -241,3 +241,38 @@ describe('page and column breaks in a header or footnote paragraph', () => {
     expect(top(result, 'N2') - top(result, 'N1')).toBeCloseTo(24, 3);
   });
 });
+
+// A REF field (§17.16.5.51) copies a bookmarked leading page break into its
+// result. Only breaks authored in the unframed header paragraph end lines; a
+// copy of a break from a framed paragraph stays an ignored page break.
+it('keeps a page break that REF synthesis copies from a framed header paragraph', () => {
+  const run = (inner: string) => `<w:r>${inner}</w:r>`;
+  const header = '<w:p><w:pPr><w:framePr w:w="2000" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/></w:pPr>'
+    + `<w:bookmarkStart w:id="0" w:name="B"/>${run('<w:br w:type="page"/>')}</w:p>`
+    + `<w:p>${run('<w:t>T</w:t>')}<w:bookmarkEnd w:id="0"/></w:p>`
+    + `<w:p>${run('<w:fldChar w:fldCharType="begin"/>')}${run('<w:instrText xml:space="preserve"> REF B </w:instrText>')}`
+    + `${run('<w:fldChar w:fldCharType="separate"/>')}${run('<w:t>T</w:t>')}${run('<w:fldChar w:fldCharType="end"/>')}</w:p>`;
+  const paragraphs = (parse({ body: para('A'), header }).headers.default?.body ?? [])
+    .filter((block) => block.type === 'paragraph') as unknown as ReadonlyArray<{
+      runs: ReadonlyArray<{ type: string; breakType?: string }>;
+    }>;
+  const breaks = paragraphs.map((paragraph) => paragraph.runs
+    .filter((entry) => entry.type === 'break').map((entry) => entry.breakType));
+  expect(breaks).toEqual([['page'], [], ['page']]);
+});
+
+// The line height of a break comes from the nearest text run; a paragraph of
+// many consecutive breaks must lay out in linear time.
+it('lays out a header paragraph of many consecutive breaks in linear time', () => {
+  const header = (count: number) => `<w:p><w:r><w:t>H</w:t>${'<w:br/>'.repeat(count)}</w:r></w:p>`;
+  const time = (count: number) => {
+    const start = performance.now();
+    layout({ body: para('A'), header: header(count) });
+    return performance.now() - start;
+  };
+  time(2000);
+  const small = Math.max(time(4000), 1);
+  const large = time(16000);
+  // Quadrupling the breaks costs about 4x when linear and 16x when quadratic.
+  expect(large / small).toBeLessThan(10);
+});
