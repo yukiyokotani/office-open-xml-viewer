@@ -49,6 +49,9 @@ it('paginates the neutral zero-width document default like ordinary body text', 
   const actual = pageText(neutralFrame);
   expect(actual).toHaveLength(ordinary.length);
   expect(actual).toEqual(ordinary);
+  // The bare spelling of the same frame (public corpus docx-083): every
+  // positioning attribute omitted rather than written as its neutral value.
+  expect(pageText('<w:framePr w:w="0" w:h="0"/>')).toEqual(ordinary);
 });
 
 it('retains defaults that size or position a frame, and lets direct frame properties inherit', () => {
@@ -61,6 +64,9 @@ it('retains defaults that size or position a frame, and lets direct frame proper
   expect(firstFrame(neutralFrame.replace('w:h="0"', 'w:h="720"'))?.h).toBe(36);
   expect(firstFrame(neutralFrame.replace('w:xAlign="left"', 'w:xAlign="right"'))?.xAlign).toBe('right');
   expect(firstFrame('', neutralFrame)?.w).toBe(0);
+  expect(firstFrame('<w:framePr w:w="0" w:h="0" w:x="720"/>')?.x).toBe(36);
+  expect(firstFrame('<w:framePr w:w="0" w:h="0" w:vAnchor="page"/>')?.vAnchor).toBe('page');
+  expect(firstFrame('<w:framePr w:w="0" w:h="0" w:yAlign="center"/>')?.yAlign).toBe('center');
   expect(firstFrame(neutralFrame, '<w:framePr w:w="720"/>')).toMatchObject({
     w: 36, vAnchor: 'margin', xAlign: 'left', y: 0,
   });

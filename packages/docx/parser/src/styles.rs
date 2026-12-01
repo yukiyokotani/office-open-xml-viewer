@@ -389,14 +389,20 @@ impl FramePrFacts {
     /// produced an actual frame. ECMA-376 §17.3.1.11 makes omitted widths
     /// automatic; the observed exception is scoped to an explicit zero in
     /// §17.7.5.3 document defaults, without other sizing or positioning intent.
+    /// Positioning intent is judged per attribute, so the bare spelling
+    /// `<w:framePr w:w="0" w:h="0"/>` (no anchor, alignment or offset) is
+    /// inert too; Word's PDFs of public corpus docx-083 lay it out as
+    /// ordinary body text. Any authored offset, alignment other than left,
+    /// or anchor other than the margin keeps the frame.
     fn matches_inert_document_default(&self) -> bool {
         self.h.unwrap_or(0.0) == 0.0
             && self.h_space.unwrap_or(0.0) == 0.0
             && self.v_space.unwrap_or(0.0) == 0.0
             && matches!(self.h_anchor.as_deref(), None | Some("text"))
-            && self.v_anchor.as_deref() == Some("margin")
-            && self.x_align.as_deref() == Some("left")
-            && self.y == Some(0.0)
+            && matches!(self.v_anchor.as_deref(), None | Some("margin"))
+            && matches!(self.x_align.as_deref(), None | Some("left"))
+            && self.x.unwrap_or(0.0) == 0.0
+            && self.y.unwrap_or(0.0) == 0.0
             && self.y_align.is_none()
             && matches!(self.wrap.as_deref(), None | Some("around"))
             && matches!(self.drop_cap.as_deref(), None | Some("none"))
