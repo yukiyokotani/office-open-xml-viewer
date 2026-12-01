@@ -302,12 +302,15 @@ describe('canonical body producer', () => {
   // the column region starts at the page's body top. A two-column region that
   // a continuous section opens below one-column text keeps the space before
   // of the paragraph that overflow moves into column 2, for a text paragraph,
-  // an empty mark and a keep-with-next set alike.
+  // an empty mark and a keep-with-next set alike. The keep-with-next heading
+  // fits column 1 on its own (16 of the 20pt left); only with its 15pt
+  // successor does the set overflow, so the keep-set relocation moves both.
   it.each([
     { kind: 'text paragraph', inkless: false, keepNext: false },
     { kind: 'empty mark', inkless: true, keepNext: false },
     { kind: 'keep-with-next set', inkless: false, keepNext: true },
   ])('keeps column-top spacing of a $kind in a region opened below page content', ({ inkless, keepNext }) => {
+    const heightOf = (index: number) => (keepNext && index === 5 ? 10 : 15);
     const twoColumnSection: SectionLayoutContext = {
       ...section,
       columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
@@ -320,23 +323,27 @@ describe('canonical body producer', () => {
         hasPaginationFields: false,
         measureParagraph: ({ input, location, suppressSpaceBefore }) => {
           const beforePt = input.source.path[0] === 5 && !suppressSpaceBefore ? 6 : 0;
-          const retained = paragraph(`p${input.source.path[0]}`, input.source, 15);
+          const heightPt = heightOf(input.source.path[0]!);
+          const retained = paragraph(`p${input.source.path[0]}`, input.source, heightPt);
           return {
             layout: {
               ...retained,
               flowBounds: { ...retained.flowBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
               inkBounds: { ...retained.inkBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
               spacing: { beforePt, afterPt: 0 },
-              advancePt: 15 + beforePt,
+              advancePt: heightPt + beforePt,
             },
-            blockExtentPt: 15 + beforePt,
+            blockExtentPt: heightPt + beforePt,
             fragmentation: { kind: 'indivisible' },
           };
         },
         measureTable: () => { throw new Error('unused'); },
         measureStoryExtent: () => 0,
         measureFootnoteReserve: () => 0,
-        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureFollowingBlock: ({ input }) => {
+          const extentPt = input.source.path[0] === 6 ? heightOf(6) : 0;
+          return { fullExtentPt: extentPt, leadContentExtentPt: extentPt };
+        },
         measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
         resetPageAcquisition: () => undefined,
         moveAcquisitionCursor: () => undefined,
@@ -371,16 +378,17 @@ describe('canonical body producer', () => {
       },
     });
     // The one-column paragraph 0 takes 10..25pt, so the two-column region
-    // starts at 25pt. Column 1 holds four 15pt paragraphs (60 of 65pt);
-    // paragraph 5 needs 21pt and overflows to column 2.
+    // starts at 25pt. Column 1 holds four 15pt paragraphs (60 of 65pt) and
+    // paragraph 5 needs 21pt; or, for the keep set, three (45pt), and the
+    // 16pt heading with its 15pt successor needs 31 of the 20pt left.
     const layout = paginateBody({
       source: { story: 'body', storyInstance: 'body', path: [] },
       initialSection: owner('section:intro', section, 'nextPage'),
       sequence: [
         block(0),
         { kind: 'begin-section', source: source(8), section: owner('section:columns', twoColumnSection, 'continuous') },
-        block(1), block(2), block(3), block(4), block(5),
-        ...(keepNext ? [block(6)] : []),
+        block(1), block(2), block(3),
+        ...(keepNext ? [block(5), block(6)] : [block(4), block(5)]),
       ],
     } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
 
@@ -390,6 +398,10 @@ describe('canonical body producer', () => {
     const moved = nodes.find((node) => node.source.path[0] === 5)!;
     expect(moved.flowBounds.xPt).toBe(110);
     expect(moved.flowBounds.yPt).toBe(31);
+    if (keepNext) {
+      const successor = nodes.find((node) => node.source.path[0] === 6)!;
+      expect([successor.flowBounds.xPt, successor.flowBounds.yPt]).toEqual([110, 41]);
+    }
   });
 
   it('prescans an anchored successor only on the final hidden-overflow page', () => {

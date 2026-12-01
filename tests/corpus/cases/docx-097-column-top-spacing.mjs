@@ -2,15 +2,18 @@ import { DOCX } from '../lib/grid.mjs';
 import { docxPackage, headerSection } from '../lib/docx.mjs';
 import { t } from '../lib/wml.mjs';
 
-// Space before at the top of a column that automatic overflow opened, in a
-// two-column region that a continuous section starts below one-column text on
-// the same page. Each two-column part fills its left column to the page foot,
-// so the paragraph after it moves to the right column by overflow, not by a
-// column break, and neither part is balanced: page 1's part ends at a
-// next-page section break and page 2's part ends the document. The right
-// column of page 1 opens with a keep-with-next heading, that of page 2 with
-// an empty paragraph; both carry one line of space before, like the heading
-// that opens the left column.
+// Space before at the top of a column that automatic overflow opened. Each
+// two-column part fills its left column to the page foot, so the paragraph
+// after it moves to the right column by overflow, not by a column break, and
+// no part is balanced: each ends at a next-page section break or the end of
+// the document. Every paragraph that opens a right column carries one line of
+// space before. Pages 1 to 3 start the two-column part with a continuous
+// section break below one-column text, so the columns start mid-page; their
+// left column opens with a heading that also has one line of space before.
+// Page 4 is one two-column section from the page top. The right columns open
+// with a keep-with-next heading (page 1), an empty paragraph (page 2) and a
+// plain text paragraph (pages 3 and 4), so the plain paragraph is set once
+// in a region opened mid-page and once in a region at the page top.
 const COLS = { num: 2, space: DOCX.gutterAfter(2) };
 const FIRST_BODY_LINE = DOCX.rowLine(2);
 
@@ -43,11 +46,11 @@ export default {
       id: 'docx-097',
       title: 'Column top spacing',
       verify: [
-        'Verify: a paragraph that overflows into the right',
-        'column of a two-column part started below other',
-        'text keeps its space before: on page 1 the two',
-        'headings share a line; on page 2 the right text',
-        'starts one line below the left heading.',
+        'Verify: each right column opens with a paragraph',
+        'moved there by overflow, with one line of space',
+        'before. Compare its first line with the left',
+        'column: pages 1-3 start the columns below one-',
+        'column text, page 4 starts them at the page top.',
       ],
     }, { cols: COLS }),
     heading('Left heading, space before 1 line'),
@@ -70,5 +73,21 @@ export default {
     leftColumnFill(2, FIRST_BODY_LINE + 2),
     { kind: 'p', lines: [''], before: 1 },
     { kind: 'p', text: 'An empty paragraph with one line of space before reached the top of this column by overflow.' },
+    { kind: 'section', type: 'nextPage' },
+    {
+      kind: 'p',
+      lines: [
+        'Page 3 repeats the layout of page 2. Its right column opens with a plain text',
+        'paragraph: not empty, not kept with the next one, one line of space before.',
+      ],
+      after: FIRST_BODY_LINE - 1 - 2,
+    },
+    { kind: 'section', type: 'continuous', cols: COLS },
+    heading('Left heading, space before 1 line'),
+    leftColumnFill(3, FIRST_BODY_LINE + 2),
+    { kind: 'p', text: 'Plain paragraph, space before 1 line. It reached the top of this column by overflow.', before: 1 },
+    { kind: 'section', type: 'nextPage', cols: COLS },
+    leftColumnFill(4, 1),
+    { kind: 'p', text: 'Plain paragraph, space before 1 line. It reached the top of this column by overflow; the columns start at the page top.', before: 1 },
   ]),
 };
