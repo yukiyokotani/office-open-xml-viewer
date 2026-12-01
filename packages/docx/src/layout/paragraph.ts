@@ -3878,6 +3878,37 @@ function textPlanSegment(
               adjustmentPt: number | null;
               floored: boolean;
             }> = [];
+            // One fillText shapes a group's glyphs together, so a pair the
+            // platform kerns (Chrome's text-spacing-trim kerns 。） for
+            // example) moves the second glyph off the retained origin, which
+            // the contextual prefix measurement already gave that kerning
+            // (retainHorizontalPunctuationInkClearance). A compressed cluster
+            // therefore joins its predecessor's group only when its
+            // contextual advance equals its isolated one; otherwise it paints
+            // from its own retained origin. Only consecutive compressed
+            // clusters with equal adjustments are probed.
+            const joinsShapingNeutrally = (start: number, end: number): boolean => {
+              // Shaped clusters are contiguous and ascending: binary search.
+              let low = 0;
+              let high = shapedClusters?.length ?? 0;
+              while (low < high) {
+                const middle = (low + high) >>> 1;
+                if (shapedClusters![middle]!.range.start < start) low = middle + 1;
+                else high = middle;
+              }
+              const shaped = shapedClusters?.[low]?.range.start === start
+                && shapedClusters[low]!.range.end === end ? shapedClusters[low] : undefined;
+              const service = segment.textLayoutService;
+              const request = segment.textShapeRequest;
+              if (!shaped || !service || !request) return false;
+              const isolated = service.shape({
+                ...sliceTextShapeRequest(request, shaped.range.start, shaped.range.end),
+                measure: true,
+                clusterGeometry: false,
+              }).advancePt;
+              return Number.isFinite(isolated)
+                && Math.abs(isolated - shaped.advancePt) <= 1e-6 * Math.max(1, Math.abs(isolated));
+            };
             for (const cluster of clusters) {
               const relativeEnd = cluster.range.end - sourceOffset;
               const adjustmentPt = segment.punctuationCompressions
@@ -3887,7 +3918,10 @@ function textPlanSegment(
               const previous = groups.at(-1);
               if (previous && !floored && !previous.floored
                 && previous.adjustmentPt === adjustmentPt
-                && !levelChanges?.(cluster.range.start - sourceOffset)) {
+                && !levelChanges?.(cluster.range.start - sourceOffset)
+                && (adjustmentPt === null || joinsShapingNeutrally(
+                  cluster.range.start - sourceOffset, relativeEnd,
+                ))) {
                 previous.end = cluster.range.end;
               } else {
                 groups.push({
