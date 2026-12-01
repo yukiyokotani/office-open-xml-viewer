@@ -5957,6 +5957,9 @@ function textBoxParagraphContext(
     endsAtHardBreak: _hostEndsAtHardBreak,
     cjkClosingMarkHang: _hostCjkClosingMarkHang,
     lineEdgeRules: _hostLineEdgeRules,
+    // The host's resolved marker geometry describes the host paragraph; a
+    // numbered child resolves its own from its own indents and marker.
+    numberingMarkerGeometry: _hostNumberingMarkerGeometry,
     documentKinsoku,
     ...host
   } = inherited;

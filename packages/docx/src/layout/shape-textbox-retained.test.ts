@@ -216,3 +216,52 @@ describe('retained shape text-box acquisition', () => {
     expect(layout?.contentBounds).toEqual(layout?.flowBounds);
   });
 });
+
+describe('numbered text-box paragraph inside a numbered host', () => {
+  // A fixed, zero-inset text box holds an unindented numbered paragraph; its
+  // host has start 36, hanging 36 and a 10pt marker, so the host's own body
+  // offset is -26 (nothing) or -21 (space). The child resolves its marker
+  // geometry from its own paragraph: its body never precedes the box edge.
+  it.each([['nothing', -26], ['space', -21]] as const)('keeps a %s-suffix child body inside the box', (suff, hostOffsetPt) => {
+    const measureContext = canvas();
+    const services = createLayoutServices({
+      section: {
+        pageWidth: 612, pageHeight: 792,
+        marginTop: 72, marginRight: 72, marginBottom: 72, marginLeft: 72,
+        headerDistance: 36, footerDistance: 36,
+        titlePage: false, evenAndOddHeaders: false,
+      },
+      body: [], headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    } as DocxDocumentModel, { measureContext });
+    const host: ParagraphLayoutContext = {
+      ...context,
+      physicalIndentLeftPt: 36,
+      firstIndentPt: hostOffsetPt,
+      numberingMarkerGeometry: {
+        bodyOffsetPt: hostOffsetPt, markerText: '1.', markerWidthPt: 10, markerShiftPt: 0, shape: null,
+      },
+    };
+    const shape = {
+      textBlocks: [{
+        text: 'word', fontSizePt: 10, alignment: 'left',
+        runs: [{ text: 'word', fontSizePt: 10, fontFamily: 'serif' }],
+        numbering: { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 0, tab: 36, suff, jc: 'left' },
+      }],
+    } as unknown as ShapeRun;
+    const layout = acquireShapeTextBoxLayout(shape, { xPt: 0, yPt: 0, widthPt: 200, heightPt: 100 }, {
+      id: 'numbered-shape', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      flowDomainId: 'body', context: host,
+      measurer: { context: measureContext, fontFamilyClasses: {} },
+      environment: {
+        pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
+        pageWritingMode: 'horizontal-tb', layoutServices: services,
+      },
+    });
+    const paragraph = layout?.story.blocks[0];
+    if (paragraph?.kind !== 'paragraph') throw new Error('expected retained paragraph');
+    const body = paragraph.lines[0]!.placements.find((placement) => placement.kind === 'text'
+      && placement.role !== 'numbering-marker');
+    expect(body?.bounds?.xPt).toBeGreaterThanOrEqual(0);
+  });
+});
