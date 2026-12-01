@@ -42,6 +42,7 @@ import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from '.
 import { wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
 import {
+  autoContrastColor,
   canvasFontString,
   createCanvasFontRoute,
   hasStrongRtl,
@@ -2844,11 +2845,18 @@ function textPlacement(
   const autoBackground = segment.highlight
     ? retainedHighlightColor(segment.highlight)
     : segment.background ? `#${segment.background}` : undefined;
+  // `word-auto-text-contrast-effective-background`: on an auto-fill pattern
+  // composite (and nothing painted over it) automatic text takes Word's
+  // docx-037 colour; every other background keeps the shared picker.
+  const autoFillContrast = !segment.color && !segment.highlight
+    && typography?.autoFillShading === true && autoBackground !== undefined;
   const color: TextPlacement['color'] = segment.color
     ? { kind: 'explicit', color: `#${segment.color}` }
-    : segment.colorAuto
-      ? { kind: 'auto', ...(autoBackground ? { background: autoBackground } : {}) }
-      : { kind: 'default' };
+    : autoFillContrast
+      ? { kind: 'explicit', color: wordAutoTextColor(autoBackground) }
+      : segment.colorAuto
+        ? { kind: 'auto', ...(autoBackground ? { background: autoBackground } : {}) }
+        : { kind: 'default' };
   const fontRoute = segment.fontRoute ?? createCanvasFontRoute(
     segment.fontFamily ? quoteCssFontFamily(segment.fontFamily) : 'sans-serif',
     segment.fontFamily ? 'native' : 'generic',
@@ -3343,7 +3351,7 @@ function paragraphDecorationBox(
 
 function retainedColorString(color: TextPlacement['color']): string {
   if (color.kind === 'explicit') return color.color;
-  if (color.kind === 'auto') return wordAutoTextColor(color.background ?? '#FFFFFF');
+  if (color.kind === 'auto') return autoContrastColor(color.background ?? '#FFFFFF');
   return '#000000';
 }
 

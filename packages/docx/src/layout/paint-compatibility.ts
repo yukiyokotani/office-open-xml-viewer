@@ -58,13 +58,14 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
     kind: 'regression-test',
     reference: 'packages/docx/src/cell-shading-auto-contrast.test.ts#paints a color-less run white inside a near-black cell',
   },
-  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word: its docx-037 PDFs (Windows and Mac) paint automatic text black on a pct50 #7F7F7F run shading.',
+  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word only on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading.',
 });
 
-/** Automatic text color for a DOCX background (`word-auto-text-contrast-effective-background`).
- * White only below a rounded luma of 127: the shared core picker switches at 128, which
- * turns #7F7F7F (luma 127, a pct50 black pattern over white) white, while
- * Word's docx-037 PDFs paint black text there. */
+/** Automatic text color on an auto-fill pattern composite run background
+ * (`word-auto-text-contrast-effective-background`). White only below a
+ * rounded luma of 127: the shared core picker switches at 128, which turns
+ * the pct50 composite #7F7F7F (luma 127) white, while Word's docx-037 PDFs
+ * paint black text there. Every other background keeps the core picker. */
 export function wordAutoTextColor(background: string): '#000000' | '#FFFFFF' {
   return Math.round(relativeLuma(background)) < 127 ? '#FFFFFF' : '#000000';
 }

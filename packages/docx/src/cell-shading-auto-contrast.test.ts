@@ -208,11 +208,21 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
   });
-  it('keeps automatic text black on a pct50 #7F7F7F run shading (docx-037 Word PDFs)', async () => {
-    const g = (await renderGlyphs([
-      cell([cellPara(textRun('P', { colorAuto: true, background: '7F7F7F' }))], null),
-    ])).find((x) => x.text.includes('P'));
+  it('keeps automatic text black on a pct50 #7F7F7F auto-fill composite (docx-037 Word PDFs)', async () => {
+    const run = {
+      ...textRun('P', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const g = (await renderGlyphs([cell([cellPara(run)], null)])).find((x) => x.text.includes('P'));
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
+  });
+
+  it('keeps the shared contrast picker on an explicit #7F7F7F fill', async () => {
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('Q', { colorAuto: true, background: '7F7F7F' }))], null),
+    ])).find((x) => x.text.includes('Q'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#FFFFFF');
   });
 });

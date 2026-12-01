@@ -1,8 +1,8 @@
 import {
+  autoContrastColor,
   canvasFontString,
   withVertFeature,
 } from '@silurus/ooxml-core';
-import { wordAutoTextColor } from '../layout/paint-compatibility.js';
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText } from './canvas-text-fill.js';
 import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
@@ -87,7 +87,7 @@ function resolvedTextColor(
   context: CanvasPaintContext,
 ): string {
   if (color.kind === 'explicit') return color.color;
-  if (color.kind === 'auto') return wordAutoTextColor(color.background ?? '#FFFFFF');
+  if (color.kind === 'auto') return autoContrastColor(color.background ?? '#FFFFFF');
   return context.defaultTextColor ?? '#000000';
 }
 

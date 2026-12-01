@@ -1193,7 +1193,7 @@ impl StyleMap {
             apply_para(merged_para, &def.para);
             apply_run(merged_run, &def.run);
             // pPr/rPr (paragraph mark run properties) also apply to runs
-            apply_run(merged_run, &def.para.run);
+            apply_run_layer(merged_run, &def.para.run);
         }
     }
 
@@ -1502,6 +1502,15 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
 /// folded rStyle sub-chain still mirrors `w:sz`→szCs when re-applied; the direct
 /// path resets them afterwards because it is the terminal merge.
 pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
+    apply_run_layer(dst, src);
+    dst.background_surface.apply(&src.background_surface);
+}
+
+/// `apply_run` without the auto-fill shading cascade (`background_surface`),
+/// for a style's paragraph-mark `w:pPr/w:rPr`: that layer is tolerated as a
+/// content-run default, but the auto-fill composite was not measured there,
+/// so it keeps main's fill-only shading.
+fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
     if src.bold.is_some() {
         dst.bold = src.bold;
     }
@@ -1585,7 +1594,6 @@ pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     if src.background.is_some() {
         dst.background = src.background.clone();
     }
-    dst.background_surface.apply(&src.background_surface);
     if src.vert_align.is_some() {
         dst.vert_align = src.vert_align.clone();
     }
@@ -2846,26 +2854,34 @@ impl SurfaceShading {
     }
 
     /// Layer `src` over `self`. A fill or composite replaces what lies
-    /// beneath. A clearing `w:shd` replaces an inherited composite but keeps
-    /// an inherited fill, which is what the fill-only cascade has always
-    /// painted (`shading_fill` gives no value to override it with).
+    /// beneath. A clearing `w:shd` replaces an inherited composite (and is
+    /// kept over Unset, so a folded style chain carries it to the run) but
+    /// not an inherited fill.
     fn apply(&mut self, src: &Self) {
         match src {
             Self::Unset => {}
             Self::Fill(_) | Self::Composite(_) => *self = src.clone(),
             Self::Cleared => {
-                if matches!(self, Self::Composite(_)) {
+                if !matches!(self, Self::Fill(_)) {
                     *self = Self::Cleared;
                 }
             }
         }
     }
 
-    pub(crate) fn displayed(&self) -> Option<String> {
+    /// The shading shown: the composite when it is the cascade's last word,
+    /// otherwise the fill-only cascade (`legacy`) that every other context
+    /// paints. A clear that cancels a composite therefore falls back to the
+    /// fill beneath it, as main painted.
+    pub(crate) fn displayed(&self, legacy: Option<&String>) -> Option<String> {
         match self {
-            Self::Fill(fill) | Self::Composite(fill) => Some(fill.clone()),
-            Self::Unset | Self::Cleared => None,
+            Self::Composite(fill) => Some(fill.clone()),
+            _ => legacy.cloned(),
         }
+    }
+
+    pub(crate) fn is_composite(&self) -> bool {
+        matches!(self, Self::Composite(_))
     }
 }
 
@@ -2873,7 +2889,7 @@ impl SurfaceShading {
 /// the measured surface (see `shading_over_auto_fill`), otherwise as before.
 pub(crate) fn run_displayed_background(fmt: &RunFmt) -> Option<String> {
     if fmt.auto_fill_shading_surface {
-        fmt.background_surface.displayed()
+        fmt.background_surface.displayed(fmt.background.as_ref())
     } else {
         fmt.background.clone()
     }
@@ -3757,7 +3773,7 @@ mod tests {
         let over = |shd: &str| {
             let fmt = run_fmt_from(shd);
             assert_eq!(fmt.background, None, "{shd}");
-            fmt.background_surface.displayed()
+            fmt.background_surface.displayed(fmt.background.as_ref())
         };
         let cases: [(&str, Option<&str>); 9] = [
             (
