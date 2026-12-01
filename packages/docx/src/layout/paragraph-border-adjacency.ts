@@ -144,11 +144,33 @@ export function hasVisibleParagraphBorder(
     .some((edge) => edge != null && edge.style !== 'none');
 }
 
+/** Half a twip: indents closer than this are one authored position (e.g.
+ * w:leftChars resolved through a font size vs the same w:left in twips). */
+const BORDER_BOX_EDGE_TOLERANCE_PT = 1 / 40;
+
+/** Physical left and right box edges: w:ind start/end swap under w:bidi. */
+function physicalBoxIndents(paragraph: ParagraphLayoutSource): readonly [number, number] {
+  const start = paragraph.indentLeft ?? 0;
+  const end = paragraph.indentRight ?? 0;
+  return paragraph.bidi ? [end, start] : [start, end];
+}
+
+/** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a four-sided box (top and bottom
+ * edges among the shared borders) splits where its physical left or right
+ * edge moves. Separator-only groups (no top/bottom) keep one group whatever
+ * the indents, until a Word control shows otherwise. */
+function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
+  const borders = current.borders;
+  if (!effectiveEdge(borders?.top) || !effectiveEdge(borders?.bottom)) return false;
+  const [pl, pr] = physicalBoxIndents(previous);
+  const [cl, cr] = physicalBoxIndents(current);
+  return Math.abs(pl - cl) > BORDER_BOX_EDGE_TOLERANCE_PT
+    || Math.abs(pr - cr) > BORDER_BOX_EDGE_TOLERANCE_PT;
+}
+
 /** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency.
- * §17.3.1.24 groups paragraphs whose border settings are identical; the box a
- * border group draws spans the paragraphs' indents, so Word also requires the
- * same left and right indents. A paragraph whose indents differ starts a new
- * box with all four edges of its own (public specimen docx-025, section C). */
+ * §17.3.1.24 groups paragraphs with identical border settings; a four-sided
+ * box also needs the same physical edges (see boxEdgesSplitGroup). */
 export function paragraphsShareBorderBox(
   previous: ParagraphLayoutSource | null,
   current: ParagraphLayoutSource | null,
@@ -157,8 +179,7 @@ export function paragraphsShareBorderBox(
   return hasVisibleParagraphBorder(previous.borders)
     && hasVisibleParagraphBorder(current.borders)
     && sameParagraphBorders(previous.borders, current.borders)
-    && (previous.indentLeft ?? 0) === (current.indentLeft ?? 0)
-    && (previous.indentRight ?? 0) === (current.indentRight ?? 0);
+    && !boxEdgesSplitGroup(previous, current);
 }
 
 /** Resolves edge ownership once for any retained paragraph flow container. */

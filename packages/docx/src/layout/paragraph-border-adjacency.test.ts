@@ -74,6 +74,23 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(resolveParagraphBorderEdges(p2, p3, null)).toEqual({ top: 'top', bottom: 'bottom' });
   });
 
+  it('compares physical edges with a half-twip tolerance', () => {
+    const ltr = { borders: box, indentLeft: 18, indentRight: 36 } as unknown as ParagraphLayoutSource;
+    const rtl = { borders: box, indentLeft: 36, indentRight: 18, bidi: true } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, ltr, rtl).bottom).toBe('none');
+    const chars = paragraph(9.450000000000001, 0);
+    const twips = paragraph(9.45, 0);
+    expect(resolveParagraphBorderEdges(null, chars, twips).bottom).toBe('none');
+  });
+
+  it('keeps a separator-only group across different indents', () => {
+    const sep = { style: 'single', width: 0.5, space: 1 };
+    const only = { top: null, left: null, bottom: null, right: null, between: sep } as unknown as ParagraphBorders;
+    const a = { borders: only, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: only, indentLeft: 72, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(a, b, null).top).toBe('between');
+  });
+
   it('keeps one box across paragraphs with the same borders and indents', () => {
     const a = paragraph(18, 18);
     const b = paragraph(18, 18);
