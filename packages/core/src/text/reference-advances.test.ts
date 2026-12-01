@@ -123,6 +123,26 @@ describe('reference text advances', () => {
     expect(context.measureText('一').width).toBe(13);
   });
 
+  it('restores the target\'s starting shorthand without probing it', () => {
+    const { target, measured } = measuringContext(gridFitted);
+    // A starting shorthand this host would plan at the reference em.
+    target.font = 'normal 400 11px Start';
+    const planner = createTextAdvancePlanner(target, { probeClusters: PROBES });
+    const context = createReferenceAdvanceContext(target, planner);
+    context.letterSpacing = '1px';
+    const saved = context.font;
+    context.font = 'normal 400 11px X';
+    expect(target.letterSpacing).toBe(`${1 / referenceTextFont('normal 400 11px X')!.scale}px`);
+    context.font = saved;
+    // Back to the state the view started in: own size, own spacing, no probe.
+    expect(planner.planned(saved)).toBeUndefined();
+    expect(target.font).toBe(saved);
+    expect(target.letterSpacing).toBe('1px');
+    const before = measured.length;
+    expect(context.measureText('一').width).toBe(13);
+    expect(measured).toHaveLength(before + 1);
+  });
+
   it('serves the view through the concrete context type', () => {
     const { target } = measuringContext(gridFitted);
     const canvas = { id: 'canvas' };

@@ -314,6 +314,15 @@ export function createReferenceAdvanceContext(
   planner: TextAdvancePlanner,
 ): ReferenceAdvanceContext {
   let font = target.font;
+  // The target's own shorthand when the view was made (a fresh canvas's
+  // `10px sans-serif`): no caller chose it, so the view measures it at its
+  // own size, unplanned. Callers that save and restore the logical font
+  // assign it back after their first measurement; that restores the view's
+  // starting state rather than choosing a font to lay text out in, so it is
+  // not probed either. A probe costs a measurement of every probe cluster
+  // (East Asian ones included, which a Latin family list sends through the
+  // host's font fallback) at three sizes, on every document load.
+  const initialFont = font;
   let letterSpacing = target.letterSpacing;
   /** Requested px per target px of the shorthand applied to the target. A
    * shorthand measured at its own size leaves the target's spacing as set. */
@@ -322,7 +331,7 @@ export function createReferenceAdvanceContext(
     get font() { return font; },
     set font(value: string) {
       font = value;
-      const reference = planner.plan(value);
+      const reference = value === initialFont ? null : planner.plan(value);
       target.font = reference ? reference.font : value;
       const scale = reference ? reference.scale : 1;
       if (scale !== appliedScale) {
