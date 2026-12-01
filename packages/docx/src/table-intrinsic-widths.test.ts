@@ -747,6 +747,39 @@ describe('table intrinsic content widths', () => {
     },
   );
 
+  it.each([
+    ['nothing', 0, 10],
+    ['space', 0, 10],
+    // left = hanging: the body enters the hanging region after the marker.
+    ['nothing', 36, 10],
+    ['space', 36, 15],
+  ] as const)('keeps a %s-suffix cell body (left %dpt) inside the cell at %dpt', (suff, left, bodyX) => {
+    // A zero-margin cell, hanging 36 and a 10pt marker: with left 0 the marker
+    // sits outside the cell as on main, but the body never precedes the
+    // paragraph frame edge (numbering-marker.ts).
+    const numbered = paragraph([textRun('word')], {
+      indentLeft: left,
+      indentFirst: -36,
+      numbering: {
+        numId: 1, level: 0, format: 'decimal', text: '1.',
+        indentLeft: left, tab: 36, suff, jc: 'left',
+      } as NonNullable<DocParagraph['numbering']>,
+    });
+    const document = model([table([row([cell([numbered as CellElement])])], [150], 'fixed') as BodyElement]);
+    const layout = layoutDocument(
+      document,
+      createLayoutServices(document, { measureContext: measuringContext() }),
+      { currentDateMs: 0 },
+    );
+    const retained = layout.pages[0]?.layers.body.find((node) => node.kind === 'table');
+    if (!retained || retained.kind !== 'table') throw new Error('Expected retained table');
+    const block = retained.rows[0]?.cells[0]?.blocks[0]?.layout;
+    if (!block || block.kind !== 'paragraph') throw new Error('Expected retained paragraph');
+    const body = block.lines[0]!.placements.find((placement) => placement.kind === 'text'
+      && placement.role !== 'numbering-marker');
+    expect(body?.bounds?.xPt).toBe(left === 0 ? 0 : bodyX);
+  });
+
   it('uses a fixed nested table as an outer minimum-content atom', () => {
     const nested = table([row([cell([])])], [80], 'fixed');
     const source = table([row([cell([nested as CellElement])])], [0]);

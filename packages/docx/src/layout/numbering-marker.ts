@@ -341,7 +341,14 @@ export function resolveNumberingMarkerGeometry(
   // earlier clamp at the start indent (and their established suffix paths in
   // applyNumberingBodyOffset and the float-window admission) until a Word
   // control measures them.
-  if (input.baseRtl) bodyOffsetPt = Math.max(0, bodyOffsetPt);
+  // A left-to-right body may enter the hanging region but never precede the
+  // paragraph's own frame edge (column, table cell, text box or frame): the
+  // floor is the start indent itself, and a negative start indent keeps the
+  // earlier clamp at it. docx-039 measures only bodies that stay inside it.
+  bodyOffsetPt = Math.max(
+    input.baseRtl ? 0 : -Math.max(0, input.physicalIndentLeftPt),
+    bodyOffsetPt,
+  );
   return {
     bodyOffsetPt,
     markerText,

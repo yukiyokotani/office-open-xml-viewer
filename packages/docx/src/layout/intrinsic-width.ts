@@ -921,7 +921,8 @@ export function measureParagraphIntrinsicWidths(
   // space suffix) must not be measured again from the continuation indent.
   let tabRightPt = 0;
   lines.forEach((line, lineIndex) => {
-    const lineStartPt = logicalLineInterval(line, lineIndex, context).startPt;
+    const lineStartPt = (context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt)
+      + (lineIndex === 0 ? context.firstIndentPt : 0) + line.xOffset;
     let penPt = 0;
     const lineWidthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
     // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is indivisible, so its whole
