@@ -1404,6 +1404,8 @@ interface SnapPlacement {
   readonly trailingPadPx: number;
   /** The open script block after the piece. */
   readonly block: SnapBlockSummary | null;
+  /** East Asian pieces: the per-cluster cells the allocation was summed from. */
+  readonly clusterCells?: readonly SnapGridClusterCells[];
   /** The piece joins the open block: the block's slack is re-divided, its
    * first member takes this leading pad and its last gives up its trailing
    * pad to the piece. */
@@ -1431,17 +1433,23 @@ function snapPlacement(
     // natural box, the one its guide was compared with.
     const share = rubyPieceWideningPx(s, performRubyCell(operationState, s));
     const baseNatural = naturalWidth - share;
+    const clusterCells = kind === 'eastAsia' ? performEastAsianSnapClusterCells(operationState, s) : undefined;
     const allocated = kind === 'latin' ? baseNatural
-      : snapToCharsAllocatedWidthPx(baseNatural, kind, snapPitchPx, eastAsianSnapCellCount(s));
+      : snapToCharsAllocatedWidthPx(baseNatural, kind, snapPitchPx,
+        clusterCells ? snapCellTotal(clusterCells) : eastAsianSnapCellCount(s));
     const advancePx = allocated + share;
     return {
+      ...(clusterCells ? { clusterCells } : {}),
       kind, advancePx, measuredPx: advancePx, leadingPadPx: 0,
       trailingPadPx: advancePx - baseNatural - rubyBaseOffsetPx(s), block: null,
     };
   }
   if (kind === 'eastAsia') {
-    const advancePx = snapToCharsAllocatedWidthPx(naturalWidth, kind, snapPitchPx, eastAsianSnapCellCount(s));
+    // One allocation: its total sizes the piece and its clusters are retained.
+    const clusterCells = performEastAsianSnapClusterCells(operationState, s);
+    const advancePx = snapToCharsAllocatedWidthPx(naturalWidth, kind, snapPitchPx, snapCellTotal(clusterCells));
     return {
+      clusterCells,
       kind, advancePx, measuredPx: advancePx, leadingPadPx: 0,
       trailingPadPx: advancePx - naturalWidth, block: null,
     };
@@ -1550,8 +1558,7 @@ export function performAddToLine(
         open.last.snapGridTrailingPadPx = 0;
       }
       s.snapGridClass = placement.kind;
-      s.snapGridClusterCells = placement.kind === 'eastAsia'
-        ? performEastAsianSnapClusterCells(operationState, s) : undefined;
+      s.snapGridClusterCells = placement.clusterCells;
       s.snapGridNaturalWidthPx = naturalWidth;
       s.snapGridCellPitchPx = snapPitchPx!;
       s.snapGridLeadingPadPx = placement.leadingPadPx;
@@ -1960,7 +1967,10 @@ export function performEastAsianSnapCellCount(
   operationState: PassOperationState,
   s: LayoutTextSeg,
 ): number {
-  const clusters = performEastAsianSnapClusterCells(operationState, s);
+  return snapCellTotal(performEastAsianSnapClusterCells(operationState, s));
+}
+
+function snapCellTotal(clusters: readonly SnapGridClusterCells[]): number {
   return Math.max(1, clusters.reduce((sum, cluster) => sum + cluster.cells, 0));
 }
 

@@ -1,6 +1,6 @@
 import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
 import { canvasLanguagePinAt, languageRangeIndex, languageSlotGroup, type CanvasLanguagePin, type TextShapeRequest } from '../layout/text.js';
-import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg, SnapGridClusterCells } from './model.js';
 import type { SequenceLanguageRange } from './text-sequence.js';
 
 /**
@@ -330,12 +330,29 @@ export function splitLineLanguageParts(
     }
     result ??= line.slice(0, index);
     const leading = (segment.leadingWordBoundaryPx ?? 0) + (segment.snapGridLeadingPadPx ?? 0);
+    // A snapped East Asian segment's stretches take the fitter's whole cells
+    // (§17.6.5), walked once in source order and rebased to each stretch.
+    const fittedCells = segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx
+      ? segment.snapGridClusterCells : undefined;
+    let fittedIndex = 0;
     let consumed = 0;
     for (const [partIndex, part] of parts.entries()) {
       const first = partIndex === 0;
       const last = partIndex === parts.length - 1;
       const stretch = slice(segment, part.start, part.end);
-      const width = last ? segment.measuredWidth - consumed : advance(stretch) + (first ? leading : 0);
+      let stretchCells: SnapGridClusterCells[] | undefined;
+      if (fittedCells) {
+        stretchCells = [];
+        while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.start < part.start) fittedIndex++;
+        while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.end <= part.end) {
+          const cluster = fittedCells[fittedIndex++]!;
+          stretchCells.push({ start: cluster.start - part.start, end: cluster.end - part.start, cells: cluster.cells });
+        }
+      }
+      const stretchAdvance = stretchCells
+        ? stretchCells.reduce((sum, cluster) => sum + cluster.cells, 0) * segment.snapGridCellPitchPx!
+        : advance(stretch);
+      const width = last ? segment.measuredWidth - consumed : stretchAdvance + (first ? leading : 0);
       consumed += width;
       const text = stretch.text;
       const before = first ? '' : segment.text.slice(parts[partIndex - 1]!.start, part.start);
@@ -357,9 +374,7 @@ export function splitLineLanguageParts(
         ...(segment.snapGridClass !== undefined ? {
           snapGridClass: segment.snapGridClass,
           snapGridCellPitchPx: segment.snapGridCellPitchPx,
-          snapGridClusterCells: segment.snapGridClusterCells
-            ?.filter((cluster) => cluster.start >= part.start && cluster.end <= part.end)
-            .map((cluster) => ({ ...cluster, start: cluster.start - part.start, end: cluster.end - part.start })),
+          snapGridClusterCells: stretchCells,
           snapGridLeadingPadPx: first ? segment.snapGridLeadingPadPx : 0,
           snapGridTrailingPadPx: last ? segment.snapGridTrailingPadPx : 0,
           snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)
