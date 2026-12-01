@@ -107,6 +107,7 @@ import {
 } from './anchor-line-deferral.js';
 import { paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
 import { unionLayoutRects } from './rect-union.js';
+import { pageEndClipBounds } from './table-pagination.js';
 import {
   createFootnotePartitioner,
   moveContinuationNotice,
@@ -4124,6 +4125,107 @@ type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
 const HEADER_STORY_FLOW_ORIGIN_PT = 0;
 
 /**
+ * `word-header-footer-displayed-extent`: keeps the leading flow lines of a
+ * header or footer story whose line box (without its paragraph's space
+ * after) ends within `extentPt` of its flow top, and drops the rest whole. A
+ * paragraph is cut between lines and a table between rows; whatever follows
+ * the cut is dropped, with the drawings and fields its lines carry (as
+ * Word). Blocks outside the story flow (page-placed frames and owner-host
+ * tables) are kept, as they do not extend the story. The kept story ends at
+ * its last kept block's flow bottom, so a whole kept paragraph still counts
+ * its space after (a footer is placed by it, as Word).
+ */
+function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): StoryLayout {
+  const topPt = story.flowBounds.yPt;
+  const limitPt = topPt + extentPt;
+  const outOfFlow = (block: PaintNode) => (block.kind === 'table'
+    ? block.ownerHostPageAxes !== undefined
+    : block.kind === 'paragraph' && block.pagePlacedStoryFrame === true);
+  const inFlow = story.blocks.filter((block) => !outOfFlow(block));
+  const lastLineBottomPt = (block: PaintNode): number => {
+    if (block.kind === 'paragraph' && block.lines.length > 0) {
+      const line = block.lines.at(-1)!.bounds;
+      return line.yPt + line.heightPt;
+    }
+    return block.flowBounds.yPt + block.flowBounds.heightPt;
+  };
+  if (inFlow.every((block) => lastLineBottomPt(block) <= limitPt + 1e-6)) return story;
+  const kept: PaintNode[] = [];
+  let bottomPt = topPt;
+  let cut = false;
+  for (const block of story.blocks) {
+    if (outOfFlow(block)) { kept.push(block); continue; }
+    if (cut) continue;
+    if (lastLineBottomPt(block) <= limitPt + 1e-6) {
+      kept.push(block);
+      // A paragraph's advance carries its space after; its flow box does not.
+      bottomPt = Math.max(bottomPt, block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt));
+      continue;
+    }
+    cut = true;
+    const keptInFlow = kept.some((other) => !outOfFlow(other));
+    if (block.kind === 'table') {
+      const cutTable = truncateTableToRows(block, limitPt);
+      if (cutTable) {
+        kept.push(cutTable);
+        bottomPt = Math.max(bottomPt, cutTable.flowBounds.yPt + cutTable.flowBounds.heightPt);
+      }
+      continue;
+    }
+    if (block.kind !== 'paragraph') continue;
+    let lineEnd = 0;
+    while (lineEnd < block.lines.length) {
+      const line = block.lines[lineEnd]!.bounds;
+      if (line.yPt + line.heightPt > limitPt + 1e-6) break;
+      lineEnd += 1;
+    }
+    // The story's first line stays even when it alone is taller than the
+    // extent (library choice: a single tall line, such as a large inline
+    // object, is unmeasured).
+    if (lineEnd === 0 && keptInFlow) continue;
+    lineEnd = Math.max(lineEnd, Math.min(1, block.lines.length));
+    if (lineEnd === 0) continue;
+    const lastLine = block.lines[lineEnd - 1]!.bounds;
+    kept.push(sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
+    bottomPt = Math.max(bottomPt, lastLine.yPt + lastLine.heightPt);
+  }
+  const flowBounds = Object.freeze({ ...story.flowBounds, heightPt: bottomPt - topPt });
+  return Object.freeze({
+    ...story,
+    blocks: Object.freeze(kept),
+    flowBounds,
+    inkBounds: Object.freeze(unionLayoutRects(kept.map((block) => block.inkBounds)) ?? flowBounds),
+    advancePt: bottomPt - topPt,
+  });
+}
+
+/** The leading whole rows of a header or footer table that end within
+ * `limitPt`, clipped there as a page-end table fragment is
+ * (table-pagination.ts); null when its first row does not fit. Word cuts a
+ * tall header or footer table between rows (a row straddling the extent is
+ * dropped whole). */
+function truncateTableToRows(table: TableLayout, limitPt: number): TableLayout | null {
+  let rowEnd = 0;
+  while (rowEnd < table.rows.length) {
+    const row = table.rows[rowEnd]!.flowBounds;
+    if (row.yPt + row.heightPt > limitPt + 1e-6) break;
+    rowEnd += 1;
+  }
+  if (rowEnd === 0) return null;
+  const lastRow = table.rows[rowEnd - 1]!.flowBounds;
+  const flowBounds = Object.freeze({ ...table.flowBounds, heightPt: lastRow.yPt + lastRow.heightPt - table.flowBounds.yPt });
+  return Object.freeze({
+    ...table,
+    rows: Object.freeze(table.rows.slice(0, rowEnd)),
+    flowBounds,
+    inkBounds: flowBounds,
+    clipBounds: flowBounds,
+    borderClipBounds: pageEndClipBounds(table.inkBounds, flowBounds),
+    advancePt: flowBounds.heightPt,
+  });
+}
+
+/**
  * A header or footer story and the band translation that places it: the
  * header's flow top (a band-dependent header's flow origin) at
  * headerDistance, the footer's flow end at footerDistance above the page
@@ -4151,66 +4253,6 @@ const HEADER_STORY_FLOW_ORIGIN_PT = 0;
  * below the footer distance instead of moving the band. Every other story's
  * `extentPt` is its own advance.
  */
-/**
- * `word-header-footer-displayed-extent`: keeps the leading flow lines of a
- * header or footer story that end within `extentPt` of its flow top and drops
- * the rest whole. A paragraph is cut between lines; a table that does not end
- * within the extent is dropped with everything after it (library choice: a
- * tall header table is unmeasured). Blocks outside the story flow (page-placed
- * frames and owner-host tables) are kept, as they do not extend the story.
- */
-function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): StoryLayout {
-  const topPt = story.flowBounds.yPt;
-  const limitPt = topPt + extentPt;
-  if (story.advancePt <= extentPt + 1e-6) return story;
-  const outOfFlow = (block: PaintNode) => (block.kind === 'table'
-    ? block.ownerHostPageAxes !== undefined
-    : block.kind === 'paragraph' && block.pagePlacedStoryFrame === true);
-  const kept: PaintNode[] = [];
-  let bottomPt = topPt;
-  let cut = false;
-  for (const block of story.blocks) {
-    if (outOfFlow(block)) { kept.push(block); continue; }
-    if (cut) continue;
-    const blockBottomPt = block.flowBounds.yPt + block.flowBounds.heightPt;
-    if (blockBottomPt <= limitPt + 1e-6) {
-      kept.push(block);
-      bottomPt = Math.max(bottomPt, blockBottomPt);
-      continue;
-    }
-    cut = true;
-    if (block.kind !== 'paragraph') continue;
-    let lineEnd = 0;
-    while (lineEnd < block.lines.length) {
-      const line = block.lines[lineEnd]!.bounds;
-      if (line.yPt + line.heightPt > limitPt + 1e-6) break;
-      lineEnd += 1;
-    }
-    // The story's first line stays even when it alone is taller than the
-    // extent (library choice: a single tall line, such as a large inline
-    // object, is unmeasured).
-    if (lineEnd === 0 && kept.some((other) => !outOfFlow(other))) continue;
-    lineEnd = Math.max(lineEnd, Math.min(1, block.lines.length));
-    if (lineEnd === 0) continue;
-    const lastLine = block.lines[lineEnd - 1]!.bounds;
-    // Every line fits and only the space after reaches past the extent: the
-    // paragraph stays whole.
-    kept.push(lineEnd === block.lines.length
-      ? block
-      : sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
-    bottomPt = Math.max(bottomPt, lineEnd === block.lines.length ? blockBottomPt : lastLine.yPt + lastLine.heightPt);
-  }
-  if (!cut) return story;
-  const flowBounds = Object.freeze({ ...story.flowBounds, heightPt: bottomPt - topPt });
-  return Object.freeze({
-    ...story,
-    blocks: Object.freeze(kept),
-    flowBounds,
-    inkBounds: Object.freeze(unionLayoutRects(kept.map((block) => block.inkBounds)) ?? flowBounds),
-    advancePt: bottomPt - topPt,
-  });
-}
-
 function layoutBandStory(
   layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
   kind: 'header' | 'footer',

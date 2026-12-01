@@ -343,6 +343,27 @@ const alignedHost = (yAlign: 'center' | 'bottom', childYPt: number) => table([
   pageChild(childYPt) + para('ANCH'),
 ], [GRID_PT / 2, GRID_PT / 2], CELL_TOP_PT, false);
 
+// word-header-footer-displayed-extent: Word cuts a tall header table between
+// rows. Page 400pt, header distance 20: the page shows the lines ending
+// within 160pt, so up to page y 180.
+describe('a header table taller than the displayed extent', () => {
+  it('shows its leading whole rows and drops the straddling row and what follows', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
+    const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace('</w:tr></w:tbl>', '</w:tr>'
+      + rows.slice(1).map((text) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/></w:tcPr>${para(text)}</w:tc></w:tr>`).join('')
+      + '</w:tbl>');
+    const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl + para('AFTER') });
+    const shown = (text: string) => result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+      .some((run) => run.placement.text === text);
+    // LEAD 20..44, row k 44 + 24(k - 1) .. 44 + 24k: R5 ends at 164, R6 at 188.
+    expect(rows.filter(shown)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5']);
+    expect(shown('AFTER')).toBe(false);
+    expect(placedOnce(result, 'R5').y).toBe(140);
+    // The body still starts below the whole story: 44 + 8 * 24 + 24.
+    expect(placedOnce(result, 'BODY').y).toBe(260);
+  });
+});
+
 describe('a page-aligned header-root host whose extent depends on its page position', () => {
   // Six 24pt fillers from the 20pt header distance end at 164; FOLLOW, the
   // seventh line, is the first header line the host's exclusion can reach.
@@ -369,9 +390,11 @@ describe('a page-aligned header-root host whose extent depends on its page posit
     // notBeside: FOLLOW (164–188 meets 166–234) resumes on the first line
     // clear of the host, at its bottom 234. That line ends past the header
     // extent the page shows (40% of the 400pt page from the 20pt header
-    // distance, word-header-footer-displayed-extent), so the page drops it.
+    // distance, word-header-footer-displayed-extent), so the page drops it,
+    // but the body still starts below it: 234 + 24.
     expect(result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
       .filter((run) => run.placement.text === 'FOLLOW')).toHaveLength(0);
+    expect(placedOnce(result, 'BODY')).toEqual({ x: 40, y: 234 + 24 });
   });
 
   it('fails closed when no placement is consistent with its own extent', () => {

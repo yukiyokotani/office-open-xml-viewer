@@ -288,9 +288,9 @@ describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
 // a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
 // same cases at A4 size.
 describe('headers and footers taller than the body area', () => {
-  function pagesWith(headerLines: number, footerLines: number) {
+  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0) {
     const lines = (prefix: string, count: number) =>
-      Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+      Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), spaceAfter }) as BodyElement);
     const story = (body: BodyElement[]) => body.length ? { body } : null;
     const model: DocxDocumentModel = {
       body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
@@ -328,6 +328,20 @@ describe('headers and footers taller than the body area', () => {
     expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
     expect(footer[0]!.flowBounds.yPt).toBeCloseTo(80);
     expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
+  });
+
+  // Word (word-header-footer-displayed-extent): a line is shown when its line
+  // box ends within the extent, whatever its space after; the footer is placed
+  // by its last shown paragraph with that space after.
+  it('judges a line without its space after and places the footer by the space after it keeps', () => {
+    // 10pt lines, 4pt after: line k ends at 14(k-1) + 10, so four fit 56pt.
+    const footer = paragraphs(pagesWith(0, 20, 4)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4']);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10 - 42);
+    const header = paragraphs(pagesWith(4, 0, 30)[0]!.layers.header);
+    // 30pt after: lines end at 10, 50 and 90 from the story top, so two fit.
+    expect(header.map(textOf)).toEqual(['h1', 'h2']);
   });
 
   it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
