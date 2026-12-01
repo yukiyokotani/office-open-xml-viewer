@@ -348,6 +348,7 @@ export function createProductionTextLayoutService(
       descentPt: request.fontSizePt * 0.2,
     };
     const previousFont = context.font;
+    const savedFont = context.saveFont?.();
     const previousLetterSpacing = context.letterSpacing;
     const previousKerning = context.fontKerning;
     const previousDirection = request.baseDirection !== undefined ? context.direction : undefined;
@@ -412,7 +413,7 @@ export function createProductionTextLayoutService(
       // The ambient language first, so a restore that plans (a plain `font`
       // assignment, on contexts without restoreFont) plans in it too.
       if (previousLang !== undefined) restoreCanvasLanguage(context, previousLang);
-      if (context.restoreFont) context.restoreFont(previousFont);
+      if (savedFont !== undefined && context.restoreFont) context.restoreFont(savedFont);
       else context.font = previousFont;
       context.letterSpacing = previousLetterSpacing;
       if (request.kerning != null) context.fontKerning = previousKerning;

@@ -7,6 +7,7 @@ import {
   isHTMLCanvas,
   withReferenceAdvances,
   withVertFeatureCanvasScope,
+  type ReferenceFontState,
 } from '@silurus/ooxml-core';
 import type { DocxDocumentModel } from './types.js';
 import type { FontSubstitution } from '@silurus/ooxml-core/internal/font-sources';
@@ -217,7 +218,8 @@ export function createLayoutServices(
         set direction(value: CanvasDirection | undefined) { if (value !== undefined) canvasContext.direction = value; },
         get font() { return measured.font; },
         set font(value: string) { measured.font = value; },
-        restoreFont(value: string) { measured.restoreFont(value); },
+        saveFont() { return measured.saveFont(); },
+        restoreFont(state: ReferenceFontState) { measured.restoreFont(state); },
         get letterSpacing() { return measured.letterSpacing; },
         set letterSpacing(value: string) { measured.letterSpacing = value; },
         get fontKerning() { return canvasContext.fontKerning; },

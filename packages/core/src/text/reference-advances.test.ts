@@ -123,27 +123,49 @@ describe('reference text advances', () => {
     expect(context.measureText('一').width).toBe(13);
   });
 
-  it('restores the target\'s starting shorthand without probing it', () => {
+  it('restores a saved font state exactly, without consulting the planner', () => {
     const { target, measured } = measuringContext(gridFitted);
     // A starting shorthand this host would plan at the reference em.
     target.font = 'normal 400 11px Start';
     const planner = createTextAdvancePlanner(target, { probeClusters: PROBES });
-    const context = createReferenceAdvanceContext(target, planner);
+    const calls: string[] = [];
+    const counted = {
+      planned: (font: string) => { calls.push('planned'); return planner.planned(font); },
+      plan: (font: string) => { calls.push('plan'); return planner.plan(font); },
+    };
+    const context = createReferenceAdvanceContext(target, counted);
     context.letterSpacing = '1px';
-    const saved = context.font;
+    const saved = context.saveFont();
     context.font = 'normal 400 11px X';
     expect(target.letterSpacing).toBe(`${1 / referenceTextFont('normal 400 11px X')!.scale}px`);
+    calls.length = 0;
     context.restoreFont(saved);
-    // Back to the state the view started in: own size, own spacing, no probe.
-    expect(planner.planned(saved)).toBeUndefined();
-    expect(target.font).toBe(saved);
+    // Back to the state the view started in: own size, own spacing, and no
+    // planner lookup (so no shorthand parse, and no probe).
+    expect(calls).toEqual([]);
+    expect(planner.planned('normal 400 11px Start')).toBeUndefined();
+    expect(context.font).toBe('normal 400 11px Start');
+    expect(target.font).toBe('normal 400 11px Start');
     expect(target.letterSpacing).toBe('1px');
     const before = measured.length;
     expect(context.measureText('一').width).toBe(13);
     expect(measured).toHaveLength(before + 1);
-    // A restored shorthand the planner has decided keeps its decision.
-    context.restoreFont('normal 400 11px X');
+  });
+
+  it('restores the saved plan even after the same shorthand was planned', () => {
+    const { target } = measuringContext(gridFitted);
+    target.font = 'normal 400 11px X';
+    const context = createReferenceAdvanceContext(
+      target, createTextAdvancePlanner(target, { probeClusters: PROBES }),
+    );
+    const saved = context.saveFont();
+    // The same shorthand assigned in between is planned at the reference em...
+    context.font = 'normal 400 11px X';
     expect(target.font).toBe(`normal 400 ${TEXT_ADVANCE_REFERENCE_PX}px X`);
+    // ...but the restore puts back the state that was saved: its own size.
+    context.restoreFont(saved);
+    expect(target.font).toBe('normal 400 11px X');
+    expect(context.measureText('一').width).toBe(12);
   });
 
   it('plans an assigned shorthand equal to the target\'s starting one', () => {
