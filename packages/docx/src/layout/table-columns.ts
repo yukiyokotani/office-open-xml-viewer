@@ -778,6 +778,21 @@ function contentResolutionColumns(
         maximums[column] = Math.max(maximums[column]!, minimums[column]!);
       }
     }
+    // Without a dxa preferred width, the span's content on one line beyond
+    // the maxima of its columns is shared by those maxima, as a column
+    // without a preferred width takes its one-line content. With one, the
+    // preferred width stands in for that content, as in a column.
+    if (cell.preferredWidth?.kind !== 'dxa') {
+      const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
+      const maximumPt = spanSum(maximums, start, cell.columnSpan);
+      if (oneLinePt > maximumPt + EPSILON_PT) {
+        for (let column = start; column < end; column += 1) {
+          maximums[column] = maximumPt > EPSILON_PT
+            ? oneLinePt * maximums[column]! / maximumPt
+            : oneLinePt / cell.columnSpan;
+        }
+      }
+    }
   }
   return { kinds, minimums, maximums, fractions, insets, protectedColumns };
 }

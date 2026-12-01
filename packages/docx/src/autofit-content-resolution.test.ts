@@ -245,6 +245,29 @@ describe('AutoFit column widths from content and preferred widths', () => {
     expectWidths(columns(body).outer, expected);
   });
 
+  // The shape of table B in the public specimen docx-021, whose Word PDFs
+  // (Windows and Mac) give 39.7 / 40.6 / 89.1 pt for Noto Sans content of
+  // maxima 24 / 24.5 / 53.8 pt under a 169.3 pt heading: the heading's one
+  // line is shared by maximum, not by minimum plus maximum. Here the maxima
+  // are 24 / 24 / 53.5 pt and the heading is 163.75 pt on one line.
+  it('shares a spanning cell’s one-line content by the maxima of its columns', () => {
+    const body = table(AUTO, [60, 72, 108], [
+      cell('aaa bbb ccc ddd eee fff ggg hhh', null, '<w:gridSpan w:val="3"/>'),
+      cell(TWO, 24) + cell(TWO, 24) + cell(word(53.5), 24),
+    ]);
+    expectWidths(columns(body).outer, [38.72, 38.72, 86.31]);
+  });
+
+  // Not measured: columns without tcW take the same share, by the one-line
+  // content that is their M (22 and 32.5 pt under a 163.75 pt heading).
+  it('shares a spanning cell’s one-line content over columns without widths by maximum', () => {
+    const body = table(AUTO, [72, 108], [
+      cell('aaa bbb ccc ddd eee fff ggg hhh', null, '<w:gridSpan w:val="2"/>'),
+      cell('aaaa', null) + cell('aaaaaa', null),
+    ]);
+    expectWidths(columns(body).outer, [66.1, 97.65]);
+  });
+
   describe('nested tables', () => {
     const nested = (tableWidth: string, cells: readonly [string, Width?][], layout = '') =>
       table(tableWidth, [50, 50], [cells.map(([text, width]) => cell(text, width ?? null)).join('')], layout);
