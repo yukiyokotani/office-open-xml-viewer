@@ -2378,10 +2378,14 @@ export class DocxDocument {
    * `bounds` is the axis-aligned extent of the drawing's ink, or of an
    * inline picture's visible outline (turned as painted and clipped to its
    * line); enclosing text-box or cell clips are not applied. A picture its
-   * line clips away entirely paints nothing and is not listed. A DrawingML
-   * group is one drawing and so one context (its bounds, and the MIME type of
-   * its first picture), as getElementContextAt reports it; its members are
-   * not listed separately.
+   * line clips away entirely paints nothing and is not listed. An anchored
+   * DrawingML group is one drawing and so one context at the group's bounds,
+   * as getElementContextAt reports it, and its members are not listed
+   * separately. That context's `elementType` is `chart` when the group
+   * draws a chart, else `shape` when it draws shape geometry or text, else
+   * `image`. Only an `image` context carries a `mimeType` (its first
+   * picture's). The pictures of an inline group are separate `image`
+   * contexts.
    *
    * Options and their defaults are those of getElementContextAt: the active
    * layout view unless `currentDate` / `showTrackedChanges` override it, and
