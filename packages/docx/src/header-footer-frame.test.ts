@@ -344,6 +344,20 @@ describe('headers and footers taller than the body area', () => {
     expect(header.map(textOf)).toEqual(['h1', 'h2']);
   });
 
+  it('ends a cut footer at its last kept line when an earlier contextual space after is suppressed', () => {
+    // LEAD (10pt) has 60pt after, suppressed by contextualSpacing before the
+    // same-style LONG; LONG wraps to 10pt lines. The 56pt extent keeps LEAD
+    // and LONG's lines ending at 20..50, and the last kept line ends at 130.
+    const styled = (text: string, spaceAfter: number) => ({
+      ...paragraph(text), styleId: 'S', contextualSpacing: true, spaceAfter,
+    }) as BodyElement;
+    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)]).footer);
+    const last = footer.at(-1)!;
+    const lastLine = last.kind === 'paragraph' ? last.lines.at(-1)!.bounds : last.flowBounds;
+    expect(footer).toHaveLength(2);
+    expect(lastLine.yPt + lastLine.heightPt).toBeCloseTo(130);
+  });
+
   it('keeps a footer whose only line is taller than the extent intact, with its space after', () => {
     // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
     // and the footer ends with its space after at the footer distance.

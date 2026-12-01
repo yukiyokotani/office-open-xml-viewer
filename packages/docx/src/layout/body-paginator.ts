@@ -4159,8 +4159,11 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     if (cut) continue;
     if (lastLineBottomPt(block) <= limitPt + 1e-6) {
       kept.push(block);
-      // A paragraph's advance carries its space after; its flow box does not.
-      bottomPt = Math.max(bottomPt, block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt));
+      // The story ends at its last kept block (a paragraph's advance
+      // carries its space after, its flow box does not); an earlier
+      // block's advance may hold space after that contextual spacing
+      // suppressed, so it never sets the end.
+      bottomPt = block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt);
       continue;
     }
     cut = true;
@@ -4168,7 +4171,7 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
       const cutTable = truncateTableToRows(block, limitPt);
       if (cutTable) {
         kept.push(cutTable);
-        bottomPt = Math.max(bottomPt, cutTable.flowBounds.yPt + cutTable.flowBounds.heightPt);
+        bottomPt = cutTable.flowBounds.yPt + cutTable.flowBounds.heightPt;
       }
       continue;
     }
@@ -4189,12 +4192,12 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
       // Every line is kept (a story's oversized only line): the paragraph
       // stays intact, with its space after and bottom border.
       kept.push(block);
-      bottomPt = Math.max(bottomPt, block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt));
+      bottomPt = block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt);
       continue;
     }
     const lastLine = block.lines[lineEnd - 1]!.bounds;
     kept.push(sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
-    bottomPt = Math.max(bottomPt, lastLine.yPt + lastLine.heightPt);
+    bottomPt = lastLine.yPt + lastLine.heightPt;
   }
   const flowBounds = Object.freeze({ ...story.flowBounds, heightPt: bottomPt - topPt });
   return Object.freeze({
