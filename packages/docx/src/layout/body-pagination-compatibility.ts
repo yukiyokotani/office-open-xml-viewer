@@ -933,3 +933,15 @@ export function wordContinuousSectionMayShareFootnotePage(
   return compat.continuousSectionKeepsFootnotePage
     || (compat.footnoteLayoutLikeWW8 && !hasColumnBands);
 }
+
+export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
+  id: 'word-page-section-after-footnote-tails',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-077-long-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows and macOS (PDF export)',
+  },
+  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen a two-column section ends on a page whose long note 4 continues, and a nextPage section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two columns), with no body text above it although half the page is free, and start the new section on the page after. Library rule: before a section that starts on a new page (nextPage, oddPage, evenPage), the waiting note tails of the outgoing section are laid out on pages of that section until none is left. Continuous and nextColumn sections keep their own note policies.',
+});

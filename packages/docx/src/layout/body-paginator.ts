@@ -2121,6 +2121,25 @@ function* paginateBodyPassSteps(
     }
     pendingFootnotes.replacePrefix(reached, left);
   };
+  /** Lays the waiting note tails out on following pages of the active
+   * section, with no body text, until none is left. */
+  const drainPendingFootnotes = function* (nextEntryIndex: number): Generator<number, void, void> {
+    while (pendingFootnotes.size > 0) {
+      yield* commitTransition(
+        // A column band continues in the next column of the page first
+        // (WORD_PER_COLUMN_FOOTNOTE_BANDS).
+        perColumnFootnoteBands()
+          ? advanceColumnOrPage(state.flow, 'overflow')
+          : advanceToPage(state.flow, state.flow.section, 'overflow'),
+        nextEntryIndex,
+      );
+      // Text-only tail transitions have no anchor prescan to suspend them.
+      // Publish a safe page draft/checkpoint after each admitted note fragment,
+      // so slicing and cancellation do not wait for the entire remaining note.
+      observer?.onPageDrafts?.(state.pages);
+      yield state.pages.length;
+    }
+  };
   // §17.11.21 / §17.18.34 assign each note to the physical page that paints
   // its reference. Growing that page-wide band must not clip a deeper column
   // that the immutable paginator has already committed.
@@ -2876,6 +2895,12 @@ function* paginateBodyPassSteps(
       const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
+      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a section that starts on a
+      // new page waits until the outgoing section's note tails end; their
+      // pages keep the outgoing section's geometry and hold no body text.
+      if (effectiveStartType !== 'continuous' && effectiveStartType !== 'nextColumn') {
+        yield* drainPendingFootnotes(entryIndex);
+      }
       const incomingInterval = pageBodyInterval(
         entry.section,
         state.flow.pageIndex,
@@ -4054,21 +4079,7 @@ function* paginateBodyPassSteps(
   }
   // A note may outlive the final body block; consume the generator so its
   // physical-page transition commits and the pending line cursor advances.
-  while (pendingFootnotes.size > 0) {
-    yield* commitTransition(
-      // A column band continues in the next column of the page first
-      // (WORD_PER_COLUMN_FOOTNOTE_BANDS).
-      perColumnFootnoteBands()
-        ? advanceColumnOrPage(state.flow, 'overflow')
-        : advanceToPage(state.flow, state.flow.section, 'overflow'),
-      input.sequence.length,
-    );
-    // Text-only tail transitions have no anchor prescan to suspend them.
-    // Publish a safe page draft/checkpoint after each admitted note fragment,
-    // so slicing and cancellation do not wait for the entire remaining note.
-    observer?.onPageDrafts?.(state.pages);
-    yield state.pages.length;
-  }
+  yield* drainPendingFootnotes(input.sequence.length);
   // A page object on a page past the content: the document runs to its page
   // with empty pages, as LibreOffice extends it (ODF §19.758).
   const lastPageObjectIndex = Math.max(-1, ...(input.pageObjects ?? []).map((object) => object.pageIndex));

@@ -117,15 +117,12 @@ it('prints a waiting footnote tail once when its note is referenced again (#2384
 
 // Each page refers to several notes whose short heads fit on it and whose
 // tall tails wait for later pages, one tail a page, so the queue grows by a
-// few notes a page. With `twoColumns`, a two-column mode 15 section follows
-// on a new page and its page-wide note area takes the waiting queue.
+// few notes a page. With `twoColumns`, the section has two mode 15 columns
+// and its page-wide note area takes the waiting queue.
 function growingQueue(count: number, twoColumns: boolean) {
   const body = Array.from({ length: count }, (_, i) => exactLine(run(`B${i + 2}`) + ref(i + 2))
     + Array.from({ length: 3 }, () => exactLine(run('x'))).join('')).join('')
-    + (twoColumns
-      ? `<w:p><w:pPr><w:sectPr>${a4Geometry}</w:sectPr></w:pPr></w:p>` + exactLine(run('Next'))
-        + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`
-      : `<w:sectPr>${a4Geometry}</w:sectPr>`);
+    + `<w:sectPr>${a4Geometry}${twoColumns ? '<w:cols w:num="2"/>' : ''}</w:sectPr>`;
   const notes = Array.from({ length: count }, (_, i) => noteXml(i + 2,
     exactLine(run(`H${i + 2}`), 10) + exactLine(run(`T${i + 2}`), 390) + exactLine(run(`U${i + 2}`), 390))).join('');
   return parse(body, notes, twoColumns ? mode15 : undefined);
@@ -166,4 +163,27 @@ it('keeps a table whose own long footnote fits on its page with that note (#2384
   expect(notesOnPage(first).map(n => n.story.blocks.map(text).join('')).join(''))
     .toBe(Array.from({ length: 60 }, (_, i) => `N${i + 1}`).join(''));
   expect(first.layers.body.some(block => block.kind === 'table')).toBe(true);
+});
+
+// docx-077 (Windows and Mac Word PDFs): a nextPage section follows a page
+// whose note continues. The tail takes the following page in the outgoing
+// two-column section, with no body text; the new section starts after it.
+it('starts a nextPage section after the outgoing note tail ends', () => {
+  const body = exactLine(run('A') + ref(1))
+    + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Next'))
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}</w:sectPr>`;
+  const note = Array.from({ length: 50 }, (_, i) => exactLine(run(`N${i + 1}`), 18)).join('');
+  const layout = render(parse(body, noteXml(1, note)));
+  const bodies = bodyByPage(layout);
+  const last = layout.pages.length - 1;
+  expect(bodies[last]).toContain('Next');
+  for (let page = 1; page < last; page += 1) {
+    expect(bodies[page]!.filter(line => line !== '')).toEqual([]);
+    expect(layout.pages[page]!.section.columns.length).toBe(2);
+  }
+  expect(last).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, last).flat().join('')).toBe(
+    Array.from({ length: 50 }, (_, i) => `N${i + 1}`).join(''));
+  expect(notesByPage(layout)[last]).toEqual([]);
 });
