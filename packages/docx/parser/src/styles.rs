@@ -2733,8 +2733,32 @@ fn shd_fill_color(shd: roxmltree::Node) -> Option<String> {
 /// `w:color` pattern over `w:fill`, which Word paints as one solid color (its
 /// PDF of a `pct15` run with an automatic pattern color over white is
 /// #D9D9D9). Other patterns keep the fill-only projection.
+///
+/// An automatic `w:fill` is no fill for `clear`/`nil`, but a `pctN` or
+/// `solid` pattern over it is still painted: Word's PDF of docx-037 shows
+/// `pct15`/`pct50` black patterns over `w:fill="auto"` as #D9D9D9/#7F7F7F,
+/// i.e. composited over white, and `solid` (a 100% pattern) as `w:color`.
 pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
-    let fill = shd_fill_color(shd)?;
+    let val = attr_w(shd, "val");
+    let pattern_color = || match attr_w(shd, "color") {
+        None => Some("000000".to_string()),
+        Some(color) if color == "auto" => Some("000000".to_string()),
+        Some(color) if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) => {
+            Some(color.to_lowercase())
+        }
+        _ => None,
+    };
+    if val.as_deref() == Some("solid") {
+        if let Some(color) = pattern_color() {
+            return Some(color);
+        }
+    }
+    let is_pct = val.as_deref().is_some_and(|v| v.starts_with("pct"));
+    let fill = match shd_fill_color(shd) {
+        Some(fill) => fill,
+        None if is_pct && attr_w(shd, "fill").is_none_or(|f| f == "auto") => "ffffff".to_string(),
+        None => return None,
+    };
     // ST_Shd's pct12/pct37/pct62/pct87 mean 12.5/37.5/62.5/87.5%,
     // respectively (§17.18.78), not the integer encoded in their names.
     // Represent every legal percentage shade in tenths of a percent so the
@@ -2769,11 +2793,8 @@ pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
     else {
         return Some(fill);
     };
-    let foreground = match attr_w(shd, "color") {
-        None => "000000".to_string(),
-        Some(color) if color == "auto" => "000000".to_string(),
-        Some(color) if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) => color,
-        _ => return Some(fill),
+    let Some(foreground) = pattern_color() else {
+        return Some(fill);
     };
     // PDF color operands reveal an 8-bit foreground coverage before mixing:
     // pct50 over white is 127/255 (not the 128 from a direct 50% gray round).
@@ -3630,6 +3651,56 @@ mod tests {
     }
 
     #[test]
+    fn pattern_shading_over_auto_fill_composites_over_white() {
+        // §17.18.78 ST_Shd: a pctN / solid w:color pattern over an automatic
+        // w:fill. Word's PDF of docx-037 paints #D9D9D9, #7F7F7F and the
+        // solid pattern color; clear/nil over auto stay unshaded.
+        let bg = |shd: &str| run_fmt_from(shd).background;
+        assert_eq!(
+            bg(r#"<w:shd w:val="pct15" w:color="000000" w:fill="auto"/>"#).as_deref(),
+            Some("d9d9d9")
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="pct50" w:color="000000"/>"#).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="solid" w:color="12BFD8" w:fill="auto"/>"#).as_deref(),
+            Some("12bfd8")
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>"#).as_deref(),
+            Some("000000")
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="clear" w:color="000000" w:fill="auto"/>"#),
+            None
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="nil" w:color="000000" w:fill="auto"/>"#),
+            None
+        );
+        assert_eq!(
+            bg(r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#).as_deref(),
+            Some("ffff00")
+        );
+    }
+
+    #[test]
+    fn paragraph_pattern_shading_over_auto_fill_is_painted() {
+        // docx-037 section F: w:pPr/w:shd pct15 over w:fill="auto" inside a
+        // box border; Word's PDF paints #D9D9D9 (the same shading_fill path).
+        let fmt = para_fmt_from(r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(fmt.shading.as_deref(), Some("d9d9d9"));
+        let fmt = para_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(fmt.shading, None);
+    }
+
+    #[test]
     fn run_shading_fill_sets_background() {
         // §17.3.2.32 w:shd/@w:fill — run shading fill becomes the run background.
         // Regression guard for the inverse-video case (black fill).
@@ -4260,8 +4331,9 @@ mod tests {
                 Some("00ff00"),
             ),
             (
+                // An automatic fill is white under a pattern (docx-037 PDF).
                 r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#,
-                None,
+                Some("d9d9d9"),
             ),
         ] {
             assert_eq!(run_fmt_from(shd).background.as_deref(), expected, "{shd}");
