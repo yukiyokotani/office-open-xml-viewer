@@ -3692,6 +3692,76 @@ function textPlanSegment(
       });
     }
   }
+  // An ordinary planned vertical run paints its cells at the planner's
+  // advances (a `vert` form's cell, a rotated glyph's ink growth), which
+  // differ from the horizontal shaping advances the clusters were built from.
+  // Its clusters take the same advances, so caret and selection intervals
+  // stay on the painted glyphs: each cell starts where its operation's pen
+  // does (the planned advances before it and the punctuation compressions
+  // ending before it), an upright or rotated cell's clusters share its
+  // advance, and the graphemes of a sideways cell keep their shaped places
+  // inside it. A snapToChars East Asian run is rebuilt from its grid cells
+  // below instead, and a floored plan above already follows its cells.
+  if (verticalCells && !flooredVerticalCells && clusters.length > 0
+    && !(segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx)) {
+    const owners = plannedCellOwners(verticalCells, clusters.map((cluster) => ({
+      start: cluster.range.start - sourceOffset,
+      end: cluster.range.end - sourceOffset,
+    })));
+    // Every cluster lies in one cell, or the shaped geometry is kept whole.
+    if (owners.every((owner) => owner >= 0)) {
+      const leadPt = clusters[0]!.offset.xPt;
+      const compressions = segment.punctuationCompressions;
+      let compressionIndex = 0;
+      let compressedPt = 0;
+      let cellStartPt = 0;
+      let cellIndex = 0;
+      const placed: TextClusterLayout[] = [];
+      for (let first = 0; first < clusters.length;) {
+        const owner = owners[first]!;
+        let end = first + 1;
+        while (end < clusters.length && owners[end] === owner) end += 1;
+        for (; cellIndex < owner; cellIndex += 1) cellStartPt += verticalCells[cellIndex]!.advancePt;
+        const cell = verticalCells[owner]!;
+        // Compressions are ordered by their end, as the cells are.
+        while (compressions && compressionIndex < compressions.length
+          && compressions[compressionIndex]!.end <= cell.range.start) {
+          compressedPt += compressions[compressionIndex]!.adjustmentPt;
+          compressionIndex += 1;
+        }
+        let withinPt = 0;
+        for (let probe = compressionIndex; compressions && probe < compressions.length
+          && compressions[probe]!.end <= cell.range.end; probe += 1) {
+          withinPt += compressions[probe]!.adjustmentPt;
+        }
+        const startPt = leadPt + cellStartPt + compressedPt;
+        const advancePt = Math.max(0, cell.advancePt + withinPt)
+          + (end === clusters.length ? segment.fitTextTrailingPadPx ?? 0 : 0);
+        const shapedStartPt = clusters[first]!.offset.xPt;
+        for (let index = first; index < end; index += 1) {
+          const cluster = clusters[index]!;
+          let offsetPt: number;
+          let ownPt: number;
+          if (cell.orientation === 'sideways') {
+            offsetPt = Math.min(startPt + advancePt, startPt + Math.max(0, cluster.offset.xPt - shapedStartPt));
+            ownPt = index === end - 1
+              ? startPt + advancePt - offsetPt
+              : Math.min(cluster.advancePt, startPt + advancePt - offsetPt);
+          } else {
+            ownPt = advancePt / (end - first);
+            offsetPt = startPt + (index - first) * ownPt;
+          }
+          // Where the plan and the shaping agree (most text), the shaped
+          // cluster is kept as it is, to the last bit.
+          placed.push(Math.abs(offsetPt - cluster.offset.xPt) <= 1e-9 && Math.abs(ownPt - cluster.advancePt) <= 1e-9
+            ? cluster
+            : { ...cluster, offset: { xPt: offsetPt, yPt: cluster.offset.yPt }, advancePt: ownPt });
+        }
+        first = end;
+      }
+      clusters = placed;
+    }
+  }
   if (segment.latinSpaceCompressionPx && segment.text.endsWith(' ') && clusters.length > 0) {
     // The fit projections remove only the segment's trailing invisible U+0020
     // advances, shrinking each by the same share: one space under

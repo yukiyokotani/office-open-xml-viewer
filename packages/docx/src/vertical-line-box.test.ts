@@ -2068,3 +2068,66 @@ describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
     });
   });
 });
+
+describe('cluster geometry of a planned vertical run', () => {
+  // The planner advances a rotated long-vowel mark by its 21pt ink, not its
+  // 10pt horizontal advance: caret and selection intervals follow the cells
+  // the glyphs are painted in, in a tbRl section and in an upright frame.
+  const boxesOf = (line: LineLayout) => {
+    const placements = textPlacements(line);
+    const originPt = placements[0]!.bounds.xPt;
+    return placements.flatMap((placement) => clusterBoxes(
+      placement, 0, placement.clusters.length, placement.range.start, placement.range.end, originPt,
+    ).map((box, index) => {
+      const start = placement.clusters[index]!.range.start;
+      const operation = placement.paintOps.find((op) => op.range.start <= start && op.range.end > start)!;
+      return {
+        text: placement.text.slice(start - placement.range.start, placement.clusters[index]!.range.end - placement.range.start),
+        box: [box.xPt, box.xPt + box.widthPt],
+        glyph: [box.glyphXPt, box.glyphXPt + box.glyphWidthPt],
+        paintPt: placement.origin.xPt + operation.offset.xPt - originPt,
+        orientation: operation.glyphOrientation,
+      };
+    }));
+  };
+  const lineOf = (text: string, frame: 'section' | 'cell'): LineLayout => {
+    longVowelInkHalfEm = 1.05;
+    try {
+      return frame === 'section'
+        ? layoutParagraph([{ text }], 'tbRl').lines[0]!
+        : layoutCellParagraph([{ text }], 'tbRlV')[0]!;
+    } finally {
+      longVowelInkHalfEm = null;
+    }
+  };
+
+  it.each(['section', 'cell'] as const)('keeps each advance box on its painted cell (%s)', (frame) => {
+    const boxes = boxesOf(lineOf('\u6587\u30FC\u6587', frame));
+    expect(boxes.map((entry) => entry.text)).toEqual(['\u6587', '\u30FC', '\u6587']);
+    const cells = [[0, 10], [10, 31], [31, 41]];
+    boxes.forEach((entry, index) => {
+      expect(entry.box[0], `start of ${index}`).toBeCloseTo(cells[index]![0]!, 6);
+      expect(entry.box[1], `end of ${index}`).toBeCloseTo(cells[index]![1]!, 6);
+      // The glyph is painted on the middle of its own advance box.
+      expect(entry.paintPt, `paint origin of ${index}`).toBeCloseTo((cells[index]![0]! + cells[index]![1]!) / 2, 6);
+    });
+  });
+
+  it.each(['section', 'cell'] as const)('keeps the graphemes of a sideways run after a grown cell (%s)', (frame) => {
+    const boxes = boxesOf(lineOf('\u30FC\u6587abc', frame));
+    const sideways = boxes.filter((entry) => entry.orientation === 'sideways');
+    expect(sideways.map((entry) => entry.text)).toEqual(['a', 'b', 'c']);
+    // One box per grapheme, tiled from the operation's pen at the shaped
+    // 10pt advances, with each glyph in its own box.
+    sideways.forEach((entry, index) => {
+      expect(entry.box[0], `start of ${index}`).toBeCloseTo(sideways[0]!.paintPt + 10 * index, 6);
+      expect(entry.box[1] - entry.box[0], `advance of ${index}`).toBeCloseTo(10, 6);
+      expect(entry.glyph[0], `glyph of ${index}`).toBeCloseTo(entry.box[0], 6);
+    });
+    // The ideograph before them ends where the sideways run's lead begins.
+    const ideograph = boxes[1]!;
+    expect(ideograph.box[0]).toBeCloseTo(21, 6);
+    expect(ideograph.paintPt).toBeCloseTo(26, 6);
+    expect(sideways[0]!.box[0]).toBeGreaterThanOrEqual(ideograph.box[1] - 1e-6);
+  });
+});
