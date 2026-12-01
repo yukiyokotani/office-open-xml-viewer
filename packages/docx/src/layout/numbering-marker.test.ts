@@ -412,13 +412,16 @@ describe('resolveNumberingMarkerGeometry', () => {
     expect(geometryAtCoincidentStop('left').bodyOffsetPt).toBeCloseTo(24.55, 10);
   });
 
+  // Word (corpus docx-039 section A, Windows and Mac PDFs) starts the first
+  // line body right after the marker, or the marker and one space, inside the
+  // hanging region; only a tab suffix reaches the start indent.
   it.each([
-    ['nothing', -36],
-    ['space', -36],
+    ['nothing', -26],
+    ['space', -16],
   ] as const)(
-    'keeps a %s suffix body at the paragraph start when its marker ends inside the hanging region',
-    (suffix, authoredFirstIndentPt) => {
-      expect(geometryWithSuffix(suffix, authoredFirstIndentPt).bodyOffsetPt).toBe(0);
+    'starts a %s suffix body after its marker inside the hanging region',
+    (suffix, expectedBodyOffsetPt) => {
+      expect(geometryWithSuffix(suffix, -36).bodyOffsetPt).toBe(expectedBodyOffsetPt);
     },
   );
 

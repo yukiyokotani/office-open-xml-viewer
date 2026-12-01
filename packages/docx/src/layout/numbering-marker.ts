@@ -332,11 +332,11 @@ export function resolveNumberingMarkerGeometry(
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;
     }
   }
-  // ECMA-376 §17.3.1.12 keeps paragraph content at the authored start indent.
-  // The §17.9.28 suffix advances that body only when the marker plus suffix
-  // crosses the start edge; a marker contained by its hanging region cannot
-  // pull the paragraph body backward into that region.
-  bodyOffsetPt = Math.max(0, bodyOffsetPt);
+  // ECMA-376 §17.9.28: a nothing or space suffix places the first-line body
+  // directly after the marker (plus one space), even inside the hanging
+  // region of §17.3.1.12; only the tab suffix reaches the start indent, and
+  // continuation lines keep that indent. Word on Windows and Mac does this
+  // in corpus docx-039 section A (left = hanging, marker at the margin).
   return {
     bodyOffsetPt,
     markerText,

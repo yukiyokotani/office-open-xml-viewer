@@ -250,6 +250,11 @@ import type {
 
 const EMPTY_NOTE_NUMBERS: ReadonlyMap<string, number> = new Map();
 
+function finitePt(value: number, name: string): number {
+  if (!Number.isFinite(value)) throw new RangeError(`${name} must be finite`);
+  return value;
+}
+
 function finiteNonNegative(value: number, name: string): number {
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${name} must be finite and non-negative`);
@@ -494,7 +499,8 @@ export interface PlanLineInput {
   readonly underlineOverSide?: true;
   readonly firstLineIndentPt?: number;
   readonly numbering?: Readonly<{
-    /** Resolved logical-start offset of the first-line body after the marker. */
+    /** Resolved logical-start offset of the first-line body after the marker;
+     * negative when the body starts inside the hanging region. */
     bodyOffsetPt: number;
   }>;
   /** Decimal stop relative to paragraphXPt for Word's numeric no-tab alignment. */
@@ -1624,7 +1630,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   const logicalStartOffsetPt = (!input.isFirstLine
     ? 0
     : input.numbering
-      ? finiteNonNegative(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
+      // A nothing or space suffix can start the body inside the hanging
+      // region (§17.9.28), so the offset may be negative like a first indent.
+      ? finitePt(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
       : input.firstLineIndentPt ?? 0)
     // An end- or centre-aligned list label starts before its position.
     - (input.listLabelShiftPt ?? 0);

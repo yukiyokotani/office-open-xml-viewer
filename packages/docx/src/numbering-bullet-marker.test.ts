@@ -84,10 +84,10 @@ function run(text: string, fontFamily = 'Times New Roman'): DocxTextRun {
   } as DocxTextRun;
 }
 
-function bulletDoc(num: NumberingInfo): DocxDocumentModel {
+function bulletDoc(num: NumberingInfo, indentFirst = -18): DocxDocumentModel {
   const p: DocParagraph = {
     alignment: 'left',
-    indentLeft: 36, indentRight: 0, indentFirst: -18, // hanging indent (marker in the margin)
+    indentLeft: 36, indentRight: 0, indentFirst, // hanging indent (marker in the margin)
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
     numbering: num, tabStops: [],
     runs: [{ type: 'text', ...run('body') } as DocParagraph['runs'][number]],
@@ -110,10 +110,11 @@ function bulletDoc(num: NumberingInfo): DocxDocumentModel {
 async function render(
   num: NumberingInfo,
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
+  indentFirst?: number,
 ) {
   const { canvas, fillTextCalls, drawImageCalls } = makeRecordingCanvas();
   const runs: DocxTextRunInfo[] = [];
-  await renderDocumentToCanvas(bulletDoc(num), canvas, 0, {
+  await renderDocumentToCanvas(bulletDoc(num, indentFirst), canvas, 0, {
     dpr: 1,
     width: 400, // scale = 1 (px per pt)
     onTextRun: (r) => runs.push(r),
@@ -226,5 +227,25 @@ describe('picture bullet marker (§17.9.9 lvlPicBulletId → §17.9.20 numPicBul
     // overlapping the bullet at x=18), i.e. ≥ marker end (18 + 16 = 34).
     expect(body!.x).toBeGreaterThanOrEqual(34);
     expect(body!.x).toBeCloseTo(50, 5);
+  });
+});
+
+// ECMA-376 §17.9.28: with left = hanging the marker starts at the margin.
+// Word (corpus docx-039 section A) starts the first-line body right after the
+// marker for suff nothing, after the marker and one space for suff space, and
+// at the left indent only for suff tab.
+describe('numbering suffix inside the hanging region', () => {
+  const num = (suff: 'nothing' | 'space' | 'tab'): NumberingInfo => ({
+    numId: 4, level: 0, format: 'decimal', text: '1.', indentLeft: 36, tab: 36, suff,
+  });
+
+  it.each([
+    // Mock advance = characters x 16px; the marker "1." spans [0, 32].
+    ['nothing', 32],
+    ['space', 48],
+    ['tab', 36],
+  ] as const)('starts the %s-suffix body at %dpx', async (suff, expectedX) => {
+    const { runs } = await render(num(suff), undefined, -36);
+    expect(runs.find((r) => r.text === 'body')?.x).toBeCloseTo(expectedX, 5);
   });
 });
