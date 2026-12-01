@@ -1892,6 +1892,7 @@ export class PptxPresentation {
     renderSlideToBitmap(slideIndex: number, opts?: RenderSlideToBitmapOptions): Promise<ImageBitmap>;
     collectSlideRuns(slideIndex: number, width?: number): Promise<PptxTextRunInfo[]>;
     getElementContextAt(slideIndex: number, point: PptxSlidePoint, options?: PptxElementContextOptions): Promise<PptxElementContext | null>;
+    collectSlideElements(slideIndex: number, options?: Pick<PptxElementContextOptions, "maxTextCharacters">): Promise<PptxElementContext[]>;
     getElementBoundsByIds(slideIndex: number, elementIds: readonly string[]): Promise<readonly PptxElementBounds[]>;
     getMedia(mediaPath: string): Promise<Blob>;
     getImage(imagePath: string, mimeType: string): Promise<Blob>;

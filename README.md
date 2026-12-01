@@ -528,7 +528,10 @@ on the first call and is memoized. Omitting the callback installs no listener an
 the native browser menu unchanged.
 `DocxDocument.getElementContextAt()` and
 `PptxPresentation.getElementContextAt()` provide the identical compact element
-query for custom/headless page or slide surfaces in both modes. PPTX
+query for custom/headless page or slide surfaces in both modes.
+`DocxDocument.collectPageElements()` and `PptxPresentation.collectSlideElements()`
+list every element of a page or slide in paint order, overlapping ones included,
+with the same context per element and `point` at the centre of its bounds. PPTX
 element provenance is limited to `master | layout | slide`; editor tree indexes,
 archive paths, save/round-trip handles, and mutation APIs are deliberately absent.
 When switching on `kind`, retain a default branch so a future read-only focus kind

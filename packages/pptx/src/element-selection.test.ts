@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collectPptxSlideElementContexts,
   hitTestPptxElement,
   hitTestPptxSlideContext,
   limitPptxElementContext,
@@ -141,5 +142,89 @@ describe('hitTestPptxElement for a grown table', () => {
     const rotated = { ...table, rotation: 180 } as typeof table;
     expect(hitTestPptxElement(rotated, { x: 50 * EMU, y: -2 * EMU }, 0, painted)).toBe(true);
     expect(hitTestPptxElement(rotated, { x: 20 * EMU, y: -2 * EMU }, 0, painted)).toBe(false);
+  });
+});
+
+describe('collectPptxSlideElementContexts', () => {
+  const titled = (text: string): ShapeElement['textBody'] => ({
+    verticalAnchor: 't',
+    paragraphs: [{
+      alignment: 'l', marL: 0, marR: 0, indent: 0,
+      spaceBefore: null, spaceAfter: null, spaceLine: null, lvl: 0,
+      bullet: { type: 'inherit' }, defFontSize: null, defColor: null,
+      defBold: null, defItalic: null, defFontFamily: null, tabStops: [], eaLnBrk: true,
+      runs: [{
+        type: 'text', text, bold: null, italic: null, underline: false,
+        strikethrough: false, fontSize: null, color: null, fontFamily: null,
+      }],
+    }],
+    defaultFontSize: null, defaultBold: null, defaultItalic: null,
+    lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+  });
+
+  it('lists every element in paint order, covered ones included, as hit testing reports each', () => {
+    const back = shape({ id: '1', name: 'Back', textBody: titled('Background') });
+    const front = shape({ id: '2', name: 'Front', geometry: 'roundRect' });
+    const target = slide([back, front]);
+    const contexts = collectPptxSlideElementContexts(0, target);
+
+    expect(contexts.map(({ elementIndex, shapeId, origin }) => [elementIndex, shapeId, origin]))
+      .toEqual([[0, '1', 'master'], [1, '2', 'slide']]);
+    // The covered element has no point that hit testing reaches; it is listed
+    // with the context hit testing would report for it.
+    expect(contexts[0]).toEqual({
+      format: 'pptx', kind: 'element', slideIndex: 0, elementIndex: 0,
+      origin: 'master', elementType: 'shape', point: { x: 50, y: 25 },
+      bounds: { x: 0, y: 0, width: 100, height: 50, rotation: 0, flipH: false, flipV: false },
+      shapeId: '1', name: 'Back', geometry: 'rect', text: 'Background', truncated: false,
+      truncationReasons: [], textCharacters: 10, maxTextCharacters: 16_384,
+    });
+    expect(contexts[1]).toEqual(hitTestPptxSlideContext(0, target, contexts[1].point));
+    expect(collectPptxSlideElementContexts(0, slide([]))).toEqual([]);
+  });
+
+  it('reports rotation and flips in bounds and centres the point on the frame', () => {
+    const turned = shape({ x: 25, y: 0, width: 50, height: 100, rotation: 90, flipH: true });
+    const [context] = collectPptxSlideElementContexts(3, slide([turned]));
+    expect(context).toMatchObject({
+      slideIndex: 3,
+      point: { x: 50, y: 50 },
+      bounds: { x: 25, y: 0, width: 50, height: 100, rotation: 90, flipH: true, flipV: false },
+    });
+    expect(hitTestPptxSlideContext(3, slide([turned]), context.point)).toEqual(context);
+  });
+
+  it('lists the children of a group as separate elements, as hit testing does', () => {
+    // The parser flattens p:grpSp: each child is a slide element with its
+    // frame in slide coordinates; the group itself is not an element.
+    const childA = shape({ id: '11', name: 'Child A', x: 0, width: 40 });
+    const childB = shape({ id: '12', name: 'Child B', x: 60, width: 40, rotation: 30 });
+    const target = slide([shape({ id: '1' }), childA, childB]);
+    const contexts = collectPptxSlideElementContexts(0, target);
+    expect(contexts.map(({ shapeId }) => shapeId)).toEqual(['1', '11', '12']);
+    expect(contexts[1]).toEqual(hitTestPptxSlideContext(0, target, contexts[1].point));
+    expect(contexts[2]).toEqual(hitTestPptxSlideContext(0, target, contexts[2].point));
+  });
+
+  it('lists the authored equation branch, never its recovery preview, as hit testing does', () => {
+    // A render paints `preview` in place of all three authored shapes only
+    // when the equation fails to convert; collection does not convert math.
+    const preview = shape({ id: '90', name: 'Preview' });
+    const equation = shape({ id: '2', mathFallback: { before: 1, after: 1, elements: [preview] } });
+    const target = slide([shape({ id: '1' }), equation, shape({ id: '3' })]);
+    const contexts = collectPptxSlideElementContexts(0, target);
+    expect(contexts.map(({ shapeId }) => shapeId)).toEqual(['1', '2', '3']);
+    expect(contexts[2]).toEqual(hitTestPptxSlideContext(0, target, contexts[2].point));
+  });
+
+  it('bounds the text of every context and returns detached results', () => {
+    const target = slide([shape({ textBody: titled('\ud83d\ude00x') }), shape({ textBody: titled('abc') })]);
+    const contexts = collectPptxSlideElementContexts(0, target, { maxTextCharacters: 1 });
+    expect(contexts.map(({ text, truncated, maxTextCharacters }) => [text, truncated, maxTextCharacters]))
+      .toEqual([['', true, 1], ['a', true, 1]]);
+    expect(structuredClone(contexts)).toEqual(contexts);
+    Reflect.set(contexts[0].bounds, 'x', 99);
+    expect(target.elements[0].x).toBe(0);
+    expect(() => collectPptxSlideElementContexts(0, target, { maxTextCharacters: -1 })).toThrow(RangeError);
   });
 });

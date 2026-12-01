@@ -51,6 +51,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
     hostCellRuleInsetPt?: Readonly<{ leftPt: number; rightPt: number }>,
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
+  /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
+  splitsChangedBorderBox(state: State): boolean;
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
@@ -849,6 +851,7 @@ export function acquireRetainedTable<State>(
               return nested.layout;
             },
             advanceState: dependencies.advanceState,
+            splitsChangedBorderBox: dependencies.splitsChangedBorderBox,
           });
       let acquired: ReturnType<typeof acquireAt>;
       let verticalText: TableLayoutInput['rows'][number]['cells'][number]['verticalText'];

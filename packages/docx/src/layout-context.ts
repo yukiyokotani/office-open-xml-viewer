@@ -122,6 +122,10 @@ export interface StoryContext {
   /** Independent main-body-root provenance. Paragraph measurement applies
    * the mode, axes and content gate in wordInlineDrawingRunLeadingApplies. */
   readonly inlineObjectRunLeadingAdmitted?: true;
+  /** The main body story's own flow: its root and the cells of its tables,
+   * at any depth. Headers, footers, notes and text-box stories never carry
+   * it. Scopes the changed-box split of WORD_PARAGRAPH_BORDER_FLOW_RESERVATION. */
+  readonly mainBodyFlow?: true;
 }
 
 /** Whether a table cell's authored text direction (§17.4.72) keeps the cell
@@ -152,6 +156,7 @@ export function enterTableCellStoryContext(
     // `word-header-footer-off-line-grid`: a cell of header/footer-hosted
     // content is header/footer content too.
     ...(parent.headerFooterHosted ? { headerFooterHosted: true as const } : {}),
+    ...(parent.mainBodyFlow ? { mainBodyFlow: true as const } : {}),
     ...(parent.closingMarkHangAdmitted && parent.story === 'body' && cellFlowsHorizontally
       ? { closingMarkHangAdmitted: true as const } : {}),
   };
@@ -265,7 +270,8 @@ export function resolveDocumentLayoutSettings(
   // This document-level resolver is the session boundary shared by production
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
-  prepareBodyFrameMetadata(document.body);
+  const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
+  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
   return {
     kinsoku: resolveKinsokuRules(document.settings),
     ...(document.settings?.noLineBreaksBefore !== undefined || document.settings?.noLineBreaksAfter !== undefined
@@ -275,7 +281,7 @@ export function resolveDocumentLayoutSettings(
     mathDefJc: document.settings?.mathDefJc,
     documentHasEastAsianText: documentHasEastAsianText(document.body),
     normalStyleFontSizePt: typography.normalStyleFontSizePt,
-    compat: buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined),
+    compat,
   };
 }
 
