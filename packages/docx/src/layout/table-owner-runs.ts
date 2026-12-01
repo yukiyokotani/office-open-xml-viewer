@@ -393,6 +393,10 @@ export function finishOwnerHostLayout<T extends TableLayout>(
     return Object.freeze({
       ...finished,
       clipBounds,
+      ...(layout.borderClipBounds ? {
+        borderClipBounds: intersectRect(layout.borderClipBounds, viewport)
+          ?? { ...viewport, widthPt: 0 },
+      } : {}),
       inkBounds: intersectRect(ink, clipBounds) ?? { ...clipBounds },
     });
   }
