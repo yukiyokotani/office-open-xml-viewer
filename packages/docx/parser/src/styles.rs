@@ -789,8 +789,15 @@ impl StyleMap {
                         .and_then(|value| parse_measure_to_pt(&value, 20.0))
                         == Some(0.0)
                 {
+                    // The explicit zero width does not reach a frame a
+                    // higher layer declares: Word's PDFs of docx-083 size
+                    // such a frame (B2, B3) to its content, as an omitted
+                    // width does (§17.3.1.11).
                     defaults_para.neutral_frame_defaults =
-                        defaults_para.frame_pr.take().map(Arc::from);
+                        defaults_para.frame_pr.take().map(|mut frame| {
+                            frame.w = None;
+                            Arc::from(frame)
+                        });
                 }
             }
         }

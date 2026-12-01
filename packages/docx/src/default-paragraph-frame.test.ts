@@ -67,6 +67,8 @@ it('retains defaults that size or position a frame, and lets direct frame proper
   expect(firstFrame('<w:framePr w:w="0" w:h="0" w:x="720"/>')?.x).toBe(36);
   expect(firstFrame('<w:framePr w:w="0" w:h="0" w:vAnchor="page"/>')?.vAnchor).toBe('page');
   expect(firstFrame('<w:framePr w:w="0" w:h="0" w:yAlign="center"/>')?.yAlign).toBe('center');
+  // A frame declared over the neutral default sizes to its content.
+  expect(firstFrame('<w:framePr w:w="0" w:h="0"/>', '<w:framePr w:xAlign="right"/>')?.w).toBeUndefined();
   expect(firstFrame(neutralFrame, '<w:framePr w:w="720"/>')).toMatchObject({
     w: 36, vAnchor: 'margin', xAlign: 'left', y: 0,
   });
