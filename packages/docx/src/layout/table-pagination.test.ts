@@ -1117,6 +1117,29 @@ describe('retained table pagination', () => {
     expect(result.fragment?.unpaintedOverflowPt).toBe(20);
   });
 
+  it('cuts a page-end-clipped fragment at the page bottom only, keeping edge-centred side borders', () => {
+    // Vertical table borders straddle the table edge; the page-end clip must
+    // not shave their outer half off the continued fragment.
+    const rule = { widthPt: 4, color: '000000', authoredStyle: 'single' };
+    const ruledRow = row(0, 120, { paragraph: paragraph('over-page-line', [120]) });
+    const source = acquisition([{
+      ...ruledRow,
+      cells: ruledRow.cells.map((cell) => ({
+        ...cell, borders: { ...noBorders, left: rule, right: rule },
+      })),
+    }]);
+
+    const fragment = take(source, 100).fragment!;
+    const clip = fragment.clipBounds!;
+    expect(clip.yPt + clip.heightPt).toBe(fragment.flowBounds.yPt + 100);
+    const sides = fragment.borders.filter((border) => border.from.xPt === border.to.xPt);
+    expect(sides.length).toBeGreaterThan(0);
+    for (const border of sides) {
+      expect(clip.xPt).toBeLessThanOrEqual(border.from.xPt - border.widthPt / 2);
+      expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(border.from.xPt + border.widthPt / 2);
+    }
+  });
+
   // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP: fresh-band recovery of cell units
   // that no page can hold.
   const rangesOf = (result: ReturnType<typeof take>, rowIndex = 0) =>

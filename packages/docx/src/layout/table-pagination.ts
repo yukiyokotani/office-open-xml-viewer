@@ -47,6 +47,7 @@ import type {
   FloatRegistrySnapshotPt,
   FloatingTablePlacementLayout,
   FloatingTableReferenceFramesPt,
+  LayoutRect,
   LayoutServices,
   ParagraphLayout,
   ResolvedFloatingTablePlacementLayout,
@@ -2296,13 +2297,18 @@ function materializeFragment(
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
+  // The page-end clip cuts only what overflows the page bottom. Horizontally
+  // and above the fragment it keeps the laid-out ink: a vertical table border
+  // is centred on the table edge (ECMA-376 §17.4.38/§17.4.39 border widths
+  // straddle the edge), so a clip at the flow edge would halve it.
+  const pageEndClip = clipAtPageEnd ? pageEndClipBounds(laidOut.inkBounds, flowBounds) : undefined;
   return Object.freeze({
     ...laidOut,
     flowBounds,
-    ...(clipAtPageEnd ? {
+    ...(pageEndClip ? {
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
-      inkBounds: flowBounds,
-      clipBounds: flowBounds,
+      inkBounds: pageEndClip,
+      clipBounds: pageEndClip,
       advancePt: clippedHeightPt,
     } : {}),
     columnWidthsPt: source.layout.columnWidthsPt,
@@ -2315,6 +2321,14 @@ function materializeFragment(
       resolvedFloatingTableCoordinateSpace: context.floatingTableRegistry.coordinateSpace,
     } : {}),
   });
+}
+
+/** Ink bounds cut at the bottom of the page-end-clipped flow box only. */
+export function pageEndClipBounds(ink: LayoutRect, flow: LayoutRect): LayoutRect {
+  const xPt = Math.min(ink.xPt, flow.xPt);
+  const yPt = Math.min(ink.yPt, flow.yPt);
+  const rightPt = Math.max(ink.xPt + ink.widthPt, flow.xPt + flow.widthPt);
+  return { xPt, yPt, widthPt: rightPt - xPt, heightPt: flow.yPt + flow.heightPt - yPt };
 }
 
 function firstCellAnchorPastPageBand(
