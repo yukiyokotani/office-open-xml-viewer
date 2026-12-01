@@ -344,6 +344,16 @@ describe('headers and footers taller than the body area', () => {
     expect(header.map(textOf)).toEqual(['h1', 'h2']);
   });
 
+  it('keeps a footer whose only line is taller than the extent intact, with its space after', () => {
+    // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
+    // and the footer ends with its space after at the footer distance.
+    const tall = { ...paragraph(''), runs: [textRun('T', 80)], defaultFontSize: 80, spaceAfter: 10 } as BodyElement;
+    const footer = paragraphs(layout([tall]).footer);
+    expect(footer.map(textOf)).toEqual(['T']);
+    expect(footer[0]!.advancePt).toBeCloseTo(footer[0]!.flowBounds.heightPt + 10);
+    expect(footer[0]!.flowBounds.yPt + footer[0]!.advancePt).toBeCloseTo(130);
+  });
+
   it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
     for (const lines of [13, 20]) {
       expect(bodyTops(pagesWith(0, lines))).toEqual([[['b1', 20]], [['b2', 20]], [['b3', 20]]]);

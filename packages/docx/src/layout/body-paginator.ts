@@ -4185,6 +4185,13 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
     if (lineEnd === 0 && kept.length > 0) continue;
     lineEnd = Math.max(lineEnd, Math.min(1, block.lines.length));
     if (lineEnd === 0) continue;
+    if (lineEnd === block.lines.length) {
+      // Every line is kept (a story's oversized only line): the paragraph
+      // stays intact, with its space after and bottom border.
+      kept.push(block);
+      bottomPt = Math.max(bottomPt, block.flowBounds.yPt + Math.max(block.flowBounds.heightPt, block.advancePt));
+      continue;
+    }
     const lastLine = block.lines[lineEnd - 1]!.bounds;
     kept.push(sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
     bottomPt = Math.max(bottomPt, lastLine.yPt + lastLine.heightPt);
@@ -4602,6 +4609,7 @@ function composePageStories(
   endnotesByPage: ReadonlyMap<number, readonly NoteLayout[]>,
   pageObjects: BodyLayoutInput['pageObjects'] = undefined,
   backgroundStory: SourceRef | null = null,
+  headerFooterDisplayedExtent = true,
 ): DocumentLayout {
   const storyDiagnostics: LayoutDiagnostic[] = [];
   const pageObjectSources = new Map<number, SourceRef[]>();
@@ -4675,7 +4683,8 @@ function composePageStories(
       // As measurePageHeaderFooterReserve, the story is laid out unbounded
       // (§17.10), but the page shows only its lines within the displayed
       // extent; a footer is placed by those lines.
-      const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight);
+      const displayedExtentPt = headerFooterDisplayedExtent
+        ? headerFooterDisplayedExtentPt(geometry.pageHeight) : Number.POSITIVE_INFINITY;
       const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
@@ -6511,6 +6520,7 @@ function composeBodyPaginationResult(
     pass.endnoteLayoutsByPage,
     input.pageObjects,
     input.pageBackground?.story ?? null,
+    (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent,
   );
   // Section-scoped beneathText is supported outside per-column note bands.
   // Each retained footnote is
