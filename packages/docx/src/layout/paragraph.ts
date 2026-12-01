@@ -3724,6 +3724,17 @@ function textPlanSegment(
   // ones they keep the segment's lead (the seam pair, the automatic East
   // Asian gap and the ruby base offset inside its cell), which every
   // projection of the clusters (an upright cell's paint, hit-testing) reads.
+  //
+  // A horizontal cluster stays a pen: its offset is where its glyph is drawn
+  // from, centred in its cells, and its paint operation takes that offset. A
+  // planned vertical cluster (verticalRun) is the cells themselves: its
+  // offset is the fitted cell start and its advance the cells, so the cells
+  // of one line tile and never overlap however their glyph advances differ,
+  // and the pen it centres is kept apart (glyphOffsetPt). Its operation is
+  // derived once from that cell below: an upright or rotated glyph is drawn
+  // centred on its origin, so it takes the cell midpoint and the planner's
+  // own offset from its planned cell centre.
+  const snappedCells = segment.verticalRun === true;
   if (segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx) {
     const cellPitchPt = segment.snapGridCellPitchPx;
     const leadPt = (segment.leadingWordBoundaryPx ?? 0) + (segment.autoSpaceLeadingPx ?? 0)
@@ -3743,8 +3754,9 @@ function textPlanSegment(
         ? fitted.cells
         : wordSnapToCharsEastAsianCellCount(cluster.advancePt, cellPitchPt);
       const allocatedAdvancePt = cells * cellPitchPt;
-      const centeredOffsetPt = leadPt + precedingCells * cellPitchPt
-        + (allocatedAdvancePt - cluster.advancePt) / 2;
+      const cellStartPt = leadPt + precedingCells * cellPitchPt;
+      const centringPt = (allocatedAdvancePt - cluster.advancePt) / 2;
+      const centeredOffsetPt = cellStartPt + centringPt;
       if (index === clusters.length - 1) {
         decorationTerminalAdvancePt = centeredOffsetPt + cluster.advancePt;
         const naturalClusterOffsetPt = shapedClusters?.[index]?.offsetPt;
@@ -3765,10 +3777,11 @@ function textPlanSegment(
       const placed = {
         ...cluster,
         offset: {
-          xPt: centeredOffsetPt,
+          xPt: snappedCells ? cellStartPt : centeredOffsetPt,
           yPt: cluster.offset.yPt,
         },
         advancePt: allocatedAdvancePt,
+        ...(snappedCells && centringPt !== 0 ? { glyphOffsetPt: centringPt } : {}),
       };
       precedingCells += cells;
       return placed;
@@ -3968,9 +3981,11 @@ function textPlanSegment(
         if (plannedCells && plannedCells.length === unpaddedPaintOps.length) {
           // A planned vertical run keeps each cell's own glyph (its vertical
           // form, orientation, `vert` feature and draw offset) in its snapped
-          // grid cell: an upright or rotated glyph keeps its offset from its
-          // planned cell centre, a sideways piece its offset from the cell's
-          // leading edge.
+          // grid cell (the cluster: cell start and cells). An upright or
+          // rotated glyph is drawn centred on its origin: the cell midpoint
+          // and its offset from its planned cell centre, each applied once.
+          // A sideways piece is drawn from its pen, centred in the cell, with
+          // its offset from its planned cell's leading edge.
           let startPt = 0;
           const placed = plannedCells.map((cell, index) => {
             const startOfCell = startPt;
@@ -3985,18 +4000,19 @@ function textPlanSegment(
             const start = cluster.range.start - sourceOffset;
             const end = cluster.range.end - sourceOffset;
             const owner = owners[clusterIndex]! >= 0 ? placed[owners[clusterIndex]!] : undefined;
+            const penPt = cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
             if (!owner) {
               return {
                 ...template,
                 text: segment.text.slice(start, end),
                 range: cluster.range,
-                offset: cluster.offset,
+                offset: { xPt: penPt, yPt: cluster.offset.yPt },
               };
             }
             const { cell, operation, startPt: cellStartPt } = owner;
             const whole = cell.range.start === start && cell.range.end === end;
             const xPt = cell.orientation === 'sideways'
-              ? cluster.offset.xPt + (whole ? cell.originPt - cellStartPt : 0)
+              ? penPt + (whole ? cell.originPt - cellStartPt : 0)
               : cluster.offset.xPt + cluster.advancePt / 2
                 + (cell.originPt - (cellStartPt + cell.advancePt / 2));
             return {
@@ -4014,7 +4030,9 @@ function textPlanSegment(
             cluster.range.end - sourceOffset,
           ),
           range: cluster.range,
-          offset: cluster.offset,
+          offset: cluster.glyphOffsetPt
+            ? { xPt: cluster.offset.xPt + cluster.glyphOffsetPt, yPt: cluster.offset.yPt }
+            : cluster.offset,
         }));
       })()
     : snapLeadingPadPt === 0

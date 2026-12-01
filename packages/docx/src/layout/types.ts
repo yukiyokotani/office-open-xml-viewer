@@ -366,6 +366,12 @@ export interface TextClusterLayout {
    * distribution, kashida or grid-cell padding (which belong to `advancePt`
    * and the pens). Absent where the glyph fills its advance. */
   readonly glyphAdvancePt?: number;
+  /** Where the glyph's pen stands inside the advance, from `offset`, when
+   * the cluster is a whole grid cell rather than a pen: a planned vertical
+   * cluster on a §17.6.5 snapToChars grid, whose `offset` is the start of
+   * its cells and whose `advancePt` is the cells. Absent where `offset` is
+   * the pen. */
+  readonly glyphOffsetPt?: number;
 }
 
 export interface TextPaintOp {

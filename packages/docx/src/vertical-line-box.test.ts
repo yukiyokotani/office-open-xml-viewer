@@ -8,6 +8,7 @@ import { createTextLayoutService } from './layout/text.js';
 import { testFontSnapshot } from './layout/test-font-snapshot.js';
 import { paragraphMarkLineMetrics } from './line-layout.js';
 import { wordVerticalSingleLinePx } from './layout/line-compatibility.js';
+import { clusterBoxes } from './layout/visual-cluster-geometry.js';
 
 // WORD_VERTICAL_LINE_CENTRED_BOX, WORD_VERTICAL_RUBY_UPRIGHT_GUIDE and
 // WORD_RUBY_ALIGN_PLACEMENT over a stub face (0.8/0.2 em box, one em per
@@ -19,10 +20,19 @@ const JOINED_RE = /\p{Mn}|\u200d\p{Extended_Pictographic}?/gu;
 /** Characters every stub context has measured (a work counter). */
 let measuredCharacters = 0;
 
+/** Symmetric ink half-width the stub reports for a lone long-vowel mark, in
+ * ems (its advance stays one em); null where the test does not set it. */
+let longVowelInkHalfEm: number | null = null;
+
+/** Whether the stub contexts carry Canvas `lang`, so a run's \u00a717.3.2.20
+ * language is applied and a segment splits into its language stretches. */
+let canvasLang = false;
+
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
   return {
+    ...(canvasLang ? { lang: 'inherit' } : {}),
     get font() { return font; },
     set font(value: string) { font = value; },
     measureText: (text: string) => {
@@ -37,6 +47,9 @@ function makeCtx(): CanvasRenderingContext2D {
         width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2,
         fontBoundingBoxAscent: size * 0.8 * box, fontBoundingBoxDescent: size * 0.2 * box,
         actualBoundingBoxAscent: size * 0.8 * box, actualBoundingBoxDescent: size * 0.2 * box,
+        ...(longVowelInkHalfEm !== null && text === '\u30FC' ? {
+          actualBoundingBoxLeft: size * longVowelInkHalfEm, actualBoundingBoxRight: size * longVowelInkHalfEm,
+        } : {}),
       } as TextMetrics;
     },
     save() {}, restore() {}, fillText() {}, strokeText() {}, beginPath() {},
@@ -122,7 +135,11 @@ function layoutBody(
   } as unknown as DocxDocumentModel;
   return layoutDocument(
     document,
-    createLayoutServices(document, { measureContext: makeCtx() }),
+    createLayoutServices(document, {
+      measureContext: makeCtx(),
+      // With Canvas `lang`, every named family draws the stub's text.
+      ...(canvasLang ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true } } : {}),
+    }),
     { currentDateMs: 0 },
   ).pages[0]!;
 }
@@ -1979,6 +1996,75 @@ describe('ruby cells in generated paragraphs (WORD_RUBY_ALIGN_PLACEMENT)', () =>
         expect(content(laid).map((entry) => entry.advancePt), `${index} of ${context}`)
           .toEqual(content(line).map((entry) => entry.advancePt));
       }
+    });
+  });
+});
+
+describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
+  // 14pt cells (the 10pt character and 4pt of w:charSpace). The long-vowel
+  // mark advances 10pt and its rotated ink is 21pt, so it takes two cells:
+  // \u6587 [0,14), \u30FC [14,42), \u6587 [42,56) along the column.
+  const grid = { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 4 * 4096 } as Partial<SectionProps>;
+  const TEXT = ['\u6587', '\u30FC', '\u6587'];
+  /** Each character's cell (its advance box) and paint origin along the
+   * column, from the first cell's start. With `seam`, the runs alternate an
+   * explicit and an automatic w:eastAsia: one applied-language stretch each. */
+  const placed = (alignment: string, seam: boolean) => {
+    longVowelInkHalfEm = 1.05;
+    canvasLang = seam;
+    try {
+      const paragraph = {
+        ...paragraphOf(TEXT.map((text, index) => ({
+          text,
+          ...(seam ? { extra: { langEastAsia: 'ja-jp', ...(index % 2 ? { langEastAsiaAutomatic: true } : {}) } } : {}),
+        }))),
+        alignment,
+      } as DocParagraph & BodyElement;
+      const page = layoutBody([paragraph], 'tbRl', { ...grid, pageHeight: 60 + 80 + 100 });
+      const node = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+      const placements = textPlacements(node.lines[0]!);
+      expect(placements).toHaveLength(seam ? 3 : 1);
+      const originPt = placements[0]!.bounds.xPt;
+      return placements.flatMap((placement) => clusterBoxes(
+        placement, 0, placement.clusters.length, placement.range.start, placement.range.end, originPt,
+      ).map((box, index) => {
+        const operation = placement.paintOps.find((op) => op.range.start === placement.clusters[index]!.range.start)!;
+        return {
+          text: operation.text,
+          cell: [box.xPt, box.xPt + box.widthPt],
+          glyphWidthPt: box.glyphWidthPt,
+          paintPt: placement.origin.xPt + operation.offset.xPt - originPt,
+        };
+      }));
+    } finally {
+      longVowelInkHalfEm = null;
+      canvasLang = false;
+    }
+  };
+
+  // A distributed line spreads its slack between the language stretches (a
+  // snapped piece has no gap inside): 100pt of column, 56pt of cells, two
+  // 22pt gaps, each owned by the advance box before it.
+  it.each([
+    ['left', false, [0, 14, 42], 0],
+    ['distribute', false, [0, 14, 42], 0],
+    ['left', true, [0, 14, 42], 0],
+    ['distribute', true, [0, 14 + 22, 42 + 44], 22],
+  ] as const)('paints each glyph on its cell midpoint and keeps the cells apart (%s, language seam %s)', (alignment, seam, starts, gap) => {
+    const cells = placed(alignment, seam);
+    expect(cells.map((cell) => cell.text)).toEqual(TEXT);
+    const widths = [14, 28, 14];
+    cells.forEach((cell, index) => {
+      // The advance box starts at the fitted cell start and spans the cells
+      // (with the distributed gap after them).
+      expect(cell.cell[0], `start of ${index}`).toBeCloseTo(starts[index]!, 6);
+      expect(cell.cell[1], `end of ${index}`)
+        .toBeCloseTo(starts[index]! + widths[index]! + (index < cells.length - 1 ? gap : 0), 6);
+      // The glyph is painted on the midpoint of its cells.
+      expect(cell.paintPt, `paint origin of ${index}`).toBeCloseTo(starts[index]! + widths[index]! / 2, 6);
+      expect(cell.glyphWidthPt, `glyph of ${index}`).toBeCloseTo(10, 6);
+      // Successive advance boxes are disjoint.
+      if (index > 0) expect(cell.cell[0], `overlap before ${index}`).toBeGreaterThanOrEqual(cells[index - 1]!.cell[1] - 1e-6);
     });
   });
 });
