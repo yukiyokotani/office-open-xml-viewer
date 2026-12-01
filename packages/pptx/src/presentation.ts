@@ -101,6 +101,7 @@ import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/pptx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
 import {
+  collectPptxSlideElementContexts,
   findPptxElementBoundsByIds,
   hitTestPptxSlideContext,
   type PptxElementContextOptions,
@@ -1621,6 +1622,64 @@ export class PptxPresentation {
       // rendered (not on screen) is hit by its authored frames.
       return await this._slides.withSlide(slideIndex, (slide) =>
         hitTestPptxSlideContext(slideIndex, slide, point, options, tableExtents));
+    } catch (error) {
+      this._rethrowWithResourceFailure(error);
+    }
+  }
+
+  /**
+   * Enumerate every element of a slide in paint order (back to front), with
+   * one detached, structured-cloneable context per element: overlapping and
+   * fully covered elements are all listed, and master and layout elements
+   * composed into the slide are included with their `origin`. Group children
+   * are separate elements, as the parser flattens groups and as
+   * {@link PptxPresentation.getElementContextAt} reports them. Each context is
+   * the one getElementContextAt returns for that element (same `elementIndex`,
+   * `origin`, `bounds` and text bounding), except that `point` is the centre of
+   * the authored frame in slide EMU, which rotation and flips leave in place.
+   *
+   * `bounds` is the authored frame with its rotation and flips, as in
+   * getElementContextAt, not an axis-aligned extent: apply the rotation about
+   * the frame centre to draw it. A table reports its authored frame, never
+   * the grid painted below it when rows grow; getElementContextAt reaches
+   * that grid only for slides this instance has rendered, so collected table
+   * extents do not depend on what was rendered. Collection does not paint.
+   *
+   * `maxTextCharacters` bounds the text of each context as in
+   * getElementContextAt; pass a small value when only geometry is needed, as
+   * the text of every shape, table and chart is returned. Main-thread and
+   * worker modes return identical results.
+   *
+   * Naming contract across formats: `collect<Unit>Elements(unitIndex,
+   * options)` returns that format's own element context type, in paint order
+   * (here `PptxElementContext`; `DocxDocument.collectPageElements` returns
+   * `DocxElementContext`). `XlsxWorkbook.collectSheetElements` is a
+   * follow-up: it needs drawing bounds in sheet space.
+   */
+  async collectSlideElements(
+    slideIndex: number,
+    options: Pick<PptxElementContextOptions, 'maxTextCharacters'> = {},
+  ): Promise<PptxElementContext[]> {
+    this._assertResourceHealthy();
+    this._assertSlideIndex(slideIndex);
+    // Explicit fields only: a reused options object must not post a function
+    // or other uncloneable value (#1974).
+    const collectOptions = options.maxTextCharacters === undefined
+      ? {}
+      : { maxTextCharacters: options.maxTextCharacters };
+    try {
+      await this._waitForSlide(slideIndex);
+      if (this._mode === 'worker') {
+        const response = await this._bridge.request(
+          (id) => ({
+            kind: 'collectElements', id, slideIndex, options: collectOptions,
+          }) satisfies RenderWorkerRequest,
+        );
+        return (response as Extract<RenderWorkerResponse, { kind: 'elementsCollected' }>).contexts;
+      }
+      if (!this._slides) throw new Error('Presentation not loaded');
+      return await this._slides.withSlide(slideIndex, (slide) =>
+        collectPptxSlideElementContexts(slideIndex, slide, collectOptions));
     } catch (error) {
       this._rethrowWithResourceFailure(error);
     }

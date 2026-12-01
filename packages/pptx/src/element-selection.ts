@@ -223,6 +223,59 @@ function boundedJoinedText(parts: Iterable<ElementTextPiece>, maxCharacters: num
     : { truncated: false, textCharacters: 0 };
 }
 
+function normalizedMaxTextCharacters(requested: number | undefined): number {
+  const value = requested ?? DEFAULT_ELEMENT_TEXT_CHARACTERS;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError('maxTextCharacters must be a finite non-negative number.');
+  }
+  return Math.min(MAX_ELEMENT_TEXT_CHARACTERS, Math.floor(value));
+}
+
+/** The detached context of one slide element; hit testing and enumeration
+ * share it so both report the same snapshot for the same element. */
+function elementContext(
+  slideIndex: number,
+  slide: Slide,
+  elementIndex: number,
+  point: PptxSlidePoint,
+  maxTextCharacters: number,
+): PptxElementContext {
+  const element = slide.elements[elementIndex];
+  const boundedText = element.type === 'chart'
+    ? boundedChartContextText(element.chart, maxTextCharacters)
+    : boundedJoinedText(elementTextParts(element), maxTextCharacters);
+  return {
+    format: 'pptx',
+    kind: 'element',
+    slideIndex,
+    elementIndex,
+    origin: slide.elementSources?.[elementIndex]?.origin ?? 'unknown',
+    elementType: element.type,
+    point: { ...point },
+    bounds: {
+      x: element.x, y: element.y, width: element.width, height: element.height,
+      rotation: element.rotation, flipH: element.flipH, flipV: element.flipV,
+    },
+    ...(element.type === 'shape' ? {
+      ...(element.id === undefined ? {} : { shapeId: element.id }),
+      ...(element.name === undefined ? {} : { name: element.name }),
+      geometry: element.geometry,
+    } : {}),
+    ...(boundedText.text === undefined ? {} : { text: boundedText.text }),
+    ...(element.type === 'picture' ? { mimeType: element.mimeType } : {}),
+    ...(element.type === 'media' ? { mimeType: element.mimeType, mediaKind: element.mediaKind } : {}),
+    ...(element.type === 'table' ? {
+      rowCount: element.rows.length,
+      columnCount: element.cols.length,
+    } : {}),
+    ...(element.type === 'chart' ? { seriesCount: element.chart.series.length } : {}),
+    truncated: boundedText.truncated,
+    truncationReasons: boundedText.truncated ? ['text'] : [],
+    textCharacters: boundedText.textCharacters,
+    maxTextCharacters,
+  };
+}
+
 /** `tableExtents`: painted table grids (EMU) by element index, as the
  * renderer reported them (SlideRenderOptions.onTableExtent). */
 export function hitTestPptxSlideContext(
@@ -235,11 +288,7 @@ export function hitTestPptxSlideContext(
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new RangeError('PPTX hit-test point must contain finite coordinates.');
   }
-  const requestedTextMax = options.maxTextCharacters ?? DEFAULT_ELEMENT_TEXT_CHARACTERS;
-  if (!Number.isFinite(requestedTextMax) || requestedTextMax < 0) {
-    throw new RangeError('maxTextCharacters must be a finite non-negative number.');
-  }
-  const maxTextCharacters = Math.min(MAX_ELEMENT_TEXT_CHARACTERS, Math.floor(requestedTextMax));
+  const maxTextCharacters = normalizedMaxTextCharacters(options.maxTextCharacters);
   const tolerance = options.tolerance ?? 0;
   if (!Number.isFinite(tolerance) || tolerance < 0) {
     throw new RangeError('tolerance must be a finite non-negative number.');
@@ -247,41 +296,27 @@ export function hitTestPptxSlideContext(
   for (let elementIndex = slide.elements.length - 1; elementIndex >= 0; elementIndex--) {
     const element = slide.elements[elementIndex];
     if (!hitTestPptxElement(element, point, tolerance, tableExtents?.get(elementIndex))) continue;
-    const boundedText = element.type === 'chart'
-      ? boundedChartContextText(element.chart, maxTextCharacters)
-      : boundedJoinedText(elementTextParts(element), maxTextCharacters);
-    return {
-      format: 'pptx',
-      kind: 'element',
-      slideIndex,
-      elementIndex,
-      origin: slide.elementSources?.[elementIndex]?.origin ?? 'unknown',
-      elementType: element.type,
-      point: { ...point },
-      bounds: {
-        x: element.x, y: element.y, width: element.width, height: element.height,
-        rotation: element.rotation, flipH: element.flipH, flipV: element.flipV,
-      },
-      ...(element.type === 'shape' ? {
-        ...(element.id === undefined ? {} : { shapeId: element.id }),
-        ...(element.name === undefined ? {} : { name: element.name }),
-        geometry: element.geometry,
-      } : {}),
-      ...(boundedText.text === undefined ? {} : { text: boundedText.text }),
-      ...(element.type === 'picture' ? { mimeType: element.mimeType } : {}),
-      ...(element.type === 'media' ? { mimeType: element.mimeType, mediaKind: element.mediaKind } : {}),
-      ...(element.type === 'table' ? {
-        rowCount: element.rows.length,
-        columnCount: element.cols.length,
-      } : {}),
-      ...(element.type === 'chart' ? { seriesCount: element.chart.series.length } : {}),
-      truncated: boundedText.truncated,
-      truncationReasons: boundedText.truncated ? ['text'] : [],
-      textCharacters: boundedText.textCharacters,
-      maxTextCharacters,
-    };
+    return elementContext(slideIndex, slide, elementIndex, point, maxTextCharacters);
   }
   return null;
+}
+
+/** Every element of the slide in paint order (`slide.elements`, the order
+ * hit testing walks backward), including overlapping and fully covered ones.
+ * Group children are separate elements, as the parser flattens groups and as
+ * hit testing reports them. `point` is the centre of the authored frame, which
+ * rotation and flips leave in place. */
+export function collectPptxSlideElementContexts(
+  slideIndex: number,
+  slide: Slide,
+  options: Pick<PptxElementContextOptions, 'maxTextCharacters'> = {},
+): PptxElementContext[] {
+  const maxTextCharacters = normalizedMaxTextCharacters(options.maxTextCharacters);
+  return slide.elements.map((element, elementIndex) => elementContext(
+    slideIndex, slide, elementIndex,
+    { x: element.x + element.width / 2, y: element.y + element.height / 2 },
+    maxTextCharacters,
+  ));
 }
 
 export function findPptxElementBoundsByIds(

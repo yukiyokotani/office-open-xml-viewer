@@ -174,6 +174,12 @@ export type RenderWorkerRequest =
       id: number;
       slideIndex: number;
       elementIds: readonly string[];
+    }
+  | {
+      kind: 'collectElements';
+      id: number;
+      slideIndex: number;
+      options: Pick<PptxElementContextOptions, 'maxTextCharacters'>;
     };
 
 export type RenderWorkerResponse =
@@ -208,4 +214,5 @@ export type RenderWorkerResponse =
     }
   | { kind: 'runsCollected'; id: number; runs: PptxTextRunInfo[] }
   | { kind: 'elementHit'; id: number; context: PptxElementContext | null }
-  | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] };
+  | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] }
+  | { kind: 'elementsCollected'; id: number; contexts: PptxElementContext[] };
