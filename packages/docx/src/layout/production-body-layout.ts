@@ -301,8 +301,10 @@ function buildMeasureState(
     layoutServices: effectiveLayoutServices,
     retainedTableAcquisition: {
       layoutServices: (state) => state.layoutServices,
-      splitsChangedBorderBox: (state) =>
-        state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      // Measured in the main body only: cells of a header, footer, note or
+      // text-box table keep the group.
+      splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
+        && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -1353,10 +1355,9 @@ function layoutBodyStory(
         );
       }
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
-      const borderEdges = resolveParagraphBorderEdges(
-        previous, paragraph, next, false,
-        state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
-      );
+      // A detached story (header, footer, note, text box) keeps the
+      // §17.3.1.24 group: the changed-box split is main-body policy.
+      const borderEdges = resolveParagraphBorderEdges(previous, paragraph, next);
       const topBorder = paragraphContextWithTopBorder(
         context,
         paragraph,

@@ -211,7 +211,9 @@ export interface DocxCompatProfile {
    */
   readonly throughWrapStepsLines: boolean;
   /**
-   * Compatibility mode 15, the mode of the measured control. Every other
+   * Compatibility mode 15, the mode of the measured control, for main-body
+   * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
+   * headers, footers, notes and text boxes keep the group. Every other
    * mode keeps the ECMA-376 §17.3.1.24 group; that includes a binary Word
    * document, whose model is compatibility mode 11.
    * @compatRule word-paragraph-border-flow-reservation
