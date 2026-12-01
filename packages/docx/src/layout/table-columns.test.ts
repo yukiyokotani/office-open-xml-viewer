@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTableColumnLayout, resolveTableColumnWidths } from './table-columns.js';
+import {
+  contentResolutionOneLineMaximums, resolveTableColumnLayout, resolveTableColumnWidths,
+  type ContentResolutionColumns,
+} from './table-columns.js';
 import type { TableColumnLayoutInput } from './types.js';
 
 function input(overrides: Partial<TableColumnLayoutInput> = {}): TableColumnLayoutInput {
@@ -354,5 +357,21 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
     }
     expect(without[0]).toBeCloseTo(90, 8);
     expect(without[1]! + without[2]!).toBeCloseTo(300, 8);
+  });
+
+  // A table that cannot use the share does no work for it: the second
+  // resolution runs only when this returns grown maxima.
+  it('asks for no second resolution where no span can use the share', () => {
+    const columns = (spans: ContentResolutionColumns['spans'], protectedColumns = false): ContentResolutionColumns => ({
+      kinds: ['dxa', 'dxa'], minimums: [10, 10], maximums: [50, 50], fractions: [0, 0], insets: [1, 1],
+      protectedColumns, spans });
+    const heading = { columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 200 };
+    const eligible = input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true });
+    expect(contentResolutionOneLineMaximums(eligible, columns([heading]))).toEqual([100, 100]);
+    expect(contentResolutionOneLineMaximums(eligible, columns([]))).toBeNull();
+    expect(contentResolutionOneLineMaximums(eligible, columns([heading], true))).toBeNull();
+    expect(contentResolutionOneLineMaximums({ ...eligible, tablePreferredWidthPt: 300 }, columns([heading]))).toBeNull();
+    expect(contentResolutionOneLineMaximums({ ...eligible, contentResolutionSpanOneLine: false }, columns([heading]))).toBeNull();
+    expect(contentResolutionOneLineMaximums(eligible, columns([{ ...heading, maxContentWidthPt: 90 }]))).toBeNull();
   });
 });

@@ -355,7 +355,7 @@ export interface TableIntrinsicWidths {
 
 export function contentResolutionIntrinsicWidths(input: TableColumnLayoutInput): TableIntrinsicWidths | null {
   if (input.contentResolution !== true) return null;
-  const resolved = contentResolutionColumns(input, requiredColumnCount(input), false);
+  const resolved = contentResolutionColumns(input, requiredColumnCount(input));
   if (!resolved) return null;
   // The nested table holds its content at least and, unconstrained, the
   // width it resolves to; a percentage of its container asks for nothing.
@@ -658,7 +658,7 @@ function fitToAvailableWidth(
 
 /** Column facts of WORD_AUTOFIT_CONTENT_RESOLUTION. `minimums` hold content;
  * `maximums` are what a column takes when nothing constrains the table. */
-interface ContentResolutionColumns {
+export interface ContentResolutionColumns {
   readonly kinds: readonly ('dxa' | 'pct' | 'auto')[];
   readonly minimums: readonly number[];
   readonly maximums: readonly number[];
@@ -668,6 +668,8 @@ interface ContentResolutionColumns {
   readonly insets: readonly number[];
   /** A column with a noWrap cell of preferred dxa width (§17.4.29). */
   readonly protectedColumns: boolean;
+  /** The spanning cells, in the order their minima were placed. */
+  readonly spans: readonly TableColumnCellConstraint[];
 }
 
 /**
@@ -734,7 +736,6 @@ export function hasContentResolutionStructure(input: TableColumnLayoutInput): bo
 function contentResolutionColumns(
   input: TableColumnLayoutInput,
   columnCount: number,
-  oneLine: boolean,
 ): ContentResolutionColumns | null {
   if (input.contentResolution !== true) return null;
   const structure = contentResolutionStructure(input, columnCount);
@@ -780,30 +781,7 @@ function contentResolutionColumns(
       }
     }
   }
-  // The measured one-line share (docx-021): in a top-level table without a
-  // preferred table width, a span without a dxa preferred width over
-  // columns that all have one asks for its content on one line; what passes
-  // the maxima of its columns is shared by those maxima. It runs once every
-  // span's minimum is placed, and each span reads the maxima that pass left,
-  // so neither the order of the rows nor another span's share changes it.
-  // Other tables, spans and columns are unmeasured and keep the minimum
-  // share alone; contentResolutionWidthsPt decides whether the share stands.
-  if (oneLine && input.contentResolutionSpanOneLine === true && input.tablePreferredWidthPt === null) {
-    const placed = [...maximums];
-    for (const cell of spans) {
-      const start = cell.columnStart;
-      const end = start + cell.columnSpan;
-      if (cell.preferredWidth?.kind === 'dxa') continue;
-      if (!kinds.slice(start, end).every((kind) => kind === 'dxa')) continue;
-      const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
-      const maximumPt = spanSum(placed, start, cell.columnSpan);
-      if (oneLinePt <= maximumPt + EPSILON_PT || maximumPt <= EPSILON_PT) continue;
-      for (let column = start; column < end; column += 1) {
-        maximums[column] = Math.max(maximums[column]!, oneLinePt * placed[column]! / maximumPt);
-      }
-    }
-  }
-  return { kinds, minimums, maximums, fractions, insets, protectedColumns };
+  return { kinds, minimums, maximums, fractions, insets, protectedColumns, spans };
 }
 
 /** The width the table takes when nothing constrains it: every percentage
@@ -841,28 +819,61 @@ function interpolateToward(
   }
 }
 
+/**
+ * The measured one-line share (docx-021): in a top-level table without a
+ * preferred table width or a protected noWrap width, a span without a dxa
+ * preferred width over columns that all have one asks for its content on
+ * one line; what passes the maxima of its columns is shared by those
+ * maxima. It reads the maxima left once every span's minimum is placed, so
+ * neither the order of the rows nor another span's share changes it. Other
+ * tables, spans and columns are unmeasured and keep the minimum share
+ * alone. Returns the grown maxima, or null when no span grows any (then no
+ * further work is done for the table).
+ */
+export function contentResolutionOneLineMaximums(
+  input: TableColumnLayoutInput, columns: ContentResolutionColumns,
+): number[] | null {
+  if (input.contentResolutionSpanOneLine !== true || input.tablePreferredWidthPt !== null
+    || columns.protectedColumns || columns.spans.length === 0) return null;
+  const { kinds, maximums: placed } = columns;
+  let grown: number[] | null = null;
+  for (const cell of columns.spans) {
+    const start = cell.columnStart;
+    const end = start + cell.columnSpan;
+    if (cell.preferredWidth?.kind === 'dxa') continue;
+    let allDxa = true;
+    for (let column = start; column < end; column += 1) if (kinds[column] !== 'dxa') allDxa = false;
+    if (!allDxa) continue;
+    const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
+    const maximumPt = spanSum(placed, start, cell.columnSpan);
+    if (oneLinePt <= maximumPt + EPSILON_PT || maximumPt <= EPSILON_PT) continue;
+    grown ??= [...placed];
+    for (let column = start; column < end; column += 1) {
+      grown[column] = Math.max(grown[column]!, oneLinePt * placed[column]! / maximumPt);
+    }
+  }
+  return grown;
+}
+
 /** WORD_AUTOFIT_CONTENT_RESOLUTION: column widths from content, preferred
  * cell widths and the table width; tblGrid takes no part. */
 export function contentResolutionWidthsPt(
   input: TableColumnLayoutInput, columnCount = requiredColumnCount(input),
 ): number[] | null {
-  const columns = contentResolutionColumns(input, columnCount, false);
+  const columns = contentResolutionColumns(input, columnCount);
   if (!columns) return null;
-  // The one-line share of spans was measured only where the table takes
-  // its maxima unconstrained (docx-021). When the grown maxima would bind
-  // the ceiling, or meet a protected noWrap width, how Word fits them is
-  // unmeasured: the table keeps the resolution without the share.
-  if (input.contentResolutionSpanOneLine === true) {
-    const grown = contentResolutionColumns(input, columnCount, true);
-    if (grown && !grown.protectedColumns
-      && grown.maximums.some((width, column) => width > columns.maximums[column]! + EPSILON_PT)) {
-      const ceilingPt = contentResolutionCeilingPt(input);
-      const desiredPt = contentResolutionDesiredWidthPt(grown);
-      if (Number.isFinite(desiredPt) && desiredPt <= ceilingPt + EPSILON_PT
-        && grown.minimums.reduce((sum, width) => sum + width, 0) <= ceilingPt + EPSILON_PT) {
-        const widths = resolveContentResolutionColumns(input, grown, columnCount);
-        if (widths) return widths;
-      }
+  // WORD_AUTOFIT_CONTENT_RESOLUTION scopes the one-line share of spans to
+  // a table that takes its grown maxima unconstrained; where they would
+  // bind the ceiling the table keeps the resolution without the share.
+  const grownMaximums = contentResolutionOneLineMaximums(input, columns);
+  if (grownMaximums) {
+    const grown = { ...columns, maximums: grownMaximums };
+    const ceilingPt = contentResolutionCeilingPt(input);
+    const desiredPt = contentResolutionDesiredWidthPt(grown);
+    if (Number.isFinite(desiredPt) && desiredPt <= ceilingPt + EPSILON_PT
+      && columns.minimums.reduce((sum, width) => sum + width, 0) <= ceilingPt + EPSILON_PT) {
+      const widths = resolveContentResolutionColumns(input, grown, columnCount);
+      if (widths) return widths;
     }
   }
   return resolveContentResolutionColumns(input, columns, columnCount);
