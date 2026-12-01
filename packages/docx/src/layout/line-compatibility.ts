@@ -1357,7 +1357,7 @@ export const WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/fit-text.test.ts#distributes (val − Σnatural)/(n−1) as the inter-character gap, no trailing gap',
   },
-  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula.',
+  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula. A region whose natural width (with w:w) exceeds w:val is compressed instead, as ECMA-376 §17.3.2.14 decreases the size of each character: every glyph is scaled horizontally by w:val / natural on top of its w:w, with no gap and no padding. Evidence: public specimen docx-038 section A (12 full-width 9 pt glyphs in two runs sharing one id, w:val = 8 characters), Word PDFs for Windows and Mac: the glyphs are drawn narrowed rather than overlapped (Mac content stream: horizontal scale 0.649 with about 0.075 pt of per-glyph tracking, pitch 5.99 pt; Windows: pitch 5.93 pt; both regions are 72 pt wide). Scaling by target / natural with zero tracking (0.667, pitch 6 pt) is the library approximation of that geometry; it differs from both exports by under 0.1 pt per glyph.',
 });
 
 export const WORD_FIT_TEXT_OMITTED_ID_LINKING = defineCompatibilityRule({
