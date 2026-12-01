@@ -130,13 +130,26 @@ export function isUprightVerticalGlyph(cp: number): boolean {
  * @param text The run's text.
  * @returns Ordered pieces, each `{ text, mode }`.
  */
+/** UAX #50 §3.2.1: a grapheme cluster takes the orientation of its base
+ * character and is set as one unit, so a combining mark (か+U+3099) or a
+ * variation selector (葛+U+E0100) stays with its base. The vertical planner,
+ * its measurement and its paint iterate these clusters, not scalars. */
+export function verticalGraphemes(text: string): string[] {
+  const offsets = [...new Set([0, ...graphemeClusterOffsets(text), text.length])].sort((a, b) => a - b);
+  const clusters: string[] = [];
+  for (let index = 1; index < offsets.length; index++) {
+    if (offsets[index]! > offsets[index - 1]!) clusters.push(text.slice(offsets[index - 1], offsets[index]));
+  }
+  return clusters;
+}
+
 export function splitVerticalOrientationRuns(
   text: string,
 ): Array<{ text: string; mode: VerticalDrawMode }> {
   const pieces: Array<{ text: string; mode: VerticalDrawMode }> = [];
   let cur = '';
   let curMode: VerticalDrawMode | null = null;
-  for (const ch of text) {
+  for (const ch of verticalGraphemes(text)) {
     const cp = ch.codePointAt(0) ?? 0;
     const mode = verticalDrawMode(cp);
     if (curMode === null) {
@@ -488,7 +501,7 @@ export function planVerticalRunWithCapability(
       sourceOffset += piece.text.length;
       continue;
     }
-    for (const ch of piece.text) {
+    for (const ch of verticalGraphemes(piece.text)) {
       const cp = ch.codePointAt(0) ?? 0;
       const mode = verticalDrawMode(cp);
       const bracketCp = mode === 'rotate' ? verticalBracketFormSubstitute(cp) : null;
@@ -519,7 +532,7 @@ export function planVerticalRunWithCapability(
       } else if (mode === 'upright' || bracketCp !== null || uprightFallback) {
         const puncCp = bracketCp !== null ? null : verticalFormSubstitute(cp);
         const drawCp = bracketCp ?? puncCp;
-        const drawText = drawCp === null ? ch : String.fromCodePoint(drawCp);
+        const drawText = drawCp === null ? ch : String.fromCodePoint(drawCp) + ch.slice(String.fromCodePoint(cp).length);
         const preserveCorner = wordPreservesVerticalTuCorner(puncCp);
         const alongEm = !preserveCorner
           ? inkCenterAboveMiddlePx(ctx, drawText) / fontPt
@@ -602,7 +615,7 @@ export function verticalRunInkExtraPxWithCapability(
       routedWidth += ctx.measureText(piece.text).width;
       continue;
     }
-    for (const ch of piece.text) {
+    for (const ch of verticalGraphemes(piece.text)) {
       const cp = ch.codePointAt(0) ?? 0;
       const routed = routedVerticalGlyphCell(ctx, ch, cp, vertCapability, true);
       routedWidth += routed.naturalPx;
@@ -714,7 +727,7 @@ export function drawVerticalRunWithCapability(
       ax += pieceAdvance;
       continue;
     }
-    for (const ch of piece.text) {
+    for (const ch of verticalGraphemes(piece.text)) {
     const cp = ch.codePointAt(0) ?? 0;
     const mode = verticalDrawMode(cp);
     // A vo=Tr code point with a substituted Unicode vertical presentation form — the
@@ -776,7 +789,7 @@ export function drawVerticalRunWithCapability(
       // The Tr bracket substitute is tracked separately by `bracketCp`.
       const puncCp = bracketCp !== null ? null : verticalFormSubstitute(cp);
       const drawCp = bracketCp !== null ? bracketCp : puncCp;
-      const drawStr = drawCp !== null ? String.fromCodePoint(drawCp) : ch;
+      const drawStr = drawCp !== null ? String.fromCodePoint(drawCp) + ch.slice(String.fromCodePoint(cp).length) : ch;
       const cx = x + ax + adv / 2;
       // ALONG-COLUMN centring: an upright glyph's VERTICAL ink extent maps to the
       // column axis, so shift by its measured ink centre so the ink lands on the

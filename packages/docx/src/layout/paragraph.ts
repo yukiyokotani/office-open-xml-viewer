@@ -3956,6 +3956,45 @@ function textPlanSegment(
     ? (() => {
         const template = unpaddedPaintOps[0];
         if (!template) return unpaddedPaintOps;
+        const plannedCells = segment.verticalRun ? flooredVerticalCells ?? verticalCells : undefined;
+        if (plannedCells && plannedCells.length === unpaddedPaintOps.length) {
+          // A planned vertical run keeps each cell's own glyph (its vertical
+          // form, orientation, `vert` feature and draw offset) in its snapped
+          // grid cell: an upright or rotated glyph keeps its offset from its
+          // planned cell centre, a sideways piece its offset from the cell's
+          // leading edge.
+          let startPt = 0;
+          const placed = plannedCells.map((cell, index) => {
+            const startOfCell = startPt;
+            startPt += cell.advancePt;
+            return { cell, operation: unpaddedPaintOps[index]!, startPt: startOfCell };
+          });
+          return clusters.map((cluster) => {
+            const start = cluster.range.start - sourceOffset;
+            const end = cluster.range.end - sourceOffset;
+            const owner = placed.find(({ cell }) => cell.range.start <= start && cell.range.end >= end);
+            if (!owner) {
+              return {
+                ...template,
+                text: segment.text.slice(start, end),
+                range: cluster.range,
+                offset: cluster.offset,
+              };
+            }
+            const { cell, operation, startPt: cellStartPt } = owner;
+            const whole = cell.range.start === start && cell.range.end === end;
+            const xPt = cell.orientation === 'sideways'
+              ? cluster.offset.xPt + (whole ? cell.originPt - cellStartPt : 0)
+              : cluster.offset.xPt + cluster.advancePt / 2
+                + (cell.originPt - (cellStartPt + cell.advancePt / 2));
+            return {
+              ...operation,
+              text: whole ? operation.text : segment.text.slice(start, end),
+              range: cluster.range,
+              offset: { xPt, yPt: operation.offset.yPt },
+            };
+          });
+        }
         return clusters.map((cluster) => ({
           ...template,
           text: segment.text.slice(

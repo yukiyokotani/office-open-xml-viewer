@@ -18,6 +18,7 @@ afterEach(() => vi.restoreAllMocks());
 import {
   acquireAndPaintShapeTextBox,
   acquireShapeTextBoxForTest,
+  shapeAcquisitionState,
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
@@ -282,6 +283,30 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     }
     for (const horizontal of ['、', '。', '「', '」', '（', '）']) expect(drawn).not.toContain(horizontal);
     for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert: a grapheme cluster stays one upright glyph with its base (UAX #50 §3.2.1)', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const dakuten = '\u304B\u3099';
+    const ivs = '\u845B\u{E0100}';
+    acquireAndPaintShapeTextBox(richTextbox([run(dakuten + ivs)], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    expect(glyphs.map((g) => g.text)).toEqual([dakuten, ivs]);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert on a snapToChars grid keeps each planned glyph in its own cell', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const state = {
+      ...shapeAcquisitionState(ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    acquireAndPaintShapeTextBox(richTextbox([run('「文」')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {}, new Map(), state);
+    expect(glyphs.map((g) => g.text)).toEqual(['\uFE41', '文', '\uFE42']);
+    // 14pt cells (10pt + 4pt): each 10pt glyph is centred in its own cell, so
+    // successive upright glyphs sit one pitch apart down the column.
+    expect(glyphs[1]!.devY - glyphs[0]!.devY).toBeCloseTo(14, 6);
+    expect(glyphs[2]!.devY - glyphs[1]!.devY).toBeCloseTo(14, 6);
   });
 
   it.each([
