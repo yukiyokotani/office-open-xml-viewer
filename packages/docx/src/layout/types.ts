@@ -1282,9 +1282,10 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly frames: readonly PagePaintFrame[];
   /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
   readonly hostParagraphClip?: LayoutRect;
-  /** WORD_CELL_CONTENT_CLIP: the whole exact-row clip, in the drawing's paint
-   * coordinates, for the story anchors of a layoutInCell floating drawing
-   * whose own frames keep only the row's vertical interval. */
+  /** WORD_CELL_CONTENT_CLIP: the cell's whole exact-row clip, in the
+   * coordinates `frames` end in, for the story anchors of a layoutInCell
+   * floating drawing whose own frames carry only the block interval of that
+   * clip (page-layers.ts). Applied before the drawing's own transforms. */
   readonly storyAnchorClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;

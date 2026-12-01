@@ -5503,48 +5503,35 @@ function acquireAnchorOccurrence(
   // `word-layout-in-cell-reference-box`: in a horizontal section the page and
   // margin references of a layoutInCell object are the cell box, as tall as
   // the cell's authored content height grown to the object's own extent. The
-  // object size is resolved once, against the frames before the box replaces
-  // them, so a size relative to the page or margin is not resolved again
-  // against a box it has itself grown. The page band insets of `inside` and
-  // `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
-  const cellPlacement = layoutInCellFrame && !coordinateSpace
-    ? (() => {
-        const acquisition = outer.run.anchorAcquisitionInput;
-        const size = resolveAnchorObjectSize(acquisition, referenceFrames);
-        if (!size) return null;
-        const effects = acquisition.parentEffectExtent;
-        const cellBox = {
-          ...layoutInCellFrame,
-          heightPt: wordLayoutInCellReferenceHeightPt(
-            options.anchorCellContentHeightPt ?? 0,
-            size.heightPt
-              + (effects.topStatus === 'valid' ? effects.topPt ?? 0 : 0)
-              + (effects.bottomStatus === 'valid' ? effects.bottomPt ?? 0 : 0),
-          ),
-        };
-        return {
-          acquisition: {
-            ...acquisition,
-            extent: {
-              ...acquisition.extent,
-              widthPt: size.widthPt, heightPt: size.heightPt,
-              widthStatus: 'valid' as const, heightStatus: 'valid' as const,
-            },
-            relativeSize: { horizontal: null, vertical: null },
-          },
-          frames: {
-            ...referenceFrames,
-            page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
-            margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
-            pageBandDistances: referenceFrames.pageBandDistances
-              ? { headerPt: 0, footerPt: 0 } : null,
-          } satisfies AnchorReferenceFramesInput,
-        };
-      })()
-    : null;
-  const acquiredResult = resolveAnchorFrame(cellPlacement ?? {
+  // object size keeps resolving against the frames the box replaces
+  // (sizeFrames), so a size relative to the page or margin is not resolved
+  // again against a box it has itself grown. The page band insets of `inside`
+  // and `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
+  const objectSize = layoutInCellFrame && !coordinateSpace
+    ? resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames) : null;
+  let cellFrames: AnchorReferenceFramesInput | null = null;
+  if (layoutInCellFrame && objectSize) {
+    const effects = outer.run.anchorAcquisitionInput.parentEffectExtent;
+    const cellBox = {
+      ...layoutInCellFrame,
+      heightPt: wordLayoutInCellReferenceHeightPt(
+        options.anchorCellContentHeightPt ?? 0,
+        objectSize.heightPt
+          + (effects.topStatus === 'valid' ? effects.topPt ?? 0 : 0)
+          + (effects.bottomStatus === 'valid' ? effects.bottomPt ?? 0 : 0),
+      ),
+    };
+    cellFrames = {
+      ...referenceFrames,
+      page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
+      margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+      pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
+    };
+  }
+  const acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: referenceFrames,
+    frames: cellFrames ?? referenceFrames,
+    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };

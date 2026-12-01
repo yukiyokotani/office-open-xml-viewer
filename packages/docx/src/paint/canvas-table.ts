@@ -19,7 +19,6 @@ import {
 import { paintParagraphLayout, paragraphEscapesCellClip } from './canvas-text.js';
 import { canvasPaintFrame } from './deferred-paint-frame.js';
 import type { CanvasPaintContext } from './types.js';
-import { wordExactRowDrawingEscapesCellEdges } from '../layout/table-compatibility.js';
 
 function outwardRasterClipBounds(
   bounds: LayoutRect,
@@ -68,7 +67,6 @@ function paintPlacedChild(
   context: CanvasPaintContext,
   paintOwnTableBorders = true,
   cellContentClip?: LayoutRect,
-  exactRowClip?: LayoutRect,
 ): void {
   const dxPt = placement.xPt - layout.flowBounds.xPt;
   const dyPt = placement.yPt - layout.flowBounds.yPt;
@@ -109,9 +107,6 @@ function paintPlacedChild(
     },
     ...(clip && !clipWhole
       ? { cellContentClip: { ...clip, xPt: clip.xPt - dxPt, yPt: clip.yPt - dyPt } }
-      : {}),
-    ...(exactRowClip && layout.kind === 'paragraph'
-      ? { exactRowClip: { ...exactRowClip, xPt: exactRowClip.xPt - dxPt, yPt: exactRowClip.yPt - dyPt } }
       : {}),
   };
   frame(() => {
@@ -248,43 +243,21 @@ function paintTableContents(
       // Exact-height cells own an exact content clip. Expanding this clip to a
       // device-pixel boundary lets text, fills, and resources bleed into the
       // next row at fractional viewport scales.
-      const exactClip = cell.clipBounds;
-      // WORD_CELL_CONTENT_CLIP: a layoutInCell floating drawing takes only
-      // the vertical interval of the exact clip
-      // (wordExactRowDrawingEscapesCellEdges). Its paragraph is painted
-      // without the shared frame and applies the exact clip itself to the
-      // rest of its content; every other run of blocks shares one frame.
+      const contentFrame = canvasPaintFrame(context.ctx, () => {
+        context.ctx.beginPath();
+        context.ctx.rect(
+          cell.clipBounds!.xPt,
+          cell.clipBounds!.yPt,
+          cell.clipBounds!.widthPt,
+          cell.clipBounds!.heightPt,
+        );
+        context.ctx.clip();
+      });
       // Direct nested-table strokes may be centred exactly on the cell edge.
       // Paint their content once under the exact clip, withholding only their
       // own border pass; then paint those retained strokes under an outward
       // raster-coverage clip. No text/fill/resource receives the larger clip.
-      const ownsRowClip = (block: (typeof cell.blocks)[number]) => block.layout.kind === 'paragraph'
-        && !context.omitAnchoredDrawings
-        && block.layout.drawings.some(wordExactRowDrawingEscapesCellEdges);
-      const exactFrame = canvasPaintFrame(context.ctx, () => {
-        context.ctx.beginPath();
-        context.ctx.rect(exactClip.xPt, exactClip.yPt, exactClip.widthPt, exactClip.heightPt);
-        context.ctx.clip();
-      });
-      const paintBlock = (block: (typeof cell.blocks)[number], rowClip?: LayoutRect) => paintPlacedChild(
-        block.layout, placeBlock(block), context,
-        block.layout.kind !== 'table',
-        block.layout.kind === 'paragraph' ? contentClip : undefined,
-        rowClip,
-      );
-      for (let start = 0; start < cell.blocks.length;) {
-        const first = cell.blocks[start]!;
-        if (ownsRowClip(first)) {
-          paintBlock(first, exactClip);
-          start += 1;
-          continue;
-        }
-        let end = start + 1;
-        while (end < cell.blocks.length && !ownsRowClip(cell.blocks[end]!)) end += 1;
-        const group = cell.blocks.slice(start, end);
-        exactFrame(() => group.forEach((block) => paintBlock(block)))();
-        start = end;
-      }
+      contentFrame(() => paintBlocks(context, false))();
       if (cell.blocks.some((block) => block.layout.kind === 'table')) {
         const borderClip = outwardRasterClipBounds(cell.clipBounds, context);
         const borderFrame = canvasPaintFrame(context.ctx, () => {

@@ -1275,7 +1275,7 @@ function alignedRuns(occurrenceId: string, align: string, options: Parameters<ty
   return { runs, image };
 }
 
-function allCellDrawings(document: DocxDocumentModel) {
+function allCellParagraphs(document: DocxDocumentModel) {
   const layout = layoutDocument(
     document,
     createLayoutServices(document, { measureContext: makeCtx() }),
@@ -1283,8 +1283,12 @@ function allCellDrawings(document: DocxDocumentModel) {
   );
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'table'
     ? node.rows.flatMap((row) => row.cells.flatMap((cell) => cell.blocks.flatMap((block) =>
-      block.layout.kind === 'paragraph' ? block.layout.drawings.filter((d) => d.anchorLayer) : [])))
+      block.layout.kind === 'paragraph' ? [block.layout] : [])))
     : []));
+}
+
+function allCellDrawings(document: DocxDocumentModel) {
+  return allCellParagraphs(document).flatMap((paragraph) => paragraph.drawings.filter((d) => d.anchorLayer));
 }
 
 describe('word-layout-in-cell-reference-box carried through layout', () => {
@@ -1315,10 +1319,16 @@ describe('word-layout-in-cell-reference-box carried through layout', () => {
           },
         },
       };
-      return allCellDrawings(model([paragraph([...runs, textRun('B')])]))[0]!;
+      return allCellParagraphs(model([paragraph([...runs, textRun('B')])]))[0]!;
     };
+    const host = sized('top');
     // Half of the 200pt page, not half of a box that 100pt height grew.
-    expect(sized('top').flowBounds.heightPt).toBeCloseTo(100, 3);
+    expect(host.drawings.find((drawing) => drawing.anchorLayer)!.flowBounds.heightPt).toBeCloseTo(100, 3);
+    // The size keeps its provenance in the placement diagnostics.
+    const [frame] = host.anchorFrames ?? [];
+    expect(frame?.status === 'resolved' ? frame.geometry.size.vertical : null).toEqual({
+      source: 'relative', valuePt: 100, relativeFrom: 'page', referenceFrame: 'page', fraction: 0.5,
+    });
   });
 
   it('aligns in a rotated cell along its physical width', () => {

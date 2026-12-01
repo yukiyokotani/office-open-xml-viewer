@@ -18,7 +18,7 @@ import type {
   TextBoxLayout,
 } from './types.js';
 import { noteOwnedBlocks } from './reserved-note-separators.js';
-import { wordExactRowDrawingEscapesCellEdges, wordExactRowFloatingDrawingClipBounds } from './table-compatibility.js';
+import { wordExactRowLayoutInCellDrawingClipBounds } from './table-compatibility.js';
 
 export const PAGE_LAYER_IDS = [
   'background',
@@ -234,56 +234,44 @@ function visitTableAnchoredDrawings(
         }
         continue;
       }
-      let rowFrame: PagePaintFrame | undefined;
+      // WORD_CELL_CONTENT_CLIP: a layoutInCell floating drawing of a cell
+      // paragraph takes only the block interval of the exact-row clip; the
+      // story anchors of its text boxes (painted outside the box,
+      // WORD_STORY_VML_PAGE_POSITION) keep the whole clip, in the paragraph
+      // coordinates the drawing's frames end in. Every anchored drawing of a
+      // body, header, footer or note table is painted from this plan; a
+      // table painted directly (in a text box story) holds no such drawing,
+      // because its anchors are inline (word-story-anchor-inline) or
+      // page-positioned (WORD_STORY_VML_PAGE_POSITION).
+      let layoutInCellFrames: readonly PagePaintFrame[] | undefined;
       for (const block of cell.blocks) {
         const firstCandidate = candidates.length;
-        visitPlacedTableChild(
-          block.layout,
-          {
-            xPt: cell.contentBounds.xPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
-            yPt: cell.flowBounds.yPt + block.offsetPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
-          },
-          root,
-          cellFrames,
-          layoutTranslationPt,
-          candidates,
-        );
-        // WORD_CELL_CONTENT_CLIP: a layoutInCell floating drawing of a cell
-        // paragraph takes only the vertical interval of the exact-row clip
-        // (wordExactRowDrawingEscapesCellEdges); every other drawing keeps
-        // the whole clip. Story anchors of its text boxes (painted outside
-        // the box, WORD_STORY_VML_PAGE_POSITION) keep the whole clip, as in
-        // direct paint (canvas-text.ts rowClipped).
-        if (cell.clipBounds && block.layout.kind === 'paragraph') {
-          const exactFrame = cellFrames[cellFrames.length - 1]!;
-          for (let index = firstCandidate; index < candidates.length; index += 1) {
-            const candidate = candidates[index]!;
-            if (!wordExactRowDrawingEscapesCellEdges(candidate.drawing)) continue;
-            const at = candidate.frames.indexOf(exactFrame);
-            const after = candidate.frames.slice(at + 1);
-            // The whole clip in the drawing's paint coordinates; only
-            // translations follow the cell clip in a table cell.
-            if (at < 0 || after.some((frame) => frame.kind !== 'transform'
-              || frame.transform.a !== 1 || frame.transform.b !== 0
-              || frame.transform.c !== 0 || frame.transform.d !== 1)) continue;
-            rowFrame ??= clipFrame(wordExactRowFloatingDrawingClipBounds(cell.clipBounds));
-            const shift = after.reduce((sum, frame) => frame.kind === 'transform'
-              ? { xPt: sum.xPt + frame.transform.e, yPt: sum.yPt + frame.transform.f } : sum,
-            { xPt: 0, yPt: 0 });
-            const frames = candidate.frames.slice();
-            frames[at] = rowFrame;
-            candidates[index] = Object.freeze({
-              ...candidate,
-              frames: Object.freeze(frames),
-              storyAnchorClip: Object.freeze({
-                ...cell.clipBounds,
-                xPt: cell.clipBounds.xPt - shift.xPt,
-                yPt: cell.clipBounds.yPt - shift.yPt,
-              }),
-            });
-          }
+        const placement = {
+          xPt: cell.contentBounds.xPt
+            + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
+          yPt: cell.flowBounds.yPt + block.offsetPt
+            + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
+        };
+        visitPlacedTableChild(block.layout, placement, root, cellFrames, layoutTranslationPt, candidates);
+        if (!cell.clipBounds || block.layout.kind !== 'paragraph') continue;
+        const dxPt = placement.xPt - block.layout.flowBounds.xPt;
+        const dyPt = placement.yPt - block.layout.flowBounds.yPt;
+        for (let index = firstCandidate; index < candidates.length; index += 1) {
+          const candidate = candidates[index]!;
+          // A page-positioned story shape carries no frames.
+          if (candidate.drawing.anchorLayer?.layoutInCell !== true || candidate.frames.length === 0) continue;
+          layoutInCellFrames ??= Object.freeze([
+            ...tableFrames, clipFrame(wordExactRowLayoutInCellDrawingClipBounds(cell.clipBounds)),
+          ]);
+          candidates[index] = Object.freeze({
+            ...candidate,
+            frames: Object.freeze([...layoutInCellFrames, candidate.frames[candidate.frames.length - 1]!]),
+            storyAnchorClip: Object.freeze({
+              ...cell.clipBounds,
+              xPt: cell.clipBounds.xPt - dxPt,
+              yPt: cell.clipBounds.yPt - dyPt,
+            }),
+          });
         }
       }
     }

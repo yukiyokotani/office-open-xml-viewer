@@ -102,12 +102,6 @@ export interface CanvasPaintContext {
    * the paragraph being painted, for a cell paragraph whose VML pictures or
    * anchored drawings paint outside it. Never inherited by nested stories. */
   readonly cellContentClip?: LayoutRect;
-  /** WORD_CELL_CONTENT_CLIP: the exact-row clip of a cell paragraph that
-   * holds a layoutInCell floating drawing, in the coordinates of the
-   * paragraph being painted. Everything else of the paragraph paints under
-   * it; such a drawing takes only its vertical interval
-   * (wordExactRowDrawingEscapesCellEdges). Never inherited by nested stories. */
-  readonly exactRowClip?: LayoutRect;
   /** Layout measurement's reference-advance decisions (core
    * reference-advances.ts): a retained shorthand layout measured at the
    * reference em is drawn there under a linear scale, so the shaped glyph

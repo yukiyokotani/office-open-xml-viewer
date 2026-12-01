@@ -37,6 +37,9 @@ export interface AnchorReferenceFramesInput {
 export interface AnchorFrameInput {
   readonly acquisition: Readonly<AnchorAcquisitionInput>;
   readonly frames: AnchorReferenceFramesInput;
+  /** The frames a wp14 relative object size resolves against, when they are
+   * not the positioning `frames` (`word-layout-in-cell-reference-box`). */
+  readonly sizeFrames?: AnchorReferenceFramesInput;
 }
 
 export type AnchorFrameIssueCode =
@@ -976,8 +979,8 @@ function resolveAnchorPlacement(input: AnchorFrameInput): AnchorPlacementResult 
     });
   }
   const issues: AnchorFrameIssue[] = [];
-  const width = resolveSize('horizontal', acquisition, frames);
-  const height = resolveSize('vertical', acquisition, frames);
+  const width = resolveSize('horizontal', acquisition, input.sizeFrames ?? frames);
+  const height = resolveSize('vertical', acquisition, input.sizeFrames ?? frames);
   if (width.problem) issues.push(width.problem);
   if (height.problem) issues.push(height.problem);
 
