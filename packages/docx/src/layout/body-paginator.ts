@@ -143,6 +143,7 @@ import {
   wordPreBreakInlineDrawingResource,
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
+  wordSectionFootnoteLayoutChanges,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
@@ -1410,11 +1411,18 @@ function* paginateBodyPassSteps(
       ? pageObjectAnchors.get(location.pageIndex) ?? []
       : []);
   };
-  const pageStartAnchors = (target: BodyPaginationState, startIndex: number): PageStartAnchors => {
+  const pageStartAnchors = (
+    target: BodyPaginationState,
+    startIndex: number,
+    scanBody = true,
+  ): PageStartAnchors => {
     if (anchorDestinations !== null) {
       const location = acquisitionLocation(target);
       return plannedPageStartAnchors(anchorDestinations, location.pageIndex, location.flowDomainId);
     }
+    // A page that only continues waiting note tails holds no body text, so
+    // the body after it owns none of its anchors.
+    if (!scanBody) return Object.freeze([]);
     const anchors: Array<Readonly<{
       kind: 'drawing'; occurrenceId: string; paragraphSource: SourceRef;
     }>> = [];
@@ -1468,12 +1476,13 @@ function* paginateBodyPassSteps(
   const prescanPageAnchors = function* (
     target: BodyPaginationState,
     startIndex: number,
+    scanBody = true,
   ): Generator<number, void, void> {
     if (anchorDestinations !== null && observer?.pageAnchorPlanPending) {
       const pageIndex = acquisitionLocation(target).pageIndex;
       while (observer.pageAnchorPlanPending(pageIndex)) yield target.pages.length;
     }
-    const anchors = pageStartAnchors(target, startIndex);
+    const anchors = pageStartAnchors(target, startIndex, scanBody);
     const at = acquisitionLocation(target);
     // Recorded even when empty: a later pass that prescans anchors here
     // would change this flow domain.
@@ -1560,11 +1569,27 @@ function* paginateBodyPassSteps(
   let beforeNotePageClose = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
+  // The section facts that place footnotes (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
+  const footnotePositionBySection = new Map<string, string>();
+  {
+    const positions = input.noteLayoutSettings?.sectionFootnotePositions;
+    const fallback = input.noteLayoutSettings?.footnotePosition ?? 'pageBottom';
+    [input.initialSection, ...input.sequence.flatMap((entry) =>
+      entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
+      footnotePositionBySection.set(section.sectionOccurrenceId,
+        positions === undefined ? fallback : positions[index] ?? 'pageBottom');
+    });
+  }
+  const footnoteLayoutOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
+    columnCount: section.columns.length,
+    position: footnotePositionBySection.get(sectionOccurrenceId) ?? 'pageBottom',
+  });
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
     nextEntryIndex: number,
     suppressFirstParagraphSpaceBefore = false,
     skipPageAnchorPrescan = false,
+    scanBodyAnchors = true,
   ): Generator<number, void, void> {
     if (transition.state.pageIndex >= maxPages) {
       noteProgress.assertProgress();
@@ -1604,7 +1629,7 @@ function* paginateBodyPassSteps(
       session.resetPageAcquisition(nextLocation);
       resetNotePage();
       capturePageCheckpoint(nextEntryIndex);
-      if (!skipPageAnchorPrescan) yield* prescanPageAnchors(state, nextEntryIndex);
+      if (!skipPageAnchorPrescan) yield* prescanPageAnchors(state, nextEntryIndex, scanBodyAnchors);
       // The closed page's unfinished footnotes, before the new page takes them.
       footnotesCarriedFromClosedPage = pendingFootnotes.snapshot();
       placePendingFootnoteContinuations();
@@ -2122,7 +2147,8 @@ function* paginateBodyPassSteps(
     pendingFootnotes.replacePrefix(reached, left);
   };
   /** Lays the waiting note tails out on following pages of the active
-   * section, with no body text, until none is left. */
+   * section, with no body text, until none is left. Those pages prescan
+   * their page objects but no body anchors (`scanBodyAnchors`). */
   const drainPendingFootnotes = function* (nextEntryIndex: number): Generator<number, void, void> {
     while (pendingFootnotes.size > 0) {
       yield* commitTransition(
@@ -2132,6 +2158,9 @@ function* paginateBodyPassSteps(
           ? advanceColumnOrPage(state.flow, 'overflow')
           : advanceToPage(state.flow, state.flow.section, 'overflow'),
         nextEntryIndex,
+        false,
+        false,
+        false,
       );
       // Text-only tail transitions have no anchor prescan to suspend them.
       // Publish a safe page draft/checkpoint after each admitted note fragment,
@@ -2896,9 +2925,15 @@ function* paginateBodyPassSteps(
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
       // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a section that starts on a
-      // new page waits until the outgoing section's note tails end; their
-      // pages keep the outgoing section's geometry and hold no body text.
-      if (effectiveStartType !== 'continuous' && effectiveStartType !== 'nextColumn') {
+      // new page with another footnote layout waits until the outgoing
+      // section's note tails end; their pages keep the outgoing section's
+      // geometry and hold no body text.
+      if ((effectiveStartType !== 'continuous' && effectiveStartType !== 'nextColumn')
+        && pendingFootnotes.size > 0
+        && wordSectionFootnoteLayoutChanges(
+          footnoteLayoutOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
+          footnoteLayoutOf(entry.section.sectionOccurrenceId, incomingContext),
+        )) {
         yield* drainPendingFootnotes(entryIndex);
       }
       const incomingInterval = pageBodyInterval(

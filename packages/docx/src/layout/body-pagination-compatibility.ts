@@ -943,5 +943,14 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen a two-column section ends on a page whose long note 4 continues, and a nextPage section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two columns), with no body text above it although half the page is free, and start the new section on the page after. Library rule: before a section that starts on a new page (nextPage, oddPage, evenPage), the waiting note tails of the outgoing section are laid out on pages of that section until none is left. Continuous and nextColumn sections keep their own note policies.',
+  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr) a two-column section ends on a page whose long note 4 continues, and a one-column nextPage section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Library rule, scoped to what the specimen proves: before a section that starts on a new page (nextPage, oddPage, evenPage, or a continuous break promoted to a new page) and whose effective footnote layout differs from the outgoing one (note column count, or the footnotePr position), the waiting tails are laid out on pages of the outgoing section until none is left. Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): a new-page section with the same footnote layout; how drained tail pages interact with oddPage/evenPage parity blanks; a change of other section footnotePr facts (numbering, numStart, restart). Continuous and nextColumn sections keep their own note policies.',
 });
+
+/** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a new-page
+ * section changes the effective footnote layout. */
+export function wordSectionFootnoteLayoutChanges(
+  outgoing: Readonly<{ columnCount: number; position: string }>,
+  incoming: Readonly<{ columnCount: number; position: string }>,
+): boolean {
+  return outgoing.columnCount !== incoming.columnCount || outgoing.position !== incoming.position;
+}
