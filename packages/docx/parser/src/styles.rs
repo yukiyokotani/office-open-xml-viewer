@@ -389,20 +389,32 @@ impl FramePrFacts {
     /// produced an actual frame. ECMA-376 §17.3.1.11 makes omitted widths
     /// automatic; the observed exception is scoped to an explicit zero in
     /// §17.7.5.3 document defaults, without other sizing or positioning intent.
-    /// Positioning intent is judged per attribute, so the bare spelling
-    /// `<w:framePr w:w="0" w:h="0"/>` (no anchor, alignment or offset) is
-    /// inert too; Word's PDFs of public corpus docx-083 lay it out as
-    /// ordinary body text. Any authored offset, alignment other than left,
-    /// or anchor other than the margin keeps the frame.
+    /// The bare spelling `<w:framePr w:w="0" w:h="0"/>` (public corpus
+    /// docx-083, Word for Windows and Mac PDFs) is inert too. Only these two
+    /// spellings have Office evidence; a mixed form (for example adding only
+    /// `w:x="0"` or `w:vAnchor="margin"`) keeps its frame.
     fn matches_inert_document_default(&self) -> bool {
+        self.is_bare_zero_size() || self.matches_explicit_inert_default()
+    }
+
+    /// Exactly `w:w="0" w:h="0"`, no other attribute.
+    fn is_bare_zero_size(&self) -> bool {
+        *self
+            == FramePrFacts {
+                w: Some(0.0),
+                h: Some(0.0),
+                ..FramePrFacts::default()
+            }
+    }
+
+    fn matches_explicit_inert_default(&self) -> bool {
         self.h.unwrap_or(0.0) == 0.0
             && self.h_space.unwrap_or(0.0) == 0.0
             && self.v_space.unwrap_or(0.0) == 0.0
             && matches!(self.h_anchor.as_deref(), None | Some("text"))
-            && matches!(self.v_anchor.as_deref(), None | Some("margin"))
-            && matches!(self.x_align.as_deref(), None | Some("left"))
-            && self.x.unwrap_or(0.0) == 0.0
-            && self.y.unwrap_or(0.0) == 0.0
+            && self.v_anchor.as_deref() == Some("margin")
+            && self.x_align.as_deref() == Some("left")
+            && self.y == Some(0.0)
             && self.y_align.is_none()
             && matches!(self.wrap.as_deref(), None | Some("around"))
             && matches!(self.drop_cap.as_deref(), None | Some("none"))
@@ -789,15 +801,8 @@ impl StyleMap {
                         .and_then(|value| parse_measure_to_pt(&value, 20.0))
                         == Some(0.0)
                 {
-                    // The explicit zero width does not reach a frame a
-                    // higher layer declares: Word's PDFs of docx-083 size
-                    // such a frame (B2, B3) to its content, as an omitted
-                    // width does (§17.3.1.11).
                     defaults_para.neutral_frame_defaults =
-                        defaults_para.frame_pr.take().map(|mut frame| {
-                            frame.w = None;
-                            Arc::from(frame)
-                        });
+                        defaults_para.frame_pr.take().map(Arc::from);
                 }
             }
         }
@@ -1493,6 +1498,30 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
                 )
             })
             .layer(src_frame);
+    }
+}
+
+/// Layer a paragraph's DIRECT pPr over its resolved style chain.
+///
+/// Word's PDFs of public corpus docx-083 size a frame that the paragraph
+/// itself declares without a width (B2, B3) to its content when the only
+/// inherited frame attributes are the bare `<w:framePr w:w="0" w:h="0"/>`
+/// document default, as for an omitted width (§17.3.1.11). The explicit
+/// #2344 default and frames that a style declares keep the inherited width.
+pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
+    let inherited_frame = dst.frame_pr.is_some();
+    apply_para(dst, src);
+    let direct_without_width = src.frame_pr.as_ref().is_some_and(|frame| frame.w.is_none());
+    if !inherited_frame
+        && direct_without_width
+        && dst
+            .neutral_frame_defaults
+            .as_deref()
+            .is_some_and(FramePrFacts::is_bare_zero_size)
+    {
+        if let Some(frame) = dst.frame_pr.as_mut() {
+            frame.w = None;
+        }
     }
 }
 
