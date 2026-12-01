@@ -836,20 +836,33 @@ export function contentResolutionOneLineMaximums(
   if (input.contentResolutionSpanOneLine !== true || input.tablePreferredWidthPt !== null
     || columns.protectedColumns || columns.spans.length === 0) return null;
   const { kinds, maximums: placed } = columns;
+  // Prefix counts of columns without a dxa width and prefix sums of the
+  // placed maxima: each span is screened and summed in constant time.
+  let otherKinds: number[] | null = null;
+  let placedSums: number[] | null = null;
   let grown: number[] | null = null;
   for (const cell of columns.spans) {
+    if (cell.preferredWidth?.kind === 'dxa') continue;
+    if (!otherKinds || !placedSums) {
+      otherKinds = [0];
+      placedSums = [0];
+      for (let column = 0; column < kinds.length; column += 1) {
+        otherKinds.push(otherKinds[column]! + (kinds[column] === 'dxa' ? 0 : 1));
+        placedSums.push(placedSums[column]! + placed[column]!);
+      }
+    }
     const start = cell.columnStart;
     const end = start + cell.columnSpan;
-    if (cell.preferredWidth?.kind === 'dxa') continue;
-    let allDxa = true;
-    for (let column = start; column < end; column += 1) if (kinds[column] !== 'dxa') allDxa = false;
-    if (!allDxa) continue;
+    if (otherKinds[end]! !== otherKinds[start]!) continue;
     const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
-    const maximumPt = spanSum(placed, start, cell.columnSpan);
+    const maximumPt = placedSums[end]! - placedSums[start]!;
     if (oneLinePt <= maximumPt + EPSILON_PT || maximumPt <= EPSILON_PT) continue;
-    grown ??= [...placed];
     for (let column = start; column < end; column += 1) {
-      grown[column] = Math.max(grown[column]!, oneLinePt * placed[column]! / maximumPt);
+      const sharePt = oneLinePt * placed[column]! / maximumPt;
+      // A column grows only by more than the solver's tolerance.
+      if (sharePt <= (grown ?? placed)[column]! + EPSILON_PT) continue;
+      grown ??= [...placed];
+      grown[column] = sharePt;
     }
   }
   return grown;

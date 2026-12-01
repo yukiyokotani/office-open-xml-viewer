@@ -374,4 +374,38 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
     expect(contentResolutionOneLineMaximums({ ...eligible, contentResolutionSpanOneLine: false }, columns([heading]))).toBeNull();
     expect(contentResolutionOneLineMaximums(eligible, columns([{ ...heading, maxContentWidthPt: 90 }]))).toBeNull();
   });
+
+  it('grows no column by less than the solver tolerance', () => {
+    const columns: ContentResolutionColumns = {
+      kinds: ['dxa', 'dxa'], minimums: [10, 10], maximums: [50, 50], fractions: [0, 0], insets: [1, 1],
+      protectedColumns: false,
+      spans: [{ columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 100 + 1.5e-9 }] };
+    expect(contentResolutionOneLineMaximums(
+      input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true }), columns)).toBeNull();
+  });
+
+  it('screens spans that cannot use the share without scanning their columns', () => {
+    // 60 columns, every other one without a width, under 1,500 spans that
+    // grow nothing: the column kinds and maxima are each read once, not
+    // once per covered column of every span.
+    let reads = 0;
+    const counted = <T,>(values: T[]): T[] => new Proxy(values, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const kinds = Array.from({ length: 60 }, (_, column) => (column % 2 === 0 ? 'dxa' as const : 'auto' as const));
+    const spans = Array.from({ length: 1500 }, (_, index) => ({
+      columnStart: index % 59, columnSpan: 2,
+      preferredWidth: index % 3 === 0 ? { kind: 'dxa' as const, value: 10 } : null,
+      minContentWidthPt: 1, maxContentWidthPt: 20,
+    }));
+    const columns: ContentResolutionColumns = {
+      kinds: counted(kinds), minimums: kinds.map(() => 10), maximums: counted(kinds.map(() => 50)),
+      fractions: kinds.map(() => 0), insets: kinds.map(() => 1), protectedColumns: false, spans };
+    expect(contentResolutionOneLineMaximums(
+      input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true }), columns)).toBeNull();
+    expect(reads).toBeLessThanOrEqual(2 * 60);
+  });
 });
