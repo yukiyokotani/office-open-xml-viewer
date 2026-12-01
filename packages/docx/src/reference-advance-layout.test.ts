@@ -51,8 +51,10 @@ function model(body: BodyElement[]): DocxDocumentModel {
   } as unknown as DocxDocumentModel;
 }
 
-async function render(doc: DocxDocumentModel) {
+async function render(doc: DocxDocumentModel, presetFont?: string) {
   const host = makeGridFittingCanvas();
+  // A caller's canvas may arrive with a font already set.
+  if (presetFont !== undefined) host.ctx.font = presetFont;
   const runs: DocxTextRunInfo[] = [];
   // 1 CSS px per pt: run geometry is in page points.
   await renderDocumentToCanvas(doc, host.canvas, 0, {
@@ -96,6 +98,16 @@ describe('reference-em text advances on a grid-fitting host', () => {
     }
   });
 
+  it('plans the layout font even when the caller\'s canvas already holds it', async () => {
+    const text = '申請者氏名住所'.repeat(5) + '申請者';
+    const first = await render(model([paragraph(text, 11)]));
+    const reference = first.fills.find((fill) => fill.text.length > 0 && fill.font.includes(`${TEXT_ADVANCE_REFERENCE_PX}px`))!;
+    const layoutFont = reference.font.replace(`${TEXT_ADVANCE_REFERENCE_PX}px`, '11px');
+    const { runs } = await render(model([paragraph(text, 11)]), layoutFont);
+    expect(new Set(runs.map((run) => run.y)).size).toBe(1);
+    expect(runs.reduce((sum, run) => sum + run.w, 0)).toBeCloseTo(38 * (11 + CHAR_SPACE / 4096), 6);
+  });
+
   it('keeps measuring and painting at the authored size where the host is proportional', async () => {
     // Every cell is a whole pixel at 12px, so the host is proportional there.
     const { runs, fills } = await render(model([paragraph('申請者', 12)]));
@@ -108,7 +120,15 @@ describe('reference-em text advances on a grid-fitting host', () => {
   });
 
   it('plans vertical glyph cells from the same reference em', () => {
+    for (const preset of [undefined, 'normal 400 11px GridFitted']) {
+      verticalCells(preset);
+    }
+  });
+
+  function verticalCells(preset: string | undefined) {
     const host = makeGridFittingCanvas();
+    // Also with the caller's canvas already holding the planned shorthand.
+    if (preset !== undefined) host.ctx.font = preset;
     const services = createLayoutServices(model([paragraph('申', 11)]), { measureContext: host.ctx });
     const cells = verticalGlyphMeasurementServiceOf(services).planRun({
       text: '申請',
@@ -124,7 +144,7 @@ describe('reference-em text advances on a grid-fitting host', () => {
       linearAdvancePx('申', 11),
       linearAdvancePx('請', 11),
     ]);
-  });
+  }
 
   it('lays out the selection and find overlays from the reference em', async () => {
     const { runs } = await render(model([paragraph('申請者', 11)]));

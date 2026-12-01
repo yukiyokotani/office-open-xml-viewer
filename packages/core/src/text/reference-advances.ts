@@ -307,6 +307,11 @@ export interface ReferenceAdvanceContext {
   direction: CanvasDirection;
   readonly canvas: unknown;
   measureText(text: string): TextMetrics;
+  /** Put back a logical `font` this view held earlier, as a caller restoring
+   * the state it saved. Unlike assigning `font`, which plans the shorthand,
+   * a shorthand never planned (the target's own from before the view) is
+   * restored unplanned, at its own size. */
+  restoreFont(font: string): void;
 }
 
 export function createReferenceAdvanceContext(
@@ -314,30 +319,31 @@ export function createReferenceAdvanceContext(
   planner: TextAdvancePlanner,
 ): ReferenceAdvanceContext {
   let font = target.font;
-  // The target's own shorthand when the view was made (a fresh canvas's
-  // `10px sans-serif`): no caller chose it, so the view measures it at its
-  // own size, unplanned. Callers that save and restore the logical font
-  // assign it back after their first measurement; that restores the view's
-  // starting state rather than choosing a font to lay text out in, so it is
-  // not probed either. A probe costs a measurement of every probe cluster
-  // (East Asian ones included, which a Latin family list sends through the
-  // host's font fallback) at three sizes, on every document load.
-  const initialFont = font;
   let letterSpacing = target.letterSpacing;
   /** Requested px per target px of the shorthand applied to the target. A
    * shorthand measured at its own size leaves the target's spacing as set. */
   let appliedScale = 1;
+  const apply = (value: string, reference: ReferenceTextFont | null) => {
+    font = value;
+    target.font = reference ? reference.font : value;
+    const scale = reference ? reference.scale : 1;
+    if (scale !== appliedScale) {
+      appliedScale = scale;
+      target.letterSpacing = scaledLetterSpacing(letterSpacing, 1 / scale);
+    }
+  };
   return {
     get font() { return font; },
-    set font(value: string) {
-      font = value;
-      const reference = value === initialFont ? null : planner.plan(value);
-      target.font = reference ? reference.font : value;
-      const scale = reference ? reference.scale : 1;
-      if (scale !== appliedScale) {
-        appliedScale = scale;
-        target.letterSpacing = scaledLetterSpacing(letterSpacing, 1 / scale);
-      }
+    set font(value: string) { apply(value, planner.plan(value)); },
+    restoreFont(value: string) {
+      // A shorthand the planner has decided keeps that decision. One it never
+      // decided was never assigned through this view: it is the target's own
+      // shorthand from before the view existed, which no caller chose and the
+      // view measured at its own size, so restoring it returns to that state
+      // without the probe an assignment would run (every probe cluster, East
+      // Asian ones through the host's font fallback, at three sizes).
+      const planned = planner.planned(value);
+      apply(value, planned === undefined ? null : planned);
     },
     get letterSpacing() { return letterSpacing; },
     set letterSpacing(value: string) {

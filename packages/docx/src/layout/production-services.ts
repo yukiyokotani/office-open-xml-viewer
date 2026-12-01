@@ -409,9 +409,11 @@ export function createProductionTextLayoutService(
         context.direction = previousDirection;
         context.textAlign = previousTextAlign;
       }
-      // The ambient language first, so restoring the font plans in it too.
+      // The ambient language first, so a restore that plans (a plain `font`
+      // assignment, on contexts without restoreFont) plans in it too.
       if (previousLang !== undefined) restoreCanvasLanguage(context, previousLang);
-      context.font = previousFont;
+      if (context.restoreFont) context.restoreFont(previousFont);
+      else context.font = previousFont;
       context.letterSpacing = previousLetterSpacing;
       if (request.kerning != null) context.fontKerning = previousKerning;
     }

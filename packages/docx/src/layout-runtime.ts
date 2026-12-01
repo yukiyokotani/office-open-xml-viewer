@@ -217,6 +217,7 @@ export function createLayoutServices(
         set direction(value: CanvasDirection | undefined) { if (value !== undefined) canvasContext.direction = value; },
         get font() { return measured.font; },
         set font(value: string) { measured.font = value; },
+        restoreFont(value: string) { measured.restoreFont(value); },
         get letterSpacing() { return measured.letterSpacing; },
         set letterSpacing(value: string) { measured.letterSpacing = value; },
         get fontKerning() { return canvasContext.fontKerning; },
