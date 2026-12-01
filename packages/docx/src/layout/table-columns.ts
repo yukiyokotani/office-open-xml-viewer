@@ -827,15 +827,26 @@ function interpolateToward(
  * maxima. It reads the maxima left once every span's minimum is placed, so
  * neither the order of the rows nor another span's share changes it. Other
  * tables, spans and columns are unmeasured and keep the minimum share
- * alone. Returns the grown maxima, or null when no span grows any (then no
- * further work is done for the table).
+ * alone. Returns the grown maxima, or null when no span grows any or the
+ * share cannot stand: the grown maxima or the minima would pass the
+ * ceiling. Growth only adds, so the first span that passes it ends the work.
  */
 export function contentResolutionOneLineMaximums(
   input: TableColumnLayoutInput, columns: ContentResolutionColumns,
 ): number[] | null {
   if (input.contentResolutionSpanOneLine !== true || input.tablePreferredWidthPt !== null
     || columns.protectedColumns || columns.spans.length === 0) return null;
-  const { kinds, maximums: placed } = columns;
+  const { kinds, maximums: placed, minimums } = columns;
+  const ceilingPt = contentResolutionCeilingPt(input) + EPSILON_PT;
+  // The desired width is at least the sum of the maxima outside percentage
+  // columns, which the spanned dxa columns grow.
+  let totalPt = 0;
+  let minimumPt = 0;
+  for (let column = 0; column < kinds.length; column += 1) {
+    if (kinds[column] !== 'pct') totalPt += placed[column]!;
+    minimumPt += minimums[column]!;
+  }
+  if (totalPt > ceilingPt || minimumPt > ceilingPt) return null;
   // Prefix counts of columns without a dxa width and prefix sums of the
   // placed maxima: each span is screened and summed in constant time.
   let otherKinds: number[] | null = null;
@@ -862,8 +873,10 @@ export function contentResolutionOneLineMaximums(
       // A column grows only by more than the solver's tolerance.
       if (sharePt <= (grown ?? placed)[column]! + EPSILON_PT) continue;
       grown ??= [...placed];
+      totalPt += sharePt - grown[column]!;
       grown[column] = sharePt;
     }
+    if (totalPt > ceilingPt) return null;
   }
   return grown;
 }

@@ -386,8 +386,8 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
 
   it('screens spans that cannot use the share without scanning their columns', () => {
     // 60 columns, every other one without a width, under 1,500 spans that
-    // grow nothing: the column kinds and maxima are each read once, not
-    // once per covered column of every span.
+    // grow nothing: the column kinds and maxima are read a fixed number of
+    // times per table, not once per covered column of every span.
     let reads = 0;
     const counted = <T,>(values: T[]): T[] => new Proxy(values, {
       get(target, key, receiver) {
@@ -405,7 +405,32 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
       kinds: counted(kinds), minimums: kinds.map(() => 10), maximums: counted(kinds.map(() => 50)),
       fractions: kinds.map(() => 0), insets: kinds.map(() => 1), protectedColumns: false, spans };
     expect(contentResolutionOneLineMaximums(
-      input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true }), columns)).toBeNull();
-    expect(reads).toBeLessThanOrEqual(2 * 60);
+      input({ layout: 'autofit', availableWidthPt: null, contentResolution: true, contentResolutionSpanOneLine: true }),
+      columns)).toBeNull();
+    expect(reads).toBeLessThanOrEqual(4 * 60);
+  });
+
+  it('stops at the first span whose share passes the ceiling', () => {
+    // 1,500 full-width spans of 700 pt over 60 dxa columns of 5 pt maxima
+    // under a 480 pt ceiling: the first span already passes it, so the
+    // maxima are read a bounded number of times, not once per covered
+    // column of every span.
+    let reads = 0;
+    const maximums = new Proxy(Array.from({ length: 60 }, () => 5), {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const columns: ContentResolutionColumns = {
+      kinds: Array.from({ length: 60 }, () => 'dxa' as const), minimums: Array.from({ length: 60 }, () => 1),
+      maximums, fractions: Array.from({ length: 60 }, () => 0), insets: Array.from({ length: 60 }, () => 1),
+      protectedColumns: false,
+      spans: Array.from({ length: 1500 }, () => ({
+        columnStart: 0, columnSpan: 60, preferredWidth: null, minContentWidthPt: 1, maxContentWidthPt: 700 })) };
+    expect(contentResolutionOneLineMaximums(input({
+      layout: 'autofit', availableWidthPt: 480, contentResolution: true, contentResolutionSpanOneLine: true,
+    }), columns)).toBeNull();
+    expect(reads).toBeLessThanOrEqual(5 * 60);
   });
 });
