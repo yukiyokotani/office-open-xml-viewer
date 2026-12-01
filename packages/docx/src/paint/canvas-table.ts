@@ -159,22 +159,8 @@ function paintPlacedTableBorders(
     },
   };
   frame(() => {
-    const paint = (): void => paintTableBorders(node, borderContext);
-    if (!node.clipBounds) {
-      paint();
-      return;
-    }
-    const clipFrame = canvasPaintFrame(context.ctx, () => {
-      context.ctx.beginPath();
-      context.ctx.rect(
-        node.clipBounds!.xPt,
-        node.clipBounds!.yPt,
-        node.clipBounds!.widthPt,
-        node.clipBounds!.heightPt,
-      );
-      context.ctx.clip();
-    });
-    clipFrame(paint)();
+    paintClipped(context, node.borderClipBounds ?? node.clipBounds,
+      () => paintTableBorders(node, borderContext));
   })();
 }
 
@@ -307,22 +293,30 @@ function paintTableLayoutInternal(
   placements: readonly ResolvedFloatingTablePlacementLayout[],
   paintOwnBorders: boolean,
 ): void {
-  if (!node.clipBounds) {
-    paintTableContents(node, context, placements, paintOwnBorders);
+  // The border pass may own a wider clip than the content (borderClipBounds):
+  // contents, fills and floats stay under clipBounds.
+  paintClipped(context, node.clipBounds,
+    () => paintTableContents(node, context, placements, false));
+  if (paintOwnBorders) {
+    paintClipped(context, node.borderClipBounds ?? node.clipBounds,
+      () => paintTableBorders(node, context));
+  }
+}
+
+function paintClipped(
+  context: CanvasPaintContext,
+  clip: LayoutRect | undefined,
+  paint: () => void,
+): void {
+  if (!clip) {
+    paint();
     return;
   }
-  const clipBounds = node.clipBounds;
-  const frame = canvasPaintFrame(context.ctx, () => {
+  canvasPaintFrame(context.ctx, () => {
     context.ctx.beginPath();
-    context.ctx.rect(
-      clipBounds.xPt,
-      clipBounds.yPt,
-      clipBounds.widthPt,
-      clipBounds.heightPt,
-    );
+    context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
     context.ctx.clip();
-  });
-  frame(() => paintTableContents(node, context, placements, paintOwnBorders))();
+  })(paint)();
 }
 
 /** Paint stored table geometry. No inheritance, sizing, shaping, or conflict resolution occurs here. */

@@ -1130,7 +1130,9 @@ describe('retained table pagination', () => {
     }]);
 
     const fragment = take(source, 100).fragment!;
-    const clip = fragment.clipBounds!;
+    // Content, fills and cell-anchored drawings keep the flow-box clip.
+    expect(fragment.clipBounds).toEqual(fragment.flowBounds);
+    const clip = fragment.borderClipBounds!;
     expect(clip.yPt + clip.heightPt).toBe(fragment.flowBounds.yPt + 100);
     const sides = fragment.borders.filter((border) => border.from.xPt === border.to.xPt);
     expect(sides.length).toBeGreaterThan(0);

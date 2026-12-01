@@ -958,6 +958,10 @@ export interface TableLayout extends LayoutNodeBase {
   readonly rows: readonly TableRowLayout[];
   readonly borders: readonly ResolvedBorderSegment[];
   readonly compoundBorderFrames?: readonly CompoundBorderFrameLayout[];
+  /** Clip for the table's own border pass when it differs from `clipBounds`:
+   * a page-end-clipped fragment keeps its edge-centred side strokes whole
+   * while content stays under `clipBounds`. */
+  readonly borderClipBounds?: LayoutRect;
   readonly floatingTables?: readonly FloatingTablePlacementLayout[];
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
   /** Point space already owned by `resolvedFloatingTables`; occurrence projection

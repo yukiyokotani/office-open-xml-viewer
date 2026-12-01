@@ -2297,18 +2297,19 @@ function materializeFragment(
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
-  // The page-end clip cuts only what overflows the page bottom. Horizontally
-  // and above the fragment it keeps the laid-out ink: a vertical table border
-  // is centred on the table edge (ECMA-376 §17.4.38/§17.4.39 border widths
-  // straddle the edge), so a clip at the flow edge would halve it.
-  const pageEndClip = clipAtPageEnd ? pageEndClipBounds(laidOut.inkBounds, flowBounds) : undefined;
+  // The page-end clip cuts only what overflows the page bottom. Content,
+  // fills and cell-anchored drawings keep the flow-box clip; the fragment's
+  // own border pass gets the laid-out ink horizontally and above the
+  // fragment, because materializeBorders (layout/table.ts) retains side
+  // strokes centred on the table edge and the flow-box clip would halve them.
   return Object.freeze({
     ...laidOut,
     flowBounds,
-    ...(pageEndClip ? {
+    ...(clipAtPageEnd ? {
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
-      inkBounds: pageEndClip,
-      clipBounds: pageEndClip,
+      inkBounds: flowBounds,
+      clipBounds: flowBounds,
+      borderClipBounds: pageEndClipBounds(laidOut.inkBounds, flowBounds),
       advancePt: clippedHeightPt,
     } : {}),
     columnWidthsPt: source.layout.columnWidthsPt,
@@ -2323,7 +2324,7 @@ function materializeFragment(
   });
 }
 
-/** Ink bounds cut at the bottom of the page-end-clipped flow box only. */
+/** Border ink bounds cut at the bottom of the page-end-clipped flow box only. */
 export function pageEndClipBounds(ink: LayoutRect, flow: LayoutRect): LayoutRect {
   const xPt = Math.min(ink.xPt, flow.xPt);
   const yPt = Math.min(ink.yPt, flow.yPt);
