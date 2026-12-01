@@ -24,6 +24,9 @@ let measuredCharacters = 0;
  * ems (its advance stays one em); null where the test does not set it. */
 let longVowelInkHalfEm: number | null = null;
 
+/** Advance of U+0020 in the stub contexts, in ems. */
+let spaceEm = 1;
+
 /** Whether the stub contexts carry Canvas `lang`, so a run's \u00a717.3.2.20
  * language is applied and a segment splits into its language stretches. */
 let canvasLang = false;
@@ -44,7 +47,8 @@ function makeCtx(): CanvasRenderingContext2D {
         // One em per character (a nonspacing mark, a variation selector and
         // the rest of an emoji joiner sequence have no advance); the pair
         // "AV" kerns 0.2 em tighter.
-        width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2,
+        width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2
+          - (spaceEm === 1 ? 0 : (text.match(/ /g)?.length ?? 0) * size * (1 - spaceEm)),
         fontBoundingBoxAscent: size * 0.8 * box, fontBoundingBoxDescent: size * 0.2 * box,
         actualBoundingBoxAscent: size * 0.8 * box, actualBoundingBoxDescent: size * 0.2 * box,
         ...(longVowelInkHalfEm !== null && text === '\u30FC' ? {
@@ -173,6 +177,7 @@ function layoutCell(
   sectionExtra: Partial<SectionProps> = {},
   rulePt = 0,
   marginPt = 0,
+  settings?: DocxDocumentModel['settings'],
 ): Readonly<{ lines: readonly LineLayout[]; cellTransform?: { a: number; b: number; c: number; d: number; e: number; f: number } }> {
   const cell = {
     content: [paragraphOf(runs)], colSpan: 1, vMerge: null,
@@ -187,7 +192,7 @@ function layoutCell(
     cellMarginTop: marginPt, cellMarginBottom: marginPt, cellMarginLeft: marginPt, cellMarginRight: marginPt,
     jc: 'left', layout: 'fixed',
   } as unknown as BodyElement;
-  const page = layoutBody([table], undefined, sectionExtra);
+  const page = layoutBody([table], undefined, sectionExtra, settings);
   const found: LineLayout[] = [];
   let cellTransform: { a: number; b: number; c: number; d: number; e: number; f: number } | undefined;
   const visit = (node: unknown): void => {
@@ -2129,5 +2134,38 @@ describe('cluster geometry of a planned vertical run', () => {
     expect(ideograph.box[0]).toBeCloseTo(21, 6);
     expect(ideograph.paintPt).toBeCloseTo(26, 6);
     expect(sideways[0]!.box[0]).toBeGreaterThanOrEqual(ideograph.box[1] - 1e-6);
+  });
+
+  // \u00a717.15.3.3 width balance gives each authored space half of the East
+  // Asian cell: line fitting reserves that advance, which the plan's sideways
+  // cell (the natural width of its text) does not carry.
+  it.each(['section', 'cell'] as const)('keeps the fitted advance of each width-balanced space (%s)', (frame) => {
+    const grid = { docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: -4096 } as Partial<SectionProps>;
+    const settings = { balanceSingleByteDoubleByteWidth: true } as unknown as DocxDocumentModel['settings'];
+    const runs = [{ text: 'B    word' }, { text: '\u65E5\u672C' }];
+    let lines: readonly LineLayout[];
+    // A quarter-em space, widened by the balance.
+    spaceEm = 0.25;
+    try {
+      if (frame === 'section') {
+        const page = layoutBody([paragraphOf(runs)], 'tbRl', grid, settings);
+        lines = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!.lines;
+      } else {
+        lines = layoutCell(runs, 'tbRlV', grid, 0, 0, settings).lines;
+      }
+    } finally {
+      spaceEm = 1;
+    }
+    const boxes = boxesOf(lines[0]!);
+    expect(boxes.map((entry) => entry.text).join('')).toBe('B    word\u65E5\u672C');
+    // B and each letter: 10pt less half of the 1pt grid delta. Each space:
+    // half of the 10pt cell, less the same half delta.
+    const advances = [9.5, 4.5, 4.5, 4.5, 4.5, 9.5, 9.5, 9.5, 9.5];
+    let startPt = 0;
+    advances.forEach((advancePt, index) => {
+      expect(boxes[index]!.box[0], `start of ${index}`).toBeCloseTo(startPt, 6);
+      expect(boxes[index]!.box[1] - boxes[index]!.box[0], `advance of ${index}`).toBeCloseTo(advancePt, 6);
+      startPt += advancePt;
+    });
   });
 });

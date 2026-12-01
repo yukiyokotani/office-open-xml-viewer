@@ -3698,9 +3698,13 @@ function textPlanSegment(
   // Its clusters take the same advances, so caret and selection intervals
   // stay on the painted glyphs: each cell starts where its operation's pen
   // does (the planned advances before it and the punctuation compressions
-  // ending before it), an upright or rotated cell's clusters share its
-  // advance, and the graphemes of a sideways cell keep their shaped places
-  // inside it. A snapToChars East Asian run is rebuilt from its grid cells
+  // ending before it) and an upright or rotated cell's clusters share its
+  // advance. A sideways cell is one contextual operation whose graphemes
+  // the line was fitted with: they keep their shaped places and their fitted
+  // advances from the cell's start, with everything fitting gave them that
+  // the plan does not carry (the width-balanced advance of an authored
+  // space, contextual kerning), and the cells after it follow that fitted
+  // extent. A snapToChars East Asian run is rebuilt from its grid cells
   // below instead, and a floored plan above already follows its cells.
   if (verticalCells && !flooredVerticalCells && clusters.length > 0
     && !(segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx)) {
@@ -3716,6 +3720,8 @@ function textPlanSegment(
       let compressedPt = 0;
       let cellStartPt = 0;
       let cellIndex = 0;
+      // Fitted extent of the sideways cells so far beyond their planned one.
+      let fittedExcessPt = 0;
       const placed: TextClusterLayout[] = [];
       for (let first = 0; first < clusters.length;) {
         const owner = owners[first]!;
@@ -3734,7 +3740,7 @@ function textPlanSegment(
           && compressions[probe]!.end <= cell.range.end; probe += 1) {
           withinPt += compressions[probe]!.adjustmentPt;
         }
-        const startPt = leadPt + cellStartPt + compressedPt;
+        const startPt = leadPt + cellStartPt + compressedPt + fittedExcessPt;
         const advancePt = Math.max(0, cell.advancePt + withinPt)
           + (end === clusters.length ? segment.fitTextTrailingPadPx ?? 0 : 0);
         const shapedStartPt = clusters[first]!.offset.xPt;
@@ -3743,10 +3749,8 @@ function textPlanSegment(
           let offsetPt: number;
           let ownPt: number;
           if (cell.orientation === 'sideways') {
-            offsetPt = Math.min(startPt + advancePt, startPt + Math.max(0, cluster.offset.xPt - shapedStartPt));
-            ownPt = index === end - 1
-              ? startPt + advancePt - offsetPt
-              : Math.min(cluster.advancePt, startPt + advancePt - offsetPt);
+            offsetPt = startPt + (cluster.offset.xPt - shapedStartPt);
+            ownPt = cluster.advancePt;
           } else {
             ownPt = advancePt / (end - first);
             offsetPt = startPt + (index - first) * ownPt;
@@ -3756,6 +3760,10 @@ function textPlanSegment(
           placed.push(Math.abs(offsetPt - cluster.offset.xPt) <= 1e-9 && Math.abs(ownPt - cluster.advancePt) <= 1e-9
             ? cluster
             : { ...cluster, offset: { xPt: offsetPt, yPt: cluster.offset.yPt }, advancePt: ownPt });
+        }
+        if (cell.orientation === 'sideways' && end < clusters.length) {
+          const last = clusters[end - 1]!;
+          fittedExcessPt += last.offset.xPt + last.advancePt - shapedStartPt - advancePt;
         }
         first = end;
       }
