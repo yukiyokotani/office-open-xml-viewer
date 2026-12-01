@@ -1041,11 +1041,13 @@ function layoutBodyStory(
     pageNumberFormat: request.pageNumber?.format ?? pageFieldContext?.pageNumberFormat ?? state.pageNumberFormat,
     pageWidth: request.section.geometry.pageWidth,
     // A note band's unbounded flow has no page frame of its own. A page
-    // story with unbounded flow (only a producer page object's header-class
-    // story) keeps its physical page, which its page-positioned drawings
-    // resolve against.
+    // story with unbounded flow (a header or footer, which §17.10 does not
+    // bound, or a producer page object's header-class story) keeps its
+    // physical page, which its page- and margin-positioned content resolves
+    // against.
     pageH:
-      request.container.capacity === 'unbounded' && request.container.kind !== 'header'
+      request.container.capacity === 'unbounded'
+        && request.container.kind !== 'header' && request.container.kind !== 'footer'
         ? Number.MAX_SAFE_INTEGER
         : request.section.geometry.pageHeight,
     marginLeft: request.section.geometry.marginLeft,

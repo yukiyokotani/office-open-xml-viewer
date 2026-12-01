@@ -267,6 +267,22 @@ describe('header/footer text frames (§17.3.1.11)', () => {
   });
 });
 
+describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
+  // The footer story keeps its physical page (140pt, margins 20) although its
+  // flow is unbounded, so a yAlign frame resolves exactly as in a header.
+  it.each([
+    ['page', 'bottom', 130],
+    ['page', 'center', 65],
+    ['margin', 'bottom', 110],
+  ] as const)('places a %s-anchored yAlign=%s frame at %dpt', (vAnchor, yAlign, yPt) => {
+    const framed = (nodes: readonly PaintNode[]) =>
+      paragraphs(nodes).find((node) => textOf(node) === '12')!.flowBounds.yPt;
+    const make = () => [paragraph('12', frame({ vAnchor, yAlign, xAlign: 'left' })), paragraph('ab')];
+    expect(framed(layout(make()).footer)).toBeCloseTo(yPt);
+    expect(framed(layout([], make()).header)).toBeCloseTo(yPt);
+  });
+});
+
 // ECMA-376 §17.10 sets no limit on a header or footer's extent (#2436). Page
 // 140pt, margins 20, distances 10, 10pt lines: the body area is 20..120 and
 // a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the

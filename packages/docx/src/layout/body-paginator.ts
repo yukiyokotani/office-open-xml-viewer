@@ -4403,9 +4403,10 @@ function measurePageHeaderFooterReserve(
         // story keeps all of its content even past the page edge, and its
         // whole extent is the body reserve (§17.6.11), so a story taller than
         // the body area leaves an empty body interval (reservedBodyInterval).
-        // Pagination then places one unit per page at that interval's start.
-        // Public specimen docx-095 and its Windows and Mac references show
-        // this: the body below the header, or at the top margin under a tall
+        // Pagination then places one paragraph line per page at that
+        // interval's start; a table there still throws (#2443). Public
+        // specimen docx-095 and its Windows and Mac references show this:
+        // the body below the header, or at the top margin under a tall
         // footer, one line per page.
         capacity: 'unbounded',
         bounds: {
