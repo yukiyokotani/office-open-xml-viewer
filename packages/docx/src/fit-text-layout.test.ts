@@ -5,6 +5,7 @@ import {
   type LayoutSeg,
   type LayoutTextSeg,
 } from './line-layout.js';
+import { resolveFitTextSegments } from './line-breaker/segment-builder.js';
 import type { DocRun, DocxTextRun } from './types.js';
 
 function textRun(text: string, extra: Partial<DocxTextRun> = {}): DocRun {
@@ -144,14 +145,21 @@ describe('ECMA-376 §17.3.2.14 fitText layout integration', () => {
     expect(segs[2].charScale ?? 1).toBe(1);
   });
 
-  it('re-resolving at another scale does not compound the compression scale', () => {
-    const fit = { fitTextVal: 1920, fitTextId: 2, charScale: 0.5 };
-    const segs0 = buildSegments([textRun('法人の場合は代表者の氏名', fit)], ENV);
-    layoutLines(makeLinearCtx(), segs0, 1000, 0, 1);
-    const lines = layoutLines(makeLinearCtx(), segs0, 2000, 0, 2);
-    const seg = textSegments(lines[0].segments)[0];
-    // natural at w:w 50% = 72 px per scale unit ⇒ 96/72 > 1 ⇒ expansion, w:w kept.
-    expect(seg.charScale).toBeCloseTo(0.5, 9);
-    expect(seg.measuredWidth).toBeCloseTo(192, 9);
-  });
+  it('re-resolving the same segments starts from the authored w:w, not the compressed scale', () => {
+    // 12 glyphs at w:w 80% into 1920 twips (96 pt). Pass 1 measures 12 px per
+    // glyph (natural 115.2 px) and compresses by 96/115.2. Pass 2 measures 10 px
+    // per glyph (natural 96 px at the authored 80%), so the region fits exactly:
+    // the scale must return to 0.8 with no gap. Starting from the compressed
+    // scale instead would see 80 px and expand with gaps.
+    const segs = textSegments(buildSegments(
+      [textRun('法人の場合は代表者の氏名', { fitTextVal: 1920, fitTextId: 2, charScale: 0.8 })], ENV,
+    ));
+    resolveFitTextSegments(segs, 1, (segment) => [...segment.text].length * 12);
+    expect(segs[0].charScale).toBeCloseTo(0.8 * (96 / 115.2), 9);
+    const secondNatural = (segment: LayoutTextSeg) => [...segment.text].length * 10;
+    resolveFitTextSegments(segs, 1, secondNatural);
+    expect(segs[0].charScale).toBeCloseTo(0.8, 9);
+    expect(segs[0].fitTextPerGapPx).toBeCloseTo(0, 9);
+    expect(secondNatural(segs[0]) * segs[0].charScale! + 11 * segs[0].fitTextPerGapPx!).toBeCloseTo(96, 9);
+  });;
 });
