@@ -73,7 +73,17 @@ it('retains defaults that size or position a frame, and lets direct frame proper
     '<w:framePr w:w="0" w:h="0" w:x="720"/>',
     '<w:framePr w:w="0" w:h="0" w:vAnchor="page"/>',
     '<w:framePr w:w="0" w:h="0" w:yAlign="center"/>',
+    '<w:framePr w:w="0" w:h="0" w:lines="1"/>',
+    '<w:framePr w:w="0" w:h="0" w:lines=" 1 "/>',
+    '<w:framePr w:w="0" w:h="bad"/>',
   ]) expect(firstFrame(mixed), mixed).toMatchObject({ w: 0 });
+  // Whitespace around the zeros is allowed by the xsd:integer lexical form.
+  expect(firstFrame('<w:framePr w:w=" 0 " w:h="0"/>')).toBeUndefined();
+  // Neither non-bare default clears the width of a direct frame.
+  for (const notBare of ['<w:framePr w:w="0" w:h="0" w:lines=" 1 "/>', '<w:framePr w:w="0" w:h="bad"/>']) {
+    expect(firstFrame(notBare, '<w:framePr w:xAlign="right"/>'), notBare)
+      .toMatchObject({ xAlign: 'right', w: 0 });
+  }
   // A frame the paragraph declares over the bare default sizes to its content.
   const overBare = firstFrame('<w:framePr w:w="0" w:h="0"/>', '<w:framePr w:xAlign="right"/>');
   expect(overBare).toMatchObject({ xAlign: 'right' });

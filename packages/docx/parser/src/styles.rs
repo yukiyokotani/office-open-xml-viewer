@@ -320,6 +320,8 @@ pub struct ParaFmt {
     /// A neutral document default supplies attributes to higher framePr layers.
     /// Share it across resolutions until a paragraph actually declares a frame.
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
+    /// The neutral default is the bare `w="0" h="0"` element (docx-083).
+    neutral_frame_bare: bool,
 }
 
 /// The authored attributes of one `<w:framePr>` level, every one optional so
@@ -393,20 +395,6 @@ impl FramePrFacts {
     /// docx-083, Word for Windows and Mac PDFs) is inert too. Only these two
     /// spellings have Office evidence; a mixed form (for example adding only
     /// `w:x="0"` or `w:vAnchor="margin"`) keeps its frame.
-    fn matches_inert_document_default(&self) -> bool {
-        self.is_bare_zero_size() || self.matches_explicit_inert_default()
-    }
-
-    /// Exactly `w:w="0" w:h="0"`, no other attribute.
-    fn is_bare_zero_size(&self) -> bool {
-        *self
-            == FramePrFacts {
-                w: Some(0.0),
-                h: Some(0.0),
-                ..FramePrFacts::default()
-            }
-    }
-
     fn matches_explicit_inert_default(&self) -> bool {
         self.h.unwrap_or(0.0) == 0.0
             && self.h_space.unwrap_or(0.0) == 0.0
@@ -792,15 +780,19 @@ impl StyleMap {
                 // in a docGrid section that yields 1 grid line per text
                 // line rather than pitch × M.
                 defaults_para.line_spacing_explicit = None;
-                if defaults_para
-                    .frame_pr
-                    .as_deref()
-                    .is_some_and(FramePrFacts::matches_inert_document_default)
-                    && child_w(ppr_def, "framePr")
-                        .and_then(|node| attr_w(node, "w"))
-                        .and_then(|value| parse_measure_to_pt(&value, 20.0))
-                        == Some(0.0)
+                let default_frame = child_w(ppr_def, "framePr");
+                let bare = default_frame.is_some_and(is_bare_zero_size_frame);
+                if bare
+                    || defaults_para
+                        .frame_pr
+                        .as_deref()
+                        .is_some_and(FramePrFacts::matches_explicit_inert_default)
+                        && default_frame
+                            .and_then(|node| attr_w(node, "w"))
+                            .and_then(|value| parse_measure_to_pt(&value, 20.0))
+                            == Some(0.0)
                 {
+                    defaults_para.neutral_frame_bare = bare;
                     defaults_para.neutral_frame_defaults =
                         defaults_para.frame_pr.take().map(Arc::from);
                 }
@@ -1486,6 +1478,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     // width and alignment.
     if let Some(defaults) = &src.neutral_frame_defaults {
         dst.neutral_frame_defaults = Some(Arc::clone(defaults));
+        dst.neutral_frame_bare = src.neutral_frame_bare;
     }
     if let Some(src_frame) = &src.frame_pr {
         dst.frame_pr
@@ -1501,6 +1494,28 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     }
 }
 
+/// The bare `<w:framePr w:w="0" w:h="0"/>` document default, judged on the
+/// element itself: its attributes are exactly `w` and `h` (namespace
+/// declarations are not attributes), each a zero in the xsd:integer lexical
+/// form after whitespace collapse. Parsed facts cannot decide this, because
+/// an unparseable or padded value of another attribute is dropped there.
+fn is_bare_zero_size_frame(node: roxmltree::Node) -> bool {
+    let zero = |value: &str| {
+        let value = value.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+        !digits.is_empty() && digits.bytes().all(|b| b == b'0')
+    };
+    let mut names = Vec::new();
+    for attr in node.attributes() {
+        if !ooxml_common::ns::is_w_ns(attr.namespace()) || !zero(attr.value()) {
+            return false;
+        }
+        names.push(attr.name());
+    }
+    names.sort_unstable();
+    names == ["h", "w"]
+}
+
 /// Layer a paragraph's DIRECT pPr over its resolved style chain.
 ///
 /// Word's PDFs of public corpus docx-083 size a frame that the paragraph
@@ -1512,13 +1527,7 @@ pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
     let inherited_frame = dst.frame_pr.is_some();
     apply_para(dst, src);
     let direct_without_width = src.frame_pr.as_ref().is_some_and(|frame| frame.w.is_none());
-    if !inherited_frame
-        && direct_without_width
-        && dst
-            .neutral_frame_defaults
-            .as_deref()
-            .is_some_and(FramePrFacts::is_bare_zero_size)
-    {
+    if !inherited_frame && direct_without_width && dst.neutral_frame_bare {
         if let Some(frame) = dst.frame_pr.as_mut() {
             frame.w = None;
         }
