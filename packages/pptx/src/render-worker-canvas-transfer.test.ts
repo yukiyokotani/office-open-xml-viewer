@@ -315,3 +315,38 @@ describe('PPTX render worker table hit testing', () => {
     expect(reply(worker, 8).tableExtents).toBeUndefined();
   });
 });
+
+describe('PPTX collectSlideElements worker parity', () => {
+  it('returns the contexts main mode builds from the same slide', async () => {
+    const EMU = 12700;
+    const frame = { rotation: 0, flipH: false, flipV: false };
+    const picture = {
+      type: 'picture', id: '4', x: 0, y: 0, width: 100 * EMU, height: 60 * EMU, ...frame,
+      mimeType: 'image/png', dataUrl: '', imagePath: 'ppt/media/image1.png',
+    };
+    const turned = {
+      type: 'shape', id: '5', name: 'Turned', x: 20 * EMU, y: 10 * EMU, width: 80 * EMU, height: 40 * EMU,
+      rotation: 45, flipH: false, flipV: true, geometry: 'rect', fill: null, stroke: null, textBody: null,
+      defaultTextColor: null, custGeom: null, adj: null, adj2: null, adj3: null, adj4: null, adj5: null,
+      adj6: null, adj7: null, adj8: null, shadow: null,
+    };
+    mocks.elements = [picture, turned];
+    const { presentation, worker } = await loadWorker();
+    const fromWorker = await presentation.collectSlideElements(0, { maxTextCharacters: 2 });
+    expect(worker.posted.find((post) => post.message.kind === 'collectElements')!.message.options)
+      .toEqual({ maxTextCharacters: 2 });
+
+    const main = Object.create(PptxPresentation.prototype) as Record<string, unknown>;
+    Object.assign(main, {
+      _mode: 'main', _resourceFailure: null, _destroyed: false, _preflight: { slideCount: 1 },
+      _slides: { withSlide: async (_index: number, consume: (slide: unknown) => unknown) => consume({
+        index: 0, slideNumber: 1, background: null, elements: mocks.elements,
+      }) },
+    });
+    const fromMain = await (main as unknown as PptxPresentation).collectSlideElements(0, { maxTextCharacters: 2 });
+
+    expect(fromMain.map(({ elementType, bounds }) => [elementType, bounds.rotation, bounds.flipV]))
+      .toEqual([['picture', 0, false], ['shape', 45, true]]);
+    expect(structuredClone(fromWorker)).toEqual(fromMain);
+  });
+});
