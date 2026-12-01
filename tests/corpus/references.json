@@ -743,6 +743,14 @@
     "source": "45f392e75401f94fbbd77ac90323046d5d8bbe4edecba436ae9cbced777224c3",
     "pdf": "c316484e9b742b0e81ad8193b68d4016a620e6cc831f8bf63bf9d45890b9afef"
   },
+  "docx-095-tall-header-footer.mac.pdf": {
+    "source": "8828643ba0ae1eb3bcdd5047e95262e1df2e781ea4edb07779ac1027ac5fada8",
+    "pdf": "b1853c2ae6fff8aa7f259233d8f2f561870da952d7290a1fce160fccd22ba6d0"
+  },
+  "docx-095-tall-header-footer.win.pdf": {
+    "source": "8828643ba0ae1eb3bcdd5047e95262e1df2e781ea4edb07779ac1027ac5fada8",
+    "pdf": "ce5350fdc68b149b64654bff54a8d0f9e44e24c22d340e9745d64446b66c5d5e"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"

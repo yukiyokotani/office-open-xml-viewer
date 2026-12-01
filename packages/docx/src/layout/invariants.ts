@@ -1020,12 +1020,11 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
       if (!domain) {
         throw new LayoutInvariantError('INVALID_REFERENCE', `${node.id} references missing flow domain ${node.flowDomainId}`);
       }
-      if (node.ordinaryFlow && domain.kind === 'body' && domain.logicalBounds.heightPt === 0) {
-        throw new LayoutInvariantError(
-          'FLOW_DOMAIN_INVASION',
-          `${node.id} claims ordinary flow in an empty body domain`,
-        );
-      }
+      // A body domain may be empty: a header or footer taller than the body
+      // area reserves all of it (header-footer-reserve.ts), and pagination
+      // still places body paragraph lines there, one per page (a table there
+      // still throws, #2443). Such a node has a zero-height flow extent at
+      // the domain start, which the containment check below admits.
       if (!node.ordinaryFlow) return;
       const bodyRegion = domain.kind === 'body' ? regionByDomain.get(domain.id) : undefined;
       if (domain.kind === 'body') {

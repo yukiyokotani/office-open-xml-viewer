@@ -4399,6 +4399,16 @@ function measurePageHeaderFooterReserve(
       container: {
         id: `story:${kind}:page:${pageIndex}`,
         kind,
+        // ECMA-376 §17.10 sets no limit on a header or footer's extent. The
+        // story keeps all of its content even past the page edge, and its
+        // whole extent is the body reserve (§17.6.11), so a story taller than
+        // the body area leaves an empty body interval (reservedBodyInterval).
+        // Pagination then places one paragraph line per page at that
+        // interval's start; a table there still throws (#2443). Public
+        // specimen docx-095 and its Windows and Mac references show this:
+        // the body below the header, or at the top margin under a tall
+        // footer, one line per page.
+        capacity: 'unbounded',
         bounds: {
           xPt: Math.abs(section.geometry.marginLeft),
           yPt: HEADER_STORY_FLOW_ORIGIN_PT,
@@ -4540,6 +4550,8 @@ function composePageStories(
         container: {
           id: `story:${kind}:page:${page.pageIndex}`,
           kind,
+          // As measurePageHeaderFooterReserve: unbounded, §17.10.
+          capacity: 'unbounded',
           bounds: {
             xPt: inlineStartPt,
             yPt: HEADER_STORY_FLOW_ORIGIN_PT,

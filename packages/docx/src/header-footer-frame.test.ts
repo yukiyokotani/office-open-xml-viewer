@@ -266,3 +266,74 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
   });
 });
+
+describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
+  // The footer story keeps its physical page (140pt, margins 20) although its
+  // flow is unbounded, so a yAlign frame resolves exactly as in a header.
+  it.each([
+    ['page', 'bottom', 130],
+    ['page', 'center', 65],
+    ['margin', 'bottom', 110],
+  ] as const)('places a %s-anchored yAlign=%s frame at %dpt', (vAnchor, yAlign, yPt) => {
+    const framed = (nodes: readonly PaintNode[]) =>
+      paragraphs(nodes).find((node) => textOf(node) === '12')!.flowBounds.yPt;
+    const make = () => [paragraph('12', frame({ vAnchor, yAlign, xAlign: 'left' })), paragraph('ab')];
+    expect(framed(layout(make()).footer)).toBeCloseTo(yPt);
+    expect(framed(layout([], make()).header)).toBeCloseTo(yPt);
+  });
+});
+
+// ECMA-376 §17.10 sets no limit on a header or footer's extent (#2436). Page
+// 140pt, margins 20, distances 10, 10pt lines: the body area is 20..120 and
+// a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
+// same cases at A4 size.
+describe('headers and footers taller than the body area', () => {
+  function pagesWith(headerLines: number, footerLines: number) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+    const story = (body: BodyElement[]) => body.length ? { body } : null;
+    const model: DocxDocumentModel = {
+      body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
+      section,
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  const bodyTops = (pages: ReturnType<typeof pagesWith>) =>
+    pages.map((page) => paragraphs(page.layers.body).map((node) => [textOf(node), node.flowBounds.yPt]));
+
+  it('places one body line per page at the header bottom when the header fills the body area', () => {
+    // 11 lines end at 120, the body bottom; 12 lines end below it.
+    for (const [lines, top] of [[11, 120], [12, 130]] as const) {
+      expect(bodyTops(pagesWith(lines, 0))).toEqual([[['b1', top]], [['b2', top]], [['b3', top]]]);
+    }
+  });
+
+  it('lays out a header taller than the page in full and puts the body at the page bottom', () => {
+    const pages = pagesWith(20, 0);
+    expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+    const header = paragraphs(pages[0]!.layers.header);
+    expect(header).toHaveLength(20);
+    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(200);
+  });
+
+  it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
+    for (const lines of [13, 20]) {
+      expect(bodyTops(pagesWith(0, lines))).toEqual([[['b1', 20]], [['b2', 20]], [['b3', 20]]]);
+    }
+    // Bottom-anchored: the last footer line ends at the footer distance.
+    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
+    expect(footer).toHaveLength(20);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
+  });
+
+  it('puts the body at the header bottom when the header and footer together cover the body area', () => {
+    // Header ends at 80, the footer starts at 60.
+    expect(bodyTops(pagesWith(7, 7))).toEqual([[['b1', 80]], [['b2', 80]], [['b3', 80]]]);
+  });
+});
