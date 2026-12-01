@@ -159,9 +159,27 @@ export function paragraphBorderHangingOutsetPt(
   return paragraph.bidi ? { leftPt: 0, rightPt: hanging } : { leftPt: hanging, rightPt: 0 };
 }
 
-/** The painted box's physical left and right insets from the container,
- * before numbering markers widen it: w:ind start/end (swapped under w:bidi)
- * less the hanging outset. */
+/** Whether the paragraph's painted border box (paragraphDecorationBox) is
+ * its w:ind insets less the hanging outset, give or take a term a neighbour
+ * shares. Two later adjustments can move that box, and grouping runs before
+ * either is known (it reserves the border extents line layout flows in):
+ * - a numbering marker or picture bullet widens the box to its own bounds,
+ *   which exist only after the lines are laid out;
+ * - the §17.3.1.1 character-grid adjustment moves the right edge by a
+ *   remainder of the section grid. It depends on the paragraph only through
+ *   w:adjustRightInd, so paragraphs of one flow with the same setting get
+ *   the same shift (see sameGridRightAdjustment). */
+function paintedBoxFollowsIndents(paragraph: ParagraphLayoutSource): boolean {
+  return paragraph.numbering == null;
+}
+
+function sameGridRightAdjustment(a: ParagraphLayoutSource, b: ParagraphLayoutSource): boolean {
+  return (a.adjustRightInd !== false) === (b.adjustRightInd !== false);
+}
+
+/** The painted box's physical left and right insets from the container for
+ * a paragraph paintedBoxFollowsIndents admits: w:ind start/end (swapped
+ * under w:bidi) less the hanging outset. */
 function paintedBoxInsets(paragraph: ParagraphLayoutSource): readonly [number, number] {
   const start = paragraph.indentLeft ?? 0;
   const end = paragraph.indentRight ?? 0;
@@ -176,10 +194,14 @@ function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): 
 }
 
 /** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a box with visible borders on all
- * four sides splits where its painted left or right edge moves. Every other
- * group stays one group whatever the indents. */
+ * four sides splits where its painted left or right edge moves. The split
+ * is decided only where both painted boxes are known from the paragraph
+ * properties alone; any other pair keeps the §17.3.1.24 group, as does every
+ * group that is not a four-sided box. */
 function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
   if (!visibleBorderOnAllSides(current.borders)) return false;
+  if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
+  if (!sameGridRightAdjustment(previous, current)) return false;
   const [pl, pr] = paintedBoxInsets(previous);
   const [cl, cr] = paintedBoxInsets(current);
   return Math.abs(pl - cl) > BORDER_BOX_EDGE_TOLERANCE_PT

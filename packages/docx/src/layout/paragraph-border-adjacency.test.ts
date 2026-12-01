@@ -106,6 +106,31 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(resolveParagraphBorderEdges(null, flat, deeper).bottom).toBe('bottom');
   });
 
+  it('keeps the group when a numbering marker can widen a box after grouping', () => {
+    // A marker's extent is known only once the lines are laid out, so a
+    // numbered paragraph's painted box cannot be compared here.
+    const numbering = { numId: 1, level: 0 };
+    const flat = { borders: box, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const numbered = { borders: box, indentLeft: 36, indentRight: 0, numbering } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, flat, numbered)).toEqual({ top: 'top', bottom: 'none' });
+    expect(resolveParagraphBorderEdges(flat, numbered, flat)).toEqual({ top: 'none', bottom: 'none' });
+    expect(resolveParagraphBorderEdges(numbered, flat, null)).toEqual({ top: 'none', bottom: 'bottom' });
+  });
+
+  it('keeps the group when only one paragraph takes the character-grid right adjustment', () => {
+    // w:adjustRightInd (default on) moves the painted right edge by a
+    // section-grid remainder the predicate does not have.
+    const on = { borders: box, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const off = { borders: box, indentLeft: 36, indentRight: 0, adjustRightInd: false } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, on, off).bottom).toBe('none');
+    expect(resolveParagraphBorderEdges(on, off, null).top).toBe('none');
+    // The same setting on both sides shifts both right edges alike.
+    const explicitOn = { borders: box, indentLeft: 36, indentRight: 0, adjustRightInd: true } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, on, explicitOn).bottom).toBe('bottom');
+    const offToo = { borders: box, indentLeft: 18, indentRight: 0, adjustRightInd: false } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, offToo, off).bottom).toBe('bottom');
+  });
+
   it('keeps one box across paragraphs with the same borders and indents', () => {
     const a = paragraph(18, 18);
     const b = paragraph(18, 18);
