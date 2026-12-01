@@ -18,6 +18,7 @@ import type {
   TextBoxLayout,
 } from './types.js';
 import { noteOwnedBlocks } from './reserved-note-separators.js';
+import { wordExactRowFloatingDrawingClipBounds } from './table-compatibility.js';
 
 export const PAGE_LAYER_IDS = [
   'background',
@@ -232,6 +233,13 @@ function visitTableAnchoredDrawings(
         }
         continue;
       }
+      // WORD_CELL_CONTENT_CLIP: a floating drawing of a cell paragraph takes
+      // only the vertical interval of an exact row (docx-048 B: Word draws a
+      // layoutInCell band past the cell edges); a nested table's drawings
+      // keep the whole cell clip.
+      const paragraphFrames = cell.clipBounds
+        ? Object.freeze([...tableFrames, clipFrame(wordExactRowFloatingDrawingClipBounds(cell.clipBounds))])
+        : tableFrames;
       for (const block of cell.blocks) {
         visitPlacedTableChild(
           block.layout,
@@ -242,7 +250,7 @@ function visitTableAnchoredDrawings(
               + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
           },
           root,
-          cellFrames,
+          block.layout.kind === 'paragraph' ? paragraphFrames : cellFrames,
           layoutTranslationPt,
           candidates,
         );

@@ -19,9 +19,7 @@ import {
 import { paintParagraphLayout, paragraphEscapesCellClip } from './canvas-text.js';
 import { canvasPaintFrame } from './deferred-paint-frame.js';
 import type { CanvasPaintContext } from './types.js';
-
-/** Half-width of a clip rectangle that bounds one axis only. */
-const UNBOUNDED_CLIP_PT = 1e6;
+import { wordExactRowFloatingDrawingClipBounds } from '../layout/table-compatibility.js';
 
 function outwardRasterClipBounds(
   bounds: LayoutRect,
@@ -256,11 +254,8 @@ function paintTableContents(
       // Other paragraphs and nested tables keep the whole exact clip.
       const exactFrame = (horizontal: boolean) => canvasPaintFrame(context.ctx, () => {
         context.ctx.beginPath();
-        if (horizontal) {
-          context.ctx.rect(exactClip.xPt, exactClip.yPt, exactClip.widthPt, exactClip.heightPt);
-        } else {
-          context.ctx.rect(-UNBOUNDED_CLIP_PT, exactClip.yPt, 2 * UNBOUNDED_CLIP_PT, exactClip.heightPt);
-        }
+        const rect = horizontal ? exactClip : wordExactRowFloatingDrawingClipBounds(exactClip);
+        context.ctx.rect(rect.xPt, rect.yPt, rect.widthPt, rect.heightPt);
         context.ctx.clip();
       });
       // Direct nested-table strokes may be centred exactly on the cell edge.

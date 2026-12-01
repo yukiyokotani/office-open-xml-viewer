@@ -804,5 +804,13 @@ describe('layoutInCell floating drawings in an exact row', () => {
     expect(right).toBeGreaterThan(cell.flowBounds.xPt + cell.flowBounds.widthPt);
     // No active clip cuts the band at the cell edge.
     for (const clip of band!.clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
+    // The page paint plan paints the drawing under the same frames.
+    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+    expect(entry?.kind).toBe('drawing');
+    const clips = entry!.kind === 'drawing'
+      ? entry!.frames.flatMap((frame) => frame.kind === 'clip' ? [frame.clip] : [])
+      : [];
+    expect(clips.length).toBeGreaterThan(0);
+    for (const clip of clips) expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(right);
   });
 });

@@ -410,6 +410,22 @@ export function wordCellContentClipBounds(input: Readonly<{
   });
 }
 
+/** WORD_CELL_CONTENT_CLIP: the clip of a floating drawing anchored in an
+ * exact-row cell: the vertical interval of the exact clip only, unbounded
+ * horizontally (Word draws a layoutInCell band past the cell edges). */
+export function wordExactRowFloatingDrawingClipBounds(exactClip: LayoutRect): LayoutRect {
+  void WORD_CELL_CONTENT_CLIP;
+  return Object.freeze({
+    xPt: -UNBOUNDED_FLOATING_CLIP_PT,
+    yPt: exactClip.yPt,
+    widthPt: 2 * UNBOUNDED_FLOATING_CLIP_PT,
+    heightPt: exactClip.heightPt,
+  });
+}
+
+/** Half-width of a clip rectangle that bounds the block axis only. */
+const UNBOUNDED_FLOATING_CLIP_PT = 1e6;
+
 /** WORD_CELL_CONTENT_CLIP: a VML inline picture (an image run without
  * DrawingML provenance) is painted outside the cell clip. */
 export function wordCellContentClipEscapesInlinePicture(input: Readonly<{
