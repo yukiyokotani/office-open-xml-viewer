@@ -44,6 +44,7 @@ interface DrawingCandidate {
   readonly textBoxes: readonly TextBoxLayout[];
   readonly frames: readonly PagePaintFrame[];
   readonly hostParagraphClip?: LayoutRect;
+  readonly storyAnchorClip?: LayoutRect;
   readonly layoutTranslationPt: PointPt;
   readonly encounterOrder: number;
   readonly root: PageLayerRoot;
@@ -233,6 +234,7 @@ function visitTableAnchoredDrawings(
         }
         continue;
       }
+      let rowFrame: PagePaintFrame | undefined;
       for (const block of cell.blocks) {
         const firstCandidate = candidates.length;
         visitPlacedTableChild(
@@ -251,16 +253,35 @@ function visitTableAnchoredDrawings(
         // WORD_CELL_CONTENT_CLIP: a layoutInCell floating drawing of a cell
         // paragraph takes only the vertical interval of the exact-row clip
         // (wordExactRowDrawingEscapesCellEdges); every other drawing keeps
-        // the whole clip.
+        // the whole clip. Story anchors of its text boxes (painted outside
+        // the box, WORD_STORY_VML_PAGE_POSITION) keep the whole clip, as in
+        // direct paint (canvas-text.ts rowClipped).
         if (cell.clipBounds && block.layout.kind === 'paragraph') {
           const exactFrame = cellFrames[cellFrames.length - 1]!;
-          const rowFrame = clipFrame(wordExactRowFloatingDrawingClipBounds(cell.clipBounds));
           for (let index = firstCandidate; index < candidates.length; index += 1) {
             const candidate = candidates[index]!;
             if (!wordExactRowDrawingEscapesCellEdges(candidate.drawing)) continue;
+            const at = candidate.frames.indexOf(exactFrame);
+            const after = candidate.frames.slice(at + 1);
+            // The whole clip in the drawing's paint coordinates; only
+            // translations follow the cell clip in a table cell.
+            if (at < 0 || after.some((frame) => frame.kind !== 'transform'
+              || frame.transform.a !== 1 || frame.transform.b !== 0
+              || frame.transform.c !== 0 || frame.transform.d !== 1)) continue;
+            rowFrame ??= clipFrame(wordExactRowFloatingDrawingClipBounds(cell.clipBounds));
+            const shift = after.reduce((sum, frame) => frame.kind === 'transform'
+              ? { xPt: sum.xPt + frame.transform.e, yPt: sum.yPt + frame.transform.f } : sum,
+            { xPt: 0, yPt: 0 });
+            const frames = candidate.frames.slice();
+            frames[at] = rowFrame;
             candidates[index] = Object.freeze({
               ...candidate,
-              frames: Object.freeze(candidate.frames.map((frame) => frame === exactFrame ? rowFrame : frame)),
+              frames: Object.freeze(frames),
+              storyAnchorClip: Object.freeze({
+                ...cell.clipBounds,
+                xPt: cell.clipBounds.xPt - shift.xPt,
+                yPt: cell.clipBounds.yPt - shift.yPt,
+              }),
             });
           }
         }
@@ -292,6 +313,7 @@ function drawingPaintEntry(candidate: DrawingCandidate): PagePaintDrawingEntry {
     textBoxes: candidate.textBoxes,
     frames: candidate.frames,
     ...(candidate.hostParagraphClip ? { hostParagraphClip: candidate.hostParagraphClip } : {}),
+    ...(candidate.storyAnchorClip ? { storyAnchorClip: candidate.storyAnchorClip } : {}),
     layoutTranslationPt: candidate.layoutTranslationPt,
   });
 }

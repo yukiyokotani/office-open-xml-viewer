@@ -3273,6 +3273,7 @@ function reacquireBodyTableBlock(
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
       request.verticalCellMode,
     ),
+    anchorCellMinimumHeightPt: request.anchorCellContentHeightPt ?? 0,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,

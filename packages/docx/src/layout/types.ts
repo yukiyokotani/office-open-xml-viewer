@@ -1282,6 +1282,10 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly frames: readonly PagePaintFrame[];
   /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
   readonly hostParagraphClip?: LayoutRect;
+  /** WORD_CELL_CONTENT_CLIP: the whole exact-row clip, in the drawing's paint
+   * coordinates, for the story anchors of a layoutInCell floating drawing
+   * whose own frames keep only the row's vertical interval. */
+  readonly storyAnchorClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }
@@ -1713,6 +1717,10 @@ export interface TableCellLayoutInput {
   readonly mergeOpenerExceptionBorders?: TableEdgeInputs | null;
   readonly columnStart: number;
   readonly columnSpan: number;
+  /** @internal The content height of the cell box its layoutInCell anchors
+   * position against (table-acquisition.ts layoutInCellAnchorCellHeightPt),
+   * carried to page-dependent block reacquisition. Absent when 0. */
+  readonly anchorCellContentHeightPt?: number;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
   readonly margins: Readonly<{
     topPt: number;

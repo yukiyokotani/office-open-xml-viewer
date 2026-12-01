@@ -768,6 +768,11 @@ export function acquireRetainedTable<State>(
           - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
+      // A rotated cell lays its blocks out in its local frame, whose block
+      // axis is the physical cell width.
+      const anchorCellContentHeightPt = verticalMode
+        ? physicalContentWidthPt
+        : layoutInCellAnchorCellHeightPt(rowFormat?.height ?? null, formatMargins, cell.vMerge);
       const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -791,8 +796,7 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode,
-                layoutInCellAnchorCellHeightPt(rowFormat?.height ?? null, formatMargins, cell.vMerge)),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -898,6 +902,7 @@ export function acquireRetainedTable<State>(
         source: sourceAt(cellPath),
         columnStart: currentColumnStart,
         columnSpan,
+        ...(anchorCellContentHeightPt > 0 ? { anchorCellContentHeightPt } : {}),
         verticalMerge: cell.vMerge === true
           ? 'restart' as const
           : cell.vMerge === false ? 'continue' as const : 'none' as const,
@@ -1037,9 +1042,10 @@ export function acquireRetainedTable<State>(
 /** ECMA-376 §20.4.2.3: the cell box a layoutInCell anchor positions against
  * (word-layout-in-cell-reference-box). Its content height is not known while
  * the cell's own anchors are resolved, so the box is the authored exact or
- * minimum row height less the cell margins; a vertically merged cell (whose
- * height spans rows) and an auto row give 0. The anchor grows it to its own
- * extent (paragraph.ts). */
+ * minimum row height less the cell margins (a rotated cell uses its physical
+ * content width instead, the block axis of its local frame); a vertically
+ * merged cell (whose height spans rows) and an auto row give 0. The anchor
+ * grows it to its own extent (paragraph.ts). */
 function layoutInCellAnchorCellHeightPt(
   height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
   margins: Readonly<{ top: number; bottom: number }>,

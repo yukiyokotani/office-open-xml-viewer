@@ -1262,3 +1262,72 @@ describe('layoutInCell alignment in an exact row', () => {
     }
   }
 });
+
+function alignedRuns(occurrenceId: string, align: string, options: Parameters<typeof anchoredImageRuns>[0] = {}) {
+  const runs = anchoredImageRuns({
+    occurrenceId, verticalRelativeFrom: 'margin', widthPt: 20, heightPt: 20, wrapKind: 'none', ...options,
+  });
+  const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+  image.__anchorAcquisition = {
+    ...image.__anchorAcquisition,
+    vertical: { ...image.__anchorAcquisition.vertical, choice: { kind: 'align', value: align } },
+  };
+  return { runs, image };
+}
+
+function allCellDrawings(document: DocxDocumentModel) {
+  const layout = layoutDocument(
+    document,
+    createLayoutServices(document, { measureContext: makeCtx() }),
+    { currentDateMs: 0 },
+  );
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'table'
+    ? node.rows.flatMap((row) => row.cells.flatMap((cell) => cell.blocks.flatMap((block) =>
+      block.layout.kind === 'paragraph' ? block.layout.drawings.filter((d) => d.anchorLayer) : [])))
+    : []));
+}
+
+describe('word-layout-in-cell-reference-box carried through layout', () => {
+  it('keeps the cell box when a PAGE field reacquires the paragraph', () => {
+    const { runs } = alignedRuns('field-bottom', 'bottom');
+    const drawings = allCellDrawings(model([paragraph([pageFieldRun(), ...runs])], 160, 144));
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]!.flowBounds.yPt).toBeCloseTo(124, 3);
+  });
+
+  it('does not reuse a cached placement across cells of different heights', () => {
+    const first = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 144);
+    const second = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 60);
+    first.body = [...first.body, ...second.body];
+    const drawings = allCellDrawings(first);
+    expect(drawings.map((drawing) => Math.round(drawing.flowBounds.yPt))).toEqual([124, 40]);
+  });
+
+  it('resolves a page-relative percentage height once', () => {
+    const sized = (layoutInCellAlign: string) => {
+      const { runs, image } = alignedRuns(`pct-${layoutInCellAlign}`, layoutInCellAlign);
+      image.__anchorAcquisition = {
+        ...image.__anchorAcquisition,
+        relativeSize: {
+          horizontal: null,
+          vertical: {
+            relativeFrom: 'page', relativeFromStatus: 'valid', fraction: 0.5, fractionStatus: 'valid',
+          },
+        },
+      };
+      return allCellDrawings(model([paragraph([...runs, textRun('B')])]))[0]!;
+    };
+    // Half of the 200pt page, not half of a box that 100pt height grew.
+    expect(sized('top').flowBounds.heightPt).toBeCloseTo(100, 3);
+  });
+
+  it('aligns in a rotated cell along its physical width', () => {
+    const { runs } = alignedRuns('rotated-bottom', 'bottom');
+    const document = model([paragraph([...runs, textRun('B')])], 160, 48);
+    const table = document.body[0] as unknown as DocTable;
+    (table.rows[0]!.cells[0] as { textDirection?: string }).textDirection = 'tbRl';
+    const drawing = allCellDrawings(document)[0]!;
+    // The local block axis of a tbRl cell is its 160pt physical width.
+    expect(drawing.flowBounds.yPt).toBeCloseTo(140, 3);
+  });
+});

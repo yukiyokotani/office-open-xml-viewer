@@ -5502,12 +5502,17 @@ function acquireAnchorOccurrence(
       };
   // `word-layout-in-cell-reference-box`: in a horizontal section the page and
   // margin references of a layoutInCell object are the cell box, as tall as
-  // the cell's authored content height grown to the object's own extent.
-  const cellReferenceFrames: AnchorReferenceFramesInput = layoutInCellFrame && !coordinateSpace
+  // the cell's authored content height grown to the object's own extent. The
+  // object size is resolved once, against the frames before the box replaces
+  // them, so a size relative to the page or margin is not resolved again
+  // against a box it has itself grown. The page band insets of `inside` and
+  // `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
+  const cellPlacement = layoutInCellFrame && !coordinateSpace
     ? (() => {
-        const size = resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames);
-        if (!size) return referenceFrames;
-        const effects = outer.run.anchorAcquisitionInput.parentEffectExtent;
+        const acquisition = outer.run.anchorAcquisitionInput;
+        const size = resolveAnchorObjectSize(acquisition, referenceFrames);
+        if (!size) return null;
+        const effects = acquisition.parentEffectExtent;
         const cellBox = {
           ...layoutInCellFrame,
           heightPt: wordLayoutInCellReferenceHeightPt(
@@ -5518,15 +5523,28 @@ function acquireAnchorOccurrence(
           ),
         };
         return {
-          ...referenceFrames,
-          page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
-          margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+          acquisition: {
+            ...acquisition,
+            extent: {
+              ...acquisition.extent,
+              widthPt: size.widthPt, heightPt: size.heightPt,
+              widthStatus: 'valid' as const, heightStatus: 'valid' as const,
+            },
+            relativeSize: { horizontal: null, vertical: null },
+          },
+          frames: {
+            ...referenceFrames,
+            page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
+            margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+            pageBandDistances: referenceFrames.pageBandDistances
+              ? { headerPt: 0, footerPt: 0 } : null,
+          } satisfies AnchorReferenceFramesInput,
         };
       })()
-    : referenceFrames;
-  const acquiredResult = resolveAnchorFrame({
+    : null;
+  const acquiredResult = resolveAnchorFrame(cellPlacement ?? {
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: cellReferenceFrames,
+    frames: referenceFrames,
   });
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
@@ -7225,6 +7243,7 @@ function paragraphAcquisitionKey(
         : null,
     ] : null,
     lineOnly || !hasAnchoredPayload ? null : JSON.stringify(options.anchorCellBounds ?? null),
+    lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellContentHeightPt ?? null,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt

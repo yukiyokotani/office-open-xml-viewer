@@ -132,6 +132,8 @@ export interface PageDependentTableBlockRequest {
   readonly page: TableFragmentPageContext;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
+  /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
+  readonly anchorCellContentHeightPt?: number;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -613,6 +615,7 @@ function rowForOccurrence(
               page: context.page,
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
             }),
           }
         : block),
@@ -1140,6 +1143,7 @@ function rowPagePlacement(
               page: context.page,
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1554,6 +1558,7 @@ function finalFrameRow(
             page: context.page,
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };

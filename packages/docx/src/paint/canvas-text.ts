@@ -198,10 +198,12 @@ export function paintDrawingWithOwnedTextBoxes(
   textBoxes: readonly TextBoxLayout[],
   context: CanvasPaintContext,
   hostParagraphClip?: LayoutRect,
+  storyAnchorClip?: LayoutRect,
 ): void {
   paintDrawingInScope(drawing, textBoxes, (paint, storyAnchor) => {
-    if (hostParagraphClip && !storyAnchor) {
-      canvasPaintFrame(context.ctx, () => clipRect(context.ctx, hostParagraphClip))(() => paint(context))();
+    const clip = storyAnchor ? storyAnchorClip : hostParagraphClip;
+    if (clip) {
+      canvasPaintFrame(context.ctx, () => clipRect(context.ctx, clip))(() => paint(context))();
     } else paint(context);
   });
 }

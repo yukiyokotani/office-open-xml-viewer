@@ -820,6 +820,40 @@ describe('layoutInCell floating drawings in an exact row', () => {
     }
   });
 
+  it('keeps the whole exact clip for the story anchors of a layoutInCell text box in the page plan', () => {
+    // A layoutInCell floating text box whose story holds an absolutely
+    // positioned VML shape (painted outside the box, from the page).
+    const story = '<w:p><w:r><w:pict><v:rect id="S" style="position:absolute;margin-left:0;margin-top:0;'
+      + 'width:600pt;height:10pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:text" '
+      + 'fillcolor="black"/></w:pict></w:r></w:p>';
+    const box = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+      + 'relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+      + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + `<wp:extent cx="${600 * EMU}" cy="${20 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
+      + '<wp:docPr id="3" name="T"/>'
+      + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp>'
+      + `<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${600 * EMU}" cy="${20 * EMU}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr>'
+      + `<wps:txbx><w:txbxContent>${story}</w:txbxContent></wps:txbx>`
+      + '<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr>'
+      + '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
+    const page = layoutPage(docx(`<w:p>${box}<w:r><w:t>Box</w:t></w:r></w:p>`, undefined, EXACT_ROW));
+    const table = page.layers.body.find((node) => node.kind === 'table') as TableLayout;
+    const exact = table.rows[0]!.cells[0]!.clipBounds!;
+    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing'
+      && candidate.textBoxes.length > 0);
+    expect(entry?.kind).toBe('drawing');
+    if (entry?.kind !== 'drawing') return;
+    // The box itself takes only the row interval; the story anchors it owns
+    // keep the whole clip, as direct paint gives them.
+    const shift = entry.frames.reduce((sum, frame) => frame.kind === 'transform'
+      ? { xPt: sum.xPt + frame.transform.e, yPt: sum.yPt + frame.transform.f } : sum, { xPt: 0, yPt: 0 });
+    expect(entry.storyAnchorClip).toEqual({
+      ...exact, xPt: exact.xPt - shift.xPt, yPt: exact.yPt - shift.yPt,
+    });
+  });
+
   it('keeps the whole exact clip for an anchor without layoutInCell', () => {
     const { cell, band, planClips } = exactRowBand(false);
     const exactRight = cell.clipBounds!.xPt + cell.clipBounds!.widthPt;
