@@ -15,6 +15,7 @@ import type {
   NoteLayout,
   NoteSeparatorLayout,
   PaintNode,
+  ParagraphLayout,
   SourceRef,
   StoryLayout,
 } from './types.js';
@@ -308,7 +309,11 @@ export function noteSeparatorOccurrence(
   inline: Readonly<{ xPt: number; widthPt: number }>,
 ): NoteSeparatorLayout {
   const [paragraph, ...rest] = story.blocks;
-  if (!paragraph || paragraph.kind !== 'paragraph' || rest.length !== 0) {
+  // A reserved story holds one paragraph; the ordinary DOCX continuation
+  // notice may hold several, which paint after the first.
+  const following = rest.filter((block): block is ParagraphLayout => block.kind === 'paragraph');
+  if (!paragraph || paragraph.kind !== 'paragraph' || following.length !== rest.length
+    || (rest.length !== 0 && definition.role !== 'continuationNotice')) {
     throw new Error('A reserved note separator story must acquire exactly one paragraph');
   }
   const flowBounds = Object.freeze({
@@ -342,6 +347,7 @@ export function noteSeparatorOccurrence(
     flowBounds,
     advancePt: story.advancePt,
     paragraph,
+    ...(following.length > 0 ? { followingParagraphs: Object.freeze(following) } : {}),
     ...(rule ? { rule } : {}),
   });
 }
@@ -390,5 +396,6 @@ export function noteOwnedBlocks(note: NoteLayout): readonly PaintNode[] {
     ...(note.leading?.followingParagraphs ?? []),
     ...note.story.blocks,
     ...(note.trailing?.paragraph ? [note.trailing.paragraph] : []),
+    ...(note.trailing?.followingParagraphs ?? []),
   ];
 }

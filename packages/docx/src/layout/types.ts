@@ -876,6 +876,11 @@ export interface ParagraphLayout extends LayoutNodeBase {
   /** @internal */
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   readonly anchorFrames?: readonly AnchorFrameResult[];
+  /** @internal A header/footer story frame placed by a page or margin
+   * vertical anchor (§17.3.1.11). It is stated in story coordinates through
+   * the inverse of the story's band, but it is not story flow: it neither
+   * extends nor positions the story's flow extent. */
+  readonly pagePlacedStoryFrame?: true;
   readonly paragraphMark?: ParagraphMarkLayout;
   readonly lineNumbers?: readonly LineNumberLayout[];
   readonly continuation?: Readonly<{
@@ -1158,11 +1163,18 @@ export interface StoryLayout {
   readonly diagnostics: readonly LayoutDiagnostic[];
   /** @internal The story holds content only a page position places — a
    * page- or margin-anchored header/footer root cell-owner host
-   * (table-owner-runs.ts), §17.4.57 positioned tables of its tables, or a
+   * (table-owner-runs.ts), a page- or margin-anchored header/footer frame
+   * paragraph laid out with its wrap,
+   * §17.4.57 positioned tables of its tables, or a
    * text box whose story holds such content — so its geometry depends on the
    * placement its composer gives it
    * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */
   readonly bandDependent?: true;
+  /** @internal The story holds a header/footer frame paragraph placed by a
+   * page or margin anchor (`pagePlacedStoryFrame`); a footer then takes its
+   * band from its layout without their wraps (body-paginator.ts
+   * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
+  readonly pagePlacedFrames?: true;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or
@@ -1708,7 +1720,7 @@ export interface TableCellLayoutInput {
   /** LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP: set only on the cells of a
    * recovered fragment. A layoutInCell containment interval whose own extent
    * exceeds it shapes neither the fragment's admission nor this cell's flow
-   * (no row growth, no downward text offset); its drawing keeps its position
+   * (no downward text offset; the row still grows to the limit); its drawing keeps its position
    * and is clipped with the fragment. */
   readonly recoveryContainmentLimitPt?: number;
   /** ECMA-376 §17.4.72 rotated cell text. Blocks were acquired with

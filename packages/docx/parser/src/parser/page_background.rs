@@ -324,6 +324,7 @@ fn background_drawing_story(
         context.theme,
         &HashMap::new(),
         StoryFlow::Fixed,
+        Vec::new(),
     );
     commit_story_diagnostics(local_diagnostics, diagnostics);
     body

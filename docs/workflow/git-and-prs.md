@@ -57,9 +57,12 @@ How work moves from a branch to `main`, and what may be committed.
   misleading and the fix is simple and cheap, or for a crash, a resource or
   performance defect, or a user request
   ([base policy](../design-docs/core-beliefs.md#base-policy)). A difference
-  from Office that does not break the layout is an accepted difference: note
-  it in the PR body, do not open an issue. This applies to findings from
-  reviews, VRT triage and fidelity runs.
+  from Office whose cause is a font or web platform limit is an accepted
+  difference: note it in the PR body, do not open an issue. A difference that
+  comes from this library's own fallback or approximation is not accepted
+  for being minor or costly to fix: investigate it, and fix it or record the
+  measured trade-off. This applies to findings from reviews, VRT triage and
+  fidelity runs.
 - Set-aside issues that are in scope get the `deferred` label and a one-line
   comment giving the reason; propose deferral to the user first. Skip
   `deferred` issues unless the user brings one back. Do not create release

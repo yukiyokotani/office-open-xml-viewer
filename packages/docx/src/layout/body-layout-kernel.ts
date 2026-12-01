@@ -227,6 +227,12 @@ export interface StoryLayoutAcquisitionInput {
    * every later transform of the story, like its other content.
    */
   readonly pageFrames?: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
+  /**
+   * `false` lays a footer out to find its band: its page- or margin-anchored
+   * frame paragraphs are placed but register no wrap exclusion
+   * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
+   */
+  readonly pagePlacedFrameWrap?: false;
 }
 
 export interface NoteLayoutAcquisitionInput {
@@ -284,6 +290,13 @@ export interface FollowingBodyBlockMeasurement {
   readonly fullFootnoteReferenceIds?: readonly string[];
   /** References painted by the first indivisible content admitted with keepNext. */
   readonly leadFootnoteReferenceIds?: readonly string[];
+  /** Paragraph only, when more than its first line: the extent and references
+   * of the first fragment its keepLines or widow control place on a page. */
+  readonly keptLeadExtentPt?: number;
+  /** That fragment, for the selector's grid and vertical admission. */
+  readonly keptLeadParagraph?: ParagraphLayout;
+  readonly keptLeadCompletes?: boolean;
+  readonly keptLeadFootnoteReferenceIds?: readonly string[];
   /** Paragraph only: page-owned drawing occurrence keys anchored on each
    * measured line, so keepNext can honour an anchor-line deferral. */
   readonly pageOwnedAnchorKeysByLine?: readonly (readonly string[])[];

@@ -6,8 +6,8 @@ import {
   captureOrCompareSelfVrtItem,
   clearSelfVrtCandidateOutput,
   prepareSelfVrtCorpus,
+  routeSelfVrtInput,
   selfVrtCorpusFiles,
-  selfVrtInputPath,
   verifySelfVrtItemManifest,
 } from '../../../../tests/visual/private-corpus.mjs';
 
@@ -216,11 +216,22 @@ test.describe('docx visual fidelity', () => {
 // with the previous renderer's images, bound by manifest to
 // VRT_BASELINE_REVISION. `demo` runs under `pnpm vrt`; `private` under
 // `pnpm vrt:private` (VRT_PRIVATE_CORPUS=1).
-type SelfVrtCorpus = 'demo' | 'private';
+type SelfVrtCorpus = 'demo' | 'corpus' | 'private';
 
-function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: string[]): void {
+// `query` holds the fixture parameters after the page index: the demo and
+// private corpora render at 612 px; the public specimens are A4 (595 pt) and
+// load their Noto Sans, Noto Sans JP, Noto Sans Arabic and Noto Sans Hebrew
+// faces offline (?fonts=corpus).
+function describeSelfRegression(
+  title: string,
+  corpus: SelfVrtCorpus,
+  files: string[],
+  { query = '&width=612' }: { query?: string } = {},
+): void {
   test.describe(title, () => {
-    if (corpus === 'demo' && files.length > 0) {
+    // In a hook, not at collection: preparation writes the snapshot manifest
+    // and fails on leftover output, which `--list` must not do.
+    if (files.length > 0) {
       test.beforeAll(() => {
         prepareSelfVrtCorpus({ corpus, format: 'docx', files, snapshot: SNAPSHOT });
       });
@@ -230,10 +241,15 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
         test.setTimeout(600_000);
         const stem = file.slice(0, -'.docx'.length);
         if (!SNAPSHOT) clearSelfVrtCandidateOutput({ corpus, stem, itemKind: 'page' });
-        const openPage = async (pageIndex: number) => {
+        // The fixture is given a harness URL in place of the file name; the
+        // harness serves it the bytes its manifest records.
+        const input = await routeSelfVrtInput(page, { corpus, file });
+        // A renderer failure ends the document: it is recorded as the
+        // renderer's output (verifySelfVrtItemManifest), not thrown.
+        const openPage = async (pageIndex: number): Promise<string | null> => {
           await page.goto(
-            `/tests/visual/fixture.html?file=${encodeURIComponent(selfVrtInputPath({ corpus, file }))}`
-            + `&page=${pageIndex}&width=612`,
+            `/tests/visual/fixture.html?file=${encodeURIComponent(input)}`
+            + `&page=${pageIndex}${query}`,
           );
           await page.waitForFunction(
             () => document.body.dataset.status === 'ready' || document.body.dataset.status === 'error',
@@ -241,24 +257,37 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
             { timeout: 120_000 },
           );
           const status = await page.evaluate(() => document.body.dataset.status);
-          if (status === 'error') {
-            const message = await page.evaluate(() => document.body.dataset.errorMessage ?? '');
-            throw new Error(`${stem} page ${pageIndex + 1}: ${message}`);
-          }
+          return status === 'error'
+            ? await page.evaluate(() => document.body.dataset.errorMessage ?? '')
+            : null;
         };
 
-        await openPage(0);
-        const pageCount = Number(await page.evaluate(() => document.body.dataset.pageCount));
-        expect(pageCount, `${stem} must report its complete page count`).toBeGreaterThan(0);
+        let error: { itemIndex: number; message: string } | undefined;
+        const loadError = await openPage(0);
+        if (loadError !== null) error = { itemIndex: 0, message: loadError };
+        const reportedCount = await page.evaluate(() => document.body.dataset.pageCount);
+        const pageCount = reportedCount === undefined && error ? null : Number(reportedCount);
+        if (pageCount !== null) {
+          expect(pageCount, `${stem} must report its complete page count`).toBeGreaterThan(0);
+        }
         const differences: string[] = [];
-        for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+        for (let pageIndex = 0; !error && pageIndex < (pageCount ?? 0); pageIndex++) {
           if (pageIndex > 0) {
-            await page.evaluate(async (index) => {
+            const message = await page.evaluate(async (index) => {
               const render = (globalThis as unknown as {
                 renderDocxVrtPage(pageIndex: number): Promise<void>;
               }).renderDocxVrtPage;
-              await render(index);
+              try {
+                await render(index);
+                return null;
+              } catch (e) {
+                return e instanceof Error ? e.message : String(e);
+              }
             }, pageIndex);
+            if (message !== null) {
+              error = { itemIndex: pageIndex, message };
+              break;
+            }
           }
           const dataUrl = await page.evaluate(() =>
             (document.querySelector('canvas') as HTMLCanvasElement | null)?.toDataURL('image/png'));
@@ -269,9 +298,11 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
           });
           if (difference) differences.push(difference);
         }
-        verifySelfVrtItemManifest({
+        const outcome = verifySelfVrtItemManifest({
           corpus, format: 'docx', stem, itemKind: 'page', itemCount: pageCount, snapshot: SNAPSHOT,
+          ...(error ? { error } : {}),
         });
+        if (outcome) differences.push(outcome);
         expect(differences, differences.join('\n')).toEqual([]);
       });
     }
@@ -279,13 +310,20 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
 }
 
 const DOCX_DEMO_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'demo', format: 'docx' }) : [];
+// Public specimen corpus (tests/corpus/, generated into public/corpus/): runs
+// under `pnpm vrt` with the demo corpus, or alone under `pnpm vrt:corpus`.
+const DOCX_PUBLIC_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'corpus', format: 'docx' }) : [];
 const DOCX_PRIVATE_CORPUS = process.env.VRT_PRIVATE_CORPUS === '1'
   ? selfVrtCorpusFiles({ corpus: 'private', format: 'docx' })
   : [];
 
-if (process.env.VRT_PRIVATE_CORPUS === '1') {
-  prepareSelfVrtCorpus({ corpus: 'private', format: 'docx', files: DOCX_PRIVATE_CORPUS, snapshot: SNAPSHOT });
+// A suite without tests runs no hook, so the empty corpus is refused here.
+if (process.env.VRT_PRIVATE_CORPUS === '1' && DOCX_PRIVATE_CORPUS.length === 0) {
+  throw new Error('docx private corpus is empty; zero-test self-VRT is not coverage');
 }
 
 describeSelfRegression('demo corpus self regression', 'demo', DOCX_DEMO_CORPUS);
+describeSelfRegression('public corpus self regression', 'corpus', DOCX_PUBLIC_CORPUS, {
+  query: '&width=595&fonts=corpus',
+});
 describeSelfRegression('private corpus self regression', 'private', DOCX_PRIVATE_CORPUS);

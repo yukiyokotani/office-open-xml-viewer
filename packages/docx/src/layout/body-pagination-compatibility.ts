@@ -163,6 +163,18 @@ export const WORD_AUTOMATIC_PARAGRAPH_TOP_SPACING = defineCompatibilityRule({
   description: 'trr3 family C controls: before=0/15pt pairs put After at the same position after automatic page overflow for empty, visible-text and line-break-only paragraphs, in modes 14/15 with keepNext off/on. This supersedes the earlier Mac empty-mark inference. ECMA-376 §17.3.1.33 defines the authored spacing, not this page-top suppression. Image-only and mixed-object paragraphs remain outside the controls and keep their existing ordinary-overflow spacing. Keep-next groups, table/float overflow, same-page columns and continuations have separate ownership. The auto=1.15/grid pitch discrepancies in these controls are not settled by the spacing pairs.',
 });
 
+export const WORD_AUTOMATIC_COLUMN_TOP_SPACING = defineCompatibilityRule({
+  id: 'word-automatic-column-top-spacing',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-019-mixed-columns',
+    application: 'Microsoft Word for Microsoft 365',
+    version: 'not recorded (PDF exports of 2026-11-19)',
+    platform: 'Windows and macOS',
+  },
+  description: 'The automatic overflow suppression of word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing also applies when overflow moves the paragraph to the next column of the same page. Public specimen docx-019-mixed-columns: in a two-column continuous section with exact 12pt lines, the paragraph "C0 measures ..." (w:spacing w:before="240") overflows into column 2 of page 2 and its first line sits on the first line of column 1 (Windows and macOS PDF exports, both 56.6pt from the page top), so column 2 holds 52 lines. ECMA-376 §17.3.1.33 defines the authored spacing, not this suppression. The suppression needs a column that overflowed at the end of its region. A continuous section balanced on its page keeps the space before at a balance cut: in docx-004-section-columns (same exports) the paragraph "At 9 point, ..." (w:before="240") opens column 2 of the balanced section 12pt below the first line of column 1. Only overflow opens such a column start: an authored column break (word-column-break-mark-next-column) and a nextColumn section start keep their own rules. The specimen shows only a text paragraph without keepNext; keep-with-next sets and empty marks follow the page rules at a column top without a column measurement of their own, and image-only and mixed-object paragraphs keep their spacing as on a page. Column balancing solves the retained extents, so a paragraph that the unbalanced pass moved to an overflow column top is solved without its space before.',
+});
+
 export const WORD_STANDALONE_HARD_PAGE_BREAK_TOP_SPACING = defineCompatibilityRule({
   id: 'word-standalone-hard-page-break-top-spacing',
   evidence: {
@@ -627,6 +639,18 @@ export const WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK = defineCompatibilityRu
     reference: 'packages/docx/src/pagination.test.ts#keeps the page break of a hidden paragraph followed by a framed paragraph',
   },
   description: 'ECMA-376 does not define how a vanished paragraph mark (§17.3.1.29, §17.3.2.41) interacts with paragraph properties. A run of consecutive hidden, unframed, inkless paragraphs joins the next paragraph and takes its properties, so a pageBreakBefore (§17.3.1.23) in the run is lost; when the run is followed directly by a table or by a non-drop-cap framed paragraph (§17.3.1.11) it cannot join, and the pageBreakBefore of the only break-carrying paragraph in the run applies. Evidence: PR #2195 Word 16 for Mac page counts on synthetic probes (hidden paragraphs with and without text; the break on the first or a later hidden paragraph; page-, margin- and text-anchored frames and a table keep the break; an ordinary following paragraph, directly or after another hidden paragraph, drops it). Untested and left on the previous behaviour (break dropped): runs ending at a section break, an explicit break, the end of the body or a hidden framed paragraph, hidden framed paragraphs themselves (they stay members of their frame group, §17.3.1.11), drop-cap successors, and runs in which more than one paragraph carries pageBreakBefore.',
+});
+
+export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
+  id: 'word-hidden-anchor-paragraph-joins-next',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-073-hidden-anchor-paragraph',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11 and macOS 26',
+  },
+  description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
 });
 
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden

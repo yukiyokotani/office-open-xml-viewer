@@ -1,3 +1,5 @@
+import { atMostWithinLayoutPrecision } from './layout/layout-precision.js';
+
 /**
  * Greedy line-break selection shared by the body paragraph splitter and the
  * table-cell content splitter: returns the largest fitting prefix reached
@@ -24,6 +26,8 @@
  *   cell caller's historical `>` break would have kept walking on NaN, an
  *   unreachable difference under this contract, resolved in favor of
  *   stopping.)
+ * - Fit is decided at layout resolution (layout/layout-precision.ts): a
+ *   measure that exceeds `available` by binary64 drift alone still fits.
  */
 export function selectLargestFittingEnd(
   start: number,
@@ -35,7 +39,8 @@ export function selectLargestFittingEnd(
   let fitValue = 0;
   for (let candidate = start + 1; candidate <= limitEnd; candidate++) {
     const candidateValue = fitAt(candidate);
-    if (!(candidateValue <= available)) break;
+    // A NaN measure fails the predicate and stops the walk.
+    if (!atMostWithinLayoutPrecision(candidateValue, available)) break;
     end = candidate;
     fitValue = candidateValue;
   }

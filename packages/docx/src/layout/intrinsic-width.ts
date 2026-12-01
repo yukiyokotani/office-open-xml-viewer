@@ -32,7 +32,8 @@ import type {
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
-import { wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
 import type { DeepReadonly, TablePreferredWidthConstraint } from './types.js';
@@ -846,6 +847,8 @@ export function measureParagraphIntrinsicWidths(
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    characterSpacingKeepsPunctuationCells:
+      wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,

@@ -102,7 +102,7 @@ import type {
   BodyLayoutSequenceEntryFor,
 } from './layout/body-layout-input.js';
 import { pageObjectStorySource, projectBodyLayoutInput } from './layout/body-layout-input.js';
-import { isNoteSeparatorMarkerRun, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
+import { isNoteSeparatorMarkerRun, isNoteSeparatorStoryRuns, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
 import { buildDocxCompatProfile, type DocxCompatSettingsInput } from './layout/compat-profile.js';
 import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './layout/page-background.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
@@ -111,6 +111,7 @@ import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragra
 import { cellParagraphOwnsNoFlow } from './layout/table-cell-blocks.js';
 import { collectBodyFrameGroups } from './layout/frame.js';
 import {
+  WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
 } from './layout/body-pagination-compatibility.js';
@@ -246,6 +247,11 @@ interface UnavailableDrawingSidecarEntry {
  * keyed by the normalized public run. The parser wire carries it as a private
  * field; normalization moves it here so the public model never exposes it. */
 const inlineObjectPositions = new WeakMap<object, number>();
+
+/** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: normalized paragraphs that join
+ * their next sibling, decided again by every normalization of their story
+ * (never a field of the public model). */
+const joinsNextParagraphs = new WeakSet<object>();
 
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
@@ -388,6 +394,9 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     footnoteContinuationSeparatorStory?: DocParagraph[];
     endnoteSeparatorStory?: DocParagraph[];
     endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Ordinary DOCX producer only: the footnote continuationNotice story's
+     * paragraphs (§17.18.33). */
+    footnoteContinuationNoticeStory?: DocParagraph[];
     /** Earlier parser wire supplied a single effective paragraph per role. */
     footnoteSeparatorParagraph?: DocParagraph;
     footnoteContinuationSeparatorParagraph?: DocParagraph;
@@ -461,6 +470,7 @@ export interface DocumentNoteLayoutSettingsInput {
   readonly footnoteContinuationUsesSeparator?: true;
   readonly footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
+  readonly footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
   readonly reservedSeparators?: ReservedNoteSeparatorsInput;
 }
 
@@ -527,6 +537,21 @@ function reservedNoteSeparatorsInput(
   const endnote = normalizeKind(value.endnote);
   return { reservedSeparators: footnote === value.footnote && endnote === value.endnote
     ? value : { ...value, footnote, endnote } };
+}
+
+/** The footnote continuation notice (§17.18.33) is laid out as a shared
+ * separator-like story: paragraphs of text, fields, line breaks and inline
+ * pictures without numbering or frames (the shape a selected separator story
+ * holds, isNoteSeparatorStoryRuns). A story in another shape is not printed,
+ * as before the notice was supported. A story whose every paragraph is an
+ * inkless paragraph with a vanished mark owns no flow (the reserved notice's
+ * `hidden`), so it reserves nothing. */
+function representableContinuationNotice(story: readonly DocParagraph[] | undefined): boolean {
+  if (!story?.length) return false;
+  if (story.every((paragraph) => paragraph.markVanish === true && isInklessParagraph(paragraph))) return false;
+  return story.every((paragraph) => paragraph.numbering == null && paragraph.framePr == null
+    && !paragraphHasUnavailableDrawing(paragraph)
+    && isNoteSeparatorStoryRuns(paragraph.runs ?? []));
 }
 
 /** Read one separator role from either parser wire representation. */
@@ -668,6 +693,12 @@ function documentNoteLayoutSettingsInput(
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
     ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
+    ...(representableContinuationNotice(settings?.footnoteContinuationNoticeStory) ? {
+      // A standalone story: automatic spacing resolves as for any paragraph.
+      footnoteContinuationNoticeParagraphs: settings!.footnoteContinuationNoticeStory!.map((paragraph) =>
+        paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true ? paragraph
+          : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true) }),
+    } : {}),
     // Closed tags only here; the source-model adapter validates the complete
     // shape and normalizes these facts into canonical reserved stories.
     ...reservedNoteSeparatorsInput(settings?.reservedSeparators, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
@@ -1236,6 +1267,7 @@ export function publicAnchorBridge(
 }
 
 function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
+  const joinsNext = joinsNextParagraphs.has(paragraph);
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1266,15 +1298,17 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
-    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true,
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph takes the
+    // next paragraph's properties (its own break is lost) and stays with it.
+    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true && !joinsNext,
     keepLines: paragraph.keepLines === true,
-    keepNext: paragraph.keepNext === true,
+    keepNext: paragraph.keepNext === true || joinsNext,
     widowControl: paragraph.widowControl !== false,
     ...(paragraph.framePr?.vAnchor === 'text' && paragraph.framePr.dropCap === 'none'
       ? { textFrameMember: true as const } : {}),
     ...paragraphFrameFact(paragraph),
-    spaceBeforePt: paragraph.spaceBefore ?? 0,
-    spaceAfterPt: paragraph.spaceAfter ?? 0,
+    spaceBeforePt: joinsNext ? 0 : paragraph.spaceBefore ?? 0,
+    spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
     inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
@@ -1332,6 +1366,45 @@ function paragraphFrameFact(
  * here beside layout's isSwallowedHiddenParagraph. */
 function isSwallowedHiddenBodyParagraph(paragraph: Readonly<DocParagraph>): boolean {
   return !paragraphHasUnavailableDrawing(paragraph) && isSwallowedHiddenParagraph(paragraph);
+}
+
+/**
+ * WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a paragraph whose mark is vanished
+ * (§17.3.2.41) joins the next paragraph. When its only content is floating
+ * drawings (§20.4.2.3 anchors) and the next block is a paragraph it can join,
+ * it keeps its drawings but owns no line, no spacing and no page of its own:
+ * its extent collapses to its top, so its drawings stand at the top of the
+ * paragraph it joins and move to the next page with it. It cannot join a
+ * table, a framed paragraph (WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK), an
+ * explicit page or column break, or a paragraph that starts on a new page
+ * (§17.3.1.23): there it stays its own paragraph. Swallowed hidden empty
+ * paragraphs in between join along. Numbered, framed, bordered and shaded
+ * hidden paragraphs keep their own layout.
+ */
+function hiddenAnchorParagraphJoinsNext(
+  paragraph: Readonly<DocParagraph>,
+  siblings: readonly BodyElement[],
+  index: number,
+): boolean {
+  void WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT;
+  if (paragraph.markVanish !== true || paragraph.framePr || paragraph.numbering || paragraph.shading
+    || Object.values(paragraph.borders ?? {}).some((edge) => edge != null)
+    || paragraphHasUnavailableDrawing(paragraph)) return false;
+  const anchored = (run: Readonly<DocRun>) => (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition !== undefined;
+  const runs = paragraph.runs ?? [];
+  if (!runs.some(anchored)
+    || !runs.every((run) => anchored(run) || (run as Readonly<{ type: string }>).type === 'anchorHost'
+      || (run.type === 'text' && run.text.length === 0))) return false;
+  // The block it joins: swallowed hidden paragraphs in between join it too.
+  let nextIndex = index + 1;
+  while (nextIndex < siblings.length) {
+    const element = siblings[nextIndex]!;
+    if (element.type !== 'paragraph' || !isSwallowedHiddenBodyParagraph(element)) break;
+    nextIndex += 1;
+  }
+  const next = siblings[nextIndex];
+  return next?.type === 'paragraph' && next.pageBreakBefore !== true
+    && paragraphFrameFact(next).framed !== 'frame';
 }
 
 type InternalColumnBreak = Extract<BodyElement, { type: 'columnBreak' }> & {
@@ -2246,6 +2319,7 @@ export function paragraphAcquisitionInput(
     ...snapshot,
     runs: runs as readonly ParagraphAcquisitionRun[],
     ...(carriedAnchorRuns.length > 0 ? { carriedAnchorRuns } : {}),
+    ...(joinsNextParagraphs.has(paragraph) ? { joinsNextParagraph: true as const } : {}),
     ...(complexFieldBoundaries?.length
       ? { complexFieldBoundaries }
       : {}),
@@ -2800,27 +2874,38 @@ function normalizeInternalDocumentModelWithOwnership(
       flowNeighbourhoods
         ? flowNeighbourhoods[elementIndex]
         : automaticSpacingNeighbourhood(body, elementIndex, edges));
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT, decided on the authored siblings
+    // before any of them is replaced.
+    const joins = body.map((element, elementIndex) => element.type === 'paragraph'
+      && hiddenAnchorParagraphJoinsNext(element, body, elementIndex));
+    const recordJoin = (element: BodyElement, elementIndex: number): BodyElement => {
+      if (element.type === 'paragraph') {
+        if (joins[elementIndex]) joinsNextParagraphs.add(element);
+        else joinsNextParagraphs.delete(element);
+      }
+      return element;
+    };
     if (consumeOwned) {
       for (let elementIndex = 0; elementIndex < body.length; elementIndex += 1) {
-        body[elementIndex] = normalizeElement(
+        body[elementIndex] = recordJoin(normalizeElement(
           body[elementIndex]!,
           story,
           storyInstance,
           [...prefix, elementIndex],
           neighbourhoodAt(elementIndex),
-        );
+        ), elementIndex);
       }
       return body;
     }
     let changed = false;
     const normalized = body.map((element, elementIndex): BodyElement => {
-      const next = normalizeElement(
+      const next = recordJoin(normalizeElement(
         element,
         story,
         storyInstance,
         [...prefix, elementIndex],
         neighbourhoodAt(elementIndex),
-      );
+      ), elementIndex);
       if (next !== element) changed = true;
       return next;
     });

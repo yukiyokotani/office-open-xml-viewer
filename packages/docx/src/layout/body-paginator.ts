@@ -40,7 +40,7 @@ import {
   type CanonicalPageDraft,
 } from './body-pagination.js';
 import { assertAndDeepFreezeDocumentLayoutSteps } from './invariants.js';
-import { atMostWithinFloatingPrecision } from './floating-precision.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import {
   bodyLayoutKernelOf,
   createFieldAcquisitionServicesView,
@@ -68,6 +68,7 @@ import {
   createPageFlowState,
   followingColumnIndex,
   placeFlowNode,
+  type PageFlowState,
   UnsupportedPageFlowTransitionError,
 } from './paginator.js';
 
@@ -133,6 +134,7 @@ import {
   libreOfficeProportionalLineRetainedSpaceAfterPt,
   wordFinalParagraphAdmissionExtentPt,
   wordGridLineAdmissionExtentPt,
+  wordVerticalRlFinalLineAdmissionExtentPt,
   wordParagraphFootnoteMayContinue,
   wordFootnoteLookaheadBoundary,
   wordEmptyKeepNextBridgesSuccessor,
@@ -309,7 +311,7 @@ function assertFreshPageFootnoteAdmission(
   admissionChargePt: number,
   freshPageExtentPt: number,
 ): void {
-  if (reservePt > 0 && admissionChargePt > freshPageExtentPt) {
+  if (reservePt > 0 && !atMostWithinLayoutPrecision(admissionChargePt, freshPageExtentPt)) {
     throw new FootnoteAdmissionOverflowError(
       reservePt,
       admissionChargePt,
@@ -1295,6 +1297,12 @@ function* paginateBodyPassSteps(
   // physical page by automatic overflow. Compatibility rules:
   // word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing.
   let automaticPageStartEntryIndex: number | null = null;
+  // The same relocation into the next column of the current page, with the
+  // flow state that opened that column: the column is still empty while
+  // `state.flow` is that object. Only an overflow at the region end opens
+  // one, not a continuous section's balance cut. Compatibility rule:
+  // word-automatic-column-top-spacing.
+  let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
   let standaloneHardPageStartEntryIndex: number | null = null;
   const session = kernel.openBodyLayoutSession({
@@ -1541,6 +1549,12 @@ function* paginateBodyPassSteps(
     }
     return undefined;
   };
+  // The entry starts a page or column that automatic overflow opened for it,
+  // and nothing has been placed there yet.
+  const opensAutomaticFlowRegion = (entryIndex: number): boolean => (
+    (automaticPageStartEntryIndex === entryIndex && !state.flow.pageHasContent)
+    || (automaticColumnStart?.entryIndex === entryIndex && automaticColumnStart.flow === state.flow)
+  );
   let capturePageCheckpoint: (entryIndex: number) => void = () => {};
   let beforeNotePageClose = () => {};
   let resetNotePage = () => {};
@@ -1564,6 +1578,9 @@ function* paginateBodyPassSteps(
     const opensAutomaticPage = transition.events.some((event) => (
       event.type === 'next-page' && event.reason === 'overflow'
     ));
+    // A continuous section's balance target can end a column above the
+    // region end (word-automatic-column-top-spacing).
+    const outgoingColumnCutByBalance = activeBlockEndPt(state) < activeRegion(state).blockEndPt;
     const opensSamePageColumnRegion = transition.events.some((event) => (
       event.type === 'begin-section'
       && 'placement' in event
@@ -1581,6 +1598,7 @@ function* paginateBodyPassSteps(
       automaticPageStartEntryIndex = opensAutomaticPage && suppressFirstParagraphSpaceBefore
         ? nextEntryIndex
         : null;
+      automaticColumnStart = null;
       const nextLocation = acquisitionLocation(state);
       session.resetPageAcquisition(nextLocation);
       resetNotePage();
@@ -1608,6 +1626,15 @@ function* paginateBodyPassSteps(
       if (opensSamePageColumnRegion) {
         yield* prescanPageAnchors(state, nextEntryIndex);
       }
+      // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
+      // so an authored column break or a same-page section start never opens
+      // an automatic column start; nor does a column ended by balancing.
+      automaticColumnStart = suppressFirstParagraphSpaceBefore
+        && !opensSamePageColumnRegion
+        && !outgoingColumnCutByBalance
+        && transition.events.some((event) => event.type === 'next-column')
+        ? Object.freeze({ entryIndex: nextEntryIndex, flow: state.flow })
+        : null;
     }
   };
   const footnoteIdsByPage = new Map<number, Set<string>>();
@@ -1770,10 +1797,12 @@ function* paginateBodyPassSteps(
       throw error;
     }
   };
-  // Reserved continuation notice (ECMA-376 §17.18.33). The story
-  // is acquired through the ordinary story contract only when a fragment
-  // actually continues; its definition is shared, its occurrence page-owned.
-  const continuationNotice = input.noteLayoutSettings?.reservedSeparatorRoles?.footnote?.continuationNotice;
+  // Continuation notice (ECMA-376 §17.18.33): a producer's reserved story or
+  // the ordinary DOCX footnote story. The story is acquired through the
+  // ordinary story contract only when a fragment actually continues; its
+  // definition is shared, its occurrence page-owned.
+  const continuationNotice = input.noteLayoutSettings?.reservedSeparatorRoles?.footnote?.continuationNotice
+    ?? input.noteLayoutSettings?.footnoteContinuationNotice;
   const continuationNoticeFor = (
     location: BodyAcquisitionLocation,
     inlineExtentPt: number,
@@ -2321,8 +2350,8 @@ function* paginateBodyPassSteps(
         const event = events[index]!;
         const whole = footnoteAdmissionForIds(event.ids, inlineExtentPt, undefined, LATER_UNIT_REFERENCE);
         const textAfter = textAfterReference(event.referenceLine, new Set(event.ids));
-        const wholeNoteFitsFreshPage = bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!)
-          + whole.reservePt <= freshExtentPt;
+        const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(
+          bodyAdvancePt(admissionUnitEnds(event.lineEnd)[0]!) + whole.reservePt, freshExtentPt);
         const mayPartition = wordParagraphFootnoteMayContinue({
           wholeNoteFitsWithReference: false,
           wholeNoteFitsFreshPage,
@@ -2385,9 +2414,9 @@ function* paginateBodyPassSteps(
         const later = laterUnitReserve(plans.length, unitEnd);
         const laterPt = later.minimaPt + later.noticePt;
         const wholeChargePt = bodyPt + plannedPt + whole.reservePt + laterPt;
-        const wholeNoteFitsWithReference = wholeChargePt <= availablePt
+        const wholeNoteFitsWithReference = atMostWithinLayoutPrecision(wholeChargePt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
-        const wholeNoteFitsFreshPage = wholeChargePt <= freshExtentPt;
+        const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(wholeChargePt, freshExtentPt);
         // After-only class: a unit that completes the paragraph misses only
         // because of its admissible authored after. The selector would admit
         // that whole note with the after overlapping the band; permitting a
@@ -2402,7 +2431,8 @@ function* paginateBodyPassSteps(
           && unitEnd === total
           && unitEnd <= (options.lineEndLimit ?? total)
           && completingBodyWithoutAfterPt < bodyPt
-          && completingBodyWithoutAfterPt + plannedPt + whole.reservePt + laterPt <= availablePt
+          && atMostWithinLayoutPrecision(
+            completingBodyWithoutAfterPt + plannedPt + whole.reservePt + laterPt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
         const mayPartition = wordParagraphFootnoteMayContinue({
           wholeNoteFitsWithReference,
@@ -2427,7 +2457,7 @@ function* paginateBodyPassSteps(
           ? later.noticePt : 0;
         const unitReservePt = plannedPt + chosen.reservePt + laterPt - sharedNoticePt;
         const unitFits = unitEnd <= (options.lineEndLimit ?? total)
-          && bodyPt + unitReservePt <= availablePt
+          && atMostWithinLayoutPrecision(bodyPt + unitReservePt, availablePt)
           && !footnoteReserveInvadesCommittedPageContent(unitReservePt);
         if (canRelocate || unitFits) break;
       }
@@ -2494,6 +2524,7 @@ function* paginateBodyPassSteps(
     const savedPendingFrame = pendingFrameRun;
     const savedAutomatic = automaticPageStartEntryIndex;
     const savedHard = standaloneHardPageStartEntryIndex;
+    const savedAutomaticColumn = automaticColumnStart;
     const savedContinuousNotePage = continuousSectionNotePage;
     const allocationCount = allocations.length;
     const anchorCount = anchorInputs.length;
@@ -2528,6 +2559,7 @@ function* paginateBodyPassSteps(
       pendingFrameRun = savedPendingFrame;
       automaticPageStartEntryIndex = savedAutomatic;
       standaloneHardPageStartEntryIndex = savedHard;
+      automaticColumnStart = savedAutomaticColumn;
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
       deferralPage = -1; appliedDeferralKeys.clear();
@@ -2958,8 +2990,7 @@ function* paginateBodyPassSteps(
               // Windows trr3 C: automatic overflow suppresses before for
               // empty marks as well as text. Objects remain outside the controls.
               && (block.inkless === true || block.onlyTextualContent === true)
-              && !state.flow.pageHasContent
-              && automaticPageStartEntryIndex === entryIndex
+              && opensAutomaticFlowRegion(entryIndex)
             )
             || (
               // Keep-with-next relocation owns a separate, content-independent
@@ -2967,8 +2998,7 @@ function* paginateBodyPassSteps(
               cursor.boundary === null
               && block.keepNext
               && block.inkless !== true
-              && !state.flow.pageHasContent
-              && automaticPageStartEntryIndex === entryIndex
+              && opensAutomaticFlowRegion(entryIndex)
             )
             || (
               cursor.boundary === null
@@ -3002,10 +3032,10 @@ function* paginateBodyPassSteps(
             footnoteReserveInvadesCommittedPageContent(notes.reservePt);
           if (
             (
-              admissionChargePt > location.availableBounds.heightPt
+              !atMostWithinLayoutPrecision(admissionChargePt, location.availableBounds.heightPt)
               || reserveInvadesCommittedPageContent
             )
-            && (admissionChargePt <= freshPageExtent(state)
+            && (atMostWithinLayoutPrecision(admissionChargePt, freshPageExtent(state))
               || (recoveryAllowed('footnote', notes.ids) && notes.reservePt > freshPageExtent(state)))
             && pageCanGainSpaceByRelocating()
           ) {
@@ -3082,6 +3112,7 @@ function* paginateBodyPassSteps(
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
           let terminalLeadExtentPt = 0;
+          let terminalCompletes = false;
           let hasTerminalBlock = false;
           let keepSetBlockedByDeferral = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
@@ -3126,12 +3157,21 @@ function* paginateBodyPassSteps(
             const continues = nextBlock.kind === 'paragraph'
               && (nextBlock.keepNext || bridgeSuccessor);
             bridgeSuccessor = false;
+            // The terminal's first fragment under its own keepLines or widow
+            // control, unless that fragment and its notes cannot fit a fresh
+            // page anyway (then its first line, as without it).
+            const keptLead = !continues && following.keptLeadExtentPt !== undefined
+              && keepSetExtentPt + following.keptLeadExtentPt + footnoteAdmissionForIds(
+                [...keepSetReferenceIds, ...following.keptLeadFootnoteReferenceIds ?? []],
+                location.availableBounds.widthPt,
+              ).reservePt <= freshPageExtent(state);
+            const keptLineCount = keptLead ? following.keptLeadParagraph?.lines.length ?? 1 : 1;
             // A proven anchor-line deferral on a line this keep set must hold
             // ends the page above it, like an overflow
             // (word-page-anchor-line-deferral).
             const keptLines = continues
               ? following.pageOwnedAnchorKeysByLine
-              : following.pageOwnedAnchorKeysByLine?.slice(0, 1);
+              : following.pageOwnedAnchorKeysByLine?.slice(0, keptLineCount);
             if (keptLines?.some((keys) => anchorLineDeferred(keys))) {
               keepSetBlockedByDeferral = true;
             }
@@ -3139,20 +3179,22 @@ function* paginateBodyPassSteps(
             // host float and line bounds are already in page coordinates.
             if (hostFloatDeferralRegion && following.hostFloatsByLine
               && hostFloatBottomMarginPlan(following.hostFloatsByLine, unreservedBodyBottomPt!,
-                continues ? undefined : 1).line !== undefined) {
+                continues ? undefined : keptLineCount).line !== undefined) {
               keepSetBlockedByDeferral = true;
             }
             keepSetExtentPt += continues
               ? following.fullExtentPt
-              : following.leadContentExtentPt;
+              : keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
             const referenceIds = continues
               ? following.fullFootnoteReferenceIds
-              : following.leadFootnoteReferenceIds;
+              : keptLead ? following.keptLeadFootnoteReferenceIds : following.leadFootnoteReferenceIds;
             referenceIds?.forEach((id) => keepSetReferenceIds.add(id));
             if (!continues) {
-              terminalGridParagraph = following.leadGridParagraph;
+              // The fragment the selector charges with the grid allowance.
+              terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
+              terminalCompletes = keptLead && following.keptLeadCompletes === true;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
-              terminalLeadExtentPt = following.leadContentExtentPt;
+              terminalLeadExtentPt = keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
             }
             if (!continues || keepSetBlockedByDeferral) {
               hasTerminalBlock = true;
@@ -3162,24 +3204,36 @@ function* paginateBodyPassSteps(
             // complete keep set that fits a fresh page. The next gap can
             // still consume the preceding space after. Once the rest exceeds
             // the bound, stop re-measuring the shared tail of a long chain.
-            if (keepSetExtentPt - previousKeepParagraph.spaceAfterPt > freshPageExtent(state)) break;
+            if (!atMostWithinLayoutPrecision(
+              keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
             location.availableBounds.widthPt,
           ).reservePt;
-          const terminalAdmissionPt = terminalGridParagraph
+          const terminalGridAdmissionPt = terminalGridParagraph
             ? wordGridLineAdmissionExtentPt(terminalGridParagraph,
               terminalWholeParagraphHasPlacements, terminalLeadExtentPt,
               unreservedBodyBottomPt, keepSetReservePt,
               compat.gridEdgeBesideFloatKeepsRelief)
             : terminalLeadExtentPt;
+          // A completing kept fragment: the selector's vertical final-line admission.
+          const terminalAdmissionPt = terminalCompletes && terminalGridParagraph
+            ? wordVerticalRlFinalLineAdmissionExtentPt({
+                paragraph: terminalGridParagraph,
+                writingMode: region.writingMode,
+                logicalLineBoxExtentPt: terminalGridAdmissionPt,
+                availableBlockExtentPt: location.availableBounds.heightPt
+                  - (keepSetExtentPt - terminalLeadExtentPt),
+              })
+            : terminalGridAdmissionPt;
           const keepSetAdmissionPt = keepSetExtentPt
             - (terminalLeadExtentPt - terminalAdmissionPt) + keepSetReservePt;
           if (
             hasTerminalBlock
-            && (keepSetAdmissionPt > location.availableBounds.heightPt || keepSetBlockedByDeferral)
-            && keepSetAdmissionPt <= freshPageExtent(state)
+            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
+              || keepSetBlockedByDeferral)
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
               advanceColumnOrPage(state.flow, 'overflow'),
@@ -3223,8 +3277,8 @@ function* paginateBodyPassSteps(
           if (anchorExtentPt !== null) {
             const groupExtentPt = acquired.blockExtentPt + anchorExtentPt;
             if (
-              groupExtentPt > location.availableBounds.heightPt
-              && groupExtentPt <= freshPageExtent(state)
+              !atMostWithinLayoutPrecision(groupExtentPt, location.availableBounds.heightPt)
+              && atMostWithinLayoutPrecision(groupExtentPt, freshPageExtent(state))
             ) {
               yield* commitTransition(
                 advanceColumnOrPage(state.flow, 'overflow'),
@@ -3621,7 +3675,7 @@ function* paginateBodyPassSteps(
         });
         const seenCandidates = new Set<string>();
         // Admission decides fit exactly as page containment will check it
-        // (invariants.ts, through the shared floating-precision predicate):
+        // (invariants.ts, through the shared layout-precision predicate):
         // the allocation end placeFlowNode will retain, cursor + charge,
         // against the region end net of the committed and candidate note
         // reserves. The region extent handed to the measurer is a difference
@@ -3630,7 +3684,7 @@ function* paginateBodyPassSteps(
         // several ULPs of the extent; comparing charge with the extent would
         // reject a fragment containment accepts, or accept one it rejects.
         // A fragment whose end agrees with the region end within
-        // floating-point precision is already placed: with an unchanged
+        // layout precision is already placed: with an unchanged
         // footnote reserve the retry request would be identical to the
         // first and would trip the fingerprint guard below. Genuine
         // overshoot still retries and still reaches that guard. An
@@ -3638,7 +3692,7 @@ function* paginateBodyPassSteps(
         // space and fits even a region the cursor has already reached.
         const admittedEndFits = (chargePt: number, reservePt: number): boolean =>
           (chargePt <= 0 && reservePt <= 0)
-          || atMostWithinFloatingPrecision(
+          || atMostWithinLayoutPrecision(
             state.flow.cursorBlockPt + chargePt,
             activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
           );
@@ -3657,6 +3711,31 @@ function* paginateBodyPassSteps(
             assertAdmission(lastFootnoteAdmission.ids, lastFootnoteAdmission.reservePt, lastFootnoteAdmission.chargePt);
             if (lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > freshPageExtent(state)) break;
+            if (state.flow.pageHasContent && lastFootnoteAdmission.reservePt > 0
+              && admittedEndFits(flowChargePt(acquired), 0)) {
+              // ECMA-376 §17.11.23: a footnote is placed on the page of its
+              // reference. The fragment fits here alone but re-measuring
+              // returned it unchanged (its charge does not depend on the
+              // extent offered: a zero-advance cell-owner host), so this
+              // region cannot also hold its notes. A fresh page can (the
+              // oversized case broke out above): the fragment moves there
+              // with its notes, as a paragraph whose notes do not fit does.
+              acquired = Object.freeze({
+                ...acquired,
+                blockExtentPt: 0,
+                nextCursor: cursor ?? null,
+                requiresFreshFlowRegion: true,
+              });
+              break;
+            }
+            if (!state.flow.pageHasContent && acquired.placement?.coordinateSpace === 'upright-physical'
+              && lastFootnoteAdmission.chargePt > freshPageExtent(state)) {
+              // A §17.6.20 upright table charges its grid width as block
+              // advance (takeUprightFlowFragment, WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT),
+              // which no region reduces. Wider than a fresh band, it stays
+              // there and overflows it, as an indivisible block does (#2409).
+              break;
+            }
             throw new Error('Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
@@ -4033,13 +4112,19 @@ function* paginateBodyPassSteps(
 
 type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
 
+/** Top of every header/footer story container (`bounds.yPt` of the page
+ * story requests below): the story's flow origin before its band. */
+const HEADER_STORY_FLOW_ORIGIN_PT = 0;
+
 /**
  * A header or footer story and the band translation that places it: the
- * header's flow top at headerDistance, the footer's flow end at footerDistance
- * above the page bottom. A band-dependent story (StoryLayout.bandDependent: a
- * page- or margin-anchored root cell-owner host, or positioned tables of its
- * tables) places that content on the page through the translation it is
- * given, and a footer's translation depends on its extent, so such a story is
+ * header's flow top (a band-dependent header's flow origin) at
+ * headerDistance, the footer's flow end at footerDistance above the page
+ * bottom. A band-dependent story (StoryLayout.bandDependent: a page- or
+ * margin-anchored root cell-owner host or header/footer frame paragraph, positioned
+ * tables of its tables, or a text box holding such content) places that
+ * content on the page through the translation it is given, and a footer's
+ * translation depends on its extent, so such a story is
  * laid out again until it is laid out with exactly the translation it
  * receives (bounded; a cycle or exhaustion fails closed). Any other story is
  * laid out once, unchanged.
@@ -4050,17 +4135,54 @@ type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
  * alone (e.g. a host whose notBeside/none exclusion starts to displace a
  * following story paragraph exactly where the band would place it clear)
  * has no fixed point and fails closed.
+ *
+ * A footer holding page- or margin-anchored frame paragraphs
+ * (StoryLayout.pagePlacedFrames) takes its band, and its body reserve
+ * (`extentPt`), from its layout without those frames' wrap exclusions; the
+ * accepted layout is laid out once more with that band and the wraps
+ * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). Text a frame pushes down then extends
+ * below the footer distance instead of moving the band. Every other story's
+ * `extentPt` is its own advance.
  */
 function layoutBandStory(
+  layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
+  kind: 'header' | 'footer',
+  geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
+  if (kind === 'footer') {
+    // A footer without page-placed frames acquires this as its ordinary
+    // unbanded layout (production-body-layout.ts acquireBodyStoryLayout).
+    const unwrapped = layoutStory(undefined, false);
+    if (unwrapped.pagePlacedFrames) {
+      const { story: banded, translation } = solveBandStory(
+        (band) => (band ? layoutStory(band, false) : unwrapped), kind, geometry,
+      );
+      return { story: layoutStory(translation), translation, extentPt: banded.advancePt };
+    }
+  }
+  const { story, translation } = solveBandStory(layoutStory, kind, geometry);
+  return { story, translation, extentPt: story.advancePt };
+}
+
+function solveBandStory(
   layoutStory: (band?: BandTranslation) => StoryLayout,
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation }> {
+  // A band-dependent header places its flow origin (the story container's
+  // top, HEADER_STORY_FLOW_ORIGIN_PT) at headerDistance: content its
+  // page-placed content pushes down (a table below a page-anchored frame's
+  // exclusion, stated through the inverse of this band) stays pushed on the
+  // page instead of moving the band with it, which would leave the band no
+  // fixed point. Other stories keep their first block's flow top.
+  const flowTopOf = (story: StoryLayout): number => kind === 'header' && story.bandDependent
+    ? Math.min(story.flowBounds.yPt, HEADER_STORY_FLOW_ORIGIN_PT)
+    : story.flowBounds.yPt;
   const translationOf = (story: StoryLayout): BandTranslation => Object.freeze({
     xPt: 0,
     yPt: (kind === 'header'
       ? geometry.headerDistance
-      : geometry.pageHeight - geometry.footerDistance - story.advancePt) - story.flowBounds.yPt,
+      : geometry.pageHeight - geometry.footerDistance - story.advancePt) - flowTopOf(story),
   });
   const unbanded = layoutStory();
   if (!unbanded.bandDependent) {
@@ -4268,7 +4390,7 @@ function measurePageHeaderFooterReserve(
       throw new Error('Header/footer story layout requires a story-capable layout session');
     }
     // The reserve measures the story exactly as composition lays it out.
-    const { story } = layoutBandStory((band) => layoutStory({
+    const { story, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -4277,16 +4399,27 @@ function measurePageHeaderFooterReserve(
       container: {
         id: `story:${kind}:page:${pageIndex}`,
         kind,
+        // ECMA-376 §17.10 sets no limit on a header or footer's extent. The
+        // story keeps all of its content even past the page edge, and its
+        // whole extent is the body reserve (§17.6.11), so a story taller than
+        // the body area leaves an empty body interval (reservedBodyInterval).
+        // Pagination then places one paragraph line per page at that
+        // interval's start; a table there still throws (#2443). Public
+        // specimen docx-095 and its Windows and Mac references show this:
+        // the body below the header, or at the top margin under a tall
+        // footer, one line per page.
+        capacity: 'unbounded',
         bounds: {
           xPt: Math.abs(section.geometry.marginLeft),
-          yPt: 0,
+          yPt: HEADER_STORY_FLOW_ORIGIN_PT,
           widthPt: inlineExtentPt,
           heightPt: section.geometry.pageHeight,
         },
       },
       ...(band ? { bandTranslationPt: band } : {}),
+      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
     }), kind, section.geometry);
-    return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : story.advancePt;
+    return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt;
   };
   return Object.freeze({
     top: headerFooterOverflowReservePt(
@@ -4408,7 +4541,7 @@ function composePageStories(
     const acquire = (kind: 'header' | 'footer') => {
       const source = sourceFor(kind);
       if (source === null) return null;
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -4417,14 +4550,17 @@ function composePageStories(
         container: {
           id: `story:${kind}:page:${page.pageIndex}`,
           kind,
+          // As measurePageHeaderFooterReserve: unbounded, §17.10.
+          capacity: 'unbounded',
           bounds: {
             xPt: inlineStartPt,
-            yPt: 0,
+            yPt: HEADER_STORY_FLOW_ORIGIN_PT,
             widthPt: inlineExtentPt,
             heightPt: geometry.pageHeight,
           },
         },
         ...(band ? { bandTranslationPt: band } : {}),
+        ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
       }), kind, geometry);
       return translateStoryLayout(story, translation);
     };
@@ -4436,7 +4572,7 @@ function composePageStories(
     // page's `background` layer beneath every other story.
     const backgroundDomainId = `story:page-background:page:${page.pageIndex}`;
     const backgroundBounds = Object.freeze({
-      xPt: 0, yPt: 0, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
+      xPt: 0, yPt: HEADER_STORY_FLOW_ORIGIN_PT, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
     });
     const background = backgroundStory === null ? null : (() => {
       const { story, translation } = layoutBandStory((band) => session.layoutStory!({
@@ -4477,7 +4613,7 @@ function composePageStories(
       : page.flowDomains.find((domain) => domain.id === openingDomainId);
     const pageObjectBounds = Object.freeze({
       xPt: openingDomain ? openingDomain.logicalBounds.xPt : Math.abs(bodyGeometry.marginLeft),
-      yPt: 0,
+      yPt: HEADER_STORY_FLOW_ORIGIN_PT,
       widthPt: openingDomain
         ? openingDomain.logicalBounds.widthPt
         : Math.max(0, bodyGeometry.pageWidth

@@ -56,6 +56,9 @@ interface Control {
   readonly noteParagraphs?: string;
   /** Ship a 1x1 PNG as relationship `img` of the notes part. */
   readonly noteImage?: boolean;
+  /** Body of a continuationNotice story (id 3, listed unless noticeUnlisted). */
+  readonly notice?: string;
+  readonly noticeUnlisted?: boolean;
 }
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -63,7 +66,7 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const encode = (xml: string) => new TextEncoder().encode(xml);
 const PNG_1X1 = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 
-function control({ kind, listed = false, markHalfPoints, noSeparatorStories = false, textWidthPt = 468, noteLines = 2, markerRunHalfPoints, separatorParagraph, continuationParagraph, sectExtra = '', normalPPr, numbering, noteParagraphs, noteImage = false }: Control): DocxDocumentModel {
+function control({ kind, listed = false, markHalfPoints, noSeparatorStories = false, textWidthPt = 468, noteLines = 2, markerRunHalfPoints, separatorParagraph, continuationParagraph, sectExtra = '', normalPPr, numbering, noteParagraphs, noteImage = false, notice, noticeUnlisted = false }: Control): DocxDocumentModel {
   const rPr = markHalfPoints ? `<w:rPr><w:sz w:val="${markHalfPoints}"/></w:rPr>` : '';
   const runRPr = markerRunHalfPoints ? `<w:rPr><w:sz w:val="${markerRunHalfPoints}"/></w:rPr>` : rPr;
   const special = (role: string, id: number, mark: string) => `<w:${kind} w:type="${role}" w:id="${id}">`
@@ -72,6 +75,7 @@ function control({ kind, listed = false, markHalfPoints, noSeparatorStories = fa
       : `<w:p><w:pPr>${rPr}</w:pPr><w:r>${runRPr}<w:${mark}/></w:r></w:p>`) + `</w:${kind}>`;
   const stories = noSeparatorStories ? ''
     : special('separator', listed ? -1 : -2, 'separator') + special('continuationSeparator', listed ? 0 : -3, 'continuationSeparator');
+  const noticeStory = notice === undefined ? '' : `<w:${kind} w:type="continuationNotice" w:id="3">${notice}</w:${kind}>`;
   const lines = noteParagraphs ?? Array.from({ length: noteLines }, (_, index) => `<w:p><w:r><w:t>N${index}</w:t></w:r></w:p>`).join('');
   const right = Math.round((612 - 72 - textWidthPt) * 20);
   const parts = new Map<string, string>([
@@ -96,12 +100,13 @@ function control({ kind, listed = false, markHalfPoints, noSeparatorStories = fa
       + (normalPPr ? `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr>${normalPPr}</w:pPr></w:style>` : '')
       + '</w:styles>'],
     ['word/settings.xml', `<w:settings xmlns:w="${W}">`
-      + (listed ? `<w:${kind}Pr><w:${kind} w:id="-1"/><w:${kind} w:id="0"/></w:${kind}Pr>` : '')
+      + (listed ? `<w:${kind}Pr><w:${kind} w:id="-1"/><w:${kind} w:id="0"/>`
+        + (notice !== undefined && !noticeUnlisted ? `<w:${kind} w:id="3"/>` : '') + `</w:${kind}Pr>` : '')
       + '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>'],
     ['word/document.xml', `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>BODY</w:t></w:r>`
       + `<w:r><w:${kind}Reference w:id="1"/></w:r></w:p><w:sectPr>${sectExtra}<w:pgSz w:w="12240" w:h="15840"/>`
       + `<w:pgMar w:top="720" w:right="${right}" w:bottom="720" w:left="1440" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>`],
-    [`word/${kind}s.xml`, `<w:${kind}s xmlns:w="${W}">${stories}<w:${kind} w:id="1">${lines}</w:${kind}></w:${kind}s>`],
+    [`word/${kind}s.xml`, `<w:${kind}s xmlns:w="${W}">${stories}${noticeStory}<w:${kind} w:id="1">${lines}</w:${kind}></w:${kind}s>`],
   ]);
   if (noteImage) {
     parts.set(`word/_rels/${kind}s.xml.rels`, '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -167,6 +172,54 @@ describe('word-note-separator-geometry', () => {
       const continued = bands(render(control({ kind, textWidthPt: width, noteLines: 120 })));
       expect(continued.length).toBeGreaterThan(1);
       expect(continued[1]!.ruleLengthPt).toBe(expected);
+    }
+  });
+
+  it('prints the footnote continuation notice below the note text of each page it continues from', () => {
+    // ECMA-376 §17.18.33 continuationNotice; Word prints it as the last line
+    // of the note area of a page whose footnote continues (docx-077, Word PDF).
+    const notes = (layout: DocumentLayout) => layout.pages.flatMap((page) => page.layers.notes)
+      .filter((node): node is NoteLayout => node.kind === 'note');
+    const plain = notes(render(control({ kind: 'footnote', listed: true, noteLines: 120 })));
+    const one = notes(render(control({
+      kind: 'footnote', listed: true, noteLines: 120, notice: '<w:p><w:r><w:t>CONT</w:t></w:r></w:p>',
+    })));
+    expect(plain.some((note) => note.trailing)).toBe(false);
+    expect(one.length).toBeGreaterThan(1);
+    // Every page but the last carries the notice after its note text; the
+    // notice line comes out of that page's note lines.
+    for (const note of one.slice(0, -1)) {
+      expect(note.trailing?.role).toBe('continuationNotice');
+      expect(note.trailing?.source.storyInstance).toBe('selected:continuation-notice');
+      expect(note.trailing!.flowBounds.yPt).toBeCloseTo(note.story.flowBounds.yPt + note.story.advancePt, 5);
+    }
+    expect(one.at(-1)!.trailing).toBeUndefined();
+    const lines = (note: NoteLayout) => note.story.blocks.length;
+    expect(lines(one[0]!)).toBe(lines(plain[0]!) - 1);
+    // A notice of two paragraphs paints both and reserves both lines.
+    const two = notes(render(control({
+      kind: 'footnote', listed: true, noteLines: 120,
+      notice: '<w:p><w:r><w:t>CONT</w:t></w:r></w:p><w:p><w:r><w:t>MORE</w:t></w:r></w:p>',
+    })));
+    expect(two[0]!.trailing?.followingParagraphs).toHaveLength(1);
+    expect(two[0]!.trailing!.advancePt).toBeCloseTo(2 * one[0]!.trailing!.advancePt, 5);
+    expect(lines(two[0]!)).toBe(lines(plain[0]!) - 2);
+    // An empty notice paragraph reserves its mark line (it is a paragraph).
+    const empty = notes(render(control({ kind: 'footnote', listed: true, noteLines: 120, notice: '<w:p/>' })));
+    expect(empty[0]!.trailing?.role).toBe('continuationNotice');
+    // Not printed, as before: an unlisted story with another id, a story of
+    // only a vanished empty mark, and shapes the shared story does not lay
+    // out (a numbered paragraph, a table, a text box).
+    for (const variant of [
+      { notice: '<w:p><w:r><w:t>CONT</w:t></w:r></w:p>', noticeUnlisted: true },
+      { notice: '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>' },
+      { notice: '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>CONT</w:t></w:r></w:p>',
+        numbering: '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' },
+      { notice: '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>CONT</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>' },
+    ]) {
+      const result = notes(render(control({ kind: 'footnote', listed: true, noteLines: 120, ...variant })));
+      expect(result.some((note) => note.trailing)).toBe(false);
+      expect(lines(result[0]!)).toBe(lines(plain[0]!));
     }
   });
 
