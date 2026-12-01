@@ -104,6 +104,10 @@ export function resolveFitTextSegments(
     let naturalWidthPx = 0;
     let charCount = 0;
     for (const segment of members) {
+      // Resolution may run again on the same segments (another pass or scale):
+      // start from the authored w:w, never from a previous compression scale.
+      if (!('fitTextAuthoredCharScale' in segment)) segment.fitTextAuthoredCharScale = segment.charScale;
+      segment.charScale = segment.fitTextAuthoredCharScale;
       naturalWidthPx += measureNaturalWidthPx(segment) * charScaleFactor(segment);
       charCount += [...segment.text].length;
     }
@@ -120,6 +124,9 @@ export function resolveFitTextSegments(
     )[0];
     if (!resolved) continue;
     members.forEach((segment, index) => {
+      // `word-fit-text-inter-character-expansion`: compression travels through the
+      // w:w glyph-scale path, so measurement, hit geometry and paint agree.
+      if (resolved.glyphScale !== 1) segment.charScale = charScaleFactor(segment) * resolved.glyphScale;
       segment.fitTextPerGapPx = resolved.perGapPx;
       segment.fitTextTrailingPadPx =
         index === members.length - 1 ? resolved.trailingPadPx : undefined;
