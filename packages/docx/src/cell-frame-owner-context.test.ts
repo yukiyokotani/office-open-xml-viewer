@@ -347,6 +347,26 @@ const alignedHost = (yAlign: 'center' | 'bottom', childYPt: number) => table([
 // rows. Page 400pt, header distance 20: the page shows the lines ending
 // within 160pt, so up to page y 180.
 describe('a header table taller than the displayed extent', () => {
+  it('keeps the bottom border of the last kept row inside the border clip', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
+    const cell = (text: string, index: number) => `<w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/>`
+      + (index === 4 ? '<w:tcBorders><w:bottom w:val="single" w:sz="24" w:space="0" w:color="000000"/></w:tcBorders>' : '')
+      + `</w:tcPr>${para(text)}</w:tc>`;
+    const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace(/<w:tr>[\s\S]*<\/w:tr>/, '')
+      .replace('</w:tbl>', rows.map((text, index) => `<w:tr>${cell(text, index)}</w:tr>`).join('') + '</w:tbl>');
+    const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl });
+    const header = result.pages[0]!.layers.header;
+    const cutTable = header.find((node) => node.kind === 'table');
+    expect(cutTable?.kind).toBe('table');
+    if (cutTable?.kind !== 'table') return;
+    // Row 5 ends at 164; its 3pt rule fills 164-167 and stays painted.
+    const rule = cutTable.borders.find((segment) => segment.from.yPt === segment.to.yPt && segment.widthPt === 3);
+    expect(rule?.from.yPt).toBeCloseTo(165.5);
+    const clip = cutTable.borderClipBounds!;
+    expect(clip.yPt + clip.heightPt).toBeCloseTo(167);
+    expect(cutTable.borders.every((segment) => Math.min(segment.from.yPt, segment.to.yPt) <= 167 + 1e-6)).toBe(true);
+  });
+
   it('shows its leading whole rows and drops the straddling row and what follows', () => {
     const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
     const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace('</w:tr></w:tbl>', '</w:tr>'

@@ -4246,13 +4246,24 @@ function truncateTableToRows(table: TableLayout, limitPt: number): TableLayout |
   if (rowEnd === 0) return null;
   const lastRow = table.rows[rowEnd - 1]!.flowBounds;
   const flowBounds = Object.freeze({ ...table.flowBounds, heightPt: lastRow.yPt + lastRow.heightPt - table.flowBounds.yPt });
+  const cutPt = flowBounds.yPt + flowBounds.heightPt;
+  // A horizontal rule on the cut boundary occupies the band below it
+  // (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT, table.ts), so the border
+  // clip reaches that stroke's bottom; rules of dropped rows go.
+  const horizontal = (segment: (typeof table.borders)[number]) => segment.from.yPt === segment.to.yPt;
+  const borders = table.borders.filter((segment) => !horizontal(segment)
+    || segment.from.yPt - segment.widthPt / 2 <= cutPt + 1e-6);
+  const strokeBottomPt = borders.reduce((bottom, segment) => (horizontal(segment)
+    ? Math.max(bottom, segment.from.yPt + segment.widthPt / 2) : bottom), cutPt);
+  const borderClip = pageEndClipBounds(table.inkBounds, flowBounds);
   return Object.freeze({
     ...table,
     rows: Object.freeze(table.rows.slice(0, rowEnd)),
     flowBounds,
     inkBounds: flowBounds,
     clipBounds: flowBounds,
-    borderClipBounds: pageEndClipBounds(table.inkBounds, flowBounds),
+    borders: Object.freeze(borders),
+    borderClipBounds: Object.freeze({ ...borderClip, heightPt: Math.max(borderClip.heightPt, strokeBottomPt - borderClip.yPt) }),
     advancePt: flowBounds.heightPt,
   });
 }
