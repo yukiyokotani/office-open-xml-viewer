@@ -35424,7 +35424,9 @@ mod numbering_marker_font_tests {
             &HashMap::new(),
             TablePositioningContext::Normal,
             None,
-            StoryFlow::Fixed { breaks_end_lines: true },
+            StoryFlow::Fixed {
+                breaks_end_lines: true,
+            },
         )
         .into_iter()
         .find_map(|element| match element {
