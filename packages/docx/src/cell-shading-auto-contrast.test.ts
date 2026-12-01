@@ -225,4 +225,18 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g).toBeDefined();
     expect(g?.style).toBe('#FFFFFF');
   });
+  it('does not merge a composite run with an equal explicit fill run', async () => {
+    const composite = {
+      ...textRun('AAA', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const para = cellPara(composite);
+    para.runs = [
+      ...para.runs,
+      { type: 'text', ...textRun('BBB', { colorAuto: true, background: '7F7F7F' }) } as DocParagraph['runs'][number],
+    ];
+    const glyphs = await renderGlyphs([cell([para], null)]);
+    expect(glyphs.find((x) => x.text.includes('A'))?.style).toBe('#000000');
+    expect(glyphs.find((x) => x.text.includes('B'))?.style).toBe('#FFFFFF');
+  });
 });

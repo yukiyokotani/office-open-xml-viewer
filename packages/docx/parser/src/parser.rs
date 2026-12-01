@@ -35519,6 +35519,26 @@ mod numbering_marker_font_tests {
     }
 
     #[test]
+    fn style_paragraph_mark_fill_replaces_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="Pat"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>
+                <w:style w:type="paragraph" w:styleId="RedMark"><w:basedOn w:val="Pat"/>
+                    <w:pPr><w:rPr><w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:pPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="RedMark"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
     fn auto_fill_pattern_needs_white_paper_under_the_body() {
         let bg = |xml: &str| {
             let xml = format!(r#"<w:background xmlns:w="{ns}" {xml}/>"#, ns = W_NS);

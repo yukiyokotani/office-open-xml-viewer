@@ -1194,6 +1194,14 @@ impl StyleMap {
             apply_run(merged_run, &def.run);
             // pPr/rPr (paragraph mark run properties) also apply to runs
             apply_run_layer(merged_run, &def.para.run);
+            // Its explicit fill still replaces an inherited composite (as
+            // the fill-only cascade paints it); its own composites and
+            // clears stay out of content runs.
+            if matches!(def.para.run.background_surface, SurfaceShading::Fill(_)) {
+                merged_run
+                    .background_surface
+                    .apply(&def.para.run.background_surface);
+            }
         }
     }
 
