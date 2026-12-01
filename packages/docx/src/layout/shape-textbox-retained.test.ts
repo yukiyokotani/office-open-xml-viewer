@@ -264,4 +264,52 @@ describe('numbered text-box paragraph inside a numbered host', () => {
       && placement.role !== 'numbering-marker');
     expect(body?.bounds?.xPt).toBeGreaterThanOrEqual(0);
   });
+
+  it('breaks a child first line at its own marker-and-suffix body offset', () => {
+    // A fixed 100pt box: the host's 10pt marker geometry is not the child's;
+    // the child's 30pt marker with a nothing suffix starts its body at 30, so
+    // 90pt of breakable text must wrap within 30..100 instead of 30..120.
+    const measureContext = canvas();
+    const services = createLayoutServices({
+      section: {
+        pageWidth: 612, pageHeight: 792,
+        marginTop: 72, marginRight: 72, marginBottom: 72, marginLeft: 72,
+        headerDistance: 36, footerDistance: 36,
+        titlePage: false, evenAndOddHeaders: false,
+      },
+      body: [], headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    } as DocxDocumentModel, { measureContext });
+    const host: ParagraphLayoutContext = {
+      ...context,
+      firstIndentPt: 10,
+      numberingMarkerGeometry: {
+        bodyOffsetPt: 10, markerText: '1', markerWidthPt: 10, markerShiftPt: 0, shape: null,
+      },
+    };
+    const shape = {
+      textBlocks: [{
+        text: 'aaaa bbbb', fontSizePt: 10, alignment: 'left',
+        runs: [{ text: 'aaaa bbbb', fontSizePt: 10, fontFamily: 'serif' }],
+        numbering: { numId: 1, level: 0, format: 'decimal', text: 'ABC', indentLeft: 0, tab: 36, suff: 'nothing', jc: 'left' },
+      }],
+    } as unknown as ShapeRun;
+    const layout = acquireShapeTextBoxLayout(shape, { xPt: 0, yPt: 0, widthPt: 100, heightPt: 100 }, {
+      id: 'wide-marker-shape', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      flowDomainId: 'body', context: host,
+      measurer: { context: measureContext, fontFamilyClasses: {} },
+      environment: {
+        pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
+        pageWritingMode: 'horizontal-tb', layoutServices: services,
+      },
+    });
+    const paragraph = layout?.story.blocks[0];
+    if (paragraph?.kind !== 'paragraph') throw new Error('expected retained paragraph');
+    const body = paragraph.lines.flatMap((line) => line.placements).filter((placement) =>
+      placement.kind === 'text' && placement.role !== 'numbering-marker' && placement.text.trim() !== '');
+    expect(body[0]?.bounds?.xPt).toBe(30);
+    for (const placement of body) {
+      expect(placement.bounds!.xPt + placement.bounds!.widthPt).toBeLessThanOrEqual(100);
+    }
+  });
 });

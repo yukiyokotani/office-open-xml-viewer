@@ -119,6 +119,20 @@ describe('numbered first line beside a square-wrapped float (#1883)', () => {
     expect(line.bodyEnd).toBe(612 - 234);
   });
 
+  it('keeps a moved nothing-suffix first line\'s wrap bounds at the float edge', () => {
+    // Start 54, hanging 36: the body enters the hanging region, but a float
+    // already moved the marker to the 207pt wrap edge, so the first line's
+    // wrap bounds (paragraph shading) start there, not 26pt inside the float.
+    const model = parsedFixture(bytes('<w:ind w:left="1080" w:hanging="720"/>', '', undefined, { suff: 'nothing' }));
+    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 });
+    const item = layout.pages[0]!.layers.body.filter((node) => node.kind === 'paragraph')[1]!;
+    if (item.kind !== 'paragraph') throw new Error('expected paragraph');
+    const line = item.lines[0]!;
+    const marker = line.placements.find((node) => node.kind === 'text' && node.role === 'numbering-marker');
+    expect(marker?.bounds?.xPt).toBe(207);
+    expect(line.wrapBounds?.xPt).toBe(207);
+  });
+
   it.each(['nothing', 'space'])('keeps an RTL %s-suffix marker clear of a right float', (suff) => {
     // No Word control measures right-to-left nothing/space suffixes, so these
     // keep the established path (numbering-marker.ts): the marker stays at or
