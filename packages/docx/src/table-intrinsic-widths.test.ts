@@ -708,6 +708,44 @@ describe('table intrinsic content widths', () => {
     expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([95]);
   });
 
+  it.each(['nothing', 'space'] as const)(
+    'breaks, sizes and places a right-to-left %s-suffix first line from one origin',
+    (suff) => {
+      // The right-to-left mirror of the case above: start = hanging = 36. Line
+      // breaking, AutoFit and placement must all start the first-line body
+      // at the resolved marker-and-suffix offset, so the body (y at 95) and
+      // the marker stay inside the 95pt cell.
+      const run = { ...textRun('\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\t\u05d8'), rtl: true };
+      const numbered = paragraph([run as DocParagraph['runs'][number]], {
+        bidi: true,
+        indentLeft: 36,
+        indentFirst: -36,
+        tabStops: [{ pos: 90, alignment: 'left', leader: 'none' }],
+        numbering: {
+          numId: 1, level: 0, format: 'decimal', text: '1.',
+          indentLeft: 36, tab: 36, suff, jc: 'left',
+        } as NonNullable<DocParagraph['numbering']>,
+      });
+      const document = model([table([row([cell([numbered as CellElement])])], [0], 'autofit') as BodyElement]);
+      const layout = layoutDocument(
+        document,
+        createLayoutServices(document, { measureContext: measuringContext() }),
+        { currentDateMs: 0 },
+      );
+      const retained = layout.pages[0]?.layers.body.find((node) => node.kind === 'table');
+      if (!retained || retained.kind !== 'table') throw new Error('Expected retained table');
+      const block = retained.rows[0]?.cells[0]?.blocks[0]?.layout;
+      if (!block || block.kind !== 'paragraph') throw new Error('Expected retained paragraph');
+      const line = block.lines[0]!;
+      const marker = line.placements.find((placement) => 'role' in placement
+        && placement.role === 'numbering-marker')!;
+      const cellWidthPt = retained.columnWidthsPt[0]!;
+      expect(cellWidthPt).toBe(95);
+      expect(line.bounds.xPt).toBeGreaterThanOrEqual(0);
+      expect(marker.bounds!.xPt + marker.bounds!.widthPt).toBeLessThanOrEqual(cellWidthPt);
+    },
+  );
+
   it('uses a fixed nested table as an outer minimum-content atom', () => {
     const nested = table([row([cell([])])], [80], 'fixed');
     const source = table([row([cell([nested as CellElement])])], [0]);

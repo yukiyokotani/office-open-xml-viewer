@@ -79,9 +79,15 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
     && (numbering.text !== '' || numbering.picBulletImagePath != null);
+  // Placement always starts the first-line body at the resolved offset, so
+  // line breaking and AutoFit sizing must use it too, in either direction.
+  // A right-to-left tab suffix without a hanging indent keeps the authored
+  // first indent (its established path); nothing and space suffixes have no
+  // stop to resolve, and their body follows the marker (§17.9.28).
   const usesResolvedBodyOffset = hasMarker
     && (!context.baseRtl
-      || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
+      || (numbering?.suff || 'tab') !== 'tab'
+      || input.authoredFirstIndentPt < 0);
   if (!numbering || !markerInput || !service || !usesResolvedBodyOffset) return context;
   const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {
     authoredFirstIndentPt: input.authoredFirstIndentPt,
