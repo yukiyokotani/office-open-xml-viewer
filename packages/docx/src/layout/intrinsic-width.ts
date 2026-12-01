@@ -915,7 +915,13 @@ export function measureParagraphIntrinsicWidths(
   }
   let minimumAtomPt = minimumTextAtomWidthPt(segments, context, measurer);
   let tabOrdinal = 0;
-  for (const line of lines) {
+  // A tab constraint spans from the start of the line that owns it, so it is
+  // kept in paragraph coordinates instead of joining the line-independent
+  // atoms: a first-line body inside the hanging region (§17.9.28 nothing or
+  // space suffix) must not be measured again from the continuation indent.
+  let tabRightPt = 0;
+  lines.forEach((line, lineIndex) => {
+    const lineStartPt = logicalLineInterval(line, lineIndex, context).startPt;
     let penPt = 0;
     const lineWidthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
     // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is indivisible, so its whole
@@ -935,8 +941,9 @@ export function measureParagraphIntrinsicWidths(
         minimumAtomPt = Math.max(minimumAtomPt, segment.measuredWidth);
       } else if ('isTab' in segment) {
         const glueWidthPt = glueWidthsPt[tabOrdinal++];
-        minimumAtomPt = Math.max(
-          minimumAtomPt,
+        tabRightPt = Math.max(
+          tabRightPt,
+          lineStartPt + (
           // Within WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope a leading
           // (left/start, either direction) stop needs the room up to its stop
           // plus the word glued to it. Outside it the earlier minimum stays:
@@ -945,11 +952,11 @@ export function measureParagraphIntrinsicWidths(
           glueWidthPt !== undefined && segment.resolvedAlignment !== undefined
             && tabAlignmentRole(segment.resolvedAlignment) === 'leading'
             ? penPt + glueWidthPt
-            : !context.baseRtl && segment.resolvedAlignment === 'left' ? penPt : lineWidthPt,
+            : !context.baseRtl && segment.resolvedAlignment === 'left' ? penPt : lineWidthPt),
         );
       }
     }
-  }
+  });
   const leadingIndentPt = context.baseRtl
     ? context.physicalIndentRightPt
     : context.physicalIndentLeftPt;
@@ -991,7 +998,7 @@ export function measureParagraphIntrinsicWidths(
   let minRightPt = Math.max(0, continuationStartPt + minimumAtomPt);
   const firstStartPt = leadingIndentPt + context.firstIndentPt;
   minLeftPt = Math.min(minLeftPt, firstStartPt);
-  minRightPt = Math.max(minRightPt, firstStartPt + minimumAtomPt);
+  minRightPt = Math.max(minRightPt, firstStartPt + minimumAtomPt, tabRightPt);
   if (markerInterval) {
     minLeftPt = Math.min(minLeftPt, markerInterval.startPt);
     minRightPt = Math.max(minRightPt, markerInterval.endPt);

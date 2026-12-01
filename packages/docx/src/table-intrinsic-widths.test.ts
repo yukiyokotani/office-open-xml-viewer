@@ -689,6 +689,25 @@ describe('table intrinsic content widths', () => {
     expect(resolveColumnWidths(source, 200, columnState(measuringContext()))).toEqual([77]);
   });
 
+  it('measures a tab constraint from the start of the line that owns it', () => {
+    // left = hanging = 36: the "1." marker (10pt) sits at the margin and a
+    // nothing suffix starts the first-line body at 10pt (§17.9.28). The tab
+    // reaches the 90pt stop and y ends at 95pt; the 36pt continuation indent
+    // must not be added to that first-line span.
+    const numbered = paragraph([textRun('xxxxxx\ty')], {
+      indentLeft: 36,
+      indentFirst: -36,
+      tabStops: [{ pos: 90, alignment: 'left', leader: 'none' }],
+      numbering: {
+        numId: 1, level: 0, format: 'decimal', text: '1.',
+        indentLeft: 36, tab: 36, suff: 'nothing', jc: 'left',
+      } as NonNullable<DocParagraph['numbering']>,
+    });
+    const source = table([row([cell([numbered as CellElement])])], [0]);
+
+    expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([95]);
+  });
+
   it('uses a fixed nested table as an outer minimum-content atom', () => {
     const nested = table([row([cell([])])], [80], 'fixed');
     const source = table([row([cell([nested as CellElement])])], [0]);
