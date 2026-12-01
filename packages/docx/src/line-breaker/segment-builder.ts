@@ -1,4 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
+import { storyBreakEndsLine } from '../layout/line-compatibility.js';
 import { rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
@@ -2824,12 +2825,15 @@ function appendRunsToSegments(
         unavailableResourceKind: run.resourceKind,
       });
     } else if (run.type === 'break') {
-      if (run.breakType === 'line') {
+      // Body page and column breaks are hoisted by the parser before layout, so
+      // one that reaches a paragraph here sits inside a story or container that
+      // cannot start a page or column; it still ends the line
+      // (WORD_STORY_BREAK_LINE_ADVANCE).
+      if (run.breakType === 'line' || storyBreakEndsLine(run.breakType)) {
         // Determine font size for the line break height from surrounding text runs
         const fontSize = findNearbyFontSize(runs, runs.indexOf(run));
         segs.push({ lineBreak: true, fontSize, measuredWidth: 0 });
       }
-      // page/column breaks handled at the document level (splitPages)
     } else if (run.type === 'field') {
       const f = run as unknown as FieldRun & { type: 'field' };
       const text = resolveFieldText(f, environment);

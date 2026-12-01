@@ -6,6 +6,24 @@ import type { OpenTypeLineMetrics, ResolvedFontMetric } from '@silurus/ooxml-cor
 import type { LineSpacing, TabStop } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 
+export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
+  id: 'word-story-break-line-advance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-086-story-breaks',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 defines page and column breaks for the main document flow and does not say what one does inside a header, footer or note, and [MS-OI29500] has no note on br. Word adds no page or column for such a break but ends the line at it, as a textWrapping break does. Evidence: public corpus specimen docx-086 (issue #2274), Word for Windows and Word for Mac PDF exports, both pages: the header paragraph "Header text" + page break + column break, with exact 12pt lines, puts the next paragraph 36pt (three lines) below the first baseline, and the footnote "Note text" + page break + column break + "and after the breaks" puts its second text line 24pt (two single lines) below the first, the same advances as two textWrapping breaks. The footer text is not in either PDF, so the footer is unmeasured. The empty line takes its height from the neighbouring text, as for a textWrapping break. Unmeasured: page and column breaks inside table cells and text boxes, which reach layout the same way and are treated alike.',
+});
+
+/** WORD_STORY_BREAK_LINE_ADVANCE: a page or column break that reaches line
+ *  layout (one inside a story; body breaks are hoisted) ends the line. */
+export function storyBreakEndsLine(breakType: 'line' | 'page' | 'column'): boolean {
+  return breakType === 'page' || breakType === 'column';
+}
+
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({
   id: 'word-section-note-numbering',
   evidence: {

@@ -15,9 +15,10 @@ import type { DocxDocumentModel } from './types.js';
 // region, so a page or column break (§17.18.4), a paragraph sectPr (§17.6.18)
 // or a Cover Pages building block (§17.5.2) in it can start no page or column.
 // Through the real parser, such a story must lay out, on one page, exactly as
-// the same story with the construct reduced to an ignored lastRenderedPageBreak
-// hint (§17.3.3.13) or removed: the library policy (StoryFlow in the parser),
-// matching how a page or column break in a table cell or text box is treated.
+// the same story with a page or column break replaced by a textWrapping break
+// (Word ends the line there: WORD_STORY_BREAK_LINE_ADVANCE, docx-086 Word PDFs),
+// and a sectPr or Cover Pages block removed (StoryFlow in the parser). A page or
+// column break in a table cell or text box is treated alike.
 // Synthetic linear metrics are a test measurement service only.
 
 beforeAll(async () => {
@@ -144,6 +145,7 @@ function observed(result: DocumentLayout) {
 
 const p = (runs: string, props = '') => `<w:p><w:pPr>${exact24}${props}</w:pPr><w:r>${runs}</w:r></w:p>`;
 const HINT = '<w:lastRenderedPageBreak/>';
+const LINE = '<w:br/>';
 const field = (result: string) => '<w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> QUOTE "Q" </w:instrText>'
   + `<w:fldChar w:fldCharType="separate"/>${result}<w:fldChar w:fldCharType="end"/>`;
 const cover = (content: string) => '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Cover Pages"/>'
@@ -154,16 +156,16 @@ const CONSTRUCTS: ReadonlyArray<readonly [string, string, string]> = [
   ...(['page', 'column'] as const).flatMap((type) => {
     const br = `<w:br w:type="${type}"/>`;
     return [
-      [`${type} break inside a paragraph`, p(`<w:t>X1</w:t>${br}<w:t>X2</w:t>`), p(`<w:t>X1</w:t>${HINT}<w:t>X2</w:t>`)],
-      [`${type} break as the only run`, p(br), p(HINT)],
+      [`${type} break inside a paragraph`, p(`<w:t>X1</w:t>${br}<w:t>X2</w:t>`), p(`<w:t>X1</w:t>${HINT}${LINE}<w:t>X2</w:t>`)],
+      [`${type} break as the only run`, p(br), p(LINE)],
     ] as const;
   }),
-  ['page break opening a paragraph', p('<w:br w:type="page"/><w:t>X2</w:t>'), p(`${HINT}<w:t>X2</w:t>`)],
-  ['page break ending a paragraph', p('<w:t>X1</w:t><w:br w:type="page"/>'), p(`<w:t>X1</w:t>${HINT}`)],
+  ['page break opening a paragraph', p('<w:br w:type="page"/><w:t>X2</w:t>'), p(`${LINE}<w:t>X2</w:t>`)],
+  ['page break ending a paragraph', p('<w:t>X1</w:t><w:br w:type="page"/>'), p(`<w:t>X1</w:t>${LINE}`)],
   // A complex field (§17.16.18) around both a hint and a break: removing them
   // must keep the field boundaries on the retained runs.
   ['page break inside a field result', p(`${field(`<w:t>X1</w:t>${HINT}<w:br w:type="page"/><w:t>X2</w:t>`)}`),
-    p(field(`<w:t>X1</w:t>${HINT}<w:t>X2</w:t>`))],
+    p(field(`<w:t>X1</w:t>${HINT}${LINE}<w:t>X2</w:t>`))],
   ['paragraph sectPr', p('<w:t>X1</w:t>', '<w:sectPr><w:type w:val="continuous"/></w:sectPr>'), p('<w:t>X1</w:t>')],
   ['Cover Pages block', cover(p('<w:t>X1</w:t>')), p('<w:t>X1</w:t>')],
 ];

@@ -6,10 +6,10 @@ import { p, r } from '../lib/wml.mjs';
 // Breaks inside header, footer and note stories (issue #2274). Each story
 // holds <w:br w:type="page"/> and <w:br w:type="column"/>; the header also has
 // a paragraph carrying an empty <w:pPr><w:sectPr/></w:pPr>. The body opens with
-// a w:sdt whose w:docPartGallery is "Cover Pages". Breaks inside stories are
-// ignored, so the document keeps its authored two pages: the cover (sdt) on
-// page 1, then (page break before the furniture) body text with a footnote on
-// page 2. The header has two exact 12 pt lines and fits its band.
+// a w:sdt whose w:docPartGallery is "Cover Pages". Breaks inside stories start
+// no page or column but end the line, as in Word's PDFs, so the document keeps
+// its authored two pages: the cover (sdt) on page 1, then (page break before
+// the furniture) body text with a footnote on page 2.
 const PAGE = '<w:r><w:br w:type="page"/></w:r>';
 const COLUMN = '<w:r><w:br w:type="column"/></w:r>';
 const NOTE_REF = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>';
