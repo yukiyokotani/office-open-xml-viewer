@@ -4361,9 +4361,13 @@ function planMeasuredLines(
     // An exclusion takes part in the strip's window when it meets the
     // strip's band along both axes, as the wrap solver decides
     // (float-wrap.ts lineWindowAtY): one outside the paragraph's inline
-    // band narrows nothing.
-    const inlineStartPt = paragraphXPt;
-    const inlineEndPt = paragraphXPt + availableWidthPt;
+    // band narrows nothing. The solver widens a first line's band by its
+    // hanging indent (pass-operations.ts placeLineWindow); widen it here by
+    // the same amount on both sides, so a drawing inside the hanging region
+    // keeps the strip float-conditioned (the origin/main baseline).
+    const hangingPt = Math.min(0, context.firstIndentPt);
+    const inlineStartPt = paragraphXPt + hangingPt;
+    const inlineEndPt = paragraphXPt + availableWidthPt - hangingPt;
     for (const exclusion of uprightTableWrapExclusions) {
       if (exclusion.bandStartInclusive === true) continue;
       const { xPt, yPt, widthPt, heightPt } = exclusion.bounds;

@@ -95,3 +95,32 @@ it.each([
     expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(19.2, 6);
   }
 });
+
+it('counts a drawing inside a first line\'s hanging region as meeting that strip', () => {
+  // As above, but the anchoring paragraph hangs its first line by 80 pt and
+  // the rectangle (480, 100) lies inside that widened first-line band: the
+  // wrap solver moves the line's inline start for it, so the strip is
+  // float-conditioned and keeps origin/main's exact-line axis (12 pt).
+  const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const spacing = '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/>';
+  const para = (text: string, ind = '', extra = '') =>
+    `<w:p><w:pPr>${spacing}${ind}</w:pPr><w:r><w:t>${text}</w:t></w:r>${extra}</w:p>`;
+  const body = para('あいうえお') + T
+    + para('かきくけこ', '<w:ind w:left="1600" w:hanging="1600"/>', anchoredRectangle(480, 100, 30, 25))
+    + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+    + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
+    + '<w:textDirection w:val="tbRl"/></w:sectPr>';
+  const pages = pagesOf(storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+      + '</Relationships>'],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}</w:body></w:document>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode"`
+      + ' w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>'],
+  ]));
+  const strips = stripsOf(pages[0]!);
+  expect(strips).toHaveLength(2);
+  const anchored = strips[1]!;
+  expect(anchored.baselinePt - anchored.bounds.yPt).toBeCloseTo(12, 6);
+});
