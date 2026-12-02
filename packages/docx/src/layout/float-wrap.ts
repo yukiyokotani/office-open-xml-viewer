@@ -237,6 +237,19 @@ export interface FloatWrapPreparationDiagnostics {
 
 const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, readonly number[]>>();
 
+/** Whether any rectangle bounds its gaps with a least width
+ * (FloatRect.leastBoundedGapPt): only then do objects outside the
+ * paragraph's band take part in a line window. Read once per preparation. */
+const leastGapPreparations = new WeakMap<PreparedFloatWrap, boolean>();
+function hasLeastBoundedGap(prepared: PreparedFloatWrap): boolean {
+  let known = leastGapPreparations.get(prepared);
+  if (known === undefined) {
+    known = prepared.floats.some(({ rect }) => (rect.leastBoundedGapPt ?? 0) > 0);
+    leastGapPreparations.set(prepared, known);
+  }
+  return known;
+}
+
 interface CompiledPolygonMemo {
   readonly kind: 'tight' | 'through';
   readonly xLeftPt: number;
@@ -924,7 +937,9 @@ function lineWindowAtY(
     // An object of the column outside the paragraph's indented band still
     // bounds the gap the band lies in: it counts where a least width
     // (FloatRect.leastBoundedGapPt) is measured on that whole gap.
-    if (outsideBand && !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) continue;
+    // Without such a width nothing outside the band can change the window.
+    if (outsideBand && (!hasLeastBoundedGap(prepared)
+      || !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt))) continue;
     const intervals = edge === null
       ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference, outsideBand)
       : floatBlockedIntervals(

@@ -60,16 +60,20 @@ it('keeps the exact line axis of the strips that flow around an upright table', 
   }
 });
 
-it('decides the axis of each strip by the exclusions that meet it', () => {
+it.each([
+  ['far along the block axis', anchoredRectangle(55, 700, 25, 25)],
+  ['outside the text band along the inline axis', anchoredRectangle(480, 10, 30, 25)],
+] as const)('decides the axis of each strip by the exclusions that meet it: a drawing %s', (_where, drawing) => {
   // tbRl, exact 24 pt lines, compatibility mode 15: a paragraph, a table and
-  // a paragraph that anchors a square-wrapped 25 x 25 pt rectangle far along
-  // the block axis (page position 55, 700). The rectangle meets neither
-  // strip, so both keep the four-fifths axis; only a strip whose band a
-  // drawing meets is float-conditioned.
+  // a paragraph that anchors a square-wrapped rectangle: far along the block
+  // axis (page position 55, 700), or in the strips' block range but above
+  // the text band (it ends at physical y 35; the band starts at 60). The
+  // rectangle meets neither strip's band, so both keep the four-fifths
+  // axis; only a strip whose band a drawing meets is float-conditioned.
   const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const exact = '<w:pPr><w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>';
   const para = (text: string, extra = '') => `<w:p>${exact}<w:r><w:t>${text}</w:t></w:r>${extra}</w:p>`;
-  const body = para('あいうえお') + T + para('かきくけこ', anchoredRectangle(55, 700, 25, 25))
+  const body = para('あいうえお') + T + para('かきくけこ', drawing)
     + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
     + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
     + '<w:textDirection w:val="tbRl"/></w:sectPr>';

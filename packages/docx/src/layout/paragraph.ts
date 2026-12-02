@@ -4358,9 +4358,16 @@ function planMeasuredLines(
     if (!uprightTableWrapExclusions || raw.topY === undefined) return false;
     const topPt = raw.topY;
     const bottomPt = topPt + (context.lineSpacing?.rule === 'exact' ? context.lineSpacing.value : raw.height);
+    // An exclusion takes part in the strip's window when it meets the
+    // strip's band along both axes, as the wrap solver decides
+    // (float-wrap.ts lineWindowAtY): one outside the paragraph's inline
+    // band narrows nothing.
+    const inlineStartPt = paragraphXPt;
+    const inlineEndPt = paragraphXPt + availableWidthPt;
     for (const exclusion of uprightTableWrapExclusions) {
       if (exclusion.bandStartInclusive === true) continue;
-      if (exclusion.bounds.yPt < bottomPt && exclusion.bounds.yPt + exclusion.bounds.heightPt > topPt) return false;
+      const { xPt, yPt, widthPt, heightPt } = exclusion.bounds;
+      if (yPt < bottomPt && yPt + heightPt > topPt && xPt < inlineEndPt && xPt + widthPt > inlineStartPt) return false;
     }
     return true;
   };
