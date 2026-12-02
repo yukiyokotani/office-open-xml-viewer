@@ -8,9 +8,9 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // Footnote admission beside body content that already fills its region:
-// an oversized indivisible table in a vertical section, a zero-advance
-// cell-owner frame row after it, and a note band that exactly fills the space
-// below its reference line. Each used to end layout with an exception.
+// an oversized indivisible table in a vertical section, a frame row in it,
+// and a note band that exactly fills the space below its reference line.
+// Each used to end layout with an exception.
 
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -83,7 +83,7 @@ it('overflows a fresh page with a vertical-section table larger than any page', 
   expect(pages.length).toBeGreaterThanOrEqual(2);
 });
 
-it('moves a zero-advance frame row whose note cannot fit beside an overflowed table', () => {
+it('keeps a frame row and its note in the overflowed table it belongs to', () => {
   const frame = '<w:framePr w:w="2126" w:h="2126" w:hRule="exact" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="3826" w:y="5934"/>';
   const pages = layout(
     `${para('Before')}${wideTable([
@@ -93,12 +93,14 @@ it('moves a zero-advance frame row whose note cannot fit beside an overflowed ta
     ])}${para('After')}${tbRl}`,
     `${note(1, 2)}${note(2, 2)}`,
   );
-  // Each note prints once. Note 2's frame row moved to the next page with it:
-  // the overflowed first row left no room beside it for that note.
+  // The table starts its page and cannot move, and its frame row stays in
+  // it (`word-vertical-section-cell-frame-stays-in-cell`): both notes start on
+  // that page, in reference order, and what the page's note area cannot
+  // hold of them continues on the next page.
   const bands = notesByPage(pages);
-  expect(bands.flat()).toEqual(['1', '2']);
-  expect(bands.findIndex((ids) => ids.includes('2')))
-    .toBeGreaterThan(bands.findIndex((ids) => ids.includes('1')));
+  const tablePage = bands.findIndex((ids) => ids.length > 0);
+  expect(bands[tablePage]).toEqual(['1', '2']);
+  expect(bands.slice(tablePage + 1).flat()).toEqual(['1', '2']);
 });
 
 it('admits a continued note band that exactly fills the space below its reference', () => {

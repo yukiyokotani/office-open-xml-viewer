@@ -683,11 +683,12 @@ export function acquireRetainedTable<State>(
   // context (tableRowsElectCarriers, WORD_CELL_OWNER_ROW_CONTEXT: body,
   // header and footer roots) and only when the table's effective §17.4.57
   // positioning is null — lexical tblpPr presence does not decide
-  // (`word-effective-floating-table-positioning`). The paginated body, its
-  // vertical upright placement (body-table-measurement.ts) and header/footer
-  // story roots (production-body-layout.ts) consume the run projection.
-  // Nested tables (the default owner) and text box and note roots elect
-  // nothing: their framePr stays an ordinary cell-paragraph fact.
+  // (`word-effective-floating-table-positioning`). The paginated body and
+  // header/footer story roots (production-body-layout.ts) consume the run
+  // projection. Nested tables (the default owner), text box and note roots
+  // and the upright block tables of vertical sections
+  // (`word-vertical-section-cell-frame-stays-in-cell`) elect nothing: their
+  // framePr stays an ordinary cell-paragraph fact.
   const electsOwnerRuns = format.positioning === null && tableRowsElectCarriers(owner);
   const bidiVisual = table.bidiVisual === true;
   const tableIndentPt = member.tableIndentPt;
