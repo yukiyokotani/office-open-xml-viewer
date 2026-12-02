@@ -62,6 +62,7 @@ interface DocxArchiveConstructor {
     maxArchiveEntryBytes?: bigint | null,
     maxTotalInflatedBytes?: bigint | null,
     maxArchiveEntries?: bigint | null,
+    internalLimitScale?: number | null,
   ): DocxNodeArchive;
 }
 
@@ -79,6 +80,7 @@ export type DocxNodePullTransport = InProcessPullTransport<
   PullSessionResponse<ArrayBuffer, number>
 >;
 export type DocxNodePullOptions = Readonly<{
+  internalLimitScale?: number;
   signal?: AbortSignal;
   onUsage: (usage: OoxmlResourceUsageSnapshot) => void;
 }>;
@@ -86,6 +88,7 @@ export type DocxNodePullOptions = Readonly<{
 export interface AcquiredDocxNodeDocument<TResult> {
   readonly archive: DocxNodeSessionArchive;
   readonly result: TResult;
+  readonly internalLimitScale: number;
   readonly usage: OoxmlResourceUsageSnapshot | undefined;
   readonly metrics: OoxmlResourceMetricsSession;
   closeArchive(): void;
@@ -118,10 +121,10 @@ export async function acquireDocxNodeDocument<TResult>(
   let transport: DocxNodePullTransport | undefined;
   try {
     throwIfAborted(options.signal, ABORT_MESSAGE);
-    const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(resourceOptions.policy);
+    const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(resourceOptions.policy);
     const Archive = (docxWasm as unknown as { DocxArchive: DocxArchiveConstructor }).DocxArchive;
     handle = await formatRuntime(wasmModule).open(
-      () => new Archive(bytes, maxEntry, maxTotal, maxEntries),
+      () => new Archive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale),
       {
         signal: options.signal,
         abortError: () => createAbortError(ABORT_MESSAGE),
@@ -133,13 +136,14 @@ export async function acquireDocxNodeDocument<TResult>(
     metrics.checkpoint('container ready');
     pull = new DocumentPullWorker(() => archive);
     const identity = { sessionId: 1, operationId: 1, generation: 1 } as const;
-    pull.open(identity);
+    pull.open(identity, internalLimitScale);
     transport = new InProcessPullTransport(
       (command, respond) => pull?.dispatch(command as PullSessionCommand<number>, respond),
       () => undefined,
     );
     let usage: OoxmlResourceUsageSnapshot | undefined;
     const result = await consume(transport, identity, {
+      internalLimitScale,
       signal: options.signal,
       onUsage: (checkpoint) => {
         usage = checkpoint;
@@ -154,6 +158,7 @@ export async function acquireDocxNodeDocument<TResult>(
     return {
       archive,
       result,
+      internalLimitScale,
       usage,
       metrics,
       closeArchive: () => handle?.close((current: DocxNodeArchive) => current.free()),

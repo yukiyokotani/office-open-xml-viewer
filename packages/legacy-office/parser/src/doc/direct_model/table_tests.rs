@@ -1503,11 +1503,13 @@ fn retained_nested_table_picture_keeps_its_single_deduplicated_resource() {
 
 #[test]
 fn large_prepared_table_properties_are_admitted_before_paragraph_and_resource_projection() {
+    // Include the shared model's inline storage in the compact picture
+    // fixture's budget while still rejecting the expanded row.
+    let budget = 34 * 1024;
     let text = "\u{1}\u{7}\u{7}\r";
     let compact_bytes = with_picture_data(&body_table_source(text), false);
     let compact =
-        super::super::direct_model(&CompoundFile::open(&compact_bytes).unwrap(), 32 * 1024)
-            .unwrap();
+        super::super::direct_model(&CompoundFile::open(&compact_bytes).unwrap(), budget).unwrap();
     assert_eq!(compact.resources.len(), 1);
 
     let source = source_with_typography(
@@ -1527,7 +1529,7 @@ fn large_prepared_table_properties_are_admitted_before_paragraph_and_resource_pr
     );
 
     assert_eq!(
-        super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 32 * 1024).unwrap_err(),
+        super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), budget).unwrap_err(),
         "OUTPUT_TOO_LARGE"
     );
 

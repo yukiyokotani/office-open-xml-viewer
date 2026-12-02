@@ -1,3 +1,4 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import {
   blockNeedsPageOrigin,
   hasPagePlacedContent,
@@ -17,7 +18,7 @@ import {
 } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
-import { paragraphAcquisitionCacheOf } from './runtime-state.js';
+import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import type { StoryPageFrames } from './story-page-frames.js';
 import { sliceParagraphLayout } from './paragraph.js';
@@ -46,12 +47,14 @@ import type {
   FloatRegistrySnapshotPt,
   FloatingTablePlacementLayout,
   FloatingTableReferenceFramesPt,
+  LayoutRect,
   LayoutServices,
   ParagraphLayout,
   ResolvedFloatingTablePlacementLayout,
   TableCellBlockInput,
   TableCellLayout,
   TableCellLayoutInput,
+  TableCellVerticalMode,
   TableLayout,
   TableLayoutInput,
   TableRowLayout,
@@ -128,6 +131,7 @@ export interface PageDependentTableBlockRequest {
   readonly ownership: TableFragmentOwnership;
   readonly page: TableFragmentPageContext;
   readonly acquired: ParagraphLayout | TableLayout;
+  readonly verticalCellMode?: TableCellVerticalMode;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -608,6 +612,7 @@ function rowForOccurrence(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
             }),
           }
         : block),
@@ -959,7 +964,7 @@ function layoutNestedWholeAt(
       step,
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1134,6 +1139,7 @@ function rowPagePlacement(
               ownership,
               page: context.page,
               acquired: block.layout,
+              ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1196,7 +1202,7 @@ function placeRowNestedContent(
       },
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value.row;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1264,7 +1270,7 @@ function resolveFinalFrameChild<R extends Readonly<{ placement: ResolvedFloating
       },
       stateOf: (pass) => JSON.stringify(pass.origin),
       // Resource guard only; exact equality determines acceptance.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value.resolution;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
@@ -1547,6 +1553,7 @@ function finalFrameRow(
             ownership,
             page: context.page,
             acquired: block.layout,
+            ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };
@@ -1594,7 +1601,7 @@ function finalFrameRow(
       stateOf: (pass) => pass.state,
       // Resource guard only; exact equality/cycle detection determines
       // correctness and no last candidate is accepted on exhaustion.
-      limit: 16,
+      limit: scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services)),
     }).value;
     return {
       row: result.candidate,
@@ -2083,8 +2090,8 @@ function partialRow(
   // admitted unit where admission charged it, or a line admitted inside the
   // band would be painted beyond the clip and lost with the cursor already
   // past it. Its cells therefore materialize without the containment
-  // intervals admission left out (no row growth, no downward offset for a
-  // drawing above the text) and from their top: a centered or bottom vAlign
+  // intervals admission left out (no downward offset for a drawing above the
+  // text; the row is floored at the band instead) and from their top: a centered or bottom vAlign
   // (§17.4.84) aligns against the over-band row. Rotated cells keep their own
   // single-fragment geometry.
   const recovered = <Cell extends TableCellLayoutInput>(cell: Cell): Cell => (
@@ -2290,6 +2297,11 @@ function materializeFragment(
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
+  // The page-end clip cuts only what overflows the page bottom. Content,
+  // fills and cell-anchored drawings keep the flow-box clip; the fragment's
+  // own border pass gets the laid-out ink horizontally and above the
+  // fragment, because materializeBorders (layout/table.ts) retains side
+  // strokes centred on the table edge and the flow-box clip would halve them.
   return Object.freeze({
     ...laidOut,
     flowBounds,
@@ -2297,6 +2309,7 @@ function materializeFragment(
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
       clipBounds: flowBounds,
+      borderClipBounds: pageEndClipBounds(laidOut.inkBounds, flowBounds),
       advancePt: clippedHeightPt,
     } : {}),
     columnWidthsPt: source.layout.columnWidthsPt,
@@ -2309,6 +2322,14 @@ function materializeFragment(
       resolvedFloatingTableCoordinateSpace: context.floatingTableRegistry.coordinateSpace,
     } : {}),
   });
+}
+
+/** Border ink bounds cut at the bottom of the page-end-clipped flow box only. */
+export function pageEndClipBounds(ink: LayoutRect, flow: LayoutRect): LayoutRect {
+  const xPt = Math.min(ink.xPt, flow.xPt);
+  const yPt = Math.min(ink.yPt, flow.yPt);
+  const rightPt = Math.max(ink.xPt + ink.widthPt, flow.xPt + flow.widthPt);
+  return { xPt, yPt, widthPt: rightPt - xPt, heightPt: flow.yPt + flow.heightPt - yPt };
 }
 
 function firstCellAnchorPastPageBand(
@@ -2368,8 +2389,8 @@ type FragmentPass = Readonly<{
   cut: ReadonlyMap<number, TableRowLayoutInput>;
 }>;
 
-/** Selection passes of one fragment; a resource guard only. */
-const FRAGMENT_TRACK_PASS_LIMIT = 16;
+/** Default budget for one table geometry convergence. */
+const TABLE_CONVERGENCE_PASS_LIMIT = 16;
 
 /**
  * The next fragment of a paginated table (library policy for the rows'
@@ -2410,6 +2431,7 @@ export function takeTableFragment(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
+  const passLimit = scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services));
   let hints: ReadonlyMap<number, FragmentPositionHint> = new Map();
   for (let pass = 1; ; pass += 1) {
     const taken = takeTableFragmentPass(source, cursor, context, hints);
@@ -2420,7 +2442,7 @@ export function takeTableFragment(
     if ([...taken.used].every(([position, key]) => position >= keys.length || keys[position] === key)) {
       return taken.result;
     }
-    if (pass >= FRAGMENT_TRACK_PASS_LIMIT) {
+    if (pass >= passLimit) {
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',
         `table fragment row tracks did not converge (${pass} passes)`,
@@ -2450,22 +2472,58 @@ export function takeTableFragment(
 // A continued note can span thousands of bands. Scan each immutable source
 // once, then test a remaining suffix in O(1); neither this weak index nor its
 // scalar arrays retain an expired acquisition. Ordinary table pagination keeps
-// its established arithmetic/selection path.
+// its established arithmetic/selection path (retainedRemainderFitsWithin).
 const noteSourceMetrics = new WeakMap<RetainedTableAcquisition, {
   needsOrigins: boolean; suffixHeights: Float64Array;
 }>();
 function noteMetrics(source: RetainedTableAcquisition, chargeWork?: (units: number) => void) {
   let metrics = noteSourceMetrics.get(source);
   if (!metrics) {
-    const suffixHeights = new Float64Array(source.layout.rows.length + 1);
-    for (let i = source.layout.rows.length - 1; i >= 0; i--) {
-      chargeWork?.(1);
-      suffixHeights[i] = suffixHeights[i + 1]! + Math.max(0, source.layout.rows[i]!.heightPt);
-    }
-    metrics = { needsOrigins: needsNestedPageOrigins(source, chargeWork), suffixHeights };
+    metrics = {
+      needsOrigins: needsNestedPageOrigins(source, chargeWork),
+      suffixHeights: retainedRowSuffixHeights(source, chargeWork),
+    };
     noteSourceMetrics.set(source, metrics);
   }
   return metrics;
+}
+
+/** `suffix[i]`: the retained height of rows `i` and later. Every fragment of
+ * a continued table asks whether its remaining rows fit, so the sums are
+ * taken once per acquisition instead of once per fragment. */
+const retainedRowSuffixes = new WeakMap<RetainedTableAcquisition, Float64Array>();
+function retainedRowSuffixHeights(
+  source: RetainedTableAcquisition,
+  chargeWork?: (units: number) => void,
+): Float64Array {
+  let suffixHeights = retainedRowSuffixes.get(source);
+  if (!suffixHeights) {
+    const rows = source.layout.rows;
+    suffixHeights = new Float64Array(rows.length + 1);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      chargeWork?.(1);
+      suffixHeights[i] = suffixHeights[i + 1]! + Math.max(0, rows[i]!.heightPt);
+    }
+    retainedRowSuffixes.set(source, suffixHeights);
+  }
+  return suffixHeights;
+}
+
+/** Whether the retained rows from `rowIndex` fit `limitPt`, decided as their
+ * left-to-right sum decides it (the established arithmetic of ordinary table
+ * pagination) without summing them for every fragment: the cached suffix sum
+ * differs from that sum only by rounding, so it settles every case outside a
+ * margin far wider than that rounding, and the rows are summed only inside
+ * it. */
+function retainedRemainderFitsWithin(source: RetainedTableAcquisition, rowIndex: number, limitPt: number): boolean {
+  const suffixPt = retainedRowSuffixHeights(source)[rowIndex]!;
+  const marginPt = 1e-9 * (1 + Math.abs(suffixPt) + Math.abs(limitPt));
+  if (Math.abs(suffixPt - limitPt) > marginPt) return suffixPt <= limitPt;
+  let heightPt = 0;
+  for (let index = rowIndex; index < source.layout.rows.length; index += 1) {
+    heightPt += Math.max(0, source.layout.rows[index]!.heightPt);
+  }
+  return heightPt <= limitPt;
 }
 
 function takeTableFragmentPass(
@@ -2596,10 +2654,9 @@ function takeTableFragmentPass(
   const retainedRemainderFits = cursor.rowFragmentIndex === 0
     && cursor.cells.length === 0
     && !(metrics ? metrics.needsOrigins : needsNestedPageOrigins(source))
-    && (metrics ? metrics.suffixHeights[cursor.rowIndex]!
-      : source.layout.rows.slice(cursor.rowIndex)
-        .reduce((heightPt, row) => heightPt + Math.max(0, row.heightPt), 0))
-      <= availablePt + EPSILON_PT;
+    && (metrics
+      ? metrics.suffixHeights[cursor.rowIndex]! <= availablePt + EPSILON_PT
+      : retainedRemainderFitsWithin(source, cursor.rowIndex, availablePt + EPSILON_PT));
   let followsCompletedPartialRow = false;
   while (rowIndex < source.input.rows.length) {
     const ownership: TableFragmentOwnership = 'source';

@@ -95,6 +95,16 @@ describe('retained table pass memo key', () => {
     expect(retainedTablePassKey(other, 3, 468)).toBe(key);
   });
 
+  it('reuses anchor-free acquisitions across enclosing story columns', () => {
+    const base = state({ storyColumnFrame: { xPt: 72, widthPt: 225 } });
+    const key = retainedTablePassKey(base, 3, 100);
+    expect(key).toBeDefined();
+    expect(retainedTablePassKey({
+      ...base,
+      storyColumnFrame: { xPt: 315, widthPt: 225 },
+    }, 3, 100)).toBe(key);
+  });
+
   it('differs for any location, page, field or document-object difference', () => {
     const base = state();
     const key = retainedTablePassKey(base, 3, 468);

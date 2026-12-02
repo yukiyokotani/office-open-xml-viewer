@@ -20,7 +20,7 @@ import {
 } from '../layout.js';
 
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { formatCategoryLabel } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
@@ -43,7 +43,7 @@ import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from '../shared/data-labels.js';
-import { chartCategories } from '../category-spacing.js';
+import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker } from '../shared/markers.js';
@@ -78,6 +78,7 @@ export function renderStockChart(
 ): void {
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length;
   if (n === 0) return;
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
@@ -186,7 +187,8 @@ export function renderStockChart(
     let maxLabelWidth = 0;
     for (const value of secScale.majorLines) {
       maxLabelWidth = Math.max(maxLabelWidth, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(
-        value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, sec.formatDivisors,
+        value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec),
+        chart.regionalFormat,
       )));
     }
     secLabelBandW = maxLabelWidth + 18;
@@ -246,7 +248,8 @@ export function renderStockChart(
     sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? authoredExtraLinesHeight(
         secScale.majorLines.map(value => formatAxisTickWithUnits(
-          value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, sec.formatDivisors,
+          value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec),
+          chart.regionalFormat,
         )),
         axisLabelLineHeightPx(secFontPx),
       )
@@ -288,9 +291,9 @@ export function renderStockChart(
     const labelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labels = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
       ? dateAxisPlan.majorTicks.map(tick =>
-        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors))
+        formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) =>
-        formatCategoryLabel((cats[index * labelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors));
+        formatCategoryLabel((cats[index * labelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
     const manualInner = chart.plotAreaManualLayout?.layoutTarget === 'inner' &&
       chart.plotAreaManualLayout.w != null && chart.plotAreaManualLayout.h != null;
     const categoryLabelExtraH = authoredExtraLinesHeight(
@@ -703,6 +706,9 @@ export function renderStockChart(
         chart, value, isSecondarySeries(stockSeries) ? secScale?.max ?? plan.max : plan.max,
       ),
       shapeRotationDeg,
+      undefined,
+      selectedCategoriesNumeric(chart, cats, catsNumeric, stockSeries),
+      chart.regionalFormat,
     );
   }
 
@@ -724,14 +730,14 @@ export function renderStockChart(
     const rotRad = catLabelRotationRad(chart);
     const labelEntries = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
       ? dateAxisPlan.majorTicks.map(tick => ({
-        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+        label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         x: px0 + tick.fraction * pw,
         categoryIndex: -1,
       }))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
         const ci = index * labelInterval;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chart.catAxisFormatDivisors),
+          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat),
           x: toX(ci),
           categoryIndex: ci,
         };

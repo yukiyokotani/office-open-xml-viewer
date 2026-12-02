@@ -40,6 +40,7 @@ import {
   type SvgBlobDecoder,
   type ImageResourceOptions,
   chartImageFillKey,
+  ensureClassicChartRenderer,
   chartImageFillNeedsRenderedSize,
   chartFillRenderedSizeKey,
   collectChartFillRenderedSizes,
@@ -467,6 +468,7 @@ export async function prefetchImages(
     threeD?: ChartThreeDRenderer;
     regionMap?: ChartRegionMapRenderer;
     chartEx?: ChartExRenderer;
+    regionalFormat?: string;
     /** The canvas realm's loaded font sources (chart text substitutions). */
     fontSources?: import('./types.js').XlsxLoadedFontSources;
   },
@@ -700,7 +702,7 @@ export async function prefetchImages(
         // The same substituted model the paint pass draws (renderCharts).
         withChartFontSubstitutions(descriptor.chart.chart, chartFontSubstitutions(opts?.fontSources)),
         { x: 0, y: 0, w: descriptor.displayWidth / scale, h: descriptor.displayHeight / scale },
-        PT_TO_PX, 0, opts?.threeD, opts?.regionMap, opts?.chartEx, resolved,
+        PT_TO_PX, 0, opts?.threeD, opts?.regionMap, opts?.chartEx, resolved, opts?.regionalFormat,
       )) {
         if (!admittedChartFills.has(chartImageFillKey(fill))) continue;
         const key = chartFillRenderedSizeKey(fill, undefined, occurrence);
@@ -880,6 +882,7 @@ export async function prefetchImages(
 }
 
 export interface RenderDeps {
+  regionalFormat?: string;
   cjkFallback?: CjkLang;
   ws: Worksheet;
   styles: ParsedWorkbook['styles'];
@@ -900,6 +903,7 @@ export function worksheetWithAutoRowHeights(
   source: Worksheet,
   styles: ParsedWorkbook['styles'],
   cjkFallback?: CjkLang,
+  regionalFormat?: string,
 ): Worksheet {
   if (hasPreparedAutoRowHeights(source)) return source;
   const sourceGeometry = getGridGeometryForWorksheet(source);
@@ -926,7 +930,7 @@ export function worksheetWithAutoRowHeights(
   // so worker/direct auto-fit wraps at the exact same column pixels.
   const mdw = sourceGeometry.maximumDigitWidth;
   GridGeometry.forWorksheet(projection, mdw);
-  applyAutoRowHeights(ctx, projection, styles, cjkFallback);
+  applyAutoRowHeights(ctx, projection, styles, cjkFallback, regionalFormat);
   // applyAutoRowHeights invalidates geometry after deriving row sizes; seed the
   // rebuilt row axis with the same authoritative MDW rather than remeasuring in
   // another Canvas realm.
@@ -952,6 +956,13 @@ export async function renderWorksheetViewport(
   opts: RenderViewportOptions = {},
   svgDecoder?: SvgBlobDecoder,
 ): Promise<void> {
+  // A sheet with a chart waits for the lazily loaded chart renderer before
+  // anything below plans or paints the chart (core classic-chart-runtime);
+  // the commit guard drops a frame a newer one superseded meanwhile.
+  if ((deps.ws.charts?.length ?? 0) > 0) {
+    const chartRenderer = ensureClassicChartRenderer();
+    if (chartRenderer) await chartRenderer;
+  }
   const paint = () => renderWorksheetViewportLeased(deps, target, viewport, opts, svgDecoder);
   const hasDecodedImages = !deps.ws.isDialogSheet && (
     (deps.ws.images?.length ?? 0) > 0
@@ -993,7 +1004,7 @@ async function renderWorksheetViewportLeased(
   pinXlsxGridGeometry(deps.ws, opts.authoritativeMdw);
   const ws = deps.ws.isDialogSheet
     ? deps.ws
-    : worksheetWithAutoRowHeights(measurementCtx, deps.ws, styles, deps.cjkFallback);
+    : worksheetWithAutoRowHeights(measurementCtx, deps.ws, styles, deps.cjkFallback, deps.regionalFormat);
   const rawW = isHTMLCanvas(target) ? (target.clientWidth || 800) : target.width;
   const rawH = isHTMLCanvas(target) ? (target.clientHeight || 600) : target.height;
   const width = opts.width ?? rawW;
@@ -1033,6 +1044,7 @@ async function renderWorksheetViewportLeased(
       threeD: deps.threeD,
       regionMap: deps.regionMap,
       chartEx: deps.chartEx,
+      regionalFormat: deps.regionalFormat,
       fontSources: opts.fontSources,
     });
   }
@@ -1124,6 +1136,7 @@ async function renderWorksheetViewportLeased(
     threeD: deps.threeD,
     regionMap: deps.regionMap,
     chartEx: deps.chartEx,
+    regionalFormat: deps.regionalFormat,
   }, deps.cjkFallback);
 }
 

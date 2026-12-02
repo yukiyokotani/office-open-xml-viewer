@@ -189,7 +189,10 @@ function production(state, table, para, group) {
       + '  font: string;\n'
       + '  letterSpacing: string;\n'
       + '  fontKerning: unknown;\n'
+      + '  lang?: string;\n'
       + '  measureText(text: string): unknown;\n'
+      + '  saveFont?(): unknown;\n'
+      + '  restoreFont?(state: unknown): void;\n'
       + '}\n'
       + 'export interface VerticalGlyphMeasurementService {\n'
       + '  fingerprint: string;\n'
@@ -447,19 +450,19 @@ test('layout acquisition contexts reject paint capabilities', () => {
   for (const [label, source, detail] of [
     [
       'unlisted member',
-      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown; fillRect(): void }\n'
+      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void; fillRect(): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n',
       'fillRect',
     ],
     [
       'heritage clause',
-      'export interface MeasurementTextContext extends CanvasRenderingContext2D { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown }\n'
+      'export interface MeasurementTextContext extends CanvasRenderingContext2D { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n',
       'heritage',
     ],
     [
       'extra declaration',
-      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown }\n'
+      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n'
         + 'export interface PaintEscape { fillRect(): void }\n',
       'PaintEscape',

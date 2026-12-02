@@ -323,7 +323,10 @@ fn background_drawing_story(
         context.rel_map,
         context.theme,
         &HashMap::new(),
-        StoryFlow::Fixed,
+        StoryFlow::Fixed {
+            breaks_end_lines: false,
+        },
+        Vec::new(),
     );
     commit_story_diagnostics(local_diagnostics, diagnostics);
     body

@@ -1,4 +1,5 @@
 import { adjustForWidowOrphan, selectLargestFittingEnd } from '../line-fit-policy.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import type { LineBoundary } from '../line-layout.js';
 import {
   libreOfficeProportionalLineAdmissionExtentPt,
@@ -61,6 +62,7 @@ function completingParagraphAdmissionExtentPt(
   availableBlockExtentPt: number,
   unreservedBodyBottomPt: number | undefined,
   reservePt: number,
+  besideFloatKeepsGridRelief: boolean,
 ): number {
   const withoutSpaceAfterPt = wordFinalParagraphAdmissionExtentPt({
     advancePt: fragment.advancePt,
@@ -69,6 +71,7 @@ function completingParagraphAdmissionExtentPt(
   });
   const logicalLineBoxExtentPt = libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
     fragment, wholeParagraphHasPlacements, withoutSpaceAfterPt, unreservedBodyBottomPt, reservePt,
+    besideFloatKeepsGridRelief,
   ));
   return wordVerticalRlFinalLineAdmissionExtentPt({
     paragraph: fragment,
@@ -107,6 +110,8 @@ export function selectParagraphFragment(
      * a proven anchor-line deferral (anchor-line-deferral.ts) ends the page
      * just above that line. Keep and widow rules then act as for overflow. */
     lineEndLimit?: number;
+    /** DocxCompatProfile.gridEdgeBesideFloatKeepsRelief. */
+    besideFloatKeepsGridRelief?: boolean;
   }>,
   additionalReserveFor?: (fragment: ParagraphLayout) => number,
   uniformRubyAdvancePt?: number,
@@ -157,10 +162,11 @@ export function selectParagraphFragment(
       ? completingParagraphAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, authoredSpaceAfterPt,
         policy.writingMode ?? 'horizontal-tb', availableBlockExtentPt,
-        policy.unreservedBodyBottomPt, reservePt,
+        policy.unreservedBodyBottomPt, reservePt, policy.besideFloatKeepsGridRelief === true,
       )
       : libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, fragment.advancePt, policy.unreservedBodyBottomPt, reservePt,
+        policy.besideFloatKeepsGridRelief === true,
       ))
   );
   if (fragmentation.kind === 'indivisible') {
@@ -173,9 +179,9 @@ export function selectParagraphFragment(
       };
     }
     if (canRelocate && (
-      completeExtentPt + completeReserve > availableBlockExtentPt
+      !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)
       || !reserveFits(completeReserve)
-    ) && completeExtentPt + completeReserve <= freshFlowRegionBlockExtentPt) {
+    ) && atMostWithinLayoutPrecision(completeExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
       return {
         fragment: null, nextCursor: cursor,
         requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,
@@ -197,10 +203,10 @@ export function selectParagraphFragment(
     const reserve = reserveFor(acquired);
     const completeExtentPt = admissionExtent(acquired, true, reserve);
     if (canRelocate && (
-      completeExtentPt + reserve > availableBlockExtentPt
+      !atMostWithinLayoutPrecision(completeExtentPt + reserve, availableBlockExtentPt)
       || !reserveFits(reserve)
     )
-      && completeExtentPt + reserve <= freshFlowRegionBlockExtentPt) {
+      && atMostWithinLayoutPrecision(completeExtentPt + reserve, freshFlowRegionBlockExtentPt)) {
       return {
         fragment: null, nextCursor: cursor,
         requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,
@@ -221,10 +227,10 @@ export function selectParagraphFragment(
   if (cursor.boundary === null && policy.keepLines && canRelocate
     && (
       lineEndLimit !== undefined
-      || completeExtentPt + completeReserve > availableBlockExtentPt
+      || !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)
       || !reserveFits(completeReserve)
     )
-    && completeExtentPt + completeReserve <= freshFlowRegionBlockExtentPt) {
+    && atMostWithinLayoutPrecision(completeExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
     return {
       fragment: null, nextCursor: cursor,
       requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,
@@ -247,7 +253,7 @@ export function selectParagraphFragment(
   // any footnote priority. The usual slice/cursor/ownership path below
   // finalizes either case.
   const completeFits = lineEndLimit === undefined
-    && completeExtentPt + completeReserve <= availableBlockExtentPt
+    && atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)
     && reserveFits(completeReserve);
   let groupEnd = completeFits ? groupEnds.length : selectLargestFittingEnd(
     0,

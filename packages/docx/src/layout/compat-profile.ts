@@ -41,6 +41,11 @@ export interface DocxCompatProfile {
    * @compatRule word-per-column-footnote-bands
    */
   readonly perColumnFootnoteBands: boolean;
+  /** word-header-footer-displayed-extent: a page shows only the header and
+   * footer lines within 40% of its height. Word only: a producer setting
+   * (`__wholeHeaderFooterStories`, the OpenDocument reader) shows them whole.
+   * @compatRule word-header-footer-displayed-extent */
+  readonly headerFooterDisplayedExtent: boolean;
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -64,6 +69,11 @@ export interface DocxCompatProfile {
    * @compatRule word-fixed-paragraph-spacing-additive-gap
    */
   readonly additiveParagraphGap: boolean;
+  /**
+   * Mode-15 continuous section depth includes a fitted leading column-break line.
+   * @compatRule word-leading-column-break-section-depth
+   */
+  readonly leadingColumnBreakLine: boolean;
 
   // Tables.
   /**
@@ -77,6 +87,7 @@ export interface DocxCompatProfile {
    * @compatRule word-table-origin-compatibility
    * @compatRule word-table-nonleading-indent-scope
    * @compatRule word-table-margin-hang-scope
+   * @compatRule word-autofit-content-resolution
    */
   readonly tableOriginPlacementMode: boolean;
   /**
@@ -84,6 +95,7 @@ export interface DocxCompatProfile {
    * @compatRule word-table-origin-compatibility
    * @compatRule word-table-cell-spacing-geometry
    * @compatRule word-table-margin-hang-scope
+   * @compatRule word-autofit-content-resolution
    */
   readonly tableMode15Geometry: boolean;
   /**
@@ -134,6 +146,30 @@ export interface DocxCompatProfile {
    */
   readonly specifiedTextLineBoxMode15: boolean;
   /**
+   * Four-fifths axis for exact text lines in upright vertical sections.
+   * @compatRule word-vertical-line-centred-box
+   */
+  readonly verticalExactLineAxisMode15: boolean;
+  /**
+   * Compatibility mode 15: a wrapping float beside the trailing grid line
+   * leaves its grid page-edge relief.
+   * @compatRule word-grid-line-content-fit-admission
+   */
+  readonly gridEdgeBesideFloatKeepsRelief: boolean;
+  /**
+   * Compatibility mode 15: a snapped line-grid line meets floats with its
+   * content box, without its trailing grid leading.
+   * @compatRule word-grid-line-content-fit-admission
+   */
+  readonly gridLineWrapBandExcludesTrailingLeading: boolean;
+  /**
+   * Compatibility mode 15: a paragraph- or line-relative wrapping float that
+   * would cross the body bottom rises to end there or moves its anchor line
+   * to the next column or page.
+   * @compatRule word-host-float-bottom-margin-deferral
+   */
+  readonly hostFloatBottomMarginDeferral: boolean;
+  /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
    */
@@ -179,6 +215,15 @@ export interface DocxCompatProfile {
    * @compatRule word-through-wrap-line-step-advance
    */
   readonly throughWrapStepsLines: boolean;
+  /**
+   * Compatibility mode 15, the mode of the measured control, for main-body
+   * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
+   * headers, footers, notes and text boxes keep the group. Every other
+   * mode keeps the ECMA-376 §17.3.1.24 group; that includes a binary Word
+   * document, whose model is compatibility mode 11.
+   * @compatRule word-paragraph-border-flow-reservation
+   */
+  readonly paragraphBorderBoxSplitsOnEdgeChange: boolean;
 
   // Line breaking.
   /**
@@ -203,6 +248,12 @@ export interface DocxCompatProfile {
    * @compatRule word-first-owner-closing-pair-advance
    */
   readonly firstOwnerClosingPairAdvance: boolean;
+  /**
+   * Compatibility mode 15: characterSpacingControl leaves full-width
+   * punctuation at its natural cell (kana compression stays with the rule).
+   * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
+   */
+  readonly characterSpacingKeepsPunctuationCells: boolean;
 
   // Document and paragraph context.
   /**
@@ -260,7 +311,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
   | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'>>
-  & { readonly __footnoteColumnBands?: boolean };
+  & { readonly __footnoteColumnBands?: boolean; readonly __wholeHeaderFooterStories?: boolean };
 
 /** Build the profile of one document. Pure, O(1) and allocation-light: it
  * is called once per document at the model boundary (body input and layout
@@ -289,10 +340,12 @@ export function buildDocxCompatProfile(
     pageWideFootnoteArea: mode15,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
+    headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories !== true,
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,
     additiveParagraphGap: flag(settings?.doNotUseHtmlParagraphAutoSpacing),
+    leadingColumnBreakLine: mode15,
     tableOriginMeasuredMode: measuredMode,
     tableOriginPlacementMode: omitted || measuredMode,
     tableMode15Geometry: mode15,
@@ -305,7 +358,11 @@ export function buildDocxCompatProfile(
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
     specifiedTextLineBoxMode: mode14 || mode15,
     specifiedTextLineBoxMode15: mode15,
+    verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
+    gridEdgeBesideFloatKeepsRelief: mode15,
+    hostFloatBottomMarginDeferral: mode15,
+    gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
@@ -314,6 +371,7 @@ export function buildDocxCompatProfile(
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
+    paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
     // OpenType independence is measured in mode 14 only.
     latinInterwordXavgFloor: authoredPreMode15
@@ -321,6 +379,7 @@ export function buildDocxCompatProfile(
       : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
+    characterSpacingKeepsPunctuationCells: mode15,
     gridRightIndentPitchAlignment: preMode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,

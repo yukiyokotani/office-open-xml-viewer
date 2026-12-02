@@ -122,6 +122,9 @@ jobs:
       - name: Verify optional TIFF bundle boundary
         run: pnpm check:optional-tiff
 
+      - name: Verify lazy classic chart bundle boundary
+        run: pnpm check:lazy-classic-chart
+
       - name: Verify per-format legacy Office model source boundaries
         run: |
           pnpm check:core-legacy-boundary

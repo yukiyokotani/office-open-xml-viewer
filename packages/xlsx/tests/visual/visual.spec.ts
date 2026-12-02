@@ -6,10 +6,11 @@ import {
   captureOrCompareSelfVrtItem,
   clearSelfVrtCandidateOutput,
   prepareSelfVrtCorpus,
+  routeSelfVrtInput,
   selfVrtCorpusFiles,
-  selfVrtInputPath,
   verifySelfVrtItemManifest,
 } from '../../../../tests/visual/private-corpus.mjs';
+import { loadFastTierSelection, privateCorpusTier } from '../../../../tests/visual/corpus-features.mjs';
 
 // ── Fidelity targets ──────────────────────────────────────────────────────────
 // Tracked demo workbooks with committed reference images (references/{name}/)
@@ -206,49 +207,103 @@ test.describe('xlsx visual fidelity', () => {
 // with the previous renderer's images, bound by manifest to
 // VRT_BASELINE_REVISION. `demo` runs under `pnpm vrt`; `private` under
 // `pnpm vrt:private` (VRT_PRIVATE_CORPUS=1).
-type SelfVrtCorpus = 'demo' | 'private';
+type SelfVrtCorpus = 'demo' | 'corpus' | 'private' | 'private-fast';
 
-function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: string[]): void {
+// Fast-tier selection (tests/visual/corpus-features.mjs): per file, the
+// sheets that add structural XML features, out of the file's sheet count.
+type FastTierSelection = {
+  digest: string;
+  files: Map<string, { unitCount: number; units: number[] }>;
+};
+
+// `query` holds extra fixture parameters (the public specimens load their
+// Noto Sans, Noto Sans JP, Noto Sans Arabic and Noto Sans Hebrew faces
+// offline with ?fonts=corpus). `selection` limits
+// a `private-fast` run to the selected sheets; a file without any is skipped.
+function describeSelfRegression(
+  title: string,
+  corpus: SelfVrtCorpus,
+  files: string[],
+  { query = '', selection }: { query?: string; selection?: FastTierSelection } = {},
+): void {
   test.describe(title, () => {
-    if (corpus === 'demo' && files.length > 0) {
+    // In a hook, not at collection: preparation writes the snapshot manifest
+    // and fails on leftover output, which `--list` must not do.
+    if (files.length > 0) {
       test.beforeAll(() => {
-        prepareSelfVrtCorpus({ corpus, format: 'xlsx', files, snapshot: SNAPSHOT });
+        prepareSelfVrtCorpus({
+          corpus, format: 'xlsx', files, snapshot: SNAPSHOT,
+          ...(selection ? {
+            selectionDigest: selection.digest,
+            // Files without a selected item are bound by the manifest but not rendered.
+            selectedFiles: files.filter((file) => (selection.files.get(file)?.units.length ?? 0) > 0),
+          } : {}),
+        });
       });
     }
     for (const file of files) {
+      const selected = selection?.files.get(file);
+      if (selection && !selected) throw new Error(`${file} is missing from the fast-tier selection`);
+      if (selected && selected.units.length === 0) continue;
       test(file, async ({ page }) => {
         test.setTimeout(600_000);
         const stem = file.slice(0, -'.xlsx'.length);
         if (!SNAPSHOT) clearSelfVrtCandidateOutput({ corpus, stem, itemKind: 'sheet' });
-        const openSheet = async (sheetIndex: number) => {
+        // The fixture is given a harness URL in place of the file name; the
+        // harness serves it the bytes its manifest records.
+        const input = await routeSelfVrtInput(page, { corpus, file });
+        // A renderer failure ends the document: it is recorded as the
+        // renderer's output (verifySelfVrtItemManifest), not thrown.
+        const openSheet = async (sheetIndex: number): Promise<string | null> => {
           await page.goto(
-            `/tests/visual/fixture.html?file=${encodeURIComponent(selfVrtInputPath({ corpus, file }))}`
-            + `&sheet=${sheetIndex}`,
+            `/tests/visual/fixture.html?file=${encodeURIComponent(input)}`
+            + `&sheet=${sheetIndex}${query}`,
           );
           await page.waitForFunction(
             () => document.body.dataset.status === 'ready' || document.body.dataset.status === 'error',
             { timeout: 120_000 },
           );
           const status = await page.evaluate(() => document.body.dataset.status);
-          if (status === 'error') {
-            const message = await page.evaluate(() => document.body.dataset.errorMessage ?? '');
-            throw new Error(`${stem} sheet ${sheetIndex + 1}: ${message}`);
-          }
+          if (status === 'error') return await page.evaluate(() => document.body.dataset.errorMessage ?? '');
           await page.waitForTimeout(200);
+          return null;
         };
 
-        await openSheet(0);
-        const sheetCount = Number(await page.evaluate(() => document.body.dataset.sheetCount));
-        expect(sheetCount, `${stem} must report its complete sheet count`).toBeGreaterThan(0);
+        const firstSheet = selected?.units[0] ?? 0;
+        let error: { itemIndex: number; message: string } | undefined;
+        const loadError = await openSheet(firstSheet);
+        if (loadError !== null) error = { itemIndex: firstSheet, message: loadError };
+        const reportedCount = await page.evaluate(() => document.body.dataset.sheetCount);
+        const sheetCount = reportedCount === undefined && error ? null : Number(reportedCount);
+        if (sheetCount !== null) {
+          expect(sheetCount, `${stem} must report its complete sheet count`).toBeGreaterThan(0);
+        }
+        if (selected && sheetCount !== null && selected.unitCount !== sheetCount) {
+          throw new Error(
+            `${stem}: renderer reports ${sheetCount} sheets but the fast-tier selection `
+            + `expects ${selected.unitCount}; regenerate it with pnpm vrt:private:fast:select`,
+          );
+        }
+        const sheetIndices = selected?.units ?? Array.from({ length: sheetCount ?? 0 }, (_, index) => index);
         const differences: string[] = [];
-        for (let sheetIndex = 0; sheetIndex < sheetCount; sheetIndex++) {
-          if (sheetIndex > 0) {
-            await page.evaluate(async (index) => {
+        for (const sheetIndex of sheetIndices) {
+          if (error) break;
+          if (sheetIndex !== firstSheet) {
+            const message = await page.evaluate(async (index) => {
               const render = (globalThis as unknown as {
                 renderXlsxVrtSheet(sheetIndex: number): Promise<void>;
               }).renderXlsxVrtSheet;
-              await render(index);
+              try {
+                await render(index);
+              } catch (e) {
+                return e instanceof Error ? e.message : String(e);
+              }
+              return document.body.dataset.status === 'error' ? document.body.dataset.errorMessage ?? '' : null;
             }, sheetIndex);
+            if (message !== null) {
+              error = { itemIndex: sheetIndex, message };
+              break;
+            }
             await page.waitForTimeout(200);
           }
           const dataUrl = await page.evaluate(() =>
@@ -260,9 +315,12 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
           });
           if (difference) differences.push(difference);
         }
-        verifySelfVrtItemManifest({
+        const outcome = verifySelfVrtItemManifest({
           corpus, format: 'xlsx', stem, itemKind: 'sheet', itemCount: sheetCount, snapshot: SNAPSHOT,
+          ...(selected ? { itemIndices: selected.units } : {}),
+          ...(error ? { error } : {}),
         });
+        if (outcome) differences.push(outcome);
         expect(differences, differences.join('\n')).toEqual([]);
       });
     }
@@ -270,13 +328,31 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
 }
 
 const XLSX_DEMO_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'demo', format: 'xlsx' }) : [];
+// Public specimen corpus (tests/corpus/, generated into public/corpus/): runs
+// under `pnpm vrt` with the demo corpus, or alone under `pnpm vrt:corpus`.
+const XLSX_PUBLIC_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'corpus', format: 'xlsx' }) : [];
 const XLSX_PRIVATE_CORPUS = process.env.VRT_PRIVATE_CORPUS === '1'
   ? selfVrtCorpusFiles({ corpus: 'private', format: 'xlsx' })
   : [];
 
-if (process.env.VRT_PRIVATE_CORPUS === '1') {
-  prepareSelfVrtCorpus({ corpus: 'private', format: 'xlsx', files: XLSX_PRIVATE_CORPUS, snapshot: SNAPSHOT });
+// VRT_PRIVATE_TIER=fast renders only the sheets chosen by
+// tests/visual/corpus-features.mjs (structural XML feature cover) into the
+// separate `private-fast` baseline tree; the default full tier renders every sheet.
+const XLSX_PRIVATE_SELF_VRT: SelfVrtCorpus = privateCorpusTier() === 'fast' ? 'private-fast' : 'private';
+const XLSX_FAST_SELECTION: FastTierSelection | undefined =
+  process.env.VRT_PRIVATE_CORPUS === '1' && XLSX_PRIVATE_SELF_VRT === 'private-fast'
+    ? loadFastTierSelection({ format: 'xlsx', files: XLSX_PRIVATE_CORPUS })
+    : undefined;
+
+// A suite without tests runs no hook, so the empty corpus is refused here.
+if (process.env.VRT_PRIVATE_CORPUS === '1' && XLSX_PRIVATE_CORPUS.length === 0) {
+  throw new Error('xlsx private corpus is empty; zero-test self-VRT is not coverage');
 }
 
 describeSelfRegression('demo corpus self regression', 'demo', XLSX_DEMO_CORPUS);
-describeSelfRegression('private corpus self regression', 'private', XLSX_PRIVATE_CORPUS);
+describeSelfRegression('public corpus self regression', 'corpus', XLSX_PUBLIC_CORPUS, {
+  query: '&rows=40&cols=10&width=1280&height=960&fonts=corpus',
+});
+describeSelfRegression('private corpus self regression', XLSX_PRIVATE_SELF_VRT, XLSX_PRIVATE_CORPUS, {
+  selection: XLSX_FAST_SELECTION,
+});

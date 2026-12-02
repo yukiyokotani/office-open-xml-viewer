@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkerBridge, deserializeWorkerError, type WorkerLike } from '@silurus/ooxml-core/worker';
 import { acquireDocumentCanvasTargetContext } from './paint/canvas-document.js';
 import { DocxDocument } from './document.js';
-import { attachDocumentLayoutRuntime } from './layout/runtime-state.js';
+import { attachDocumentLayoutRuntime, documentLayoutRuntimeOf } from './layout/runtime-state.js';
+import { buildPageLayers } from './layout/page-layers.js';
+import { createPaintResourceRegistry } from './layout/paint-resources.js';
+import type { DocumentLayout, DrawingLayout, ParagraphLayout, SourceRef } from './layout/types.js';
 import type { RenderWorkerResponse } from './worker-protocol.js';
 
 /**
@@ -19,6 +22,12 @@ const mocks = vi.hoisted(() => ({
   paginationFailure: undefined as 'before-publication' | 'after-publication' | 'abort' | undefined,
   registeredFonts: new Set<FontFace>(),
   nativeSentinels: [] as FontFace[] | null,
+  /** When set, element queries in both realms read this layout and registry. */
+  elementPage: undefined as {
+    layout: import('./layout/types.js').DocumentLayout;
+    registry: import('./layout/types.js').PaintResourceRegistry;
+  } | undefined,
+  elementSelections: [] as unknown[],
 }));
 
 class FakeDocxArchive {
@@ -58,7 +67,7 @@ vi.mock('./document-pull-client.js', async (load) => ({
 }));
 vi.mock('./vertical-render-capability.js', async (load) => ({
   ...await load<typeof import('./vertical-render-capability.js')>(),
-  documentRequiresDomVerticalGlyphLayout: () => false,
+  documentRenderCapabilities: () => ({ requiresDomVerticalGlyphLayout: false, carriesRunLanguage: false }),
 }));
 vi.mock('./layout-source-model-adapter.js', () => ({
   layoutSourceModelAdapterFromOwnedModel: () => ({
@@ -98,10 +107,27 @@ vi.mock('./render-worker-progressive.js', async () => ({
     return 1;
   },
 }));
-vi.mock('./layout/runtime-state.js', async (load) => ({
-  ...await load<typeof import('./layout/runtime-state.js')>(),
-  layoutSourceStoreOf: () => mocks.store,
-}));
+vi.mock('./layout/runtime-state.js', async (load) => {
+  const actual = await load<typeof import('./layout/runtime-state.js')>();
+  return {
+    ...actual,
+    layoutSourceStoreOf: () => mocks.store,
+    paintResourceRegistryOf: (owner: object) =>
+      mocks.elementPage ? mocks.elementPage.registry : actual.paintResourceRegistryOf(owner),
+  };
+});
+vi.mock('./layout/document-layout-variants.js', async (load) => {
+  const actual = await load<typeof import('./layout/document-layout-variants.js')>();
+  return {
+    ...actual,
+    selectDocumentLayoutPage: (...args: Parameters<typeof actual.selectDocumentLayoutPage>) => {
+      if (!mocks.elementPage) return actual.selectDocumentLayoutPage(...args);
+      mocks.elementSelections.push(args[1]);
+      const layout = mocks.elementPage.layout;
+      return { key: 'element-page', options: {} as never, layout, page: layout.pages[args[2]]! };
+    },
+  };
+});
 vi.mock('./text-run-projection.js', async (load) => ({
   ...await load<typeof import('./text-run-projection.js')>(),
   textRunsForSelectedPage: () => [],
@@ -167,7 +193,7 @@ async function loadWorker(parse = true) {
   await dispatch({ type: 'init', wasmUrl: 'x' });
   if (parse) await dispatch({
     type: 'parse', id: 100, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
   });
   const bridge = new WorkerBridge<RenderWorkerResponse>(worker, {
     correlate: (response) => ('id' in response ? response.id : undefined),
@@ -185,15 +211,38 @@ afterEach(() => {
   mocks.paginationFailure = undefined;
   mocks.registeredFonts.clear();
   mocks.nativeSentinels = [];
+  mocks.elementPage = undefined;
+  mocks.elementSelections = [];
   FakeOffscreenCanvas.created = [];
 });
 
 describe('DOCX render worker bitmap surface', () => {
+  it('passes the current parse request regional format to the painter', async () => {
+    const parse = (id: number, extra: Record<string, unknown>) => ({
+      type: 'parse', id, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
+      ...extra,
+    });
+    // A page paint in the worker realm: the painter formats a built-in short
+    // date (chart category and cell text) with the worker's document locale.
+    const painted: Array<{ date: string }> = [];
+    mocks.render.mockImplementation(async (_source, _canvas, _page, options) => {
+      const core = await import('@silurus/ooxml-core');
+      painted.push({ date: core.formatLocalizedExcelShortDate(45_659, false, (options as { regionalFormat: string }).regionalFormat) });
+    });
+    const { document, dispatch } = await loadWorker(false);
+    await dispatch(parse(101, { regionalFormat: 'en-US' }));
+    await document.renderPageToBitmap(0, { dpr: 1 });
+    await dispatch(parse(102, { regionalFormat: 'fr-FR' }));
+    await document.renderPageToBitmap(0, { dpr: 1 });
+    expect(painted.map(entry => entry.date)).toEqual(['1/2/2025', '02/01/2025']);
+  });
+
   it('retains ordinary progressive page reuse metadata after source dispatch is shared', async () => {
     const { worker, dispatch } = await loadWorker();
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({
@@ -210,7 +259,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'after-publication';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'layoutPartial', forId: 101 }));
@@ -226,7 +275,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = undefined;
     await dispatch({
       type: 'parse', id: 102, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'parsedMeta', id: 102 }));
     expect(publishedFonts.every((face) => !mocks.registeredFonts.has(face))).toBe(true);
@@ -238,7 +287,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'before-publication';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'error', id: 101 }));
@@ -255,7 +304,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.nativeSentinels = null;
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     });
     expect(worker.received).toContainEqual(expect.objectContaining({ type: 'mainThreadVerticalFallback', id: 101 }));
     expect(worker.received).not.toContainEqual(expect.objectContaining({ type: 'parsedMeta', id: 101 }));
@@ -266,7 +315,7 @@ describe('DOCX render worker bitmap surface', () => {
     mocks.paginationFailure = 'abort';
     await dispatch({
       type: 'parse', id: 101, data: new ArrayBuffer(1), defaultCurrentDateMs: 0,
-      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+      resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
       progressiveLayout: true,
     });
     expect(worker.received).not.toContainEqual(expect.objectContaining({ type: 'error', id: 101 }));
@@ -324,5 +373,83 @@ describe('DOCX render worker bitmap surface', () => {
     expect(worker.received).toContainEqual(expect.objectContaining({
       type: 'pageRendered', id: 7, bitmap: canvas!.bitmap,
     }));
+  });
+});
+
+describe('DOCX collectPageElements worker parity', () => {
+  const frame = { xPt: 10, yPt: 20, widthPt: 100, heightPt: 60 };
+  const source = (path: readonly number[]): SourceRef => ({ story: 'body', storyInstance: 'body', path });
+  const drawing = (id: string, order: number, resourceKind: 'image' | 'chart', resourceKey: string): DrawingLayout => ({
+    kind: 'drawing', id, source: source([0, order]), flowDomainId: 'body', flowBounds: frame, inkBounds: frame,
+    advancePt: 0, ordinaryFlow: false, commands: [{ kind: 'resource', resourceKey, resourceKind, rect: frame }],
+    anchorLayer: {
+      occurrenceId: `anchor:${id}`, behindDoc: false, relativeHeight: order + 1, sourceOrder: order,
+      horizontalOwnership: 'host', verticalOwnership: 'host',
+    },
+  });
+  // Two anchored drawings on one frame (the chart covers the picture) and a
+  // turned inline picture.
+  const root: ParagraphLayout = {
+    kind: 'paragraph', id: 'paragraph', source: source([0]), flowDomainId: 'body', flowBounds: frame,
+    inkBounds: frame, advancePt: 60, ordinaryFlow: true, spacing: { beforePt: 0, afterPt: 0 },
+    contextualSpacing: false, borders: [], resources: [], textBoxes: [], events: [], exclusions: [],
+    drawings: [drawing('picture', 0, 'image', 'image:1'), drawing('chart', 1, 'chart', 'chart:1')],
+    lines: [{
+      range: { start: 0, end: 1 }, bounds: frame, baselinePt: 80, advancePt: 60,
+      placements: [{
+        kind: 'resource', range: { start: 0, end: 1 }, sourceRunIndex: 2, resourceKey: 'image:1',
+        resourceKind: 'image', bounds: frame, advancePt: 100, rotationDeg: 30,
+      }],
+    }],
+  };
+  const layout: DocumentLayout = {
+    pages: [{
+      pageIndex: 0,
+      geometry: { xPt: 0, yPt: 0, widthPt: 600, heightPt: 800, contentTopPt: 0, contentBottomPt: 800 },
+      flowDomains: [], section: {} as never, sectionOccurrenceId: 'section', parityBlank: false,
+      bookmarkStarts: [], pageNumber: { displayNumber: 1, format: 'decimal', sectionOccurrenceId: 'section' },
+      sectionRegions: [], columnSeparators: [], pageBorder: null,
+      layers: buildPageLayers([{ layer: 'body', node: root }]), readingOrder: [root.id],
+    }],
+    diagnostics: [],
+  };
+  const registry = createPaintResourceRegistry([
+    { kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 } },
+    { kind: 'chart', resourceKey: 'chart:1', intrinsicSize: { widthPt: 100, heightPt: 60 },
+      model: { chartType: 'bar', title: 'Quarterly revenue', categories: ['Q1'],
+        series: [{ name: 'Revenue', values: [10] }] } as never },
+  ]);
+
+  it('returns the same detached contexts in main-thread and worker modes', async () => {
+    mocks.elementPage = { layout, registry };
+    const main = Object.create(DocxDocument.prototype) as DocxDocument;
+    Object.assign(main, { _mode: 'main', _document: null, _source: null, _meta: null });
+    attachDocumentLayoutRuntime(main, 0);
+    documentLayoutRuntimeOf(main).services = {} as never;
+    const { document: worker, worker: loopback } = await loadWorker();
+    // A reused render-options object: only the element-context fields post.
+    const options = { maxTextCharacters: 4, currentDate: 5, showTrackedChanges: true,
+      errorPlaceholder: () => ({}) } as never;
+
+    const fromMain = await main.collectPageElements(0, options);
+    const fromWorker = await worker.collectPageElements(0, options);
+    const request = loopback.posted.find((post) => post.message.type === 'collectElements')!.message;
+    expect(request.opts).toEqual({ maxTextCharacters: 4, currentDate: 5, showTrackedChanges: true });
+    expect(() => structuredClone(request)).not.toThrow();
+    expect(mocks.elementSelections).toEqual([
+      { currentDate: 5, defaultCurrentDateMs: 0, showTrackedChanges: true },
+      { currentDate: 5, defaultCurrentDateMs: 0, showTrackedChanges: true },
+    ]);
+
+    expect(fromMain.map(({ elementType }) => elementType)).toEqual(['image', 'image', 'chart']);
+    expect(fromMain[2]).toMatchObject({ text: 'Char', truncated: true, maxTextCharacters: 4 });
+    expect(structuredClone(fromWorker)).toEqual(fromMain);
+    for (const context of fromMain) {
+      expect(context.point).toEqual({
+        xPt: context.bounds.xPt + context.bounds.widthPt / 2,
+        yPt: context.bounds.yPt + context.bounds.heightPt / 2,
+      });
+    }
   });
 });

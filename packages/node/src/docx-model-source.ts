@@ -48,6 +48,7 @@ export async function openDocxSource(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenDocxDocumentOptions,
   wasmModule: () => WebAssembly.Module,
+  regionalFormat: string,
 ): Promise<DocxDocumentSession> {
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const { acquired, viewDefaults } = await acquireDocxInput(
@@ -61,6 +62,7 @@ export async function openDocxSource(
     }
     const measurementCanvas = options.factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,
       // Symbol colour probes draw on this session's own canvas backend.
@@ -83,7 +85,7 @@ export async function openDocxSource(
     const session = new Session(
       acquired.closeArchive, acquired.archive as unknown as DocxNodeArchive, acquired.result, services,
       layout, options.factory, defaultCurrentDateMs, acquired.usage,
-      acquired.metrics, options.signal,
+      acquired.metrics, options.signal, regionalFormat, acquired.internalLimitScale,
     );
     acquired.metrics.observeUsage(session.resourceUsage);
     acquired.metrics.checkpoint('pagination ready');

@@ -12,6 +12,9 @@ import type { MathLayoutResource } from '../layout/resources.js';
 export interface NoteNumbering {
   readonly footnote: Readonly<{ format: string; start: number }>;
   readonly endnote: Readonly<{ format: string; start: number }>;
+  /** Per-note format (`kind:id`) of a note whose section numbers its notes
+   * differently (§17.11.5/.11); the note number is then its display value. */
+  readonly formats?: ReadonlyMap<string, string>;
 }
 
 export interface LineBoundary {
@@ -46,6 +49,110 @@ export interface LayoutSegSource {
   listLabel?: 'start' | 'end' | 'center';
 }
 
+
+/** One w:rt run of a ruby guide: its text and the faces it selects. */
+export interface RubyGuideRunFace {
+  readonly text: string;
+  readonly fonts: Readonly<{
+    ascii?: string | null;
+    highAnsi?: string | null;
+    eastAsia?: string | null;
+    complexScript?: string | null;
+  }>;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  /** §17.3.2.2 bCs / §17.3.2.17 iCs: the weight and slant of the run's
+   * complex-script text. */
+  readonly boldCs: boolean;
+  readonly italicCs: boolean;
+  /** §17.3.2.30 rtl: the run's text runs right to left. */
+  readonly rtl: boolean;
+  /** The run's own script controls, which select among its slots: complex
+   * script (§17.3.2.30 rtl or §17.3.2.7 cs) and §17.3.2.26 rFonts@hint. */
+  readonly complexScript: boolean;
+  readonly fontHint?: 'default' | 'eastAsia' | 'cs';
+}
+
+/** One placed unit of a ruby guide (WORD_RUBY_ALIGN_PLACEMENT): a grapheme,
+ * a contextual span that paints whole (a joining or pair-kerned script), or a
+ * planned vertical cell (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). */
+export interface RubyGuideUnit {
+  readonly text: string;
+  /** UTF-16 range in the guide text. */
+  readonly start: number;
+  readonly end: number;
+  /** Paint origin along the run from the cell start, with the alignment
+   * spacing applied (an upright vertical cell's origin is its centre). */
+  readonly originPx: number;
+  /** The unit's pen along the guide before any alignment spacing. */
+  readonly penPx: number;
+  /** The unit's own advance along the run. */
+  readonly advancePx: number;
+  readonly fontRoute: CanvasFontRoute;
+  readonly fontWeight: number;
+  readonly fontStyle: 'normal' | 'italic';
+  readonly kerning?: 'normal' | 'none';
+  readonly orientation?: 'upright' | 'rotate' | 'sideways';
+  readonly verticalFeature?: true;
+  readonly drawOffsetPx?: Readonly<{ xPt: number; yPt: number }>;
+  /** The selected face's box at the guide size (a horizontally shaped unit):
+   * an upright frame turns the unit about it. */
+  readonly faceBoxPx?: Readonly<{ ascentPx: number; descentPx: number }>;
+}
+
+/** The single geometry of a ruby run's cell, at the layout scale it was
+ * computed for (WORD_RUBY_ALIGN_PLACEMENT, WORD_RUBY_LINE_ASCENT,
+ * WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). */
+export interface RubyCellGeometry {
+  readonly scale: number;
+  /** The whole base's laid-out advance (all pieces). */
+  readonly basePx: number;
+  /** The guide's advance in its own orientation. */
+  readonly guidePx: number;
+  /** The cell: the base widened to a longer guide under an authored
+   * alignment. */
+  readonly advancePx: number;
+  /** The base's offset inside the cell. */
+  readonly baseOffsetPx: number;
+  /** Guide units in paint order; empty without a shaping service. */
+  readonly units: readonly RubyGuideUnit[];
+  /** The guide baseline (vertical: its axis) above the base baseline. */
+  readonly raisePx: number;
+  /** The guide's extent past its baseline toward the line head. */
+  readonly headPx: number;
+  /** The guide units are planned as a vertical run. */
+  readonly vertical: boolean;
+}
+
+/** Consecutive segments placed on one line as one unit. */
+export interface PlacedUnit {
+  readonly members: readonly LayoutTextSeg[];
+}
+
+/** A ruby-annotated source run: every emitted piece shares this object. */
+export interface RubyGroup {
+  readonly ruby: NonNullable<LayoutTextSeg['ruby']>;
+  readonly pieces: readonly LayoutTextSeg[];
+  /** The paragraph's base direction is right to left (§17.3.1.6): the
+   * embedding the cell's runs, and its guide's, are reordered in. */
+  readonly baseRtl?: boolean;
+  /** The Far East single-line class of a face the guide selects for `text`,
+   * from the same admitted face data as a base run's
+   * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
+   * when no data is admitted for the face. */
+  readonly guideFarEastClass?: (
+    font: import('../layout/font-service.js').FontResolution,
+    text: string,
+  ) => boolean | undefined;
+  cell?: RubyCellGeometry;
+}
+
+/** §17.6.5 snapToChars cells allocated to one East Asian cluster. */
+export interface SnapGridClusterCells {
+  readonly start: number;
+  readonly end: number;
+  readonly cells: number;
+}
 
 export interface LayoutTextSeg extends LayoutSegSource {
   text: string;
@@ -87,6 +194,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   snapGridLeadingPadPx?: number;
   snapGridTrailingPadPx?: number;
   snapGridCellPitchPx?: number;
+  /** The whole cells the fitter allocated to each East Asian cluster
+   * (offsets into `text`), for paint and hit testing. */
+  snapGridClusterCells?: readonly SnapGridClusterCells[];
   /** Registered Word projection of ECMA-376 §17.15.3.3 onto a `linesAndChars`
    * grid: half of `charSpace` for SBCS and the observed space classes, full
    * delta for DBCS. Present only when width balancing is enabled. */
@@ -97,6 +207,14 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * its East-Asian ideographic cell. */
   widthBalanceSpaceSequence?: true;
   widthBalanceSpaceAdjustmentPt?: number;
+  /** A segment crossing language ranges ({@link languageRanges}) whose
+   * spaces differ in natural advance: the adjustment of each run of spaces
+   * of one range (ascending `end`, UTF-16 offsets of the request's run
+   * context, substituteContext, so every slice reads it unchanged), each
+   * replacing that range's own natural space with the owner's half cell.
+   * {@link widthBalanceSpaceAdjustmentPt} is the first space's. Absent
+   * otherwise (always, without languages). */
+  widthBalanceSpaceAdjustmentParts?: readonly Readonly<{ end: number; adjustmentPt: number }>[];
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;
@@ -135,12 +253,20 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontSize: number;  // pt
   color: string | null;
   fontFamily: string | null;
+  /** The selected span's route, the identity every later consumer compares,
+   * caches and paints by; it carries the span's admitted §17.3.2.20 language
+   * (CanvasFontRoute.lang). */
   fontRoute?: CanvasFontRoute;
   /** Selected-route line ratio. It may come from parsed font bytes or a bounded
    * Canvas measurement; the latter does not reveal OpenType table identity. */
   /** Admitted reference profile has no Far East code-page bits; its Latin
    * single-line design height owns whole line-grid cells (#1674). */
   resolvedLatinGridCellAllocation?: boolean;
+  /** The admitted resource or reference profile sets an OS/2 Far East
+   * code-page bit (Word's 1.3 x usWin single-line class). */
+  resolvedFarEastLineClass?: true;
+  /** The run is set in a quarter-turned frame (LineLayoutEnvironment.verticalFrameLines). */
+  verticalFrameRun?: 'rotated' | 'upright';
   resolvedLineHeightRatio?: number;
   /** A selected route supplied this ratio from measured or parsed geometry. */
   resolvedResourceVerticalMetric?: true;
@@ -244,10 +370,28 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** ECMA-376 §17.3.2.4 `<w:bdr>` — a run-level border (box) around the text. */
   border?: DocxRunBorder | null;
   /** Ruby annotation rendered in a small font directly above this segment. */
-  ruby?: { text: string; fontSizePt: number; hpsRaisePt?: number };
-  /** Every piece of a ruby-annotated run (only the first carries `ruby`):
-   * none takes a WORD_KERNED_SPACE_PAIRS seam pair. */
-  rubyPiece?: true;
+  ruby?: {
+    text: string;
+    fontSizePt: number;
+    hpsRaisePt?: number;
+    /** Valid authored §17.3.3.1 w:rubyAlign (ST_RubyAlign). */
+    align?: string;
+    /** The w:rt runs (§17.3.3.24) in order, whose texts make up `text`,
+     * each with its own faces. */
+    guideRuns?: readonly RubyGuideRunFace[];
+  };
+  /** The ruby run this segment is a piece of, shared by every piece (the
+   * first also carries `ruby`). Its cell geometry is computed once and read
+   * by measurement, wrapping, grids, fitText and paint. */
+  rubyGroup?: RubyGroup;
+  /** This piece's index in {@link rubyGroup}'s pieces. */
+  rubyPieceIndex?: number;
+  /** The unit this segment is placed with whole (ruby-cell.ts placedUnitOf):
+   * its ruby cell together with every fitText region (§17.3.2.14) that
+   * shares a segment with it. Formed per pass by prepareBreakQueue. */
+  placedUnit?: PlacedUnit;
+  /** This segment's index in {@link placedUnit}'s members. */
+  placedUnitIndex?: number;
   /** Track-changes revision attached to this run (insertion / deletion /
    *  moveFrom / moveTo). */
   revision?: { kind: 'insertion' | 'deletion' | string; author?: string };
@@ -293,6 +437,17 @@ export interface LayoutTextSeg extends LayoutSegSource {
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
   /** This source seam follows a legal ordinary-hyphen or URL break. */
   explicitBreakBefore?: true;
+  /** The §17.3.2.20 language ranges of the text sequence this segment's
+   * piece belongs to (text-sequence.ts SequenceLanguages), present only where
+   * the piece crosses ranges. A language seam is never a segment boundary:
+   * such a segment holds the contiguous text, its shape request carries the
+   * ranges (TextShapeRequest.languageRanges) and retains one Canvas language
+   * decision per stretch (CanvasLanguagePin.parts), and {@link fontRoute},
+   * {@link eastAsiaLanguage} and {@link overflowPunctuationBidiLanguage} are
+   * those of its first character. Offsets are in the request's run context
+   * (language-parts.ts reads both). A closed line holds each stretch as its
+   * own segment (splitLineLanguageParts). */
+  languageRanges?: readonly import('./text-sequence.js').SequenceLanguageRange[];
   /** ECMA-376 §17.3.2.34 `<w:snapToGrid>` — false opts this run out of the
    *  section character grid without changing paragraph line-grid policy. */
   snapToCharacterGrid?: boolean;
@@ -305,7 +460,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * Each entry belongs to one shaped grapheme and adjusts the advance after its
    * UTF-16 end offset. Keeping the complete list preserves contextual shaping
    * for consecutive punctuation/kana while retained clusters, wrapping, and
-   * paint all consume the same per-cluster geometry. */
+   * paint all consume the same per-cluster geometry. Ascending by `end`
+   * (every producer emits or sorts them so), which slicing
+   * (slicedPunctuationCompressions) reads by binary search. */
   punctuationCompressions?: readonly Readonly<{
     end: number;
     adjustmentPt: number;
@@ -337,6 +494,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fitTextPerGapPx?: number;
   /** Region residual carried after its final glyph; scale-resolved like the gap. */
   fitTextTrailingPadPx?: number;
+  /** The authored §17.3.2.43 w:w scale before a compressing fit region
+   *  multiplied its glyph scale into `charScale` (own key ⇒ resolved once). */
+  fitTextAuthoredCharScale?: number;
   fitTextRegionStart?: boolean;
   fitTextRegionEnd?: boolean;
   /** ECMA-376 §17.3.2.24 `<w:position>` — baseline raise(+)/lower(−) in POINTS,
@@ -528,6 +688,10 @@ export interface LayoutImageSeg extends LayoutSegSource {
    *  walk keys off `run.type === 'image'` and never sees a chart run). */
   chart?: true;
   chartResourceKey?: string;
+  /** ECMA-376 §17.3.2.24 position (pt) of an inline chart's hosting run. It
+   * places the chart only in an exact line (WORD_INLINE_OBJECT_EXACT_LINE);
+   * the chart's other line metrics stay unpositioned. */
+  chartPositionPt?: number;
   /** ECMA-376 §20.4.2.8 — this image-shaped line segment reserves the inline
    * WPS shape's extent; paint is owned by the paragraph's retained drawing. */
   inlineShape?: true;
@@ -628,6 +792,9 @@ export interface LayoutLine {
   marginExtension?: number;
   /** When wrap context is active, the absolute canvas Y where this line begins. */
   topY?: number;
+  /** A float narrowed, offset or moved this line (not merely an active wrap
+   * context): the float-conditioned class of the exact-line rules. */
+  wrapAffected?: true;
   /** Confirmed fixed-point allocation that owns topY, in the same units as
    * the wrap context. Never infer ownership from a numeric top alone. */
   wrapAllocation?: Readonly<{ physicalLineIndex: number; topYPt: number; advancePt: number }>;
@@ -656,6 +823,9 @@ export interface LayoutLine {
 /** Additional context passed to layoutLines so it can honor floats on the current page. */
 export interface WrapLayoutCtx {
   hasExclusions?: boolean;
+  /** Trailing grid leading a line's exclusion probe leaves out
+   * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
+  probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
   /** Preserve the pre-15 allocation of an anchor-only line when a float
    * narrows or displaces it (WORD_OVERLONG_HEAD_AFTER_ANCHOR scope policy). */
   preservePre15AnchorLine?: boolean;
@@ -758,6 +928,10 @@ export interface LineLayoutEnvironment {
   readonly closingPairRootSource?: true;
   /** Resolved once from root provenance, paragraph direction and axes. */
   readonly closingPairAdvanceAdmitted?: boolean;
+  /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
+   * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
+   * leaves full-width punctuation at its natural cell. Absent means false. */
+  readonly characterSpacingKeepsPunctuationCells?: boolean;
   /** Private fixed plain-body capability. Presence is semantic admission, not
    * merely an available width; always reserves the original first indent. */
   readonly nativeUnitMinimumBandPt?: number;
@@ -784,6 +958,10 @@ export interface LineLayoutEnvironment {
   readonly noteNumbering?: NoteNumbering;
   readonly noteReferenceNumber?: number;
   readonly verticalCJK?: boolean;
+  /** The paragraph is laid out in a quarter-turned frame (a vertical text box
+   * story or a vertical table cell): its lines take the vertical single line
+   * of WORD_VERTICAL_LINE_CENTRED_BOX in their own horizontal partition. */
+  readonly verticalFrameLines?: 'rotated' | 'upright';
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

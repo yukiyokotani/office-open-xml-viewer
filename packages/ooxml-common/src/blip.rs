@@ -481,16 +481,29 @@ pub enum EffectFill {
 // Resource policy shared with core/image/pixel-budget.ts, not schema limits.
 const MAX_IMAGE_EFFECT_STEPS: usize = 16;
 const MAX_IMAGE_EFFECT_LOOKUP_WORK: u64 = 1 << 27;
-#[derive(Default)]
+
 struct EffectParseContext {
     active: std::collections::HashSet<roxmltree::NodeId>,
     steps: usize,
     work: u64,
     lookup_work: u64,
+    work_limit: u64,
     failure: Option<BlipEffect>,
 }
 
 impl EffectParseContext {
+    fn new() -> Self {
+        Self {
+            active: Default::default(),
+            steps: 0,
+            work: 0,
+            lookup_work: 0,
+            work_limit: crate::resource::HardResourceLimitKind::ImageEffectWork
+                .limit(MAX_IMAGE_EFFECT_LOOKUP_WORK),
+            failure: None,
+        }
+    }
+
     // One ledger covers all XML-to-recipe edges: inherited grpFill, nested
     // blipFill, inline alphaMod/blend/cont and named effectDag. Checking only
     // named definitions leaves inheritance cycles and deep inline XML unsafe.
@@ -505,6 +518,7 @@ impl EffectParseContext {
             });
             return false;
         }
+        // Keep the recursive recipe walk's stack depth fixed.
         if self.active.len() >= MAX_IMAGE_EFFECT_STEPS {
             self.failure = Some(BlipEffect::EffectCountLimit {
                 observed: MAX_IMAGE_EFFECT_STEPS + 1,
@@ -519,13 +533,14 @@ impl EffectParseContext {
             return false;
         }
         self.work = self.work.saturating_add(units);
-        if self.work.saturating_add(self.lookup_work) > MAX_IMAGE_EFFECT_LOOKUP_WORK
+        // A rejected local step must leave the package ledger untouched.
+        if self.work.saturating_add(self.lookup_work) > self.work_limit
             || crate::resource::charge_image_effect_work(units, MAX_IMAGE_EFFECT_LOOKUP_WORK)
                 .is_err()
         {
             self.failure = Some(BlipEffect::Definitions {
                 containers: Vec::new(),
-                work: MAX_IMAGE_EFFECT_LOOKUP_WORK + 1,
+                work: self.work_limit + 1,
             });
             return false;
         }
@@ -546,7 +561,7 @@ pub fn parse_blip_effects(
     else {
         return Vec::new();
     };
-    let context = &mut EffectParseContext::default();
+    let context = &mut EffectParseContext::new();
     let mut effects = parse_effect_children(blip, resolver, tint_mode, context);
     // CT_Blip's immediate effects form a sequential chain. Only here can
     // identities be omitted without deleting a separately composited branch.
@@ -980,6 +995,7 @@ fn complete_named_effects(
     let mut refs = BTreeSet::new();
     collect(effects, &mut names, &mut refs);
     let mut containers = Vec::new();
+    let work_limit = context.work_limit;
     let mut work: u64 = 0;
     if crate::resource::assert_healthy().is_err() {
         return;
@@ -1000,7 +1016,7 @@ fn complete_named_effects(
             if work
                 .saturating_add(context.work)
                 .saturating_add(context.lookup_work)
-                > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                > work_limit
             {
                 break;
             }
@@ -1022,7 +1038,7 @@ fn complete_named_effects(
                 if work
                     .saturating_add(context.work)
                     .saturating_add(context.lookup_work)
-                    > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                    > work_limit
                 {
                     break;
                 }
@@ -1033,9 +1049,9 @@ fn complete_named_effects(
             || work
                 .saturating_add(context.work)
                 .saturating_add(context.lookup_work)
-                > MAX_IMAGE_EFFECT_LOOKUP_WORK
+                > work_limit
         {
-            work = MAX_IMAGE_EFFECT_LOOKUP_WORK + 1;
+            work = work_limit + 1;
             break;
         }
         if let Some(target) = target {
@@ -1752,6 +1768,45 @@ mod tests {
             )[..],
             [BlipEffect::EffectCountLimit { .. }]
         ));
+    }
+
+    #[test]
+    fn over_budget_recipe_keeps_the_package_governor_healthy() {
+        use crate::resource::{
+            assert_healthy, charge_image_effect_work, OoxmlFormat, ResourceGovernor,
+        };
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Pptx, None, None, None);
+        let _scope = governor.scope("parse");
+        let xml = format!(
+            r#"<a:blip xmlns:a="{A_NS}"><a:fillOverlay blend="over"><a:noFill/></a:fillOverlay></a:blip>"#
+        );
+        let doc = Document::parse(&xml).unwrap();
+        // Seed completed work to exercise the real boundary with one XML visit.
+        charge_image_effect_work(
+            MAX_IMAGE_EFFECT_LOOKUP_WORK - 1,
+            MAX_IMAGE_EFFECT_LOOKUP_WORK,
+        )
+        .unwrap();
+        let mut context = EffectParseContext {
+            work: MAX_IMAGE_EFFECT_LOOKUP_WORK - 1,
+            lookup_work: 1,
+            ..EffectParseContext::new()
+        };
+        parse_effect_children(
+            doc.root_element(),
+            &DuoResolver,
+            crate::color::TintMode::PowerPointLinear,
+            &mut context,
+        );
+        assert!(matches!(
+            context.failure,
+            Some(BlipEffect::Definitions { containers, work })
+                if containers.is_empty() && work == MAX_IMAGE_EFFECT_LOOKUP_WORK + 1
+        ));
+        // A later parser step can still spend the final unit of package work.
+        charge_image_effect_work(1, MAX_IMAGE_EFFECT_LOOKUP_WORK).unwrap();
+        assert_healthy().unwrap();
     }
 
     #[test]

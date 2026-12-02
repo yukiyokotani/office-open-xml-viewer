@@ -172,6 +172,50 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     expect(followingInkLeftPx).toBeGreaterThanOrEqual(closingInkRightPx);
   });
 
+  // Canvas kerns 。） in one fillText (Chrome's text-spacing-trim), and the
+  // contextual prefix measurement assigns that kerning to ）. Paint must not
+  // kern the pair again by drawing both marks in one call: neither when the
+  // pair ends the paragraph (no glyph follows to bound ）'s compression) nor
+  // when a kerning smaller than the compression leaves both marks with equal
+  // adjustments.
+  it.each([
+    ['mid-line, split runs', ['本文。', '）', '次'], 10, 10],
+    ['paragraph end, split runs', ['本文。', '）'], 10, 10],
+    ['paragraph end, one run', ['本文。）'], 10, 10],
+    ['equal adjustments, paragraph end', ['本文。', '）'], 15, 5],
+    ['equal adjustments, one run', ['本文。）'], 15, 5],
+    ['equal adjustments, before a tab', ['本文。', '）', '\t', '次'], 15, 5],
+  ] as const)('keeps a kerned closing pair apart after compression (%s)', async (
+    _name, texts, fullStopInkRightPx, pairKerningPx,
+  ) => {
+    const { canvas, fills } = makeRecordingCanvas({
+      closingPunctuationPairKerningPx: pairKerningPx,
+      fullStopInkRightPx,
+    });
+    const model = {
+      ...doc([para(texts.map((text) => textRun(text)), 'both')], section()),
+      settings: { characterSpacingControl: 'compressPunctuation' },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 600 });
+
+    // Pen position of every painted glyph as the platform places it: the
+    // synthetic advance, less the pair kerning on the first mark of a 。）
+    // drawn by the same call, plus the operation's letterSpacing.
+    const pens = new Map<string, number>();
+    for (const fill of fills) {
+      const glyphs = [...fill.text];
+      let pen = fill.x;
+      glyphs.forEach((glyph, index) => {
+        pens.set(glyph, pen);
+        pen += FONT_PX - (glyph === '。' && glyphs[index + 1] === '）' ? pairKerningPx : 0)
+          + parseFloat(fill.letterSpacing);
+      });
+    }
+    // ） starts after 。's ink.
+    expect(pens.get('）')! - pens.get('。')!).toBeGreaterThanOrEqual(fullStopInkRightPx - 1e-6);
+  });
+
   it('preserves authored run spacing instead of layering punctuation compression over it', async () => {
     const { canvas, fills } = makeRecordingCanvas();
     const authoredText = '独自文面の配置を確認します）。';

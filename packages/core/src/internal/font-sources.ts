@@ -83,6 +83,7 @@ export {
 export {
   USE_GOOGLE_FONTS_DEPRECATION_MESSAGE,
   normalizeFontOptions,
+  removedUseGoogleFonts,
   resetFontDeprecationWarningsForTests,
   type FontLoadOptions,
 } from '../fonts/deprecations.js';

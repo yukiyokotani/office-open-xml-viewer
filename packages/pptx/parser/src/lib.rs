@@ -12,14 +12,14 @@ use ooxml_common::package_session::{
 use ooxml_common::pull::insufficient_credit_error;
 use ooxml_common::rels::{parse_rels as parse_opc_rels, relationship_part_path, TargetMode};
 use ooxml_common::resource::{
-    HardResourceLimitKind, ResourceUsage, HARD_MAX_EMBEDDED_FONT_BYTES,
+    observe_clamped_limit, HardResourceLimitKind, ResourceUsage, HARD_MAX_EMBEDDED_FONT_BYTES,
     HARD_MAX_PPTX_BOOTSTRAP_JSON_BYTES, HARD_MAX_PPTX_BOOTSTRAP_PROJECTION_BYTES,
     HARD_MAX_PPTX_BOOTSTRAP_SLIDES, HARD_MAX_PPTX_MARKDOWN_BYTES,
     HARD_MAX_PPTX_MATERIALIZED_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SHARED_CACHE_ENTRIES,
     HARD_MAX_PPTX_SHARED_CACHE_PROJECTION_BYTES, HARD_MAX_PPTX_SHARED_DEPENDENCY_PROJECTION_BYTES,
     HARD_MAX_PPTX_SHARED_DEPENDENCY_XML_BYTES, HARD_MAX_PPTX_SLIDE_JSON_BYTES,
     HARD_MAX_PPTX_SLIDE_XML_BYTES, HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY,
-    HARD_MAX_XML_DOM_COMPLEXITY,
+    HARD_MAX_XML_DOM_COMPLEXITY, MAX_WASM_LIMIT_WITH_PROBE,
 };
 use std::collections::HashMap;
 #[cfg(test)]
@@ -145,7 +145,10 @@ fn pptx_slide_xml_limit() -> u64 {
 /// Keeping this wrapper PPTX-local prevents an uncalibrated node ceiling from
 /// changing DOCX/XLSX's shared `parse_guarded` compatibility behavior.
 fn parse_preflighted_pptx_xml(xml: &str) -> Result<roxmltree::Document<'_>, GuardedParseError> {
-    parse_preflighted_pptx_xml_with_limit(xml, pptx_internal_limits().xml_dom_complexity)
+    parse_preflighted_pptx_xml_with_limit(
+        xml,
+        HardResourceLimitKind::XmlDomComplexity.limit(pptx_internal_limits().xml_dom_complexity),
+    )
 }
 
 fn parse_preflighted_pptx_xml_with_limit(
@@ -410,7 +413,10 @@ fn observe_shared_cache_candidate<T: serde::Serialize>(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedDependencyProjectionBytes,
         part,
-        limits.shared_dependency_projection_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedDependencyProjectionBytes,
+            limits.shared_dependency_projection_bytes,
+        ),
         candidate,
     )?;
 
@@ -429,13 +435,19 @@ fn observe_shared_cache_candidate<T: serde::Serialize>(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedCacheEntries,
         part,
-        limits.shared_cache_entries,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedCacheEntries,
+            limits.shared_cache_entries,
+        ),
         projected_entries,
     )?;
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSharedCacheProjectionBytes,
         part,
-        limits.shared_cache_projection_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxSharedCacheProjectionBytes,
+            limits.shared_cache_projection_bytes,
+        ),
         projected_bytes,
     )?;
 
@@ -494,7 +506,10 @@ fn serialize_presentation_bootstrap(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxBootstrapJsonBytes,
         Some("ppt/presentation.xml"),
-        limits.bootstrap_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxBootstrapJsonBytes,
+            limits.bootstrap_json_bytes,
+        ),
         projected_json_bytes,
     )?;
 
@@ -520,7 +535,10 @@ fn serialize_presentation_bootstrap(
         reporter.observe_hard_limit(
             HardResourceLimitKind::PptxBootstrapJsonBytes,
             Some("ppt/presentation.xml"),
-            limits.bootstrap_json_bytes,
+            reporter.limit(
+                HardResourceLimitKind::PptxBootstrapJsonBytes,
+                limits.bootstrap_json_bytes,
+            ),
             next_projection,
         )?;
         slides.push(BootstrapSlide {
@@ -548,11 +566,31 @@ fn serialize_presentation_bootstrap(
         Some(reporter),
         HardResourceLimitKind::PptxBootstrapJsonBytes,
         Some("ppt/presentation.xml"),
-        limits.bootstrap_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxBootstrapJsonBytes,
+            limits.bootstrap_json_bytes,
+        ),
         "presentation bootstrap JSON exceeds its hard ceiling",
     )?;
     debug_assert_eq!(bytes.len() as u64, projected_json_bytes);
     Ok(bytes)
+}
+
+impl PptxArchive {
+    pub fn new(
+        data: Vec<u8>,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+    ) -> Result<Self, JsValue> {
+        Self::new_with_internal_limit_scale(
+            data,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
 }
 
 #[cfg_attr(feature = "wasm-entry", wasm_bindgen)]
@@ -576,11 +614,12 @@ impl PptxArchive {
     /// the `Cursor` could own its backing store, transiently doubling WASM
     /// linear memory to ~2x the file size during construction.
     #[cfg_attr(feature = "wasm-entry", wasm_bindgen(constructor))]
-    pub fn new(
+    pub fn new_with_internal_limit_scale(
         data: Vec<u8>,
         max_archive_entry_bytes: Option<u64>,
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
     ) -> Result<PptxArchive, JsValue> {
         console_error_panic_hook::set_once();
         let archive = open_presentation_package(
@@ -588,6 +627,7 @@ impl PptxArchive {
             max_archive_entry_bytes,
             max_total_inflated_bytes,
             max_archive_entries,
+            internal_limit_scale,
         )
         .map_err(|error| JsValue::from_str(&error))?;
         Ok(PptxArchive {
@@ -966,7 +1006,11 @@ impl PptxZip {
     }
 
     fn read_font_part(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.read_font_part_with_limit(path, HARD_MAX_EMBEDDED_FONT_BYTES)
+        let limit = HardResourceLimitKind::EmbeddedFontBytes.effective(
+            HARD_MAX_EMBEDDED_FONT_BYTES,
+            self.session.internal_limit_scale(),
+        );
+        self.read_font_part_with_limit(path, limit.min(MAX_WASM_LIMIT_WITH_PROBE))
     }
 
     fn read_font_part_with_limit(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -1011,14 +1055,20 @@ fn read_bounded_pptx_xml(
     complexity_limit: u64,
 ) -> Result<String, String> {
     const SCRATCH_BYTES: usize = 8 * 1024;
+    let operation = zip.operation()?;
+    let mut stream = operation.open_entry(path)?;
+    let reporter = stream.limit_reporter()?;
+    // Leave room for the EOF probe in a wasm32 Vec allocation.
+    let limit_u64 = reporter
+        .limit(kind, limit_u64)
+        .min(MAX_WASM_LIMIT_WITH_PROBE);
+    let complexity_limit =
+        reporter.limit(HardResourceLimitKind::XmlDomComplexity, complexity_limit);
     let limit = usize::try_from(limit_u64)
         .map_err(|_| "PPTX XML ceiling does not fit this target".to_string())?;
     let retained_cap = limit
         .checked_add(1)
         .ok_or_else(|| "PPTX XML ceiling overflow".to_string())?;
-    let operation = zip.operation()?;
-    let mut stream = operation.open_entry(path)?;
-    let reporter = stream.limit_reporter()?;
     let mut bytes = Vec::with_capacity(retained_cap.min(SCRATCH_BYTES));
     let mut scratch = [0u8; SCRATCH_BYTES];
     while bytes.len() < retained_cap {
@@ -1041,7 +1091,14 @@ fn read_bounded_pptx_xml(
         bytes.extend_from_slice(&scratch[..count]);
     }
     if bytes.len() > limit {
-        reporter.observe_hard_limit(kind, Some(path), limit_u64, limit_u64 + 1)?;
+        observe_clamped_limit(
+            Some(&reporter),
+            kind,
+            Some(path),
+            limit_u64,
+            limit_u64 + 1,
+            MAX_WASM_LIMIT_WITH_PROBE,
+        )?;
         unreachable!("crossing a hard resource limit poisons and returns an error");
     }
     let xml = String::from_utf8(bytes)
@@ -1454,8 +1511,10 @@ fn parse_embedded_font_refs(
         return Vec::new();
     };
     let relationships = parse_opc_rels(rels_xml);
-    let content_types_node_limit =
-        u32::try_from(pptx_internal_limits().xml_dom_complexity).unwrap_or(u32::MAX);
+    let content_types_node_limit = u32::try_from(
+        HardResourceLimitKind::XmlDomComplexity.limit(pptx_internal_limits().xml_dom_complexity),
+    )
+    .unwrap_or(u32::MAX);
     let content_types = read_zip_str(zip, "[Content_Types].xml")
         .ok()
         .and_then(|xml| PackageContentTypes::parse_with_node_limit(&xml, content_types_node_limit))
@@ -1656,7 +1715,8 @@ fn parse_slide(
     // poisons the operation even when the part also has a content error.
     let doc = parse_preflighted_pptx_xml_with_limit(
         xml,
-        pptx_internal_limits().slide_xml_dom_complexity,
+        HardResourceLimitKind::XmlDomComplexity
+            .limit(pptx_internal_limits().slide_xml_dom_complexity),
     )?;
     let root = doc.root_element(); // <p:sld>
     let hidden = slide_is_hidden(root);
@@ -2249,6 +2309,7 @@ fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -2257,13 +2318,17 @@ fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<PptxZip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Pptx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Pptx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| PptxZip {
         session,
@@ -2305,12 +2370,14 @@ fn open_presentation_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<PptxZip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -2344,6 +2411,7 @@ fn parse_presentation_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation(operation, |zip| {
         parse_presentation(zip).map_err(|e| e.to_string())
@@ -2363,6 +2431,7 @@ fn render_markdown_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation("markdown", |zip| {
         let mut shared = bootstrap_presentation(zip).map_err(|error| error.to_string())?;
@@ -2375,7 +2444,10 @@ fn render_markdown_from_shared(
     zip: &mut PptxZip,
 ) -> Result<String, String> {
     let reporter = zip.operation()?.limit_reporter()?;
-    let limit = pptx_internal_limits().markdown_bytes;
+    let limit = reporter.limit(
+        HardResourceLimitKind::PptxMarkdownBytes,
+        pptx_internal_limits().markdown_bytes,
+    );
     let (mut output, mut review_comments) = MarkdownWriter::shared(limit);
     let mut has_comments = false;
     for index in 0..shared.slide_descriptors.len() {
@@ -2590,7 +2662,7 @@ fn bootstrap_presentation(
             reporter.observe_hard_limit(
                 HardResourceLimitKind::PptxBootstrapSlides,
                 Some("ppt/presentation.xml"),
-                bootstrap_limits.bootstrap_slides,
+                HardResourceLimitKind::PptxBootstrapSlides.limit(bootstrap_limits.bootstrap_slides),
                 observed,
             )?;
             let index = slide_descriptors.len();
@@ -2652,7 +2724,8 @@ fn bootstrap_presentation(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxBootstrapProjectionBytes,
         Some("ppt/presentation.xml"),
-        bootstrap_limits.bootstrap_projection_bytes,
+        HardResourceLimitKind::PptxBootstrapProjectionBytes
+            .limit(bootstrap_limits.bootstrap_projection_bytes),
         bootstrap_projection,
     )?;
 
@@ -2729,7 +2802,10 @@ fn produce_slide_unit(
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxMaterializedSlideJsonBytes,
         produced.slide.part_name.as_deref(),
-        pptx_internal_limits().materialized_slide_json_bytes,
+        reporter.limit(
+            HardResourceLimitKind::PptxMaterializedSlideJsonBytes,
+            pptx_internal_limits().materialized_slide_json_bytes,
+        ),
         projected,
     )?;
     shared.materialized_slide_json_bytes = projected;
@@ -2746,7 +2822,10 @@ fn measure_slide_json(slide: &Slide, reporter: &PackageLimitReporter) -> Result<
     reporter.observe_hard_limit(
         HardResourceLimitKind::PptxSlideJsonBytes,
         slide.part_name.as_deref(),
-        pptx_slide_json_limit(),
+        reporter.limit(
+            HardResourceLimitKind::PptxSlideJsonBytes,
+            pptx_slide_json_limit(),
+        ),
         json_bytes,
     )?;
     Ok(json_bytes)
@@ -2758,7 +2837,10 @@ fn serialize_slide_json(slide: &Slide, reporter: &PackageLimitReporter) -> Resul
         Some(reporter),
         HardResourceLimitKind::PptxSlideJsonBytes,
         slide.part_name.as_deref(),
-        pptx_slide_json_limit(),
+        reporter.limit(
+            HardResourceLimitKind::PptxSlideJsonBytes,
+            pptx_slide_json_limit(),
+        ),
         "slide JSON exceeds its hard ceiling",
     )
 }
@@ -3180,6 +3262,7 @@ fn produce_slide_unit_with_journal<T>(
                 layout_master_colors,
                 layout_master_run_properties,
                 &bundle.master_level_indents,
+                &bundle.master_level_tabs,
                 layout_master_bullets,
                 &bundle.master_anchors,
                 &bundle.master_body_pr,
@@ -3223,7 +3306,10 @@ fn produce_slide_unit_with_journal<T>(
                 None // borrowed from the cache below
             }
             (_, Some(lx), _) => Some(build_parsed_layout(lx, zip)),
-            (_, None, _) => Some(ParsedLayout::without_layout(layout_default_text)),
+            (_, None, _) => Some(ParsedLayout::without_layout(
+                layout_default_text,
+                layout_master_styles,
+            )),
         };
         let parsed_layout: &ParsedLayout = match &fresh_layout {
             Some(pl) => pl,
@@ -5446,6 +5532,7 @@ mod tests {
             &[None; 9],
             &levels,
             &Default::default(),
+            &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
             &mut zip,
@@ -5497,6 +5584,7 @@ mod tests {
             None,
             &[None; 9],
             &std::array::from_fn(|_| Default::default()),
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -5617,6 +5705,7 @@ mod tests {
             None,
             &[None; 9],
             &levels,
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -5765,6 +5854,7 @@ mod tests {
             None,
             &[None; 9],
             &levels,
+            &Default::default(),
             &Default::default(),
             &empty_level_bullets(),
             crate::text::DEFAULT_TEXT_STYLE_MAR_L,
@@ -7326,6 +7416,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(), // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -7422,6 +7513,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             "",
             &HashMap::new(),
             &mut zip,
@@ -7488,6 +7580,7 @@ mod tests {
                 &HashMap::new(),
                 &MasterLevelRunProperties::default(),
                 &m_li,
+                &HashMap::new(),
                 &m_lb,
                 &m_str,
                 &HashMap::new(),
@@ -8089,6 +8182,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
@@ -8112,6 +8206,7 @@ mod tests {
             inherited,
             std::array::from_fn(|_| Default::default()),
             Default::default(),
+            None,
             &empty_level_bullets(),
             None,
             None,
@@ -8626,6 +8721,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()), // inherited_level_colors
                 Default::default(),                          // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None, // inherited_bold
                 None, // inherited_italic
@@ -8723,6 +8819,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8850,6 +8947,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8917,6 +9015,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(), // inherited_level_indents
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -8981,6 +9080,208 @@ mod tests {
         );
     }
 
+    fn tab_test_shape(
+        id: u32,
+        placeholder: &str,
+        shape_properties: &str,
+        text_body: &str,
+    ) -> String {
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Tab test {id}"/><p:cNvSpPr {shape_properties}/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="1000000"/></a:xfrm></p:spPr>{text_body}</p:sp>"#
+        )
+    }
+
+    fn tab_test_text(level_properties: &str, paragraph_properties: &str) -> String {
+        let p_pr = if paragraph_properties.is_empty() {
+            r#"<a:pPr lvl="1"/>"#
+        } else {
+            paragraph_properties
+        };
+        format!(
+            r#"<p:txBody><a:bodyPr/><a:lstStyle>{level_properties}</a:lstStyle><a:p>{p_pr}<a:r><a:t>A&#9;B</a:t></a:r></a:p></p:txBody>"#
+        )
+    }
+
+    fn parse_tab_test_slide(
+        master_shapes: &str,
+        master_style: &str,
+        layout: &str,
+        shapes: &str,
+        default_text: &str,
+    ) -> Slide {
+        let mut deck = build_shared_layout_deck(1);
+        for (part, closing_tag, content) in [
+            ("presentation.xml", "</p:presentation>", default_text),
+            (
+                "slideMasters/slideMaster1.xml",
+                "</p:spTree>",
+                master_shapes,
+            ),
+            (
+                "slideMasters/slideMaster1.xml",
+                "</p:sldMaster>",
+                master_style,
+            ),
+            ("slideLayouts/slideLayout1.xml", "</p:spTree>", layout),
+            ("slides/slide0.xml", "</p:spTree>", shapes),
+        ] {
+            deck = rewrite_deck_xml(deck, &format!("ppt/{part}"), |xml| {
+                xml.replace(closing_tag, &format!("{content}{closing_tag}"))
+            });
+        }
+        parse_presentation_from_bytes(&deck)
+            .expect("parse tab controls")
+            .slides
+            .remove(0)
+    }
+
+    fn tab_test_paragraph(slide: &Slide, id: u32) -> &Paragraph {
+        let name = format!("Tab test {id}");
+        slide
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                SlideElement::Shape(shape) if shape.name.as_deref() == Some(&name) => {
+                    Some(&shape.text_body.as_ref().unwrap().paragraphs[0])
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing shape {id}"))
+    }
+
+    fn assert_tabs(paragraph: &Paragraph, interval_pt: Option<i64>, stop_pts: &[i64]) {
+        assert_eq!(paragraph.def_tab_sz, interval_pt.map(|pt| pt * 12_700));
+        let positions: Vec<_> = paragraph.tab_stops.iter().map(|tab| tab.pos).collect();
+        assert_eq!(
+            positions,
+            stop_pts.iter().map(|pt| pt * 12_700).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn paragraph_tabs_follow_bound_layout_and_master_tiers() {
+        let body_slot = |id, idx, levels: Option<&str>| {
+            tab_test_shape(
+                id,
+                &format!(r#"<p:ph type="body" idx="{idx}"/>"#),
+                "",
+                &levels
+                    .map(|levels| tab_test_text(levels, ""))
+                    .unwrap_or_default(),
+            )
+        };
+        let layout = [
+            body_slot(20, 1, Some(r#"<a:lvl2pPr defTabSz="90pt" marL="123400"><a:tabLst><a:tab pos="150pt"/></a:tabLst></a:lvl2pPr>"#)),
+            body_slot(21, 2, Some("")),
+            body_slot(22, 3, None),
+            body_slot(23, 4, Some(r#"<a:lvl2pPr defTabSz="0"/>"#)),
+            body_slot(24, 5, Some(r#"<a:lvl2pPr defTabSz="40pt"><a:tabLst><a:tab pos="200pt"/></a:tabLst></a:lvl2pPr>"#)),
+        ].concat();
+        let master_placeholder = body_slot(
+            30,
+            8,
+            Some(
+                r#"<a:lvl2pPr defTabSz="70pt"><a:tabLst><a:tab pos="100pt"/></a:tabLst></a:lvl2pPr>"#,
+            ),
+        );
+        let master_style = r#"<p:txStyles><p:titleStyle><a:lvl2pPr defTabSz="36pt"/></p:titleStyle><p:bodyStyle><a:lvl1pPr defTabSz="77pt"/><a:lvl2pPr defTabSz="50pt"><a:tabLst><a:tab pos="1in"/></a:tabLst></a:lvl2pPr></p:bodyStyle></p:txStyles>"#;
+        let shapes = [
+            body_slot(2, 1, Some(r#"<a:lvl2pPr defTabSz="110pt"/>"#)),
+            body_slot(3, 1, Some("")),
+            body_slot(4, 2, Some("")),
+            body_slot(5, 99, Some("")),
+            body_slot(6, 3, Some("")),
+            body_slot(7, 1, Some(r#"<a:lvl2pPr defTabSz="0"><a:tabLst><a:tab pos="invalid"/><a:tab pos="250pt" algn="invalid"/></a:tabLst></a:lvl2pPr>"#)),
+            body_slot(8, 1, Some(r#"<a:lvl2pPr defTabSz="invalid"><a:tabLst/></a:lvl2pPr>"#)),
+            body_slot(9, 4, Some("")),
+            body_slot(10, 5, Some("")),
+            tab_test_shape(
+                11, r#"<p:ph type="body" idx="1"/>"#, "",
+                &tab_test_text("", r#"<a:pPr lvl="1"><a:tabLst><a:tab pos="210pt"/></a:tabLst></a:pPr>"#),
+            ),
+            tab_test_shape(12, r#"<p:ph type="ctrTitle" idx="99"/>"#, "", &tab_test_text("", "")),
+            tab_test_shape(13, r#"<p:ph type="body" idx="1"/>"#, "", &tab_test_text("", r#"<a:pPr lvl="1" defTabSz="1in"/>"#)),
+        ].concat();
+        let slide = parse_tab_test_slide(&master_placeholder, master_style, &layout, &shapes, "");
+        for (id, interval, stops) in [
+            (2, 110, &[150][..]),
+            (3, 90, &[150]),
+            (4, 70, &[100]),
+            (5, 50, &[72]),
+            (6, 70, &[100]),
+            (7, 0, &[250]),
+            (8, 90, &[]),
+            (9, 0, &[100]),
+            (10, 40, &[200]),
+            (11, 90, &[210]),
+            (12, 36, &[]),
+            (13, 72, &[150]),
+        ] {
+            assert_tabs(tab_test_paragraph(&slide, id), Some(interval), stops);
+        }
+        assert_eq!(tab_test_paragraph(&slide, 2).mar_l, 123400);
+        let shape_with_zero = tab_test_paragraph(&slide, 7);
+        assert_eq!(shape_with_zero.mar_l, 123400);
+        assert_eq!(shape_with_zero.tab_stops[0].algn, "l");
+    }
+
+    #[test]
+    fn tab_defaults_depend_on_the_kind_of_text() {
+        let plain_text = tab_test_text("", "");
+        let layout = tab_test_shape(22, "", "", &plain_text);
+        let master_shape = tab_test_shape(23, "", r#"txBox="1""#, &plain_text);
+        let mut shapes = [
+            tab_test_shape(2, r#"<p:ph type="body" idx="99"/>"#, "", &plain_text),
+            tab_test_shape(3, "", r#"txBox="1""#, &plain_text),
+            tab_test_shape(4, "", "", &plain_text),
+        ]
+        .concat();
+        shapes.push_str(r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="5" name="Tab table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="1000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="2500000"/><a:gridCol w="2500000"/></a:tblGrid><a:tr h="1000000">
+          <a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr lvl="1"/><a:r><a:t>A&#9;B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+          <a:tc><a:txBody><a:bodyPr/><a:lstStyle><a:lvl2pPr defTabSz="36pt"/></a:lstStyle><a:p><a:pPr lvl="1"><a:tabLst/></a:pPr><a:r><a:t>A&#9;B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+          </a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#);
+        let default_text = r#"<p:defaultTextStyle xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:lvl2pPr defTabSz="30pt"><a:tabLst><a:tab pos="90pt"/></a:tabLst></a:lvl2pPr></p:defaultTextStyle>"#;
+        let other_style = r#"<p:txStyles><p:otherStyle><a:lvl2pPr defTabSz="60pt"><a:tabLst><a:tab pos="120pt"/></a:tabLst></a:lvl2pPr></p:otherStyle></p:txStyles>"#;
+        for (default_text, other_style, shape_interval, shape_stops, cell_interval, cell_stops) in [
+            (
+                default_text,
+                other_style,
+                Some(30),
+                &[90][..],
+                Some(60),
+                &[120][..],
+            ),
+            ("", other_style, None, &[][..], Some(60), &[120][..]),
+            (default_text, "", Some(30), &[90][..], None, &[][..]),
+        ] {
+            let slide =
+                parse_tab_test_slide(&master_shape, other_style, &layout, &shapes, default_text);
+            assert_tabs(tab_test_paragraph(&slide, 2), None, &[]);
+            for id in [3, 4, 22, 23] {
+                assert_tabs(tab_test_paragraph(&slide, id), shape_interval, shape_stops);
+            }
+            let table = slide
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    SlideElement::Table(table) => Some(table),
+                    _ => None,
+                })
+                .unwrap();
+            let cells = &table.rows[0].cells;
+            assert_tabs(
+                &cells[0].text_body.as_ref().unwrap().paragraphs[0],
+                cell_interval,
+                cell_stops,
+            );
+            assert_tabs(
+                &cells[1].text_body.as_ref().unwrap().paragraphs[0],
+                Some(36),
+                &[],
+            );
+        }
+    }
+
     /// ECMA-376 §21.1.2.2.7 (`a:pPr@defTabSz`) — the default tab interval used by
     /// the renderer's wrap-aware tab grid (issue #1006). An explicit value is
     /// carried through as `def_tab_sz` (EMU); absent yields None (the renderer
@@ -9007,6 +9308,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -9037,17 +9339,17 @@ mod tests {
             None,
             "omitted defTabSz should yield None"
         );
-        // A non-positive value is ignored (treated as absent).
+        // An authored zero disables the default grid.
         assert_eq!(
             parse_para(r#"<pPr defTabSz="0"/>"#).def_tab_sz,
-            None,
-            "defTabSz=\"0\" should be ignored"
+            Some(0),
+            "defTabSz=\"0\" should be preserved"
         );
         // Serialized under the camelCase key "defTabSz"; omitted when None.
-        let json = serde_json::to_string(&parse_para(r#"<pPr defTabSz="457200"/>"#)).unwrap();
+        let json = serde_json::to_string(&parse_para(r#"<pPr defTabSz="0"/>"#)).unwrap();
         assert!(
-            json.contains("\"defTabSz\":457200"),
-            "expected defTabSz:457200 in JSON; got {json}"
+            json.contains("\"defTabSz\":0"),
+            "expected defTabSz:0 in JSON; got {json}"
         );
         let json_absent = serde_json::to_string(&parse_para("")).unwrap();
         assert!(
@@ -9083,6 +9385,7 @@ mod tests {
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
             Default::default(),
+            None,
             &empty_level_bullets(),
             None,
             None,
@@ -9137,6 +9440,7 @@ mod tests {
                 std::array::from_fn(|_| None),
                 std::array::from_fn(|_| Default::default()),
                 Default::default(),
+                None,
                 &empty_level_bullets(),
                 None,
                 None,
@@ -13645,6 +13949,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn internal_limit_scale_admits_complex_slide_but_keeps_xml_depth_fixed() {
+        let payload = "<x:item/>".repeat(HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY as usize);
+        let slide = |payload: &str| {
+            format!(
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree><p:extLst><p:ext uri="urn:test"><x:payload xmlns:x="urn:test">{payload}</x:payload></p:ext></p:extLst></p:cSld></p:sld>"#
+            )
+        };
+        let data = build_three_slide_deck(0, &slide(&payload));
+        let mut standard =
+            PptxArchive::new_with_internal_limit_scale(data.clone(), None, None, None, Some(1))
+                .unwrap();
+        let error = standard.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap_err();
+        assert!(error.contains(r#""resource":"xml-dom""#), "{error}");
+        assert!(error.contains(r#""scalable":true"#), "{error}");
+        assert!(error.contains(r#""limit":262144"#), "{error}");
+        let mut raised =
+            PptxArchive::new_with_internal_limit_scale(data, None, None, None, Some(2)).unwrap();
+        let bytes = raised.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap();
+        let parsed: Slide = serde_json::from_slice(&bytes).unwrap();
+        assert!(parsed.parse_error.is_none(), "{:?}", parsed.parse_error);
+
+        let nested = format!("{}{}", "<x:n>".repeat(256), "</x:n>".repeat(256));
+        let mut deep = PptxArchive::new_with_internal_limit_scale(
+            build_three_slide_deck(0, &slide(&nested)),
+            None,
+            None,
+            None,
+            Some(1024),
+        )
+        .unwrap();
+        let error = deep.pull_slide_inner(0, 1, 1, 1024 * 1024).unwrap_err();
+        assert!(error.contains(r#""resource":"xml-tree""#), "{error}");
+        assert!(error.contains(r#""scalable":false"#), "{error}");
+    }
+
     mod lexical_depth_cases {
         include!("../../../ooxml-common/tests/support/lexical_depth_cases.rs");
     }
@@ -14524,7 +14864,7 @@ mod tests {
             };
             assert_rejected(
                 "archive",
-                open_presentation_package(bytes.to_vec(), None, None, None)
+                open_presentation_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );

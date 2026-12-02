@@ -12,6 +12,9 @@ import { PptxPresentation } from './presentation';
  * descriptors, never the key. `_parse` is stubbed to observe what crosses the
  * worker boundary and to end the load there. */
 
+/** The removed option: absent from the types, still passed by untyped callers. */
+const removed = (value: boolean): object => ({ useGoogleFonts: value });
+
 class SilentWorker implements WorkerLike {
   postMessage(): void {}
   addEventListener(): void {}
@@ -41,12 +44,12 @@ function stubParse() {
 }
 
 describe('PptxPresentation.load font options', () => {
-  it('passes useGoogleFonts: true on as fonts: [googleFonts()] and warns once', async () => {
+  it('ignores useGoogleFonts: true (no sources passed on) and warns once', async () => {
     const parse = stubParse();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true })).rejects.toBe(stop);
-    await expect(PptxPresentation.load(new ArrayBuffer(0), { useGoogleFonts: true })).rejects.toBe(stop);
-    expect(parse.mock.calls.map((call) => call[2])).toEqual([[googleFonts()], [googleFonts()]]);
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', ...removed(true) })).rejects.toBe(stop);
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { ...removed(true) })).rejects.toBe(stop);
+    expect(parse.mock.calls.map((call) => call[2])).toEqual([undefined, undefined]);
     expect(warn.mock.calls.filter(([message]) => message === USE_GOOGLE_FONTS_DEPRECATION_MESSAGE)).toHaveLength(1);
   });
 
@@ -55,7 +58,7 @@ describe('PptxPresentation.load font options', () => {
     const fonts = [googleFonts({ baseUrl: 'https://fonts.internal.example:8443' })];
     await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', fonts })).rejects.toBe(stop);
     await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker' })).rejects.toBe(stop);
-    await expect(PptxPresentation.load(new ArrayBuffer(0), { useGoogleFonts: false })).rejects.toBe(stop);
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { ...removed(false) })).rejects.toBe(stop);
     expect(parse.mock.calls.map((call) => call[2])).toEqual([fonts, undefined, undefined]);
   });
 
@@ -63,8 +66,8 @@ describe('PptxPresentation.load font options', () => {
     const parse = stubParse();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fonts = [googleFonts({ baseUrl: 'https://fonts.internal.example:8443' })];
-    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true, fonts })).rejects.toBe(stop);
-    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', useGoogleFonts: true, fonts: [] })).rejects.toBe(stop);
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', ...removed(true), fonts })).rejects.toBe(stop);
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { mode: 'worker', ...removed(true), fonts: [] })).rejects.toBe(stop);
     expect(parse.mock.calls.map((call) => call[2])).toEqual([fonts, undefined]);
     expect(warn.mock.calls.filter(([message]) => message === USE_GOOGLE_FONTS_DEPRECATION_MESSAGE)).toHaveLength(1);
   });

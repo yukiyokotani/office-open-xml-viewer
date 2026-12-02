@@ -1,4 +1,5 @@
 import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import type { FindMatch, FindMatchesOptions, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
@@ -314,10 +315,11 @@ export class DocxScrollViewer implements ZoomableViewer {
       const inheritedRequestedView = this._pendingRequestedView;
       const loaded = await DocxDocument.load(source, {
         password: this._opts.password,
-        useGoogleFonts: this._opts.useGoogleFonts,
+        ...removedUseGoogleFonts(this._opts),
         fonts: this._opts.fonts,
         allowFootnoteContinuation: this._opts.allowFootnoteContinuation,
         cjkFallback: this._opts.cjkFallback,
+        regionalFormat: this._opts.regionalFormat,
         maxZipEntryBytes: this._opts.maxZipEntryBytes,
         resourceLimits: this._opts.resourceLimits,
         debug: this._opts.debug,
@@ -458,7 +460,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       this._activeCommentId = commentId;
       this._activeCommentPage = page;
       this._selection.clearElementContext();
-      this._scrollToPageTarget(page, target, options);
+      this._navigation.scrollToPoint(page, target.x, target.y, options);
       for (const [mountedPage, slot] of this._slots) this._redrawSlotComments(mountedPage, slot);
       this._selection.emitChange();
     },
@@ -1144,13 +1146,6 @@ export class DocxScrollViewer implements ZoomableViewer {
     this._navigation.scrollToUnit(index, opts);
   }
 
-  private _scrollToPageTarget(page: number,
-    target: Readonly<{ x: number; y: number; w: number; h: number }>,
-    opts?: { behavior?: 'auto' | 'smooth' }): void {
-    this._navigation.scrollToPoint(page, target.x + target.w / 2,
-      target.y + target.h / 2, opts);
-  }
-
   /** Reveal an authored comment through the DOCX anchor navigation adapter. */
   async goToComment(
     commentId: string,
@@ -1250,7 +1245,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       slot.commentTintLayer,
       slot.commentMargin,
       slot.commentRuns,
-      { comments: this._doc.comments, anchors: this._doc.commentAnchorRanges() },
+      { comments: this._doc.comments, anchors: this._doc.commentAnchorRanges(), pageIndex: page },
       this._pageWidthPx(page),
       this._pageHeightPx(page),
       this._activeCommentId,

@@ -7,6 +7,9 @@ import type { TiffRenderer } from '../image/tiff-contract';
 import type { OoxmlResourceMetrics } from './resource-metrics.js';
 import type { FontSource } from '../fonts/source.js';
 
+/** `'auto'` or a BCP 47 language tag. */
+export type RegionalFormat = 'auto' | (string & {});
+
 /** A positive safe-integer byte count, or `null` to disable one public limit. */
 export type OoxmlResourceLimit = number | null;
 
@@ -25,6 +28,15 @@ export interface OoxmlResourceLimits {
    * hard ceiling remains active.
    */
   maxArchiveEntries?: OoxmlResourceLimit;
+  /**
+   * Multiplier for internal work, byte, and count ceilings. A safe integer
+   * from 1 to 1024, defaulting to 1 in the browser and Node.
+   *
+   * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+   * higher values in isolated backends with their own timeouts and process
+   * recycling. Recursion and nesting depth ceilings stay fixed.
+   */
+  internalLimitScale?: number;
 }
 
 /**
@@ -52,7 +64,7 @@ export interface XlsxWorksheetLimits {
   /**
    * Maximum retained cell records for one worksheet. This counts records, not
    * grid coordinates or unique indexes. Delimited-text parsing counts every
-   * parsed field, including blanks; its fixed 64 MiB input limit is separate.
+   * parsed field, including blanks. The separate input ceiling defaults to 64 MiB.
    */
   maxCells?: number;
   /**
@@ -125,21 +137,6 @@ export interface LoadOptions {
    */
   fonts?: readonly FontSource[];
   /**
-   * @deprecated Since 0.90. From 0.91 it is ignored, with the same warning
-   * (no web fonts are loaded; it never throws). Replace `useGoogleFonts: true`
-   * with `fonts: [googleFonts()]`. In 0.90 every format normalises it to
-   * exactly that and warns once per JavaScript realm; when `fonts` is also
-   * given, `fonts` wins and this key adds nothing (it still warns, and never
-   * throws). `false` is a no-op that still warns.
-   *
-   * Opt in to loading webfont substitutes from Google Fonts
-   * (`fonts.googleapis.com`). Default `false` — the canvas falls back to
-   * locally available fonts. When enabled, end-user IP / User-Agent is sent
-   * to Google, which may have privacy / GDPR implications for your
-   * application.
-   */
-  useGoogleFonts?: boolean;
-  /**
    * Regional preference used when Han text reaches font fallback and the
    * document has not already identified a region. The requested font remains
    * first; recognized regional CJK font names, an East Asian run language where
@@ -153,6 +150,24 @@ export interface LoadOptions {
    * guarantee pixel-identical output across different font environments.
    */
   cjkFallback?: CjkFallback;
+  /**
+   * Represents the OS regional settings a spreadsheet application reads and a
+   * browser library cannot access. Selects the painted separators for `.` and
+   * `,` in number format codes and for General numbers, built-in formats 14 and
+   * 22, the system date and time formats (`[$-F800]`, `[$-F400]`; en-US keeps
+   * their authored code), and month and day names in untagged date codes.
+   * Applies to cells and to charts in XLSX, PPTX and DOCX.
+   *
+   * `auto` (the default) snapshots the first valid tag from navigator.languages,
+   * then navigator.language, then Intl.DateTimeFormat().resolvedOptions().locale
+   * on the loading realm before async work. Browser language preferences
+   * approximate the reader's regional settings and preserve built-in format
+   * 14's browser-language default. HTML lang describes the page's content and
+   * is used by cjkFallback. An explicit tag is canonicalized. Invalid values
+   * throw TypeError at load. Fonts, CJK fallback, hyphenation and format-code
+   * selection are independent of this setting.
+   */
+  regionalFormat?: RegionalFormat;
   /**
    * Password for an encrypted OOXML file ([MS-OFFCRYPTO] Agile Encryption).
    *

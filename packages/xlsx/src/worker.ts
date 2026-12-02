@@ -43,6 +43,8 @@ const host = new WasmParserHost<XlsxArchive>(init, {
 });
 // Per-document worksheet policy, captured when a parse adopts a new archive.
 let worksheetPolicy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+let worksheetLimitScale = 1;
+
 const worksheetPull = new WorksheetPullWorker(
   () => host.archive,
   undefined,
@@ -84,7 +86,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     if (req.type === 'openSheetSession') {
       await host.ensureReady();
       if (host.archive) host.run(() => host.archive?.assert_healthy());
-      await worksheetPull.open(req.sheetIndex, req.sheetName, req);
+      await worksheetPull.open(req.sheetIndex, req.sheetName, req, worksheetLimitScale);
       await worksheetPull.postOpenedSafely(
         req,
         () => self.postMessage({
@@ -110,7 +112,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       host.run(() => retained.assert_healthy());
     }
     if (req.type === 'parse') {
-      const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        worksheetLimitScale = req.resourcePolicy.internalLimitScale;
+      const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
       const bytes = new Uint8Array(req.data);
       worksheetPolicy = parsePolicy ?? DEFAULT_XLSX_WORKSHEET_POLICY;
       const wasmLimits = xlsxWorksheetPolicyForWasm(worksheetPolicy);
@@ -123,7 +126,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       // here. The single decode + JSON.parse happens on main.
       const { workbook: json, usage } = readXlsxArchiveBootstrap(
         () => host.run(() => {
-          const archive = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const archive = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
           // Adopt first so the host owns cleanup if the setter throws/traps.
           host.setArchive(archive);
           archive.set_worksheet_limits(...wasmLimits);

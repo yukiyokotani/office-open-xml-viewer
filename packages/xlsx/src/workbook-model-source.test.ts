@@ -90,6 +90,7 @@ function fakeSource(claim = true) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   globals.Worker = originals.Worker;
   globals.location = originals.location;
   ProtocolWorker.instances = [];
@@ -131,6 +132,39 @@ describe('XlsxWorkbook.load with model sources', () => {
     expect(release).toHaveBeenCalledOnce();
     await expect(workbook.toMarkdown()).rejects.toThrow('Markdown conversion is unsupported for this source');
     workbook.destroy();
+  });
+
+  it('formats grouped cells and built-in short dates independently for two workbooks', async () => {
+    vi.stubGlobal('navigator', { languages: ['en-US'] });
+    const bootstrap = JSON.parse(new TextDecoder().decode(workbookJson()));
+    bootstrap.styles.cellXfs = [{ numFmtId: 4 }, { numFmtId: 14 }, { numFmtId: 0 }];
+    install((worker, msg) => {
+      if (msg.type === 'parse') {
+        worker.reply({
+          type: 'parsed', id: msg.id,
+          workbookJson: new TextEncoder().encode(JSON.stringify(bootstrap)).buffer,
+        });
+      }
+    });
+    const legacyXls = fakeSource().source;
+    const [german, french] = await Promise.all([
+      XlsxWorkbook.load(cfbBytes(), { legacyXls, regionalFormat: 'DE-de' }),
+      XlsxWorkbook.load(cfbBytes(), { legacyXls, regionalFormat: 'fr-FR' }),
+    ]);
+    try {
+      const sheet = { date1904: false } as Worksheet;
+      const number = { row: 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: 1234.5 } };
+      const date = { ...number, styleIndex: 1, value: { ...number.value, number: 45_659 } };
+      const general = { ...number, styleIndex: 2 };
+      expect(german.cellText(sheet, number)).toBe('1.234,50');
+      expect(french.cellText(sheet, number)).toBe('1\u202f234,50');
+      expect(german.cellText(sheet, date)).toBe('2.1.2025');
+      expect(french.cellText(sheet, date)).toBe('02/01/2025');
+      expect(german.cellText(sheet, general)).toBe('1234,5');
+    } finally {
+      german.destroy();
+      french.destroy();
+    }
   });
 
   it('terminates an opened worker when release throws after a successful parse', async () => {

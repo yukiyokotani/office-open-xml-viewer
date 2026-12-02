@@ -306,12 +306,30 @@ h1, h2, h3 { line-height: 1.08; letter-spacing: -0.035em; margin: 0; }
 .theme-glyph { width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 50%; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 .theme-label::before { content: 'Dark'; }
 :root[data-theme='dark'] .theme-label::before { content: 'Light'; }
-/* The guide links stay reachable from the footer when the bar is too narrow. */
-@media (max-width: 1040px) {
-  .nav-links .nav-guide { display: none; }
+.nav-menu { position: relative; }
+.nav-menu summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.nav-menu summary::-webkit-details-marker { display: none; }
+.nav-menu summary::after { content: ''; width: 5px; height: 5px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.nav-menu[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+.nav-menu summary:hover, .nav-menu[open] summary { color: var(--text); }
+.nav-menu-panel {
+  position: absolute;
+  top: calc(100% + 14px);
+  left: -14px;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  padding: 6px 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .12);
 }
+.nav-menu-panel a { padding: 8px 14px; }
+.nav-menu-panel a:hover { background: var(--nav-bg); }
+.nav-menu-panel .nav-on { box-shadow: inset 2px 0 0 var(--text); }
+/* The guide links stay reachable from the footer when the bar is too narrow. */
 @media (max-width: 720px) {
-  .nav-links a:not(.nav-gh) { display: none; }
+  .nav-links a:not(.nav-gh), .nav-links .nav-menu { display: none; }
   .nav-links { gap: 12px; }
   .theme-label { display: none; }
   .footer-links { width: 100%; flex-wrap: wrap; gap: 12px 18px; }

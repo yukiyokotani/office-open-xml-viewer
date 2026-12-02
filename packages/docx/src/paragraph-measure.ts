@@ -1,3 +1,4 @@
+import { layoutLimitScaleOf } from './layout/runtime-state.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
@@ -35,6 +36,9 @@ import {
   wordUnmarkedArabicKashidaChargesSourceSpace,
   wordInlineDrawingRunLeadingApplies,
   isInlineDrawingRun,
+  wordExactLineBaselineOffsetPt,
+  wholeGridExtent,
+  wordCharacterSpacingKeepsPunctuationCells,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
@@ -65,6 +69,8 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   /** The paragraph is acquired in a section-logical frame that paint rotates
    * into a vertical physical page. This is independent of glyph orientation. */
   readonly verticalPageFrame?: boolean;
+  /** Text flows along a turned text box or cell independently of the section. */
+  readonly nonHorizontalContainerFlow?: true;
 }
 
 export interface TextMeasurer {
@@ -161,8 +167,7 @@ function snapParagraphLineToGrid(heightPt: number, grid: DocGridCtx): number {
   if (!isGridLineRule(grid)) return heightPt;
   const pitchPt = grid.linePitchPt!;
   if (pitchPt <= 0) return heightPt;
-  if (heightPt <= pitchPt) return pitchPt;
-  return Math.ceil(heightPt / pitchPt) * pitchPt;
+  return wholeGridExtent(heightPt, pitchPt);
 }
 
 export function measureParagraph(
@@ -190,8 +195,12 @@ export function measureParagraph(
       - rightGridAdjustmentPt,
   );
   const paragraphXPt = placement.paragraphXPt + context.physicalIndentLeftPt;
-  const requestedSpaceBeforePt = context.spaceBeforePt;
-  const requestedSpaceAfterPt = context.spaceAfterPt;
+  // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
+  // paragraph's siblings): a hidden paragraph holding only floating drawings
+  // joins the next paragraph and owns no spacing or line of its own.
+  const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
+  const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
+  const requestedSpaceAfterPt = joinsNext ? 0 : context.spaceAfterPt;
   const recordedPlacement = Object.freeze({ ...placement });
   const fontFamilyClasses = measurer.fontFamilyClasses as Record<string, string>;
   // The `w:useFELayout` compatibility projection applies the Far East docGrid
@@ -247,13 +256,20 @@ export function measureParagraph(
   // then the line rule). The baseline sits four fifths down an exact line,
   // the mark's descent above the bottom of an atLeast line, and at the union
   // ascent of an automatic line, whose added leading falls below it.
-  // The controls are compatibility mode 15, exact lines within the 12-30pt
-  // interval of WORD_SPECIFIED_TEXT_LINE_BOX; other classes keep their path.
-  const markSpacing = context.lineSpacing;
+  // The controls are compatibility mode 15 without a grid; other classes keep
+  // their path. An exact line's advance and baseline do not depend on the
+  // marker (WORD_EXACT_LINE_BASELINE).
+  const lineSpacing = context.lineSpacing;
+  const exactMarkBaselinePt = lineSpacing?.rule === 'exact'
+    && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow
+    && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
+    ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
   const textMarkerAscentPt = !continuation && firstLinePictureMarkerHeightPt === undefined
     && compat.specifiedTextLineBoxMode15
     && !context.lineGrid.active && !context.hasRuby
-    && !(markSpacing?.rule === 'exact' && (markSpacing.value < 12 || markSpacing.value > 30))
+    // Outside the horizontal rule the earlier numbered-mark controls cover 12–30pt.
+    && !(exactMarkBaselinePt === undefined && lineSpacing?.rule === 'exact'
+      && (lineSpacing.value < 12 || lineSpacing.value > 30))
     ? environment.markOnlyTextMarkerAscentPt : undefined;
   const textMarkerMarkBelowBaselinePt = (advancePt: number, ascentPt: number, descentPt: number) => {
     const spacing = context.lineSpacing;
@@ -280,8 +296,9 @@ export function measureParagraph(
       compat.useFeLayout,
       firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0,
       emptyMark,
+      environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
     );
-    const markAdvancePt = markMetrics.advancePx;
+    const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
     if (placement.wrap) {
@@ -333,7 +350,6 @@ export function measureParagraph(
     // pins to the top of its box like a text line's
     // (WORD_AUTO_MULTIPLE_BASELINE_PIN). This is draw-only; pagination keeps
     // the centred trailing-mark metric below.
-    const lineSpacing = context.lineSpacing;
     const markPictureBaselineOffsetPt = firstLinePictureMarkerHeightPt !== undefined
       && lineSpacing?.rule === 'auto' && lineSpacing.value > 1
       && !context.hasRuby && !context.lineGrid.active
@@ -351,7 +367,10 @@ export function measureParagraph(
       uniformRubyAdvancePt: 0,
       contentStartYPt: markTopPt,
       contentEndYPt: markTopPt + markAdvancePt,
-      lastLineBelowBaselinePt: textMarkerAscentPt === undefined
+      // WORD_EXACT_LINE_BASELINE: an exact mark line keeps four fifths too.
+      lastLineBelowBaselinePt: exactMarkBaselinePt !== undefined
+        ? markAdvancePt - exactMarkBaselinePt
+        : textMarkerAscentPt === undefined
         ? lineBelowBaselinePx(markAdvancePt, markMetrics.ascentPx, markMetrics.descentPx)
         : textMarkerMarkBelowBaselinePt(markAdvancePt, markMetrics.ascentPx, markMetrics.descentPx),
       markGridAfterLeadingPt: markMetrics.gridAfterLeadingPx,
@@ -375,6 +394,8 @@ export function measureParagraph(
   const segments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    characterSpacingKeepsPunctuationCells:
+      wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
@@ -575,7 +596,7 @@ export function measureParagraph(
       const specified = specifiedParagraph
         ? specifiedTextLineMetrics(line, context, paragraph, compat,
             environment.verticalPageFrame === true, environment.paragraphMarkShapeInput,
-            markerRaisesBox ? markerNaturalPt : undefined)
+            markerRaisesBox ? markerNaturalPt : undefined, environment.nonHorizontalContainerFlow)
         : null;
       // WORD_PICTURE_BULLET_LINE_PARTICIPATION: a picture bullet that supplies
       // an East Asian line's ascent counts grid cells together with the
@@ -651,6 +672,15 @@ export function measureParagraph(
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
         lineWindow: (input) => placement.wrap!.lineWindow(input),
+        // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic
+        // single line meets floats with its centred content box; the trailing
+        // grid leading below it does not reach a float.
+        ...(compat.gridLineWrapBandExcludesTrailingLeading && isGridLineRule(grid)
+          && (context.lineSpacing == null
+            || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value === 1))
+          ? { probeTrailingLeading: (line: LayoutLine, advancePx: number) =>
+            Math.max(0, (advancePx - Math.max(line.ascent + line.descent, line.intendedSingle ?? 0)) / 2) }
+          : {}),
         lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, uniformPositionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
           context.lineSpacing,
           ascent,
@@ -733,10 +763,37 @@ export function measureParagraph(
       endsAtHardBreak: context.endsAtHardBreak,
     },
     context.lineEdgeRules,
+    layoutLimitScaleOf(environment.layoutServices),
   );
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
+  // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
+  // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is
+  // measured as an empty paragraph's mark line (WORD_EMPTY_MARK_ASCII_FACE),
+  // one vertical single line of the mark.
+  // Library scope: a float-wrapped paragraph keeps the line its wrap search
+  // allocated (the allocation is fixed by then).
+  const verticalMarkLine = environment.verticalCJK === true || environment.verticalFrameLines !== undefined;
+  const finalLine = lines.at(-1)!;
+  const trailingMark = verticalMarkLine && !placement.wrap && lines.length > 1
+    && finalLine.segments.length === 0 && finalLine.endsWithBreak !== true
+    ? paragraphMarkLineMetrics(
+        paragraph, 1, grid, context.hasRuby, markUsesEastAsianGrid, measurer.context, fontFamilyClasses,
+        context.lineSpacing, environment.resolvedLocalFonts, environment.layoutServices?.text,
+        environment.paragraphMarkShapeInput, compat.useFeLayout, 0, true, true,
+      )
+    : undefined;
+  if (trailingMark) {
+    finalLine.ascent = trailingMark.ascentPx;
+    finalLine.descent = trailingMark.descentPx;
+    finalLine.intendedSingle = trailingMark.intendedSinglePx;
+  }
 
   const { allocations, uniformRubyAdvancePt } = allocateLines(lines);
+  // The mark line holds no ruby: it keeps its own extent in a ruby paragraph
+  // too (word-ruby-paragraph-uniform-line-advance spans the text lines).
+  if (trailingMark) {
+    allocations[allocations.length - 1] = { layout: finalLine, advancePt: trailingMark.advancePx };
+  }
   const measuredLines: MeasuredLine[] = [];
   let physicalLineIndex: number | undefined;
   let physicalTopPt = cursorPt;
@@ -756,6 +813,13 @@ export function measureParagraph(
     const topYPt = allocation?.topYPt ?? (samePhysicalLine ? physicalTopPt : cursorPt);
     physicalLineIndex = line.physicalLineIndex;
     physicalTopPt = topYPt;
+    if (joinsNext) {
+      // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: its only line holds anchor
+      // hosts; it keeps its place (the drawings' paragraph top) and no extent.
+      measuredLines.push({ layout: { ...line, ascent: 0, descent: 0, intendedSingle: 0 }, topYPt, advancePt: 0 });
+      cursorPt = topYPt;
+      continue;
+    }
     measuredLines.push({ layout: line, topYPt, advancePt });
     cursorPt = topYPt + advancePt;
   }

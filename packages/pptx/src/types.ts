@@ -94,11 +94,9 @@ export interface Paragraph extends CoreParagraph {
    */
   fontAlgn?: 't' | 'ctr' | 'b';
   /**
-   * `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — the default tab-stop interval in
-   * EMU. When a `\t` has no reachable explicit `a:tabLst` stop, it advances to
-   * the next multiple of this grid (issue #1006). Absent ⇒ the renderer uses the
-   * PowerPoint universal default of 914400 EMU (1 inch). Omitted from JSON when
-   * the parser found no explicit value.
+   * Resolved defTabSz (ECMA-376 §21.1.2.2.7), in EMU. Zero gives tabs without
+   * a reachable explicit stop zero advance. If the field is omitted, the
+   * renderer uses PowerPoint's 1-inch default.
    */
   defTabSz?: number;
 }
@@ -562,7 +560,52 @@ export interface TableElement {
   rows: TableRow[];
   /** `<a:tblPr rtl="1">` (ECMA-376 §21.1.3.13): right-to-left table — column 0 at the right edge. */
   rtl?: boolean;
+  /** How the rows are sized (TableRowHeightRule); omitted means
+   *  `contentGrows`. A rule set by the source option that claimed the input
+   *  wins over this field (see TableRowHeightRule). */
+  rowHeightRule?: TableRowHeightRule;
 }
+
+/**
+ * Row sizing of a table.
+ *
+ * `contentGrows` (the default): each row is max(its `a:tr@h`, the height its
+ * cells' text needs), PowerPoint's rule; the graphic-frame height takes no
+ * part. A merged cell's deficit goes to the last row it spans.
+ *
+ * `fixedUnlessSlack`, for producers whose row heights are fixed or minimum
+ * heights of their own model: a positive row grows to its cells' text only
+ * when the graphic frame is taller than the sum of the row heights; a
+ * zero-height row always takes its content height. A merged cell is sized
+ * when the frame has that slack or when any row it spans has zero height,
+ * and its deficit is then spread evenly over all the rows it spans,
+ * positive rows included, so a merge over a zero-height row can grow
+ * positive rows without frame slack. In a cell whose rows are all positive,
+ * when its text is measured as flat text (the supported rotated and
+ * stacked `vert` tokens are measured by their box width instead) and shape
+ * autofit (spAutoFit) is off, a line without explicit line spacing is
+ * measured by its text size rather than its line box; with spAutoFit the
+ * line keeps its line box and may take the resolved font's design box.
+ *
+ * Cells whose text is not effectively horizontal (rotated, stacked or
+ * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
+ * holding an equation object follow `fixedUnlessSlack` in every table,
+ * and shrink-to-fit cells never grow a row. PowerPoint ignores
+ * `numCol` in a table cell: a cell set in several columns is sized and
+ * painted as one column at its full width (public corpus pptx-021
+ * slide 8 and a PowerPoint for Mac control). That column layout follows
+ * source admission, not the row rule: it applies to this package's PPTX
+ * parser input, `fixedUnlessSlack` tables included, while a model from
+ * any other source keeps its cells' columns under either rule, and a cell
+ * that keeps more than one column follows `fixedUnlessSlack` for row
+ * sizing in every table.
+ *
+ * Precedence: a model source option may set a rule for every table of its
+ * slides (the `odp` option sets `fixedUnlessSlack`). That rule wins over the
+ * table's own `rowHeightRule`, an explicit `contentGrows` included; the Node
+ * session writes the winning rule into each table of the model it returns.
+ */
+export type TableRowHeightRule = 'contentGrows' | 'fixedUnlessSlack';
 
 export interface TableRow {
   /** Row height in EMU */

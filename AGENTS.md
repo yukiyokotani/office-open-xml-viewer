@@ -27,8 +27,10 @@ viewers.
    PR ([documentation](docs/workflow/documentation.md)).
 2. A browser library cannot carry Office's fonts, so its rendering never
    matches Office exactly, and exact match is not the goal. Aim for
-   reasonable rendering whose layout does not break
-   ([core beliefs](docs/design-docs/core-beliefs.md)).
+   reasonable rendering whose layout does not break. Accept a difference only
+   when a font or web platform limit explains it; investigate the library's
+   own fallbacks and approximations, weighing a fix against bundle size and
+   layout time ([core beliefs](docs/design-docs/core-beliefs.md)).
 3. Be specification-first: consult the local `spec/` symlink (ECMA-376 /
    ISO-29500, then the Microsoft extension notes) before implementing OOXML
    behavior. No heuristics fitted to one sample or one font.
@@ -59,6 +61,7 @@ viewers.
 | finishing a feature or fix | [`docs/workflow/adversarial-review.md`](docs/workflow/adversarial-review.md) |
 | changing DOCX layout architecture | [`docs/workflow/docx-architecture-audit.md`](docs/workflow/docx-architecture-audit.md) |
 | needing Office ground truth (controls, PDF exports) | [`docs/workflow/office-reference-export.md`](docs/workflow/office-reference-export.md) |
+| adding or changing a public corpus specimen (`tests/corpus/`) | [`docs/workflow/corpus-specimen.md`](docs/workflow/corpus-specimen.md) |
 | recording a decision, or writing, moving or deleting docs | [`docs/workflow/documentation.md`](docs/workflow/documentation.md) |
 | preparing a release or patch release | [`docs/workflow/release.md`](docs/workflow/release.md) |
 | looking for design contracts and guides | [`docs/README.md`](docs/README.md) (index of all docs) |

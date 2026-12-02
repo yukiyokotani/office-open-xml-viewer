@@ -27,7 +27,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
-import { formatCategoryLabel, formatChartValWithCode } from './chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -50,7 +50,7 @@ import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLab
 import { chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
-import { effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
 import {
   anchoredDataLabelPoint,
@@ -79,6 +79,7 @@ import {
   categoryMinorGridlineFractions,
   categoryLabelOffsetPx,
   categoryPositionFraction,
+  sharedCategoriesNumeric,
 } from './category-spacing.js';
 import {
   buildThreeDAreaStripMeshes,
@@ -1457,6 +1458,29 @@ function paintThreeDMarker(
   if (resolvedLinePaint) ctx.stroke();
 }
 
+/** A 3-D point label's category: the series' own entry, else the chart's,
+ * else the generated index, with the provenance of the list that supplied it. */
+function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): string {
+  const own = series.categories?.[index];
+  if (own != null) return localizedCategoryText(own, series.categoriesNumeric, chart.regionalFormat);
+  const shared = chart.categories[index];
+  return shared != null
+    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series), chart.regionalFormat)
+    : `${index + 1}`;
+}
+
+/** The category list a 3-D pie legend paints (the first series' own
+ * non-empty list, else the chart's), with the provenance of that list. */
+function threeDPieLegendCategories(chart: ChartModel): readonly string[] {
+  const first = chart.series[0];
+  const own = first?.categories?.length ? first.categories : null;
+  const list = own ?? chart.categories;
+  const numeric = own
+    ? first?.categoriesNumeric
+    : sharedCategoriesNumeric(chart.categoriesNumeric, first);
+  return numeric === true ? list.map(label => localizedCategoryText(label, true, chart.regionalFormat)) : list;
+}
+
 function drawThreeDDataLabel(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -1493,27 +1517,28 @@ function drawThreeDDataLabel(
   const showSeries = override?.showSerName ?? defaults?.showSerName ?? false;
   const showPercent = override?.showPercent ?? defaults?.showPercent ?? false;
   const explicitText = override?.text;
-  const text = effectiveDataLabelText({
+  const label = effectiveDataLabelLabel({
+    regionalFormat: chart.regionalFormat,
     customText: explicitText,
     showCategory: showCat,
     showSeries,
     showValue: showVal,
     showPercent,
-    category: series.categories?.[categoryIndex]
-      ?? chart.categories[categoryIndex] ?? `${categoryIndex + 1}`,
+    category: threeDPointCategory(chart, series, categoryIndex),
     seriesName: series.name || `Series ${seriesIndex + 1}`,
     sourceValue: value,
     valueDivisor: valueDisplayUnits?.divisor,
     percentRatio: percentValue != null && Number.isFinite(percentValue) ? percentValue : undefined,
     formatCode: override?.formatCode
       ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-    formatDivisors: override?.formatCode != null ? null : defaults?.formatDivisors,
+    formatSections: override?.formatCode != null ? null : chartFormatSections(defaults),
     percentFormatCode: override?.formatCode
       ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
-    percentFormatDivisors: override?.formatCode != null ? null : defaults?.percentFormatDivisors,
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
   });
+  const text = label.text;
   if (!text) return;
   const fontPx = chartTextFontSizePx(
     override?.fontSizeHpt ?? defaults?.fontSizeHpt ?? chart.dataLabelFontSizeHpt,
@@ -1541,7 +1566,7 @@ function drawThreeDDataLabel(
     }, fontPx, fallbackColor)
     : null;
   const lines = rich ? [] : fitStyledDataLabelLines(
-    text,
+    label,
     Math.max(fontPx, bounds.w * 0.45),
     Math.max(fontPx * 1.2, bounds.h * 0.35),
     fontPx * 1.2,
@@ -1682,7 +1707,7 @@ function titleAndPlot(
   const legendOverrides = threeDLegendOverrideMap(chart);
   ctx.save();
   const rawLegendLabels = chart.chartType === 'pie'
-    ? (chart.series[0]?.categories?.length ? chart.series[0].categories : chart.categories)
+    ? threeDPieLegendCategories(chart)
     : chart.series.map((series, index) => series.name || `Series ${index + 1}`);
   const legendLabels = rawLegendLabels.flatMap((label, index) =>
     legendOverrides.get(index)?.deleted === true ? [] : [{ label, index }]
@@ -2311,7 +2336,7 @@ function simpleLegend(
     chart.series[0]?.dataPointOverrides?.map(override => [override.idx, override]) ?? [],
   );
   const rawEntries = categoryDriven
-    ? (chart.series[0]?.categories?.length ? chart.series[0].categories : chart.categories)
+    ? threeDPieLegendCategories(chart)
       .map((label, index) => {
         const authored = chart.series[0]?.dataPointColors?.[index];
         return {
@@ -3310,8 +3335,11 @@ function renderCartesian(
   if (!projection) return true;
   projection = fitChartThreeDProjectionToWallThickness(projection, chart.threeD, plot);
   const percent = chart.chartType.endsWith('Pct');
-  const categories = chart.series.find(series => (series.categories?.length ?? 0) > 0)?.categories
-    ?? chart.categories;
+  const categorySeries = chart.series.find(series => (series.categories?.length ?? 0) > 0);
+  const categories = categorySeries?.categories ?? chart.categories;
+  const categoriesNumeric = categorySeries
+    ? categorySeries.categoriesNumeric
+    : chart.categoriesNumeric;
   const categoryCount = Math.max(1, categories.length, ...chart.series.map(series => series.values.length));
   const percentScales = percent
     ? planThreeDPercentCategoryScales(chart, categoryCount)
@@ -4470,7 +4498,8 @@ function renderCartesian(
             : value,
         percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
         chart.date1904,
-        chart.valAxisFormatDivisors,
+        chartFormatSections(chart, 'valAxisFormat'),
+        chart.regionalFormat,
       ), point.x + labelNormal.x * labelOffset, point.y + labelNormal.y * labelOffset,
       axisLabelLineHeightPx(valueFontPx));
     }
@@ -4490,7 +4519,9 @@ function renderCartesian(
         String(categories[index] ?? index + 1),
         chart.catAxisFormatCode,
         chart.date1904,
-        chart.catAxisFormatDivisors,
+        chartFormatSections(chart, 'catAxisFormat'),
+        categoriesNumeric,
+        chart.regionalFormat,
       )
     );
     let rotation = authoredCategoryRotation(chart);
@@ -4840,21 +4871,21 @@ function renderPie(
         chart, labelOverride?.fontFace ?? defaults?.fontFace ?? chart.dataLabelFontFace,
       )}`;
       const labelText = effectiveDataLabelText({
+        regionalFormat: chart.regionalFormat,
         customText: labelOverride?.text,
         showCategory: labelOverride?.showCatName ?? defaults?.showCatName ?? false,
         showSeries: labelOverride?.showSerName ?? defaults?.showSerName ?? false,
         showValue: labelOverride?.showVal ?? defaults?.showVal ?? chart.showDataLabels,
         showPercent: labelOverride?.showPercent ?? defaults?.showPercent ?? false,
-        category: series.categories?.[slice.index]
-          ?? chart.categories[slice.index] ?? `${slice.index + 1}`,
+        category: threeDPointCategory(chart, series, slice.index),
         seriesName: series.name || 'Series 1',
         sourceValue: slice.value,
         percentRatio: slice.percentValue,
         formatCode: labelOverride?.formatCode
           ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-        formatDivisors: labelOverride?.formatCode != null ? null : defaults?.formatDivisors,
+        formatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults),
         percentFormatCode: labelOverride?.formatCode ?? defaults?.percentFormatCode,
-        percentFormatDivisors: labelOverride?.formatCode != null ? null : defaults?.percentFormatDivisors,
+        percentFormatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
         separator: labelOverride?.separator ?? defaults?.separator,
         date1904: chart.date1904,
       });
@@ -4930,10 +4961,14 @@ function renderPie(
     if (authored === '00000000') return '00000000';
     return scaleHexColor(authored ? `#${authored}` : colorFor(index), 0.80).replace(/^#/, '');
   });
+  const categoriesNumeric = series.categories?.length
+    ? series.categoriesNumeric
+    : sharedCategoriesNumeric(chart.categoriesNumeric, series);
   simpleLegend(ctx, {
     ...chart,
     categories,
-    series: [{ ...series, categories, dataPointColors: legendPointColors }],
+    categoriesNumeric,
+    series: [{ ...series, categories, categoriesNumeric, dataPointColors: legendPointColors }],
   }, legend, ptToPx, true, legendMeasure, shapeRotationDeg);
   return true;
 }

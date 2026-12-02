@@ -227,7 +227,7 @@ describe('PresentationPreflightBuilder', () => {
         metric: 'projected-bytes',
         limit: crossingLimit,
         observed: crossingLimit + 1,
-        configurable: false,
+        configurable: false, scalable: true,
         usage,
       });
     }
@@ -299,7 +299,7 @@ describe('PresentationPreflightBuilder', () => {
           metric: 'projected-bytes',
           limit: PPTX_MAX_PREFLIGHT_PROJECTION_BYTES,
           observed: PPTX_MAX_PREFLIGHT_PROJECTION_BYTES + 1,
-          configurable: false,
+          configurable: false, scalable: true,
           usage,
         },
       });

@@ -51,8 +51,10 @@ function model(body: BodyElement[]): DocxDocumentModel {
   } as unknown as DocxDocumentModel;
 }
 
-async function render(doc: DocxDocumentModel) {
+async function render(doc: DocxDocumentModel, presetFont?: string) {
   const host = makeGridFittingCanvas();
+  // A caller's canvas may arrive with a font already set.
+  if (presetFont !== undefined) host.ctx.font = presetFont;
   const runs: DocxTextRunInfo[] = [];
   // 1 CSS px per pt: run geometry is in page points.
   await renderDocumentToCanvas(doc, host.canvas, 0, {
@@ -96,6 +98,16 @@ describe('reference-em text advances on a grid-fitting host', () => {
     }
   });
 
+  it('plans the layout font even when the caller\'s canvas already holds it', async () => {
+    const text = '申請者氏名住所'.repeat(5) + '申請者';
+    const first = await render(model([paragraph(text, 11)]));
+    const reference = first.fills.find((fill) => fill.text.length > 0 && fill.font.includes(`${TEXT_ADVANCE_REFERENCE_PX}px`))!;
+    const layoutFont = reference.font.replace(`${TEXT_ADVANCE_REFERENCE_PX}px`, '11px');
+    const { runs } = await render(model([paragraph(text, 11)]), layoutFont);
+    expect(new Set(runs.map((run) => run.y)).size).toBe(1);
+    expect(runs.reduce((sum, run) => sum + run.w, 0)).toBeCloseTo(38 * (11 + CHAR_SPACE / 4096), 6);
+  });
+
   it('keeps measuring and painting at the authored size where the host is proportional', async () => {
     // Every cell is a whole pixel at 12px, so the host is proportional there.
     const { runs, fills } = await render(model([paragraph('申請者', 12)]));
@@ -108,7 +120,15 @@ describe('reference-em text advances on a grid-fitting host', () => {
   });
 
   it('plans vertical glyph cells from the same reference em', () => {
+    for (const preset of [undefined, 'normal 400 11px GridFitted']) {
+      verticalCells(preset);
+    }
+  });
+
+  function verticalCells(preset: string | undefined) {
     const host = makeGridFittingCanvas();
+    // Also with the caller's canvas already holding the planned shorthand.
+    if (preset !== undefined) host.ctx.font = preset;
     const services = createLayoutServices(model([paragraph('申', 11)]), { measureContext: host.ctx });
     const cells = verticalGlyphMeasurementServiceOf(services).planRun({
       text: '申請',
@@ -124,7 +144,7 @@ describe('reference-em text advances on a grid-fitting host', () => {
       linearAdvancePx('申', 11),
       linearAdvancePx('請', 11),
     ]);
-  });
+  }
 
   it('lays out the selection and find overlays from the reference em', async () => {
     const { runs } = await render(model([paragraph('申請者', 11)]));
@@ -142,11 +162,15 @@ describe('reference-em text advances on a grid-fitting host', () => {
       },
       appendChild: (child: { style: { cssText: string } }) => spans.push(child),
       dataset: {},
+      style: {},
       set innerHTML(_value: string) { spans.length = 0; },
     };
     buildDocxTextLayer(layer as unknown as HTMLDivElement, [run], 600, 400);
-    expect(spans[0]!.style.cssText).toContain(`font:${run.referenceFont!.font};`);
-    expect(spans[0]!.style.cssText).toContain(`line-height:${run.h / k}px;`);
+    // Glyph metrics are in units of the 600px layer width (cqw).
+    const pageLength = (px: number) => `${(px / 600) * 100}cqw`;
+    expect(spans[0]!.style.cssText).toContain(`font:${run.referenceFont!.font.replace(
+      /(\d+(?:\.\d+)?)px/u, (_match, size: string) => pageLength(Number(size)))};`);
+    expect(spans[0]!.style.cssText).toContain(`line-height:${pageLength(run.h / k)};`);
     expect(spans[0]!.style.cssText).toContain(`transform:scale(${k});transform-origin:top left;`);
 
     // Find highlight extents measure the reference font and scale it back.
@@ -170,13 +194,20 @@ describe('reference-em text advances on a grid-fitting host', () => {
     } finally {
       (globalThis as { document?: unknown }).document = previousDocument;
     }
-    // Two linear 11pt cells after one, plus the grid pitch carried as tracking
-    // (as percentages of a 1px box).
+    // Two linear 11pt glyphs after one, each from its pen, one grid pitch
+    // (carried as tracking) apart: the glyph boxes leave the pitch between
+    // them uncovered (as percentages of a 1px box).
     const pitch = run.letterSpacingPx!;
     expect(pitch).toBeCloseTo(CHAR_SPACE / 4096, 12);
-    const left = Number(/left:([\d.]+)%/.exec(boxes[0]!.style.cssText)![1]) / 100;
-    const width = Number(/width:([\d.]+)%/.exec(boxes[0]!.style.cssText)![1]) / 100;
-    expect(left).toBeCloseTo(run.x + 11 + pitch, 9);
-    expect(width).toBeCloseTo(22 + pitch, 9);
+    expect(boxes).toHaveLength(2);
+    const extent = (box: { style: { cssText: string } }) => [
+      Number(/left:([\d.]+)%/.exec(box.style.cssText)![1]) / 100,
+      Number(/width:([\d.]+)%/.exec(box.style.cssText)![1]) / 100,
+    ];
+    const [[left1, width1], [left2, width2]] = boxes.map(extent) as [number[], number[]];
+    expect(left1).toBeCloseTo(run.x + 11 + pitch, 9);
+    expect(width1).toBeCloseTo(11, 9);
+    expect(left2).toBeCloseTo(run.x + 2 * (11 + pitch), 9);
+    expect(width2).toBeCloseTo(11, 9);
   });
 });

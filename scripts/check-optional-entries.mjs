@@ -6,8 +6,10 @@
 //    no default entry reaches that implementation through static imports. The
 //    ownership markers are emitted by scripts/optional-renderer-markers.mjs.
 //  - legacy Office model sources (`doc`, `xls`, `ppt`): see checkLegacySource.
+//  - default lazy renderers (`classic-chart`): see checkLazyRenderer.
 //
 // Usage: node scripts/check-optional-entries.mjs <chart-ex|three-d|region-map|tiff> [dist]
+//        node scripts/check-optional-entries.mjs classic-chart [dist]
 //        node scripts/check-optional-entries.mjs <doc|xls|ppt> [legacy dist]
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -54,6 +56,18 @@ export const OPTIONAL_RENDERERS = {
     marker: 'packages/core/src/image/tiff.ts',
     label: 'TIFF',
     implementation: 'the TIFF implementation',
+  },
+};
+
+// Renderers every format entry ships, loaded with `import()` by the first
+// paint that needs them (packages/core/src/chart/classic-chart-runtime.ts).
+export const LAZY_RENDERERS = {
+  'classic-chart': {
+    marker: 'packages/core/src/chart/renderer.ts',
+    label: 'classic chart',
+    entries: ['docx.mjs', 'xlsx.mjs', 'pptx.mjs', 'node.mjs'],
+    chunk: /^classic-chart-module-[\w-]+\.js$/,
+    exports: ['renderChart', 'collectChartImageFillUsagesForCharts', 'chartImageFillStoreLookup'],
   },
 };
 
@@ -129,6 +143,38 @@ export async function checkOptionalRenderer(name, { distDir = 'dist', sourceRoot
     }
   }
   return `optional ${renderer.label} bundle boundary verified`;
+}
+
+/**
+ * Verify one default lazy renderer of the published dist:
+ *
+ *  - no default entry (nor `node.mjs`) reaches its implementation through
+ *    static imports, so a document without that content never loads it;
+ *  - each format entry still reaches it through its dynamic `import()` of
+ *    the one emitted lazy chunk, which exports the functions formats call.
+ */
+export async function checkLazyRenderer(name, { distDir = 'dist' } = {}) {
+  const renderer = LAZY_RENDERERS[name];
+  const dist = resolve(distDir);
+  const chunks = (await readdir(dist)).filter((file) => renderer.chunk.test(file));
+  if (chunks.length !== 1) throw new Error(`expected one ${renderer.label} chunk, found ${chunks.length}`);
+  for (const entry of [...new Set([...DEFAULT_ENTRIES, ...renderer.entries])]) {
+    assertAbsent(await dependencyClosure(join(dist, entry), STATIC_SIBLING_EDGE, STATIC_SIBLING_EDGE_WIDE), renderer.marker, entry);
+  }
+  for (const entry of renderer.entries) {
+    const closure = await dependencyClosure(join(dist, entry), ANY_RELATIVE_EDGE);
+    if (!closure.some(({ file }) => basename(file) === chunks[0])) {
+      throw new Error(`${entry} does not import the ${renderer.label} chunk ${chunks[0]}`);
+    }
+    if (!closure.some(({ source }) => source.includes(renderer.marker))) {
+      throw new Error(`${entry} does not reach the ${renderer.label} implementation`);
+    }
+  }
+  const module = await import(pathToFileURL(join(dist, chunks[0])).href);
+  for (const exported of renderer.exports) {
+    if (typeof module[exported] !== 'function') throw new Error(`${chunks[0]} does not export ${exported}`);
+  }
+  return `lazy ${renderer.label} bundle boundary verified (${chunks[0]})`;
 }
 
 async function filesUnder(directory) {
@@ -258,9 +304,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [name, distDir] = process.argv.slice(2);
   if (Object.hasOwn(OPTIONAL_RENDERERS, name)) {
     console.log(await checkOptionalRenderer(name, { distDir }));
+  } else if (Object.hasOwn(LAZY_RENDERERS, name)) {
+    console.log(await checkLazyRenderer(name, { distDir }));
   } else if (Object.hasOwn(LEGACY_SOURCES, name)) {
     console.log(await checkLegacySource(name, { distDir }));
   } else {
-    throw new Error(`usage: check-optional-entries.mjs <${[...Object.keys(OPTIONAL_RENDERERS), ...Object.keys(LEGACY_SOURCES)].join('|')}> [dist]`);
+    throw new Error(`usage: check-optional-entries.mjs <${[...Object.keys(OPTIONAL_RENDERERS), ...Object.keys(LAZY_RENDERERS), ...Object.keys(LEGACY_SOURCES)].join('|')}> [dist]`);
   }
 }

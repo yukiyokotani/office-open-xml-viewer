@@ -10,9 +10,11 @@ import type {
   ReservedNoteSeparatorStoryInput,
   NoteSeparatorMark,
   NoteSeparatorInput,
+  NoteNumberingInput,
+  SectionNoteNumberingInput,
   SelectedNoteSeparatorParagraphsInput,
 } from './layout/body-layout-input.js';
-import { wordKerningApplies } from './layout/line-compatibility.js';
+import { wordKerningApplies, wordNoteNumberFormat, wordNoteNumberStartIsValid } from './layout/line-compatibility.js';
 import type {
   BodyElement,
   DocParagraph,
@@ -100,12 +102,16 @@ import type {
   BodyLayoutSequenceEntryFor,
 } from './layout/body-layout-input.js';
 import { pageObjectStorySource, projectBodyLayoutInput } from './layout/body-layout-input.js';
+import { isNoteSeparatorMarkerRun, isNoteSeparatorStoryRuns, noteSeparatorMarkerAdvancePt } from './layout/selected-note-separators.js';
 import { buildDocxCompatProfile, type DocxCompatSettingsInput } from './layout/compat-profile.js';
 import { pageBackgroundAcquisitionInput, pageBackgroundStorySource } from './layout/page-background.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
 import type { DocumentTypographySettingsInput } from './layout-context.js';
 import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragraph-visibility.js';
+import { cellParagraphOwnsNoFlow } from './layout/table-cell-blocks.js';
+import { collectBodyFrameGroups } from './layout/frame.js';
 import {
+  WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
 } from './layout/body-pagination-compatibility.js';
@@ -156,6 +162,30 @@ export interface InternalRunSlotMetadata {
   italicCs?: boolean;
   langBidi?: string;
   langEastAsia?: string;
+  /** ECMA-376 §17.3.2.20 w:lang/@w:val, lower-cased. */
+  lang?: string;
+  /** The one language of all the text where the source resolved it by its
+   * own script classification (ODF 1.3 Part 3 §20.358); empty: none. */
+  langScriptClass?: string;
+  /** Axes named empty at the deepest level naming them (layout/text.ts canvasLanguageAxes). */
+  langEastAsiaAutomatic?: boolean;
+  langBidiAutomatic?: boolean;
+}
+
+/** Adds the §17.3.2.20 language fields of numbering and paragraph-mark run
+ * properties to a shape input being built (layout/text.ts
+ * canvasLanguageAxes for the automatic axes; kept local: this module imports
+ * only types from there). Properties naming no language beyond the regional
+ * w:eastAsia add nothing, and the caller then makes no call. */
+function addMarkLanguageFields(
+  input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] },
+  facts: Readonly<InternalRunSlotMetadata>,
+): void {
+  if (facts.lang !== undefined) input.language = facts.lang;
+  const bidi = facts.langBidiAutomatic ? undefined : facts.langBidi;
+  if (bidi !== undefined) input.complexScriptLanguage = bidi;
+  if (facts.langEastAsiaAutomatic) input.canvasEastAsiaLanguage = null;
+  if (facts.langScriptClass !== undefined) input.scriptClassLanguage = facts.langScriptClass;
 }
 
 function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
@@ -164,6 +194,7 @@ function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
 
 interface InternalNoBreakHyphenWire {
   readonly __optionalHyphen?: boolean;
+  readonly __rubyBaseContinuation?: boolean;
   /** Explicit advance (pt) of each U+0020, from producers other than DOCX. */
   readonly __spaceAdvancePt?: number;
   /** The run belongs to a list label emitted as leading runs by producers
@@ -216,6 +247,11 @@ interface UnavailableDrawingSidecarEntry {
  * keyed by the normalized public run. The parser wire carries it as a private
  * field; normalization moves it here so the public model never exposes it. */
 const inlineObjectPositions = new WeakMap<object, number>();
+
+/** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: normalized paragraphs that join
+ * their next sibling, decided again by every normalization of their story
+ * (never a field of the public model). */
+const joinsNextParagraphs = new WeakSet<object>();
 
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
@@ -287,6 +323,9 @@ export interface ProducerDocumentSettings {
   /** Every column of a multi-column section owns its footnote band, as
    *  LibreOffice lays out footnotes. */
   readonly __footnoteColumnBands?: boolean;
+  /** Header and footer stories are shown whole, without Word's displayed
+   *  extent (word-header-footer-displayed-extent), as LibreOffice does. */
+  readonly __wholeHeaderFooterStories?: boolean;
   /** Lines snapped to an active line grid count cells from each face's own
    *  line box, without Word's Far East 1.3 x usWin rule, as LibreOffice
    *  does, and take their whole cells at the page edge (no grid-leading
@@ -327,12 +366,41 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
     footnoteNumberStart?: number;
     endnoteNumberFormat?: string;
     endnoteNumberStart?: number;
+    footnoteNumberRestart?: string;
+    endnoteNumberRestart?: string;
+    footnoteNumberCustomFormat?: string;
+    endnoteNumberCustomFormat?: string;
+    /** §17.11.5/.11 section-wide overrides, one entry per body section. */
+    sectionNoteNumbering?: readonly Readonly<{
+      footnote?: InternalNoteNumberingWire;
+      endnote?: InternalNoteNumberingWire;
+      /** §17.11.21 w:pos of the section's own footnotePr (§17.11.11). */
+      footnotePosition?: string;
+    }>[];
     footnoteSeparator?: NoteSeparatorMark;
     endnoteSeparator?: NoteSeparatorMark;
     endnoteContinuationSeparator?: NoteSeparatorMark;
     footnoteContinuationSeparator?: NoteSeparatorMark;
-    /** Ordinary DOCX producer only: effective paragraphs of listed separator
+    /** word-note-vml-host-paragraph: the empty Normal paragraph appended to
+     * the main story with the VML shapes taken out of the notes. */
+    noteShapeHostParagraph?: DocParagraph;
+    /** The shapes each note gives up to that paragraph, by note. */
+    noteShapes?: readonly Readonly<{
+      kind: 'footnote' | 'endnote'; id: string; runs: readonly DocRun[];
+      /** Each moved run's revision, aligned with runs. */
+      __runRevisions?: readonly unknown[];
+    }>[];
+    footnoteContinuationUsesSeparator?: boolean;
+    /** Ordinary DOCX producer only: effective paragraphs of separator
      * stories; see SelectedNoteSeparatorParagraphsInput. */
+    footnoteSeparatorStory?: DocParagraph[];
+    footnoteContinuationSeparatorStory?: DocParagraph[];
+    endnoteSeparatorStory?: DocParagraph[];
+    endnoteContinuationSeparatorStory?: DocParagraph[];
+    /** Ordinary DOCX producer only: the footnote continuationNotice story's
+     * paragraphs (§17.18.33). */
+    footnoteContinuationNoticeStory?: DocParagraph[];
+    /** Earlier parser wire supplied a single effective paragraph per role. */
     footnoteSeparatorParagraph?: DocParagraph;
     footnoteContinuationSeparatorParagraph?: DocParagraph;
     endnoteSeparatorParagraph?: DocParagraph;
@@ -383,17 +451,29 @@ function documentPageLayoutSettingsInput(
   }, 'DOCX page layout settings input');
 }
 
+/** Parser wire of one note properties element's numbering facts. */
+interface InternalNoteNumberingWire {
+  readonly format?: string;
+  readonly customFormat?: string;
+  readonly start?: number;
+  readonly restart?: string;
+}
+
 export interface DocumentNoteLayoutSettingsInput {
   readonly footnotePosition: string;
+  readonly sectionFootnotePositions?: readonly string[];
   readonly endnotePosition: string;
-  readonly footnoteNumbering: Readonly<{ format: string; start: number }>;
-  readonly endnoteNumbering: Readonly<{ format: string; start: number }>;
+  readonly footnoteNumbering: NoteNumberingInput;
+  readonly endnoteNumbering: NoteNumberingInput;
+  readonly sectionNoteNumbering?: readonly SectionNoteNumberingInput[];
   readonly footnoteSeparator: NoteSeparatorInput;
   readonly endnoteSeparator: NoteSeparatorInput;
   readonly endnoteContinuationSeparator: NoteSeparatorInput;
   readonly footnoteContinuationSeparator: NoteSeparatorInput;
+  readonly footnoteContinuationUsesSeparator?: true;
   readonly footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   readonly endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
+  readonly footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
   readonly reservedSeparators?: ReservedNoteSeparatorsInput;
 }
 
@@ -462,6 +542,33 @@ function reservedNoteSeparatorsInput(
     ? value : { ...value, footnote, endnote } };
 }
 
+/** The footnote continuation notice (§17.18.33) is laid out as a shared
+ * separator-like story: paragraphs of text, fields, line breaks and inline
+ * pictures without numbering or frames (the shape a selected separator story
+ * holds, isNoteSeparatorStoryRuns). A story in another shape is not printed,
+ * as before the notice was supported. A story whose every paragraph is an
+ * inkless paragraph with a vanished mark owns no flow (the reserved notice's
+ * `hidden`), so it reserves nothing. */
+function representableContinuationNotice(story: readonly DocParagraph[] | undefined): boolean {
+  if (!story?.length) return false;
+  if (story.every((paragraph) => paragraph.markVanish === true && isInklessParagraph(paragraph))) return false;
+  return story.every((paragraph) => paragraph.numbering == null && paragraph.framePr == null
+    && !paragraphHasUnavailableDrawing(paragraph)
+    && isNoteSeparatorStoryRuns(paragraph.runs ?? []));
+}
+
+/** Read one separator role from either parser wire representation. */
+export function selectedNoteSeparatorStory(
+  settings: InternalDocxDocumentModel['__noteLayoutSettings'],
+  kind: 'footnote' | 'endnote',
+  role: 'separator' | 'continuationSeparator',
+): readonly DocParagraph[] | undefined {
+  const key = role === 'separator' ? `${kind}Separator` as const : `${kind}ContinuationSeparator` as const;
+  const story = settings?.[`${key}Story`];
+  const paragraph = settings?.[`${key}Paragraph`];
+  return story ?? (paragraph === undefined ? undefined : [paragraph]);
+}
+
 /** Ordinary DOCX effective separator paragraphs (both note kinds). Each enters
  * only beside its own Short/Full/None mark; the closed shape is validated once at
  * normalization (layout/selected-note-separators). Automatic paragraph spacing
@@ -471,21 +578,21 @@ function selectedNoteSeparatorParagraphsInput(
   fixedParagraphAutoSpacing: boolean,
 ): Readonly<{ footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
   endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput }> {
-  const resolve = (paragraph: DocParagraph | undefined, mark: unknown): DocParagraph | undefined => {
-    if (paragraph === undefined) return undefined;
+  const resolve = (story: readonly DocParagraph[] | undefined, mark: unknown): readonly DocParagraph[] | undefined => {
+    if (story === undefined) return undefined;
     if (mark !== 'short' && mark !== 'full' && mark !== 'none') throw new Error('Unsupported note separator story paragraph');
-    if (paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true) return paragraph;
-    return {
-      ...paragraph,
-      ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing),
-    };
+    return story.map((paragraph) => paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true
+      ? paragraph
+      : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, fixedParagraphAutoSpacing) });
   };
-  const separator = resolve(settings?.footnoteSeparatorParagraph, settings?.footnoteSeparator);
+  const separator = resolve(selectedNoteSeparatorStory(settings, 'footnote', 'separator'), settings?.footnoteSeparator);
   const continuationSeparator = resolve(
-    settings?.footnoteContinuationSeparatorParagraph, settings?.footnoteContinuationSeparator,
+    selectedNoteSeparatorStory(settings, 'footnote', 'continuationSeparator'), settings?.footnoteContinuationSeparator,
   );
-  const endnoteSeparator = resolve(settings?.endnoteSeparatorParagraph, settings?.endnoteSeparator);
-  const endnoteContinuationSeparator = resolve(settings?.endnoteContinuationSeparatorParagraph, settings?.endnoteContinuationSeparator);
+  const endnoteSeparator = resolve(selectedNoteSeparatorStory(settings, 'endnote', 'separator'), settings?.endnoteSeparator);
+  const endnoteContinuationSeparator = resolve(
+    selectedNoteSeparatorStory(settings, 'endnote', 'continuationSeparator'), settings?.endnoteContinuationSeparator,
+  );
   return {
     ...(endnoteSeparator || endnoteContinuationSeparator ? { endnoteSeparatorParagraphs: {
       ...(endnoteSeparator ? { separator: endnoteSeparator } : {}),
@@ -498,15 +605,44 @@ function selectedNoteSeparatorParagraphsInput(
   };
 }
 
-/** §17.11.17/.18 numFmt defaults to decimal and §17.11.20 numStart to 1 for
- * both note kinds when the document-wide element is absent. */
+/** Effective note numbering of one note kind: the §17.11.17/.18 numFmt
+ * (`custom:<pattern>` for a custom numFmt/@format) under Word's defaults,
+ * the §17.11.20 numStart and the §17.11.19 numRestart
+ * (WORD_NOTE_NUMBER_FORMAT_DEFAULTS). Word reads numStart as an
+ * unsignedShort; another producer keeps any safe integer. */
 function noteNumberingInput(
-  format: string | undefined,
-  start: number | undefined,
-): Readonly<{ format: string; start: number }> {
+  kind: 'footnote' | 'endnote',
+  wire: InternalNoteNumberingWire,
+  word: boolean,
+): NoteNumberingInput {
+  const start = wire.start;
+  const restart = wire.restart === 'eachSect' || (wire.restart === 'eachPage' && kind === 'footnote')
+    ? wire.restart
+    : 'continuous';
   return {
-    format: typeof format === 'string' && format.length > 0 ? format : 'decimal',
-    start: typeof start === 'number' && Number.isSafeInteger(start) ? start : 1,
+    format: wire.format === 'custom' && typeof wire.customFormat === 'string' && wire.customFormat.length > 0
+      ? `custom:${wire.customFormat}`
+      : wordNoteNumberFormat(kind, wire.format),
+    start: typeof start === 'number' && Number.isSafeInteger(start)
+      && (!word || wordNoteNumberStartIsValid(start)) ? start : 1,
+    restart,
+  };
+}
+
+/** Field-wise §17.11.5/.11 override of document-wide numbering facts. */
+function mergedNoteNumberingWire(
+  document: InternalNoteNumberingWire,
+  section: InternalNoteNumberingWire | undefined,
+): InternalNoteNumberingWire {
+  if (!section) return document;
+  const format = section.format ?? document.format;
+  return {
+    ...(format === undefined ? {} : { format }),
+    ...(section.format !== undefined
+      ? (section.customFormat === undefined ? {} : { customFormat: section.customFormat })
+      : (document.customFormat === undefined ? {} : { customFormat: document.customFormat })),
+    ...((section.start ?? document.start) === undefined ? {} : { start: section.start ?? document.start }),
+    ...((section.restart ?? document.restart) === undefined ? {} : { restart: section.restart ?? document.restart }),
   };
 }
 
@@ -514,23 +650,58 @@ function documentNoteLayoutSettingsInput(
   doc: DocxDocumentModel,
 ): DocumentNoteLayoutSettingsInput {
   const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
+  const word = (doc.settings as Readonly<{ __libreOfficeLineBoxes?: boolean }> | undefined)
+    ?.__libreOfficeLineBoxes !== true;
+  const documentWire = (kind: 'footnote' | 'endnote'): InternalNoteNumberingWire => {
+    const format = kind === 'footnote' ? settings?.footnoteNumberFormat : settings?.endnoteNumberFormat;
+    const customFormat = kind === 'footnote'
+      ? settings?.footnoteNumberCustomFormat : settings?.endnoteNumberCustomFormat;
+    const start = kind === 'footnote' ? settings?.footnoteNumberStart : settings?.endnoteNumberStart;
+    const restart = kind === 'footnote' ? settings?.footnoteNumberRestart : settings?.endnoteNumberRestart;
+    return {
+      ...(format === undefined ? {} : { format }),
+      ...(customFormat === undefined ? {} : { customFormat }),
+      ...(start === undefined ? {} : { start }),
+      ...(restart === undefined ? {} : { restart }),
+    };
+  };
+  const footnoteWire = documentWire('footnote');
+  const endnoteWire = documentWire('endnote');
+  const sectionNoteNumbering = settings?.sectionNoteNumbering?.length
+    ? settings.sectionNoteNumbering.map((section) => ({
+      footnote: noteNumberingInput('footnote', mergedNoteNumberingWire(footnoteWire, section.footnote), word),
+      endnote: noteNumberingInput('endnote', mergedNoteNumberingWire(endnoteWire, section.endnote), word),
+    }))
+    : undefined;
   return snapshotPlainData({
-    // §17.11.21/.22 defaults when document-wide w:pos is absent.
-    footnotePosition: settings?.footnotePosition ?? 'pageBottom',
+    // §17.11.21/.22 defaults when w:pos is absent. A section's own footnotePr
+    // position (§17.11.11) places its footnotes; the DOCX parser keeps no
+    // settings.xml position (WORD_FOOTNOTE_BENEATH_TEXT). The document
+    // reports the first section position other than pageBottom.
+    // The DOCX parser states section positions only; a model from another
+    // source may state one document position instead.
+    footnotePosition: settings?.footnotePosition ?? (settings?.sectionNoteNumbering ?? [])
+      .map((section) => section.footnotePosition ?? 'pageBottom')
+      .find((position) => position !== 'pageBottom') ?? 'pageBottom',
+    ...(settings?.sectionNoteNumbering?.some((section) => section.footnotePosition !== undefined) ? {
+      sectionFootnotePositions: settings.sectionNoteNumbering.map((section) => section.footnotePosition ?? 'pageBottom'),
+    } : {}),
     endnotePosition: settings?.endnotePosition ?? 'docEnd',
-    footnoteNumbering: noteNumberingInput(
-      settings?.footnoteNumberFormat,
-      settings?.footnoteNumberStart,
-    ),
-    endnoteNumbering: noteNumberingInput(
-      settings?.endnoteNumberFormat,
-      settings?.endnoteNumberStart,
-    ),
+    footnoteNumbering: noteNumberingInput('footnote', footnoteWire, word),
+    endnoteNumbering: noteNumberingInput('endnote', endnoteWire, word),
+    ...(sectionNoteNumbering ? { sectionNoteNumbering } : {}),
     footnoteSeparator: noteSeparatorInput(settings?.footnoteSeparator),
     endnoteSeparator: noteSeparatorInput(settings?.endnoteSeparator),
     endnoteContinuationSeparator: noteSeparatorInput(settings?.endnoteContinuationSeparator),
     footnoteContinuationSeparator: noteSeparatorInput(settings?.footnoteContinuationSeparator),
+    ...(settings?.footnoteContinuationUsesSeparator === true ? { footnoteContinuationUsesSeparator: true as const } : {}),
     ...selectedNoteSeparatorParagraphsInput(settings, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
+    ...(representableContinuationNotice(settings?.footnoteContinuationNoticeStory) ? {
+      // A standalone story: automatic spacing resolves as for any paragraph.
+      footnoteContinuationNoticeParagraphs: settings!.footnoteContinuationNoticeStory!.map((paragraph) =>
+        paragraph.beforeAutospacing !== true && paragraph.afterAutospacing !== true ? paragraph
+          : { ...paragraph, ...resolveAutomaticParagraphMarginsPt(paragraph, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true) }),
+    } : {}),
     // Closed tags only here; the source-model adapter validates the complete
     // shape and normalizes these facts into canonical reserved stories.
     ...reservedNoteSeparatorsInput(settings?.reservedSeparators, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true),
@@ -1098,7 +1269,8 @@ export function publicAnchorBridge(
   });
 }
 
-function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
+function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
+  const joinsNext = joinsNextParagraphs.has(paragraph);
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1129,15 +1301,17 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef) {
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
-    pageBreakBefore: paragraph.pageBreakBefore === true,
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph takes the
+    // next paragraph's properties (its own break is lost) and stays with it.
+    pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true && !joinsNext,
     keepLines: paragraph.keepLines === true,
-    keepNext: paragraph.keepNext === true,
+    keepNext: paragraph.keepNext === true || joinsNext,
     widowControl: paragraph.widowControl !== false,
     ...(paragraph.framePr?.vAnchor === 'text' && paragraph.framePr.dropCap === 'none'
       ? { textFrameMember: true as const } : {}),
     ...paragraphFrameFact(paragraph),
-    spaceBeforePt: paragraph.spaceBefore ?? 0,
-    spaceAfterPt: paragraph.spaceAfter ?? 0,
+    spaceBeforePt: joinsNext ? 0 : paragraph.spaceBefore ?? 0,
+    spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
     inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
@@ -1197,11 +1371,60 @@ function isSwallowedHiddenBodyParagraph(paragraph: Readonly<DocParagraph>): bool
   return !paragraphHasUnavailableDrawing(paragraph) && isSwallowedHiddenParagraph(paragraph);
 }
 
+/**
+ * WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a paragraph whose mark is vanished
+ * (§17.3.2.41) joins the next paragraph. When its only content is floating
+ * drawings (§20.4.2.3 anchors) and the next block is a paragraph it can join,
+ * it keeps its drawings but owns no line, no spacing and no page of its own:
+ * its extent collapses to its top, so its drawings stand at the top of the
+ * paragraph it joins and move to the next page with it. It cannot join a
+ * table, a framed paragraph (WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK), an
+ * explicit page or column break, or a paragraph that starts on a new page
+ * (§17.3.1.23): there it stays its own paragraph. Swallowed hidden empty
+ * paragraphs in between join along. Numbered, framed, bordered and shaded
+ * hidden paragraphs keep their own layout.
+ */
+function hiddenAnchorParagraphJoinsNext(
+  paragraph: Readonly<DocParagraph>,
+  siblings: readonly BodyElement[],
+  index: number,
+): boolean {
+  void WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT;
+  if (paragraph.markVanish !== true || paragraph.framePr || paragraph.numbering || paragraph.shading
+    || Object.values(paragraph.borders ?? {}).some((edge) => edge != null)
+    || paragraphHasUnavailableDrawing(paragraph)) return false;
+  const anchored = (run: Readonly<DocRun>) => (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition !== undefined;
+  const runs = paragraph.runs ?? [];
+  if (!runs.some(anchored)
+    || !runs.every((run) => anchored(run) || (run as Readonly<{ type: string }>).type === 'anchorHost'
+      || (run.type === 'text' && run.text.length === 0))) return false;
+  // The block it joins: swallowed hidden paragraphs in between join it too.
+  let nextIndex = index + 1;
+  while (nextIndex < siblings.length) {
+    const element = siblings[nextIndex]!;
+    if (element.type !== 'paragraph' || !isSwallowedHiddenBodyParagraph(element)) break;
+    nextIndex += 1;
+  }
+  const next = siblings[nextIndex];
+  return next?.type === 'paragraph' && next.pageBreakBefore !== true
+    && paragraphFrameFact(next).framed !== 'frame';
+}
+
+type InternalColumnBreak = Extract<BodyElement, { type: 'columnBreak' }> & {
+  __leadingLine?: DocParagraph;
+};
+const leadingColumnBreakLines = new WeakMap<InternalColumnBreak, DocParagraph>();
+
+export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagraph | undefined {
+  return leadingColumnBreakLines.get(element) ?? element.__leadingLine;
+}
+
 function bodyLayoutSequenceInput(
   body: readonly BodyElement[],
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
 ): readonly BodyLayoutSequenceEntryFor<AcquiredBodySectionReference>[] {
   let bodyIndex = 0;
+  let frameGroups: ReturnType<typeof collectBodyFrameGroups<DocParagraph>> | undefined;
   return Object.freeze(Array.from(normalizeAdjacentTables(adjacentTableSequenceEntries(body)), (entry) => {
     if (entry.kind === 'adjacent-table-group') {
       const firstIndex = bodyIndex;
@@ -1222,7 +1445,16 @@ function bodyLayoutSequenceInput(
     bodyIndex += 1;
     if (element.type === 'paragraph') {
       if (!isSwallowedHiddenBodyParagraph(element)) {
-        return Object.freeze({ kind: 'body-block' as const, block: acquiredBodyParagraph(element, source) });
+        // Only the first laid-out member can start the shared frame on a new page.
+        const group = element.framePr && element.pageBreakBefore
+          ? (frameGroups ??= collectBodyFrameGroups<DocParagraph>(
+              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph),
+            )).get(element)
+          : undefined;
+        return Object.freeze({
+          kind: 'body-block' as const,
+          block: acquiredBodyParagraph(element, source, !group || element === group.owner),
+        });
       }
       // Facts only: whether the hidden paragraph's pageBreakBefore
       // (§17.3.1.23) still applies is decided by
@@ -1248,10 +1480,14 @@ function bodyLayoutSequenceInput(
       return Object.freeze({ kind: 'authored-break' as const, source, break: 'pageBreakBefore' as const });
     }
     if (element.type === 'pageBreak' || element.type === 'columnBreak') {
+      const line = element.type === 'columnBreak' ? leadingColumnBreakLine(element) : undefined;
       return Object.freeze({
         kind: 'authored-break' as const,
         source,
         break: element.type === 'pageBreak' ? 'page' as const : 'column' as const,
+        ...(line
+          ? { leadingLine: { ...paragraphAcquisitionInput(line, source), type: 'paragraph' as const } }
+          : {}),
         ...(element.type === 'pageBreak' && element.origin !== undefined
           ? { origin: element.origin }
           : {}),
@@ -1713,7 +1949,7 @@ export function numberingMarkerShapeInput(
     complexScript: facts?.fontFamilyCs ?? ascii,
   };
   const slots = facts?.fontSlots;
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(slots?.direct ?? fallbackFonts) }),
     themeFonts: slots?.theme ? Object.freeze({ ...slots.theme }) : undefined,
@@ -1731,7 +1967,13 @@ export function numberingMarkerShapeInput(
     // previous size comparison; the content-run zero-disables extension is
     // not evidence for generated numbering glyphs.
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
-  });
+  };
+  // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
+  if (facts && (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined)) {
+    addMarkLanguageFields(input, facts);
+  }
+  return Object.freeze(input);
 }
 
 /** Project effective numbering-level run properties before a shape crosses the
@@ -1770,7 +2012,7 @@ export function paragraphMarkShapeInput(
 /** ECMA-376 §17.3.2.24: the raise/lower (pt) of the run hosting an inline
  * object; the object moves with its run like text. */
 export function inlineObjectPositionPt(run: Readonly<{ type: string }>): number | undefined {
-  if (run.type !== 'image' && run.type !== 'shape') return undefined;
+  if (run.type !== 'image' && run.type !== 'shape' && run.type !== 'chart') return undefined;
   return inlineObjectPositions.get(run);
 }
 
@@ -1798,7 +2040,7 @@ function nonContentRunShapeInput(
     eastAsia: facts.fontFamilyEastAsia ?? paragraph?.defaultFontFamilyEastAsia ?? ascii,
     complexScript: facts.fontFamilyCs ?? ascii,
   };
-  return Object.freeze({
+  const input: { -readonly [K in keyof NumberingMarkerShapeInput]: NumberingMarkerShapeInput[K] } = {
     fontSizePt,
     fonts: Object.freeze({ ...(facts.fontSlots?.direct ?? fallbackFonts) }),
     themeFonts: facts.fontSlots?.theme ? Object.freeze({ ...facts.fontSlots.theme }) : undefined,
@@ -1811,7 +2053,12 @@ function nonContentRunShapeInput(
     eastAsiaLanguage: facts.langEastAsia,
     // Paragraph marks likewise have no measured zero-threshold evidence.
     kerning: wordKerningApplies(fontSizePt, facts.kerning, 'size-comparison'),
-  });
+  };
+  if (facts.lang !== undefined || facts.langBidi !== undefined
+    || facts.langEastAsiaAutomatic === true || facts.langScriptClass !== undefined) {
+    addMarkLanguageFields(input, facts);
+  }
+  return Object.freeze(input);
 }
 
 /** Immutable all-run snapshot for the retained paragraph acquisition kernel. */
@@ -1831,11 +2078,13 @@ export function paragraphAcquisitionInput(
     __paragraphTypographyAcquisition: _privateParagraphTypography,
     __complexFieldBoundaries: _privateComplexFieldBoundaries,
     __runRevisions: _privateRunRevisions,
+    __carriedAnchorRuns: carriedRuns,
     ...semanticParagraph
   } = paragraph as DocParagraph & Record<string, unknown> & {
     __paragraphTypographyAcquisition?: InternalParagraphTypographyWire;
     __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
     __runRevisions?: readonly (DocRun['revision'] | null)[];
+    __carriedAnchorRuns?: readonly DocRun[];
   };
   const typographyInput = paragraphTypographyAcquisitionInput(parserParagraph);
   const complexFieldBoundaries = (
@@ -1893,7 +2142,11 @@ export function paragraphAcquisitionInput(
       }
     }
   }
-  const runs = runPairs.map(({ run, originalRun }, runIndex): ParagraphAcquisitionRun => {
+  const projectRun = (
+    run: DocRun | UnavailableDrawingRunWire,
+    originalRun: DocRun | UnavailableDrawingRunWire,
+    runIndex: number,
+  ): ParagraphAcquisitionRun => {
     const internalRun = run as UnavailableDrawingRunWire;
     if (internalRun.type === 'unavailableDrawing') {
       const localAnchorInput = anchorAcquisitionInput(originalRun);
@@ -2033,6 +2286,7 @@ export function paragraphAcquisitionInput(
         __noBreakAfter: noBreakAfter,
         __noBreakHyphenOffsets: noBreakHyphenOffsets,
         __optionalHyphen: optionalHyphen,
+        __rubyBaseContinuation: rubyBaseContinuation,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
         ...publicRun
@@ -2047,6 +2301,7 @@ export function paragraphAcquisitionInput(
       return Object.freeze({
         ...structuredClone(publicRun),
         ...(optionalHyphen === true && run.type === 'text' ? { optionalHyphen: true } : {}),
+        ...(rubyBaseContinuation === true && run.type === 'text' ? { rubyBaseContinuation: true } : {}),
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
@@ -2057,10 +2312,17 @@ export function paragraphAcquisitionInput(
       }) as ParagraphAcquisitionRun;
     }
     return Object.freeze(structuredClone(run)) as ParagraphAcquisitionRun;
-  });
+  };
+  const runs = runPairs.map(({ run, originalRun }, runIndex) => projectRun(run, originalRun, runIndex));
+  // Note shapes carried by this paragraph (withNoteShapeHostParagraph):
+  // projected like its runs, numbered after them, but never part of them,
+  // so no rule that reads the paragraph's runs sees them.
+  const carriedAnchorRuns = (carriedRuns ?? []).map((run, index) => projectRun(run, run, runPairs.length + index));
   return deepFreezePlainData({
     ...snapshot,
     runs: runs as readonly ParagraphAcquisitionRun[],
+    ...(carriedAnchorRuns.length > 0 ? { carriedAnchorRuns } : {}),
+    ...(joinsNextParagraphs.has(paragraph) ? { joinsNextParagraph: true as const } : {}),
     ...(complexFieldBoundaries?.length
       ? { complexFieldBoundaries }
       : {}),
@@ -2106,18 +2368,56 @@ export function reservedNoteSeparatorParagraphAcquisitionInput(
   }) as unknown as ParagraphAcquisitionInput;
 }
 
+/** The zero-width metrics run of a separator marker: the marker's font and
+ * size, unraised (§17.3.2.24 w:position does not lift the rule's line). */
+function separatorMarkerMetricsRun(run: DocRun): DocRun {
+  const typography = (run as Readonly<{ __typographyAcquisition?: Record<string, unknown> }>).__typographyAcquisition;
+  return {
+    ...run,
+    text: '\u200b',
+    noBreakBefore: true,
+    position: undefined,
+    ...(typography ? { __typographyAcquisition: { ...typography, positionPt: { status: 'valid', raw: '0', value: 0 } } } : {}),
+  } as unknown as DocRun;
+}
+
 /** Immutable acquisition input of an ordinary DOCX formatted separator
- * paragraph. Its single mark run carries the paragraph mark's own rPr (the
- * parser admits nothing else), so the run-free paragraph reserves exactly the
- * shared paragraph-mark line box with the paragraph's spacing and line rule. */
+ * paragraph. A run-free paragraph (no marker) reserves the paragraph-mark line
+ * box with the paragraph's spacing and line rule; a marker run is laid out in
+ * place, so the paragraph's indents and alignment position its rule. */
 export function selectedNoteSeparatorParagraphAcquisitionInput(
   paragraph: DeepReadonly<DocParagraph>,
   source: SourceRef,
+  mark: 'short' | 'full' | 'none' = 'short',
 ): ParagraphAcquisitionInput {
+  // The run-free shape, or text runs around the marker: the marker run keeps
+  // its properties as a zero-width text run (its line metrics) followed by
+  // one empty inline object of the marker's advance, where layout draws the
+  // rule; a continuation marker owns its whole line
+  // (WORD_NOTE_SEPARATOR_GEOMETRY).
+  const authored = (paragraph.runs ?? []) as readonly DocRun[];
+  const markerIndex = authored.findIndex(isNoteSeparatorMarkerRun);
+  const lineBreak = { type: 'break', breakType: 'line' } as DocRun;
+  const runs = markerIndex < 0 ? authored : authored.flatMap((run, index) => {
+    if (index !== markerIndex) return [run];
+    const fillsLine = mark === 'full';
+    return [
+      ...(fillsLine && index > 0 && authored[index - 1]?.type !== 'break' ? [lineBreak] : []),
+      {
+        type: 'shape', inline: true, widthPt: noteSeparatorMarkerAdvancePt(mark), heightPt: 0,
+        subpaths: [], fill: null, stroke: null, wrapMode: null,
+      } as unknown as DocRun,
+      // Glued to the marker object so it shares the object's line. It lends
+      // the line its font metrics, not a w:position raise: a marker formatted
+      // like its paragraph mark keeps the mark's line.
+      separatorMarkerMetricsRun(run),
+      ...(fillsLine && index < authored.length - 1 && authored[index + 1]?.type !== 'break' ? [lineBreak] : []),
+    ];
+  });
   return paragraphAcquisitionInput({
     ...(paragraph as unknown as DocParagraph),
     type: 'paragraph',
-    runs: [],
+    runs,
   } as unknown as ParagraphLayoutSource, source);
 }
 
@@ -2204,10 +2504,139 @@ function cellFlowAutoSpacingNeighbourhoods(
     : automaticSpacingNeighbourhood(participants, position, CELL_AUTO_SPACING_EDGES)));
 }
 
+/** word-note-vml-host-paragraph: append the parser's host paragraph of the
+ * notes' absolutely positioned VML shapes to the end of the main story, once
+ * (the settings no longer carry it afterwards). */
+/** word-note-vml-host-paragraph: the absolutely positioned VML shapes of the
+ * notes the main story references move to one empty Normal paragraph appended
+ * to the body. An unreferenced note is not laid out, so it gives none. */
+function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
+  const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
+  const host = settings?.noteShapeHostParagraph;
+  if (!settings || (!host && settings.noteShapes === undefined)) return doc;
+  const { noteShapeHostParagraph: _host, noteShapes, ...retained } = settings;
+  // Each referenced note's references, with the revision of each: a
+  // reference deleted or moved away is gone from the final view.
+  const references = new Map<string, unknown[]>();
+  const visitReferences = (blocks: readonly BodyElement[] | readonly unknown[]) => {
+    for (const element of blocks as readonly BodyElement[]) {
+      if (element.type === 'paragraph') {
+        const revisions = (element as InternalDocParagraph).__runRevisions ?? [];
+        element.runs.forEach((run, index) => {
+          if (run.type !== 'text' || !run.noteRef || run.noteRef.id.length === 0) return;
+          const key = `${run.noteRef.kind}:${run.noteRef.id}`;
+          const list = references.get(key);
+          if (list) list.push(revisions[index] ?? null);
+          else references.set(key, [revisions[index] ?? null]);
+        });
+      } else if (element.type === 'table') {
+        for (const row of element.rows) for (const cell of row.cells) visitReferences(cell.content);
+      }
+    }
+  };
+  visitReferences(doc.body);
+  const omitted = (revision: unknown) => {
+    const kind = (revision as Readonly<{ kind?: string }> | null)?.kind;
+    return kind === 'deletion' || kind === 'moveFrom';
+  };
+  const groups = (noteShapes ?? []).filter((group) => references.has(`${group.kind}:${group.id}`));
+  // Each shape's effective revision: a note whose every reference is deleted
+  // gives up its shapes with that deletion (whatever their own revision), so
+  // the final view omits them as it omits the note; otherwise the shape keeps
+  // its own revision.
+  const runs = groups.flatMap((group) => group.runs);
+  const revisions = groups.flatMap((group) => {
+    const own = references.get(`${group.kind}:${group.id}`)!;
+    const deletion = own.every(omitted) ? own[0] : undefined;
+    return group.runs.map((_, index) => deletion ?? group.__runRevisions?.[index] ?? null);
+  });
+  // The host paragraph is appended only when some shape survives in the
+  // final view; otherwise the shapes ride the last body paragraph, so no
+  // view gains an empty host line or page.
+  const visible = revisions.some((revision) => !omitted(revision));
+  const withRevisions = (paragraph: BodyElement, before: number, existing: readonly unknown[] = []) =>
+    revisions.some((revision) => revision !== null)
+      ? { __runRevisions: [...Array.from({ length: before }, (_, index) => existing[index] ?? null), ...revisions] }
+      : existing.length > 0 ? { __runRevisions: existing } : {};
+  if (!host || runs.length === 0) return { ...doc, __noteLayoutSettings: retained } as DocxDocumentModel;
+  if (!visible) {
+    // Every shape is deleted (or its note's references are): the markup view
+    // shows them marked deleted and the final view omits them. They are
+    // carried by the story's last paragraph in document order that takes part
+    // in the retained flow (inside a table cell when the body ends with a
+    // table) in a private list beside its runs (`__carriedAnchorRuns`), which
+    // layout places only after that paragraph is laid out
+    // (layout/paragraph.ts): no rule that reads the carrier's runs sees them,
+    // so its lines, mark and pagination are those of the paragraph alone.
+    // Each carried run keeps its own revision (the carrier's __runRevisions
+    // never see them).
+    const carriedRuns = runs.map((run, index) => {
+      const revision = revisions[index];
+      return (revision ? { ...run, revision } : run) as DocRun;
+    });
+    const carry = (paragraph: DocParagraph): BodyElement => {
+      const existing = (paragraph as Readonly<{ __carriedAnchorRuns?: readonly DocRun[] }>).__carriedAnchorRuns ?? [];
+      return { ...paragraph, __carriedAnchorRuns: [...existing, ...carriedRuns] } as unknown as BodyElement;
+    };
+    // The last paragraph that takes part in the retained flow: a swallowed
+    // hidden paragraph, a cell's structural trailing paragraph and a
+    // vertical-merge continuation lay out no content of their own.
+    const appendToLast = (blocks: readonly unknown[], inCell?: Readonly<{ hideMark: boolean }>): unknown[] | undefined => {
+      for (let index = blocks.length - 1; index >= 0; index -= 1) {
+        const element = blocks[index] as BodyElement;
+        if (element.type === 'paragraph') {
+          const ownsNoFlow = inCell
+            ? cellParagraphOwnsNoFlow(blocks as Parameters<typeof cellParagraphOwnsNoFlow>[0], index, inCell.hideMark)
+            : index < blocks.length - 1 && isSwallowedHiddenBodyParagraph(element);
+          if (ownsNoFlow) continue;
+          const next = [...blocks];
+          next[index] = carry(element);
+          return next;
+        }
+        if (element.type === 'table') {
+          for (let row = element.rows.length - 1; row >= 0; row -= 1) {
+            // A §17.4.49 header row repeats on every page of the table: its
+            // paragraphs would publish the shape once per page.
+            if (element.rows[row]!.isHeader) continue;
+            const cells = element.rows[row]!.cells;
+            for (let cell = cells.length - 1; cell >= 0; cell -= 1) {
+              // A §17.4.85 vertical-merge continuation lays out none of its
+              // content.
+              if (cells[cell]!.vMerge === false) continue;
+              const content = appendToLast(cells[cell]!.content, {
+                hideMark: (cells[cell] as Readonly<{ hideMark?: boolean }>).hideMark === true,
+              });
+              if (!content) continue;
+              const rows = [...element.rows];
+              const nextCells = [...cells];
+              nextCells[cell] = { ...cells[cell]!, content: content as typeof cells[number]['content'] };
+              rows[row] = { ...rows[row]!, cells: nextCells };
+              const next = [...blocks];
+              next[index] = { ...element, rows };
+              return next;
+            }
+          }
+        }
+      }
+      return undefined;
+    };
+    const body = appendToLast(doc.body) as BodyElement[] | undefined;
+    return { ...doc, ...(body ? { body } : {}), __noteLayoutSettings: retained } as DocxDocumentModel;
+  }
+  return {
+    ...doc,
+    body: [...doc.body, {
+      ...host, type: 'paragraph', runs, ...withRevisions(host as unknown as BodyElement, 0),
+    } as BodyElement],
+    __noteLayoutSettings: retained,
+  } as DocxDocumentModel;
+}
+
 function normalizeInternalDocumentModelWithOwnership(
   doc: DocxDocumentModel,
   consumeOwned: boolean,
 ): NormalizedDocumentInput {
+  doc = withNoteShapeHostParagraph(doc);
   const occurrences: MathOccurrence[] = [];
   const normalizeElement = (
     element: BodyElement,
@@ -2397,6 +2826,15 @@ function normalizeInternalDocumentModelWithOwnership(
       });
       return tableChanged ? { ...element, rows } as BodyElement : element;
     }
+    if (element.type === 'columnBreak') {
+      const wire = element as InternalColumnBreak;
+      const line = wire.__leadingLine;
+      if (!line) return element;
+      if (consumeOwned) delete wire.__leadingLine;
+      const columnBreak = consumeOwned ? element : { type: 'columnBreak' as const };
+      leadingColumnBreakLines.set(columnBreak, line);
+      return columnBreak;
+    }
     if (element.type !== 'sectionBreak') return element;
     const elementIndex = path.at(-1) ?? 0;
     let sectionChanged = false;
@@ -2439,27 +2877,38 @@ function normalizeInternalDocumentModelWithOwnership(
       flowNeighbourhoods
         ? flowNeighbourhoods[elementIndex]
         : automaticSpacingNeighbourhood(body, elementIndex, edges));
+    // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT, decided on the authored siblings
+    // before any of them is replaced.
+    const joins = body.map((element, elementIndex) => element.type === 'paragraph'
+      && hiddenAnchorParagraphJoinsNext(element, body, elementIndex));
+    const recordJoin = (element: BodyElement, elementIndex: number): BodyElement => {
+      if (element.type === 'paragraph') {
+        if (joins[elementIndex]) joinsNextParagraphs.add(element);
+        else joinsNextParagraphs.delete(element);
+      }
+      return element;
+    };
     if (consumeOwned) {
       for (let elementIndex = 0; elementIndex < body.length; elementIndex += 1) {
-        body[elementIndex] = normalizeElement(
+        body[elementIndex] = recordJoin(normalizeElement(
           body[elementIndex]!,
           story,
           storyInstance,
           [...prefix, elementIndex],
           neighbourhoodAt(elementIndex),
-        );
+        ), elementIndex);
       }
       return body;
     }
     let changed = false;
     const normalized = body.map((element, elementIndex): BodyElement => {
-      const next = normalizeElement(
+      const next = recordJoin(normalizeElement(
         element,
         story,
         storyInstance,
         [...prefix, elementIndex],
         neighbourhoodAt(elementIndex),
-      );
+      ), elementIndex);
       if (next !== element) changed = true;
       return next;
     });

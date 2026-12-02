@@ -4,10 +4,10 @@ import { findReferenceFontMetrics, parseOpenTypeResourceMetrics } from '@silurus
 import { parseVariableOpenTypeResourceMetrics } from '@silurus/ooxml-core/internal/font-sources';
 import { sourceFontLayoutOptions } from './testing/font-sources.js';
 import { createLayoutServices } from './layout-runtime.js';
-import { buildSegments, layoutLines } from './line-layout.js';
+import { buildSegments, layoutLines, lineBoxHeight, type LayoutTextSeg } from './line-layout.js';
 import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
 import { referenceFontLineMetrics } from './reference-font-line-metrics.js';
-import { fontFiles } from '@silurus/ooxml-core/internal/font-sources';
+import { fontFamilyKey, fontFiles } from '@silurus/ooxml-core/internal/font-sources';
 import type { DocRun, DocxDocumentModel } from './types.js';
 import { sourceFontLineMetrics } from './source-font-metrics.js';
 import type { PreparedServedFaceLines } from './served-face-lines.js';
@@ -60,12 +60,12 @@ function model(family: string): DocxDocumentModel {
   } as DocxDocumentModel;
 }
 
-function run(family: string, text = 'Hello'): DocRun {
+function run(family: string, text = 'Hello'): Extract<DocRun, { type: 'text' }> {
   return {
     type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
     fontSize: 10, color: null, fontFamily: family,
     isLink: false, background: null, vertAlign: null, hyperlink: null,
-  } as DocRun;
+  } as Extract<DocRun, { type: 'text' }>;
 }
 
 type Face = Parameters<typeof sourceFontLayoutOptions>[1][number];
@@ -264,5 +264,39 @@ describe('served font line metrics', () => {
       prepared({ ascentRatio: ascender / em, descentRatio: -descender / em, lineGapRatio: gap / em })))).toEqual([]);
     expect(Object.keys(sourceFontLineMetrics(loaded, null,
       prepared({ ascentRatio: 0.8, descentRatio: 0.2, lineGapRatio: 0.3 })))).toEqual([]);
+  });
+
+  it.each(['served', 'app-registered'])('keeps the measured Noto Sans JP line and its grid cells for a %s face', (route) => {
+    const family = 'Noto Sans JP';
+    const doc = model(family);
+    const { sourceFonts } = sourceFontLayoutOptions(doc, [{ family }]);
+    // Chromium CSS normal line from a WOFF2 face with unreadable tables.
+    const ownership = { ownershipFamily: family, lines: {
+      '400:normal': { ascentRatio: 1.16, descentRatio: 0.288, lineGapRatio: 0 },
+    } };
+    const served = route === 'served';
+    const prepared: PreparedServedFaceLines = {
+      faceLines: served ? new Map([[0, ownership]]) : new Map(),
+      familyLines: served ? new Map() : new Map([[fontFamilyKey(family), ownership]]),
+    };
+    const [metric] = Object.values(sourceFontLineMetrics(served ? sourceFonts : undefined, null, prepared));
+    expect(metric?.lineHeightRatio).toBeCloseTo(1.448, 9);
+    expect(metric?.farEastCodePage).toBeUndefined();
+
+    // Feed the admitted resource geometry to the East Asian line accumulator.
+    const ctx = canvasBoxContext();
+    const services = createLayoutServices(doc, { measureContext: ctx, sourceFonts });
+    const segments = buildSegments([{ ...run(family, '漢字'), fontSize: 13, fontFamilyEastAsia: family }],
+      { pageIndex: 0, totalPages: 1, layoutServices: services });
+    for (const segment of segments as LayoutTextSeg[]) {
+      segment.resolvedLineHeightRatio = metric!.lineHeightRatio;
+      segment.resolvedResourceVerticalMetric = true;
+      segment.resolvedDesignAscentRatio = metric!.designAscentRatio;
+      segment.resolvedDesignDescentRatio = metric!.designDescentRatio;
+    }
+    const [line] = layoutLines(ctx, segments, 400, 0, 1);
+    expect(line!.gridCountSingle).toBeCloseTo(13 * 1.448, 9);
+    expect(lineBoxHeight(null, line!.ascent, line!.descent, 1, { type: 'lines', linePitchPt: 18 },
+      false, line!.intendedSingle, true, line!.gridCountSingle)).toBe(36);
   });
 });

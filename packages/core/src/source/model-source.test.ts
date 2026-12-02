@@ -9,6 +9,7 @@ import {
   MODEL_SOURCE_MODULE_PROTOCOL,
   openModelSourceModule,
   selectModelSource,
+  selectNamedModelSource,
   validateModelSourceModuleDescriptor,
   type ModelSource,
   type ModelSourceModuleDescriptor,
@@ -161,14 +162,14 @@ describe('openModelSourceModule', () => {
       export async function openModelSource(_bytes, _config, _signal, _transfer, context) {
         return { archive: { kind: 'x', context, frozen: Object.isFrozen(context) && Object.isFrozen(context.resourcePolicy) }, close() {} };
       }`);
-    const resourcePolicy = { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3, extra: 'dropped' };
+    const resourcePolicy = { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3, internalLimitScale: 1, extra: 'dropped' };
     const opened = await openModelSourceModule(
       descriptor(url, {}), new Uint8Array(), (value) => value as { context: unknown; frozen: boolean },
       undefined, [], { resourcePolicy },
     );
     expect(opened.archive.frozen).toBe(true);
     expect(opened.archive.context).toEqual({
-      resourcePolicy: { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3 },
+      resourcePolicy: { maxArchiveEntryBytes: 10, maxTotalInflatedBytes: null, maxArchiveEntries: 3 , internalLimitScale: 1},
     });
     await expect(openModelSourceModule(
       descriptor(url, {}), new Uint8Array(), (value) => value,
@@ -202,5 +203,25 @@ describe('openModelSourceModule', () => {
     controller.abort();
     await expect(openModelSourceModule(descriptor(url), new Uint8Array(), archiveOf, controller.signal))
       .rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('selectNamedModelSource', () => {
+  const claiming = (claims: boolean) => ({
+    target: 'pptx' as const, claim: vi.fn(() => claims), beginLoad: vi.fn(),
+  }) as unknown as ModelSource<'pptx'>;
+
+  it('reports the slot of the claiming option, skipping empty ones', () => {
+    const declining = claiming(false);
+    const accepting = claiming(true);
+    expect(selectNamedModelSource([undefined, declining, accepting], 'pptx', new Uint8Array()))
+      .toEqual({ source: accepting, slot: 2 });
+    expect(selectNamedModelSource([undefined, undefined], 'pptx', new Uint8Array())).toBeUndefined();
+  });
+
+  it('selects the first slot when one provider fills several', () => {
+    const shared = claiming(true);
+    expect(selectNamedModelSource([shared, shared], 'pptx', new Uint8Array())).toEqual({ source: shared, slot: 0 });
+    expect(shared.claim).toHaveBeenCalledTimes(1);
   });
 });

@@ -82,6 +82,8 @@ export interface PageFlowState {
   readonly columnSubset: readonly number[];
   /** Deepest block edge reached by any completed/current column in the region. */
   readonly deepestColumnBlockPt: number;
+  /** Outgoing leading-break line edges in this region, for continuous boundaries. */
+  readonly leadingBreakColumnEdgePt?: number | undefined;
   readonly section: PageFlowSectionContext;
 }
 
@@ -125,7 +127,7 @@ function columnPopulationOrder(
   return section.sectionBidi ? [...columnSubset].reverse() : [...columnSubset];
 }
 
-function followingColumnIndex(state: PageFlowState): number | undefined {
+export function followingColumnIndex(state: PageFlowState): number | undefined {
   const populationOrder = columnPopulationOrder(state.section, state.columnSubset);
   const currentOrdinal = populationOrder.indexOf(state.columnIndex);
   return populationOrder[currentOrdinal + 1];
@@ -502,7 +504,7 @@ export function beginSection(
     // §17.6.4: a section following newspaper columns begins below the deepest
     // column, not merely below the last column visited by source order.
     const regionTop = state.section.columns.length > 1
-      ? Math.max(state.cursorBlockPt, state.deepestColumnBlockPt)
+      ? Math.max(state.cursorBlockPt, state.deepestColumnBlockPt, state.leadingBreakColumnEdgePt ?? 0)
       : state.cursorBlockPt;
     return transition(createPageFlowState(section, {
       pageIndex: state.pageIndex,
@@ -539,6 +541,7 @@ export function beginSection(
     return transition(Object.freeze({
       ...state,
       columnIndex: destination.targetColumnIndex,
+      leadingBreakColumnEdgePt: undefined,
       columnSubset: destination.columnSubset,
       cursorBlockPt: state.regionStartBlockPt,
       deepestColumnBlockPt: Math.max(

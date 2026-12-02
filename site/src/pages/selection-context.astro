@@ -240,12 +240,36 @@ const contextMenuSnippet = `const viewer = new XlsxViewer(container, {
           containment.
         </li>
         <li>
+          A PPTX table's painted grid can extend below its authored frame, for example when rows
+          grew to fit their text or the authored row heights sum to more than the frame. A point
+          below the frame and within the painted grid hits the table. The returned
+          <code>bounds</code> stay the authored frame. The painted grid comes from the latest
+          successful <code>renderSlide</code>, <code>renderSlideToBitmap</code> or
+          <code>presentSlide</code> call on the same <code>PptxPresentation</code> instance for that
+          slide. The instance keeps it for a bounded number of recently rendered slides; for other
+          slides the authored frames are used. Viewer selection uses the render each viewer shows.
+          This applies to tables with a source element index. While an equation recovery preview is
+          shown, hit testing keeps using the original slide's authored elements, so the preview's own
+          shapes (such as a table drawn in place of a failed equation branch) are not hit targets.
+        </li>
+        <li>
           PPTX element context reports its <code>origin</code> as <code>master</code>,
           <code>layout</code>, or <code>slide</code>, or as <code>unknown</code> when the parsed slide
           carries no source record for that element. <code>elementIndex</code> is the paint-order index
           in the current rendered slide, not an editor tree position. Every element context includes its
           bounds, and picture and media contexts add the MIME type, so a host can crop its own canvas.
           The context carries no archive path and no binary media.
+        </li>
+        <li>
+          <code>DocxDocument.collectPageElements(pageIndex, options)</code> and
+          <code>PptxPresentation.collectSlideElements(slideIndex, options)</code> list every element of a
+          page or slide in paint order (back to front), including elements that overlap or are covered,
+          in main and worker mode. Each item is the context <code>getElementContextAt</code> returns for
+          that element, with <code>point</code> at the centre of its bounds. DOCX bounds are axis-aligned
+          page points; an inline picture reports its visible outline, turned and clipped to its line.
+          PPTX bounds are the authored frame with its rotation and flips; a table reports its authored
+          frame, not a grid grown below it. Every chart and shape returns its text, so pass a small
+          <code>maxTextCharacters</code> when only geometry is needed.
         </li>
       </ul>
     </section>

@@ -62,6 +62,39 @@ mod tests {
         )
     }
 
+    #[test]
+    fn representation_clamp_for_chartex_bytes_is_not_scalable() {
+        use crate::resource::{OoxmlFormat, ResourceGovernor, HARD_MAX_CHARTEX_ALLOCATION_BYTES};
+
+        let cap = i32::MAX as u64;
+        let width = cap as usize / (2 * std::mem::size_of::<Option<f64>>()) + 1;
+        let xml = allocation_chart(&[width; 2], true);
+        let doc = root_of(&xml);
+        for (scale, expected_limit, scalable) in [
+            (170, HARD_MAX_CHARTEX_ALLOCATION_BYTES * 170, true),
+            (171, cap, false),
+        ] {
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Pptx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
+            let _scope = governor.scope("parse-chart");
+            assert!(
+                parse_chartex_part(doc.root_element(), &ChartParseContext::default()).is_none()
+            );
+            let error = governor.first_error().unwrap();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["metric"], "bytes");
+            assert_eq!(violation["limit"], expected_limit);
+            assert_eq!(violation["scalable"], scalable, "scale {scale}");
+        }
+    }
+
     fn later_owner_pareto_chart() -> String {
         r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="1"><cx:pt idx="0">A</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="1"><cx:pt idx="0">1</cx:pt></cx:lvl></cx:numDim></cx:data><cx:data id="1"><cx:strDim type="cat"><cx:lvl ptCount="1"><cx:pt idx="0">B</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="1"><cx:pt idx="0">2</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="clusteredColumn"><cx:dataId val="0"/></cx:series><cx:series layoutId="clusteredColumn"><cx:dataId val="1"/></cx:series><cx:series layoutId="paretoLine" ownerIdx="1"><cx:dataId val="1"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#.to_owned()
     }
@@ -2347,6 +2380,132 @@ mod tests {
         .expect("formula-backed aggregation parses");
         assert_eq!(model.categories, ["A", "B"]);
         assert_eq!(model.series[0].values, [Some(5.0), None]);
+    }
+
+    // `categories_numeric` for a formula-only `cx:strDim type="cat"`: the
+    // cell kind of the one resolution that supplied the labels. Authored
+    // `cx:lvl` strings and hierarchies stay text; labels are unchanged.
+    #[test]
+    fn chartex_formula_only_category_provenance_follows_the_resolved_cells() {
+        struct Column {
+            numbers: bool,
+            levels: usize,
+            resolutions: usize,
+        }
+        impl ChartReferenceResolver for Column {
+            fn resolve_strings(&mut self, formula: &str) -> Option<Vec<String>> {
+                (formula == "categories").then(|| vec!["1.5".into(), "2".into(), "3.25".into()])
+            }
+            fn resolve_numbers(&mut self, formula: &str) -> Option<Vec<Option<f64>>> {
+                assert_eq!(formula, "values", "category range resolved as numbers");
+                Some(vec![Some(2.0), Some(4.0), Some(3.0)])
+            }
+            fn resolve_string_levels_with_kind(
+                &mut self,
+                formula: &str,
+            ) -> Option<(Vec<Vec<String>>, bool)> {
+                self.resolutions += 1;
+                let labels = self.resolve_strings(formula)?;
+                Some((vec![labels; self.levels], self.numbers))
+            }
+        }
+        let parse = |layout: &str, cat: &str, resolver: &mut Column| {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}">
+              <cx:chartData><cx:data id="0">
+                <cx:strDim type="cat">{cat}</cx:strDim>
+                <cx:numDim type="val"><cx:f>values</cx:f></cx:numDim>
+              </cx:data></cx:chartData>
+              <cx:chart><cx:plotArea><cx:plotAreaRegion>
+                <cx:series layoutId="{layout}"><cx:dataId val="0"/></cx:series>
+              </cx:plotAreaRegion></cx:plotArea></cx:chart>
+            </cx:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            parse_chartex_part(
+                document.root_element(),
+                &ChartParseContext {
+                    host: ChartHost::Excel,
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(resolver)),
+                    ..Default::default()
+                },
+            )
+            .expect("chartEx parses")
+        };
+        let formula = "<cx:f>categories</cx:f>";
+        let labels = ["1.5", "2", "3.25"];
+
+        for layout in [
+            "waterfall",
+            "funnel",
+            "clusteredColumn",
+            "boxWhisker",
+            "treemap",
+            "sunburst",
+            "regionMap",
+        ] {
+            let mut numbers = Column {
+                numbers: true,
+                levels: 1,
+                resolutions: 0,
+            };
+            let model = parse(layout, formula, &mut numbers);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, Some(true), "{layout}");
+            assert_eq!(numbers.resolutions, 1, "{layout}");
+
+            // A text cell in the range keeps the list textual.
+            let mut mixed = Column {
+                numbers: false,
+                levels: 1,
+                resolutions: 0,
+            };
+            let model = parse(layout, formula, &mut mixed);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, None, "{layout}");
+        }
+
+        // A hierarchy over numeric cells is text.
+        for layout in ["waterfall", "treemap", "sunburst"] {
+            let mut hierarchy = Column {
+                numbers: true,
+                levels: 2,
+                resolutions: 0,
+            };
+            let model = parse(layout, formula, &mut hierarchy);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, None, "{layout}");
+        }
+        // A one-level treemap / sunburst row is its single label.
+        let mut numbers = Column {
+            numbers: true,
+            levels: 1,
+            resolutions: 0,
+        };
+        let treemap = parse("treemap", formula, &mut numbers);
+        let paths: Vec<_> = treemap
+            .chartex_treemap
+            .expect("treemap rows")
+            .rows
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        assert_eq!(paths, [["1.5"], ["2"], ["3.25"]]);
+
+        // Authored strings are text whatever they read like.
+        let mut unused = Column {
+            numbers: true,
+            levels: 1,
+            resolutions: 0,
+        };
+        let authored = r#"<cx:f>categories</cx:f><cx:lvl ptCount="3"><cx:pt idx="0">1.5</cx:pt><cx:pt idx="1">2</cx:pt><cx:pt idx="2">3.25</cx:pt></cx:lvl>"#;
+        for layout in ["waterfall", "treemap", "sunburst"] {
+            let model = parse(layout, authored, &mut unused);
+            assert_eq!(model.categories, labels, "{layout}");
+            assert_eq!(model.categories_numeric, None, "{layout}");
+        }
+        assert_eq!(unused.resolutions, 0);
     }
 
     #[test]

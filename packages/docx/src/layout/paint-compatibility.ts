@@ -1,3 +1,4 @@
+import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
@@ -57,8 +58,17 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
     kind: 'regression-test',
     reference: 'packages/docx/src/cell-shading-auto-contrast.test.ts#paints a color-less run white inside a near-black cell',
   },
-  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy.',
+  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word only on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading.',
 });
+
+/** Automatic text color on an auto-fill pattern composite run background
+ * (`word-auto-text-contrast-effective-background`). White only below a
+ * rounded luma of 127: the shared core picker switches at 128, which turns
+ * the pct50 composite #7F7F7F (luma 127) white, while Word's docx-037 PDFs
+ * paint black text there. Every other background keeps the core picker. */
+export function wordAutoTextColor(background: string): '#000000' | '#FFFFFF' {
+  return Math.round(relativeLuma(background)) < 127 ? '#FFFFFF' : '#000000';
+}
 
 export const WORD_RUN_DECORATION_JUSTIFIED_ADVANCE = defineCompatibilityRule({
   id: 'word-run-decoration-justified-advance',
@@ -84,10 +94,13 @@ export const WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE = defineCompatibilityRule({
 export const WORD_PARAGRAPH_BORDER_FLOW_RESERVATION = defineCompatibilityRule({
   id: 'word-paragraph-border-flow-reservation',
   evidence: {
-    kind: 'regression-test',
-    reference: 'packages/docx/src/para-bottom-border-flow.test.ts#a bottom border drops the following paragraph by exactly space + width/2',
+    kind: 'office-observation',
+    syntheticFixtureId: 'paragraph-border-extent-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'Reserve a visible bottom paragraph border through its spacing interval and half stroke width so following flow begins below its painted outer edge. Classification: normative, ECMA-376 §17.3.1.7 bottom border space; Word PDF of a corpus document in PR #847.',
+  description: 'ECMA-376 §17.3.1.42 and §17.3.1.7 place a top or bottom paragraph border w:space from the text but do not say how much flow it takes or where the stroke lies. Windows Word 16.0.20625 controls (pbdr1, Noto Sans 9pt, single borders of w:sz 2, 4, 8, 12, 24 and 48 with w:space 0, 1 and 4 on all four sides, exact 12pt and automatic single lines, compatibility modes 15 and 14) reserve space + the full stroke width above the first line and below the last line, and draw the whole stroke outside the border box (text ± w:space): a 1.5pt top stroke over w:space 1 spans 0-1.5pt above the paragraph top and the text starts 2.5pt below it, likewise below. Thick, dotted and dashed borders of w:sz 12 take the same width; a top-only or bottom-only border reserves only its own side. Space before and space after add to the reservation rather than overlapping it (a 6pt space after a 5.5pt reservation moves the next paragraph 11.5pt). Two paragraphs with identical borders form one box with no reservation between them, except that Word drew three closed boxes in docx-025 (Windows and Mac Word PDFs: four-sided single boxes where only the direct left indent of the middle paragraph differs). The library generalizes that measurement in compatibility mode 15, the mode of that control (DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange); an omitted or earlier mode, which includes the mode-11 model of a binary Word document, keeps the one group, as do headers, footers, notes and text boxes and the tables inside them in every mode (the control is main-body text). In mode 15 a main-body group, or one in a cell of a main-body table, whose borders are visible on all four sides and that has no visible w:between border (an authored separator stays) splits wherever the physical left or right edge of the painted box (resolved indents, start/end swapped under w:bidi, less a hanging indent) moves by more than half a twip, so mixed-direction pairs split only by those resolved edges; any other group stays one group. The split is decided before line layout, so it applies only where the painted box is known from the paragraph properties: a pair with a numbered paragraph (its marker widens the box after layout) or with different w:adjustRightInd settings (the character-grid right-indent adjustment) keeps the one group. Hanging, mirrorIndents and mixed-direction cases are this generalization, not measured; a between border takes its w:space on both sides of its stroke (w:sz 4 w:space 1: 2.5pt; w:sz 12 w:space 4: 9.5pt); different borders keep both reservations. A bar border and shading alone reserve nothing. Shading fills the box between the outer strokes, and the following member owns both spacing bands and the stroke band of a between rule so the shading and side borders meet. The library applies the same reservation to body and table-cell paragraphs; frame groups keep their centered strokes and their own gap model. Compound styles reserve their whole painted thickness the same way (pbdr2: 17 styles at w:sz 4, 12, 24 and 48, w:space 0 and 4, box, top-only, bottom-only and a between pair): double 3w, triple 5w, thin-thick and thick-thin small gap w + 1.5 (0.75pt thin stroke and gap), thin-thick-thin small gap w + 3, medium gap 2w (thin stroke and gap w/2), thin-thick-thin medium gap 3w, large gap w + 2.25 (1.5pt and 0.75pt strokes, gap w), thin-thick-thin large gap 2w + 3, 3-D emboss and engrave w plus two outer strokes of w/2 clamped to 0.75-1.5pt, inset and outset w, double wave 5.25pt and wave 3pt, except wave at w:sz 12, which takes 3.75pt (pbdr3: wave and doubleWave at w:sz 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 36 and 48, w:space 0 and 4 boxes and w:space 1 top-only borders, exact 12pt lines, mode 15: every reservation matches within the 0.1pt PDF precision). The wave ink does not depend on w:sz: Word paints a hairline zigzag about 0.375pt thick (one 1/192in raster cell) that fills the band, rising and falling the band height over the band height of run (a 6pt period in a 3pt band, 7.5pt at w:sz 12); a double wave paints two such zigzags stacked in its 5.25pt band, each about half the band high with a period of about 5.2pt (Word\'s PDF export draws these as raster tiles of which only part of the ink survives, so the zigzag shape beyond its band, period and hairline is inferred). The library paints each style\'s own stroke pattern centred in that band, waves as one or two hairline zigzags filling it. The earlier regression evidence (PR #847, a 1.5pt bottom rule followed by text) measured the rule-to-following-text gap, which the full-width model leaves unchanged because the stroke moves with the reservation. Double and compound patterns: Windows Word 16.0.20625 controls (#2406: double w:sz 4, 6, 12 and 24 boxes, a grouped box with a between rule, double top/bottom with single sides and the reverse, and eight compound styles) paint the left and right rails with the same rail and gap widths as the top and bottom (3pt rails and a 3pt gap at w:sz 24), growing outward from an inner side edge that is the same at w:sz 4 and 24, and join outer rail to outer rail and inner rail to inner rail at every corner.',
 });
 
 export const WORD_TRACK_CHANGE_AUTHOR_COLORS = Object.freeze([
@@ -131,4 +144,26 @@ export function wordTrackChangeDecoration(
   if (kind === 'insertion' || kind === 'moveTo') return INSERTION_TRACK_CHANGE_DECORATION;
   if (kind === 'deletion' || kind === 'moveFrom') return DELETION_TRACK_CHANGE_DECORATION;
   return NO_TRACK_CHANGE_DECORATION;
+}
+
+export const WORD_TEXT_BOX_CONTENT_CLIP = defineCompatibilityRule({
+  id: 'word-text-box-content-clip',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cell-content-clip-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.4.2.37 / §21.1.2.1.1 define the text-box insets but no clip. Windows Word 16.0.20625 clips a fixed-size (noAutofit, which §21.1.2.1.2 also implies when bodyPr names no auto-fit) horizontal DrawingML text box to one box: horizontally the whole shape (a 300pt box with 2.83pt left and right insets clips at its edges, not at the insets), vertically inside the top and bottom insets (28.35pt and 2.83pt). A picture raised past the first line is cut at the top inset; one lowered past the last line is drawn while it stays above the bottom inset. The clip is the box, not the line, as for table cells (word-cell-content-clip). The clip edges lie a further half outline (0.25pt) inside; the library clips at the shape edge. Library scope: vertical text boxes, VML text boxes and autofit boxes keep their established clip (unmeasured).',
+});
+
+/** WORD_TEXT_BOX_CONTENT_CLIP: the clip of a horizontal DrawingML text box,
+ * from its shape bounds and its inner (inset) bounds. */
+export function wordTextBoxContentClipBounds<Rect extends Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>>(
+  shapeBounds: Rect,
+  innerBounds: Rect,
+): Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }> {
+  void WORD_TEXT_BOX_CONTENT_CLIP;
+  return { xPt: shapeBounds.xPt, yPt: innerBounds.yPt, widthPt: shapeBounds.widthPt, heightPt: innerBounds.heightPt };
 }

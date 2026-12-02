@@ -1,5 +1,17 @@
 import { defineCompatibilityRule } from './compatibility.js';
 
+export const WORD_NOTE_SEPARATOR_OFF_GRID = defineCompatibilityRule({
+  id: 'word-note-separator-off-grid',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'sepgrid1',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. The typed conventional -1/0 stories load with or without settings listings. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
+});
+
 export const WORD_DEFAULT_LINE_NUMBER_DISTANCE = defineCompatibilityRule({
   id: 'word-default-line-number-distance',
   evidence: {
@@ -188,3 +200,21 @@ export const WORD_VERTICAL_UNDERLINE_OVER_SIDE = defineCompatibilityRule({
   },
   description: 'In an upright vertical section (tbRl, tbLrV; not the all-rotated btLr) a §17.3.2.40 underline lies on the physical right of the glyph column, the over side of the vertical line, for East Asian and turned Latin text alike; strikethrough stays across the column centre. Library implementation: each underline keeps its horizontal geometry and, where the line\'s paint frame turns the logical top to the physical right (the clockwise tbRl frame), is reflected across the centre of its own run\'s or tab\'s font box. The decision uses the composed paint frame (section frame with the line frame): tbRl lines and tbLrV lines, whose block-reflected line frame composes with the vertical-lr section frame to the same turn, are both reflected. Evidence: Windows Word PDF exports of tbRl sections on 36pt and 18pt line grids and a tbLrV section on a 36pt grid with 10.5pt MS Mincho single, double and thick underlines, a 21pt single underline, a Latin-only underlined run and a strikethrough: every underline lay against the right edge of its glyph column (10.5pt single 0.6pt wide from the column edge outward, 21pt single 0.2pt outside, double 0.6pt apart, thick straddling the edge), the strikethrough at the column centre. Exact offsets and widths follow the run font\'s own underline metrics and are not fitted.',
 });
+
+export const WORD_HEADER_FOOTER_DISPLAYED_EXTENT = defineCompatibilityRule({
+  id: 'word-header-footer-displayed-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-095-tall-header-footer',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.10 sets no limit on the extent of a header or footer, and [MS-OI29500] adds none. Word reserves the whole story above or below the body (body-paginator.ts measurePageHeaderFooterReserve) but shows only its first lines whose line box ends within 40% of the page height from the story top, dropping whole lines (the exported pages carry no clip path) rather than clipping one. A footer is placed by its shown lines, so its last shown paragraph, with its space after, ends at the footer distance. Evidence: public specimen docx-095 (A4, header distance 32.7pt, footer distance 41.2pt, 12pt exact lines: 28 lines of every tall header and footer shown, the body still below or above the whole story), and synthetic Windows Word PDF controls varying one parameter at a time, 70 numbered 12pt exact lines unless noted: A4 portrait (841.9pt) 28 lines of a header and of a footer, alone or together; A4 landscape and A5 (595.3pt) 19 lines each; Letter (792pt) 26 lines each; with the header distance raised to 150pt, or the footer distance raised to 150pt, or the top margin raised to 200pt, still 28 lines of either story; 20pt exact lines on A4 portrait 16 lines (320pt, a 17th would end at 340pt). So the extent is 40% of the page height (336.8pt, 238.1pt and 316.8pt), independent of both distances and the margins; pageHeight / 2 - headerDistance - footerDistance would show 18 lines on A4 landscape and 19 with either larger distance. 12pt lines with 6pt space after on A4 portrait: 19 lines of a header or footer, the 19th ending at 336pt with its space after past the extent, and the footer 19th line ending 6pt above the footer distance. A story of a 6pt line and a table of 60 exact 12pt rows, then a paragraph: rows 1 to 27 shown (ending at 330pt), the straddling 28th row and everything after it dropped. Recorded, not implemented: a story whose cutoff falls inside a table is shown whole, as before this rule, since cutting a table needs the page-split fragment border pipeline (a table wholly past the cutoff is dropped with what follows). A 70-line header with a PAGE field in line 5 and line 45 and a page-positioned text box at page y 400pt anchored in line 50: line 5 shows its page number, line 45 and the text box are not drawn. titlePg with evenAndOddHeaders, tall first, even and odd headers: each shows 28 lines on its own pages. Library choices, unmeasured: the story first line stays even when it alone is taller than the extent; a paragraph of several lines cut by the extent ends the story at its last shown line. Unmeasured, so shown whole as before this rule (body-paginator.ts plainStoryBlock): a story holding a framePr paragraph, a page- or margin-owned or anchored table host, a positioned nested table, a cell-owned floating drawing or text box, an anchored drawing in a story paragraph (wrapped or not: it records anchorFrames), a wrap exclusion, or a band-dependent placement; such a story is laid out and placed exactly as without the rule. Known gap: Word drops a page-positioned text box with its dropped anchor line (measured above), but a story carrying any anchored drawing is shown whole for now. Word only: a model source that sets the producer setting __wholeHeaderFooterStories (the OpenDocument reader, as LibreOffice grows a header or footer to its content) shows every story whole (compat-profile.ts headerFooterDisplayedExtent).',
+});
+
+/** `word-header-footer-displayed-extent`: the largest header or footer story
+ * extent a page shows. */
+export function headerFooterDisplayedExtentPt(pageHeightPt: number): number {
+  return pageHeightPt * 0.4;
+}

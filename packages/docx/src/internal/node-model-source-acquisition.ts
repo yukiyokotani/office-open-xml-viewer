@@ -37,11 +37,13 @@ export async function acquireDocxSessionFromArchive<TResult>(
     source.closeArchive();
   };
   let metrics: OoxmlResourceMetricsSession | undefined;
+  let internalLimitScale: number;
   try {
     if (!Number.isSafeInteger(source.sourceByteLength) || source.sourceByteLength < 0) {
       throw new RangeError('DOCX sourceByteLength must be a non-negative safe integer');
     }
     const resourceOptions = normalizeLoadResourceOptions(options);
+    internalLimitScale = resourceOptions.policy.internalLimitScale;
     metrics = new OoxmlResourceMetricsSession({
       enabled: resourceOptions.debug || resourceOptions.onResourceMetrics !== undefined,
       format: 'docx',
@@ -60,7 +62,7 @@ export async function acquireDocxSessionFromArchive<TResult>(
     metrics?.fail(normalized);
     throw normalized;
   }
-  return consumeDocxArchive(source.archive, closeArchive, metrics, options, consume);
+  return consumeDocxArchive(source.archive, closeArchive, metrics, options, internalLimitScale, consume);
 }
 
 async function consumeDocxArchive<TResult>(
@@ -68,6 +70,7 @@ async function consumeDocxArchive<TResult>(
   closeArchive: () => void,
   metrics: OoxmlResourceMetricsSession,
   options: DocxNodeAcquisitionOptions,
+  internalLimitScale: number,
   consume: (
     transport: DocxNodePullTransport,
     identity: DocxNodePullIdentity,
@@ -79,13 +82,14 @@ async function consumeDocxArchive<TResult>(
   try {
     pull = new DocumentPullWorker(() => archive);
     const identity = { sessionId: 1, operationId: 1, generation: 1 } as const;
-    pull.open(identity);
+    pull.open(identity, internalLimitScale);
     transport = new InProcessPullTransport(
       (command, respond) => pull?.dispatch(command as PullSessionCommand<number>, respond),
       () => undefined,
     );
     let usage: OoxmlResourceUsageSnapshot | undefined;
     const result = await consume(transport, identity, {
+      internalLimitScale,
       signal: options.signal,
       onUsage: (checkpoint) => {
         usage = checkpoint;
@@ -97,7 +101,7 @@ async function consumeDocxArchive<TResult>(
     metrics.checkpoint('model streamed');
     await pull.reset();
     transport.terminate();
-    return { archive, result, usage, metrics, closeArchive };
+    return { archive, result, usage, metrics, internalLimitScale, closeArchive };
   } catch (error) {
     await pull?.reset().catch(() => undefined);
     transport?.terminate();

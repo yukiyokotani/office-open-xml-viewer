@@ -3,6 +3,8 @@ import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
+  createNamedFamilyOracle,
+  type NamedFamilyOracle,
   loadNativeRouteSentinels,
   loadOfficeFontFallbacks,
   type NativeRouteNormalLine,
@@ -32,8 +34,6 @@ import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-pa
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -74,10 +74,11 @@ import { paginateRenderWorkerDocumentProgressively } from './render-worker-progr
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
-import { hitTestSelectedDocxElementContext } from './element-context.js';
-import { documentRequiresDomVerticalGlyphLayout } from './vertical-render-capability.js';
+import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext } from './element-context.js';
+import { documentRenderCapabilities } from './vertical-render-capability.js';
 import {
   renderWorkerLayoutMeta,
+  renderWorkerCommentAnchors,
   projectRenderWorkerLayoutMeta,
   type RenderWorkerReviewIndexInput,
 } from './render-worker-metadata.js';
@@ -141,6 +142,8 @@ let renderers: LoadedWorkerRenderers = {};
 /** This document's font-source session (LoadOptions.fonts) in self.fonts. */
 let fontSourceSession: DocxLoadedFontSources['session'] | null = null;
 /** The unscoped substitutions it loaded, painted by chart text. */
+// The worker owns one document session. An accepted parse replaces its tag.
+let regionalFormat = 'en-US';
 let chartFontSubstitutionsOfDoc: Readonly<Record<string, string>> | undefined;
 let embeddedFontFaces: FontFace[] = [];
 let fontDiagnostics: readonly LayoutDiagnostic[] = [];
@@ -159,10 +162,7 @@ function releaseRetainedFonts(): void {
   try { sources?.release(); } catch {}
   try { unregisterEmbeddedFonts(embedded); } catch {}
 }
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 
 const rawPost = (
   msg: unknown,
@@ -275,6 +275,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       // Cached blobs belong to the previous document; serving them after a
       // re-parse would silently return the wrong file's image.
       rawParts.clear();
+      rawParts = BoundedRawPartCache.forPackage(req.resourcePolicy.internalLimitScale);
       const requestedRenderers = await loadWorkerRenderers(req.renderers);
       if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
       renderers = requestedRenderers;
@@ -302,9 +303,9 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         }
       } else {
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         host.run(() => {
-          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
           host.setArchive(archive);
         });
       }
@@ -314,14 +315,14 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         operationId: documentGeneration,
         generation: documentGeneration,
       };
-      documentPull.open(identity);
+      documentPull.open(identity, req.resourcePolicy.internalLimitScale);
       let pulledModels: Awaited<ReturnType<typeof materializeDocumentPullOwnedModelsSession>>;
       let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
       try {
         pulledModels = await materializeDocumentPullOwnedModelsSession(
           createLocalDocumentPullTransport(documentPull),
           identity,
-          { onUsage: (usage) => { resourceUsage = usage; } },
+          { internalLimitScale: req.resourcePolicy.internalLimitScale, onUsage: (usage) => { resourceUsage = usage; } },
         );
       } finally {
         if (requestedGeneration === parseGeneration) {
@@ -338,12 +339,42 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       // at all, embedded or local, and declines every measured line as main
       // mode in that host does; it keeps laying out here.
       const workerFontSet = activeFontSet();
-      const nativeSentinels = workerFontSet ? await loadNativeRouteSentinels(workerFontSet) : [];
+      let nativeSentinels = workerFontSet ? await loadNativeRouteSentinels(workerFontSet) : [];
       if (requestedGeneration !== parseGeneration) {
         if (nativeSentinels) unloadOfficeFontFallbacks(nativeSentinels);
         throw new Error('render-worker parse was superseded');
       }
-      if (!nativeSentinels || documentRequiresDomVerticalGlyphLayout(pulledModels.document)) {
+      // One model walk yields both capability facts; the layout source
+      // adapter below reuses them rather than walking the model again. The
+      // walk stops at the first DOM-only vertical section, which rules worker
+      // layout out whatever the languages are. A realm without sentinels
+      // falls back whatever the model says, so it walks nothing, as before
+      // languages.
+      const capabilities = nativeSentinels
+        ? documentRenderCapabilities(pulledModels.document, { stopOnVerticalLayout: true })
+        : undefined;
+      // A document naming a run language (run-language-capability.ts) is
+      // laid out here only where this realm judges its languages as the main
+      // realm would. The measuring context and oracle made here are the ones
+      // the text service uses below (one capability; its fingerprint records
+      // it). Canvas `lang` is an engine feature: where it is missing, no realm
+      // applies a tag and the document stays here. Where it exists, the
+      // sentinels must apply and graphemes segment (`available`), else the
+      // main realm may apply tags this one would withhold.
+      // Untagged documents keep the admission they had before languages.
+      let languageMeasuring: { context: OffscreenCanvasRenderingContext2D; oracle: NamedFamilyOracle } | undefined;
+      if (nativeSentinels && capabilities?.carriesRunLanguage) {
+        const context = typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(1, 1).getContext('2d') : null;
+        const oracle = context ? createNamedFamilyOracle(context) : undefined;
+        if (!context || !oracle || ('lang' in context && !oracle.available)) {
+          unloadOfficeFontFallbacks(nativeSentinels);
+          nativeSentinels = null;
+        } else {
+          languageMeasuring = { context, oracle };
+        }
+      }
+      if (!nativeSentinels || !capabilities || capabilities.requiresDomVerticalGlyphLayout) {
         if (nativeSentinels) unloadOfficeFontFallbacks(nativeSentinels);
         // The normalized public model deliberately omits parser-only sidecars
         // such as unavailable-drawing geometry. Stream the untouched parser
@@ -357,7 +388,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           operationId: documentGeneration,
           generation: documentGeneration,
         };
-        fallbackPull.open(fallbackIdentity);
+        fallbackPull.open(fallbackIdentity, req.resourcePolicy.internalLimitScale);
         post({
           type: 'mainThreadVerticalFallback',
           id,
@@ -378,6 +409,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         adapted = layoutSourceModelAdapterFromOwnedModel(
           pulledModels.document,
           pulledModels.ownedLayoutDocument,
+          capabilities,
         );
         nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
           fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
@@ -418,7 +450,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
               throw new Error('render-worker parse was superseded');
             }
             return executeArchive((loaded) => loaded.extract_image(p));
-          });
+          }, req.resourcePolicy.internalLimitScale);
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         }
         let officeFonts = await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(model, { fontDemand: fontSources.length > 0, cjkFallback: req.cjkFallback }).filter((request) =>
@@ -452,6 +484,11 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           : undefined;
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         const serviceOptions = {
+          internalLimitScale: req.resourcePolicy.internalLimitScale,
+          ...(languageMeasuring
+            // The context measures for the one service set made below.
+            ? { measureContext: languageMeasuring.context, exclusiveMeasureContext: true,
+              namedFamilyOracle: languageMeasuring.oracle } : {}),
           allowFootnoteContinuation: req.allowFootnoteContinuation === true,
           fontMetrics: embeddedFonts.metrics,
           fontSubstitutes: declaredFontSubstitutions(fontSources),
@@ -498,6 +535,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         officeFontFaces = officeFaces;
         fontSourceSession = loadedSources?.session ?? null;
+        regionalFormat = req.regionalFormat;
         chartFontSubstitutionsOfDoc = chartFontSubstitutions(loadedSources?.loaded);
         // Metafile pictures paint their text with the served faces too, and
         // load the scalars it paints before they play.
@@ -639,6 +677,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         threeD: renderers.threeD,
         regionMap: renderers.regionMap,
         chartEx: renderers.chartEx,
+        regionalFormat,
         tiff: renderers.tiff,
         chartFontSubstitutions: chartFontSubstitutionsOfDoc,
       });
@@ -658,7 +697,19 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         defaultCurrentDateMs: doc.defaultCurrentDateMs,
         textAdvances: textAdvanceLookupOf(doc.layoutServices),
       });
-      post({ type: 'runsCollected', id, runs });
+      // Read in the same turn as the runs, from the same retained layout.
+      const anchors = req.commentAnchors && reviewIndexInput
+        ? renderWorkerCommentAnchors(doc, reviewIndexInput, req.opts.currentDate, req.opts.showTrackedChanges === true)
+        : undefined;
+      post({
+        type: 'runsCollected',
+        id,
+        runs,
+        ...(anchors ? {
+          commentAnchorRanges: anchors.commentAnchorRanges ?? [],
+          commentAnchorPlacements: anchors.commentAnchorPlacements,
+        } : {}),
+      });
       return;
     }
     if (req.type === 'hitTestElement') {
@@ -670,6 +721,16 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
       );
       post({ type: 'elementHit', id, context });
+      return;
+    }
+    if (req.type === 'collectElements') {
+      if (!doc) throw new Error('Document not loaded');
+      const contexts = collectSelectedDocxElementContexts(
+        doc.layoutServices,
+        req.pageIndex,
+        { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
+      );
+      post({ type: 'elementsCollected', id, contexts });
       return;
     }
     if (req.type === 'extractImage') {

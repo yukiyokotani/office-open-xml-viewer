@@ -53,7 +53,7 @@ describe('font sources guide', () => {
     }
     expect(sourceTypes).toContain('readonly authoredFamilies: readonly string[];');
     expect(page).toContain('demand.authoredFamilies');
-    const announcementText = JSON.stringify(announcements[0]);
+    const announcementText = JSON.stringify(announcements.find(({ slug }) => slug === 'v090-opendocument-and-font-sources'));
     for (const retired of ['cssOrigin', 'substitutes:', 'FontResolveFn', 'FontResolveContext', 'demand.families', 'googleFonts({ families })']) {
       expect(page).not.toContain(retired);
       expect(announcementText).not.toContain(retired);
@@ -63,7 +63,7 @@ describe('font sources guide', () => {
   it('answers fallback families in the resolver examples', () => {
     const request = 'JSON.stringify({ authoredFamilies: demand.authoredFamilies, fallbackFamilies: demand.fallbackFamilies })';
     expect(page).toContain(request);
-    expect(JSON.stringify(announcements[0])).toContain(request.replace(/"/g, '\\"'));
+    expect(JSON.stringify(announcements.find(({ slug }) => slug === 'v090-opendocument-and-font-sources'))).toContain(request.replace(/"/g, '\\"'));
   });
 
   it('keeps the limits table and migration table identical to the migration guide', () => {
@@ -123,8 +123,8 @@ describe('OpenDocument guide', () => {
 describe('v0.90.0 release note', () => {
   const announcement = announcements.find(({ slug }) => slug === 'v090-opendocument-and-font-sources');
 
-  it('leads the announcements and links both guides', () => {
-    expect(announcements[0]).toBe(announcement);
+  it('is published and links both guides', () => {
+    expect(announcement).toBeDefined();
     expect(announcement).toMatchObject({ label: 'Release note', version: 'v0.90.0' });
     expect(announcement?.sections[0]).toMatchObject({ title: 'In short', kind: 'summary' });
     expect(announcement?.sections.at(-1)?.title).toBe('Upgrading');

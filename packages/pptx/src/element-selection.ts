@@ -101,10 +101,20 @@ function distanceToSegment(point: PptxSlidePoint, start: PptxSlidePoint, end: Pp
   );
 }
 
+/**
+ * `painted` (EMU) is the grid a table paints (renderTable): its row heights
+ * after content growth and its column widths, summed from the frame's
+ * top-left. It can extend below the frame through grown rows or authored
+ * row heights that already sum to more than the frame.
+ * The hit region is the authored frame plus the painted grid's strip below
+ * it, at the grid's width; the frame transform keeps its authored pivot, as
+ * in paint.
+ */
 export function hitTestPptxElement(
   element: SlideElement,
   point: PptxSlidePoint,
   tolerance = 0,
+  painted?: Readonly<{ height: number; width: number }>,
 ): boolean {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   const local = inverseFramePoint(element, point);
@@ -121,7 +131,12 @@ export function hitTestPptxElement(
   const maxX = Math.max(element.x, element.x + element.width);
   const minY = Math.min(element.y, element.y + element.height);
   const maxY = Math.max(element.y, element.y + element.height);
-  return local.x >= minX && local.x <= maxX && local.y >= minY && local.y <= maxY;
+  if (local.x >= minX && local.x <= maxX && local.y >= minY && local.y <= maxY) return true;
+  if (element.type !== 'table' || !painted || !Number.isFinite(painted.height) || !Number.isFinite(painted.width)
+    || painted.height <= element.height || painted.width <= 0) return false;
+  // The grown strip below the authored frame, at the painted grid's width.
+  return local.x >= element.x && local.x <= element.x + painted.width
+    && local.y >= maxY && local.y <= element.y + painted.height;
 }
 
 interface ElementTextPiece {
@@ -208,62 +223,103 @@ function boundedJoinedText(parts: Iterable<ElementTextPiece>, maxCharacters: num
     : { truncated: false, textCharacters: 0 };
 }
 
+function normalizedMaxTextCharacters(requested: number | undefined): number {
+  const value = requested ?? DEFAULT_ELEMENT_TEXT_CHARACTERS;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError('maxTextCharacters must be a finite non-negative number.');
+  }
+  return Math.min(MAX_ELEMENT_TEXT_CHARACTERS, Math.floor(value));
+}
+
+/** The detached context of one slide element; hit testing and enumeration
+ * share it so both report the same snapshot for the same element. */
+function elementContext(
+  slideIndex: number,
+  slide: Slide,
+  elementIndex: number,
+  point: PptxSlidePoint,
+  maxTextCharacters: number,
+): PptxElementContext {
+  const element = slide.elements[elementIndex];
+  const boundedText = element.type === 'chart'
+    ? boundedChartContextText(element.chart, maxTextCharacters)
+    : boundedJoinedText(elementTextParts(element), maxTextCharacters);
+  return {
+    format: 'pptx',
+    kind: 'element',
+    slideIndex,
+    elementIndex,
+    origin: slide.elementSources?.[elementIndex]?.origin ?? 'unknown',
+    elementType: element.type,
+    point: { ...point },
+    bounds: {
+      x: element.x, y: element.y, width: element.width, height: element.height,
+      rotation: element.rotation, flipH: element.flipH, flipV: element.flipV,
+    },
+    ...(element.type === 'shape' ? {
+      ...(element.id === undefined ? {} : { shapeId: element.id }),
+      ...(element.name === undefined ? {} : { name: element.name }),
+      geometry: element.geometry,
+    } : {}),
+    ...(boundedText.text === undefined ? {} : { text: boundedText.text }),
+    ...(element.type === 'picture' ? { mimeType: element.mimeType } : {}),
+    ...(element.type === 'media' ? { mimeType: element.mimeType, mediaKind: element.mediaKind } : {}),
+    ...(element.type === 'table' ? {
+      rowCount: element.rows.length,
+      columnCount: element.cols.length,
+    } : {}),
+    ...(element.type === 'chart' ? { seriesCount: element.chart.series.length } : {}),
+    truncated: boundedText.truncated,
+    truncationReasons: boundedText.truncated ? ['text'] : [],
+    textCharacters: boundedText.textCharacters,
+    maxTextCharacters,
+  };
+}
+
+/** `tableExtents`: painted table grids (EMU) by element index, as the
+ * renderer reported them (SlideRenderOptions.onTableExtent). */
 export function hitTestPptxSlideContext(
   slideIndex: number,
   slide: Slide,
   point: PptxSlidePoint,
   options: PptxElementContextOptions = {},
+  tableExtents?: ReadonlyMap<number, Readonly<{ height: number; width: number }>>,
 ): PptxElementContext | null {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new RangeError('PPTX hit-test point must contain finite coordinates.');
   }
-  const requestedTextMax = options.maxTextCharacters ?? DEFAULT_ELEMENT_TEXT_CHARACTERS;
-  if (!Number.isFinite(requestedTextMax) || requestedTextMax < 0) {
-    throw new RangeError('maxTextCharacters must be a finite non-negative number.');
-  }
-  const maxTextCharacters = Math.min(MAX_ELEMENT_TEXT_CHARACTERS, Math.floor(requestedTextMax));
+  const maxTextCharacters = normalizedMaxTextCharacters(options.maxTextCharacters);
   const tolerance = options.tolerance ?? 0;
   if (!Number.isFinite(tolerance) || tolerance < 0) {
     throw new RangeError('tolerance must be a finite non-negative number.');
   }
   for (let elementIndex = slide.elements.length - 1; elementIndex >= 0; elementIndex--) {
     const element = slide.elements[elementIndex];
-    if (!hitTestPptxElement(element, point, tolerance)) continue;
-    const boundedText = element.type === 'chart'
-      ? boundedChartContextText(element.chart, maxTextCharacters)
-      : boundedJoinedText(elementTextParts(element), maxTextCharacters);
-    return {
-      format: 'pptx',
-      kind: 'element',
-      slideIndex,
-      elementIndex,
-      origin: slide.elementSources?.[elementIndex]?.origin ?? 'unknown',
-      elementType: element.type,
-      point: { ...point },
-      bounds: {
-        x: element.x, y: element.y, width: element.width, height: element.height,
-        rotation: element.rotation, flipH: element.flipH, flipV: element.flipV,
-      },
-      ...(element.type === 'shape' ? {
-        ...(element.id === undefined ? {} : { shapeId: element.id }),
-        ...(element.name === undefined ? {} : { name: element.name }),
-        geometry: element.geometry,
-      } : {}),
-      ...(boundedText.text === undefined ? {} : { text: boundedText.text }),
-      ...(element.type === 'picture' ? { mimeType: element.mimeType } : {}),
-      ...(element.type === 'media' ? { mimeType: element.mimeType, mediaKind: element.mediaKind } : {}),
-      ...(element.type === 'table' ? {
-        rowCount: element.rows.length,
-        columnCount: element.cols.length,
-      } : {}),
-      ...(element.type === 'chart' ? { seriesCount: element.chart.series.length } : {}),
-      truncated: boundedText.truncated,
-      truncationReasons: boundedText.truncated ? ['text'] : [],
-      textCharacters: boundedText.textCharacters,
-      maxTextCharacters,
-    };
+    if (!hitTestPptxElement(element, point, tolerance, tableExtents?.get(elementIndex))) continue;
+    return elementContext(slideIndex, slide, elementIndex, point, maxTextCharacters);
   }
   return null;
+}
+
+/** Every element of the slide in paint order (`slide.elements`, the order
+ * hit testing walks backward), including overlapping and fully covered ones.
+ * Group children are separate elements, as the parser flattens groups and as
+ * hit testing reports them. `point` is the centre of the authored frame, which
+ * rotation and flips leave in place. An equation recovery preview, which a
+ * render paints in place of an authored branch only after a runtime math
+ * conversion failure, is not listed: like hit testing, collection reads the
+ * authored elements (PptxPresentation.collectSlideElements). */
+export function collectPptxSlideElementContexts(
+  slideIndex: number,
+  slide: Slide,
+  options: Pick<PptxElementContextOptions, 'maxTextCharacters'> = {},
+): PptxElementContext[] {
+  const maxTextCharacters = normalizedMaxTextCharacters(options.maxTextCharacters);
+  return slide.elements.map((element, elementIndex) => elementContext(
+    slideIndex, slide, elementIndex,
+    { x: element.x + element.width / 2, y: element.y + element.height / 2 },
+    maxTextCharacters,
+  ));
 }
 
 export function findPptxElementBoundsByIds(

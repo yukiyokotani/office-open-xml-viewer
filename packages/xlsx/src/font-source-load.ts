@@ -17,6 +17,7 @@
  * text, charts, slicers, theme cell fonts) before any of its rows is measured
  * or painted. Each delta names only families and scalars not demanded before.
  */
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import {
   classifyCjkFont,
   isSymbolFontFamily,
@@ -57,8 +58,10 @@ export function declaredFontSubstitutions(sources: readonly FontSourceDescriptor
  * Text the renderer paints that no model text spells, measured or painted
  * with the faces of every cell and shape: printable ASCII (row and column
  * headers, General and built-in number output, booleans and error values,
- * `#` fill, `E`/`%`/sign/separator characters, the space that `?` and `_`
- * pad with) and the horizontal ellipsis of clipped slicer text.
+ * `#` fill, `E`/`%`/sign characters, the space that `?` and `_` pad with)
+ * and the horizontal ellipsis of clipped slicer text. The host locale's
+ * decimal and group separators come with the number-format texts
+ * (`numberFormatPaintTexts`).
  */
 const RENDERER_SENTINEL_TEXT = `${String.fromCharCode(...Array.from({ length: 0x7f - 0x20 }, (_, i) => 0x20 + i))}…`;
 
@@ -110,6 +113,7 @@ export class XlsxFontDemand {
     private readonly workbook: ParsedWorkbook,
     cjkFallback: CjkLang,
     substitutions: readonly FontSubstitution[],
+    private readonly regionalFormat = resolveRegionalFormat(),
   ) {
     for (const substitution of substitutions) {
       if (!substitution.script) continue;
@@ -156,7 +160,7 @@ export class XlsxFontDemand {
     // so it proves for every style font. A locale/calendar-dependent output
     // the formatter cannot enumerate demands 'all' scalars, while its sampled
     // texts still prove their scripts.
-    const formats = numberFormatPaintTexts(workbook.styles);
+    const formats = numberFormatPaintTexts(workbook.styles, this.regionalFormat);
     if (!formats.complete) this.collector.decline();
     const styleFamily = (fontId: number | undefined) =>
       workbook.styles?.fonts?.[fontId ?? 0]?.name?.trim() || 'Calibri';
@@ -312,7 +316,7 @@ export class XlsxFontDemand {
     // carry their chart in `charts` as well.
     for (const anchor of worksheet.charts ?? []) {
       for (const family of chartFontFamilies(anchor.chart)) this.addFamily(family);
-      const texts = chartPaintTexts(anchor.chart);
+      const texts = chartPaintTexts(anchor.chart, this.regionalFormat);
       if (texts === 'all') this.collector.decline();
       else for (const text of texts) this.collector.add(text);
     }

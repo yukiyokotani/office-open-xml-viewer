@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const renderSlideWithEmbeddedFonts = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
-vi.mock('./renderer', () => ({ renderSlideWithEmbeddedFonts, dropImageBitmapCache: vi.fn() }));
+vi.mock('./renderer', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./renderer')>(),
+  renderSlideWithEmbeddedFonts,
+}));
 
 import { PptxPresentation } from './presentation.js';
 

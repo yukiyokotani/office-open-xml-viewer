@@ -257,6 +257,7 @@ jobs:
           pnpm check:optional-three-d
           pnpm check:optional-region-map
           pnpm check:optional-tiff
+          pnpm check:lazy-classic-chart
           pnpm check:font-source-tree-shaking
           pnpm check:optional-legacy-doc
           pnpm check:optional-legacy-ppt

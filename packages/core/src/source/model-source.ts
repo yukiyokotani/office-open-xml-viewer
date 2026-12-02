@@ -1,3 +1,4 @@
+import { normalizeInternalLimitScale } from '../worker/resource-policy.js';
 /**
  * Application-supplied model sources.
  *
@@ -111,6 +112,7 @@ export interface ModelSourceResourcePolicy {
   readonly maxArchiveEntryBytes: number | null;
   readonly maxTotalInflatedBytes: number | null;
   readonly maxArchiveEntries: number | null;
+  readonly internalLimitScale: number;
 }
 
 /** One resolved worksheet counter set of the XLSX worksheet policy. */
@@ -182,6 +184,38 @@ export function selectModelSource<T extends ModelSourceTarget>(
       throw new TypeError('model source claim() must return a boolean');
     }
     if (claimed) return candidate as ModelSource<T>;
+  }
+  return undefined;
+}
+
+/**
+ * {@link selectModelSource} over a format's named source options in their
+ * fixed claim order (`undefined` slots skipped), also returning the index of
+ * the option that claimed. The slot, not the source's identity, says which
+ * option won: one provider may fill several options, and the first in claim
+ * order is the one selected.
+ */
+export function selectNamedModelSource<T extends ModelSourceTarget>(
+  named: readonly (ModelSource<T> | undefined)[],
+  target: T,
+  bytes: Uint8Array,
+): { source: ModelSource<T>; slot: number } | undefined {
+  const slots: number[] = [];
+  const sources: ModelSource<T>[] = [];
+  named.forEach((source, slot) => {
+    if (source === undefined) return;
+    slots.push(slot);
+    sources.push(source);
+  });
+  if (sources.length === 0) return undefined;
+  // One source at a time, in order, so each claim() runs exactly as in
+  // selectModelSource and the claiming position is known.
+  if (sources.length > MAX_MODEL_SOURCES) {
+    throw new RangeError(`model source selection accepts at most ${MAX_MODEL_SOURCES} sources`);
+  }
+  for (let k = 0; k < sources.length; k++) {
+    const source = selectModelSource([sources[k]], target, bytes);
+    if (source) return { source, slot: slots[k] };
   }
   return undefined;
 }
@@ -496,6 +530,7 @@ export function freezeModelSourceOpenContext(context: ModelSourceOpenContext): M
     maxArchiveEntryBytes: limit(policy?.maxArchiveEntryBytes, true),
     maxTotalInflatedBytes: limit(policy?.maxTotalInflatedBytes, true),
     maxArchiveEntries: limit(policy?.maxArchiveEntries, true),
+    internalLimitScale: normalizeInternalLimitScale(policy?.internalLimitScale),
   });
   const worksheet = context.worksheetPolicy;
   return Object.freeze(worksheet === undefined

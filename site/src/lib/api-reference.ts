@@ -79,7 +79,7 @@ export const optionalRenderers: readonly OptionalRendererReference[] = [
   },
 ];
 
-const RESOURCE_LIMITS = { name: 'resourceLimits', type: 'OoxmlResourceLimits', def: '128 MiB per entry / 256 MiB distinct total / 4,096 entries', desc: 'Shared DOCX/XLSX/PPTX package budgets. maxArchiveEntryBytes caps each package part; maxTotalInflatedBytes counts the largest amount read from every distinct part without charging repeat reads twice; maxArchiveEntries bounds central-directory entries before ZIP index allocation. Supply positive safe integers, or null to disable one configurable budget (internal hard ceilings remain). Violations reject with OoxmlResourceLimitError. These deterministic counters reduce OOM risk but do not measure or guarantee peak memory.', emphasis: 'Violations reject with OoxmlResourceLimitError.', detailsHref: '/errors#ooxml-resource-limit-error', detailsLabel: 'Error fields' };
+const RESOURCE_LIMITS = { name: 'resourceLimits', type: 'OoxmlResourceLimits', def: '128 MiB per entry / 256 MiB distinct total / 4,096 entries / scale 1', desc: 'Shared DOCX/XLSX/PPTX package budgets. maxArchiveEntryBytes caps each package part; maxTotalInflatedBytes counts the largest amount read from every distinct part without charging repeat reads twice; maxArchiveEntries bounds central-directory entries before ZIP index allocation. Supply positive safe integers, or null to disable one configurable budget (internal hard ceilings remain). internalLimitScale raises internal work, byte and count ceilings by a safe integer from 1 to 1024. Depth ceilings stay fixed. Higher values accept additional CPU, memory and out-of-memory risk and are intended for isolated backends with timeouts and process recycling. Violations reject with OoxmlResourceLimitError. These deterministic counters reduce OOM risk but do not measure or guarantee peak memory.', emphasis: 'Violations reject with OoxmlResourceLimitError.', detailsHref: '/errors#ooxml-resource-limit-error', detailsLabel: 'Error fields' };
 const XLSX_WORKSHEET_LIMITS = { name: 'xlsxWorksheetLimits', type: 'XlsxWorksheetLimits', def: '100,000 rows / 250,000 cell records / 32 MiB owned UTF-8 / 64 MiB JSON', desc: 'Logical XLSX worksheet budgets, validated before load effects and snapshotted per load. Omitted fields and an empty object use the defaults. Supplied fields must be positive safe integers no greater than Number.MAX_SAFE_INTEGER - 1; null is invalid. Rows and cells count retained records, not grid coordinates or unique indexes. maxOwnedUtf8Bytes counts every string in Cell.value, including typed discriminators and rich-text and phonetic strings, plus formula text, with shared strings charged per cell after resolution. maxJsonBytes counts structural JSON UTF-8: JSON.stringify of the assembled model in browser and Node, or complete serde_json output on the native Rust path. Each dimension of the derived worksheet cache is the larger of its default (200,000 rows / 500,000 cells / 64 MiB owned / 128 MiB JSON) and the worksheet limit. Each coordinate index independently allows max(250000, maxCells) unique keys. ZIP, input, wire, representation and copy limits stay separate. These are logical budgets, not physical memory; raising them accepts out-of-memory risk.', emphasis: 'These are logical budgets, not physical memory; raising them accepts out-of-memory risk.' };
 const IMAGE_RESOURCES = { name: 'imageResources', type: 'ImageResourceOptions', def: "{ decodedByteBudget: 128 MiB, strategy: 'adaptive', resolution: 'native-if-fit' }", desc: "Decoded-raster policy shared by DOCX, XLSX and PPTX paints. Ordinary browser rasters receive a geometry-weighted share of decodedByteBudget before source extraction, allowing each source to flow directly into decode. A source keeps native resolution when it fits its share and otherwise uses up to a 2x canvas/DPR grid when that share has headroom. If the complete set of display grids exceeds the budget, adaptive mode reduces them by one uniform quality ratio. Set resolution: 'display' to minimize retained pixels. Natural-size consumers, pixel effects that require the authored grid, and non-resizable formats retain their guarded source-specific paths. Set strategy: 'strict' to preserve requested targets and receive OoxmlDecodedImageLimitError on an aggregate crossing. The budget accepts 4 bytes through 512 MiB; encoded-source, per-axis and per-surface hard safety ceilings remain non-disableable.", emphasis: 'A source keeps native resolution when it fits its share and otherwise uses up to a 2x canvas/DPR grid when that share has headroom.', detailsHref: '/errors#decoded-image-limit-error', detailsLabel: 'Safety boundaries' };
 const RESOURCE_METRICS = { name: 'onResourceMetrics', type: '(metrics: OoxmlResourceMetrics) => void', desc: 'Receives the content-free initial-load report used by the debug card, without enabling console output. It reports the configured public policy, timing checkpoints, format/mode, success or typed failure discriminants, source bytes, and observed archive counters when available. It does not wait for a Viewer\'s first paint. On success, call getResourceMetrics() on the engine or Viewer for a fresh snapshot after lazy package work. Callback exceptions never change load results.', emphasis: 'Receives the content-free initial-load report used by the debug card, without enabling console output.' };
@@ -87,8 +87,8 @@ const RESOURCE_METRICS_METHOD = { sig: 'getResourceMetrics(): Promise<OoxmlResou
 const DEBUG = { name: 'debug', type: 'boolean', def: 'false', desc: 'Print one content-free, Ratatui-inspired resource report when the measured load or Node session finishes or fails. Browser DevTools use typography-only %c styling to keep Unicode borders and gauges aligned without changing foreground or background colours; Node and Worker consoles receive one plain argument. Use onResourceMetrics instead for production collection.', emphasis: 'Use onResourceMetrics instead for production collection.' };
 const ZIP = { name: 'maxZipEntryBytes', type: 'number', def: 'resource policy default', desc: 'Deprecated compatibility alias for resourceLimits.maxArchiveEntryBytes. It is scheduled for removal in a future breaking release; new code should use resourceLimits. Existing positive values retain their per-entry meaning; zero / negative values fall back to the standard default.', emphasis: 'It is scheduled for removal in a future breaking release; new code should use resourceLimits.' };
 const FONTS = { name: 'fonts', type: 'readonly FontSource[]', def: '[] (offline)', desc: 'Ordered application font sources for authored and script-fallback families the host lacks, built with googleFonts({ baseUrl?, substitutions?, additionalFamilies? }), fontCssApi({ urlTemplate, … }), fontCss({ url }), fontFiles({ faces }) or fontResolver(fn) from @silurus/ooxml or the docx, xlsx and pptx entries. A FontSource is opaque: only values those factories returned are accepted. googleFonts({ additionalFamilies }) adds Google families outside the preset catalog, family → CSS2 axis query. googleFonts({ baseUrl }) sends the stylesheet requests to that Google-compatible origin (an origin only in 0.90: no path); redirects are followed and the font file URLs in the returned CSS are used as given, so for network isolation the mirror must control both. fontResolver runs on the main thread in both modes, for authenticated or private services that return URLs or bytes; it receives family names (authoredFamilies and fallbackFamilies), never document text, and answers each family with all its faces, like an @font-face stylesheet; in worker mode the page also fetches the URLs it returns and sends the worker the bytes. Sources are consulted per family in option order: the first source that has a face for a family claims it, and a failed stylesheet, resolver or face keeps the host fallback with a console.warn and never retries another source. Faces register under names private to the document in the painting realm (main thread or render worker, identically), so two open documents never paint with each other\'s faces, and for every source only the unicode-range subsets the document paints are fetched and loaded. The library fetches font files itself with fetch() (with the source\'s credentials; fontResolver URLs from the page with same-origin credentials, in both modes), so DOCX can read each face\'s line metrics. An installed authored face is never displaced. Cross-origin fonts need CORS; a CSP needs connect-src for stylesheet origins, and both connect-src and font-src for font file origins (for Google Fonts: connect-src fonts.googleapis.com and fonts.gstatic.com, font-src fonts.gstatic.com). A factory input beyond a fixed limit throws OoxmlError(\'font-source-limit\'); a limit reached while loading fails only the families concerned, with a console.warn. Off by default: no network request is made without a source.', emphasis: 'Off by default: no network request is made without a source.', detailsHref: 'https://github.com/yukiyokotani/office-open-xml-viewer/blob/main/docs/migration-0.90.md', detailsLabel: 'Font sources guide' };
-const GFONTS_DEPRECATED = { name: 'useGoogleFonts', type: 'boolean', def: 'false', desc: 'Deprecated alias of fonts: [googleFonts()], warned once per JavaScript realm. From 0.91.0 it is ignored with the same warning (no web fonts, never an error). false is a no-op that still warns. When fonts is also given, fonts wins and the key adds nothing (still warned, never an error).', emphasis: 'Deprecated alias of fonts: [googleFonts()]' };
 const CJK_FALLBACK = { name: 'cjkFallback', type: "'auto' | 'sc' | 'tc' | 'hk' | 'jp' | 'kr'", def: "'auto'", desc: 'Regional preference used when Han text reaches font fallback and the document has not already identified a region. The requested font remains first; recognized regional CJK font names, an East Asian run language where available, and unambiguous Kana or Hangul take priority. Auto snapshots HTML lang, then navigator.languages and navigator.language; otherwise JP. Hans or Hant selects SC or TC; without an explicit script, HK/MO selects HK, TW selects TC, and bare zh selects SC. An explicit value makes the regional choice independent of the host locale, but does not download fonts or by itself guarantee pixel-identical output across different font environments.' };
+const REGIONAL_FORMAT = { name: 'regionalFormat', type: "'auto' | BCP 47 language tag", def: "'auto'", desc: 'Regional settings for number separators, built-in short dates, system date and time formats, and names in untagged date codes. Applies to spreadsheet cells and chart text. Auto snapshots the first valid navigator.languages tag, then navigator.language, then the Intl default. HTML lang describes page content and guides CJK font fallback. Invalid explicit tags throw TypeError at load.' };
 const PASSWORD = { name: 'password', type: 'string', def: 'undefined', desc: 'Password for an Agile-encrypted OOXML file. Available on self-loading Viewer constructors and headless load(); borrowed fromDocument(), fromPresentation(), and fromWorkbook() factories omit load-only options because their engine is already loaded.', emphasis: 'Available on self-loading Viewer constructors and headless load()' };
 const DPR = { name: 'dpr', type: 'number', def: 'devicePixelRatio', desc: 'Device pixel ratio for the backing store (crispness on HiDPI).' };
 const WASM_URL = { name: 'wasmUrl', type: 'string | URL', def: 'bundled asset', desc: 'Override the URL the parser worker fetches the WebAssembly module from. By default each format resolves the `*_parser_bg.wasm` asset that ships next to its bundle (relative to the module URL); set this to serve it from a CDN or a self-hosted path instead (a relative value resolves against the document base URL, which honours `<base href>`). Pointing it at a mismatched or missing file makes load() reject when the worker instantiates it.', emphasis: 'Override the URL the parser worker fetches the WebAssembly module from.' };
@@ -321,8 +321,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       options: [
         { name: 'width', type: 'number', def: '960', desc: 'Canvas CSS width in px; height is derived from the slide aspect ratio.' },
         DPR,
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -386,7 +387,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'PptxPresentation',
       ctor: 'await PptxPresentation.load(source, options?)',
       note: 'Headless engine — parse once, render any slide into any canvas you supply (scroll views, thumbnail grids, master–detail).',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_PPT, ODP, MODE, ...PPTX_PROGRESSIVE_OPTIONS],
+      options: [FONTS, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_PPT, ODP, MODE, ...PPTX_PROGRESSIVE_OPTIONS],
       methods: [
         { sig: 'static load(source, options?): Promise<PptxPresentation>', desc: 'Parse a deck from a URL or ArrayBuffer. With progressiveLayout, resolve when the opening slide is paintable.' },
         { sig: 'get slideCount(): number', desc: 'Total slides.' },
@@ -402,7 +403,8 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'get slideWidth(): number', desc: 'Slide width in EMU (0 until loaded).' },
         { sig: 'get slideHeight(): number', desc: 'Slide height in EMU (0 until loaded).' },
         { sig: 'get mode(): "main" | "worker"', desc: 'The render mode this engine was loaded with. A borrowed engine’s mode decides whether slides render via renderSlide (main) or renderSlideToBitmap (worker).' },
-        { sig: 'getElementContextAt(slideIndex, point, options?): Promise<PptxElementContext | null>', desc: 'Return compact context for the topmost transformed element frame at a slide-EMU point in either mode (line segments use tolerance). Includes master/layout/slide provenance, never editor tree indexes or mutable elements.' },
+        { sig: 'getElementContextAt(slideIndex, point, options?): Promise<PptxElementContext | null>', desc: 'Return compact context for the topmost transformed element frame at a slide-EMU point in either mode (line segments use tolerance). Includes master/layout/slide provenance, never editor tree indexes or mutable elements. A table whose painted grid extends below its authored frame (rows grown to fit their text, or authored row heights summing to more than the frame) is also hit below the frame, within the grid painted by this instance’s latest successful direct render of that slide; the returned bounds stay authored. The instance keeps that grid for a bounded number of recently rendered slides; other slides use their authored frames. This applies to tables with a source element index. While an equation recovery preview is shown, hit testing keeps using the original slide’s authored elements, so the preview’s own shapes (such as a table drawn in place of a failed equation branch) are not hit targets.' },
+        { sig: 'collectSlideElements(slideIndex, options?: { maxTextCharacters? }): Promise<PptxElementContext[]>', desc: 'Enumerate every element of a slide—including covered elements, master/layout elements and group children—in paint order, in either mode. Each item is the detached context getElementContextAt returns for that element, with `point` at the centre of its frame (slide EMU). `bounds` is the authored frame with rotation and flips; a table reports its authored frame, not a grid grown below it. Pass a small `maxTextCharacters` when only geometry is needed.' },
         { sig: 'getElementBoundsByIds(slideIndex, elementIds): Promise<readonly PptxElementBounds[]>', desc: 'Resolve authored DrawingML element ids to immutable slide geometry in one lazy slide read. Use this with modern-comment drawing or text anchors; it works in main and worker modes.' },
         partFailuresGetter('pptx'),
         { sig: 'toMarkdown(): Promise<string>', desc: 'Best-effort, text-focused GitHub-flavoured Markdown for AI ingestion and full-text search: each slide becomes a heading section, body text nested bullets, tables pipe tables, charts summarised bullets, speaker notes stay with their slide and comments follow in a quoted appendix. Positioning, animation, images and drawing detail are discarded. Works in both modes.' },
@@ -443,8 +445,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'hiddenSlideDim', type: 'Partial<DimOptions>', def: "{ color: '#ffffff', opacity: 0.6 }", desc: 'Overrides for the `dim` overlay, merged over the default white 60% wash, as on PptxViewer.' },
         ON_HYPERLINK_CLICK,
         ENABLE_HYPERLINKS,
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         ON_SCALE_CHANGE,
         WASM_URL,
@@ -502,8 +505,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       options: [
         { name: 'width', type: 'number', desc: 'Canvas CSS width in px; height is auto-computed from the page aspect ratio.' },
         DPR,
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -566,7 +570,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'DocxDocument',
       ctor: 'await DocxDocument.load(source, options?)',
       note: 'Headless engine — render any page into any canvas you supply.',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_DOC, ODT, MODE, ...DOCX_LAYOUT_VIEW_OPTIONS, DOCX_FOOTNOTE_CONTINUATION, DOCX_PROGRESSIVE_LAYOUT, DOCX_SLICE_LAYOUT, DOCX_LAYOUT_PROGRESS, DOCX_LAYOUT_PARTIAL, DOCX_LAYOUT_COMPLETE],
+      options: [FONTS, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_DOC, ODT, MODE, ...DOCX_LAYOUT_VIEW_OPTIONS, DOCX_FOOTNOTE_CONTINUATION, DOCX_PROGRESSIVE_LAYOUT, DOCX_SLICE_LAYOUT, DOCX_LAYOUT_PROGRESS, DOCX_LAYOUT_PARTIAL, DOCX_LAYOUT_COMPLETE],
       methods: [
         { sig: 'static load(source, options?): Promise<DocxDocument>', desc: 'Parse a document from a URL or ArrayBuffer. With progressiveLayout, resolve when the opening pages are paintable while pagination continues in the background.' },
         { sig: 'get comments(): readonly Readonly<DocComment>[]', desc: 'Immutable detached comments and replies stored in the document.' },
@@ -583,8 +587,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'pageSize(pageIndex: number): { widthPt, heightPt }', desc: 'Page size in pt for a page (ECMA-376 §17.6.13 / §17.6.11 — per section, so a mixed portrait/landscape document returns different sizes per page). Available in both modes; index is clamped. `{ 0, 0 }` means "not loaded". Returns a fresh object per call.', emphasis: '`{ 0, 0 }` means "not loaded".' },
         { sig: 'get mode(): "main" | "worker"', desc: 'The render mode this engine was loaded with. A borrowed engine’s mode decides whether pages render via renderPage (main) or renderPageToBitmap (worker).' },
         { sig: 'setLayoutView(view?: { showTrackedChanges?, currentDate? }): Promise<void>', desc: 'Select the layout variant used by geometry and paint. In worker mode, resolves after matching page metadata is ready and installed atomically.' },
-        { sig: 'renderPage(canvas, index, opts?: { width?, dpr?, onTextRun? }): Promise<void>', desc: 'Render one page into the given canvas. `onTextRun` receives each segment as `DocxTextRunInfo`, including the authored `w14:paraId` as `paragraphId` when present. Unavailable in `mode: "worker"` — use renderPageToBitmap.' },
+        { sig: 'renderPage(canvas, index, opts?: { width?, dpr?, onTextRun? }): Promise<void>', desc: 'Render one page into the given canvas. `onTextRun` receives each segment as `DocxTextRunInfo`, including the authored `w14:paraId` as `paragraphId` when present and, for text inside a clipping table cell or text box, its `clips` regions. Unavailable in `mode: "worker"` — use renderPageToBitmap.' },
         { sig: 'renderPageToBitmap(index, opts?: { width?, dpr?, onTextRun? }): Promise<ImageBitmap>', desc: 'Render one page and return it as an ImageBitmap (both modes; in worker mode page paint, equations, ChartEx, 3-D charts and Region Maps run off the main thread and return the same text-run stream beside the bitmap). The bitmap is caller-owned: pass it to `transferFromImageBitmap` (which consumes it) or call `bitmap.close()`.', emphasis: 'The bitmap is caller-owned: pass it to `transferFromImageBitmap` (which consumes it) or call `bitmap.close()`.' },
+        { sig: 'collectPageElements(pageIndex, options?): Promise<DocxElementContext[]>', desc: 'Enumerate every rendered picture, chart, and shape of a page—including inline content and overlapping or covered occurrences—in paint order, in either mode. Each item is the detached context getElementContextAt returns for that occurrence, with `point` at the centre of its bounds (physical page points; an inline picture reports its visible turned and line-clipped outline). Options match getElementContextAt; pass a small `maxTextCharacters` when only geometry is needed.' },
         { sig: 'getElementContextAt(pageIndex, point, options?): Promise<DocxElementContext | null>', desc: 'Return compact context for the topmost rendered picture, chart, or shape—including inline content—at a physical-page-point coordinate in either mode.' },
         partFailuresGetter('docx'),
         { sig: 'toMarkdown(): Promise<string>', desc: 'Best-effort, text-focused GitHub-flavoured Markdown for AI ingestion and full-text search: headings from outline levels, lists, tables, bold / italic / strikethrough / links, footnotes and endnotes collated at the end and comments in a quoted appendix. Positioning, sections, fonts and drawings are discarded. Works in both modes.' },
@@ -621,8 +626,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         FIND_HIGHLIGHT_COLORS,
         ON_HYPERLINK_CLICK,
         ENABLE_HYPERLINKS,
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         ON_SCALE_CHANGE,
         WASM_URL,
@@ -692,8 +698,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'comments', type: 'boolean | XlsxCommentsOptions', def: 'true', desc: 'Show authored cell note or threaded-comment markers and their anchored read-only popup. Pass an options object to control resolved-thread visibility. Theme the popup with documented CSS custom properties or classes on the Viewer container.', detailsHref: '/review-ui', detailsLabel: 'Comment UI guide' },
         FIND_HIGHLIGHT_COLORS,
         { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'How hidden / very-hidden sheets (`<sheet state>`, §18.2.19) appear in the tab bar. `show` renders a tab like any other; `skip` hides the tab (`display:none`) and makes sequential navigation jump over it; `dim` renders the tab at reduced opacity. Mirrors pptx `hiddenSlideMode`.' },
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         WORKER_TIMEOUT,
@@ -779,8 +786,9 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         FIND_HIGHLIGHT_COLORS,
         { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'Controls sequential navigation and hidden-sheet visibility without adding tab chrome.' },
         { name: 'onViewportChange', type: '(offset: XlsxViewportOffset) => void', desc: 'Called with the clamped logical CSS-pixel offset after the active viewport moves. Horizontal x is measured from column A independently of browser RTL scrollLeft conventions. In worker mode it also fires once when a lagging frame lands and moves the cell geometry that getCellViewportRect() reports.' },
-        FONTS, GFONTS_DEPRECATED,
+        FONTS,
         CJK_FALLBACK,
+        REGIONAL_FORMAT,
         PASSWORD,
         WASM_URL,
         ZIP,
@@ -847,7 +855,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
       name: 'XlsxWorkbook',
       ctor: 'await XlsxWorkbook.load(source, options?)',
       note: 'Headless engine — parse once, render any sheet viewport into any canvas you supply.',
-      options: [FONTS, GFONTS_DEPRECATED, CJK_FALLBACK, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, XLSX_WORKSHEET_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_XLS, ODS, MODE],
+      options: [FONTS, CJK_FALLBACK, REGIONAL_FORMAT, PASSWORD, WASM_URL, ZIP, RESOURCE_LIMITS, XLSX_WORKSHEET_LIMITS, RESOURCE_METRICS, DEBUG, WORKER_TIMEOUT, MATH, THREE_D, REGION_MAP, CHART_EX, TIFF, LEGACY_XLS, ODS, MODE],
       methods: [
         { sig: 'static load(source, options?): Promise<XlsxWorkbook>', desc: 'Parse a workbook from a URL or ArrayBuffer.' },
         { sig: 'get sheetNames(): string[]', desc: 'Names of all sheets.' },

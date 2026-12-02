@@ -123,6 +123,64 @@ describe('reference text advances', () => {
     expect(context.measureText('一').width).toBe(13);
   });
 
+  it('restores a saved font state exactly, without consulting the planner', () => {
+    const { target, measured } = measuringContext(gridFitted);
+    // A starting shorthand this host would plan at the reference em.
+    target.font = 'normal 400 11px Start';
+    const planner = createTextAdvancePlanner(target, { probeClusters: PROBES });
+    const calls: string[] = [];
+    const counted = {
+      planned: (font: string) => { calls.push('planned'); return planner.planned(font); },
+      plan: (font: string) => { calls.push('plan'); return planner.plan(font); },
+    };
+    const context = createReferenceAdvanceContext(target, counted);
+    context.letterSpacing = '1px';
+    const saved = context.saveFont();
+    context.font = 'normal 400 11px X';
+    expect(target.letterSpacing).toBe(`${1 / referenceTextFont('normal 400 11px X')!.scale}px`);
+    calls.length = 0;
+    context.restoreFont(saved);
+    // Back to the state the view started in: own size, own spacing, and no
+    // planner lookup (so no shorthand parse, and no probe).
+    expect(calls).toEqual([]);
+    expect(planner.planned('normal 400 11px Start')).toBeUndefined();
+    expect(context.font).toBe('normal 400 11px Start');
+    expect(target.font).toBe('normal 400 11px Start');
+    expect(target.letterSpacing).toBe('1px');
+    const before = measured.length;
+    expect(context.measureText('一').width).toBe(13);
+    expect(measured).toHaveLength(before + 1);
+  });
+
+  it('restores the saved plan even after the same shorthand was planned', () => {
+    const { target } = measuringContext(gridFitted);
+    target.font = 'normal 400 11px X';
+    const context = createReferenceAdvanceContext(
+      target, createTextAdvancePlanner(target, { probeClusters: PROBES }),
+    );
+    const saved = context.saveFont();
+    // The same shorthand assigned in between is planned at the reference em...
+    context.font = 'normal 400 11px X';
+    expect(target.font).toBe(`normal 400 ${TEXT_ADVANCE_REFERENCE_PX}px X`);
+    // ...but the restore puts back the state that was saved: its own size.
+    context.restoreFont(saved);
+    expect(target.font).toBe('normal 400 11px X');
+    expect(context.measureText('一').width).toBe(12);
+  });
+
+  it('plans an assigned shorthand equal to the target\'s starting one', () => {
+    // A caller's canvas may already hold the very shorthand layout assigns
+    // (a backend that does not normalize the font string keeps it verbatim).
+    const { target } = measuringContext(gridFitted);
+    target.font = 'normal 400 11px X';
+    const context = createReferenceAdvanceContext(
+      target, createTextAdvancePlanner(target, { probeClusters: PROBES }),
+    );
+    context.font = 'normal 400 11px X';
+    expect(target.font).toBe(`normal 400 ${TEXT_ADVANCE_REFERENCE_PX}px X`);
+    expect(context.measureText('一').width).toBeCloseTo(11, 12);
+  });
+
   it('serves the view through the concrete context type', () => {
     const { target } = measuringContext(gridFitted);
     const canvas = { id: 'canvas' };
@@ -161,5 +219,59 @@ describe('reference text advances', () => {
       `fill abc 0 0 normal 400 ${TEXT_ADVANCE_REFERENCE_PX}px X ${2 / reference.scale}px`,
       'restore',
     ]);
+  });
+
+  it('probes in the context\'s ambient language without reading or writing it', () => {
+    // A language-sensitive double: only its ambient ja-jp state grid-fits.
+    const accesses: string[] = [];
+    let lang = 'ja-jp';
+    const { target } = measuringContext((character, px) => (lang === 'ja-jp'
+      ? gridFitted(character, px) : linear(character, px)));
+    Object.defineProperty(target, 'lang', {
+      get: () => { accesses.push('get'); return lang; },
+      set: (value: string) => { accesses.push('set'); lang = value; },
+    });
+    const planner = createTextAdvancePlanner(new Proxy(target, {
+      has(object, key) {
+        if (key === 'lang') accesses.push('has');
+        return Reflect.has(object, key);
+      },
+    }), { probeClusters: PROBES });
+    expect(planner.plan('normal 400 11px X')).toEqual(referenceTextFont('normal 400 11px X'));
+    expect(accesses).toEqual([]);
+    expect(lang).toBe('ja-jp');
+  });
+
+  it('keeps a selected language across its save() and leaves untagged text a plain save()', () => {
+    const paint = (lang: string | undefined) => {
+      const accesses: string[] = [];
+      const stack: string[] = [];
+      const state = { lang: lang ?? 'inherit' };
+      const fills: string[] = [];
+      const target = {
+        font: 'normal 400 11px X',
+        letterSpacing: '0px',
+        // Chrome resets the active state's language on save().
+        save() { stack.push(state.lang); state.lang = 'inherit'; },
+        restore() { state.lang = stack.pop() ?? state.lang; },
+        translate() {},
+        scale() {},
+        fillText() { fills.push(state.lang); },
+        get lang() { accesses.push('get'); return state.lang; },
+        set lang(value: string) { accesses.push('set'); state.lang = value; },
+      };
+      const ctx = new Proxy(target, {
+        has(object, key) {
+          if (key === 'lang') accesses.push('has');
+          return Reflect.has(object, key);
+        },
+      });
+      fillTextAtReference(ctx, referenceTextFont('normal 400 11px X')!, 'a', 0, 0, lang);
+      return { accesses, fills, lang: state.lang };
+    };
+    expect(paint(undefined)).toEqual({ accesses: [], fills: ['inherit'], lang: 'inherit' });
+    const tagged = paint('sr-RS');
+    expect(tagged.fills).toEqual(['sr-RS']);
+    expect(tagged.lang).toBe('sr-RS');
   });
 });

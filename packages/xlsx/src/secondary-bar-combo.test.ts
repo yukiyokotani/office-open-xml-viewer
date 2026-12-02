@@ -6,6 +6,12 @@ import { renderChart, type ChartModel } from '@silurus/ooxml-core';
 import { secondaryBarComboXlsxBytes } from '../../../tests/fixtures/secondary-bar-combo-xlsx.mjs';
 import { initSync, XlsxArchive } from './wasm/xlsx_parser.js';
 import type { Worksheet } from './types.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 beforeAll(() => {
   initSync({ module: new Uint8Array(readFileSync(new URL('./wasm/xlsx_parser_bg.wasm', import.meta.url))) });

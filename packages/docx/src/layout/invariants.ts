@@ -1,6 +1,6 @@
 import { requireResolvedDrawingMLGeometry } from '@silurus/ooxml-core';
 import { LayoutInvariantError } from './diagnostics.js';
-import { atMostWithinFloatingPrecision } from './floating-precision.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import {
   createSectionRegionCoordinateSpace,
   logicalPageExtent,
@@ -270,33 +270,38 @@ function requireDrawingMLShapePlan(
   }
 }
 
-function strictlyLessBeyondFloatingPrecision(left: number, right: number): boolean {
-  return left < right && !atMostWithinFloatingPrecision(right, left);
+function strictlyLessBeyondLayoutPrecision(left: number, right: number, operandMagnitude = 0): boolean {
+  return left < right && !atMostWithinLayoutPrecision(right, left, operandMagnitude);
 }
 
-function overlaps(a: LayoutRect, b: LayoutRect): boolean {
-  return strictlyLessBeyondFloatingPrecision(a.xPt, b.xPt + b.widthPt)
-    && strictlyLessBeyondFloatingPrecision(b.xPt, a.xPt + a.widthPt)
-    && strictlyLessBeyondFloatingPrecision(a.yPt, b.yPt + b.heightPt)
-    && strictlyLessBeyondFloatingPrecision(b.yPt, a.yPt + a.heightPt);
+/** `operandMagnitude`: the page extent for flow geometry on one page. Every
+ * flow coordinate is formed from page coordinates no larger than it, so a
+ * shared boundary reached by different paths (body cursor plus advances, or
+ * the bottom-aligned note band's block end minus its reserve) agrees within
+ * its rounding, not only within the rounding of the smaller result. */
+function overlaps(a: LayoutRect, b: LayoutRect, operandMagnitude = 0): boolean {
+  return strictlyLessBeyondLayoutPrecision(a.xPt, b.xPt + b.widthPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(b.xPt, a.xPt + a.widthPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(a.yPt, b.yPt + b.heightPt, operandMagnitude)
+    && strictlyLessBeyondLayoutPrecision(b.yPt, a.yPt + a.heightPt, operandMagnitude);
 }
 
 function contains(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.xPt, inner.xPt)
-    && atMostWithinFloatingPrecision(outer.yPt, inner.yPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.xPt, inner.xPt)
+    && atMostWithinLayoutPrecision(outer.yPt, inner.yPt)
+    && atMostWithinLayoutPrecision(
       inner.xPt + inner.widthPt,
       outer.xPt + outer.widthPt,
     )
-    && atMostWithinFloatingPrecision(
+    && atMostWithinLayoutPrecision(
       inner.yPt + inner.heightPt,
       outer.yPt + outer.heightPt,
     );
 }
 
 function containsInlineExtent(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.xPt, inner.xPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.xPt, inner.xPt)
+    && atMostWithinLayoutPrecision(
       inner.xPt + inner.widthPt,
       outer.xPt + outer.widthPt,
     );
@@ -307,13 +312,13 @@ function containsBlockInterval(
   blockEndPt: number,
   inner: LayoutRect,
 ): boolean {
-  return atMostWithinFloatingPrecision(blockStartPt, inner.yPt)
-    && atMostWithinFloatingPrecision(inner.yPt + inner.heightPt, blockEndPt);
+  return atMostWithinLayoutPrecision(blockStartPt, inner.yPt)
+    && atMostWithinLayoutPrecision(inner.yPt + inner.heightPt, blockEndPt);
 }
 
 function containsBlockExtent(outer: LayoutRect, inner: LayoutRect): boolean {
-  return atMostWithinFloatingPrecision(outer.yPt, inner.yPt)
-    && atMostWithinFloatingPrecision(
+  return atMostWithinLayoutPrecision(outer.yPt, inner.yPt)
+    && atMostWithinLayoutPrecision(
       inner.yPt + inner.heightPt,
       outer.yPt + outer.heightPt,
     );
@@ -438,15 +443,17 @@ function requireNoteSeparatorOwnership(node: PaintNode, path: string): void {
     const occurrencePath = `${path}.${label}`;
     requireRect(occurrence.flowBounds, `${occurrencePath}.flowBounds`);
     requireFinite(occurrence.advancePt, `${occurrencePath}.advancePt`);
-    if (!atMostWithinFloatingPrecision(node.flowBounds.yPt, occurrence.flowBounds.yPt)
-      || !atMostWithinFloatingPrecision(
+    if (!atMostWithinLayoutPrecision(node.flowBounds.yPt, occurrence.flowBounds.yPt)
+      || !atMostWithinLayoutPrecision(
         occurrence.flowBounds.yPt + occurrence.advancePt,
         node.flowBounds.yPt + node.flowBounds.heightPt,
       )) {
       throw new LayoutInvariantError('FLOW_DOMAIN_INVASION', `${occurrencePath} lies outside its note`);
     }
-    if (occurrence.paragraph && occurrence.paragraph.flowDomainId !== node.flowDomainId) {
-      throw new LayoutInvariantError('INVALID_REFERENCE', `${occurrencePath} leaves its note flow domain`);
+    for (const paragraph of [occurrence.paragraph, ...(occurrence.followingParagraphs ?? [])]) {
+      if (paragraph && paragraph.flowDomainId !== node.flowDomainId) {
+        throw new LayoutInvariantError('INVALID_REFERENCE', `${occurrencePath} leaves its note flow domain`);
+      }
     }
     if (occurrence.rule) {
       for (const point of [occurrence.rule.segment.from, occurrence.rule.segment.to]) {
@@ -1013,12 +1020,11 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
       if (!domain) {
         throw new LayoutInvariantError('INVALID_REFERENCE', `${node.id} references missing flow domain ${node.flowDomainId}`);
       }
-      if (node.ordinaryFlow && domain.kind === 'body' && domain.logicalBounds.heightPt === 0) {
-        throw new LayoutInvariantError(
-          'FLOW_DOMAIN_INVASION',
-          `${node.id} claims ordinary flow in an empty body domain`,
-        );
-      }
+      // A body domain may be empty: a header or footer taller than the body
+      // area reserves all of it (header-footer-reserve.ts), and pagination
+      // still places body paragraph lines there, one per page (a table there
+      // still throws, #2443). Such a node has a zero-height flow extent at
+      // the domain start, which the containment check below admits.
       if (!node.ordinaryFlow) return;
       const bodyRegion = domain.kind === 'body' ? regionByDomain.get(domain.id) : undefined;
       if (domain.kind === 'body') {
@@ -1028,7 +1034,7 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
             `${node.id} references a body flow domain without a section region`,
           );
         }
-        if (!atMostWithinFloatingPrecision(
+        if (!atMostWithinLayoutPrecision(
           node.flowBounds.yPt + node.flowBounds.heightPt,
           bodyRegion.blockEndPt,
         )) {
@@ -1099,6 +1105,10 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
       if (kind === 'body') bodyIndexes.push(index);
       if (kind === 'footnote' || kind === 'endnote') noteIndexes.push(index);
     });
+    const pageMagnitudePt = Math.max(
+      Math.abs(page.geometry.xPt) + page.geometry.widthPt,
+      Math.abs(page.geometry.yPt) + page.geometry.heightPt,
+    );
     for (let index = 0; index < ordinary.length; index += 1) {
       const node = ordinary[index]!;
       const kind = domains.get(node.flowDomainId)?.kind;
@@ -1128,7 +1138,7 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
           && (secondDomain?.kind === 'footnote' || secondDomain?.kind === 'endnote');
         if (
           (sameDomain || bodyAndNote || distinctNoteStories)
-          && overlaps(first.flowBounds, second.flowBounds)
+          && overlaps(first.flowBounds, second.flowBounds, pageMagnitudePt)
         ) {
           throw new LayoutInvariantError('FLOW_OVERLAP', `${first.id} overlaps ${second.id}`);
         }

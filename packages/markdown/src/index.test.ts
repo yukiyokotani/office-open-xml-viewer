@@ -58,7 +58,7 @@ describe('markdown projection errors', () => {
         metric: 'entry-count',
         limit: 4,
         observed: 5,
-        configurable: true,
+        configurable: true, scalable: false,
         usage,
       },
     };

@@ -22,6 +22,7 @@ import type {
   RetainedTableAcquisitionDependencies,
 } from './table-acquisition.js';
 import type { LayoutRect, LayoutServices, WritingMode } from './types.js';
+import type { UprightBlockPageIndex } from './upright-block-index.js';
 
 /** One acquired body-table occurrence and the point-space placement facts that
  * bind it to the current retained-layout session. */
@@ -82,6 +83,14 @@ export interface AnchorFloatRegistrationState extends FloatRegistrationState {
    * drawings carried to this page, keyed by anchor occurrence. The anchor
    * paragraph keeps the carried frame instead of re-resolving it. */
   frozenAnchorFrames?: Map<string, LayoutRect>;
+  /** `word-vertical-section-upright-block-table`: frames of the drawings
+   * pinned for this layout of the page, keyed by anchor occurrence; the
+   * anchor paragraph places each exactly there. */
+  pinnedAnchorFrames?: Map<string, LayoutRect>;
+  /** `word-vertical-section-upright-block-table`: the frame and text
+   * exclusion of each wrapped drawing registered when this page started,
+   * keyed by anchor occurrence, as registered. */
+  registeredDrawings?: Map<string, Readonly<{ bounds: LayoutRect; exclusionBounds: LayoutRect }>>;
   verticalCJK?: boolean;
   verticalAllRotated?: boolean;
   verticalPhys?: PhysicalAnchorFrame;
@@ -142,6 +151,10 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
    * axes keep and the translation its flow receives to reach them
    * (story-page-frames.ts storyAnchorPageFrames); null when its box carries
    * no page band into it. Absent outside text box stories. */
+  /** The column of the story enclosing this table cell (outermost cell
+   * first), in story coordinates: the text frame of the cell's
+   * page-positioned story shapes (WORD_STORY_VML_PAGE_POSITION). */
+  storyColumnFrame?: Readonly<{ xPt: number; widthPt: number }>;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;
@@ -150,6 +163,9 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   /** Set only while acquiring a body table that is placed upright in the
    * physical page (identity paint root); its cells take that frame. */
   uprightPhysicalTable?: boolean;
+  /** `word-vertical-section-upright-block-table`: the upright blocks placed
+   * on the current page (upright-block-index.ts). */
+  uprightBlockIndex?: UprightBlockPageIndex;
   kinsoku: KinsokuRules;
   defaultTabPt: number;
   currentDateMs?: number;

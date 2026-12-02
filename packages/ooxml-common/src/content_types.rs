@@ -17,8 +17,11 @@ pub struct PackageContentTypes {
 
 impl PackageContentTypes {
     pub fn parse(xml: &str) -> Option<Self> {
-        let nodes_limit =
-            u32::try_from(crate::resource::HARD_MAX_XML_DOM_COMPLEXITY).unwrap_or(u32::MAX);
+        let nodes_limit = u32::try_from(
+            crate::resource::HardResourceLimitKind::XmlDomComplexity
+                .limit(crate::resource::HARD_MAX_XML_DOM_COMPLEXITY),
+        )
+        .unwrap_or(u32::MAX);
         Self::parse_with_node_limit(xml, nodes_limit)
     }
 

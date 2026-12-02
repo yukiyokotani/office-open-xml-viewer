@@ -1,4 +1,5 @@
 import { inheritCellFontLanguage } from './internal/cell-font-language.js';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import {
   XlsxWorkbook,
   acquireXlsxWorksheetPreview,
@@ -357,8 +358,9 @@ function viewerLoadOptions(opts: LoadOptions, mode: 'main' | 'worker'): LoadOpti
   const forwarded: ForwardedViewerLoadOptions = {
     password: opts.password,
     fonts: opts.fonts,
-    useGoogleFonts: opts.useGoogleFonts,
+    ...removedUseGoogleFonts(opts),
     cjkFallback: opts.cjkFallback,
+    regionalFormat: opts.regionalFormat,
     maxZipEntryBytes: opts.maxZipEntryBytes,
     resourceLimits: opts.resourceLimits,
     xlsxWorksheetLimits: opts.xlsxWorksheetLimits,

@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { ChartModel } from '@silurus/ooxml-core';
 import { createCanonicalCanvasPaintResourceHandlers } from './paint/canonical-resource-handlers.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 // DOCX charts paint the unscoped substitutions the document's font sources
 // loaded (ChartModel.fontSubstitutions), as PPTX and XLSX charts do.

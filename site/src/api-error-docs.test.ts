@@ -27,7 +27,8 @@ describe('public error documentation', () => {
     expect(errorPage).toContain('<code>PresentSlideOptions.onError</code>');
     expect(errorPage).toContain('export function previewErrorMessage(error: unknown): string');
     expect(errorPage).toContain('If <code>configurable</code> is true');
-    expect(errorPage).toContain('If <code>configurable</code> is false');
+    expect(errorPage).toContain('If <code>scalable</code> is true');
+    expect(errorPage).toContain('If both flags are false');
     expect(errorPage).toContain('The compressed upload size cannot predict the inflated size.');
     expect(errorPage).toContain('Rust panic, allocation failure, stack overflow');
     expect(errorPage).toContain('<code>TiffDecodeError</code>');

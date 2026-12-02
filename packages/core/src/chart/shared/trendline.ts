@@ -1,6 +1,7 @@
 // Classic chart trendline helpers.
 import type { ChartModel, ChartRect, ChartSeries, ChartTrendline } from '../../types/chart';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { formatChartVal, formatChartValLabel, joinLabelText } from '../chart-number-format.js';
+import type { ChartLabelSource, ChartLabelText } from '../chart-number-format.js';
 import { fitTrendline, linearTrendlineStats } from '../axis-scale.js';
 import { chartTextFontSizePx } from '../layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data-label.js';
@@ -25,11 +26,11 @@ export interface TrendlineLabelContext {
 }
 
 
-function compactTrendlineNumber(value: number, formatCode?: string | null): string {
+function compactTrendlineNumber(value: number, formatCode: string | null | undefined, regionalFormat?: string): ChartLabelSource {
   if (formatCode && formatCode.trim().toLowerCase() !== 'general') {
-    return formatChartValWithCode(value, formatCode);
+    return formatChartValLabel(value, formatCode, undefined, undefined, regionalFormat);
   }
-  return formatChartVal(Number(value.toPrecision(6)));
+  return formatChartVal(Number(value.toPrecision(6)), regionalFormat);
 }
 
 
@@ -37,20 +38,24 @@ function generatedTrendlineLabel(
   tl: ChartTrendline,
   stats: ReturnType<typeof linearTrendlineStats>,
   sourceFormatCode?: string | null,
-): string[] {
-  if (tl.labelText) return tl.labelText.split(/\r?\n/);
+  regionalFormat?: string,
+): ChartLabelText[] {
+  if (tl.labelText) return tl.labelText.split(/\r?\n/).map(line => joinLabelText([line]));
   if (!stats) return [];
   const formatCode = tl.labelFormatSourceLinked === true
     ? sourceFormatCode
     : tl.labelFormatCode;
-  const lines: string[] = [];
+  // The formatted numbers keep the positions of their generated group
+  // separators, so the bounded wrapper does not break inside one.
+  const lines: ChartLabelText[] = [];
   if (tl.dispEq) {
     const sign = stats.intercept < 0 ? '−' : '+';
-    lines.push(
-      `y = ${compactTrendlineNumber(stats.slope, formatCode)}x ${sign} ${compactTrendlineNumber(Math.abs(stats.intercept), formatCode)}`,
-    );
+    lines.push(joinLabelText([
+      'y = ', compactTrendlineNumber(stats.slope, formatCode, regionalFormat), `x ${sign} `,
+      compactTrendlineNumber(Math.abs(stats.intercept), formatCode, regionalFormat),
+    ]));
   }
-  if (tl.dispRSqr) lines.push(`R² = ${compactTrendlineNumber(stats.rSquared, formatCode)}`);
+  if (tl.dispRSqr) lines.push(joinLabelText(['R² = ', compactTrendlineNumber(stats.rSquared, formatCode, regionalFormat)]));
   return lines;
 }
 
@@ -64,8 +69,9 @@ function drawTrendlineLabel(
   sourceFormatCode?: string | null,
 ): void {
   if (!labelContext) return;
-  const lines = generatedTrendlineLabel(tl, stats, sourceFormatCode);
-  if (lines.length === 0) return;
+  const labelLines = generatedTrendlineLabel(tl, stats, sourceFormatCode, labelContext.chart.regionalFormat);
+  if (labelLines.length === 0) return;
+  const lines = labelLines.map(line => line.text);
   const { chart, chartRect, plotRect } = labelContext;
   const fontPx = chartTextFontSizePx(tl.labelFontSizeHpt, ptToPx)
     ?? chartTextFontSizePx(chart.dataLabelFontSizeHpt, ptToPx)
@@ -173,18 +179,21 @@ function drawTrendlineLabel(
   ctx.fillStyle = color ? `#${color}` : '#595959';
   const maxTextWidth = Math.max(0, boxRect.w - insets.left - insets.right);
   const maxTextHeight = Math.max(0, boxRect.h - insets.top - insets.bottom);
-  const automaticNaturalBlockFits = placement.automatic
+  const usesNaturalSize = placement.automatic
+    || (tl.labelManualLayout?.w == null && tl.labelManualLayout?.h == null);
+  const naturalBlockFits = usesNaturalSize
     && rotated.radians === 0
     && placement.w === rotated.w
     && placement.h === rotated.h
-    && (tl.labelTextWrap == null || tl.labelTextWrap === 'none');
-  // When the automatic box was measured from these exact generated lines,
-  // preserve them directly. Re-fitting an exact two-line body through a
-  // floating-point height division could floor 1.999… to one line and drop
-  // the authored R² output even though the measured box had room for both.
-  const displayLines = rich ? [] : hasTextBody && !automaticNaturalBlockFits
+    && (tl.labelTextWrap == null || tl.labelTextWrap === 'none'
+      || (!tl.labelText && tl.labelTextWrap === 'square'));
+  // CT_ManualLayout allows x/y without w/h, so a manually positioned box can
+  // also have the exact measured size. Preserve those lines directly: removing
+  // insets can round an exact width or height down and trigger elision or clipping.
+  const displayLines = rich ? [] : hasTextBody && !naturalBlockFits
     ? fitStyledDataLabelLines(
-        lines.join('\n'), maxTextWidth, maxTextHeight, lineHeight,
+        joinLabelText(labelLines.flatMap((line, index) => index === 0 ? [line] : ['\n', line])),
+        maxTextWidth, maxTextHeight, lineHeight,
         value => ctx.measureText(value).width, textStyle,
       )
     : lines;
@@ -211,7 +220,7 @@ function drawTrendlineLabel(
         + (boxRect.h - (rich?.height ?? displayLines.length * lineHeight)
           + insets.top - insets.bottom) / 2
       : boxRect.y + insets.top;
-  const completeLines = placement.automatic
+  const completeLines = placement.automatic || naturalBlockFits
     ? displayLines.length
     : Math.min(displayLines.length, Math.floor(maxTextHeight / lineHeight));
   if (rotated.radians !== 0) {
@@ -228,7 +237,7 @@ function drawTrendlineLabel(
     && (tl.labelFontHidden === true || tl.labelFontColor == null))) {
     for (let index = 0; index < completeLines; index++) {
       ctx.fillText(
-        hasTextBody && textStyle.textWrap === 'none'
+        naturalBlockFits || (hasTextBody && textStyle.textWrap === 'none')
           ? displayLines[index]
           : elideToWidth(ctx, displayLines[index], Math.max(0, maxTextWidth || naturalTextWidth)),
         textX,

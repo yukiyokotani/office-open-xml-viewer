@@ -190,7 +190,7 @@ export {
   type OfficeFontFallbackRoute,
   type LoadedOfficeFontFallbacks,
 } from './fonts/office-fallback';
-export { canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
+export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
 export {
@@ -203,6 +203,7 @@ export {
   withReferenceAdvances,
   type ReferenceAdvanceContext,
   type ReferenceAdvanceTarget,
+  type ReferenceFontState,
   type ReferenceTextFont,
   type ReferenceTextPaintTarget,
   type TextAdvanceLookup,
@@ -220,6 +221,8 @@ export {
   type CanvasFontBoxProbeContext,
   type CanvasFontBoxProbeOptions,
 } from './fonts/canvas-font-box';
+export { resolveRegionalFormat } from './regional-format.js';
+export type { RegionalFormat } from './types/load-options.js';
 export { resolveCjkFallback, cjkLangFromLanguage, type CjkFallback } from './fonts/cjk-fallback.js';
 export {
   classifyCjkFont,
@@ -255,8 +258,36 @@ export {
   type SymbolProbeContext,
 } from './fonts/symbol-face';
 export { createSymbolFaceOracleCache, type SymbolFaceOracleCache } from './fonts/symbol-face-cache';
-export { renderChart, collectChartFillRenderedSizes, assertChartFillRenderedSizeCount } from './chart/renderer';
-export { formatLocalizedExcelShortDate, localizedExcelShortDateTexts } from './chart/chart-number-format';
+// The classic chart renderer is a lazily loaded chunk; these keep its
+// synchronous signatures for paints that awaited ensureClassicChartRenderer()
+// (chart/classic-chart-runtime.ts).
+export {
+  renderChart,
+  collectChartFillRenderedSizes,
+  assertChartFillRenderedSizeCount,
+  ensureClassicChartRenderer,
+  preloadClassicChartRenderer,
+  chartImageFillKey,
+  chartImageFillPixelTransform,
+  chartImageFillHostKey,
+  chartFillRenderedSize,
+  chartFillRenderedSizeKey,
+  chartImageFillNeedsRenderedSize,
+  chartImageFillStoreLookup,
+  chartImageFillUsageSize,
+  collectChartImageFillUsages,
+  collectChartImageFillUsagesForCharts,
+  collectChartMarkerImageFills,
+  collectChartMarkerImageFillsForCharts,
+} from './chart/classic-chart-runtime';
+export {
+  formatLocalizedExcelBuiltinDate,
+  formatLocalizedExcelShortDate,
+  localizedExcelBuiltinDateTexts,
+  localizedExcelShortDateTexts,
+} from './chart/chart-number-format';
+export { hostNumberSymbols, groupDigits, formatSectionLocales, numberFormatSymbols, numberSymbolTexts, INVARIANT_NUMBER_SYMBOLS } from './number-symbols';
+export type { NumberSymbols } from './number-symbols';
 export { autoResize, type AutoResizeOptions } from './autoResize';
 export {
   buildCustomPath,
@@ -354,25 +385,13 @@ export {
   type RasterFormat,
 } from './image/raster-blob-inspection';
 export type { RasterResolution } from './image/raster-resolution';
-export {
-  chartImageFillKey,
-  chartImageFillPixelTransform,
-  chartImageFillHostKey,
-  chartFillRenderedSize,
-  chartFillRenderedSizeKey,
-  chartImageFillNeedsRenderedSize,
-  chartImageFillStoreLookup,
-  type ChartFillRenderedSize,
-  type ChartFillRenderedSizeRequest,
-  type ChartImageFillHost,
-  chartImageFillUsageSize,
-  collectChartImageFillUsages,
-  collectChartImageFillUsagesForCharts,
-  collectChartMarkerImageFills,
-  collectChartMarkerImageFillsForCharts,
-  type ChartImageFillUsage,
-  type ChartImageFillUsageSize,
-  type ChartImageLookup,
+export type {
+  ChartFillRenderedSize,
+  ChartFillRenderedSizeRequest,
+  ChartImageFillHost,
+  ChartImageFillUsage,
+  ChartImageFillUsageSize,
+  ChartImageLookup,
 } from './chart/image-fill';
 // Shared WMF (Windows Metafile) player.
 // WMF clipping follows the playback device context.
@@ -745,6 +764,7 @@ export { inkCenterAboveMiddlePx } from './text/vertical-glyph-metrics';
 export { excelSerialToUtcDate, utcDateToExcelSerial, isExcelDisplayDateSerial } from './excel-date';
 export {
   excelDateTimeSectionNameTexts,
+  excelSystemDateTimeTexts,
   formatExcelDateTime,
   generalSectionAffixes,
   isDateFormatSection,
@@ -862,7 +882,9 @@ export {
 } from './fonts/local-line-metrics';
 export { loadNativeRouteSentinels } from './fonts/route-sentinels';
 export {
+  createNamedFamilyOracle,
   measureNativeRouteNormalLines,
+  type NamedFamilyOracle,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
   type NativeRouteNormalLine,

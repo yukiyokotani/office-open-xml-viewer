@@ -604,7 +604,7 @@ describe('XlsxWorkbook.getWorksheet compatibility materializer', () => {
       stage: 'layout',
       violation: {
         format: 'xlsx', operation: 'render-viewport', resource: 'renderer-index', metric: 'entries',
-        limit: 250_000, observed: 250_001, configurable: false,
+        limit: 250_000, observed: 250_001, configurable: false, scalable: true,
         usage: { archiveEntryCount: 1, declaredInflatedBytes: 2, distinctInflatedBytes: 3, operationInflatedBytes: 4 },
       },
     });

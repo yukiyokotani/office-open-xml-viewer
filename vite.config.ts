@@ -8,6 +8,7 @@ import { rolldown } from 'rolldown';
 import { docxCompatibilityMetadata } from './scripts/docx-compatibility-build.mjs';
 import { optionalRendererMarkers } from './scripts/optional-renderer-markers.mjs';
 import { moduleStatsPlugin } from './scripts/module-stats-plugin.mjs';
+import { publishedWhitespace } from './scripts/published-whitespace-plugin.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -220,6 +221,7 @@ export default defineConfig(({ command, mode }) => ({
     wasm(),
     legacyBundleBoundary(),
     moduleStatsPlugin(__dirname),
+    publishedWhitespace(),
     // Storybook loads the root Vite config in serve mode. The declaration
     // plugins are build-only: their Rolldown buildStart hooks expect library
     // inputs and fail against Storybook's dev-server graph.

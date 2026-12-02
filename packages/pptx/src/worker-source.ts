@@ -36,6 +36,8 @@ function reservePresentationParse(): void {
   presentationState = 'opening';
 }
 
+let slideLimitScale = 1;
+
 const slidePull = new SlidePullWorker(
   () => source?.cursor() ?? host.archive,
   (slideIndex, slide, usage) => {
@@ -88,7 +90,7 @@ self.onmessage = async (
     }
     if (request.kind === 'openSlideSession') {
       if (!source) await host.ensureReady();
-      await slidePull.open(request.slideIndex, request);
+      await slidePull.open(request.slideIndex, request, slideLimitScale);
       await slidePull.postOpenedSafely(
         request,
         () => post({
@@ -103,7 +105,10 @@ self.onmessage = async (
       return;
     }
 
-    if (request.kind === 'parse') await slidePull.reset();
+    if (request.kind === 'parse') {
+      await slidePull.reset();
+      slideLimitScale = request.resourcePolicy.internalLimitScale;
+    }
     await slidePull.run(async () => {
       if (request.kind === 'parse' ? !request.source : !source) await host.ensureReady();
       if (request.kind !== 'parse' && (source?.cursor() ?? host.archive)) {
@@ -116,7 +121,7 @@ self.onmessage = async (
         // Fetch the optional collector chunk while the source opens, off the
         // critical path (observed so an open failure leaves no rejection).
         const collectorLoad = typeof request.collectFontDemand === 'string' && !request.progressiveLayout
-          ? importFontDemandCollector(request.collectFontDemand) : undefined;
+          ? importFontDemandCollector(request.collectFontDemand, request.regionalFormat) : undefined;
         void collectorLoad?.catch(() => undefined);
         let bootstrap: PresentationBootstrap;
         if (request.source) {
@@ -133,10 +138,10 @@ self.onmessage = async (
             source.execute((current) => current.presentation_bootstrap()),
           )) as PresentationBootstrap;
         } else {
-          const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(request.resourcePolicy);
+          const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(request.resourcePolicy);
           bootstrap = host.run(() => {
             const archive = new PptxArchive(
-              new Uint8Array(request.buffer), maxEntry, maxTotal, maxEntries,
+              new Uint8Array(request.buffer), maxEntry, maxTotal, maxEntries, internalLimitScale,
             );
             host.setArchive(archive);
             return JSON.parse(new TextDecoder().decode(
@@ -150,7 +155,7 @@ self.onmessage = async (
         // keeping a second builder here would duplicate the bounded projection.
         preflightBuilder = request.progressiveLayout
           ? null
-          : new PresentationPreflightBuilder(bootstrap, { cjkFallback: request.cjkFallback, collectFontDemand: await collectorLoad });
+          : new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback: request.cjkFallback, collectFontDemand: await collectorLoad });
         post({ kind: 'presentationOpened', id, bootstrap });
         presentationState = 'ready';
         return;

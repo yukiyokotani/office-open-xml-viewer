@@ -40,6 +40,20 @@ import type { ReferenceFontMetricProfile } from './reference-font-metrics.js';
  * The installed macOS asset faces carry only the English names, so a local()
  * probe still needs the English/PostScript aliases listed first. The
  * proportional BIZ UDP* families are distinct fonts and are not aliased here.
+ *
+ * Noto Sans JP 2.004: notofonts/noto-cjk at
+ * 165c01b46ea533872e002e0785ff17e44f6d97d8, Sans/SubsetOTF/JP/.
+ * Regular SHA-256: dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073
+ * Bold SHA-256: 1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f
+ * Both have OS/2 ulCodePageRange1=0x60060107 (Far East bits 17 and 18 set),
+ * unitsPerEm=1000, hhea=(1160, -288, 0) and OS/2 usWin=(1160, 288), without
+ * USE_TYPO_METRICS; the only names are "Noto Sans JP" and the PostScript
+ * names below. The installed macOS copies have the same hashes. Decoration,
+ * PANOSE and GSUB vert coverage are not recorded here.
+ *
+ * Noto Sans JP was admitted with Word evidence only (DOCX line boxes
+ * and grid cells), so `evidencedFormats` keeps it out of PowerPoint and
+ * Excel font selection, requests and line boxes.
  */
 export const OPEN_FONT_REFERENCE_PROFILES: readonly ReferenceFontMetricProfile[] = [
   {
@@ -66,4 +80,13 @@ export const OPEN_FONT_REFERENCE_PROFILES: readonly ReferenceFontMetricProfile[]
     weight: 700, style: 'normal', unitsPerEm: 2048,
     hhea: [1802, -246, 0], win: [1802, 246], farEastCodePage: true, xAvgCharWidth: 1963,
   },
+  ...([
+    ['NotoSansJP-Regular', 400, 982],
+    ['NotoSansJP-Bold', 700, 983],
+  ] as const).map(([postscript, weight, xAvgCharWidth]): ReferenceFontMetricProfile => ({
+    source: 'published-open-font', family: 'Noto Sans JP', aliases: ['Noto Sans JP', postscript],
+    weight, style: 'normal', unitsPerEm: 1000, xAvgCharWidth,
+    hhea: [1160, -288, 0], win: [1160, 288], farEastCodePage: true,
+    evidencedFormats: ['docx'],
+  })),
 ];

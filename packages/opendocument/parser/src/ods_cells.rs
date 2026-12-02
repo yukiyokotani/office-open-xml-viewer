@@ -189,7 +189,7 @@ impl XfBuilder {
 
     /// The number format of an xf as a chart takes it from its source cells
     /// (a code and its section divisors); `None` for General.
-    pub fn chart_format_of(&self, xf: u32) -> Option<(String, Option<Vec<f64>>)> {
+    pub fn chart_format_of(&self, xf: u32) -> Option<FormatCode> {
         let id = self.styles.cell_xfs.get(xf as usize)?.num_fmt_id;
         // Custom formats are numbered in the order they are kept.
         let custom = id
@@ -197,17 +197,16 @@ impl XfBuilder {
             .and_then(|index| self.styles.num_fmts.get(index as usize));
         debug_assert!(custom.is_none_or(|format| format.num_fmt_id == id));
         if let Some(format) = custom {
-            let divisors = format
-                .section_divisors
-                .iter()
-                .any(|d| *d != 1.0)
-                .then(|| format.section_divisors.clone());
-            return Some((format.format_code.clone(), divisors));
+            return Some(FormatCode {
+                code: format.format_code.clone(),
+                divisors: format.section_divisors.clone(),
+                locales: format.section_locales.clone(),
+            });
         }
         // The built-in short date and date-time (§18.8.30).
         match id {
-            14 => Some(("mm-dd-yy".into(), None)),
-            22 => Some(("m/d/yy h:mm".into(), None)),
+            14 => Some(FormatCode::plain("mm-dd-yy")),
+            22 => Some(FormatCode::plain("m/d/yy h:mm")),
             _ => None,
         }
     }
@@ -244,7 +243,10 @@ impl XfBuilder {
         xf.font_id = self.intern_font(format.font)?;
         xf.fill_id = self.intern_fill(format.fill)?;
         xf.border_id = self.intern_border(format.border)?;
-        let kind = format.num_fmt.as_ref().map(|(_, kind)| *kind);
+        let kind = format
+            .num_fmt
+            .as_ref()
+            .and_then(|(format, kind)| (!format.is_unscaled_general()).then_some(*kind));
         xf.num_fmt_id = match &format.num_fmt {
             Some((format, _)) => self.intern_num_fmt(format)?,
             None => 0,
@@ -315,7 +317,7 @@ impl XfBuilder {
         if format.is_general() {
             return Ok(0);
         }
-        if format.divisors.is_empty() {
+        if format.divisors.is_empty() && format.locales.is_empty() {
             if let Some(id) = format
                 .code
                 .strip_prefix("#builtin:")
@@ -324,7 +326,10 @@ impl XfBuilder {
                 return Ok(id);
             }
         }
-        let key = format!("{}\u{0}{:?}", format.code, format.divisors);
+        let key = format!(
+            "{}\u{0}{:?}{:?}",
+            format.code, format.divisors, format.locales
+        );
         if let Some(id) = self.num_fmts.get(&key) {
             return Ok(*id);
         }
@@ -333,6 +338,7 @@ impl XfBuilder {
             num_fmt_id: id,
             format_code: crate::ods_number::literal_code(&format.code),
             section_divisors: format.divisors.clone(),
+            section_locales: format.locales.clone(),
         };
         self.styles.num_fmts.push(num_fmt);
         self.num_fmts.insert(key, id);
@@ -394,11 +400,13 @@ impl XfBuilder {
                     num_fmt_id: self.intern_num_fmt(format)?,
                     format_code: crate::ods_number::literal_code(&format.code),
                     section_divisors: format.divisors.clone(),
+                    section_locales: format.locales.clone(),
                 }),
                 (true, None) => Some(NumFmt {
                     num_fmt_id: 0,
                     format_code: "General".into(),
                     section_divisors: Vec::new(),
+                    section_locales: Vec::new(),
                 }),
             },
             font_toggles: font_set.then(|| xlsx_model::DxfFontToggles {

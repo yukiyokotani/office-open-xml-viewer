@@ -17,7 +17,7 @@ import { OoxmlDecodedImageLimitError } from '../image/pixel-budget.js';
 const policy = {
   maxArchiveEntryBytes: 128 * 1024 * 1024,
   maxTotalInflatedBytes: 256 * 1024 * 1024,
-  maxArchiveEntries: 4096,
+  maxArchiveEntries: 4096, internalLimitScale: 1,
 } as const;
 
 const usage = {
@@ -161,7 +161,7 @@ describe('OoxmlResourceMetricsSession', () => {
         part: 'xl/media/private.png',
         limit: 10,
         observed: 11,
-        configurable: true,
+        configurable: true, scalable: false,
         usage,
       },
     });
@@ -289,7 +289,7 @@ describe('OoxmlResourceMetricsSession', () => {
         part: 'word/document.xml',
         limit: 8,
         observed: 9,
-        configurable: true,
+        configurable: true, scalable: false,
         usage: terminal,
       },
     }));
