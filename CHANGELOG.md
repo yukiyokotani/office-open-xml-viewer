@@ -5,6 +5,141 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.91.0 — 2026-12-02
+
+Minor release. It adds the `regionalFormat` option, element enumeration for
+Word pages and PowerPoint slides, Word page backgrounds, footnotes beneath the
+text and per-page footnote numbering, run-language text shaping in Word, and
+on-demand loading of the classic chart renderer, together with many layout
+fixes for Word, PowerPoint, Excel and charts. It also contains the fixes of
+0.90.1 and 0.90.2. Two changes may need action. The deprecated `useGoogleFonts`
+option is removed from the types; a value still passed at run time is ignored
+with a warning and never throws, so replace `useGoogleFonts: true` with
+`fonts: [googleFonts()]`. In a browser whose language is not English,
+spreadsheet numbers and dates now follow that language by default; pass
+`regionalFormat: 'en-US'` to keep the en-US forms.
+
+### Added
+
+- **Regional formats:** the `regionalFormat` load option takes `'auto'` (the
+  default, from the browser language) or a BCP 47 tag. It selects the decimal
+  and group separators, built-in formats 14 and 22, the system date and time
+  formats `[$-F800]` and `[$-F400]`, and month and day names for spreadsheet
+  cells, CSV and TSV previews, and charts in XLSX, PPTX and DOCX, in main and
+  worker mode and in Node sessions. In an en-US browser the output is
+  unchanged (#2346, #2349, #2350, #2391, #2396, #2422).
+- **Element enumeration:** `DocxDocument.collectPageElements(pageIndex, options?)`
+  and `PptxPresentation.collectSlideElements(slideIndex, options?)` list every
+  rendered element of a page or slide in paint order, including overlapping
+  and covered occurrences. Each item is the context that `getElementContextAt`
+  reports for that occurrence, with `point` at the centre of its bounds. Main
+  and worker mode return the same results. Thanks to @lukethacoder for the
+  contribution this builds on (#2285, #2464).
+- **Word page backgrounds:** `w:background` renders when the document turns
+  on background display: solid and theme colours, VML gradient, picture, tile
+  and pattern fills, and DrawingML background drawings (#2305).
+- **Word footnotes:** footnote numbering that restarts on each page, Word's
+  note number formats and default separator geometry, footnotes placed
+  beneath the text, and the footnote continuation notice story (#2330,
+  #2335, #2401, #2439).
+- **Word run language:** text is shaped in the language of its run
+  (`w:lang`), so OpenType language forms (`locl`) appear where the font has
+  them. Omitted `w:lang` attributes inherit per axis, and cursive joining is
+  kept across run-language seams. ODT documents follow the same rule
+  (#2121, #2400, #2402).
+- **Internal resource ceilings:** `resourceLimits.internalLimitScale` raises
+  the internal work, byte and count ceilings by a factor from 1 to 1024
+  (#2341, #2410).
+- **Legacy readers (experimental):** the DOC, XLS and PPT readers render many
+  structures that used to reject the whole file, and DOC sources support
+  `toMarkdown()` (#2265–#2268, #2271–#2273).
+- **Site:** `/llms.txt`, `/llms-full.txt` and Markdown versions of the API
+  reference (#2342).
+
+### Changed
+
+- **Chart renderer loaded on demand:** the classic chart renderer is a
+  separate chunk of each format that loads when a document shows a chart.
+  Documents with charts render as before (#2426).
+- **Published chunks:** the published ES chunks no longer contain whitespace
+  (#2425).
+- **`useGoogleFonts` removed from the types:** see the note above (#2428).
+
+### Fixed: Word
+
+- **Clipping:** table-cell and fixed text-box content is clipped to the cell
+  or box. `DocxTextRunInfo` reports the clip as `clips`; overlays drawn from
+  `onTextRun` or `collectPageRuns()` should apply it (#2334).
+- **Tables:** AutoFit columns resolve from content and preferred widths, cell
+  spacing is added outside the cells, interior merged-cell borders are
+  charged, multi-column cells lay out as one full-width column, a spanning
+  cell's one-line content is shared by column maxima, a row grows to the page
+  band for a `layoutInCell` object taller than the page, side borders stay
+  under a page-end row clip, upright tables of one-column vertical sections
+  paginate and keep `keepNext`, and a table-admission crash is fixed (#2321,
+  #2336, #2340, #2371, #2423, #2429, #2438, #2446, #2450).
+- **Vertical text and ruby:** line boxes are centred, ruby guides are
+  upright and `w:rubyAlign` is honoured, `tbLrV` and `tbRlV` sections map
+  their margins and frames, underlines go on the over side, text boxes with
+  `eaVert` use the vertical glyph plan, and upright anchors resolve on
+  physical frames (#2314, #2316, #2318, #2322, #2327, #2337, #2451).
+- **Footnotes and keep-with-next:** the waiting footnote queue is worked from
+  its front, band recovery and multi-column replay are fixed, table-footnote
+  admission converges, and keep-with-next keeps the successor's first
+  fragment (#2309, #2383, #2386, #2414, #2440).
+- **Headers, footers and frames:** page- and margin-anchored header and
+  footer frames are placed on the page, headers and footers taller than the
+  body area lay out, only the lines within the displayed extent of a tall
+  header or footer are shown, a page or column break inside a header or
+  footnote ends the line, neutral default frames stay in paragraph flow
+  (including a bare zero-size default frame), and a vanished paragraph mark
+  keeps shared frame wrapping (#2320, #2344, #2397, #2435, #2442, #2444,
+  #2459, #2460, #2462).
+- **Paragraphs and text:** a new paragraph border box starts where the
+  indents change, a paragraph border reserves its full stroke width and
+  space, double and compound rails fill the reserved band, pattern shading is
+  painted over an automatic fill, `w:ind` character-unit indents resolve, a
+  numbering level with the nothing or space suffix starts the body after the
+  marker, `w:fitText` regions are compressed by horizontal glyph scaling, and
+  punctuation cells are kept under `characterSpacingControl` in mode 15
+  (#2338, #2419, #2432, #2433, #2455, #2457, #2461, #2463).
+- **Pagination and spacing:** space before is dropped at a column top reached
+  by overflow, empty continuous-section marks collapse, an off-grid empty
+  mark is admitted at the page edge only when its line fits, a hidden
+  anchor-only paragraph joins the next paragraph, a column break keeps its
+  paragraph mark, body fit is decided at half-EMU resolution, and HTML
+  automatic spacing resolves as in Word (#2308, #2313, #2324, #2328, #2421,
+  #2431, #2437, #2441, #2447).
+- **Drawings and sections:** inline objects move with their run position,
+  rotated inline drawings are sized by their turned footprint, anchored
+  drawings align by their effect-widened box, and anchored drawings and VML
+  shapes in text boxes and notes are laid out (#2311, #2315, #2319, #2329).
+- **Windows hosts and other:** lines are measured from proportional advances
+  on hosts that grid-fit fonts at small sizes, Noto Sans JP line metrics and
+  exact-line baselines are corrected, book-fold and two-on-one sections lay
+  out on the authored page, page-anchor line deferral cycles settle, and
+  three Japanese documents that failed layout open (#2302, #2306, #2307,
+  #2310, #2333, #2339).
+
+### Fixed: PowerPoint, Excel and charts
+
+- **PowerPoint:** table rows grow to fit wrapped text; tab stops and the
+  default tab size resolve through the list-style chain; a tab at the start
+  of a line stays alone when nothing fits after its stop; gradient-filled
+  text runs paint their gradient; and fast slide navigation no longer shows
+  a stale render or media frame (#2351, #2385, #2387, #2390, #2392).
+- **Excel:** cells that share a formula report their own shifted formula,
+  lines and connectors are hit-tested against the stroke, and a stand-alone
+  shape whose stored transform is all zeros is drawn (#2379, #2424, #2430).
+- **Charts and graphics:** a line group on a visible secondary category axis
+  renders, funnel and region-map ChartEx charts are selected in XLSX and
+  DOCX, date axes with sub-day intervals label each day once, trendline
+  labels keep their R² line, `lin scaled=1` gradients use the inverse
+  transpose of the frame scale, and PackBits-compressed TIFF strips decode
+  (#2312, #2380, #2381, #2389, #2418).
+- **Packages:** an OOXML package with bytes after the end-of-central-directory
+  record opens (#2378).
+
 ## 0.90.2 — 2026-11-20
 
 Compatible patch release. No migration is required. Two Excel viewer fixes,
