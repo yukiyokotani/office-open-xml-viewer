@@ -19,17 +19,19 @@ describe.skipIf(!existsSync(chromium.executablePath()))('reference-em planning i
   beforeAll(async () => {
     server = await createServer({
       configFile: new URL('../vite.config.ts', import.meta.url).pathname,
-      server: { host: '127.0.0.1', port: 6687, strictPort: true },
+      server: { host: '127.0.0.1', port: 0 },
       logLevel: 'error',
     });
     await server.listen();
+    const address = server.httpServer?.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback TCP listener');
     browser = await chromium.launch();
     page = await browser.newPage();
     await page.addInitScript(() => { (window as unknown as { __OOXML_MODEL_SOURCES__: boolean }).__OOXML_MODEL_SOURCES__ = true; });
     await page.route('**/reference-advances.html', route => route.fulfill({
       contentType: 'text/html', body: '<!doctype html><body></body>',
     }));
-    await page.goto('http://127.0.0.1:6687/reference-advances.html');
+    await page.goto(`http://127.0.0.1:${address.port}/reference-advances.html`);
     await page.addScriptTag({ type: 'module', content: `
       import * as runtime from '/src/layout-runtime.ts';
       import * as core from ${JSON.stringify('/@fs' + new URL('../../core/src/index.ts', import.meta.url).pathname)};

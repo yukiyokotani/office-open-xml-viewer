@@ -6,7 +6,7 @@ import {
 } from './internal/worksheet-policy.js';
 import { bindCellFontLanguage } from './internal/cell-font-language.js';
 import { hasOwnKey, nullRecord } from '@silurus/ooxml-core/internal/own-key';
-import { adoptMessageHostLocale, type CjkLang } from '@silurus/ooxml-core';
+import { type CjkLang } from '@silurus/ooxml-core';
 import { xlsxCjkFallback } from './font-requests.js';
 /**
  * Render-capable worker entry: parse → font load → (lazy) per-sheet parse →
@@ -37,8 +37,6 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
   decodeOoxmlResourceUsage,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   resourcePolicyForWasm,
   serializeWorkerError,
   loadWorkerRenderers,
@@ -99,6 +97,9 @@ function executeArchive<T>(operation: (archive: WorkerWorksheetArchive) => T): T
 function sourceUsage(): Uint8Array | undefined {
   return source ? source.resourceUsage() : host.run(() => host.archive?.resource_usage());
 }
+// This render worker holds one workbook at a time. Both load requests replace
+// its regional format, which is passed explicitly to rendering and font demand.
+let regionalFormat = 'en-US';
 let cjkFallback: CjkLang = 'jp';
 let japaneseCellFonts = false;
 let workbook: ParsedWorkbook | null = null;
@@ -137,7 +138,7 @@ function startFontLoad(parsed: ParsedWorkbook, sources: readonly FontSourceDescr
   fontsLoaded = (async () => {
     if (sources.length > 0) {
       // Same demand, probe and session as main mode, registered into self.fonts.
-      fontDemand = new XlsxFontDemand(parsed, cjkFallback, declaredFontSubstitutions(sources));
+      fontDemand = new XlsxFontDemand(parsed, cjkFallback, declaredFontSubstitutions(sources), regionalFormat);
       installedFamilies = new InstalledFamilyExclusion();
       fontSources = new FontSourceSession({ sources, ...fontResolverClient.sessionOptions });
       const delta = fontDemand.take();
@@ -164,10 +165,7 @@ let retainedSheetUsage: WorksheetCacheUsage = {
 // Fetched image *bytes* (as Blobs) keyed by zip path. Twin of the docx render
 // worker's raw cache. Cleared on re-parse so a reused worker never serves a
 // stale file's image.
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 // Keep the renderer and its orchestrator behind explicit module boundaries. The
 // production worker is flattened into one self-contained asset, and a static
 // function import can otherwise be hoisted past the initializers of shared draw
@@ -177,6 +175,8 @@ const rawParts = new BoundedRawPartCache({
 const rendererModule = import('./renderer.js');
 const orchestratorModule = import('./render-orchestrator.js');
 const delimitedTextModule = import('./delimited-text.js');
+let worksheetLimitScale = 1;
+
 const worksheetPull = new WorksheetPullWorker(
   () => source?.cursor() ?? host.archive,
   (sheetIndex, worksheet, measured, resourceUsage) => {
@@ -256,7 +256,6 @@ self.onmessage = async (e: MessageEvent<
   RenderWorkerRequest | PullSessionCommand<number> | WorkerSvgDecodeResponse
 >) => {
   const req = e.data;
-  adoptMessageHostLocale(req);
 
   if (isWorkerSvgDecodeResponse(req)) {
     svgDecodeClient.accept(req);
@@ -295,7 +294,7 @@ self.onmessage = async (e: MessageEvent<
       if (!archiveBacked) throw new Error('Worksheet is already materialized');
       if (!source) await host.ensureReady();
       if (source?.cursor() ?? host.archive) executeArchive((archive) => archive.assert_healthy());
-      await worksheetPull.open(req.sheetIndex, req.sheetName, req);
+      await worksheetPull.open(req.sheetIndex, req.sheetName, req, worksheetLimitScale);
       await worksheetPull.postOpenedSafely(
         req,
         () => post({
@@ -324,6 +323,7 @@ self.onmessage = async (e: MessageEvent<
       executeArchive((archive) => archive.assert_healthy());
     }
     if (req.type === 'parse' || req.type === 'parseDelimitedText') {
+      worksheetLimitScale = req.type === 'parse' ? req.resourcePolicy.internalLimitScale : (req.internalLimitScale ?? 1);
       // A re-parse starts a fresh document: drop any cached sheets / images so
       // we never serve stale data from a previous load. `imageCache` is now a
       // pure lookup map into the shared, per-`getImage` core caches (base raster,
@@ -334,6 +334,7 @@ self.onmessage = async (e: MessageEvent<
       // zip path. Symmetric with XlsxWorkbook.destroy() and the docx/pptx render
       // workers (issue #781).
       cjkFallback = req.cjkFallback ?? 'jp';
+      regionalFormat = req.regionalFormat;
       japaneseCellFonts = req.japaneseCellFonts === true;
       // Descriptors crossed the realm boundary: validate them as strictly as
       // the factories did (TypeError / font-source-limit reject the parse).
@@ -362,6 +363,7 @@ self.onmessage = async (e: MessageEvent<
       dropDecodedBitmapCache(getImage);
       dropSvgImageCache(getImage);
       rawParts.clear();
+      rawParts = BoundedRawPartCache.forPackage(worksheetLimitScale);
       if (requestPolicy) worksheetPolicy = requestPolicy;
       renderers = await loadWorkerRenderers(req.renderers);
       if (req.type === 'parseDelimitedText') {
@@ -370,7 +372,7 @@ self.onmessage = async (e: MessageEvent<
         host.disposeArchive();
         archiveBacked = false;
         const { parseDelimitedWorksheet } = await delimitedTextModule;
-        const parsed = parseDelimitedWorksheet(req.data, req.options, worksheetPolicy);
+        const parsed = parseDelimitedWorksheet(req.data, req.options, worksheetPolicy, worksheetLimitScale);
         bindWorksheetPolicy(parsed.worksheet, worksheetPolicy);
         bindCellFontLanguage(parsed.worksheet, japaneseCellFonts);
         const measured = measureWorksheet(parsed.worksheet, worksheetPolicy);
@@ -430,13 +432,13 @@ self.onmessage = async (e: MessageEvent<
           () => owner.resourceUsage(),
         );
       } else {
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
         // Keep construction and parse in the same host.run as the ordinary
         // OOXML worker on main. Both operations share one trap boundary.
         bootstrap = readXlsxArchiveBootstrap(
           () => host.run(() => {
             const archive = new XlsxArchive(
-              new Uint8Array(req.data), maxEntry, maxTotal, maxEntries,
+              new Uint8Array(req.data), maxEntry, maxTotal, maxEntries, internalLimitScale,
             );
             host.setArchive(archive);
             archive.set_worksheet_limits(...xlsxWorksheetPolicyForWasm(worksheetPolicy));
@@ -527,7 +529,7 @@ self.onmessage = async (e: MessageEvent<
       bindMetafileFontFamilies(getImage, fontSources?.loaded);
       bindMetafileFontDemand(getImage, fontSources ? metafileFontDemand(fontSources) : undefined);
       await renderWorksheetViewport(
-        { ...workerRenderDeps(renderWorksheet, workbook.styles, renderers), cjkFallback },
+        { ...workerRenderDeps(renderWorksheet, workbook.styles, renderers), cjkFallback, regionalFormat },
         canvas,
         req.viewport,
         // Supply the in-worker byte loader so embedded images decode straight

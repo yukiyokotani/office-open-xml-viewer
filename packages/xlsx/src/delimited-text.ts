@@ -1,3 +1,4 @@
+import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import {
   DEFAULT_XLSX_WORKSHEET_POLICY,
   type NormalizedXlsxWorksheetPolicy,
@@ -60,14 +61,19 @@ const DELIMITED_TEXT_CELL_DISCRIMINATOR_UTF8_BYTES = 4;
  * model, so this is only the first of the existing worksheet admission gates. */
 export const DELIMITED_TEXT_MAX_SOURCE_BYTES = XLSX_MAX_MATERIALIZED_JSON_BYTES;
 
-export function assertDelimitedTextSourceBytes(observed: number): void {
-  if (observed > DELIMITED_TEXT_MAX_SOURCE_BYTES) {
+export function delimitedTextSourceByteLimit(internalLimitScale = 1): number {
+  return scaleInternalLimit(DELIMITED_TEXT_MAX_SOURCE_BYTES, internalLimitScale);
+}
+
+export function assertDelimitedTextSourceBytes(observed: number, internalLimitScale = 1): void {
+  const limit = delimitedTextSourceByteLimit(internalLimitScale);
+  if (observed > limit) {
     throw worksheetLimitError(
       DELIMITED_TEXT_OPERATION,
       undefined,
       'delimited-text-source',
       'bytes',
-      DELIMITED_TEXT_MAX_SOURCE_BYTES,
+      limit,
       observed,
     );
   }
@@ -140,8 +146,9 @@ export function parseDelimitedWorksheet(
   source: ArrayBuffer,
   options: ResolvedDelimitedTextOptions,
   policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
+  internalLimitScale = 1,
 ): Readonly<{ workbook: ParsedWorkbook; worksheet: Worksheet }> {
-  assertDelimitedTextSourceBytes(source.byteLength);
+  assertDelimitedTextSourceBytes(source.byteLength, internalLimitScale);
   const limits = policy.worksheet;
 
   let text: string;

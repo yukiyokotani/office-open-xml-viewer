@@ -26,6 +26,7 @@ import { COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION } from './text-runs.js';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import type { PassOperationState } from './pass-operations.js';
 import { leadingAutoSpacePx } from './advance.js';
+import { sameRouteFaces } from './font-routes.js';
 
 /** One committed line item's contribution to the running summary. */
 interface Contribution {
@@ -80,7 +81,7 @@ function clusterCore(text: string): string {
 
 /**
  * Running summary of the committed line, O(1) per commit. It is maintained
- * only through commitMixedLineItem / popMixedLineItem / replaceLastMixedLineItem,
+ * only through commitMixedLineItem / popMixedLineItem,
  * which also perform the matching `currentLine` mutation, and is reset with
  * the line. `contributions` mirrors `currentLine` item for item when the
  * paragraph can use the rule (and stays empty otherwise); the totals equal a
@@ -225,16 +226,6 @@ export function popMixedLineItem(breakerState: BreakerState): void {
   if (breakerState.mixedSpaceEnabled) removeContribution(breakerState.mixedSpace);
 }
 
-/** Replace the last committed item (a kinsoku-retracted head) in both. */
-export function replaceLastMixedLineItem(
-  breakerState: BreakerState,
-  item: LineItem,
-  scale: number,
-): void {
-  popMixedLineItem(breakerState);
-  commitMixedLineItem(breakerState, item, scale);
-}
-
 /** Terminal-cluster facts of the committed line; amortized O(1): each
  * contribution's tail is derived once from its predecessor and cached. */
 function lineTail(state: MixedSpaceState, measure: MixedSpaceMeasure): LineTail {
@@ -325,7 +316,9 @@ export interface MixedSpaceCandidate {
 function sameSpaceFace(candidate: LayoutTextSeg, reference: LayoutTextSeg): boolean {
   return (
     candidate.mixedSpaceAverageWidthRatio === reference.mixedSpaceAverageWidthRatio &&
-    candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint &&
+    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
+      || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
+        && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
     candidate.fontFamily === reference.fontFamily &&
     candidate.fontSize === reference.fontSize &&
     candidate.bold === reference.bold &&

@@ -21,7 +21,10 @@ import {
   reservedNoteSeparatorRole,
 } from './reserved-note-separators.js';
 import {
+  isAcquiredNoteSeparatorStoryRuns,
+  isNoteSeparatorMarkerRun,
   isSelectedNoteSeparatorInstance,
+  selectedContinuationNoticeSource,
   selectedNoteSeparatorSource,
 } from './selected-note-separators.js';
 import {
@@ -132,6 +135,10 @@ export interface LayoutSourceStoreInput {
   readonly paintDescriptors: readonly PaintResourceDescriptor[];
   readonly hasPaginationFields: boolean;
   readonly requiresDomVerticalGlyphLayout: boolean;
+  /** Whether any text names a §17.3.2.20 run language (run-language-
+   * capability.ts). False: no run language is ever judged, so the text
+   * service keeps the measurer identity and work of untagged text. */
+  readonly carriesRunLanguage?: boolean;
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -195,7 +202,8 @@ function validateReservedNoteSeparatorRoles(
 ): void {
   const settings = input.noteLayoutSettings;
   if (settings?.reservedSeparators !== undefined || settings?.footnoteSeparatorParagraphs !== undefined
-    || settings?.endnoteSeparatorParagraphs !== undefined) {
+    || settings?.endnoteSeparatorParagraphs !== undefined
+    || settings?.footnoteContinuationNoticeParagraphs !== undefined) {
     throw new TypeError('Note separator wire must be normalized before sealing');
   }
   const defined = new Set<string>();
@@ -212,18 +220,41 @@ function validateReservedNoteSeparatorRoles(
         ? role === 'separator' ? settings?.endnoteSeparator : settings?.endnoteContinuationSeparator
         : role === 'separator' ? settings?.footnoteSeparator : settings?.footnoteContinuationSeparator;
       const root = selectedNoteSeparatorSource(role, [], kind);
+      const count = definition?.paragraphCount;
+      const markerIndex = definition?.paragraph.path[0];
       if (!definition || definition.role !== role || sourceKey(definition.root) !== sourceKey(root)
-        || sourceKey(definition.paragraph) !== sourceKey({ ...root, path: [0] })
+        || !Number.isSafeInteger(count) || count! < 1 || definition.paragraph.path.length !== 1
+        || !Number.isSafeInteger(markerIndex) || markerIndex! < 0 || markerIndex! >= count!
+        || sourceKey(definition.paragraph) !== sourceKey({ ...root, path: [markerIndex!] })
         || (mode !== 'short' && mode !== 'full' && mode !== 'none')) {
         throw new TypeError(`Invalid note separator story definition: ${kind}:${role}`);
       }
       defined.add(sourceKey(root));
       const story = blocks.storyRoot(root);
       const paragraph = blocks.resolve(definition.paragraph);
-      if (story.length !== 1 || story[0] !== paragraph || paragraph.type !== 'paragraph'
-        || paragraph.runs.length !== 0) {
+      if (story.length !== count || story[markerIndex!] !== paragraph
+        || story.some((block) => block.type !== 'paragraph' || !isAcquiredNoteSeparatorStoryRuns(block.runs))
+        || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
         throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
       }
+    }
+  }
+  const notice = settings?.footnoteContinuationNotice;
+  if (notice) {
+    if (settings?.reservedSeparatorRoles?.footnote) {
+      throw new TypeError('Native and DOCX footnote continuation notices cannot both be sealed');
+    }
+    const root = selectedContinuationNoticeSource();
+    const count = notice.paragraphCount;
+    if (notice.role !== 'continuationNotice' || sourceKey(notice.root) !== sourceKey(root)
+      || !Number.isSafeInteger(count) || count < 1 || notice.paragraph.hidden !== false || notice.rule !== undefined
+      || sourceKey(notice.paragraph.source) !== sourceKey(selectedContinuationNoticeSource([0]))) {
+      throw new TypeError('Invalid footnote continuation notice definition');
+    }
+    defined.add(sourceKey(root));
+    const story = blocks.storyRoot(root);
+    if (story.length !== count || story.some((block) => block.type !== 'paragraph')) {
+      throw new TypeError(`Footnote continuation notice paragraph mismatch: ${sourceKey(root)}`);
     }
   }
   for (const kind of ['footnote', 'endnote'] as const) {
@@ -643,6 +674,7 @@ function sealLayoutSourceStoreWithBody(
     imageMetadata: input.imageMetadata,
     hasPaginationFields: input.hasPaginationFields,
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
+    ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),

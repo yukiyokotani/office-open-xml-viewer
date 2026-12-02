@@ -68,8 +68,8 @@ export type PptxWorkerRequest =
        *  region, and dropping it silently preloads the `jp` default while the
        *  renderer paints the resolved one. */
       cjkFallback: import('@silurus/ooxml-core').CjkLang;
-      /** Main thread's host locale for number symbols (core `adoptHostLocale`). */
-      hostLocale?: string;
+      /** Regional format snapshotted by the loader. */
+      regionalFormat: string;
       /** Font sources are configured: the parse worker's preflight also
        * collects the font-source demand facts and scalars, with the
        * collector imported from this absolute sidecar URL (`''`: none
@@ -133,8 +133,8 @@ export type RenderWorkerRequest =
        * `useGoogleFonts`. */
       fonts?: readonly import('@silurus/ooxml-core/internal/font-sources').FontSourceDescriptor[];
       cjkFallback?: import('@silurus/ooxml-core').CjkLang;
-      /** Main thread's host locale for number symbols (core `adoptHostLocale`). */
-      hostLocale?: string;
+      /** Regional format snapshotted by the loader. */
+      regionalFormat: string;
       renderers?: WorkerRendererDescriptors;
       progressiveLayout?: boolean;
     }
@@ -174,6 +174,12 @@ export type RenderWorkerRequest =
       id: number;
       slideIndex: number;
       elementIds: readonly string[];
+    }
+  | {
+      kind: 'collectElements';
+      id: number;
+      slideIndex: number;
+      options: Pick<PptxElementContextOptions, 'maxTextCharacters'>;
     };
 
 export type RenderWorkerResponse =
@@ -208,4 +214,5 @@ export type RenderWorkerResponse =
     }
   | { kind: 'runsCollected'; id: number; runs: PptxTextRunInfo[] }
   | { kind: 'elementHit'; id: number; context: PptxElementContext | null }
-  | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] };
+  | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] }
+  | { kind: 'elementsCollected'; id: number; contexts: PptxElementContext[] };

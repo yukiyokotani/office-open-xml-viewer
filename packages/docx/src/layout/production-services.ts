@@ -1,5 +1,6 @@
 import { acquireCanvasGlyphContours } from '../native-glyph-contours.js';
-import { type CjkLang } from '@silurus/ooxml-core';
+import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
+import { type CjkLang, preloadClassicChartRenderer } from '@silurus/ooxml-core';
 import {
   fontFamilyKey,
   type FontSubstitution,
@@ -8,6 +9,7 @@ import {
   activeFontSet,
   canvasFontString,
   createSymbolFaceOracle,
+  createNamedFamilyOracle,
   fontFaceWeightCovers,
 } from '@silurus/ooxml-core';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
@@ -68,6 +70,8 @@ export interface ProductionLayoutServiceOptions {
   /** The 2D context behind {@link measureContext}: symbol-face colour probes
    * draw on a scratch canvas of its realm (core symbol-face.ts). */
   readonly symbolProbeOwner?: unknown;
+  /** Run-language oracle built on the measuring context by the caller. */
+  readonly namedFamilyOracle?: import('@silurus/ooxml-core').NamedFamilyOracle;
   /** The canvas factory of the measuring/painting backend, for those
    * probes (a Node session's canvas factory). */
   readonly symbolProbeCanvas?: import('@silurus/ooxml-core').SymbolProbeCanvasFactory;
@@ -331,6 +335,12 @@ export function createProductionTextLayoutService(
   const supportsDirectedContext = context !== null
     && ['ltr', 'rtl', 'inherit'].includes(context.direction ?? '')
     && ['start', 'end', 'left', 'right', 'center'].includes(context.textAlign ?? '');
+  // Only a document that names a run language ever judges one; any other
+  // keeps the untagged measurer identity and does no capability work.
+  const namedFamilyOracle = context && source.carriesRunLanguage !== false
+    ? options.namedFamilyOracle
+      ?? createNamedFamilyOracle(options.symbolProbeOwner ?? context, options.symbolProbeCanvas)
+    : undefined;
   const measure = (request: Readonly<GlyphMeasureRequest>) => {
     if (!context) return {
       advancePt: [...request.text].length * request.fontSizePt * 0.5,
@@ -338,10 +348,12 @@ export function createProductionTextLayoutService(
       descentPt: request.fontSizePt * 0.2,
     };
     const previousFont = context.font;
+    const savedFont = context.saveFont?.();
     const previousLetterSpacing = context.letterSpacing;
     const previousKerning = context.fontKerning;
     const previousDirection = request.baseDirection !== undefined ? context.direction : undefined;
     const previousTextAlign = request.baseDirection !== undefined ? context.textAlign : undefined;
+    let previousLang: string | undefined;
     try {
       if (request.baseDirection !== undefined) {
         context.direction = request.baseDirection;
@@ -358,6 +370,13 @@ export function createProductionTextLayoutService(
         request.weight,
         request.style,
       );
+      // The route's language is part of what it measures (CanvasFontRoute.lang).
+      // It is selected after the font: assigning the font settles the
+      // reference-em plan (core reference-advances.ts) in the context's
+      // ambient state, a per-font decision no run language changes.
+      if (request.fontRoute.lang !== undefined) {
+        previousLang = selectCanvasLanguage(context, request.fontRoute.lang);
+      }
       context.letterSpacing = `${request.letterSpacingPt}px`;
       if (request.kerning != null) context.fontKerning = request.kerning ? 'normal' : 'none';
       const metrics = context.measureText(request.text);
@@ -391,7 +410,11 @@ export function createProductionTextLayoutService(
         context.direction = previousDirection;
         context.textAlign = previousTextAlign;
       }
-      context.font = previousFont;
+      // The ambient language first, so a restore that plans (a plain `font`
+      // assignment, on contexts without restoreFont) plans in it too.
+      if (previousLang !== undefined) restoreCanvasLanguage(context, previousLang);
+      if (savedFont !== undefined && context.restoreFont) context.restoreFont(savedFont);
+      else context.font = previousFont;
       context.letterSpacing = previousLetterSpacing;
       if (request.kerning != null) context.fontKerning = previousKerning;
     }
@@ -502,9 +525,21 @@ export function createProductionTextLayoutService(
       // fingerprint, independently of source occurrence or cache history.
       // v6/v3: a shorthand the context grid-fits at its own size is measured
       // at the reference em (core reference-advances.ts).
-      fingerprint: supportsDirectedContext ? 'canvas-projectable-directed-prefix-text-metrics-v6'
-        : context ? 'canvas-text-metrics-v3' : 'deterministic-text-metrics-v1',
-      ...(context ? { sameGlyphRaster, ownsGlyphs } : {}),
+      // +named-family-lang: run languages reach Canvas (named-family text, in
+      // a font set that can prove it); untagged documents keep the identity.
+      fingerprint: (supportsDirectedContext ? 'canvas-projectable-directed-prefix-text-metrics-v6'
+        : context ? 'canvas-text-metrics-v3' : 'deterministic-text-metrics-v1')
+        + (namedFamilyOracle?.available ? '+named-family-lang' : ''),
+      ...(context ? {
+        sameGlyphRaster,
+        ownsGlyphs,
+      } : {}),
+      ...(namedFamilyOracle ? {
+        // Judged in the font set of the canvas that measures and paints (the
+        // symbol oracle's owner); results live with this service's snapshot.
+        namedFamiliesDraw: (request: Readonly<import('./text.js').NamedFamilyDrawRequest>) =>
+          namedFamilyOracle!.draws(request.fontRoute.familyList, request.weight, request.style, request.text),
+      } : {}),
       measure,
       ...(supportsDirectedContext ? { measureDirected: measure, supportsDirectedAuxiliaries: true as const } : {}),
     },
@@ -558,6 +593,12 @@ export function createProductionLayoutServices(
     services,
     source.paintResources,
   );
+  // The document's charts are known now, before layout: start loading the
+  // lazily loaded chart renderer so the first page that paints one does not
+  // wait for it (core classic-chart-runtime).
+  if (source.paintResources.descriptors.some((descriptor) => descriptor.kind === 'chart')) {
+    preloadClassicChartRenderer();
+  }
   attachVerticalGlyphMeasurementService(services, options.verticalGlyphMeasurement);
   return services;
 }

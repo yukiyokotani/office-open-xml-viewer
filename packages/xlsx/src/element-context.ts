@@ -2,6 +2,7 @@ import {
   boundedChartContextText,
   MAX_CHART_CONTEXT_TEXT_CHARACTERS,
 } from '@silurus/ooxml-core/internal/chart-context';
+import { CONNECTOR_PRESETS, createAuxCanvas } from '@silurus/ooxml-core';
 import type {
   ChartAnchor,
   ImageAnchor,
@@ -14,6 +15,7 @@ import {
   HEADER_H,
   HEADER_W,
   getGridGeometryForWorksheet,
+  hitSpreadsheetShapeStroke,
   sheetAnchoredRectX,
 } from './renderer.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';
@@ -68,13 +70,16 @@ export interface XlsxElementOutlineProjection {
   readonly rotation: number;
 }
 
-function anchoredCanvasRect(anchor: CellAnchorLike, context: AnchoredRectContext): CanvasRect | null {
+function anchoredCanvasRect(
+  anchor: CellAnchorLike, context: AnchoredRectContext, allowLine = false,
+): CanvasRect | null {
   // Same resolver as paint and culling, so hit/outline match the painted rect.
   const sheet = resolveWorksheetAnchorRect(
     context.worksheet, anchor, context.colAxis, context.rowAxis, context.scale,
   );
   const { width, height } = sheet;
-  if (width <= 0 || height <= 0) return null;
+  if (!(width >= 0 && height >= 0 && (width > 0 || height > 0))) return null;
+  if (!allowLine && (width === 0 || height === 0)) return null;
   const scrollOriginX = context.colAxis.offsetOf(context.startCol);
   const scrollOriginY = context.rowAxis.offsetOf(context.startRow);
   const logicalX = context.scrollAreaX + (sheet.x - scrollOriginX) - context.scrollOffsetX;
@@ -163,7 +168,7 @@ export function projectXlsxElementContext(
     anchor = (worksheet.shapeGroups ?? [])[context.elementIndex];
   }
   if (!anchor) return null;
-  let rect = anchoredCanvasRect(anchor, geometry);
+  let rect = anchoredCanvasRect(anchor, geometry, context.elementType === 'shape');
   if (!rect || !intersectsClip(rect, geometry)) return null;
   if (context.elementType === 'shape') {
     const group = (worksheet.shapeGroups ?? [])[context.elementIndex];
@@ -289,28 +294,7 @@ function hitChart(
   return null;
 }
 
-function inverseShapePoint(
-  point: Readonly<{ x: number; y: number }>,
-  rect: CanvasRect,
-  shape: ShapeInfo,
-): Readonly<{ x: number; y: number }> {
-  const shapeRect = {
-    x: rect.x + shape.x * rect.width,
-    y: rect.y + shape.y * rect.height,
-    width: shape.w * rect.width,
-    height: shape.h * rect.height,
-  };
-  const cx = shapeRect.x + shapeRect.width / 2;
-  const cy = shapeRect.y + shapeRect.height / 2;
-  const radians = (-shape.rot * Math.PI) / 180;
-  const dx = point.x - cx;
-  const dy = point.y - cy;
-  let x = cx + Math.cos(radians) * dx - Math.sin(radians) * dy;
-  let y = cy + Math.sin(radians) * dx + Math.cos(radians) * dy;
-  if (shape.flipH) x = 2 * cx - x;
-  if (shape.flipV) y = 2 * cy - y;
-  return { x, y };
-}
+let strokeHitContext: CanvasRenderingContext2D | undefined;
 
 function hitShape(
   worksheet: Worksheet,
@@ -322,18 +306,30 @@ function hitShape(
   const groups = worksheet.shapeGroups ?? [];
   for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex--) {
     const anchor: ShapeAnchor = groups[groupIndex];
-    const rect = anchoredCanvasRect(anchor, context);
+    const rect = anchoredCanvasRect(anchor, context, true);
     if (!rect || !intersectsClip(rect, context)) continue;
     for (let shapeIndex = anchor.shapes.length - 1; shapeIndex >= 0; shapeIndex--) {
       const shape = anchor.shapes[shapeIndex];
-      const local = inverseShapePoint(point, rect, shape);
       const shapeRect = {
         x: rect.x + shape.x * rect.width,
         y: rect.y + shape.y * rect.height,
         width: shape.w * rect.width,
         height: shape.h * rect.height,
       };
-      if (!pointInRect(local, shapeRect)) continue;
+      const local = inverseImageTransformPoint(point, shapeRect, shape.rot, shape.flipH, shape.flipV);
+      const geom = shape.geom;
+      const name = geom.type === 'preset' ? geom.name.toLowerCase() : '';
+      if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') {
+        if (!shape.strokeColor || !(shape.strokeWidth > 0)) continue;
+        strokeHitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
+        const hit = strokeHitContext
+          ? hitSpreadsheetShapeStroke(
+            strokeHitContext, shape, shapeRect.width, shapeRect.height, context.scale,
+            local.x - shapeRect.x, local.y - shapeRect.y,
+          )
+          : pointInRect(local, shapeRect);
+        if (!hit) continue;
+      } else if (rect.width === 0 || rect.height === 0 || !pointInRect(local, shapeRect)) continue;
       const bounded = shapeText(shape, maxTextCharacters);
       return {
         ...baseContext(

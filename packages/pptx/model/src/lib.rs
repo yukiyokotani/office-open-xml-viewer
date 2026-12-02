@@ -314,9 +314,17 @@ pub struct TableElement {
 /// line keeps its line box and may take the resolved font's design box.
 ///
 /// Cells whose text is not effectively horizontal (rotated, stacked or
-/// unknown `vert`), warped (`prstTxWarp` other than textNoShape), set in
-/// several columns (`numCol` > 1) or holding an equation object follow
-/// `FixedUnlessSlack` in every table, and shrink-to-fit cells never grow a row.
+/// unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
+/// holding an equation object follow `FixedUnlessSlack` in every table,
+/// and shrink-to-fit cells never grow a row. PowerPoint ignores
+/// `numCol` in a table cell: a cell set in several columns is sized and
+/// painted as one column at its full width (public corpus pptx-021
+/// slide 8 and a PowerPoint for Mac control). That column layout follows
+/// source admission, not the row rule: it applies to this package's PPTX
+/// parser input, `fixedUnlessSlack` tables included, while a model from
+/// any other source keeps its cells' columns under either rule, and a cell
+/// that keeps more than one column follows `FixedUnlessSlack` for row
+/// sizing in every table.
 ///
 /// Precedence: a model source option may set a rule for every table of its
 /// slides (the `odp` option sets `FixedUnlessSlack`). That rule wins over the
@@ -1299,12 +1307,10 @@ pub struct Paragraph {
     pub def_bold: Option<bool>,
     pub def_italic: Option<bool>,
     pub def_font_family: Option<String>,
-    /// Tab stops from pPr > tabLst
+    /// Stops from the nearest authored tabLst in the paragraph's style cascade.
     pub tab_stops: Vec<TabStop>,
-    /// `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — default tab interval in EMU.
-    /// A `\t` with no reachable explicit stop advances to the next multiple of
-    /// this grid (issue #1006). None when the paragraph carried no explicit
-    /// value; the renderer then applies PowerPoint's 1-inch (914400 EMU) default.
+    /// Resolved defTabSz (ECMA-376 §21.1.2.2.7), in EMU. Zero disables the
+    /// grid. None uses PowerPoint's 1-inch (914400 EMU) default.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     pub def_tab_sz: Option<i64>,

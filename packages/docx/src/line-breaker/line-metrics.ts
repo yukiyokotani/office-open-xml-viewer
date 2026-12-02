@@ -1,11 +1,11 @@
 import type { LineSpacing } from '../types';
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
-import { measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
+import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
 import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
-import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordGridAtLeastLineHeightPx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, WORD_EMPTY_MARK_ASCII_FACE } from '../layout/line-compatibility.js';
+import { referenceFontFormatOf, referenceFontLineMetrics } from '../reference-font-line-metrics.js';
+import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordGridAtLeastLineHeightPx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
 import { buildFont, getDefaultFontFamily, getDefaultFontSize } from './font-routes.js';
@@ -145,7 +145,7 @@ export function lineBoxHeight(
     // dropping the admitted design minimum: ruby may add cells, never remove
     // cells that the same line without its annotation would occupy.
     const requiredHeight = hasRuby ? Math.max(glyphNatural, cellCountHeight) : cellCountHeight;
-    return docGridLineCells(requiredHeight, pitchPx) * pitchPx;
+    return gridCellsExtent(docGridLineCells(requiredHeight, pitchPx), pitchPx);
   };
   const inheritedOnly = ls !== null && ls.explicit !== true;
   if (!ls) {
@@ -274,7 +274,9 @@ export function nativeCanvasLineRatio(
     cache = new Map();
     ownerCaches.set(cacheOwner, cache);
   }
-  const key = JSON.stringify([route.fingerprint, family, weight, style, probe]);
+  // A font box belongs to the faces, whatever language the route shapes in.
+  const key = JSON.stringify([route.lang === undefined ? route.fingerprint : canvasFontRouteFaces(route).fingerprint,
+    family, weight, style, probe]);
   if (cache.has(key)) return cache.get(key) ?? null;
   const small = measureResolvedCanvasFontBoxRatio(context, family, {
     text: probe, emPx: NATIVE_BOX_PROBE_SMALL_EM, weight, style,
@@ -340,6 +342,9 @@ export function paragraphMarkLineMetrics(
   // stand-in for a non-empty line (a drop-cap anchor paragraph, an inline
   // object's outer run) and keeps the established hint/document-script routing.
   emptyMark = false,
+  // WORD_VERTICAL_LINE_CENTRED_BOX: the mark line of an upright vertical
+  // section is centred and one vertical single line high.
+  verticalLine = false,
 ): MarkLineMetrics {
   const effectiveMarkShapeInput = markShapeInput;
   // WORD_EMPTY_MARK_ASCII_FACE (`emptyMark` only): §17.3.2.26 selects a font
@@ -381,7 +386,7 @@ export function paragraphMarkLineMetrics(
     const bold = markWeight >= 600;
     const italic = markStyle === 'italic';
     const ascii = effectiveMarkShapeInput?.fonts.ascii ?? para.defaultFontFamily ?? authoredFamily;
-    const shaped = textLayoutService.shape({
+    const shapeRequest: { -readonly [K in keyof Parameters<TextLayoutService['shape']>[0]]: Parameters<TextLayoutService['shape']>[0][K] } = {
       text: markProbe,
       fontSizePt: fs * scale,
       fonts: effectiveMarkShapeInput?.fonts ?? {
@@ -399,7 +404,20 @@ export function paragraphMarkLineMetrics(
       eastAsiaLanguage: effectiveMarkShapeInput?.eastAsiaLanguage,
       kerning: effectiveMarkShapeInput?.kerning,
       measure: true,
-    });
+    };
+    // Language facts ride the request only where the mark names them, so an
+    // untagged paragraph's request keeps its base shape.
+    if (effectiveMarkShapeInput?.language !== undefined) shapeRequest.language = effectiveMarkShapeInput.language;
+    if (effectiveMarkShapeInput?.complexScriptLanguage !== undefined) {
+      shapeRequest.complexScriptLanguage = effectiveMarkShapeInput.complexScriptLanguage;
+    }
+    if (effectiveMarkShapeInput?.canvasEastAsiaLanguage !== undefined) {
+      shapeRequest.canvasEastAsiaLanguage = effectiveMarkShapeInput.canvasEastAsiaLanguage;
+    }
+    if (effectiveMarkShapeInput?.scriptClassLanguage !== undefined) {
+      shapeRequest.scriptClassLanguage = effectiveMarkShapeInput.scriptClassLanguage;
+    }
+    const shaped = textLayoutService.shape(shapeRequest);
     const selectedFont = shaped.spans[0]?.font;
     // The paragraph mark has no visible run, but Canvas selects its probe
     // through the same CSS face tuple as text. Resolve against the complete
@@ -422,7 +440,7 @@ export function paragraphMarkLineMetrics(
         textLayoutService.fontMetrics ?? textLayoutService.localMetrics ?? {},
       ), selectedFont)
       ? authoredReferenceVerticalMetric(selectedFont, { text: textLayoutService, probe: markProbe },
-        projection)
+        projection, referenceFontFormatOf(textLayoutService))
       : undefined;
     if (naturalMetricAllowed && !resolvedLocalFont && !referenceMarkMetric
       && selectedFont?.source === 'native' && ctx) {
@@ -486,21 +504,47 @@ export function paragraphMarkLineMetrics(
     : routedEastAsian
       ? resolvedLocalFont?.lineHeightRatio ?? resolvedLocalFont?.eastAsianLineHeightRatio
       : resolvedLocalFont?.lineHeightRatio;
-  const designIntendedSingle = referenceMarkMetric
+  // WORD_VERTICAL_LINE_CENTRED_BOX: a vertical mark line is centred and one
+  // vertical single line high; its design height counts grid cells too.
+  const markFarEast = (referenceMarkMetric?.farEastCodePage ?? resolvedLocalFont?.farEastCodePage) === true
+    || (designSides == null && resourceRatio == null && markUsesEastAsianFace);
+  const verticalSingle = (horizontalPx: number) => verticalLine
+    ? wordVerticalSingleLinePx(horizontalPx, fs * scale, markFarEast, scale) : horizontalPx;
+  const horizontalDesignSingle = referenceMarkMetric
     ? referenceMarkMetric.lineHeightRatio * fs * scale
     : resourceRatio != null
       ? resourceRatio * fs * scale
       : 0;
+  const designIntendedSingle = horizontalDesignSingle > 0 ? verticalSingle(horizontalDesignSingle) : 0;
   // A native Canvas box may set the ordinary automatic-line floor, but it
   // cannot establish the Word Far-East design height used to count grid cells.
   // Keep an untabled mark on the same 1.3em grid fallback as visible text.
-  const intendedSingle = Math.max(designIntendedSingle, (nativeMarkRatio ?? 0) * fs * scale);
+  const intendedSingle = Math.max(designIntendedSingle,
+    nativeMarkRatio == null ? 0 : verticalSingle(nativeMarkRatio * fs * scale));
+  if (verticalLine) {
+    const half = verticalSingle(asc + desc) / 2;
+    asc = half;
+    desc = half;
+  }
   const gridCountSingle = eastAsian
     ? Math.max(
         eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
         minimumAscentPx > 0 ? asc + desc : 0,
       )
     : undefined;
+  // WORD_EMPTY_MARK_DESIGN_GRID_CELLS: off the East Asian grid path an empty
+  // mark counts whole cells from its face's admitted design single line, of
+  // either code-page class. A Canvas-only box keeps the one-cell floor.
+  void WORD_EMPTY_MARK_DESIGN_GRID_CELLS;
+  // The controls are automatic single lines (authored or omitted spacing);
+  // atLeast minima and other multiples keep their own grid allocation.
+  const singleSpacing = effectiveLineSpacing == null
+    || (effectiveLineSpacing.rule === 'auto' && effectiveLineSpacing.value === 1)
+    || wordDegenerateLineSpacingIsSingle(effectiveLineSpacing.rule, effectiveLineSpacing.value);
+  // Word line boxes only: another producer's grid lines keep their own boxes.
+  const wordLineBoxes = referenceFontFormatOf(textLayoutService) === 'docx';
+  const markGridCountSingle = emptyMark && wordLineBoxes && singleSpacing && !eastAsian
+    && minimumAscentPx <= 0 ? designIntendedSingle : 0;
   const ordinaryAdvancePx = lineBoxHeight(
     effectiveLineSpacing,
     asc,
@@ -511,6 +555,10 @@ export function paragraphMarkLineMetrics(
     intendedSingle,
     eastAsian,
     gridCountSingle,
+    undefined,
+    undefined,
+    0,
+    markGridCountSingle,
   );
   const gridAllocationActive = useFeLayout && eastAsian && isGridLineRule(grid);
   const allocatedGridAdvancePx = gridAllocationActive

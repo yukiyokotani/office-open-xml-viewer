@@ -43,47 +43,6 @@ export function centeredLeaderGlyphOrigins(
   }));
 }
 
-export interface RubyGuideSpanInput extends Omit<RetainedGlyphPaintOperation, 'origin'> {
-  readonly offsetPt: number;
-}
-
-export function rubyPaintOperations(input: Readonly<{
-  baseOrigin: PointPt;
-  baseAdvancePt: number;
-  guideAdvancePt: number;
-  raisePt?: number;
-  /** Used only for the specification-independent touching-ink fallback. */
-  baseInkTopPt?: number;
-  guideInkBottomFromBaselinePt?: number;
-  spans: readonly RubyGuideSpanInput[];
-}>): readonly RetainedGlyphPaintOperation[] {
-  let baselinePt: number;
-  if (input.raisePt !== undefined) {
-    baselinePt = input.baseOrigin.yPt - input.raisePt;
-  } else if (
-    input.baseInkTopPt !== undefined
-    && input.guideInkBottomFromBaselinePt !== undefined
-  ) {
-    baselinePt = input.baseInkTopPt - input.guideInkBottomFromBaselinePt;
-  } else {
-    throw new Error(
-      'Ruby geometry requires authored w:hpsRaise or retained base/guide ink bounds',
-    );
-  }
-  const startXPt = input.baseOrigin.xPt
-    + (input.baseAdvancePt - input.guideAdvancePt) / 2;
-  return input.spans.map((span) => ({
-    text: span.text,
-    origin: { xPt: startXPt + span.offsetPt, yPt: baselinePt },
-    fontRoute: span.fontRoute,
-    fontSizePt: span.fontSizePt,
-    fontWeight: span.fontWeight,
-    fontStyle: span.fontStyle,
-    color: span.color,
-    ...(span.kerning ? { kerning: span.kerning } : {}),
-  }));
-}
-
 type RetainedInkMetric = Pick<GlyphMeasurement, 'ascentPt' | 'descentPt' | 'inkBounds'>;
 
 function inkTop(metric: RetainedInkMetric): number {
@@ -287,8 +246,11 @@ export function retainedEmphasisGlyphs(input: Readonly<{
     const cluster = input.clusters.find((candidate) =>
       candidate.range.start === ink.range.start && candidate.range.end === ink.range.end);
     if (!cluster) throw new Error('Retained emphasis cluster ink does not match shaped cluster geometry');
-    const baseLeftPt = input.origin.xPt + cluster.offset.xPt + ink.ink.xMinPt * input.scaleX;
-    const baseRightPt = input.origin.xPt + cluster.offset.xPt + ink.ink.xMaxPt * input.scaleX;
+    // The ink is measured from the cluster's pen, which a cluster that is a
+    // whole grid cell keeps inside its advance (glyphOffsetPt).
+    const penPt = input.origin.xPt + cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
+    const baseLeftPt = penPt + ink.ink.xMinPt * input.scaleX;
+    const baseRightPt = penPt + ink.ink.xMaxPt * input.scaleX;
     const markOriginXPt = (baseLeftPt + baseRightPt) / 2
       - (input.mark.inkBounds.xMinPt + input.mark.inkBounds.xMaxPt) / 2;
     const above = input.authored !== 'underDot';

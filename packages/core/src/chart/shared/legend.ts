@@ -638,7 +638,7 @@ export function buildLegendEntries(
         ? pieSliceColor(i, first, pieVaryColors, 0)
         : legendEntryColor(chartType, series, i, varyByPoint, pieVaryColors);
       return {
-        label: cats[i] == null ? `Item ${i + 1}` : localizedCategoryText(cats[i].toString(), catsNumeric),
+        label: cats[i] == null ? `Item ${i + 1}` : localizedCategoryText(cats[i].toString(), catsNumeric, chart?.regionalFormat),
         color: resolvedFill?.fillType === 'solid'
           ? (resolvedFill.color.startsWith('#') ? resolvedFill.color : `#${resolvedFill.color}`)
           : legacyColor,

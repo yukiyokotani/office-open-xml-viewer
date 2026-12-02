@@ -1,4 +1,5 @@
 import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
   computeUniformVisibleWindow,
@@ -28,7 +29,7 @@ import { CommentOverlayController } from '@silurus/ooxml-core/internal/comment-o
 import { elementContextAtRender, PptxPresentation, type LoadOptions } from './presentation';
 import { renderExtentsOf } from './table-hit-extents';
 import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
-import type { PptxTextRunInfo } from './renderer';
+import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
@@ -250,6 +251,10 @@ export class PptxScrollViewer implements ZoomableViewer {
     textSelection: () => this._opts.enableTextSelection === true,
     findActive: () => this._findActive,
     mediaEnabled: () => this._opts.enableMediaPlayback === true,
+    renderStatic: (slide, slot) => {
+      slot.renderedSlide = -1;
+      void this._renderSlot(slide, slot);
+    },
     mediaRange: () => this._mediaRange(),
     rangeContains: (range, slide) => this._rangeContains(range, slide),
     dim: (slide) => this._dimFor(slide),
@@ -350,9 +355,10 @@ export class PptxScrollViewer implements ZoomableViewer {
     owner: () => this._presentationOwner,
     acquire: (source) => PptxPresentation.load(source, {
       password: this._opts.password,
-      useGoogleFonts: this._opts.useGoogleFonts,
+      ...removedUseGoogleFonts(this._opts),
       fonts: this._opts.fonts,
       cjkFallback: this._opts.cjkFallback,
+      regionalFormat: this._opts.regionalFormat,
       maxZipEntryBytes: this._opts.maxZipEntryBytes,
       resourceLimits: this._opts.resourceLimits,
       debug: this._opts.debug,
@@ -1016,6 +1022,7 @@ export class PptxScrollViewer implements ZoomableViewer {
 
   private _resetSlot(_idx: number, slot: SlideSlot): void {
     slot.renderGeneration++;
+    invalidatePptxRenderTarget(slot.canvas);
     // Invalidate pending presentSlide() calls before releasing the current
     // handle. A pending handle destroys itself when it resolves and observes the
     // changed generation.

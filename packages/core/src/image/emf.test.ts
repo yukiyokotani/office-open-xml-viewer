@@ -1878,12 +1878,13 @@ describe('playEmf — clip rectangles and regions', () => {
 
   it('scopes clips to SAVEDC/RESTOREDC and balances every canvas save', () => {
     const m = run([record(EMR.SAVEDC, () => {}), rect(INTERSECTCLIPRECT, 10, 10, 50, 50), record(EMR.RESTOREDC, (w) => w.i32(-1))]);
-    const saves = m.calls.filter((c) => c.op === 'save').length;
-    expect(saves).toBe(2);
-    expect(m.calls.filter((c) => c.op === 'restore').length).toBe(saves);
-    // An unmatched SAVEDC is also unwound at the end of playback.
+    const ops = m.calls.map((c) => c.op);
+    // RESTOREDC rebuilds the canvas clip from the base save: no clip remains.
+    expect(ops.slice(ops.lastIndexOf('clip'))).toEqual(['clip', 'restore', 'save', 'restore']);
+    expect(ops.filter((o) => o === 'restore').length).toBe(ops.filter((o) => o === 'save').length);
+    // An unmatched SAVEDC leaves only the base save to unwind.
     const open = run([record(EMR.SAVEDC, () => {}), rect(INTERSECTCLIPRECT, 10, 10, 50, 50)]);
-    expect(open.calls.filter((c) => c.op === 'restore').length).toBe(2);
+    expect(open.calls.filter((c) => c.op === 'restore').length).toBe(1);
   });
 
   it('EXTSELECTCLIPRGN RGN_COPY with no region resets a clip set at the same level', () => {
@@ -1891,13 +1892,42 @@ describe('playEmf — clip rectangles and regions', () => {
     expect(m.calls.map((c) => c.op).slice(-4)).toEqual(['clip', 'restore', 'save', 'restore']);
   });
 
-  it('reports a reset that would have to drop a clip inherited from an outer level', () => {
+  it('resets a clip inherited from an outer level exactly, and RESTOREDC brings it back', () => {
     const reported: string[] = [];
-    run(
-      [rect(INTERSECTCLIPRECT, 10, 10, 50, 50), record(EMR.SAVEDC, () => {}), record(EXTSELECTCLIPRGN, (w) => w.u32(0).u32(5))],
+    const m = run(
+      [rect(INTERSECTCLIPRECT, 10, 10, 50, 50), record(EMR.SAVEDC, () => {}), record(EXTSELECTCLIPRGN, (w) => w.u32(0).u32(5)),
+        record(EMR.RESTOREDC, (w) => w.i32(-1))],
       (r) => reported.push(...r),
     );
-    expect(reported).toEqual(['EMR_EXTSELECTCLIPRGN (reset of an inherited clip)']);
+    expect(reported).toEqual([]);
+    const ops = m.calls.map((c) => c.op);
+    // clip, reset (restore+save, no clip), RESTOREDC (restore+save, clip again), end.
+    expect(ops.slice(ops.indexOf('clip'))).toEqual(['clip', 'restore', 'save', 'restore', 'save', 'beginPath', 'moveTo', 'lineTo', 'lineTo', 'lineTo', 'closePath', 'clip', 'restore']);
+  });
+
+  it('OFFSETCLIPRGN moves the clip region by a logical offset, also one inherited across SAVEDC', () => {
+    const OFFSETCLIPRGN = 26;
+    const reported: string[] = [];
+    const m = run(
+      [rect(INTERSECTCLIPRECT, 0, 0, 50, 50), record(EMR.SAVEDC, () => {}), record(OFFSETCLIPRGN, (w) => w.i32(50).i32(50)),
+        record(EMR.RESTOREDC, (w) => w.i32(-1))],
+      (r) => reported.push(...r),
+    );
+    expect(reported).toEqual([]);
+    const translates = m.calls.filter((c) => c.op === 'translate').map((c) => c.args);
+    expect(translates).toHaveLength(2);
+    expect(translates[0][0]).toBeGreaterThan(0);
+    expect(translates[0][1]).toBeGreaterThan(0);
+    expect(translates[1]).toEqual([-translates[0][0], -translates[0][1]]);
+    // RESTOREDC rebuilds the saved, unmoved clip: no translate after the offset clip.
+    const ops = m.calls.map((c) => c.op);
+    expect(ops.lastIndexOf('translate')).toBeLessThan(ops.lastIndexOf('clip'));
+    expect(m.calls.filter((c) => c.op === 'clip')).toHaveLength(3);
+  });
+
+  it('OFFSETCLIPRGN with no clip changes nothing', () => {
+    const m = run([record(26, (w) => w.i32(5).i32(5))]);
+    expect(m.calls.filter((c) => c.op === 'clip' || c.op === 'translate')).toHaveLength(0);
   });
 
   it('EXTSELECTCLIPRGN intersects device-unit region rectangles, and subtracts them for RGN_DIFF', () => {
@@ -1912,6 +1942,96 @@ describe('playEmf — clip rectangles and regions', () => {
     const reported: string[] = [];
     run([region(2, [[0, 0, 10, 10]])], (r) => reported.push(...r));
     expect(reported).toEqual(['EMR_EXTSELECTCLIPRGN (mode 2)']);
+  });
+
+  // Clip replay is budgeted: a canvas clip cannot be moved or popped region
+  // by region, so each rebuild re-traces the whole intersection.
+  describe('clip replay budget', () => {
+    const OFFSETCLIPRGN = 26;
+    const CLIP_BUDGET = 4 * (0x200000 + 0x10000);
+    /** A ctx that only counts the calls made on it. */
+    function countingCtx() {
+      const counter = { calls: 0 };
+      const props: Record<PropertyKey, unknown> = {};
+      const noop = () => {
+        counter.calls++;
+      };
+      const ctx = new Proxy(props, {
+        get: (t, k) => (k in t ? t[k] : noop),
+        set: (t, k, v) => {
+          t[k] = v;
+          return true;
+        },
+      });
+      return { ctx: ctx as unknown as CanvasRenderingContext2D, counter };
+    }
+    const regionRecord = (mode: number, rects: number) =>
+      record(EXTSELECTCLIPRGN, (w) => {
+        w.u32(32 + rects * 16).u32(mode);
+        w.u32(32).u32(1).u32(rects).u32(rects * 16).i32(0).i32(0).i32(100).i32(100);
+        for (let i = 0; i < rects; i++) w.i32(i % 100).i32(0).i32((i % 100) + 1).i32(100);
+      });
+    const play = (records: Uint8Array[]) => {
+      const m = countingCtx();
+      const file = concat(emfHeader(), ...records, record(EMR.EOF, () => {}));
+      const start = performance.now();
+      let error: unknown;
+      let ok: boolean | undefined;
+      try {
+        ok = playEmf(file, m.ctx, 100, 100);
+      } catch (e) {
+        error = e;
+      }
+      return { ok, error, calls: m.counter.calls, ms: performance.now() - start };
+    };
+
+    it('rejects a maximal region offset over and over, quickly', () => {
+      const offset = record(OFFSETCLIPRGN, (w) => w.i32(1).i32(1));
+      const r = play([regionRecord(1, 0x10000), ...Array.from({ length: 0x10000 }, () => offset)]);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-path-commands', limit: CLIP_BUDGET,
+      }));
+      expect(r.calls).toBeLessThanOrEqual(CLIP_BUDGET + 0x20000);
+      expect(r.ms).toBeLessThan(5000);
+    });
+
+    it('rejects SAVEDC / INTERSECTCLIPRECT / RESTOREDC over a deep clip instead of quadratic work', () => {
+      const n = 3000;
+      const intersect = rect(INTERSECTCLIPRECT, 0, 0, 100, 100);
+      const records = Array.from({ length: n }, () => intersect);
+      const save = record(EMR.SAVEDC, () => {});
+      const restore = record(EMR.RESTOREDC, (w) => w.i32(-1));
+      for (let i = 0; i < n; i++) records.push(save, intersect, restore);
+      const r = play(records);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-path-commands', limit: CLIP_BUDGET,
+      }));
+      expect(r.calls).toBeLessThanOrEqual(CLIP_BUDGET + 0x20000);
+      expect(r.ms).toBeLessThan(5000);
+    });
+
+    it('caps the number of regions in the clip intersection', () => {
+      const r = play([regionRecord(4, 0x10000), regionRecord(4, 0x10000), rect(INTERSECTCLIPRECT, 0, 0, 50, 50)]);
+      expect(r.error).toEqual(expect.objectContaining({
+        code: 'ooxml-decoded-image-limit', metric: 'metafile-record-polygons', limit: 0x20000, observed: 0x20001,
+      }));
+    });
+
+    it('plays an ordinary clip-heavy metafile within the budget', () => {
+      // BLACK_BRUSH, so each polygon paints.
+      const records: Uint8Array[] = [record(EMR.SELECTOBJECT, (w) => w.u32(0x80000004)), regionRecord(1, 1000)];
+      for (let i = 0; i < 200; i++) {
+        records.push(
+          record(EMR.SAVEDC, () => {}), rect(INTERSECTCLIPRECT, i % 50, 0, 100, 100),
+          record(OFFSETCLIPRGN, (w) => w.i32(1).i32(0)),
+          record(EMR.POLYGON16, (w) => w.i32(0).i32(0).i32(10).i32(10).u32(3).i16(0).i16(0).i16(40).i16(0).i16(0).i16(40)),
+          record(EMR.RESTOREDC, (w) => w.i32(-1)),
+        );
+      }
+      const r = play(records);
+      expect(r.error).toBeUndefined();
+      expect(r.ok).toBe(true);
+    });
   });
 });
 

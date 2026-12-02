@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTableColumnLayout, resolveTableColumnWidths } from './table-columns.js';
+import {
+  contentResolutionOneLineMaximums, resolveTableColumnLayout, resolveTableColumnWidths,
+  type ContentResolutionColumns,
+} from './table-columns.js';
 import type { TableColumnLayoutInput } from './types.js';
 
 function input(overrides: Partial<TableColumnLayoutInput> = {}): TableColumnLayoutInput {
@@ -326,5 +329,108 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
       ] }],
     }));
     expect(result).toEqual([80, 120]);
+  });
+});
+
+describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
+  // Two overlapping spans without preferred widths over dxa columns. Their
+  // one-line shares would bind the 390 pt ceiling, which is unmeasured, so
+  // the table keeps the resolution without them in either row order.
+  const dxa = (value: number) => ({ kind: 'dxa' as const, value });
+  const plain = (column: number) => ({ columnStart: column, columnSpan: 1,
+    preferredWidth: dxa([90, 72, 120][column]!),
+    minContentWidthPt: [90, 30, 120][column]!, maxContentWidthPt: [90, 30, 120][column]! });
+  const wide = { before: null, after: null, cells: [
+    { columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 60, maxContentWidthPt: 1200 }, plain(2)] };
+  const narrow = { before: null, after: null, cells: [
+    plain(0), { columnStart: 1, columnSpan: 2, preferredWidth: null, minContentWidthPt: 300, maxContentWidthPt: 300 }] };
+  const plainRow = { before: null, after: null, cells: [plain(0), plain(1), plain(2)] };
+  const solve = (rows: TableColumnLayoutInput['rows'], oneLine: boolean) => resolveTableColumnWidths(input({
+    layout: 'autofit', availableWidthPt: 390, gridWidthsPt: [90, 72, 120], rows: [plainRow, ...rows],
+    contentResolution: true, contentResolutionCeilingEstablished: true, contentResolutionSpanOneLine: oneLine,
+  }));
+
+  it('keeps the resolution without the share when it would bind, in either row order', () => {
+    const without = solve([wide, narrow], false);
+    for (const rows of [[wide, narrow], [narrow, wide]]) {
+      solve(rows, true).forEach((width, column) => expect(width).toBeCloseTo(without[column]!, 8));
+    }
+    expect(without[0]).toBeCloseTo(90, 8);
+    expect(without[1]! + without[2]!).toBeCloseTo(300, 8);
+  });
+
+  // A table that cannot use the share does no work for it: the second
+  // resolution runs only when this returns grown maxima.
+  it('asks for no second resolution where no span can use the share', () => {
+    const columns = (spans: ContentResolutionColumns['spans'], protectedColumns = false): ContentResolutionColumns => ({
+      kinds: ['dxa', 'dxa'], minimums: [10, 10], maximums: [50, 50], fractions: [0, 0], insets: [1, 1],
+      protectedColumns, spans });
+    const heading = { columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 200 };
+    const eligible = input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true });
+    expect(contentResolutionOneLineMaximums(eligible, columns([heading]))).toEqual([100, 100]);
+    expect(contentResolutionOneLineMaximums(eligible, columns([]))).toBeNull();
+    expect(contentResolutionOneLineMaximums(eligible, columns([heading], true))).toBeNull();
+    expect(contentResolutionOneLineMaximums({ ...eligible, tablePreferredWidthPt: 300 }, columns([heading]))).toBeNull();
+    expect(contentResolutionOneLineMaximums({ ...eligible, contentResolutionSpanOneLine: false }, columns([heading]))).toBeNull();
+    expect(contentResolutionOneLineMaximums(eligible, columns([{ ...heading, maxContentWidthPt: 90 }]))).toBeNull();
+  });
+
+  it('grows no column by less than the solver tolerance', () => {
+    const columns: ContentResolutionColumns = {
+      kinds: ['dxa', 'dxa'], minimums: [10, 10], maximums: [50, 50], fractions: [0, 0], insets: [1, 1],
+      protectedColumns: false,
+      spans: [{ columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 100 + 1.5e-9 }] };
+    expect(contentResolutionOneLineMaximums(
+      input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true }), columns)).toBeNull();
+  });
+
+  it('screens spans that cannot use the share without scanning their columns', () => {
+    // 60 columns, every other one without a width, under 1,500 spans that
+    // grow nothing: the column kinds and maxima are read a fixed number of
+    // times per table, not once per covered column of every span.
+    let reads = 0;
+    const counted = <T,>(values: T[]): T[] => new Proxy(values, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const kinds = Array.from({ length: 60 }, (_, column) => (column % 2 === 0 ? 'dxa' as const : 'auto' as const));
+    const spans = Array.from({ length: 1500 }, (_, index) => ({
+      columnStart: index % 59, columnSpan: 2,
+      preferredWidth: index % 3 === 0 ? { kind: 'dxa' as const, value: 10 } : null,
+      minContentWidthPt: 1, maxContentWidthPt: 20,
+    }));
+    const columns: ContentResolutionColumns = {
+      kinds: counted(kinds), minimums: kinds.map(() => 10), maximums: counted(kinds.map(() => 50)),
+      fractions: kinds.map(() => 0), insets: kinds.map(() => 1), protectedColumns: false, spans };
+    expect(contentResolutionOneLineMaximums(
+      input({ layout: 'autofit', availableWidthPt: null, contentResolution: true, contentResolutionSpanOneLine: true }),
+      columns)).toBeNull();
+    expect(reads).toBeLessThanOrEqual(4 * 60);
+  });
+
+  it('stops at the first span whose share passes the ceiling', () => {
+    // 1,500 full-width spans of 700 pt over 60 dxa columns of 5 pt maxima
+    // under a 480 pt ceiling: the first span already passes it, so the
+    // maxima are read a bounded number of times, not once per covered
+    // column of every span.
+    let reads = 0;
+    const maximums = new Proxy(Array.from({ length: 60 }, () => 5), {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const columns: ContentResolutionColumns = {
+      kinds: Array.from({ length: 60 }, () => 'dxa' as const), minimums: Array.from({ length: 60 }, () => 1),
+      maximums, fractions: Array.from({ length: 60 }, () => 0), insets: Array.from({ length: 60 }, () => 1),
+      protectedColumns: false,
+      spans: Array.from({ length: 1500 }, () => ({
+        columnStart: 0, columnSpan: 60, preferredWidth: null, minContentWidthPt: 1, maxContentWidthPt: 700 })) };
+    expect(contentResolutionOneLineMaximums(input({
+      layout: 'autofit', availableWidthPt: 480, contentResolution: true, contentResolutionSpanOneLine: true,
+    }), columns)).toBeNull();
+    expect(reads).toBeLessThanOrEqual(5 * 60);
   });
 });

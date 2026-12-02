@@ -84,7 +84,7 @@ export type StoryKind =
   | 'endnote'
   | 'textbox';
 
-export type ContainerFrame = { readonly kind: 'tableCell' };
+export type ContainerFrame = { readonly kind: 'tableCell'; readonly nonHorizontalFlow?: true };
 
 /** Story and container are orthogonal. `story` names the WordprocessingML
  * content source; `containers` is the stack of nested layout environments
@@ -97,6 +97,12 @@ export interface StoryContext {
   readonly lineNumberingEligible: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
   readonly quarterTurned?: boolean;
+  /** Line metrics of a vertical bodyPr text box. */
+  readonly verticalFrameLines?: 'rotated' | 'upright';
+  /** The story is the content of a table cell whose §17.4.72 textDirection
+   * turns it (WORD_VERTICAL_LINE_CENTRED_BOX frame lines): tbRlV keeps East
+   * Asian glyphs upright, tbRl and btLr turn every glyph. */
+  readonly verticalCell?: 'rotated' | 'upright';
   /** A text-box story whose outermost host is a header or footer
    * (`word-header-footer-off-line-grid`). */
   readonly headerFooterHosted?: true;
@@ -116,6 +122,10 @@ export interface StoryContext {
   /** Independent main-body-root provenance. Paragraph measurement applies
    * the mode, axes and content gate in wordInlineDrawingRunLeadingApplies. */
   readonly inlineObjectRunLeadingAdmitted?: true;
+  /** The main body story's own flow: its root and the cells of its tables,
+   * at any depth. Headers, footers, notes and text-box stories never carry
+   * it. Scopes the changed-box split of WORD_PARAGRAPH_BORDER_FLOW_RESERVATION. */
+  readonly mainBodyFlow?: true;
 }
 
 /** Whether a table cell's authored text direction (§17.4.72) keeps the cell
@@ -132,15 +142,21 @@ export function tableCellFlowsHorizontally(
 export function enterTableCellStoryContext(
   parent: StoryContext,
   cellFlowsHorizontally: boolean,
+  rotatedCell = false,
 ): StoryContext {
   return {
     story: parent.story,
-    containers: [...parent.containers, { kind: 'tableCell' }],
+    containers: [...parent.containers, rotatedCell
+      ? { kind: 'tableCell', nonHorizontalFlow: true } : { kind: 'tableCell' }],
     lineNumberingEligible: false,
     ...(parent.quarterTurned ? { quarterTurned: true } : {}),
+    // The text box turns the table as a whole, with the cell's own text
+    // direction taking precedence over that projection.
+    ...(parent.verticalFrameLines ? { verticalFrameLines: 'rotated' as const } : {}),
     // `word-header-footer-off-line-grid`: a cell of header/footer-hosted
     // content is header/footer content too.
     ...(parent.headerFooterHosted ? { headerFooterHosted: true as const } : {}),
+    ...(parent.mainBodyFlow ? { mainBodyFlow: true as const } : {}),
     ...(parent.closingMarkHangAdmitted && parent.story === 'body' && cellFlowsHorizontally
       ? { closingMarkHangAdmitted: true as const } : {}),
   };
@@ -254,7 +270,8 @@ export function resolveDocumentLayoutSettings(
   // This document-level resolver is the session boundary shared by production
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
-  prepareBodyFrameMetadata(document.body);
+  const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
+  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
   return {
     kinsoku: resolveKinsokuRules(document.settings),
     ...(document.settings?.noLineBreaksBefore !== undefined || document.settings?.noLineBreaksAfter !== undefined
@@ -264,7 +281,7 @@ export function resolveDocumentLayoutSettings(
     mathDefJc: document.settings?.mathDefJc,
     documentHasEastAsianText: documentHasEastAsianText(document.body),
     normalStyleFontSizePt: typography.normalStyleFontSizePt,
-    compat: buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined),
+    compat,
   };
 }
 

@@ -260,6 +260,17 @@ const contextMenuSnippet = `const viewer = new XlsxViewer(container, {
           bounds, and picture and media contexts add the MIME type, so a host can crop its own canvas.
           The context carries no archive path and no binary media.
         </li>
+        <li>
+          <code>DocxDocument.collectPageElements(pageIndex, options)</code> and
+          <code>PptxPresentation.collectSlideElements(slideIndex, options)</code> list every element of a
+          page or slide in paint order (back to front), including elements that overlap or are covered,
+          in main and worker mode. Each item is the context <code>getElementContextAt</code> returns for
+          that element, with <code>point</code> at the centre of its bounds. DOCX bounds are axis-aligned
+          page points; an inline picture reports its visible outline, turned and clipped to its line.
+          PPTX bounds are the authored frame with its rotation and flips; a table reports its authored
+          frame, not a grid grown below it. Every chart and shape returns its text, so pass a small
+          <code>maxTextCharacters</code> when only geometry is needed.
+        </li>
       </ul>
     </section>
 

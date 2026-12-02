@@ -21,6 +21,9 @@ export interface FitTextRegion {
   charCount: number;
   perGapPx: number;
   trailingPadPx: number;
+  /** Horizontal glyph scale the region applies on top of each run's w:w:
+   *  `targetPx / naturalPx` when the region compresses, otherwise 1. */
+  glyphScale: number;
 }
 
 /** The region id of a fitText run (`WORD_FIT_TEXT_OMITTED_ID_LINKING`): an
@@ -65,14 +68,19 @@ export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextR
     // ECMA-376 §17.3.2.14 requires the region to occupy exactly w:val and
     // describes compression as “decreasing the size of each character”.
     // `word-fit-text-inter-character-expansion`: expand a multi-character region
-    // through inter-character gaps. Compression geometry remains unsupported;
-    // until separately adjudicated, keep each glyph at natural width and use the
-    // same gap formula. A one-character region has no gap, so its residual is
-    // trailing cell padding rather than glyph scaling.
-    const perGapPx = charCount > 1 ? (targetPx - naturalPx) / (charCount - 1) : 0;
-    const trailingPadPx = targetPx - naturalPx - Math.max(0, charCount - 1) * perGapPx;
+    // through inter-character gaps; a one-character region has no gap, so its
+    // residual is trailing cell padding rather than glyph scaling. The same
+    // rule compresses by scaling every glyph
+    // horizontally by target / natural (composed with w:w), with no gap and no
+    // padding, so the scaled glyphs tile the region exactly.
+    const compresses = naturalPx > targetPx && naturalPx > 0;
+    const glyphScale = compresses ? targetPx / naturalPx : 1;
+    const perGapPx = compresses ? 0 : charCount > 1 ? (targetPx - naturalPx) / (charCount - 1) : 0;
+    const trailingPadPx = compresses
+      ? 0
+      : targetPx - naturalPx - Math.max(0, charCount - 1) * perGapPx;
 
-    regions.push({ start, end, targetPx, naturalPx, charCount, perGapPx, trailingPadPx });
+    regions.push({ start, end, targetPx, naturalPx, charCount, perGapPx, trailingPadPx, glyphScale });
     start = end;
   }
 

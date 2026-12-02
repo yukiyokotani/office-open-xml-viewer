@@ -3,6 +3,9 @@ import type { TableRowHeightRule } from '@silurus/ooxml-pptx';
  * carries its whole master text chain, so text the chain leaves uncoloured
  * renders black (the browser presentation and render worker do the same),
  * while a caller-built slide keeps the public `defaultTextColor` fallback.
+ * Its table cells are laid out as one text column, as PowerPoint does,
+ * while a caller-built or model-source slide keeps the authored columns.
+ * Its line-leading left tabs also follow PowerPoint's lone-tab wrap rule.
  * Identity, not a model field, so the public Slide shape does not change. */
 const parsedSlides = new WeakSet<object>();
 

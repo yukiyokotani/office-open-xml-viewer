@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts } from './number-format.js';
+import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
 const FMT_ID = 164; // first free custom id
@@ -300,6 +300,38 @@ describe('date formats (Excel serial; 45292 = 2024-01-01)', () => {
     expect(fmt(45292, 'yyyy')).toBe('2024');
     expect(fmt(45292, 'd')).toBe('1');
     expect(fmt(45292, 'dd')).toBe('01');
+  });
+
+  it.each([
+    ['[$-40C]mmmm', 'en-US', 'novembre'],
+    ['[$-fr-FR]dddd', 'en-US', 'mercredi'],
+    ['[$-48E]dddd', 'en-US', '星期三'],
+    ['[$-C6B]mmmm', 'de-DE', 'Noviembre'],
+    ['[$-10407]dddd', 'en-US', 'Mittwoch'],
+    ['[$-de]dddd', 'en-US', 'Mittwoch'],
+    ['[$-FFFF]dddd', 'de-DE', 'Mittwoch'],
+    ['"[$-40C]"dddd', 'de-DE', '[$-40C]Mittwoch'],
+    ['mmmm dddd', 'de-DE', 'November Mittwoch'],
+    ['[$-411]ggge mmm mmmm mmmmm ddd dddd aaa aaaa', 'ja-JP', '令和8 Nov November N Wed Wednesday 水 水曜日'],
+    ['[$-ja-JP]ggge dddd', 'en-US', '2026 水曜日'],
+  ])('formats %s with regionalFormat %s', (code, locale, expected) => {
+    expect(formatCellValue(numCell(46_351), styles(code), null, false, locale)).toBe(expected);
+  });
+
+  it('uses the short month name for a German LANGID', () => {
+    expect(formatCellValue(numCell(46_096), styles('[$-407]mmm'), null, false, 'en-US')).toBe('Mär');
+  });
+
+  it.each(['en-US', 'en-GB'])('keeps the existing names for %s', locale => {
+    expect(formatCellValue(numCell(46_266), styles('mmm mmmm mmmmm ddd dddd'), null, false, locale))
+      .toBe('Sep September S Tue Tuesday');
+  });
+
+  it('paints and demands the first grapheme of a localized month', () => {
+    const format = styles('[$-439]mmmmm');
+    const painted = formatCellValue(numCell(46_096), format, null, false, 'en-US');
+    expect(painted).toBe('मा');
+    expect(numberFormatPaintTexts(format, 'en-US').cellXfs[0]).toContain(painted);
   });
 
   it('localizes built-in short-date format 14 to the application UI language', () => {
@@ -626,4 +658,8 @@ describe('date serial range (#1710)', () => {
     expect(fmt(12345678901, '[h]:mm')).toBe('296296293624:00');
     expect(formatCellValueWithColor(numCell(45200), styles('g"#"'))).toEqual({ text: '#' });
   });
+});
+
+it('keeps authored unknown bracket modifiers from changing number separators', () => {
+  expect(formatCellValue(numCell(1.5), styles('[numlocale=de-DE]0.00'))).toBe('1.50');
 });

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { ChartModel } from '@silurus/ooxml-core';
-import type { Worksheet } from './types.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Canvas } from 'skia-canvas';
+import { EMU_PER_PX, type ChartModel } from '@silurus/ooxml-core';
+import type { ShapeAnchor, ShapeInfo, Worksheet } from './types.js';
 import { hitTestXlsxElementContext, projectXlsxElementContext } from './element-context.js';
 
 function worksheet(): Worksheet {
@@ -46,6 +47,120 @@ const viewport = {
   freezeRows: 0,
   freezeCols: 0,
 };
+
+function shapeWorksheet(shape: Partial<ShapeInfo>, width = 100, height = 100): Worksheet {
+  const ws = worksheet();
+  ws.charts = [];
+  ws.images = [];
+  const group: ShapeAnchor = {
+    fromCol: 0, fromColOff: 20 * EMU_PER_PX, fromRow: 0, fromRowOff: 10 * EMU_PER_PX,
+    toCol: 0, toColOff: 0, toRow: 0, toRowOff: 0,
+    nativeExtCx: 0, nativeExtCy: 0,
+    anchorTag: 'oneCellAnchor', anchorExtCx: width * EMU_PER_PX, anchorExtCy: height * EMU_PER_PX,
+    shapes: [{
+      x: 0, y: 0, w: 1, h: 1, rot: 0,
+      strokeColor: '#000000', strokeWidth: 8 * EMU_PER_PX,
+      geom: { type: 'preset', name: 'line' },
+      ...shape,
+    }],
+  };
+  ws.shapeGroups = [group];
+  return ws;
+}
+
+describe('XLSX shape hit testing', () => {
+  beforeAll(() => vi.stubGlobal('OffscreenCanvas', Canvas));
+  afterAll(() => vi.unstubAllGlobals());
+
+  const hit = (ws: Worksheet, x: number, y: number) =>
+    hitTestXlsxElementContext(ws, 0, { x, y }, viewport)?.elementType;
+
+  // The anchor starts at canvas (70, 32), including the row/column headers.
+  it('hits a diagonal line on its stroke and misses the empty part of its box', () => {
+    const ws = shapeWorksheet({});
+    expect(hit(ws, 120, 78)).toBe('shape');
+    expect(hit(ws, 120, 65)).toBeUndefined();
+  });
+
+  it.each([
+    { width: 100, height: 0, x: 120, y: 37, missX: 120, missY: 42 },
+    { width: 0, height: 100, x: 75, y: 82, missX: 80, missY: 82 },
+  ])('hits near the stroke of a $width × $height line', ({ width, height, x, y, missX, missY }) => {
+    const ws = shapeWorksheet({}, width, height);
+    expect(hit(ws, x, y)).toBe('shape');
+    expect(hit(ws, missX, missY)).toBeUndefined();
+  });
+
+  it('applies a flip before rotation around the shape centre', () => {
+    const ws = shapeWorksheet({ flipH: true, rot: 90 }, 100, 60);
+    expect(hit(ws, 138, 92)).toBe('shape');
+    expect(hit(ws, 102, 92)).toBeUndefined();
+  });
+
+  it('follows an adjusted bent connector even where it extends outside its box', () => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'bentConnector3', adj: [125000] } });
+    expect(hit(ws, 195, 82)).toBe('shape');
+    expect(hit(ws, 145, 82)).toBeUndefined();
+  });
+
+  it('follows a curved connector between the endpoints', () => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'curvedConnector2' } });
+    expect(hit(ws, 139, 63)).toBe('shape');
+    expect(hit(ws, 120, 82)).toBeUndefined();
+  });
+
+  it('tests a custom connector along its stroked path', () => {
+    const ws = shapeWorksheet({ isConnector: true, geom: { type: 'custom', paths: [{
+      w: 100, h: 100, fill: 'none', commands: [
+        { op: 'moveTo', x: 0, y: 0 }, { op: 'quadBezTo', x1: 0, y1: 100, x2: 100, y2: 100 },
+      ],
+    }] } });
+    expect(hit(ws, 95, 107)).toBe('shape');
+    expect(hit(ws, 145, 57)).toBeUndefined();
+  });
+
+  it('follows the trimmed leader of a line with an open arrowhead', () => {
+    const ws = shapeWorksheet({ strokeTailEnd: { type: 'arrow', w: 'lg', len: 'lg' } }, 100, 0);
+    expect(hit(ws, 120, 32)).toBe('shape');
+    expect(hit(ws, 168, 32)).toBe('shape');
+    expect(hit(ws, 168, 100)).toBeUndefined();
+  });
+
+  it('hits the entire centreline of a dashed line', () => {
+    const ws = shapeWorksheet({ strokeDashStyle: 'lgDash' }, 100, 0);
+    for (let x = 71; x < 170; x++) {
+      expect(hit(ws, x, 32), `centreline at x=${x}`).toBe('shape');
+    }
+  });
+
+  it('scales the stroke width with zoom and keeps the hit tolerance in canvas pixels', () => {
+    const ws = shapeWorksheet({}, 100, 0);
+    const zoomed = { ...viewport, cellScale: 2 };
+    // At 2×, the centreline is at y=64 and the stroke is 16 pixels wide.
+    expect(hitTestXlsxElementContext(ws, 0, { x: 240, y: 73 }, zoomed)?.elementType).toBe('shape');
+    expect(hitTestXlsxElementContext(ws, 0, { x: 240, y: 75 }, zoomed)).toBeNull();
+  });
+
+  it('still hits the interior of a filled rectangle', () => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, fillColor: '#ffffff' });
+    expect(hit(ws, 120, 60)).toBe('shape');
+    expect(hit(ws, 175, 60)).toBeUndefined();
+  });
+});
+
+it('uses the connector box when a scratch canvas is unavailable', async () => {
+  vi.resetModules();
+  vi.stubGlobal('OffscreenCanvas', undefined);
+  vi.stubGlobal('document', undefined);
+  try {
+    const { hitTestXlsxElementContext: hitWithoutCanvas } = await import('./element-context.js');
+    const ws = shapeWorksheet({});
+    expect(hitWithoutCanvas(ws, 0, { x: 120, y: 65 }, viewport)?.elementType).toBe('shape');
+    expect(hitWithoutCanvas(ws, 0, { x: 175, y: 65 }, viewport)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('hitTestXlsxElementContext', () => {
   it('returns the topmost chart with bounded AI-readable data', () => {

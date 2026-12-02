@@ -13,8 +13,9 @@
  * IS the horizontal rendering of the quarter-turned frame, rotated +90° CW.
  *
  * Three probes pin that:
- *   1. FRAME — btLr text-run layout (position + rotation transform) is
- *      identical to tbRl (adjudication ①'s geometry findings stand).
+ *   1. FRAME — btLr text-run geometry is the quarter-turned horizontal
+ *      control mapped into the physical page frame. Word measures a taller
+ *      single-line box for upright tbRl text (WORD_VERTICAL_LINE_CENTRED_BOX).
  *   2. GLYPHS — the btLr page raster equals the HORIZONTAL rendering of the
  *      same content in the quarter-turned (swapped pgSz, rotated pgMar) frame,
  *      rotated +90° CW as a bitmap (small anti-aliasing tolerance).
@@ -148,10 +149,10 @@ async function renderDoc(
       onTextRun: (r: Any) =>
         runs.push({
           t: r.text,
-          x: Math.round(r.x),
-          y: Math.round(r.y),
-          w: Math.round(r.w),
-          h: Math.round(r.h),
+          x: r.x,
+          y: r.y,
+          w: r.w,
+          h: r.h,
           tr: r.transform ?? '',
         }),
     });
@@ -167,38 +168,23 @@ async function renderDoc(
 describe.skipIf(!skia || !docxMod || !rendererMod)(
   'docx section btLr = rotated horizontal (§17.6.20, #988 re-adjudication)',
   () => {
-    it('FRAME: btLr text-run layout (position + transform) equals tbRl', async () => {
+    it('FRAME: btLr text-run geometry maps from the quarter-turned horizontal control', async () => {
       // Sequential — each render installs/restores global OffscreenCanvas +
       // createImageBitmap shims; concurrent runs could restore out of order.
       const btlr = await renderDoc(docxWith(VERT_SECTPR('btLr')));
-      const tbrl = await renderDoc(docxWith(VERT_SECTPR('tbRl')));
+      const horiz = await renderDoc(docxWith(HORIZ_CONTROL_SECTPR));
       expect(btlr.runs.length, 'btLr produced runs').toBeGreaterThan(0);
-      expect(btlr.runs.every((r) => /rotate/.test(r.tr)), 'btLr runs are on the rotated page').toBe(true);
-      expect(btlr.runs).toHaveLength(tbrl.runs.length);
-      for (let i = 0; i < btlr.runs.length; i += 1) {
+      // The overlay stores physical anchors, with run dimensions measured in
+      // local coordinates before applying its CSS rotation.
+      expect(btlr.runs).toHaveLength(horiz.runs.length);
+      for (const [i, run] of horiz.runs.entries()) {
         const rotated = btlr.runs[i];
-        const upright = tbrl.runs[i];
-        // The page-frame claim pins positions, heights, and transforms exactly.
-        // Width is paint-model-specific: btLr is one contextually measured and
-        // painted horizontal run, while tbRl sums the independent per-glyph cells
-        // its vertical painter advances. Font kern pairs may differ by one pixel.
-        expect({
-          t: rotated.t,
-          x: rotated.x,
-          y: rotated.y,
-          h: rotated.h,
-          tr: rotated.tr,
-        }).toEqual({
-          t: upright.t,
-          x: upright.x,
-          y: upright.y,
-          h: upright.h,
-          tr: upright.tr,
-        });
-        expect(
-          Math.abs(rotated.w - upright.w),
-          `advance-model width delta for run ${JSON.stringify(rotated.t)}`,
-        ).toBeLessThanOrEqual(1);
+        expect(rotated.t).toBe(run.t);
+        expect(rotated.tr).toBe('rotate(90deg)');
+        expect(rotated.x).toBeCloseTo(btlr.w - run.y, 6);
+        expect(rotated.y).toBeCloseTo(run.x, 6);
+        expect(rotated.w).toBeCloseTo(run.w, 6);
+        expect(rotated.h).toBeCloseTo(run.h, 6);
       }
     });
 

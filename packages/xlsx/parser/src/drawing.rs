@@ -53,8 +53,8 @@ fn vml_xdr_index(value: i64) -> u32 {
 }
 
 /// ECMA-376 Part 3 §9.3 "given application configuration" for the xlsx parser:
-/// the Microsoft chartEx extension (the 2014 payload namespace and Excel's
-/// 2015/9/8 MCE capability namespace), the 2010 drawing extensions (a14 — wraps
+/// the Microsoft chartEx extension (the 2014 payload namespace and supported
+/// MCE capability namespaces), the 2010 drawing extensions (a14 — wraps
 /// ordinary shapes/charts and OMML `a14:m` equations), and the 2009/9
 /// spreadsheet extensions (x14 — slicers and the OLE `objectPr` image preview).
 /// All have real render paths here.
@@ -62,10 +62,9 @@ pub(crate) fn xlsx_understands_ns(ns: &str) -> bool {
     matches!(
         ns,
         "http://schemas.microsoft.com/office/drawing/2014/chartex"
-            | "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"
             | "http://schemas.microsoft.com/office/drawing/2010/main"
             | "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
-    )
+    ) || ooxml_common::chart::is_chartex_capability_namespace(ns)
 }
 
 /// True when an `<xdr:sp>` / `<xdr:pic>` / `<xdr:grpSp>` (or `<xdr:cxnSp>`)
@@ -1500,6 +1499,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: tag == "cxnSp",
                 x: nx,
                 y: ny,
                 w: nw,
@@ -1622,6 +1622,7 @@ pub(crate) fn collect_shapes(
 
             out.push(ShapeInfo {
                 z_order: child.range().start as u64,
+                is_connector: false,
                 x: nx,
                 y: ny,
                 w: nw,
@@ -1875,16 +1876,17 @@ fn parse_shape_doc_anchors(
             let Some(xfrm) = parse_xfrm(&xfrm_n) else {
                 continue;
             };
-            // A straight horizontal / vertical line legitimately has a zero
-            // `<a:ext>` on one axis (§20.1.7.3 `ext`: cx / cy are
-            // ST_PositiveCoordinate, so 0 is valid). This holds for an
-            // `xdr:sp` with a line preset as much as for an `xdr:cxnSp`, so
-            // admit one zero axis when the other has extent, for both; the
-            // renderer's zero-area guard then paints only stroked presets. A
-            // shape without any extent is still dropped. A negative (invalid)
-            // extent keeps the pre-existing behaviour below.
+            // §20.1.7.3 `ext`: cx / cy are ST_PositiveCoordinate, so 0 is
+            // valid on either axis. A straight horizontal / vertical line has
+            // one zero axis; a shape whose stored transform is all zeros has
+            // two. Neither is a missing extent: the cell anchor (§20.5.2.33
+            // from/to, §20.5.2.24 ext) gives the frame, and a zero axis spans
+            // it, as the leaf spans it on every axis. The renderer's zero-area
+            // guard still paints only stroked presets on an anchor with no
+            // area. A zero axis beside a negative (invalid) one is dropped,
+            // and a negative extent keeps the pre-existing behaviour below.
             let (zero_x, zero_y) = (xfrm.ext_x == 0.0, xfrm.ext_y == 0.0);
-            if (zero_x || zero_y) && !(xfrm.ext_x > 0.0 || xfrm.ext_y > 0.0) {
+            if (zero_x || zero_y) && (xfrm.ext_x < 0.0 || xfrm.ext_y < 0.0) {
                 continue;
             }
             native_ext_cx = xfrm.ext_x as i64;
@@ -2208,7 +2210,7 @@ mod drawing_lifetime_tests {
         // Repeat relationships must remain legal within a distinct-entry ZIP
         // budget. Bound the lifetime, without changing inflation accounting.
         let mut archive =
-            crate::open_workbook_package(data, None, Some(distinct_bytes), None).unwrap();
+            crate::open_workbook_package(data, None, Some(distinct_bytes), None, None).unwrap();
         COUNTS.with(|counts| counts.set((0, 0, 0)));
         let actual = crate::parse_sheet_native_in(&mut archive, 0, "Sheet1").unwrap();
         assert_eq!(actual, expected, "empty drawings preserve exact JSON");
@@ -5409,12 +5411,17 @@ mod connector_tests {
     }
 
     #[test]
-    fn shape_without_any_positive_extent_is_dropped() {
-        for ext in [
-            r#"cx="0" cy="0""#,
-            r#"cx="-914400" cy="0""#,
-            r#"cx="0" cy="-914400""#,
-        ] {
+    fn standalone_sp_with_an_all_zero_transform_spans_its_anchor() {
+        // An all-zero stored `<a:xfrm>` (valid per §20.1.7.3) leaves the frame
+        // to the two-cell anchor (§20.5.2.33), as for a picture.
+        let anchors = parse(&shape("rect", r#"cx="0" cy="0""#));
+        assert_eq!(frame(&anchors), (0.0, 0.0, 1.0, 1.0));
+        assert_eq!((anchors[0].from_col, anchors[0].to_col), (1, 4));
+    }
+
+    #[test]
+    fn shape_with_a_zero_axis_beside_a_negative_one_is_dropped() {
+        for ext in [r#"cx="-914400" cy="0""#, r#"cx="0" cy="-914400""#] {
             assert!(parse(&shape("line", ext)).is_empty(), "{ext}");
         }
     }
@@ -5443,6 +5450,7 @@ mod connector_tests {
         let anchors = parse(&xml);
         assert_eq!(anchors.len(), 1, "cxnSp dropped");
         let shape = &anchors[0].shapes[0];
+        assert!(shape.is_connector);
         assert!(
             matches!(&shape.geom, ShapeGeom::Preset { name, .. } if name == "straightConnector1")
         );
@@ -5454,9 +5462,10 @@ mod connector_tests {
     }
 
     #[test]
-    fn connector_without_any_extent_or_hidden_is_dropped() {
+    fn connector_hidden_is_dropped_and_zero_extent_spans_its_anchor() {
+        // An all-zero transform spans the anchor (here a flat row-1 span).
         let none = connector(r#"cx="0" cy="0""#, "", "");
-        assert!(parse(&none).is_empty());
+        assert_eq!(frame(&parse(&none)), (0.0, 0.0, 1.0, 1.0));
         let hidden = connector(r#"cx="914400" cy="0""#, "", "")
             .replace(r#"name="C""#, r#"name="C" hidden="1""#);
         assert!(parse(&hidden).is_empty());

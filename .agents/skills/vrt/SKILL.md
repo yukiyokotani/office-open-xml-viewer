@@ -1,6 +1,6 @@
 ---
 name: vrt
-description: Run the office-open-xml-viewer visual regression tests (self-VRT against the previous renderer, private corpus, fidelity ratchet). Use when a change can alter rendered pixels in DOCX, XLSX or PPTX, when preparing the VRT gate of a PR, when recording fidelity scores, or when bootstrapping a VRT harness change.
+description: Run the office-open-xml-viewer visual regression tests (self-VRT against the previous renderer on the public specimen corpus, private corpus at release, fidelity ratchet). Use when a change can alter rendered pixels in DOCX, XLSX or PPTX, when preparing the VRT gate of a PR, when recording fidelity scores, or when bootstrapping a VRT harness change.
 ---
 
 # Visual regression tests

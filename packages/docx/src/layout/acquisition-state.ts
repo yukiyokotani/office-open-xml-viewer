@@ -7,6 +7,7 @@ import { getDefaultFontSize } from '../line-layout.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { BodyAcquisitionState, RetainedTableRecord } from './acquisition-context.js';
 import type { AnchorReferenceFramesInput } from './anchor-frame.js';
+import type { TableCellVerticalMode } from './types.js';
 import { applyNumberingBodyOffset } from './numbering-marker.js';
 
 export const BODY_STORY_CONTEXT: StoryContext = Object.freeze({
@@ -23,6 +24,7 @@ export const MAIN_BODY_STORY_CONTEXT: StoryContext = Object.freeze({
   ...BODY_STORY_CONTEXT,
   closingMarkHangAdmitted: true,
   inlineObjectRunLeadingAdmitted: true,
+  mainBodyFlow: true,
 });
 
 type ParagraphContextState = Pick<
@@ -160,13 +162,19 @@ export function resolveStateParagraphLayoutContext(
 export function withTableCellStory(
   state: BodyAcquisitionState,
   cellFlowsHorizontally: boolean,
+  verticalMode?: TableCellVerticalMode,
 ): BodyAcquisitionState {
+  const storyContext = enterTableCellStoryContext(
+    state.storyContext ?? BODY_STORY_CONTEXT,
+    cellFlowsHorizontally,
+    verticalMode !== undefined,
+  );
   return {
     ...state,
-    storyContext: enterTableCellStoryContext(
-      state.storyContext ?? BODY_STORY_CONTEXT,
-      cellFlowsHorizontally,
-    ),
+    // WORD_VERTICAL_LINE_CENTRED_BOX: use the same §17.4.72 frame on acquisition and replay.
+    storyContext: verticalMode
+      ? { ...storyContext, verticalCell: verticalMode === 'eaVert' ? 'upright' : 'rotated' }
+      : storyContext,
   };
 }
 

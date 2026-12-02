@@ -37,7 +37,13 @@ import type {
  * story, or a block of a table cell (a nested table, at any depth).
  */
 export type TableOwnerContext =
-  | Readonly<{ kind: 'story-root'; story: SourceRef['story'] }>
+  | Readonly<{
+      kind: 'story-root';
+      story: SourceRef['story'];
+      /** The table is an upright block table of a vertical section, whose
+       * rows elect no carrier (`word-vertical-section-cell-frame-stays-in-cell`). */
+      uprightInVerticalSection?: boolean;
+    }>
   | Readonly<{ kind: 'cell' }>;
 
 export const CELL_OWNED_TABLE: TableOwnerContext = Object.freeze({ kind: 'cell' });
@@ -52,7 +58,9 @@ export const CELL_OWNED_TABLE: TableOwnerContext = Object.freeze({ kind: 'cell' 
  * affected.
  */
 export function tableRowsElectCarriers(context: TableOwnerContext): boolean {
-  return wordCellOwnerContextPromotesRows(context.kind === 'story-root' ? context.story : null);
+  return context.kind === 'story-root'
+    ? wordCellOwnerContextPromotesRows(context.story, context.uprightInVerticalSection === true)
+    : wordCellOwnerContextPromotesRows(null);
 }
 
 /**
@@ -393,6 +401,10 @@ export function finishOwnerHostLayout<T extends TableLayout>(
     return Object.freeze({
       ...finished,
       clipBounds,
+      ...(layout.borderClipBounds ? {
+        borderClipBounds: intersectRect(layout.borderClipBounds, viewport)
+          ?? { ...viewport, widthPt: 0 },
+      } : {}),
       inkBounds: intersectRect(ink, clipBounds) ?? { ...clipBounds },
     });
   }

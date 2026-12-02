@@ -7,19 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { googleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { PptxPresentation } from './presentation.js';
 
-/**
- * The main thread sends its host locale with every worker parse request
- * (presentation.ts `hostLocale: hostLocale()`); the real worker handler adopts
- * it before the font-demand collector sees a chart, so a grouped chart label
- * demands the locale's group separator (U+202F for fr-FR) even though this
- * worker's own navigator is en-US. Dropping the field from the request makes
- * the demand fall back to the worker's own locale.
- */
-
 const resourcePolicy = {
   maxArchiveEntryBytes: null,
   maxTotalInflatedBytes: null,
-  maxArchiveEntries: null,
+  maxArchiveEntries: null, internalLimitScale: 1,
 } as const;
 
 const identity = { sessionId: 1, operationId: 1, generation: 1 } as const;
@@ -171,20 +162,20 @@ async function fontDemandFor(request: Record<string, unknown>): Promise<unknown>
   return ready.preflight.fontPreloadDemand;
 }
 
-describe('PPTX worker host locale', () => {
-  it('adopts the parse request locale before chart font demand', async () => {
-    expect(await fontDemandFor({ hostLocale: 'fr-FR' })).toContain(NARROW_NO_BREAK_SPACE);
+describe('PPTX worker regional format', () => {
+  it('uses the parse request locale before chart font demand', async () => {
+    expect(await fontDemandFor({ regionalFormat: 'fr-FR' })).toContain(NARROW_NO_BREAK_SPACE);
   });
 
-  it('keeps the worker own locale when the request carries none', async () => {
-    expect(await fontDemandFor({})).not.toContain(NARROW_NO_BREAK_SPACE);
+  it('uses the new request’s locale independently', async () => {
+    expect(await fontDemandFor({ regionalFormat: 'en-US' })).not.toContain(NARROW_NO_BREAK_SPACE);
   });
 });
 
 describe('PPTX loader parse request', () => {
-  it.each(['worker', 'main'] as const)('sends the main thread host locale with the %s-mode parse request', async (mode) => {
+  it.each(['worker', 'main'] as const)('sends the explicit regional format with the %s-mode parse request', async (mode) => {
     const posted: Record<string, unknown>[] = [];
-    vi.stubGlobal('navigator', { language: 'fr-FR' });
+    vi.stubGlobal('navigator', { language: 'en-US' });
     vi.stubGlobal('location', { href: 'http://localhost/' });
     vi.stubGlobal('OffscreenCanvas', class {});
     vi.stubGlobal('Worker', class {
@@ -193,14 +184,14 @@ describe('PPTX loader parse request', () => {
       removeEventListener(): void {}
       terminate(): void {}
     });
-    const loading = PptxPresentation.load(new ArrayBuffer(8), { mode }).catch(() => undefined);
+    const loading = PptxPresentation.load(new ArrayBuffer(8), { mode, regionalFormat: 'FR-fr' }).catch(() => undefined);
     await vi.waitFor(() => expect(posted.some(message => message.kind === 'parse')).toBe(true));
-    expect(posted.find(message => message.kind === 'parse')).toMatchObject({ hostLocale: 'fr-FR' });
+    expect(posted.find(message => message.kind === 'parse')).toMatchObject({ regionalFormat: 'fr-FR' });
     void loading;
   });
 });
 
-describe('PPTX render worker host locale', () => {
+describe('PPTX render worker regional format', () => {
   const parseThroughRenderWorker = async (request: Record<string, unknown>): Promise<unknown[]> => {
     ensured.length = 0;
     const posted: { kind: string }[] = [];
@@ -217,8 +208,8 @@ describe('PPTX render worker host locale', () => {
     return [...ensured];
   };
 
-  it('demands the request locale\'s separators for a chart slide, and its own locale without one', async () => {
-    expect(JSON.stringify(await parseThroughRenderWorker({ hostLocale: 'fr-FR' }))).toContain(String(NARROW_NO_BREAK_SPACE));
-    expect(JSON.stringify(await parseThroughRenderWorker({}))).not.toContain(String(NARROW_NO_BREAK_SPACE));
+  it('demands the request locale\'s separators for a chart slide, and uses a second request locale independently', async () => {
+    expect(JSON.stringify(await parseThroughRenderWorker({ regionalFormat: 'fr-FR' }))).toContain(String(NARROW_NO_BREAK_SPACE));
+    expect(JSON.stringify(await parseThroughRenderWorker({ regionalFormat: 'en-US' }))).not.toContain(String(NARROW_NO_BREAK_SPACE));
   }, 60_000);
 });

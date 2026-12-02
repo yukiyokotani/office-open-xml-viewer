@@ -7,7 +7,7 @@ import type { RichDataLabelOptions } from '../rich-data-label.js';
 import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
 import { effectiveDataLabelLabel } from '../data-label-content.js';
-import { formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
 import type { ChartLabelSource } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartTextFontSizePx } from '../layout.js';
@@ -73,6 +73,7 @@ export function drawSeriesDataLabels(
   markerGapAt?: (pointIndex: number) => number,
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
+  regionalFormat?: string,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -95,6 +96,7 @@ export function drawSeriesDataLabels(
     const showBubbleSize = ovr?.showBubbleSize ?? seriesDef?.showBubbleSize;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
     const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
@@ -107,16 +109,18 @@ export function drawSeriesDataLabels(
           date1904,
           null,
           cats[i] != null ? categoryNumericAt(cats, catsNumeric, i) : undefined,
+          regionalFormat,
         )
         : formatChartValLabel(
           xv, s.catFormatCodes?.[i] ?? s.catFormatCode ?? null, date1904,
+          undefined, regionalFormat,
         ),
       seriesName: s.name,
       sourceValue: yv,
       bubbleSize: s.bubbleSizes?.[i] ?? undefined,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });
@@ -173,6 +177,7 @@ export function drawDataLabelText(
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   ctx.save();
   ctx.font = `${textStyle?.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
@@ -203,6 +208,7 @@ export function drawDataLabelText(
     ptToPx,
     labelBox,
     shapeRotationDeg,
+    paintLeader,
   );
   ctx.restore();
 }
@@ -266,6 +272,7 @@ export function drawBoundedDataLabelText(
   textPtToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   const text = labelSourceText(source);
   if ((!text && !legendKey) || !Number.isFinite(fontSizePx) || fontSizePx <= 0) return;
@@ -275,6 +282,7 @@ export function drawBoundedDataLabelText(
       layoutReferenceRect, rich, legendKey,
       textStyle,
       labelBox,
+      paintLeader,
     );
     return;
   }
@@ -294,6 +302,7 @@ export function drawBoundedDataLabelText(
     );
     if (!placement) return;
 
+    if (placement.manualPositionChanged) paintLeader?.(placement.rect);
     ctx.save();
     ctx.beginPath();
     ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -352,6 +361,7 @@ export function drawBoundedDataLabelText(
   );
   if (!placement) return;
 
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -402,6 +412,7 @@ function drawBoundedDataLabelWithLegendKey(
   legendKey: DataLabelLegendKey,
   textStyle?: DataLabelTextStyle,
   labelBox?: ChartLabelBox,
+  paintLeader?: (labelRect: DataLabelRect) => void,
 ): void {
   const text = labelSourceText(source);
   const { entry, ptToPx, shapeRotationDeg } = legendKey;
@@ -487,6 +498,7 @@ function drawBoundedDataLabelWithLegendKey(
   }
   const left = centerX - totalWidth / 2 + insets.left;
   const top = centerY - totalHeight / 2 + insets.top;
+  if (placement.manualPositionChanged) paintLeader?.(placement.rect);
   ctx.save();
   ctx.beginPath();
   ctx.rect(placement.clip.x, placement.clip.y, placement.clip.w, placement.clip.h);
@@ -589,6 +601,7 @@ export function drawCategoryDataLabels(
   shapeRotationDeg = 0,
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
+  regionalFormat?: string,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -611,20 +624,21 @@ export function drawCategoryDataLabels(
     const showPercent = ovr?.showPercent ?? seriesDef?.showPercent;
     const showLegendKey = ovr?.showLegendKey ?? seriesDef?.showLegendKey ?? false;
     const label = effectiveDataLabelLabel({
+      regionalFormat,
       customText: ovr?.text,
       showCategory: showCatName,
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci)),
+      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
       percentRatio: percentRatioAt?.(ci),
       formatCode: ovr?.formatCode ?? seriesDef?.formatCode ?? null,
-      formatDivisors: ovr?.formatCode != null ? null : seriesDef?.formatDivisors,
+      formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       percentFormatCode: ovr?.formatCode ?? seriesDef?.percentFormatCode,
-      percentFormatDivisors: ovr?.formatCode != null ? null : seriesDef?.percentFormatDivisors,
+      percentFormatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef, 'percentFormat'),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
     });

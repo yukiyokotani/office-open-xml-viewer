@@ -18,6 +18,7 @@ import {
   chartImageFillUsageSize,
   collectChartImageFillUsages,
   collectChartImageFillUsagesForCharts,
+  ensureClassicChartRenderer,
   getCachedSvgImageByPath,
   preferVectorBlip,
 } from '@silurus/ooxml-core';
@@ -83,6 +84,7 @@ export interface CanvasDocumentPaintOptions<TTextRun> {
   readonly threeD?: ChartThreeDRenderer;
   readonly regionMap?: ChartRegionMapRenderer;
   readonly chartEx?: ChartExRenderer;
+  readonly regionalFormat?: string;
   readonly tiff?: TiffRenderer;
   readonly imageResources?: ImageResourceOptions;
   /** The unscoped substitutions this document's font sources loaded
@@ -187,6 +189,14 @@ export async function renderSelectedDocumentPage<TTextRun>(
         return descriptor;
       })
     : options.registry.descriptors;
+  // The chart renderer is a lazily loaded chunk (core classic-chart-runtime);
+  // a page that holds a chart waits for it before anything below plans or
+  // paints the chart. Later renders of this canvas supersede this one, as
+  // after any other wait.
+  if (descriptors.some((descriptor) => descriptor.kind === 'chart')) {
+    const chartRenderer = ensureClassicChartRenderer();
+    if (chartRenderer) await chartRenderer;
+  }
   const hasDecodedImages = descriptors.some(
     descriptor => descriptor.kind === 'image'
       || descriptor.kind === 'picture-bullet'
@@ -370,7 +380,7 @@ async function resolveChartImages<TTextRun>(
           withChartFontSubstitutions(descriptor.model as import('@silurus/ooxml-core').ChartModel,
             options.chartFontSubstitutions),
           { x: 0, y: 0, w: frame.widthPt, h: frame.heightPt },
-          1, 0, options.threeD, options.regionMap, options.chartEx, resolved,
+          1, 0, options.threeD, options.regionMap, options.chartEx, resolved, options.regionalFormat,
         )) {
           if (!admittedChartFills.has(chartImageFillKey(fill))) continue;
           const key = chartFillRenderedSizeKey(fill, undefined, occurrence);
@@ -652,13 +662,14 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
     const resources = createCanvasPaintResourcePainter(
       session,
       options.threeD || options.regionMap || options.chartEx || chartImages.size > 0
-        || options.chartFontSubstitutions
+        || options.chartFontSubstitutions || options.regionalFormat
         ? createCanonicalCanvasPaintResourceHandlers(
             options.threeD,
             options.regionMap,
             chartImageFillStoreLookup(chartImages),
             options.chartEx,
             options.chartFontSubstitutions,
+            options.regionalFormat,
           )
         : canonicalCanvasPaintResourceHandlers,
     );

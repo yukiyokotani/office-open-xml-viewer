@@ -21,12 +21,12 @@ const item = (numId: number, level: number, text: string) => p(numPr(numId, leve
 
 function parse(
   body: string,
-  options: Readonly<{ fixed?: boolean; parts?: ReadonlyMap<string, readonly [type: string, xml: string]>; sectPr?: string; page?: string }> = {},
+  options: Readonly<{ fixed?: boolean; mode?: number; parts?: ReadonlyMap<string, readonly [type: string, xml: string]>; sectPr?: string; page?: string }> = {},
 ): DocxDocumentModel {
   const files = new Map<string, string>([
     ['word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${O}" xmlns:v="urn:schemas-microsoft-com:vml"><w:body>${body}<w:sectPr>${options.sectPr ?? ''}${options.page ?? '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>'}</w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>${AUTO_STYLE}</w:styles>`],
-    ['word/settings.xml', `<w:settings xmlns:w="${W}"><w:compat>${options.fixed ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}</w:compat></w:settings>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${W}"><w:compat>${options.fixed ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}${options.mode === undefined ? '' : `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${options.mode}"/>`}</w:compat></w:settings>`],
   ]);
   const relationships: [id: string, type: string, target: string][] = [['styles', 'styles', 'styles.xml'], ['settings', 'settings', 'settings.xml']];
   for (const [id, [type, xml]] of options.parts ?? []) {
@@ -213,6 +213,22 @@ function pageBaselines(raw: DocxDocumentModel): Readonly<Record<string, number>>
   visit(layout.pages[0]);
   return found;
 }
+
+it('counts a leading column-break line only at the mode-15 continuous section boundary', () => {
+  const exact = '<w:spacing w:line="240" w:lineRule="exact"/>';
+  const text = (value: string) => `<w:p><w:pPr>${exact}</w:pPr><w:r><w:t>${value}</w:t></w:r></w:p>`;
+  const closing = '<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>';
+  const leading = `<w:p><w:pPr>${exact}</w:pPr><w:r><w:br w:type="column"/><w:t>B</w:t></w:r></w:p>`;
+  const body = text('A') + text('A2') + leading + closing + text('C');
+  const options = { sectPr: '<w:type w:val="continuous"/>' };
+  const mode14 = pageBaselines(parse(body, { ...options, mode: 14 }));
+  const normalized = normalizeDocxDocumentModel(parse(body, { ...options, mode: 15 }));
+  expect(normalized.body.filter(element => element.type === 'columnBreak')).toEqual([{ type: 'columnBreak' }]);
+  const mode15 = pageBaselines(normalized);
+  expect(mode15.A2).toBeCloseTo(mode14.A2!);
+  expect(mode15.B).toBeCloseTo(mode14.B!);
+  expect(mode15.C! - mode14.C!).toBeCloseTo(12);
+});
 
 describe('Word fixed automatic-spacing compatibility: additive paragraph gaps', () => {
   // Mirrors the Windows Word controls of WORD_FIXED_PARAGRAPH_SPACING_ADDITIVE_GAP:

@@ -41,6 +41,7 @@ export function buildSunburstTree(
    * its `.` as the host decimal separator (`localizedCategoryText`); nodes
    * are still keyed by the label as stored, and a hierarchy is verbatim. */
   labelsNumeric?: boolean,
+  regionalFormat?: string,
 ): SunburstNode {
   const numericLabels = labelsNumeric === true && rows.every(row => row.path.length <= 1);
   const root: SunburstNode = {
@@ -69,7 +70,7 @@ export function buildSunburstTree(
       let child = preserveNode ? undefined : index.get(label);
       if (!child) {
         child = {
-          label: numericLabels ? localizedCategoryText(label, true) : label,
+          label: numericLabels ? localizedCategoryText(label, true, regionalFormat) : label,
           layoutWeight: 0,
           value: 0,
           depth,

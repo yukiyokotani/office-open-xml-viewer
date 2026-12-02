@@ -103,7 +103,7 @@ fn compatibility_package(run: &str, root_attrs: &str) -> Vec<u8> {
     ])
 }
 fn outcome(data: &[u8], streaming: bool) -> serde_json::Value {
-    let mut zip = parser::open_document_package(data.to_vec(), None, None, None).unwrap();
+    let mut zip = parser::open_document_package(data.to_vec(), None, None, None, None).unwrap();
     let result = zip.run_operation(
         "matrix",
         if streaming {
@@ -122,6 +122,30 @@ fn outcome(data: &[u8], streaming: bool) -> serde_json::Value {
 }
 fn first_type(record: &serde_json::Value) -> Option<&str> {
     record["model"]["body"][0]["runs"][0]["type"].as_str()
+}
+
+#[test]
+fn dated_chartex_choices_select_supported_layouts() {
+    for (namespace, requires, layout, expected) in [
+        ("2015/10/21", "cap", "funnel", "chart"),
+        ("2016/5/10", "cap", "regionMap", "chart"),
+        ("2016/5/10", "cap u", "regionMap", "image"),
+        ("2099/1/1", "cap", "funnel", "image"),
+    ] {
+        let run = ac_requires(requires, &live("cx"), &picture()).replace(
+            "<mc:Choice ",
+            &format!(r#"<mc:Choice xmlns:cap="http://schemas.microsoft.com/office/drawing/{namespace}/chartex" "#),
+        );
+        let bytes = package(&run, layout);
+        for streaming in [false, true] {
+            let result = outcome(&bytes, streaming);
+            assert_eq!(
+                first_type(&result),
+                Some(expected),
+                "{namespace}, Requires={requires}, streaming={streaming}"
+            );
+        }
+    }
 }
 
 // `Parent` cases deliberately preserve each API's pre-existing general MCE,

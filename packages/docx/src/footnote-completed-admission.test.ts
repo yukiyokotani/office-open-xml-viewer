@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { beforeAll, expect, it } from 'vitest';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 import { storeZip } from './conformance/generate.js';
-import { normalizeInternalDocumentModel } from './parser-model.js';
+import { normalizeInternalDocumentModel, type InternalDocxDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { footnoteIdsInRetainedSlice } from './layout/note-reference-ownership.js';
 import { layoutDocument } from './document-layout.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
@@ -14,8 +15,8 @@ beforeAll(async () => {
 
 // Exact authored line heights isolate admission and source ownership. These
 // synthetic glyph metrics are not an Office pagination or font-fidelity oracle.
-// No separator story is authored, so the band is the library's 6pt
-// missing-story policy.
+// Exact 6pt separators keep the note admission boundaries independent of
+// the default separator line metrics.
 const context = {
   font: '10px Arial', letterSpacing: '0px', fontKerning: 'none',
   measureText: (text: string) => ({
@@ -34,8 +35,6 @@ function control(
   remainingTwips = 800,
   referenceLines: readonly number[] = noteLines.map(() => 0),
 ): DocxDocumentModel {
-  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const pPr = '<w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/><w:widowControl w:val="0"/></w:pPr>';
   const rPr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>';
   const paragraph = (prefix: string, count: number, reference = false) => '<w:p>' + pPr
@@ -45,12 +44,33 @@ function control(
       + `<w:r>${rPr}<w:t>${prefix}${String(index + 1).padStart(2, '0')}</w:t></w:r>`
       + (index + 1 < count ? '<w:r><w:br/></w:r>' : '')
     )).join('') + '</w:p>';
+  const separator = (role: string, id: number) =>
+    `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr><w:r><w:${role}/></w:r></w:p></w:footnote>`;
+  return parse(
+    paragraph('P', precedingLines) + paragraph('B', bodyLines, true)
+      + `<w:sectPr><w:pgSz w:w="4000" w:h="${precedingLines * 200 + remainingTwips + 400}"/><w:pgMar w:left="200" w:right="200" w:top="200" w:bottom="200"/></w:sectPr>`,
+    separator('separator', -1) + separator('continuationSeparator', 0)
+      + noteLines.map((count, index) => `<w:footnote w:id="${index + 1}">${paragraph(`N${index + 1}L`, count)}</w:footnote>`).join(''),
+  );
+}
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+function parse(body: string, footnotes: string, settings?: string): DocxDocumentModel {
+  const settingsPart = settings === undefined ? [] : [
+    ['word/settings.xml', `<w:settings xmlns:w="${W}">${settings}</w:settings>`] as const,
+  ];
   const files = new Map([
-    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>'],
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+      + ['document.main', 'footnotes', ...(settingsPart.length ? ['settings'] : [])].map(type =>
+        `<Override PartName="/word/${type.split('.')[0]}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`).join('') + '</Types>'],
     ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="${R}/footnotes" Target="footnotes.xml"/></Relationships>`],
-    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${paragraph('P', precedingLines)}${paragraph('B', bodyLines, true)}<w:sectPr><w:pgSz w:w="4000" w:h="${precedingLines * 200 + remainingTwips + 400}"/><w:pgMar w:left="200" w:right="200" w:top="200" w:bottom="200"/></w:sectPr></w:body></w:document>`],
-    ['word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${noteLines.map((count, index) => `<w:footnote w:id="${index + 1}">${paragraph(`N${index + 1}L`, count)}</w:footnote>`).join('')}</w:footnotes>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="${R}/footnotes" Target="footnotes.xml"/>`
+      + (settingsPart.length ? `<Relationship Id="settings" Type="${R}/settings" Target="settings.xml"/>` : '') + '</Relationships>'],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`],
+    ['word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${footnotes}</w:footnotes>`],
+    ...settingsPart,
   ]);
   const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
   try {
@@ -141,7 +161,7 @@ it('partitions a note at its reference line while the paragraph continues', () =
   const layout = render(control(14));
   // Allocation matches the Word 16.113.3 PUBLIC4 source-open control (two
   // pages, B01 with the note head, B02-B14 with the tail); the two-line head
-  // follows from the library's 6pt missing-story band, not from Word.
+  // follows from the authored 6pt separator band.
   expect(bodyByPage(layout)).toEqual([[sequence('P', 14), '1B01'], [sequence('B', 14).slice(3)]]);
   expect(notesByPage(layout)).toEqual([['N1L01N1L02'], ['N1L03N1L04']]);
   expectConserved(layout, sequence('P', 14) + '1' + sequence('B', 14), [4]);
@@ -177,4 +197,96 @@ it.each([
   expect(bodyByPage(layout)).toEqual(body);
   expect(notesByPage(layout)).toEqual(notes);
   expectConserved(layout, sequence('P', 12) + '1B01B022B03', [2, 4]);
+});
+
+const run = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`;
+const ref = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
+const exactLine = (runs: string, heightPt = 18) => '<w:p><w:pPr>'
+  + `<w:spacing w:before="0" w:after="0" w:line="${heightPt * 20}" w:lineRule="exact"/>`
+  + '<w:widowControl w:val="0"/></w:pPr>' + runs + '</w:p>';
+const a4Geometry = '<w:pgSz w:w="11906" w:h="16838"/>'
+  + '<w:pgMar w:top="1200" w:bottom="1600" w:left="800" w:right="1800"/>';
+
+it.each([
+  { direction: 'lrTb', headPt: 660, referencePt: 18 },
+  { direction: 'tbRl', headPt: 440, referencePt: 6 },
+])('keeps a just-fitting footnote head inside the text area in $direction (#2372)', ({ direction, headPt, referencePt }) => {
+  const body = exactLine(ref(1) + run('Reference'), referencePt) + exactLine(run('Next paragraph'))
+    + `<w:sectPr>${a4Geometry}<w:textDirection w:val="${direction}"/><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>`;
+  const model = parse(body, `<w:footnote w:id="1">${exactLine(run('Head'), headPt)}${exactLine(run('Tail'))}</w:footnote>`);
+  const tail = model.footnotes?.[0]?.content[1];
+  const tailRun = tail?.type === 'paragraph' ? tail.runs[0] : undefined;
+  if (tail?.type !== 'paragraph' || tailRun?.type !== 'text') throw new Error('Expected the note tail');
+  // The paginator's producer contract supports a measured notice paragraph.
+  // Supply those facts here because the DOCX parser only retains the two separators.
+  const mark = { run: { ...tailRun, text: '' } };
+  const paragraph = { paragraph: { ...tail, runs: [] }, contentMark: mark };
+  const withNotice: InternalDocxDocumentModel = { ...model, __noteLayoutSettings: {
+    reservedSeparators: { footnote: {
+      separator: { rule: { mark: 'short', control: mark }, paragraph },
+      continuationSeparator: { rule: { mark: 'full', control: mark }, paragraph },
+      continuationNotice: { paragraph },
+    } },
+  } };
+  const layout = render(withNotice);
+  expect(notesByPage(layout).flat().join('')).toBe('HeadTail');
+  expect(bodyByPage(layout).flat().join('')).toBe('1ReferenceNext paragraph');
+  for (const page of layout.pages) {
+    const region = page.sectionRegions[0]!;
+    for (const note of notesOnPage(page)) {
+      expect(note.flowBounds.yPt).toBeGreaterThanOrEqual(region.blockStartPt);
+      expect(note.flowBounds.yPt + note.flowBounds.heightPt).toBeLessThanOrEqual(region.blockEndPt);
+    }
+  }
+});
+
+const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+const noteXml = (id: number, content: string) => `<w:footnote w:id="${id}">${content}</w:footnote>`;
+const tableXml = (rows: string[][], cellWidthPt: number) => {
+  const cellTwips = cellWidthPt * 20;
+  return `<w:tbl><w:tblPr><w:tblW w:w="${rows[0]!.length * cellTwips}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>`
+    + '<w:tblGrid>' + rows[0]!.map(() => `<w:gridCol w:w="${cellTwips}"/>`).join('') + '</w:tblGrid>'
+    + rows.map(row => '<w:tr><w:trPr><w:trHeight w:val="800" w:hRule="exact"/></w:trPr>'
+      + row.map(p => `<w:tc><w:tcPr><w:tcW w:w="${cellTwips}" w:type="dxa"/></w:tcPr>${p}</w:tc>`).join('')
+      + '</w:tr>').join('') + '</w:tbl>';
+};
+
+it.each([true, false])('prints only the notes of retained table rows before a two-column section (continuation %s, #2375)', continuation => {
+  const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+  const rows = Array.from({ length: 15 }, (_, i) => [ids[i * 2]!, ids[i * 2 + 1]!].map(id =>
+    exactLine(run(`Cell ${id}`) + ref(id))));
+  const body = tableXml(rows, 215)
+    + `<w:p><w:pPr><w:sectPr>${a4Geometry}</w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Next section'))
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`;
+  const layout = render(parse(body, ids.map(id => noteXml(id, exactLine(run(`Note ${id}`)))).join(''), mode15), continuation);
+  for (const page of layout.pages) {
+    const tableReferences = page.layers.body.flatMap(block => block.kind === 'table' ? footnoteIdsInRetainedSlice(block) : []);
+    expect(notesOnPage(page).map(note => note.source.storyInstance)).toEqual(tableReferences);
+  }
+  expect(layout.pages.flatMap(page => notesOnPage(page).map(note => note.source.storyInstance))).toEqual(ids.map(String));
+  expect(layout.pages.at(-1)?.section.columns).toHaveLength(2);
+});
+
+it('continues a long table footnote after discovering another reference in a vertical section (#2374)', () => {
+  const rows = Array.from({ length: 40 }, (_, i) => [exactLine(run(`Row ${i + 1};`))]);
+  const geometry = '<w:pgSz w:w="11906" w:h="16838"/>'
+    + '<w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>';
+  const body = exactLine(run('First') + ref(1) + ref(2))
+    + exactLine(run('Later') + ref(3)) + exactLine(run('End'))
+    + `<w:sectPr>${geometry}<w:cols w:num="2"/><w:textDirection w:val="tbLrV"/></w:sectPr>`;
+  const layout = render(parse(body,
+    noteXml(1, tableXml(rows, 160) + exactLine(run('Tail')))
+      + noteXml(2, exactLine(run('Second note'))) + noteXml(3, exactLine(run('Third note'))),
+    mode15));
+  expect(bodyByPage(layout).flat().join('')).toBe('First12Later3End');
+  const notes = layout.pages.flatMap(notesOnPage);
+  const tableNote = notes.filter(note => note.source.storyInstance === '1');
+  expect(layout.pages.filter(page => notesOnPage(page).some(note => note.source.storyInstance === '1')).length).toBeGreaterThan(1);
+  expect(tableNote.flatMap(note => note.story.blocks.flatMap(block => block.kind === 'table'
+    ? block.rows.flatMap(row => row.cells.flatMap(cell => cell.blocks.map(block => text(block.layout)))) : [])))
+    .toEqual(rows.map((_, i) => `Row ${i + 1};`));
+  expect(tableNote.flatMap(note => note.story.blocks.filter(block => block.kind === 'paragraph').map(text))).toEqual(['Tail']);
+  expect(notes.filter(note => note.source.storyInstance !== '1').map(note => note.story.blocks.map(text).join('')))
+    .toEqual(['Second note', 'Third note']);
 });

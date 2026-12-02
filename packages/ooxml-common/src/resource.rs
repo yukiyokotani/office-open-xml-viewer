@@ -29,6 +29,7 @@ struct ResourcePolicy {
     public_entry: Option<u64>,
     public_total: Option<u64>,
     public_entries: Option<u64>,
+    internal_limit_scale: u32,
 }
 
 struct GovernorState {
@@ -78,6 +79,11 @@ pub struct ResourceUsage {
 /// wire discriminants so stage/resource/metric strings cannot drift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HardResourceLimitKind {
+    ArchiveEntryDeclaredBytes,
+    ArchiveEntryInflatedBytes,
+    ArchiveTotalInflatedBytes,
+    ArchiveEntries,
+    ArchiveCentralDirectoryBytes,
     XmlEventBytes,
     XmlContextBytes,
     XmlNamespaceDeclarations,
@@ -92,8 +98,13 @@ pub enum HardResourceLimitKind {
     PptxSharedDependencyXmlBytes,
     XmlDomComplexity,
     ImageEffectWork,
+    EmbeddedFontBytes,
+    ActivePackageOperations,
+    ActiveEntryReaders,
+    FinalizedPackageOperations,
     ChartexAllocationElements,
     ChartexAllocationBytes,
+    ChartexRepresentationBytes,
     ChartCachePoints,
     NumberingMarkerBytes,
     XlsxMarkdownBytes,
@@ -117,6 +128,7 @@ pub enum HardResourceLimitKind {
     WorksheetCacheRows,
     WorksheetCacheCells,
     WorksheetReferenceCells,
+    WorksheetReferenceRepresentationCells,
     WorksheetReferenceStringBytes,
     WorksheetReferenceIndexCells,
     WorksheetReferenceIndexStringBytes,
@@ -126,73 +138,160 @@ pub enum HardResourceLimitKind {
 }
 
 impl HardResourceLimitKind {
-    const fn wire_fields(self) -> (&'static str, &'static str, &'static str) {
+    const fn wire_fields(self) -> (&'static str, &'static str, &'static str, bool) {
         match self {
-            Self::XmlEventBytes => ("parsing", "xml-event", "bytes"),
-            Self::XmlContextBytes => ("parsing", "xml-context", "bytes"),
-            Self::XmlNamespaceDeclarations => ("parsing", "xml-context", "declarations"),
-            Self::XmlNestingDepth => ("parsing", "xml-tree", "depth"),
-            Self::WorksheetReferenceCells => ("parsing", "worksheet-reference", "cells"),
-            Self::WorksheetReferenceStringBytes => ("parsing", "worksheet-reference", "bytes"),
-            Self::WorksheetReferenceIndexCells => ("parsing", "worksheet-reference-index", "cells"),
+            Self::ArchiveEntryDeclaredBytes => (
+                "container",
+                "archive-entry",
+                "declared-inflated-bytes",
+                true,
+            ),
+            Self::ArchiveEntryInflatedBytes => (
+                "decompression",
+                "archive-entry",
+                "actual-inflated-bytes",
+                true,
+            ),
+            Self::ArchiveTotalInflatedBytes => {
+                ("decompression", "archive", "distinct-inflated-bytes", true)
+            }
+            Self::ArchiveEntries => ("container", "archive", "entry-count", true),
+            Self::ArchiveCentralDirectoryBytes => {
+                ("container", "archive", "central-directory-bytes", true)
+            }
+            Self::XmlEventBytes => ("parsing", "xml-event", "bytes", true),
+            Self::XmlContextBytes => ("parsing", "xml-context", "bytes", true),
+            Self::XmlNamespaceDeclarations => ("parsing", "xml-context", "declarations", true),
+            Self::XmlNestingDepth => ("parsing", "xml-tree", "depth", false),
+            Self::WorksheetReferenceCells => ("parsing", "worksheet-reference", "cells", true),
+            Self::WorksheetReferenceRepresentationCells => {
+                ("parsing", "worksheet-reference", "cells", false)
+            }
+            Self::WorksheetReferenceStringBytes => {
+                ("parsing", "worksheet-reference", "bytes", true)
+            }
+            Self::WorksheetReferenceIndexCells => {
+                ("parsing", "worksheet-reference-index", "cells", true)
+            }
             Self::WorksheetReferenceIndexStringBytes => {
-                ("parsing", "worksheet-reference-index", "bytes")
+                ("parsing", "worksheet-reference-index", "bytes", true)
             }
-            Self::DocxBodyBlockXmlBytes => ("parsing", "docx-body-block-xml", "bytes"),
-            Self::DocxBodyChunkJsonBytes => ("serialization", "docx-body-chunk-json", "bytes"),
-            Self::DocxBootstrapJsonBytes => ("serialization", "docx-bootstrap-json", "bytes"),
+            Self::DocxBodyBlockXmlBytes => ("parsing", "docx-body-block-xml", "bytes", true),
+            Self::DocxBodyChunkJsonBytes => {
+                ("serialization", "docx-body-chunk-json", "bytes", true)
+            }
+            Self::DocxBootstrapJsonBytes => ("serialization", "docx-bootstrap-json", "bytes", true),
             Self::DocxRetainedModelJsonBytes => {
-                ("serialization", "docx-retained-model-json", "bytes")
+                ("serialization", "docx-retained-model-json", "bytes", true)
             }
-            Self::DocxMarkdownBytes => ("serialization", "docx-markdown", "bytes"),
-            Self::PptxSlideXmlBytes => ("parsing", "pptx-slide-xml", "bytes"),
-            Self::PptxSlideJsonBytes => ("serialization", "pptx-slide-json", "bytes"),
+            Self::DocxMarkdownBytes => ("serialization", "docx-markdown", "bytes", true),
+            Self::PptxSlideXmlBytes => ("parsing", "pptx-slide-xml", "bytes", true),
+            Self::PptxSlideJsonBytes => ("serialization", "pptx-slide-json", "bytes", true),
             Self::PptxSharedDependencyXmlBytes => {
-                ("parsing", "pptx-shared-dependency-xml", "bytes")
+                ("parsing", "pptx-shared-dependency-xml", "bytes", true)
             }
-            Self::ChartexAllocationElements => ("parsing", "chartex-allocation", "elements"),
-            Self::ChartexAllocationBytes => ("parsing", "chartex-allocation", "bytes"),
-            Self::ChartCachePoints => ("parsing", "chart-cache", "points"),
-            Self::NumberingMarkerBytes => ("parsing", "numbering-marker", "bytes"),
-            Self::XlsxMarkdownBytes => ("serialization", "xlsx-markdown", "bytes"),
-            Self::ChartStyleFormats => ("parsing", "chart-style-formats", "entries"),
-            Self::ChartCustomNumberFormats => ("parsing", "chart-custom-number-formats", "entries"),
-            Self::ChartNumberFormatBytes => ("parsing", "chart-number-format-bytes", "bytes"),
-            Self::XmlDomComplexity => ("parsing", "xml-dom", "complexity-units"),
-            Self::ImageEffectWork => ("parsing", "image-effect", "work"),
+            Self::ChartexAllocationElements => ("parsing", "chartex-allocation", "elements", true),
+            Self::ChartexAllocationBytes => ("parsing", "chartex-allocation", "bytes", true),
+            Self::ChartexRepresentationBytes => ("parsing", "chartex-allocation", "bytes", false),
+            Self::ChartCachePoints => ("parsing", "chart-cache", "points", true),
+            Self::NumberingMarkerBytes => ("parsing", "numbering-marker", "bytes", true),
+            Self::XlsxMarkdownBytes => ("serialization", "xlsx-markdown", "bytes", true),
+            Self::ChartStyleFormats => ("parsing", "chart-style-formats", "entries", true),
+            Self::ChartCustomNumberFormats => {
+                ("parsing", "chart-custom-number-formats", "entries", true)
+            }
+            Self::ChartNumberFormatBytes => ("parsing", "chart-number-format-bytes", "bytes", true),
+            Self::XmlDomComplexity => ("parsing", "xml-dom", "complexity-units", true),
+            Self::EmbeddedFontBytes => ("parsing", "embedded-font", "bytes", true),
+            Self::ActivePackageOperations => ("parsing", "package-session", "operations", true),
+            Self::ActiveEntryReaders => ("parsing", "package-session", "entry-readers", true),
+            Self::FinalizedPackageOperations => {
+                ("parsing", "package-session", "retained-operations", true)
+            }
+            Self::ImageEffectWork => ("parsing", "image-effect", "work", true),
             Self::PptxSharedDependencyProjectionBytes => {
-                ("parsing", "pptx-shared-dependency", "projected-bytes")
+                ("parsing", "pptx-shared-dependency", "projected-bytes", true)
             }
-            Self::PptxSharedCacheEntries => ("parsing", "pptx-shared-cache", "entries"),
+            Self::PptxSharedCacheEntries => ("parsing", "pptx-shared-cache", "entries", true),
             Self::PptxSharedCacheProjectionBytes => {
-                ("parsing", "pptx-shared-cache", "projected-bytes")
+                ("parsing", "pptx-shared-cache", "projected-bytes", true)
             }
-            Self::PptxBootstrapSlides => ("parsing", "pptx-bootstrap", "slides"),
-            Self::PptxBootstrapProjectionBytes => ("parsing", "pptx-bootstrap", "projected-bytes"),
-            Self::PptxBootstrapJsonBytes => ("serialization", "pptx-bootstrap-json", "bytes"),
-            Self::PptxMarkdownBytes => ("serialization", "pptx-markdown", "bytes"),
+            Self::PptxBootstrapSlides => ("parsing", "pptx-bootstrap", "slides", true),
+            Self::PptxBootstrapProjectionBytes => {
+                ("parsing", "pptx-bootstrap", "projected-bytes", true)
+            }
+            Self::PptxBootstrapJsonBytes => ("serialization", "pptx-bootstrap-json", "bytes", true),
+            Self::PptxMarkdownBytes => ("serialization", "pptx-markdown", "bytes", true),
             Self::PptxMaterializedSlideJsonBytes => (
                 "serialization",
                 "pptx-materialized-slides",
                 "projected-json-bytes",
+                true,
             ),
-            Self::WorksheetRowProjectionBytes => ("parsing", "worksheet-row", "projected-bytes"),
+            Self::WorksheetRowProjectionBytes => {
+                ("parsing", "worksheet-row", "projected-bytes", true)
+            }
             Self::WorksheetShellProjectionBytes => {
-                ("parsing", "worksheet-shell", "projected-bytes")
+                ("parsing", "worksheet-shell", "projected-bytes", true)
             }
-            Self::WorksheetModelRows => ("parsing", "worksheet-model", "rows"),
-            Self::WorksheetModelCells => ("parsing", "worksheet-model", "cells"),
-            Self::WorksheetCellContentOwnedUtf8Bytes => {
-                ("parsing", "worksheet-cell-content", "owned-utf8-bytes")
-            }
-            Self::WorksheetJsonBytes => ("serialization", "worksheet-json", "bytes"),
-            Self::WorksheetCacheRows => ("parsing", "worksheet-cache", "rows"),
-            Self::WorksheetCacheCells => ("parsing", "worksheet-cache", "cells"),
-            Self::ThemeStyleReparseBytes => ("parsing", "theme-style-reparse", "bytes"),
-            Self::DocxStyleInheritanceDepth => ("parsing", "style-inheritance", "depth"),
-            Self::DocxComplexFieldDepth => ("parsing", "complex-field", "depth"),
+            Self::WorksheetModelRows => ("parsing", "worksheet-model", "rows", false),
+            Self::WorksheetModelCells => ("parsing", "worksheet-model", "cells", false),
+            Self::WorksheetCellContentOwnedUtf8Bytes => (
+                "parsing",
+                "worksheet-cell-content",
+                "owned-utf8-bytes",
+                false,
+            ),
+            Self::WorksheetJsonBytes => ("serialization", "worksheet-json", "bytes", true),
+            Self::WorksheetCacheRows => ("parsing", "worksheet-cache", "rows", false),
+            Self::WorksheetCacheCells => ("parsing", "worksheet-cache", "cells", false),
+            Self::ThemeStyleReparseBytes => ("parsing", "theme-style-reparse", "bytes", true),
+            Self::DocxStyleInheritanceDepth => ("parsing", "style-inheritance", "depth", false),
+            Self::DocxComplexFieldDepth => ("parsing", "complex-field", "depth", false),
         }
     }
+}
+
+/// Keep limits representable by both wasm32 and the JavaScript wire format.
+pub(crate) const MAX_SCALED_INTERNAL_LIMIT: u64 = u32::MAX as u64;
+
+/// A wasm32 Vec/String capacity with one byte left for a crossing probe.
+pub const MAX_WASM_LIMIT_WITH_PROBE: u64 = i32::MAX as u64 - 1;
+
+fn scale_internal_limit(base: u64, scale: u32) -> u64 {
+    base.saturating_mul(u64::from(scale))
+        .min(MAX_SCALED_INTERNAL_LIMIT)
+}
+
+impl HardResourceLimitKind {
+    pub fn effective(self, base: u64, scale: u32) -> u64 {
+        if self.wire_fields().3 {
+            scale_internal_limit(base, scale)
+        } else {
+            base
+        }
+    }
+
+    /// Resolve a ceiling inside a synchronous parser operation. Pure native
+    /// helpers outside a package scope use the standard policy.
+    pub fn limit_usize(self, base: usize) -> usize {
+        // Vec/String byte counts require isize capacity. Keep room for any
+        // limit-plus-one read used to prove a crossing on wasm32.
+        self.limit(base as u64).min(MAX_WASM_LIMIT_WITH_PROBE) as usize
+    }
+
+    pub fn limit(self, base: u64) -> u64 {
+        self.effective(base, active_internal_limit_scale())
+    }
+}
+
+pub fn active_internal_limit_scale() -> u32 {
+    ACTIVE_GOVERNOR.with(|active| {
+        active
+            .borrow()
+            .as_ref()
+            .map_or(1, ResourceGovernor::internal_limit_scale)
+    })
 }
 
 impl ResourceUsage {
@@ -239,6 +338,7 @@ struct ResourceViolation<'a> {
     limit: u64,
     observed: u64,
     configurable: bool,
+    scalable: bool,
     usage: ResourceUsage,
 }
 
@@ -250,6 +350,7 @@ struct LimitCrossing<'a> {
     limit: u64,
     observed: u64,
     configurable: bool,
+    scalable: bool,
 }
 
 thread_local! {
@@ -327,6 +428,22 @@ impl ResourceGovernor {
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
     ) -> Self {
+        Self::from_wasm_with_scale(
+            format,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
+
+    pub fn from_wasm_with_scale(
+        format: OoxmlFormat,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
+    ) -> Self {
         fn decode(value: Option<u64>, standard: u64) -> Option<u64> {
             match value {
                 None => Some(standard),
@@ -340,6 +457,7 @@ impl ResourceGovernor {
                 public_entry: decode(max_archive_entry_bytes, STANDARD_MAX_ARCHIVE_ENTRY_BYTES),
                 public_total: decode(max_total_inflated_bytes, STANDARD_MAX_TOTAL_INFLATED_BYTES),
                 public_entries: decode(max_archive_entries, STANDARD_MAX_ARCHIVE_ENTRIES),
+                internal_limit_scale: internal_limit_scale.unwrap_or(1).clamp(1, 1024),
             },
             operation: "open".to_string(),
             scoped_operation_id: None,
@@ -352,6 +470,10 @@ impl ResourceGovernor {
             scope_work: HashMap::new(),
             first_error: None,
         })))
+    }
+
+    pub fn internal_limit_scale(&self) -> u32 {
+        self.0.borrow().policy.internal_limit_scale
     }
 
     pub fn scope(&self, operation: impl Into<String>) -> ResourceScope {
@@ -531,6 +653,7 @@ impl GovernorState {
                     // freeze known crossings at the first byte beyond the cap.
                     observed: crossing.observed.min(crossing.limit.saturating_add(1)),
                     configurable: crossing.configurable,
+                    scalable: crossing.scalable && crossing.limit < MAX_SCALED_INTERNAL_LIMIT,
                     usage: self.usage.for_wire(),
                 },
             },
@@ -560,6 +683,28 @@ pub(crate) fn assert_healthy() -> Result<(), String> {
     result
 }
 
+/// Retain archive metadata observations only for a selected ZIP candidate.
+/// The inspection closure may use the archive metadata observers below,
+/// which update usage and can latch a limit error.
+pub(crate) fn try_archive_candidate<T>(
+    inspect: impl FnOnce() -> Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    let Some(governor) = active_governor() else {
+        return inspect();
+    };
+    let (usage, first_error) = {
+        let state = governor.0.borrow();
+        (state.usage, state.first_error.clone())
+    };
+    let result = inspect();
+    if !matches!(result, Ok(Some(_))) {
+        let mut state = governor.0.borrow_mut();
+        state.usage = usage;
+        state.first_error = first_error;
+    }
+    result
+}
+
 pub(crate) fn observe_archive_metadata(
     entry_count: u64,
     declared_inflated_bytes: u64,
@@ -581,18 +726,22 @@ pub(crate) fn observe_archive_metadata(
                 limit,
                 observed: entry_count,
                 configurable: true,
+                scalable: false,
             }));
         }
     }
-    if entry_count > HARD_MAX_ARCHIVE_ENTRIES {
+    let limit = HardResourceLimitKind::ArchiveEntries
+        .effective(HARD_MAX_ARCHIVE_ENTRIES, state.policy.internal_limit_scale);
+    if entry_count > limit {
         return Err(state.fail(LimitCrossing {
             stage: "container",
             resource: "archive",
             metric: "entry-count",
             part: None,
-            limit: HARD_MAX_ARCHIVE_ENTRIES,
+            limit,
             observed: entry_count,
             configurable: false,
+            scalable: true,
         }));
     }
     Ok(())
@@ -605,15 +754,20 @@ pub(crate) fn observe_archive_central_directory_bytes(observed: u64) -> Result<(
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
-    if observed > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    let limit = HardResourceLimitKind::ArchiveCentralDirectoryBytes.effective(
+        HARD_MAX_CENTRAL_DIRECTORY_BYTES,
+        state.policy.internal_limit_scale,
+    );
+    if observed > limit {
         return Err(state.fail(LimitCrossing {
             stage: "container",
             resource: "archive",
             metric: "central-directory-bytes",
             part: None,
-            limit: HARD_MAX_CENTRAL_DIRECTORY_BYTES,
+            limit,
             observed,
             configurable: false,
+            scalable: true,
         }));
     }
     Ok(())
@@ -628,7 +782,7 @@ pub fn observe_hard_limit(
     limit: u64,
     observed: u64,
 ) -> Result<(), String> {
-    observe_limit(kind, part, limit, observed, false)
+    observe_limit(kind, part, limit, observed, LimitBehavior::Internal)
 }
 
 /// Latch a crossing of a finite public (caller-configurable) policy limit.
@@ -642,16 +796,52 @@ pub fn observe_policy_limit(
     limit: u64,
     observed: u64,
 ) -> Result<(), String> {
-    observe_limit(kind, part, limit, observed, true)
+    observe_limit(kind, part, limit, observed, LimitBehavior::Public)
 }
 
-/// Shared latch for hard and policy crossings so both share one state path.
-fn observe_limit(
+/// The binding ceiling determines what a caller can change. Representation
+/// bounds remain fixed even when they share a metric with a scalable budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitBehavior {
+    Internal,
+    Public,
+    Representation,
+}
+
+impl LimitBehavior {
+    fn for_internal_limit(limit: u64, representation_limit: u64) -> Self {
+        if limit >= representation_limit {
+            Self::Representation
+        } else {
+            Self::Internal
+        }
+    }
+}
+
+/// Report an already-clamped internal limit. At a tie the representation
+/// ceiling binds too, so raising the policy scale cannot admit more.
+pub fn observe_clamped_limit(
+    reporter: Option<&crate::package_session::PackageLimitReporter>,
     kind: HardResourceLimitKind,
     part: Option<&str>,
     limit: u64,
     observed: u64,
-    configurable: bool,
+    representation_limit: u64,
+) -> Result<(), String> {
+    let behavior = LimitBehavior::for_internal_limit(limit, representation_limit);
+    if let Some(reporter) = reporter {
+        reporter.observe_limit(kind, part, limit, observed, behavior)
+    } else {
+        observe_limit(kind, part, limit, observed, behavior)
+    }
+}
+
+pub(crate) fn observe_limit(
+    kind: HardResourceLimitKind,
+    part: Option<&str>,
+    limit: u64,
+    observed: u64,
+    behavior: LimitBehavior,
 ) -> Result<(), String> {
     if observed <= limit {
         return Ok(());
@@ -661,7 +851,7 @@ fn observe_limit(
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
-    let (stage, resource, metric) = kind.wire_fields();
+    let (stage, resource, metric, scalable) = kind.wire_fields();
     Err(state.fail(LimitCrossing {
         stage,
         resource,
@@ -669,7 +859,8 @@ fn observe_limit(
         part,
         limit,
         observed,
-        configurable,
+        configurable: behavior == LimitBehavior::Public,
+        scalable: scalable && behavior == LimitBehavior::Internal,
     }))
 }
 
@@ -683,16 +874,15 @@ pub(crate) fn charge_image_effect_work(units: u64, limit: u64) -> Result<(), Str
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
-    let total = state
-        .hard_limit_totals
-        .entry(HardResourceLimitKind::ImageEffectWork)
-        .or_default();
+    let kind = HardResourceLimitKind::ImageEffectWork;
+    let limit = kind.effective(limit, state.policy.internal_limit_scale);
+    let total = state.hard_limit_totals.entry(kind).or_default();
     *total = total.saturating_add(units);
     let observed = *total;
     if observed <= limit {
         return Ok(());
     }
-    let (stage, resource, metric) = HardResourceLimitKind::ImageEffectWork.wire_fields();
+    let (stage, resource, metric, scalable) = kind.wire_fields();
     Err(state.fail(LimitCrossing {
         stage,
         resource,
@@ -701,6 +891,7 @@ pub(crate) fn charge_image_effect_work(units: u64, limit: u64) -> Result<(), Str
         limit,
         observed,
         configurable: false,
+        scalable,
     }))
 }
 
@@ -718,6 +909,7 @@ pub fn charge_scope_work(
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
+    let limit = kind.effective(limit, state.policy.internal_limit_scale);
     let total = state
         .scope_work
         .get(&kind)
@@ -728,7 +920,7 @@ pub fn charge_scope_work(
     if total <= limit {
         return Ok(());
     }
-    let (stage, resource, metric) = kind.wire_fields();
+    let (stage, resource, metric, scalable) = kind.wire_fields();
     Err(state.fail(LimitCrossing {
         stage,
         resource,
@@ -737,6 +929,7 @@ pub fn charge_scope_work(
         limit,
         observed: total,
         configurable: false,
+        scalable,
     }))
 }
 
@@ -758,6 +951,7 @@ pub fn retain_instance(
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
+    let limit = kind.effective(limit, state.policy.internal_limit_scale);
     // Raw package identifiers stay internal. Public ChartEx violations omit
     // them so filenames and relationship ids never cross the wire boundary.
     let key = (kind, source_part.to_owned(), site.to_owned());
@@ -778,7 +972,7 @@ pub fn retain_instance(
     if total <= limit {
         return Ok(());
     }
-    let (stage, resource, metric) = kind.wire_fields();
+    let (stage, resource, metric, scalable) = kind.wire_fields();
     Err(state.fail(LimitCrossing {
         stage,
         resource,
@@ -787,7 +981,22 @@ pub fn retain_instance(
         limit,
         observed: total,
         configurable: false,
+        scalable,
     }))
+}
+
+fn archive_entry_ceiling(policy: ResourcePolicy) -> (u64, bool, bool) {
+    let scaled = HardResourceLimitKind::ArchiveEntryDeclaredBytes
+        .effective(HARD_MAX_ARCHIVE_ENTRY_BYTES, policy.internal_limit_scale);
+    let (limit, configurable) =
+        effective_limit(policy.public_entry, scaled.min(MAX_WASM_LIMIT_WITH_PROBE));
+    (
+        limit,
+        configurable,
+        !configurable
+            && LimitBehavior::for_internal_limit(limit, MAX_WASM_LIMIT_WITH_PROBE)
+                == LimitBehavior::Internal,
+    )
 }
 
 pub(crate) fn read_allowance(
@@ -800,8 +1009,7 @@ pub(crate) fn read_allowance(
     };
     let mut state = governor.0.borrow_mut();
     state.assert_healthy()?;
-    let (entry_limit, entry_configurable) =
-        effective_limit(state.policy.public_entry, HARD_MAX_ARCHIVE_ENTRY_BYTES);
+    let (entry_limit, entry_configurable, entry_scalable) = archive_entry_ceiling(state.policy);
     if declared_size > entry_limit {
         return Err(state.fail(LimitCrossing {
             stage: "container",
@@ -811,11 +1019,17 @@ pub(crate) fn read_allowance(
             limit: entry_limit,
             observed: declared_size,
             configurable: entry_configurable,
+            scalable: entry_scalable,
         }));
     }
     let old = state.max_actual_by_part.get(&part_id).copied().unwrap_or(0);
-    let (total_limit, _) =
-        effective_limit(state.policy.public_total, HARD_MAX_TOTAL_INFLATED_BYTES);
+    let (total_limit, _) = effective_limit(
+        state.policy.public_total,
+        HardResourceLimitKind::ArchiveTotalInflatedBytes.effective(
+            HARD_MAX_TOTAL_INFLATED_BYTES,
+            state.policy.internal_limit_scale,
+        ),
+    );
     let total_allowance =
         old.saturating_add(total_limit.saturating_sub(state.usage.distinct_inflated_bytes));
     Ok(entry_limit.min(total_allowance))
@@ -850,8 +1064,7 @@ pub(crate) fn observe_inflated(
     state.max_actual_by_part.insert(part_id, next);
     state.usage.distinct_inflated_bytes = next_total;
 
-    let (entry_limit, entry_configurable) =
-        effective_limit(state.policy.public_entry, HARD_MAX_ARCHIVE_ENTRY_BYTES);
+    let (entry_limit, entry_configurable, entry_scalable) = archive_entry_ceiling(state.policy);
     if cumulative_for_read > entry_limit {
         return Err(state.fail(LimitCrossing {
             stage: "decompression",
@@ -861,10 +1074,16 @@ pub(crate) fn observe_inflated(
             limit: entry_limit,
             observed: cumulative_for_read,
             configurable: entry_configurable,
+            scalable: entry_scalable,
         }));
     }
-    let (total_limit, total_configurable) =
-        effective_limit(state.policy.public_total, HARD_MAX_TOTAL_INFLATED_BYTES);
+    let (total_limit, total_configurable) = effective_limit(
+        state.policy.public_total,
+        HardResourceLimitKind::ArchiveTotalInflatedBytes.effective(
+            HARD_MAX_TOTAL_INFLATED_BYTES,
+            state.policy.internal_limit_scale,
+        ),
+    );
     if next_total > total_limit {
         return Err(state.fail(LimitCrossing {
             stage: "decompression",
@@ -874,6 +1093,7 @@ pub(crate) fn observe_inflated(
             limit: total_limit,
             observed: next_total,
             configurable: total_configurable,
+            scalable: !total_configurable,
         }));
     }
     Ok(())
@@ -882,6 +1102,59 @@ pub(crate) fn observe_inflated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_limit_scale_saturates_before_clamping() {
+        assert_eq!(scale_internal_limit(u64::MAX, 1024), u32::MAX as u64);
+    }
+
+    #[test]
+    fn saturated_archive_total_is_not_scalable() {
+        let governor = ResourceGovernor::from_wasm_with_scale(
+            OoxmlFormat::Docx,
+            Some(0),
+            Some(0),
+            None,
+            Some(4),
+        );
+        let _scope = governor.scope("open");
+        // Simulate observed bytes from four distinct entries without allocating them.
+        let entry_bytes = 1 << 30;
+        for id in 0..3 {
+            observe_inflated(id, "word/part.xml", entry_bytes, entry_bytes).unwrap();
+        }
+        let error = observe_inflated(3, "word/last.xml", entry_bytes, entry_bytes).unwrap_err();
+        let envelope: serde_json::Value =
+            serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+        let violation = &envelope["details"]["violation"];
+        assert_eq!(violation["metric"], "distinct-inflated-bytes");
+        assert_eq!(violation["limit"], u32::MAX);
+        assert_eq!(violation["configurable"], false);
+        assert_eq!(violation["scalable"], false);
+    }
+
+    #[test]
+    fn generic_limit_is_scalable_only_below_the_representation_ceiling() {
+        let kind = HardResourceLimitKind::XmlDomComplexity;
+        for (scale, expected_limit, scalable) in [(3, 3 << 30, true), (4, u32::MAX as u64, false)] {
+            let governor = ResourceGovernor::from_wasm_with_scale(
+                OoxmlFormat::Docx,
+                None,
+                None,
+                None,
+                Some(scale),
+            );
+            let _scope = governor.scope("parse");
+            let limit = kind.limit(1 << 30);
+            let error = observe_hard_limit(kind, None, limit, limit + 1).unwrap_err();
+            let envelope: serde_json::Value =
+                serde_json::from_str(error.strip_prefix("OOXML_RESOURCE_LIMIT:").unwrap()).unwrap();
+            let violation = &envelope["details"]["violation"];
+            assert_eq!(violation["limit"], expected_limit);
+            assert_eq!(violation["configurable"], false);
+            assert_eq!(violation["scalable"], scalable);
+        }
+    }
 
     #[test]
     fn image_effect_work_accumulates_before_repeated_recipe_allocation() {

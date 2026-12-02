@@ -6,10 +6,11 @@ import {
   captureOrCompareSelfVrtItem,
   clearSelfVrtCandidateOutput,
   prepareSelfVrtCorpus,
+  routeSelfVrtInput,
   selfVrtCorpusFiles,
-  selfVrtInputPath,
   verifySelfVrtItemManifest,
 } from '../../../../tests/visual/private-corpus.mjs';
+import { loadFastTierSelection, privateCorpusTier } from '../../../../tests/visual/corpus-features.mjs';
 
 test.afterEach(async ({ page }) => {
   await page.evaluate(() => {
@@ -223,48 +224,103 @@ test.describe('visual fidelity', () => {
 // with the previous renderer's images, bound by manifest to
 // VRT_BASELINE_REVISION. `demo` runs under `pnpm vrt`; `private` under
 // `pnpm vrt:private` (VRT_PRIVATE_CORPUS=1).
-type SelfVrtCorpus = 'demo' | 'private';
+type SelfVrtCorpus = 'demo' | 'corpus' | 'private' | 'private-fast';
 
-function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: string[]): void {
+// Fast-tier selection (tests/visual/corpus-features.mjs): per file, the
+// slides that add structural XML features, out of the file's slide count.
+type FastTierSelection = {
+  digest: string;
+  files: Map<string, { unitCount: number; units: number[] }>;
+};
+
+// `query` holds extra fixture parameters (the public specimens load their
+// Noto Sans, Noto Sans JP, Noto Sans Arabic and Noto Sans Hebrew faces
+// offline with ?fonts=corpus). `selection` limits
+// a `private-fast` run to the selected slides; a file without any is skipped.
+function describeSelfRegression(
+  title: string,
+  corpus: SelfVrtCorpus,
+  files: string[],
+  { query = '', selection }: { query?: string; selection?: FastTierSelection } = {},
+): void {
   test.describe(title, () => {
-    if (corpus === 'demo' && files.length > 0) {
+    // In a hook, not at collection: preparation writes the snapshot manifest
+    // and fails on leftover output, which `--list` must not do.
+    if (files.length > 0) {
       test.beforeAll(() => {
-        prepareSelfVrtCorpus({ corpus, format: 'pptx', files, snapshot: SNAPSHOT });
+        prepareSelfVrtCorpus({
+          corpus, format: 'pptx', files, snapshot: SNAPSHOT,
+          ...(selection ? {
+            selectionDigest: selection.digest,
+            // Files without a selected item are bound by the manifest but not rendered.
+            selectedFiles: files.filter((file) => (selection.files.get(file)?.units.length ?? 0) > 0),
+          } : {}),
+        });
       });
     }
     for (const file of files) {
+      const selected = selection?.files.get(file);
+      if (selection && !selected) throw new Error(`${file} is missing from the fast-tier selection`);
+      if (selected && selected.units.length === 0) continue;
       test(file, async ({ page }) => {
         test.setTimeout(600_000);
         const stem = file.slice(0, -'.pptx'.length);
         if (!SNAPSHOT) clearSelfVrtCandidateOutput({ corpus, stem, itemKind: 'slide' });
-        const openSlide = async (slideIndex: number) => {
+        // The fixture is given a harness URL in place of the file name (it
+        // appends `.pptx` itself); the harness serves it the bytes its
+        // manifest records.
+        const input = (await routeSelfVrtInput(page, { corpus, file })).slice(0, -'.pptx'.length);
+        // A renderer failure ends the document: it is recorded as the
+        // renderer's output (verifySelfVrtItemManifest), not thrown.
+        const openSlide = async (slideIndex: number): Promise<string | null> => {
           await page.goto(
-            `/tests/visual/fixture.html?pptx=${encodeURIComponent(selfVrtInputPath({ corpus, file: stem }))}`
-            + `&slide=${slideIndex}`,
+            `/tests/visual/fixture.html?pptx=${encodeURIComponent(input)}`
+            + `&slide=${slideIndex}${query}`,
           );
           await page.waitForFunction(
             () => document.body.dataset.status === 'ready' || document.body.dataset.status === 'error',
             { timeout: 120_000 },
           );
           const status = await page.evaluate(() => document.body.dataset.status);
-          if (status === 'error') {
-            const message = await page.evaluate(() => document.body.dataset.errorMessage ?? '');
-            throw new Error(`${stem} slide ${slideIndex + 1}: ${message}`);
-          }
+          if (status === 'error') return await page.evaluate(() => document.body.dataset.errorMessage ?? '');
+          return null;
         };
 
-        await openSlide(0);
-        const slideCount = Number(await page.evaluate(() => document.body.dataset.slideCount));
-        expect(slideCount, `${stem} must report its complete slide count`).toBeGreaterThan(0);
+        const firstSlide = selected?.units[0] ?? 0;
+        let error: { itemIndex: number; message: string } | undefined;
+        const loadError = await openSlide(firstSlide);
+        if (loadError !== null) error = { itemIndex: firstSlide, message: loadError };
+        const reportedCount = await page.evaluate(() => document.body.dataset.slideCount);
+        const slideCount = reportedCount === undefined && error ? null : Number(reportedCount);
+        if (slideCount !== null) {
+          expect(slideCount, `${stem} must report its complete slide count`).toBeGreaterThan(0);
+        }
+        if (selected && slideCount !== null && selected.unitCount !== slideCount) {
+          throw new Error(
+            `${stem}: renderer reports ${slideCount} slides but the fast-tier selection `
+            + `expects ${selected.unitCount}; regenerate it with pnpm vrt:private:fast:select`,
+          );
+        }
+        const slideIndices = selected?.units ?? Array.from({ length: slideCount ?? 0 }, (_, index) => index);
         const differences: string[] = [];
-        for (let slideIndex = 0; slideIndex < slideCount; slideIndex++) {
-          if (slideIndex > 0) {
-            await page.evaluate(async (index) => {
+        for (const slideIndex of slideIndices) {
+          if (error) break;
+          if (slideIndex !== firstSlide) {
+            const message = await page.evaluate(async (index) => {
               const render = (globalThis as unknown as {
                 renderPptxVrtSlide(slideIndex: number): Promise<void>;
               }).renderPptxVrtSlide;
-              await render(index);
+              try {
+                await render(index);
+              } catch (e) {
+                return String(e);
+              }
+              return document.body.dataset.status === 'error' ? document.body.dataset.errorMessage ?? '' : null;
             }, slideIndex);
+            if (message !== null) {
+              error = { itemIndex: slideIndex, message };
+              break;
+            }
           }
           const dataUrl = await page.evaluate(() =>
             (document.querySelector('canvas') as HTMLCanvasElement | null)?.toDataURL('image/png'));
@@ -275,9 +331,12 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
           });
           if (difference) differences.push(difference);
         }
-        verifySelfVrtItemManifest({
+        const outcome = verifySelfVrtItemManifest({
           corpus, format: 'pptx', stem, itemKind: 'slide', itemCount: slideCount, snapshot: SNAPSHOT,
+          ...(selected ? { itemIndices: selected.units } : {}),
+          ...(error ? { error } : {}),
         });
+        if (outcome) differences.push(outcome);
         expect(differences, differences.join('\n')).toEqual([]);
       });
     }
@@ -285,15 +344,31 @@ function describeSelfRegression(title: string, corpus: SelfVrtCorpus, files: str
 }
 
 const PPTX_DEMO_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'demo', format: 'pptx' }) : [];
+// Public specimen corpus (tests/corpus/, generated into public/corpus/): runs
+// under `pnpm vrt` with the demo corpus, or alone under `pnpm vrt:corpus`.
+const PPTX_PUBLIC_CORPUS = SELF_VRT ? selfVrtCorpusFiles({ corpus: 'corpus', format: 'pptx' }) : [];
 const PPTX_PRIVATE_CORPUS = process.env.VRT_PRIVATE_CORPUS === '1'
   ? selfVrtCorpusFiles({ corpus: 'private', format: 'pptx' })
   : [];
 
-if (process.env.VRT_PRIVATE_CORPUS === '1') {
-  prepareSelfVrtCorpus({ corpus: 'private', format: 'pptx', files: PPTX_PRIVATE_CORPUS, snapshot: SNAPSHOT });
+// VRT_PRIVATE_TIER=fast renders only the slides chosen by
+// tests/visual/corpus-features.mjs (structural XML feature cover) into the
+// separate `private-fast` baseline tree; the default full tier renders every slide.
+const PPTX_PRIVATE_SELF_VRT: SelfVrtCorpus = privateCorpusTier() === 'fast' ? 'private-fast' : 'private';
+const PPTX_FAST_SELECTION: FastTierSelection | undefined =
+  process.env.VRT_PRIVATE_CORPUS === '1' && PPTX_PRIVATE_SELF_VRT === 'private-fast'
+    ? loadFastTierSelection({ format: 'pptx', files: PPTX_PRIVATE_CORPUS })
+    : undefined;
+
+// A suite without tests runs no hook, so the empty corpus is refused here.
+if (process.env.VRT_PRIVATE_CORPUS === '1' && PPTX_PRIVATE_CORPUS.length === 0) {
+  throw new Error('pptx private corpus is empty; zero-test self-VRT is not coverage');
 }
 
 describeSelfRegression('demo corpus self regression', 'demo', PPTX_DEMO_CORPUS);
+describeSelfRegression('public corpus self regression', 'corpus', PPTX_PUBLIC_CORPUS, {
+  query: '&fonts=corpus',
+});
 
 // The demo decks through PptxScrollViewer in its default options: every slot
 // canvas is compared with the previous renderer's, so the scroll path is
@@ -310,21 +385,27 @@ test.describe('demo corpus scroll viewer self regression', () => {
       test.setTimeout(600_000);
       const stem = file.slice(0, -'.pptx'.length);
       if (!SNAPSHOT) clearSelfVrtCandidateOutput({ corpus, stem, itemKind: 'slide' });
+      const input = (await routeSelfVrtInput(page, { corpus, file })).slice(0, -'.pptx'.length);
       await page.goto(
-        `/tests/visual/fixture.html?viewer=scroll&pptx=${encodeURIComponent(selfVrtInputPath({ corpus, file: stem }))}`,
+        `/tests/visual/fixture.html?viewer=scroll&pptx=${encodeURIComponent(input)}`,
       );
       await page.waitForFunction(
         () => document.body.dataset.status === 'ready' || document.body.dataset.status === 'error',
         { timeout: 120_000 },
       );
+      // Every slide is painted during load, so a renderer failure is recorded
+      // for the whole deck, at slide 1, as the renderer's output.
       const status = await page.evaluate(() => document.body.dataset.status);
-      if (status === 'error') {
-        throw new Error(`${stem}: ${await page.evaluate(() => document.body.dataset.errorMessage ?? '')}`);
+      const error = status === 'error'
+        ? { itemIndex: 0, message: await page.evaluate(() => document.body.dataset.errorMessage ?? '') }
+        : undefined;
+      const reportedCount = await page.evaluate(() => document.body.dataset.slideCount);
+      const slideCount = reportedCount === undefined && error ? null : Number(reportedCount);
+      if (slideCount !== null) {
+        expect(slideCount, `${stem} must report its complete slide count`).toBeGreaterThan(0);
       }
-      const slideCount = Number(await page.evaluate(() => document.body.dataset.slideCount));
-      expect(slideCount, `${stem} must report its complete slide count`).toBeGreaterThan(0);
       const differences: string[] = [];
-      for (let slideIndex = 0; slideIndex < slideCount; slideIndex++) {
+      for (let slideIndex = 0; !error && slideIndex < (slideCount ?? 0); slideIndex++) {
         const dataUrl = await page.evaluate((index) => (globalThis as unknown as {
           pptxVrtSlideDataUrl(slideIndex: number): string | null;
         }).pptxVrtSlideDataUrl(index), slideIndex);
@@ -335,11 +416,15 @@ test.describe('demo corpus scroll viewer self regression', () => {
         });
         if (difference) differences.push(difference);
       }
-      verifySelfVrtItemManifest({
+      const outcome = verifySelfVrtItemManifest({
         corpus, format: 'pptx', stem, itemKind: 'slide', itemCount: slideCount, snapshot: SNAPSHOT,
+        ...(error ? { error } : {}),
       });
+      if (outcome) differences.push(outcome);
       expect(differences, differences.join('\n')).toEqual([]);
     });
   }
 });
-describeSelfRegression('private corpus self regression', 'private', PPTX_PRIVATE_CORPUS);
+describeSelfRegression('private corpus self regression', PPTX_PRIVATE_SELF_VRT, PPTX_PRIVATE_CORPUS, {
+  selection: PPTX_FAST_SELECTION,
+});

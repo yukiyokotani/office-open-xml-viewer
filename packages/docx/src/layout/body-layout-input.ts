@@ -22,6 +22,7 @@ import {
   type PageBackgroundLayoutInput,
 } from './page-background.js';
 import type { DeepReadonly, LayoutDiagnostic, SourceRef } from './types.js';
+import type { LayoutParagraphBlock } from './layout-source-store.js';
 import {
   wordContinuousSectionRole,
   wordHiddenParagraphPageBreakEntries,
@@ -111,25 +112,38 @@ export interface ReservedNoteSeparatorRolesInput {
   readonly endnote?: ReservedNoteSeparatorDefinitionsInput;
 }
 
-/** Ordinary DOCX listed separator story roles that can retain an effective
+/** Ordinary DOCX separator story roles that can retain an effective
  * paragraph. DOCX continuation notices keep no story geometry. */
 export type SelectedNoteSeparatorRole = 'separator' | 'continuationSeparator';
 
-/** Raw parser-boundary effective paragraphs of document-listed (§17.11.3/.9)
+/** Canonical definition of the ordinary DOCX footnote continuation notice
+ * (§17.18.33 `continuationNotice`): a `selected:continuation-notice` root
+ * shared by every page occurrence and its `paragraphCount` paragraphs. It is
+ * consumed where a producer's reserved notice is (one reserve per page whose
+ * note continues), so it has that definition's shape. */
+export interface SelectedNoteContinuationNoticeInput extends ReservedNoteSeparatorDefinitionInput {
+  readonly role: 'continuationNotice';
+  readonly paragraph: Readonly<{ source: SourceRef; hidden: false }>;
+  readonly paragraphCount: number;
+}
+
+/** Raw parser-boundary effective paragraphs of selected
  * separator stories. The source-model adapter replaces them
  * with {@link SelectedNoteSeparatorDefinitionsInput} before sealing. */
 export type SelectedNoteSeparatorParagraphsInput = Readonly<
-  Partial<Record<SelectedNoteSeparatorRole, DeepReadonly<DocParagraph>>>
+  Partial<Record<SelectedNoteSeparatorRole, readonly DeepReadonly<DocParagraph>[]>>
 >;
 
 /** Canonical definition of one ordinary DOCX selected story: a `selected:*`
  * root (never native `reserved:*` provenance or a DOCX note id) shared by
- * every page occurrence, and its single paragraph `[0]`. Its mark stays the
- * role's existing Short/Full separator mode. */
+ * every page occurrence, its `paragraphCount` paragraphs `[0..n)`, and the
+ * paragraph holding its marker (or `[0]` without one). Its mark stays the
+ * role's existing Short/Full/None separator mode. */
 export interface SelectedNoteSeparatorDefinitionInput {
   readonly role: SelectedNoteSeparatorRole;
   readonly root: SourceRef;
   readonly paragraph: SourceRef;
+  readonly paragraphCount: number;
 }
 
 export type SelectedNoteSeparatorDefinitionsInput = Readonly<
@@ -155,9 +169,9 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
-  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role. */
+  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
+   * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
   readonly continuousSectionRole?:
-    | 'suppress-before'
     | 'collapse-mark'
     | 'drop-previous-after';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
@@ -209,6 +223,8 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       origin?: 'authored' | 'coverPageSynthetic';
       parity?: 'odd' | 'even';
       sameSourceParagraphAsPrevious?: boolean;
+      /** Measurement input for the inkless line preceding a leading column break. */
+      leadingLine?: LayoutParagraphBlock;
     }>
   | Readonly<{ kind: 'begin-section'; source: SourceRef; section: TSection }>
   | Readonly<{
@@ -272,13 +288,18 @@ export interface BodyLayoutInput {
   readonly repeatedFootnoteLastEntries?: readonly Readonly<{ id: string; entryIndex: number }>[];
   readonly noteLayoutSettings?: Readonly<{
     footnotePosition: string;
+    /** §17.11.21 footnote position of each body section, in section order
+     * (WORD_FOOTNOTE_BENEATH_TEXT). */
+    sectionFootnotePositions?: readonly string[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
+    sectionNoteNumbering?: readonly SectionNoteNumberingInput[];
     footnoteSeparator?: NoteSeparatorInput;
     endnoteSeparator?: NoteSeparatorInput;
     endnoteContinuationSeparator?: NoteSeparatorInput;
     footnoteContinuationSeparator?: NoteSeparatorInput;
+    footnoteContinuationUsesSeparator?: true;
     /** Parser-boundary only; rejected by the sealed layout source. */
     footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
     endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
@@ -287,6 +308,10 @@ export interface BodyLayoutInput {
     footnoteSeparatorStories?: SelectedNoteSeparatorDefinitionsInput;
     endnoteSeparatorStories?: SelectedNoteSeparatorDefinitionsInput;
     /** Parser-boundary only; rejected by the sealed layout source. */
+    footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
+    /** Canonical ordinary DOCX footnote continuation notice. */
+    footnoteContinuationNotice?: SelectedNoteContinuationNoticeInput;
+    /** Parser-boundary only; rejected by the sealed layout source. */
     reservedSeparators?: ReservedNoteSeparatorsInput;
     /** Canonical reserved separator definitions; they replace the scalar
      * separator modes for their note kind. */
@@ -294,12 +319,23 @@ export interface BodyLayoutInput {
   }>;
 }
 
-/** ECMA-376 §17.11.17/.18 numFmt and §17.11.20 numStart for one note kind. */
+/** ECMA-376 §17.11.17/.18 numFmt, §17.11.20 numStart and §17.11.19
+ * numRestart for one note kind. */
 export interface NoteNumberingInput {
-  /** ST_NumberFormat (§17.18.59); `decimal` when not authored. */
+  /** ST_NumberFormat (§17.18.59), or `custom:<pattern>` for a custom
+   * numFmt/@format; WORD_NOTE_NUMBER_FORMAT_DEFAULTS when not authored. */
   readonly format: string;
   /** First automatic note number; 1 when not authored. */
   readonly start: number;
+  /** ST_RestartNumber (§17.18.74); continuous when not authored. */
+  readonly restart?: 'continuous' | 'eachSect' | 'eachPage';
+}
+
+/** Effective note numbering of one section (§17.11.5/.11 over the
+ * document-wide §17.11.4/.12 facts), in body section order. */
+export interface SectionNoteNumberingInput {
+  readonly footnote: NoteNumberingInput;
+  readonly endnote: NoteNumberingInput;
 }
 
 export interface BodyLayoutAcquisitionInput {
@@ -312,15 +348,18 @@ export interface BodyLayoutAcquisitionInput {
   readonly repeatedFootnoteLastEntries?: readonly Readonly<{ id: string; entryIndex: number }>[];
   readonly noteLayoutSettings: Readonly<{
     footnotePosition: string;
+    sectionFootnotePositions?: readonly string[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
+    sectionNoteNumbering?: readonly SectionNoteNumberingInput[];
     footnoteSeparator?: NoteSeparatorInput;
     endnoteSeparator?: NoteSeparatorInput;
     endnoteContinuationSeparator?: NoteSeparatorInput;
     footnoteContinuationSeparator?: NoteSeparatorInput;
     footnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
     endnoteSeparatorParagraphs?: SelectedNoteSeparatorParagraphsInput;
+    footnoteContinuationNoticeParagraphs?: readonly DeepReadonly<DocParagraph>[];
     reservedSeparators?: ReservedNoteSeparatorsInput;
   }>;
   readonly pageLayoutSettings: Readonly<{

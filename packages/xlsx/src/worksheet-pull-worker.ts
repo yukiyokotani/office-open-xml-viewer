@@ -13,6 +13,7 @@ import {
   type PullSessionCommand,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { Row, Worksheet } from './types.js';
 import { decodeWorksheetPullChunk } from './worksheet-pull-codec.js';
@@ -108,6 +109,7 @@ export class WorksheetPullWorker {
     sheetIndex: number,
     name: string,
     identity: PullSessionIdentity<number>,
+    internalLimitScale = 1,
   ): Promise<void> {
     if (this.resourceFailure) throw this.resourceFailure;
     const pending = this.pendingOpens.get(identity.sessionId);
@@ -134,7 +136,7 @@ export class WorksheetPullWorker {
       let terminalPending = false;
       const session = new PullSessionHost<ArrayBuffer, number>({
         ...identity,
-        maxByteCredit: XLSX_WORKSHEET_PULL_BYTES,
+        maxByteCredit: scaleWasmByteCredit(XLSX_WORKSHEET_PULL_BYTES, internalLimitScale),
         coordinator: this.coordinator,
         driver: {
           pull: () => {

@@ -1,5 +1,7 @@
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
+import { getGraphemeSegmenter } from '../text/sea-break.js';
+import { scratchCanvas, type SymbolProbeCanvasFactory } from './symbol-face.js';
 import {
   PROBE_EM, SENTINELS, SENTINEL_FAMILIES, SENTINEL_UPM, parseFamilyList, sentinelsWork, type FamilyEntry,
 } from './route-sentinels.js';
@@ -338,11 +340,26 @@ const sameGeometry = (a: readonly number[], b: readonly number[]) =>
 /** Scalars for which CSS Fonts 4 §5.4 lets an engine choose a face outside
  * the family-list order: emoji presentation (Extended_Pictographic, emoji
  * modifiers, regional indicators, keycap and tag sequences, ZWJ sequences)
- * and variation selectors. Any part of such a cluster may bypass both
- * sentinels through presentation-based system fallback, which no sentinel
- * can observe, so these clusters are outside the evidence boundary. */
+ * and the standardized/ideographic variation selectors (U+FE00..FE0F,
+ * U+E0100..E01EF). Any part of such a cluster may bypass both sentinels
+ * through presentation-based system fallback, which no sentinel can observe,
+ * so these clusters are outside the evidence boundary. This set decides the
+ * native route line metric for every document (tagged or not), so it stays
+ * as it was; the language-admission oracle rejects more (see
+ * {@link LANGUAGE_PROOF_EXCLUDED}). */
 const PRESENTATION_SELECTED =
   /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\u20e3\ufe00-\ufe0f\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+
+/** Additional exclusion of the language-admission proof only: every
+ * Unicode Variation_Selector (the Mongolian free variation selectors
+ * U+180B..180D and U+180F included). A variation sequence selects a glyph
+ * variant that a face may or may not provide (Unicode 15 §23.4), so whether a
+ * named family "draws" it is not settled by the sentinel comparison; such a
+ * cluster never earns a Canvas language. Kept out of
+ * {@link PRESENTATION_SELECTED} so that untagged runs keep their existing
+ * native line-metric eligibility (library policy). */
+const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 /** Whether the route's first available family (or an absent family before
  * it) draws every part of `cluster`; undefined when the realm cannot judge.
@@ -354,7 +371,11 @@ const PRESENTATION_SELECTED =
  * geometry, i.e. a sentinel demonstrably draws the cluster when no listed
  * face does. A cluster failing either is not owned (the span keeps its
  * Canvas box). Each sentinel has its own private context, so a font string
- * is parsed only when the route changes. */
+ * is parsed only when the route changes.
+ *
+ * This is the realm's native line-metric proof, which every document (tagged
+ * or not) takes; the language-admission oracle proves with its own font set,
+ * cache bounds and validity rule ({@link languageClusterOwned}). */
 export function nativeRouteClusterOwned(
   fonts: readonly [string, string], cluster: string,
 ): boolean | undefined {
@@ -375,6 +396,242 @@ export function nativeRouteClusterOwned(
   // (stacked marks) may contain it, so such a cluster is not owned.
   const [, , , ascent, descent] = measured[0]!;
   return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+}
+
+/** UTF-16 units of the longest grapheme cluster a language-admission cache
+ * keeps (an oracle's control results and its results): a longer cluster is
+ * proved on every request and never retained. */
+const OWNERSHIP_CACHED_CLUSTER_UNITS = 16;
+
+/** The four probe contexts of one oracle's font set (route pair, then
+ * control pair), the shorthand each currently holds, and that set's
+ * route-independent control results. */
+interface OwnershipProbe {
+  readonly create: () => CanvasFontBoxProbeContext | null;
+  readonly contexts: (CanvasFontBoxProbeContext | null | undefined)[];
+  readonly fonts: (string | undefined)[];
+  readonly controls: Map<string, boolean>;
+}
+
+const ownershipProbe = (create: () => CanvasFontBoxProbeContext | null): OwnershipProbe =>
+  ({ create, contexts: [], fonts: [], controls: new Map() });
+
+function probeContext(probe: OwnershipProbe, index: number): CanvasFontBoxProbeContext | null {
+  // A failed creation (no Canvas backend yet) is not cached: the next probe
+  // retries it, as a surface that appears later is then usable.
+  return probe.contexts[index] ??= probe.create();
+}
+
+/** Measure `cluster` under both shorthands. `slot` 0 is the route pair and
+ * 1 the sentinel-only control pair: each keeps its own two contexts, so a
+ * run of cold clusters judged against one route assigns no font per cluster. */
+function measureProbePair(
+  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe, slot: number,
+): (readonly number[])[] | undefined {
+  const results: (readonly number[])[] = [];
+  for (let pair = 0; pair < 2; pair += 1) {
+    const index = slot * 2 + pair;
+    const context = probeContext(probe, index);
+    if (!context) return undefined;
+    if (probe.fonts[index] !== fonts[pair]) {
+      context.font = fonts[pair]!;
+      probe.fonts[index] = fonts[pair];
+    }
+    results.push(geometry(context, cluster));
+  }
+  return results;
+}
+
+/** {@link nativeRouteClusterOwned}'s proof in an oracle's font set, for
+ * language admission only: an oversized cluster is never cached, and a
+ * non-finite control reading cannot judge. */
+function languageClusterOwned(
+  fonts: readonly [string, string], cluster: string, probe: OwnershipProbe,
+): boolean | undefined {
+  if (PRESENTATION_SELECTED.test(cluster)) return false;
+  // Oversized clusters are judged each time: neither cache retains their text.
+  const cacheable = cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS;
+  let routed = cacheable ? probe.controls.get(cluster) : undefined;
+  if (routed === undefined) {
+    const control = measureProbePair(SENTINEL_ONLY_FONTS, cluster, probe, 1);
+    // Invalid readings are no evidence: negating an equality over them would
+    // pass the control, so non-finite geometry cannot judge (nor be cached).
+    if (!control || !control.every((geometry) => geometry.every(Number.isFinite))) return undefined;
+    routed = !sameGeometry(control[0]!, control[1]!);
+    if (cacheable) {
+      if (probe.controls.size >= 4096) probe.controls.delete(probe.controls.keys().next().value!);
+      probe.controls.set(cluster, routed);
+    }
+  }
+  if (!routed) return false;
+  const measured = measureProbePair(fonts, cluster, probe, 0);
+  if (!measured) return undefined;
+  const [, , , ascent, descent] = measured[0]!;
+  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+}
+
+/** Bounds on what a {@link NamedFamilyOracle} remembers: results and the
+ * family lists they refer to (in UTF-16 units; a longer list is judged
+ * without being remembered). */
+const NAMED_FAMILY_RESULT_LIMIT = 8192;
+const NAMED_FAMILY_LIST_UNITS = 65536;
+
+/** Judges whether NAMED families of a Canvas route draw text, in the font
+ * set of the canvas that measures and paints it. */
+export interface NamedFamilyOracle {
+  /** Whether the route sentinels are registered AND applied in this font
+   * set: to the measuring context and to the two contexts that perform the
+   * proof. Judged on first use and fixed for the oracle's life. */
+  readonly sentinelsApply: boolean;
+  /** Whether this font set can judge a run language: Canvas `lang` exists
+   * and {@link sentinelsApply}. Judged on first use and fixed for the
+   * oracle's life. */
+  readonly available: boolean;
+  /** Whether a named family of `familyList` draws every grapheme cluster of
+   * `text`; false when this font set cannot judge. */
+  draws(familyList: string, weight: number, style: 'normal' | 'italic', text: string): boolean;
+}
+
+/**
+ * An oracle over the font set of `owner` (the measuring 2D context; its
+ * canvas's document, else the realm), proving with the route sentinels
+ * ({@link languageClusterOwned}) which family draws each cluster.
+ *
+ * Only named families are judged: the list is cut at its first generic
+ * keyword. A generic resolves to faces chosen per content language (CSS
+ * Fonts 4 §5.1), and so does the engine's last-resort fallback (§5.4); a
+ * named family is matched in list order whatever the language. Families
+ * after a generic could still be reached when it lacks a glyph, so the cut
+ * is a conservative evidence boundary, not a claim that they never draw.
+ * Text drawn entirely by named families keeps its faces under any Canvas
+ * `lang`: the language cannot replace a face by a fallback one (with other
+ * advances, line metrics or weights). It can still select forms (locl) and
+ * positioning inside those faces, which may change advances; measurement and
+ * paint both apply it.
+ *
+ * The capability is judged once, by this oracle, and shared by every consumer: a
+ * worker admits a document only where `sentinelsApply` holds (as it does in
+ * the main realm, which retains its registrations), and the text service's
+ * fingerprint records `available`. The oracle belongs to one font snapshot of
+ * a layout session, which retains its sentinel registrations for its life.
+ */
+export function createNamedFamilyOracle(
+  owner?: unknown, factory?: SymbolProbeCanvasFactory,
+): NamedFamilyOracle {
+  const probe = ownershipProbe(() => {
+    try {
+      return (scratchCanvas(owner, factory, 1)?.getContext('2d') as CanvasFontBoxProbeContext | null | undefined) ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const measuring = owner as Partial<CanvasFontBoxProbeContext> | null | undefined;
+  // Judged on first use, once: a context that has no Canvas `lang` is never
+  // measured for a run language, and no proof canvas exists before then.
+  let applied: boolean | undefined;
+  const sentinelsApply = (): boolean => applied ??= (() => {
+    const context = measuring;
+    if (!context || typeof context.measureText !== 'function' || typeof context.font !== 'string') return false;
+    const previous = context.font;
+    try {
+      if (!sentinelsWork(context as CanvasFontBoxProbeContext)) return false;
+    } finally {
+      context.font = previous;
+    }
+    // The proof contexts keep the sentinel shorthand: measurePair assigns
+    // each route before measuring (their recorded shorthand is still unset).
+    // All four proof contexts: the route pair and the control pair.
+    return [0, 1, 2, 3].every((index) => {
+      const proof = probeContext(probe, index);
+      return proof !== null && sentinelsWork(proof);
+    });
+  })();
+  let admits: boolean | undefined;
+  // Grapheme segmentation is part of the capability: clusters are what the
+  // proof certifies (see draws), so without it nothing could be admitted.
+  const available = (): boolean => admits ??= !!measuring && typeof measuring === 'object'
+    && 'lang' in measuring && getGraphemeSegmenter() !== null && sentinelsApply();
+  const listIds = new Map<string, number>();
+  let listUnits = 0;
+  const results = new Map<string, boolean>();
+  /** The probe fonts and interned id of a (family list, weight, style), or
+   * null for a list naming no family before a generic: a warm call is one
+   * lookup instead of a parse. A pure memo of what `draws` derives from its
+   * arguments; it is dropped whenever the ids are, so an id it holds is
+   * always the current one, and bounded by its own budget. */
+  const prepared = new Map<string, Readonly<{ fonts: readonly [string, string]; listId: number | undefined }> | null>();
+  let preparedUnits = 0;
+  const prepare = (familyList: string, weight: number, style: 'normal' | 'italic') => {
+    const entries = parseFamilyList(familyList);
+    if (!entries) return null;
+    const firstGeneric = entries.findIndex((entry) => entry.generic);
+    const named = (firstGeneric < 0 ? entries : entries.slice(0, firstGeneric)).map((entry) => entry.text);
+    if (named.length === 0) return null;
+    const fonts = nativeRouteOwnershipFonts(named.join(', '), weight, style);
+    // A list longer than the whole budget is never interned: its clusters
+    // are judged without result caching.
+    let listId = fonts[0].length > NAMED_FAMILY_LIST_UNITS ? undefined : listIds.get(fonts[0]);
+    if (listId === undefined && fonts[0].length <= NAMED_FAMILY_LIST_UNITS) {
+      if (listIds.size >= NAMED_FAMILY_RESULT_LIMIT || listUnits + fonts[0].length > NAMED_FAMILY_LIST_UNITS) {
+        listIds.clear();
+        results.clear();
+        listUnits = 0;
+        prepared.clear();
+        preparedUnits = 0;
+      }
+      listId = listIds.size;
+      listIds.set(fonts[0], listId);
+      listUnits += fonts[0].length;
+    }
+    return { fonts, listId };
+  };
+  return {
+    get sentinelsApply() { return sentinelsApply(); },
+    get available() { return available(); },
+    draws(familyList, weight, style, text) {
+      if (text.length === 0 || !available()) return false;
+      const preparedKey = `${style}\u0000${weight}\u0000${familyList}`;
+      let route = prepared.get(preparedKey);
+      if (route === undefined) {
+        route = prepare(familyList, weight, style);
+        if (preparedKey.length <= NAMED_FAMILY_LIST_UNITS) {
+          if (prepared.size >= NAMED_FAMILY_RESULT_LIMIT || preparedUnits + preparedKey.length > NAMED_FAMILY_LIST_UNITS) {
+            prepared.clear();
+            preparedUnits = 0;
+          }
+          prepared.set(preparedKey, route);
+          preparedUnits += preparedKey.length;
+        }
+      }
+      if (!route) return false;
+      const { fonts, listId } = route;
+      // CSS Fonts 4 §5.4 matches a face per grapheme cluster; scalar probes
+      // cannot certify a cluster, so without a segmenter nothing is admitted.
+      const segmenter = getGraphemeSegmenter();
+      if (!segmenter) return false;
+      // Printable ASCII is one grapheme cluster per code unit (UAX #29: none
+      // of it extends or joins a cluster), so it needs no segmentation.
+      const clusters: Iterable<string> = PRINTABLE_ASCII.test(text)
+        ? text : (function* () { for (const part of segmenter.segment(text)) yield part.segment; })();
+      for (const cluster of clusters) {
+        const key = listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
+          ? `${listId}\u0000${cluster}` : undefined;
+        if (LANGUAGE_PROOF_EXCLUDED.test(cluster)) return false;
+        let owned = key !== undefined ? results.get(key) : undefined;
+        if (owned === undefined) {
+          const judged = languageClusterOwned(fonts, cluster, probe);
+          if (judged === undefined) return false;
+          owned = judged;
+          if (key !== undefined) {
+            if (results.size >= NAMED_FAMILY_RESULT_LIMIT) results.delete(results.keys().next().value!);
+            results.set(key, owned);
+          }
+        }
+        if (!owned) return false;
+      }
+      return true;
+    },
+  };
 }
 
 /** The sentinels are registered and applied in this realm (once per prepared

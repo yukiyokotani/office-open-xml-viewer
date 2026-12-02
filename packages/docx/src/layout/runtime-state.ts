@@ -1,3 +1,4 @@
+import type { FootnoteNumberingFeedback } from './note-reference-ownership.js';
 import { attachNoteOverflowPolicy, noteOverflowPolicyOf, attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import type { LayoutServices } from './types.js';
 import type { PaintResourceRegistry } from './types.js';
@@ -77,6 +78,7 @@ const privateResourceLookups = new WeakMap<object, ImmutableResourceLookup<unkno
 type LayoutServicesRuntimeOwner = object;
 
 const layoutServicesRuntimeOwners = new WeakMap<object, LayoutServicesRuntimeOwner>();
+const layoutLimitScales = new WeakMap<LayoutServicesRuntimeOwner, number>();
 const bodyLayoutKernels = new WeakMap<LayoutServicesRuntimeOwner, BodyLayoutKernel>();
 const layoutSourceStores = new WeakMap<LayoutServicesRuntimeOwner, LayoutSourceStore>();
 const verticalGlyphMeasurementServices = new WeakMap<
@@ -98,6 +100,10 @@ export interface ParagraphAcquisitionRuntimeCache {
   /** Ordinal of the rule set's exact value (enabled flag plus sorted
    * forbidden code points); equal values share one ordinal. */
   kinsokuKey(rules: KinsokuRules): number;
+  /** Ordinal of one session's exact note number map and per-note formats;
+   * equal values share one ordinal. Computed once per pair of maps, so
+   * paragraph keys do not re-serialize every note. */
+  noteNumberingKey(numbers: ReadonlyMap<string, number>, formats: ReadonlyMap<string, string> | undefined): number;
   get(input: object, key: string): unknown;
   set(input: object, key: string, value: unknown): void;
   getLineBreaking(input: object, key: string): unknown;
@@ -132,6 +138,8 @@ function createParagraphAcquisitionRuntimeCache(workBudget: PaginationWorkBudget
   const lineBreaks = new WeakMap<object, Map<string, unknown>>();
   const kinsokuKeys = new WeakMap<KinsokuRules, number>();
   const kinsokuOrdinals = new Map<string, number>();
+  const noteNumberingKeys = new WeakMap<object, WeakMap<object, number> & { none?: number }>();
+  const noteNumberingOrdinals = new Map<string, number>();
   // Service fingerprints are exact canonical identities, so they grow with the
   // data they identify: the text-service fingerprint embeds the document's
   // complete font-metric snapshot (tens of KB). Spelling it into every
@@ -180,6 +188,27 @@ function createParagraphAcquisitionRuntimeCache(workBudget: PaginationWorkBudget
         }
         kinsokuKeys.set(rules, key);
       }
+      return key;
+    },
+    noteNumberingKey(numbers: ReadonlyMap<string, number>, formats: ReadonlyMap<string, string> | undefined): number {
+      let byFormats = noteNumberingKeys.get(numbers);
+      if (!byFormats) {
+        byFormats = new WeakMap() as WeakMap<object, number> & { none?: number };
+        noteNumberingKeys.set(numbers, byFormats);
+      }
+      const retained = formats ? byFormats.get(formats) : byFormats.none;
+      if (retained !== undefined) return retained;
+      const value = JSON.stringify([
+        [...numbers.entries()].sort(([left], [right]) => left.localeCompare(right)),
+        formats ? [...formats.entries()].sort(([left], [right]) => left.localeCompare(right)) : null,
+      ]);
+      let key = noteNumberingOrdinals.get(value);
+      if (key === undefined) {
+        key = noteNumberingOrdinals.size;
+        noteNumberingOrdinals.set(value, key);
+      }
+      if (formats) byFormats.set(formats, key);
+      else byFormats.none = key;
       return key;
     },
     get(input: object, key: string): unknown {
@@ -261,6 +290,15 @@ function layoutServicesRuntimeOwner(
     layoutServicesRuntimeOwners.set(component, resolved);
   }
   return resolved;
+}
+
+export function attachLayoutLimitScale(services: LayoutServices, scale: number): void {
+  layoutLimitScales.set(layoutServicesRuntimeOwner(services, true)!, scale);
+}
+
+export function layoutLimitScaleOf(services: LayoutServices | undefined): number {
+  const owner = services && layoutServicesRuntimeOwners.get(services.text);
+  return (owner && layoutLimitScales.get(owner)) ?? 1;
 }
 
 export function attachBodyLayoutKernel(
@@ -379,6 +417,8 @@ export interface FieldAcquisitionContext {
   readonly resolveDestinationPage?: (
     physicalPageIndex: number,
   ) => PageFieldAcquisitionContext | undefined;
+  /** §17.11.19 eachPage: observed reference pages and cycle recovery labels. */
+  readonly footnoteNumbering?: FootnoteNumberingFeedback;
 }
 
 export interface PageFieldAcquisitionContext {
@@ -423,12 +463,13 @@ export function createParagraphAcquisitionCacheServicesView(
   services: LayoutServices,
 ): LayoutServices {
   const view = createLayoutServicesRuntimeView(services);
-  const workBudget = createPaginationWorkBudget(layoutSourceStoreOf(services));
+  const scale = layoutLimitScaleOf(services);
+  const workBudget = createPaginationWorkBudget(layoutSourceStoreOf(services), scale);
   paragraphAcquisitionCaches.set(view, createParagraphAcquisitionRuntimeCache(workBudget));
-  headerFooterLayoutCaches.set(view, createHeaderFooterLayoutCache(() => workBudget.noteMiss()));
+  headerFooterLayoutCaches.set(view, createHeaderFooterLayoutCache(() => workBudget.noteMiss(), scale));
   // Endnotes always continue independently of the footnote display option.
   // Every pagination scope owns the same aggregate ledger for both kinds.
-  footnoteAcquisitionWorkBudgets.set(view, createFootnoteAcquisitionWorkBudget());
+  footnoteAcquisitionWorkBudgets.set(view, createFootnoteAcquisitionWorkBudget(scale));
   return view;
 }
 

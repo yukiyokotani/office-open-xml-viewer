@@ -34,7 +34,7 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
+    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
     parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
@@ -277,6 +277,291 @@ mod private_typography_wire_tests {
         }
         let p = parse_p(r#"<w:r><w:t>AV</w:t></w:r>"#, &StyleMap::default());
         assert!(first_run_json(&p, "text")["kerning"].is_null());
+    }
+
+    #[test]
+    fn western_language_inherits_per_attribute_through_the_cascade() {
+        // ECMA-376 §17.3.2.20 through the §17.7 cascade (docDefaults →
+        // paragraph style → character style → direct formatting), merged per
+        // attribute as Word does (public specimen docx-067): a level whose
+        // <w:lang> omits w:val keeps the previous level's Western language;
+        // a present w:val replaces it, even an empty one (no language).
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:lang w:val="sr-Latn-RS"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Auto"><w:rPr><w:lang w:bidi="ar-SA"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="AutoChild"><w:basedOn w:val="Auto"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Blank"><w:rPr><w:lang w:val=""/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Char"><w:rPr><w:lang w:bidi="ar-SA"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (ppr, rpr, expected, mark) in [
+            ("", "", Some("en-us"), Some("en-us")),
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                "",
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            // A paragraph style (and its basedOn children) naming only
+            // w:bidi keeps the docDefaults w:val.
+            (
+                r#"<w:pStyle w:val="AutoChild"/>"#,
+                "",
+                Some("en-us"),
+                Some("en-us"),
+            ),
+            // A character style naming only w:bidi keeps the paragraph
+            // style's w:val for the run.
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:rStyle w:val="Char"/>"#,
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:lang w:val="RO-ro"/>"#,
+                Some("ro-ro"),
+                Some("sr-latn-rs"),
+            ),
+            // Direct formatting naming only w:eastAsia keeps it too.
+            (
+                r#"<w:pStyle w:val="Child"/>"#,
+                r#"<w:lang w:eastAsia="ja-JP"/>"#,
+                Some("sr-latn-rs"),
+                Some("sr-latn-rs"),
+            ),
+            (
+                r#"<w:pStyle w:val="AutoChild"/>"#,
+                r#"<w:lang w:val="de-DE"/>"#,
+                Some("de-de"),
+                Some("en-us"),
+            ),
+            // A present but empty w:val names no language and replaces the
+            // inherited one; a later level naming w:val again wins.
+            (r#"<w:pStyle w:val="Blank"/>"#, "", None, None),
+            (
+                r#"<w:pStyle w:val="Blank"/>"#,
+                r#"<w:lang w:bidi="ar-SA"/>"#,
+                None,
+                None,
+            ),
+            (
+                r#"<w:pStyle w:val="Blank"/>"#,
+                r#"<w:lang w:val="de-DE"/>"#,
+                Some("de-de"),
+                None,
+            ),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:pPr>{ppr}</w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>a</w:t></w:r>"#),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            match expected {
+                Some(tag) => {
+                    assert_eq!(wire["lang"], tag, "{ppr} {rpr}");
+                    assert_eq!(wire["__typographyAcquisition"]["languages"]["val"], tag);
+                }
+                None => {
+                    assert!(wire.get("lang").is_none(), "{ppr} {rpr}");
+                    assert!(wire["__typographyAcquisition"]["languages"]
+                        .get("val")
+                        .is_none());
+                }
+            }
+            assert_eq!(wire["langEastAsia"], "ja-jp", "{ppr} {rpr}");
+            // The paragraph mark inherits the style chain, not the run's
+            // direct formatting or character style.
+            assert_eq!(
+                p.paragraph_mark_font_facts
+                    .as_ref()
+                    .unwrap()
+                    .lang
+                    .as_deref(),
+                mark,
+                "{ppr} {rpr}"
+            );
+        }
+        // A run whose cascade never names w:val carries no language key, so
+        // its wire (and every downstream cache key) is unchanged.
+        let p = parse_p(r#"<w:r><w:t>a</w:t></w:r>"#, &StyleMap::default());
+        let wire = first_run_json(&p, "text");
+        assert!(wire.get("lang").is_none());
+        assert!(wire["__typographyAcquisition"]["languages"]
+            .get("val")
+            .is_none());
+    }
+
+    #[test]
+    fn run_language_axes_inherit_per_attribute_like_word() {
+        // Public specimen docx-067 (Word for Windows and Mac PDFs): with
+        // docDefaults w:val="sr-Cyrl-RS" w:bidi="ur-PK", a run without w:lang
+        // (B1) and a run with only w:val="ar-SA" (B4) both show the Urdu digit
+        // forms, so B4 keeps the inherited w:bidi; runs naming w:bidi use it.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="sr-Cyrl-RS" w:bidi="ur-PK"/></w:rPr></w:rPrDefault></w:docDefaults>
+        </w:styles>"#
+        ));
+        for (rpr, val, bidi) in [
+            ("", "sr-cyrl-rs", "ur-pk"),
+            (r#"<w:lang w:val="ar-SA"/>"#, "ar-sa", "ur-pk"),
+            (r#"<w:lang w:bidi="ar-SA"/>"#, "sr-cyrl-rs", "ar-sa"),
+            (
+                r#"<w:lang w:val="en-US" w:bidi="fa-IR"/>"#,
+                "en-us",
+                "fa-ir",
+            ),
+        ] {
+            let p = parse_p(
+                &format!(
+                    r#"<w:r><w:rPr><w:rtl/>{rpr}</w:rPr><w:t xml:space="preserve">467</w:t></w:r>"#
+                ),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["lang"], val, "{rpr}");
+            assert_eq!(wire["langBidi"], bidi, "{rpr}");
+            assert!(wire.get("langBidiAutomatic").is_none(), "{rpr}");
+            assert!(wire.get("langEastAsiaAutomatic").is_none(), "{rpr}");
+        }
+    }
+
+    #[test]
+    fn oversized_lang_val_is_not_cloned_into_inheriting_runs() {
+        // The renderer admits at most 64 UTF-16 units as a Canvas language;
+        // a longer style w:val names none and is not retained per run, while
+        // the present attribute still replaces the inherited value and the
+        // regional w:eastAsia/w:bidi inputs stay as authored.
+        let oversized = format!("en-{}", "a".repeat(200));
+        let bounded = format!("en-{}", "a".repeat(61));
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="de-DE"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="paragraph" w:styleId="Big"><w:rPr><w:lang w:val="{oversized}" w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Edge"><w:rPr><w:lang w:val="{bounded}"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        let runs = "<w:r><w:t>a</w:t></w:r>".repeat(50);
+        let p = parse_p(
+            &format!(r#"<w:pPr><w:pStyle w:val="Big"/></w:pPr>{runs}"#),
+            &styles,
+        );
+        let mut count = 0;
+        for run in &p.runs {
+            let DocRun::Text(_) = run else { continue };
+            count += 1;
+            let wire = serde_json::to_value(run).expect("run serializes");
+            assert!(wire.get("lang").is_none());
+            assert!(wire["__typographyAcquisition"]["languages"]
+                .get("val")
+                .is_none());
+            assert_eq!(wire["langEastAsia"], "ja-jp");
+            assert_eq!(wire["langBidi"], "ar-sa");
+        }
+        assert_eq!(count, 50);
+        assert!(p.paragraph_mark_font_facts.as_ref().unwrap().lang.is_none());
+        // Exactly 64 units is retained.
+        let p = parse_p(
+            r#"<w:pPr><w:pStyle w:val="Edge"/></w:pPr><w:r><w:t>a</w:t></w:r>"#,
+            &styles,
+        );
+        assert_eq!(first_run_json(&p, "text")["lang"], bounded);
+    }
+
+    #[test]
+    fn canvas_east_asian_and_bidi_axes_inherit_per_attribute() {
+        // ECMA-376 §17.3.2.20, merged per attribute as Word does: a level
+        // whose <w:lang> omits w:eastAsia or w:bidi keeps the inherited tag
+        // for Canvas too. Only a present but empty attribute leaves its axis
+        // to automatic determination (no Canvas language) while the regional
+        // value keeps the inherited tag for font selection and digit classes.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:styleId="Ja"><w:rPr><w:lang w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (rpr, ea_automatic, bidi_automatic) in [
+            ("", false, false),
+            // Only w:val on the run: both other axes inherit.
+            (r#"<w:lang w:val="en-US"/>"#, false, false),
+            (
+                r#"<w:lang w:val="en-US" w:eastAsia="ja-JP"/>"#,
+                false,
+                false,
+            ),
+            // Empty attributes mark their axis automatic.
+            (r#"<w:lang w:val="en-US" w:eastAsia=""/>"#, true, false),
+            (r#"<w:lang w:bidi=""/>"#, false, true),
+            (r#"<w:lang w:eastAsia="" w:bidi=""/>"#, true, true),
+        ] {
+            let p = parse_p(
+                &format!(
+                    r#"<w:pPr><w:pStyle w:val="Ja"/></w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>漢</w:t></w:r>"#
+                ),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["langEastAsia"], "ja-jp", "{rpr}");
+            assert_eq!(wire["langBidi"], "ar-sa", "{rpr}");
+            // The automatic axes appear on the wire only when true.
+            assert_eq!(
+                wire.get("langEastAsiaAutomatic").is_some(),
+                ea_automatic,
+                "{rpr}"
+            );
+            assert_eq!(
+                wire.get("langBidiAutomatic").is_some(),
+                bidi_automatic,
+                "{rpr}"
+            );
+            if ea_automatic {
+                assert_eq!(wire["langEastAsiaAutomatic"], true);
+            }
+            // The paragraph mark follows the style chain only.
+            let mark = p.paragraph_mark_font_facts.as_ref().unwrap();
+            assert!(!mark.lang_east_asia_automatic, "{rpr}");
+            assert!(!mark.lang_bidi_automatic, "{rpr}");
+        }
+        // Style levels: a character style chain folded into one level keeps
+        // an empty w:eastAsia mark, a character style naming only w:val keeps
+        // the docDefaults axis, and a later non-empty value restores it.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>
+          <w:style w:type="character" w:styleId="Val"><w:rPr><w:lang w:val="fr-FR"/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Blank"><w:rPr><w:lang w:eastAsia=""/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="BlankChild"><w:basedOn w:val="Blank"/><w:rPr><w:lang w:val="fr-FR"/></w:rPr></w:style>
+          <w:style w:type="character" w:styleId="Restored"><w:basedOn w:val="Blank"/><w:rPr><w:lang w:eastAsia="ko-KR"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (style, east_asia, automatic) in [
+            ("Val", "zh-cn", false),
+            ("BlankChild", "zh-cn", true),
+            ("Restored", "ko-kr", false),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:r><w:rPr><w:rStyle w:val="{style}"/></w:rPr><w:t>漢</w:t></w:r>"#),
+                &styles,
+            );
+            let wire = first_run_json(&p, "text");
+            assert_eq!(wire["langEastAsia"], east_asia, "{style}");
+            assert_eq!(
+                wire.get("langEastAsiaAutomatic").is_some(),
+                automatic,
+                "{style}"
+            );
+            assert!(wire.get("langBidiAutomatic").is_none());
+        }
+        // An untagged run carries neither key.
+        let p = parse_p(r#"<w:r><w:t>漢</w:t></w:r>"#, &StyleMap::default());
+        let wire = first_run_json(&p, "text");
+        assert!(wire.get("langEastAsiaAutomatic").is_none());
+        assert!(wire.get("langBidiAutomatic").is_none());
     }
 
     #[test]
@@ -587,6 +872,29 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn ruby_base_runs_after_the_first_continue_its_cell() {
+        let styles = StyleMap::parse("");
+        let paragraph = parse_p(
+            r#"<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="10"/>
+              <w:hpsRaise w:val="18"/><w:hpsBaseText w:val="21"/><w:lid w:val="ja-JP"/></w:rubyPr>
+              <w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>
+              <w:rubyBase><w:r><w:t>東</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>京</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r><w:r><w:t>後</w:t></w:r>"#,
+            &styles,
+        );
+        let runs: Vec<serde_json::Value> = paragraph
+            .runs
+            .iter()
+            .map(|run| serde_json::to_value(run).expect("run serializes"))
+            .collect();
+        assert_eq!(runs.len(), 3);
+        assert!(runs[0]["ruby"].is_object());
+        assert!(runs[0].get("__rubyBaseContinuation").is_none());
+        assert_eq!(runs[1]["__rubyBaseContinuation"], true);
+        assert!(runs[2].get("__rubyBaseContinuation").is_none());
+    }
+
+    #[test]
     fn ruby_private_wire_retains_alignment_metrics_language_and_rich_guide_runs() {
         let styles = StyleMap::parse("");
         let paragraph = parse_p(
@@ -612,10 +920,66 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["language"]["value"], "ja-jp");
         assert_eq!(ruby["guideRuns"][0]["text"], "かん");
         assert_eq!(ruby["guideRuns"][0]["fontFamily"], "Yu Gothic");
+        assert_eq!(ruby["guideRuns"][0]["fonts"]["ascii"], "Yu Gothic");
         assert_eq!(ruby["guideRuns"][0]["fontSizePt"], 6.0);
         assert_eq!(ruby["guideRuns"][0]["bold"], true);
         assert_eq!(ruby["guideRuns"][0]["italic"], true);
         assert_eq!(ruby["guideRuns"][0]["color"], "112233");
+        assert_eq!(ruby["guideRuns"][0]["rtl"], false);
+        assert_eq!(ruby["guideRuns"][0]["cs"], false);
+        assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+    }
+
+    #[test]
+    fn ruby_guide_runs_keep_their_own_script_controls() {
+        // The run holding the ruby is right-to-left; each w:rt run has its own
+        // rtl, cs and rFonts hint.
+        let styles = StyleMap::parse("");
+        let paragraph = parse_p(
+            r#"<w:r><w:rPr><w:rtl/></w:rPr><w:ruby>
+              <w:rubyPr><w:hps w:val="12"/></w:rubyPr>
+              <w:rt>
+                <w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t>か</w:t></w:r>
+                <w:r><w:rPr><w:rtl/></w:rPr><w:t>س</w:t></w:r>
+                <w:r><w:rPr><w:cs/></w:rPr><w:t>ل</w:t></w:r>
+              </w:rt>
+              <w:rubyBase><w:r><w:rPr><w:rtl/></w:rPr><w:t>אב</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r>"#,
+            &styles,
+        );
+        let runs =
+            &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
+        assert_eq!(runs[0]["rtl"], false);
+        assert_eq!(runs[0]["cs"], false);
+        assert_eq!(runs[0]["fontHint"], "eastAsia");
+        assert_eq!(runs[1]["rtl"], true);
+        assert_eq!(runs[1]["cs"], false);
+        assert_eq!(runs[2]["rtl"], false);
+        assert_eq!(runs[2]["cs"], true);
+    }
+
+    #[test]
+    fn ruby_guide_runs_carry_complex_script_bold_and_italic() {
+        let styles = StyleMap::parse("");
+        let paragraph = parse_p(
+            r#"<w:r><w:ruby>
+              <w:rubyPr><w:hps w:val="12"/></w:rubyPr>
+              <w:rt>
+                <w:r><w:rPr><w:bCs/><w:iCs/><w:rtl/></w:rPr><w:t>س</w:t></w:r>
+                <w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>a</w:t></w:r>
+              </w:rt>
+              <w:rubyBase><w:r><w:t>漢</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r>"#,
+            &styles,
+        );
+        let runs =
+            &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]["guideRuns"];
+        assert_eq!(runs[0]["boldCs"], true);
+        assert_eq!(runs[0]["italicCs"], true);
+        assert_eq!(runs[0]["bold"], false);
+        assert_eq!(runs[1]["boldCs"], false);
+        assert_eq!(runs[1]["italicCs"], false);
+        assert_eq!(runs[1]["bold"], true);
     }
 
     #[test]
@@ -776,6 +1140,7 @@ pub(crate) fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -784,13 +1149,17 @@ pub(crate) fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<Zip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Docx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Docx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| Zip {
         session,
@@ -832,12 +1201,14 @@ pub(crate) fn open_document_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<Zip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -872,6 +1243,7 @@ pub(crate) fn parse_from_bytes_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     zip.run_operation(operation, parse)
 }
@@ -886,6 +1258,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
+        None,
         None,
     )?;
     zip.run_operation(operation, parse_streamed_compatible)
@@ -965,8 +1338,8 @@ struct DocumentParseEnvironment {
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
-/// stories. Keep the two ID spaces separate and parser-local; an unlisted story
-/// must not affect retained separator metadata, even when its part is present.
+/// stories. Keep the ID spaces separate and parser-local. A listed story
+/// takes priority over a typed conventional story (word-note-separator-off-grid).
 #[derive(Default)]
 struct SpecialNoteReferences {
     footnotes: HashSet<String>,
@@ -1197,12 +1570,18 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
 struct StreamedSectionFact {
     refs: SectionRefs,
     title_page: bool,
+    /// `section_character_grid_delta_pt` of this sectPr, for its stories.
+    character_grid_delta: f64,
 }
 
 struct DocumentBodyPreflight {
     plan: DocumentBodyPlan,
     table_sequences: Vec<Option<LogicalTableSequenceContext>>,
     sections: Vec<StreamedSectionFact>,
+    /// §17.11.5/.11 numbering of every body section, in body order.
+    section_note_numbering: Vec<crate::types::SectionNoteNumberingWire>,
+    /// `section_character_grid_delta_pt` of every body section, in body order.
+    section_character_deltas: Vec<f64>,
     final_body_block_ordinal: Option<usize>,
     section: SectionProps,
     ref_leading_breaks: HashMap<String, String>,
@@ -1223,6 +1602,8 @@ fn preflight_document_body(
         open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))?;
     let mut sequence_facts = Vec::new();
     let mut sections = Vec::new();
+    let mut section_note_numbering = Vec::new();
+    let mut section_character_deltas = Vec::new();
     let mut running_refs = SectionRefs::default();
     let mut final_candidate: Option<(usize, SectionProps, SectionPlacementWire)> = None;
     let mut emitted_section_break_candidates = 0usize;
@@ -1235,18 +1616,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        // The local names are independent of the namespace prefix. Reuse the
-        // existing sectPr descendant walk, and skip field checks entirely for
-        // the common no-field block. A begin and its instrText may occur in
-        // different projected blocks; either token independently opts in.
+        // Skip field checks for the common no-field block. A begin and its
+        // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        if (block.local_name == "p"
-            && child_w(root, "pPr")
-                .and_then(|properties| child_w(properties, "sectPr"))
-                .is_some())
-            || block.local_name == "sectPr"
-        {
+        if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
+            section_note_numbering.push(section_note_numbering_wire(sect_pr));
+            section_character_deltas.push(section_character_grid_delta_pt(Some(sect_pr)));
         }
 
         sequence_facts.push(match block.local_name.as_str() {
@@ -1277,6 +1653,7 @@ fn preflight_document_body(
                 sections.push(StreamedSectionFact {
                     refs: running_refs.clone(),
                     title_page: bool_prop(node, "titlePg").unwrap_or(false),
+                    character_grid_delta: section_character_grid_delta_pt(Some(node)),
                 });
             }
         }
@@ -1340,6 +1717,8 @@ fn preflight_document_body(
         plan,
         table_sequences,
         sections,
+        section_note_numbering,
+        section_character_deltas,
         final_body_block_ordinal,
         section,
         ref_leading_breaks,
@@ -1473,26 +1852,30 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     let mut body_footers = HeadersFooters::default();
     let mut story_diagnostics = Vec::new();
     for (node_id, refs, title_page) in &section_snapshots {
-        let headers = load_header_footer_set(
-            zip,
-            relationships,
-            &refs.headers,
-            "hdr",
-            style_map,
-            num_map,
-            theme,
-            &mut story_diagnostics,
-        );
-        let footers = load_header_footer_set(
-            zip,
-            relationships,
-            &refs.footers,
-            "ftr",
-            style_map,
-            num_map,
-            theme,
-            &mut story_diagnostics,
-        );
+        let delta = section_character_grid_delta_pt(body_node.document().get_node(*node_id));
+        let (headers, footers) = with_character_grid_delta(delta, || {
+            let headers = load_header_footer_set(
+                zip,
+                relationships,
+                &refs.headers,
+                "hdr",
+                style_map,
+                num_map,
+                theme,
+                &mut story_diagnostics,
+            );
+            let footers = load_header_footer_set(
+                zip,
+                relationships,
+                &refs.footers,
+                "ftr",
+                style_map,
+                num_map,
+                theme,
+                &mut story_diagnostics,
+            );
+            (headers, footers)
+        });
         if Some(*node_id) == body_level_sect_id {
             body_headers = headers;
             body_footers = footers;
@@ -1508,6 +1891,16 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         }
     }
 
+    // The sectPr of every body section, in body order (one scan for the
+    // character grids below and the note numbering after the body).
+    let body_section_properties: Vec<_> = body_children_with_cover_breaks(body_node)
+        .into_iter()
+        .filter_map(|(block, _)| body_block_section_properties(block))
+        .collect();
+    let section_character_deltas = body_section_properties
+        .iter()
+        .map(|sect_pr| section_character_grid_delta_pt(Some(*sect_pr)))
+        .collect();
     let (body, diagnostics) = parse_body_elements_with_diagnostics(
         body_node,
         style_map,
@@ -1523,7 +1916,14 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
                 .as_ref()
                 .and_then(|settings| settings.split_pg_break_and_para_mark)
                 == Some(true),
+            white_paper: page_background_is_white_paper(
+                environment.display_background_shape,
+                xml_doc.root_element().children().find(|node| {
+                    is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "background"
+                }),
+            ),
         },
+        section_character_deltas,
     );
     // Match the cursor's acquisition order: section stories precede the
     // §17.2.1 background, which precedes body facts; notes are acquired in
@@ -1551,6 +1951,14 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     // above already merged the run text transparently — this gives consumers
     // (MCP / agents) the revision metadata without disturbing rendering.
     let revisions = collect_revisions(body_node);
+    let mut environment = environment;
+    attach_section_note_numbering(
+        &mut environment.note_layout_settings,
+        body_section_properties
+            .into_iter()
+            .map(section_note_numbering_wire)
+            .collect(),
+    );
 
     finish_document(
         zip,
@@ -1636,6 +2044,10 @@ impl DocxBodyCursor {
                 theme: Box::new(environment.theme.clone()),
             })?;
         let degraded_theme = environment.theme.clone();
+        attach_section_note_numbering(
+            &mut environment.note_layout_settings,
+            preflight.section_note_numbering.clone(),
+        );
 
         let final_section_fact = preflight
             .final_body_block_ordinal
@@ -1645,26 +2057,29 @@ impl DocxBodyCursor {
         let mut body_footers = HeadersFooters::default();
         let mut story_diagnostics = Vec::new();
         for (index, fact) in preflight.sections.iter().enumerate() {
-            let headers = load_header_footer_set(
-                zip,
-                &environment.relationships,
-                &fact.refs.headers,
-                "hdr",
-                &environment.style_map,
-                &mut environment.num_map,
-                &environment.theme,
-                &mut story_diagnostics,
-            );
-            let footers = load_header_footer_set(
-                zip,
-                &environment.relationships,
-                &fact.refs.footers,
-                "ftr",
-                &environment.style_map,
-                &mut environment.num_map,
-                &environment.theme,
-                &mut story_diagnostics,
-            );
+            let (headers, footers) = with_character_grid_delta(fact.character_grid_delta, || {
+                let headers = load_header_footer_set(
+                    zip,
+                    &environment.relationships,
+                    &fact.refs.headers,
+                    "hdr",
+                    &environment.style_map,
+                    &mut environment.num_map,
+                    &environment.theme,
+                    &mut story_diagnostics,
+                );
+                let footers = load_header_footer_set(
+                    zip,
+                    &environment.relationships,
+                    &fact.refs.footers,
+                    "ftr",
+                    &environment.style_map,
+                    &mut environment.num_map,
+                    &environment.theme,
+                    &mut story_diagnostics,
+                );
+                (headers, footers)
+            });
             if Some(index) == final_section_fact {
                 body_headers = headers;
                 body_footers = footers;
@@ -1678,6 +2093,7 @@ impl DocxBodyCursor {
             }
         }
 
+        let mut white_paper = true;
         if let Some(xml) = preflight.background_xml.as_deref() {
             let xml = std::str::from_utf8(xml).map_err(|error| DocumentCursorFailure {
                 error: format!("{DOCUMENT_PART}: projected background is not UTF-8: {error}"),
@@ -1688,6 +2104,10 @@ impl DocxBodyCursor {
                 theme: Box::new(degraded_theme.clone()),
             })?;
             environment.acquire_page_background(document.root_element(), &mut story_diagnostics);
+            white_paper = page_background_is_white_paper(
+                environment.display_background_shape,
+                Some(document.root_element()),
+            );
         }
 
         let projector =
@@ -1714,8 +2134,10 @@ impl DocxBodyCursor {
             semantic: BodyParseCursor {
                 flow: StoryFlow::MainBody {
                     split_pg_break_and_para_mark,
+                    white_paper,
                 },
                 ref_leading_breaks: preflight.ref_leading_breaks,
+                section_character_deltas: preflight.section_character_deltas,
                 ..BodyParseCursor::default()
             },
             diagnostics: {
@@ -1946,6 +2368,38 @@ pub(crate) fn parse_streamed_compatible(zip: &mut Zip) -> Result<Document, Strin
 #[allow(clippy::too_many_arguments)]
 fn finish_document(
     zip: &mut Zip,
+    environment: DocumentParseEnvironment,
+    section: SectionProps,
+    body: Vec<BodyElement>,
+    headers: HeadersFooters,
+    footers: HeadersFooters,
+    revisions: Vec<crate::types::DocxRevision>,
+    diagnostics: Vec<ParseDiagnostic>,
+) -> Result<Document, String> {
+    // Notes, comments and separator stories are parsed here, after the body:
+    // their character-unit indents (`resolve_character_unit_indents`) use the
+    // final section's character grid.
+    let delta = character_grid_delta_pt(
+        section.doc_grid_type.as_deref(),
+        section.doc_grid_char_space,
+    );
+    with_character_grid_delta(delta, || {
+        finish_document_in_final_section(
+            zip,
+            environment,
+            section,
+            body,
+            headers,
+            footers,
+            revisions,
+            diagnostics,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_document_in_final_section(
+    zip: &mut Zip,
     mut environment: DocumentParseEnvironment,
     section: SectionProps,
     body: Vec<BodyElement>,
@@ -2021,7 +2475,7 @@ fn finish_document(
     let footnotes_path =
         find_internal_rel_target_by_types(&environment.rels_xml, FOOTNOTES_RELATIONSHIP_TYPES)
             .and_then(|target| resolve_part_name(DOCUMENT_PART, &target));
-    let (footnotes, footnote_stories) = footnotes_path
+    let (footnotes, mut footnote_stories) = footnotes_path
         .map(|path| {
             parse_notes(
                 zip,
@@ -2038,7 +2492,7 @@ fn finish_document(
     let endnotes_path =
         find_internal_rel_target_by_types(&environment.rels_xml, ENDNOTES_RELATIONSHIP_TYPES)
             .and_then(|target| resolve_part_name(DOCUMENT_PART, &target));
-    let (endnotes, endnote_stories) = endnotes_path
+    let (endnotes, mut endnote_stories) = endnotes_path
         .map(|path| {
             parse_notes(
                 zip,
@@ -2052,6 +2506,65 @@ fn finish_document(
             )
         })
         .unwrap_or_default();
+    let mut note_shapes = std::mem::take(&mut footnote_stories.note_shapes);
+    note_shapes.append(&mut endnote_stories.note_shapes);
+    if !note_shapes.is_empty() {
+        // word-note-vml-host-paragraph: one empty paragraph in the Normal
+        // style at the end of the main story hosts the shapes of the
+        // referenced notes, which normalization selects once the whole body
+        // is known. The style is explicit, so another default paragraph
+        // style does not apply.
+        let style = environment
+            .style_map
+            .normal_paragraph_style_id()
+            .map(|id| {
+                format!(
+                    r#"<w:pPr><w:pStyle w:val="{}"/></w:pPr>"#,
+                    id.replace('&', "&amp;")
+                        .replace('"', "&quot;")
+                        .replace('<', "&lt;")
+                )
+            })
+            .unwrap_or_default();
+        if let Ok(doc) = parse_guarded(&format!(
+            r#"<w:p xmlns:w="{}">{style}</w:p>"#,
+            ooxml_common::ns::wordprocessingml::TRANSITIONAL
+        )) {
+            let mut host = parse_paragraph_with_diagnostics(
+                doc.root_element(),
+                &environment.style_map,
+                &mut environment.num_map,
+                &environment.media_map,
+                &environment.chart_map,
+                &environment.rel_map,
+                &environment.theme,
+                None,
+                &mut FieldState::default(),
+                &mut Vec::new(),
+                false,
+            );
+            host.runs = Vec::new();
+            // The moved anchor characters take the host paragraph's mark
+            // formatting, not their note run's.
+            let (_, mark) = environment.style_map.resolve_normal_paragraph_style();
+            for group in &mut note_shapes {
+                for run in &mut group.runs {
+                    if let DocRun::AnchorHost(anchor) = run {
+                        anchor.font_size = host.default_font_size.unwrap_or(DEFAULT_FONT_SIZE);
+                        anchor.font_family = host.default_font_family.clone();
+                        anchor.font_family_east_asia = None;
+                        anchor.bold = mark.bold.unwrap_or(false);
+                        anchor.italic = mark.italic.unwrap_or(false);
+                    }
+                }
+            }
+            let settings = environment
+                .note_layout_settings
+                .get_or_insert_with(Default::default);
+            settings.note_shape_host_paragraph = Some(Box::new(host));
+            settings.note_shapes = note_shapes;
+        }
+    }
     // A retained paragraph always has its mark, so marks decide presence.
     if footnote_stories.separator.is_some()
         || endnote_stories.separator.is_some()
@@ -2065,12 +2578,22 @@ fn finish_document(
         settings.endnote_separator = endnote_stories.separator;
         settings.endnote_continuation_separator = endnote_stories.continuation_separator;
         settings.footnote_continuation_separator = footnote_stories.continuation_separator;
-        settings.footnote_separator_paragraph = footnote_stories.separator_paragraph;
-        settings.footnote_continuation_separator_paragraph =
-            footnote_stories.continuation_separator_paragraph;
-        settings.endnote_separator_paragraph = endnote_stories.separator_paragraph;
-        settings.endnote_continuation_separator_paragraph =
-            endnote_stories.continuation_separator_paragraph;
+        settings.footnote_continuation_uses_separator =
+            footnote_stories.footnote_continuation_uses_separator;
+        settings.footnote_separator_story = footnote_stories.separator_story;
+        settings.footnote_continuation_separator_story =
+            footnote_stories.continuation_separator_story;
+        settings.endnote_separator_story = endnote_stories.separator_story;
+        settings.endnote_continuation_separator_story =
+            endnote_stories.continuation_separator_story;
+    }
+    // Only footnotes print a continuation notice here: the endnote flow does
+    // not reserve one (an endnote notice story is not represented).
+    if let Some(story) = footnote_stories.continuation_notice_story.take() {
+        environment
+            .note_layout_settings
+            .get_or_insert_with(Default::default)
+            .footnote_continuation_notice_story = Some(story);
     }
 
     Ok(Document {
@@ -2372,9 +2895,8 @@ fn parse_comments_with_extended(
 
 /// Parse word/footnotes.xml or word/endnotes.xml into a list of notes, each
 /// carrying its full block-level content (ECMA-376 §17.11.2 / §17.11.10).
-/// Excludes the reserved entries — separator (id="-1") and
-/// continuationSeparator (id="0") — and any note declared
-/// `w:type="separator" | "continuationSeparator" | "continuationNotice"`.
+/// Retains the selected separator and continuation separator separately
+/// from numbered notes, excluding all selected or typed special notes.
 /// Note content is parsed with the document's styles + numbering so the
 /// FootnoteText/EndnoteText style and the `<w:footnoteRef/>` auto-number marker
 /// resolve correctly; the note part's own relationships supply media.
@@ -2407,6 +2929,11 @@ fn parse_notes(
     };
     let mut out = Vec::new();
     let mut selected_stories = SelectedNoteSeparators::default();
+    let (mut separator, mut continuation_separator) = (None, None);
+    // §17.18.33 continuationNotice (footnotes only): the story of that type
+    // listed in the note properties (§17.11.3/.9), else the typed story with
+    // the conventional id 1, as the separator roles select theirs.
+    let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
     }) {
@@ -2419,51 +2946,38 @@ fn parse_notes(
             note_type.as_deref(),
             Some("separator") | Some("continuationSeparator") | Some("continuationNotice")
         );
-        // ECMA-376 §17.11.3/.9: only document-listed special stories load.
-        // Absence is not a selected empty paragraph: leave metadata absent so
-        // the existing default-rule policy applies. Normal numbered notes do
-        // not require this list and continue through the ordinary note path.
-        let selected = !special_references.is_empty()
-            && (is_special || (id == "-1" && note_type.is_none()))
-            && note_id_value(&id).is_some_and(|value| special_references.contains(&value));
-        // ECMA-376 §17.11.1/.23: selected stories define their marker kind.
-        // Observed Word behavior: an explicitly empty story prints without the
-        // default rule; a missing reserved story still uses it. Limit the
-        // empty case to a single bare paragraph, as observed in Word controls.
-        // Every supported selected story keeps its effective paragraph for
-        // line measurement, including bare stories with inherited properties.
-        // §17.11.3/.9 selected separators are paragraph stories even when
-        // they author no pPr: their line height still inherits from styles.
-        // Prefer retained paragraph metrics over the absent-story scalar fallback.
-        let mut story = || {
-            selected_note_separator_paragraph(
-                n,
-                style_map,
-                num_map,
-                &local_media_map,
-                &local_chart_map,
-                &local_rel_map,
-                theme,
-            )
-            .map_or_else(
-                || (reserved_note_separator_mark(n), None),
-                |(mark, paragraph)| (Some(mark), Some(Box::new(paragraph))),
-            )
+        let role = match note_type.as_deref() {
+            Some("separator") => Some((&mut separator, "-1")),
+            Some("continuationSeparator") => Some((&mut continuation_separator, "0")),
+            None if id == "-1" => Some((&mut separator, "-1")),
+            _ => None,
         };
-        if selected && note_type.as_deref() == Some("continuationSeparator") {
-            (
-                selected_stories.continuation_separator,
-                selected_stories.continuation_separator_paragraph,
-            ) = story();
-        } else if selected
-            && (note_type.as_deref() == Some("separator") || (id == "-1" && note_type.is_none()))
-        {
-            (
-                selected_stories.separator,
-                selected_stories.separator_paragraph,
-            ) = story();
+        if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
+            let value = note_id_value(&id);
+            let listed = value.is_some_and(|value| special_references.contains(&value));
+            let implicit = id == "1";
+            if (listed || implicit)
+                && continuation_notice.is_none_or(|(_, kept_listed)| listed && !kept_listed)
+            {
+                continuation_notice = Some((n, listed));
+            }
         }
-        if id.is_empty() || id == "-1" || id == "0" || is_special {
+        let mut selected = false;
+        if let Some((slot, implicit_id)) = role {
+            if let Some(value) = note_id_value(&id) {
+                // ECMA-376 §17.11.3/.9 lists special stories by ID.
+                // The word-note-separator-off-grid controls also load typed
+                // conventional -1/0 stories. A listed story takes precedence.
+                let listed = special_references.contains(&value);
+                let implicit = note_type.is_some() && value == implicit_id;
+                selected = listed || implicit;
+                if listed || (implicit && slot.is_none()) {
+                    *slot = Some(n);
+                }
+            }
+        }
+        // §17.18.33: a normal note may use any ID, including 0 (§17.11.10).
+        if id.is_empty() || is_special || selected {
             continue;
         }
         // Footnote/endnote bodies carry no nested sections; pass an empty map.
@@ -2479,36 +2993,360 @@ fn parse_notes(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             Some(&mut local_diagnostics),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: element_name == "footnote",
+            },
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
+        let mut content = content;
+        let mut taken = Vec::new();
+        take_note_vml_shapes(&mut content, element_name, &mut taken);
+        if !taken.is_empty() {
+            let (runs, revisions): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+            let run_revisions = if revisions.iter().any(Option::is_some) {
+                revisions
+            } else {
+                Vec::new()
+            };
+            selected_stories
+                .note_shapes
+                .push(crate::types::NoteShapeGroupWire {
+                    kind: element_name.to_string(),
+                    id: id.clone(),
+                    runs,
+                    run_revisions,
+                });
+        }
         out.push(crate::types::DocxNote { id, content });
     }
+    let continuation_listed = continuation_separator
+        .and_then(|node| attr_w(node, "id"))
+        .and_then(|id| note_id_value(&id))
+        .is_some_and(|id| special_references.contains(&id));
+    // A missing role takes a Normal-style default line, without Normal's
+    // space after. A continuation without a selected story takes the full mark.
+    let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
+        let xml;
+        let doc;
+        let synthesized = node.is_none();
+        let node = if let Some(node) = node {
+            node
+        } else {
+            xml = format!(
+                r#"<w:{element_name} xmlns:w="{}"><w:p><w:pPr><w:spacing w:after="0" w:afterAutospacing="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:{default_mark}/></w:r></w:p></w:{element_name}>"#,
+                ooxml_common::ns::wordprocessingml::TRANSITIONAL
+            );
+            let Ok(parsed) = parse_guarded(&xml) else {
+                return (None, None);
+            };
+            doc = parsed;
+            doc.root_element()
+        };
+        selected_note_separator_story(
+            node,
+            style_map,
+            num_map,
+            &local_media_map,
+            &local_chart_map,
+            &local_rel_map,
+            theme,
+            synthesized,
+        )
+        .map_or_else(
+            || {
+                let mark = (!synthesized)
+                    .then(|| {
+                        reserved_note_separator_mark(node)
+                            .or_else(|| authored_note_separator_mark(node))
+                    })
+                    .flatten();
+                (mark, None)
+            },
+            |(mark, paragraphs)| (Some(mark), Some(paragraphs)),
+        )
+    };
+    (selected_stories.separator, selected_stories.separator_story) = story(separator, "separator");
+    (
+        selected_stories.continuation_separator,
+        selected_stories.continuation_separator_story,
+    ) = story(continuation_separator, "continuationSeparator");
+    // word-note-separator-geometry: Word uses the ordinary separator for
+    // continued footnotes with an unlisted role or a bare continuation mark.
+    // The listed Windows control with a plain caption after the mark also
+    // uses the ordinary story. Richer listed stories keep their own role.
+    // The notice is a note body like any other: its paragraphs keep their
+    // style cascade and content. Block content other than paragraphs is not
+    // represented (no notice is printed then).
+    selected_stories.continuation_notice_story = continuation_notice.and_then(|(node, _)| {
+        let content = num_map.with_isolated_counters(|num_map| {
+            parse_body_elements_in_story(
+                node,
+                style_map,
+                num_map,
+                &local_media_map,
+                &local_chart_map,
+                &local_rel_map,
+                theme,
+                &HashMap::new(),
+                TablePositioningContext::IgnoredStory,
+                None,
+                StoryFlow::Fixed {
+                    breaks_end_lines: false,
+                },
+            )
+        });
+        let paragraphs: Option<Vec<DocParagraph>> = content
+            .into_iter()
+            .map(|element| match element {
+                BodyElement::Paragraph(paragraph) => Some(*paragraph),
+                _ => None,
+            })
+            .collect();
+        paragraphs.filter(|paragraphs| !paragraphs.is_empty())
+    });
+    selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
+        && (!continuation_listed
+            || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
     (out, selected_stories)
 }
 
-/// Selected special story facts of one note part. A supported single
-/// paragraph is retained even when all its properties are inherited.
-#[derive(Default)]
-struct SelectedNoteSeparators {
-    separator: Option<crate::types::NoteSeparatorMark>,
-    continuation_separator: Option<crate::types::NoteSeparatorMark>,
-    separator_paragraph: Option<Box<DocParagraph>>,
-    continuation_separator_paragraph: Option<Box<DocParagraph>>,
+fn is_plain_footnote_continuation_story(node: roxmltree::Node<'_, '_>) -> bool {
+    let named = |node: roxmltree::Node<'_, '_>, name| {
+        is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == name
+    };
+    let mut blocks = node.children().filter(roxmltree::Node::is_element);
+    let Some(paragraph) = blocks.next() else {
+        return false;
+    };
+    if !named(paragraph, "p") || blocks.next().is_some() {
+        return false;
+    }
+    let mut runs = paragraph.children().filter(roxmltree::Node::is_element);
+    let Some(marker_run) = runs.next() else {
+        return false;
+    };
+    let mut marker = marker_run.children().filter(roxmltree::Node::is_element);
+    named(marker_run, "r")
+        && marker
+            .next()
+            .is_some_and(|node| named(node, "continuationSeparator"))
+        && marker.next().is_none()
+        && runs.all(|run| {
+            named(run, "r")
+                && run
+                    .children()
+                    .filter(roxmltree::Node::is_element)
+                    .all(|child| named(child, "t"))
+        })
 }
 
-/// The closed single-paragraph class of a listed story (§17.11.3/.9):
-/// a bare empty `w:p`, or a paragraph holding optional `w:pPr` and one run
-/// of optional `w:rPr` plus one
-/// §17.11.23/§17.11.1 mark. Its effective paragraph (style cascade, §17.3.1.33
-/// spacing, line rule) is kept so layout measures the band from these facts
-/// instead of a mark-only scalar.
-/// The shared empty-paragraph line takes its metrics from the paragraph mark
-/// (§17.3.1.29), so the mark run's rPr must equal the mark's rPr child for
-/// child. Paragraph ink, numbering, frames, a hidden mark and authored text are
-/// not represented here either; those stories stay unsupported (absent).
+/// Whether a run is an absolutely positioned VML drawing (shape, picture or
+/// group): its anchor acquisition comes from the VML style.
+fn is_absolute_vml_drawing(run: &DocRun) -> bool {
+    let acquisition = match run {
+        DocRun::Shape(shape) if !shape.inline => shape.anchor_acquisition.as_ref(),
+        DocRun::Image(image) if image.anchor => image.anchor_acquisition.as_ref(),
+        _ => None,
+    };
+    acquisition.is_some_and(|facts| facts.occurrence_id.starts_with("vml-anchor-"))
+}
+
+/// word-note-vml-host-paragraph: move every absolutely positioned VML
+/// drawing of a note (with the anchor host character emitted before it) out
+/// of the note's paragraphs, table cells included. The moved occurrence ids
+/// name the note part, so shapes at the same offset of the footnote and
+/// endnote parts stay distinct in their one host paragraph.
+fn take_note_vml_shapes(
+    content: &mut [BodyElement],
+    part: &str,
+    taken: &mut Vec<(DocRun, Option<RunRevision>)>,
+) {
+    fn part_id(id: &str, part: &str) -> String {
+        match id.strip_prefix("vml-anchor-") {
+            Some(rest) => format!("vml-anchor-{part}-{rest}"),
+            None => id.to_string(),
+        }
+    }
+    fn rename(run: &mut DocRun, part: &str) {
+        match run {
+            DocRun::Shape(shape) => {
+                if let Some(acquisition) = shape.anchor_acquisition.as_mut() {
+                    acquisition.occurrence_id = part_id(&acquisition.occurrence_id, part);
+                }
+            }
+            DocRun::Image(image) => {
+                if let Some(acquisition) = image.anchor_acquisition.as_mut() {
+                    acquisition.occurrence_id = part_id(&acquisition.occurrence_id, part);
+                }
+            }
+            DocRun::AnchorHost(host) => {
+                if let Some(id) = host.anchor_occurrence_id.as_mut() {
+                    *id = part_id(id, part);
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Moves the paragraph's absolute VML drawings (with the anchor host
+    /// character right before each) into `taken`, with their run revisions,
+    /// and re-indexes the run-indexed ranges left behind (comment marks,
+    /// complex-field boundaries, run revisions) onto the remaining runs.
+    fn take_runs(
+        paragraph: &mut DocParagraph,
+        part: &str,
+        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
+    ) {
+        if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
+            return;
+        }
+        let runs = std::mem::take(&mut paragraph.runs);
+        let mut moved = vec![false; runs.len()];
+        for (index, run) in runs.iter().enumerate() {
+            if is_absolute_vml_drawing(run) {
+                moved[index] = true;
+                if index > 0 && matches!(runs[index - 1], DocRun::AnchorHost(_)) {
+                    moved[index - 1] = true;
+                }
+            }
+        }
+        // kept_before[p]: the remaining runs before old run position p.
+        let mut kept_before = Vec::with_capacity(runs.len() + 1);
+        let mut count = 0usize;
+        for flag in &moved {
+            kept_before.push(count);
+            if !flag {
+                count += 1;
+            }
+        }
+        kept_before.push(count);
+        let revisions = std::mem::take(&mut paragraph.run_revisions);
+        let had_revisions = !revisions.is_empty();
+        let mut kept_revisions = Vec::new();
+        for (index, run) in runs.into_iter().enumerate() {
+            let revision = revisions.get(index).cloned().flatten();
+            if moved[index] {
+                let mut run = run;
+                if let DocRun::AnchorHost(host) = &mut run {
+                    // The host paragraph's line is its Normal mark's: the
+                    // moved anchor character keeps no East Asian face.
+                    host.font_family_east_asia = None;
+                }
+                rename(&mut run, part);
+                taken.push((run, revision));
+            } else {
+                paragraph.runs.push(run);
+                kept_revisions.push(revision);
+            }
+        }
+        if had_revisions {
+            paragraph.run_revisions = kept_revisions;
+        }
+        let remap = |index: usize| kept_before[index.min(kept_before.len() - 1)];
+        for mark in &mut paragraph.comment_marks {
+            mark.run_index = remap(mark.run_index as usize) as u32;
+        }
+        for boundary in &mut paragraph.complex_field_boundaries {
+            boundary.run_index = remap(boundary.run_index);
+        }
+    }
+    fn take_cells(
+        table: &mut DocTable,
+        part: &str,
+        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
+    ) {
+        for row in &mut table.rows {
+            for cell in &mut row.cells {
+                for element in &mut cell.content {
+                    match element {
+                        CellElement::Paragraph(paragraph) => take_runs(paragraph, part, taken),
+                        CellElement::Table(table) => take_cells(table, part, taken),
+                    }
+                }
+            }
+        }
+    }
+    for element in content {
+        match element {
+            BodyElement::Paragraph(paragraph) => take_runs(paragraph, part, taken),
+            BodyElement::Table(table) => take_cells(table, part, taken),
+            _ => {}
+        }
+    }
+}
+
+/// Selected separator stories and extracted shape groups of one note part.
+/// Supported separator paragraphs retain their effective properties.
+#[derive(Default)]
+struct SelectedNoteSeparators {
+    /// word-note-vml-host-paragraph: absolutely positioned VML shapes taken
+    /// out of the part's notes, with their anchor host characters.
+    note_shapes: Vec<crate::types::NoteShapeGroupWire>,
+    separator: Option<crate::types::NoteSeparatorMark>,
+    continuation_separator: Option<crate::types::NoteSeparatorMark>,
+    separator_story: Option<Vec<DocParagraph>>,
+    continuation_separator_story: Option<Vec<DocParagraph>>,
+    /// The `continuationNotice` story's paragraphs (§17.18.33).
+    continuation_notice_story: Option<Vec<DocParagraph>>,
+    footnote_continuation_uses_separator: bool,
+}
+
+/// Keeps the runs `keep` accepts and re-indexes the paragraph's run-indexed
+/// ranges (run revisions, comment marks, complex-field boundaries) onto them.
+fn retain_paragraph_runs(
+    paragraph: &mut DocParagraph,
+    keep: impl Fn(&DocRun, Option<&RunRevision>) -> bool,
+) {
+    let runs = std::mem::take(&mut paragraph.runs);
+    let revisions = std::mem::take(&mut paragraph.run_revisions);
+    let had_revisions = !revisions.is_empty();
+    let mut kept_before = Vec::with_capacity(runs.len() + 1);
+    let mut kept_revisions = Vec::new();
+    for (index, run) in runs.into_iter().enumerate() {
+        kept_before.push(paragraph.runs.len());
+        let revision = revisions.get(index).cloned().flatten();
+        if keep(&run, revision.as_ref()) {
+            paragraph.runs.push(run);
+            kept_revisions.push(revision);
+        }
+    }
+    kept_before.push(paragraph.runs.len());
+    if had_revisions {
+        paragraph.run_revisions = kept_revisions;
+    }
+    let remap = |index: usize| kept_before[index.min(kept_before.len() - 1)];
+    for mark in &mut paragraph.comment_marks {
+        mark.run_index = remap(mark.run_index as usize) as u32;
+    }
+    for boundary in &mut paragraph.complex_field_boundaries {
+        boundary.run_index = remap(boundary.run_index);
+    }
+}
+
+thread_local! {
+    /// Set while a listed separator story is parsed: only there does a
+    /// §17.11.23/§17.11.1 marker become a marker run.
+    static PARSING_SEPARATOR_STORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The marker runs parsed for the current separator story, in order: the
+    /// marker kind (`separator` or `continuationSeparator`) and whether its
+    /// run is a deletion or move away (§17.13.5), which leaves the story.
+    static PARSED_SEPARATOR_MARKERS: std::cell::RefCell<Vec<(&'static str, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A listed separator story (§17.11.3/.9), parsed like any note body: the
+/// story parser unwraps content controls, selects markup-compatibility
+/// choices, applies revisions and hidden text and skips range markup, and its
+/// §17.11.23/§17.11.1 marker becomes an empty marker run
+/// (`note_separator_marker`) in place. Representability is then decided on
+/// the parsed paragraphs: each keeps its effective properties (style cascade,
+/// §17.3.1.33 spacing, line rule, borders and shading) so layout measures the
+/// band from them. Kept: text, fields, line breaks and inline pictures, with
+/// at most one surviving marker (a story without one draws no rule, mark
+/// None); an empty paragraph whose mark is hidden is skipped. Not represented
+/// (the story stays absent and the default rule applies): tables and other
+/// block content, numbered or framed paragraphs, and other run content.
 #[allow(clippy::too_many_arguments)]
-fn selected_note_separator_paragraph(
+fn selected_note_separator_story(
     note: roxmltree::Node<'_, '_>,
     style_map: &StyleMap,
     num_map: &mut NumberingMap,
@@ -2516,100 +3354,110 @@ fn selected_note_separator_paragraph(
     chart_map: &ChartMap,
     rel_map: &HashMap<String, String>,
     theme: &ThemeColors,
-) -> Option<(crate::types::NoteSeparatorMark, DocParagraph)> {
+    // The default story is the application's own paragraph: Normal's
+    // paragraph ink, numbering and frame do not apply to it.
+    synthesized: bool,
+) -> Option<(crate::types::NoteSeparatorMark, Vec<DocParagraph>)> {
     use crate::types::NoteSeparatorMark;
-    let is_w = |node: roxmltree::Node<'_, '_>, name: &str| {
-        is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == name
-    };
-    let mut blocks = note.children().filter(|child| child.is_element());
-    let paragraph = blocks.next()?;
-    if !is_w(paragraph, "p") || blocks.next().is_some() {
+    // Scratch list counters: a story that falls back must not advance the
+    // lists the notes share (a supported one holds no numbered paragraph).
+    PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().clear());
+    PARSING_SEPARATOR_STORY.with(|flag| flag.set(true));
+    let content = num_map.with_isolated_counters(|num_map| {
+        parse_body_elements_in_story(
+            note,
+            style_map,
+            num_map,
+            media_map,
+            chart_map,
+            rel_map,
+            theme,
+            &HashMap::new(),
+            TablePositioningContext::IgnoredStory,
+            None,
+            StoryFlow::Fixed {
+                breaks_end_lines: false,
+            },
+        )
+    });
+    PARSING_SEPARATOR_STORY.with(|flag| flag.set(false));
+    let kinds: Vec<&'static str> = PARSED_SEPARATOR_MARKERS
+        .with(|markers| std::mem::take(&mut *markers.borrow_mut()))
+        .into_iter()
+        .filter(|(_, omitted)| !omitted)
+        .map(|(kind, _)| kind)
+        .collect();
+    if kinds.len() > 1 {
         return None;
     }
-    let mut children = paragraph
-        .children()
-        .filter(|child| child.is_element())
-        .peekable();
-    let properties = children.next_if(|child| is_w(*child, "pPr"));
-    let mark = if let Some(run) = children.next() {
-        if !is_w(run, "r") || children.next().is_some() {
+    let mut paragraphs = Vec::with_capacity(content.len());
+    for element in content {
+        let BodyElement::Paragraph(parsed) = element else {
             return None;
-        }
-        let mut run_children = run.children().filter(|child| child.is_element()).peekable();
-        let run_properties = run_children.next_if(|child| is_w(*child, "rPr"));
-        let marker = run_children.next()?;
-        if run_children.next().is_some() || !is_w_ns(marker.tag_name().namespace()) {
-            return None;
-        }
-        let mark = match marker.tag_name().name() {
-            "separator" => NoteSeparatorMark::Short,
-            "continuationSeparator" => NoteSeparatorMark::Full,
-            _ => return None,
         };
-        let mark_properties = properties.and_then(|node| child_w(node, "rPr"));
-        if !same_xml_element(mark_properties, run_properties) {
+        let mut parsed = *parsed;
+        // §17.3.1.20: a saved page-break hint is no content of the story,
+        // and the story shows its final text: deleted and moved-away runs
+        // (§17.13.5) leave it.
+        retain_paragraph_runs(&mut parsed, |run, revision| {
+            !matches!(
+                run,
+                DocRun::Break {
+                    break_type: BreakType::RenderedPage
+                }
+            ) && !revision
+                .is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"))
+        });
+        if synthesized {
+            parsed.numbering = None;
+            parsed.frame_pr = None;
+            parsed.borders = None;
+            parsed.shading = None;
+        }
+        let representable = parsed.runs.iter().all(|run| {
+            matches!(
+                run,
+                DocRun::Text(_)
+                    | DocRun::Field(_)
+                    | DocRun::Break {
+                        break_type: BreakType::Line
+                    }
+            ) || matches!(run, DocRun::Image(image) if !image.anchor)
+                // An inline VML picture.
+                || matches!(run, DocRun::Shape(shape) if shape.inline
+                    && shape.vml_picture.is_some()
+                    && shape.text_blocks.is_empty()
+                    && shape.text_box_content.is_empty())
+        });
+        // A hidden mark (§17.3.2.41 on the paragraph mark) hides only the
+        // mark: visible runs keep their line. An empty paragraph whose mark
+        // is hidden shows nothing and is skipped.
+        if parsed.mark_vanish && parsed.runs.is_empty() {
+            continue;
+        }
+        if !representable || parsed.numbering.is_some() || parsed.frame_pr.is_some() {
             return None;
         }
-        mark
-    } else if properties.is_none() {
-        // Bare empty stories suppress rule ink but keep their inherited line box.
-        NoteSeparatorMark::None
-    } else {
-        return None;
-    };
-    let parsed = parse_paragraph_with_diagnostics(
-        paragraph,
-        style_map,
-        num_map,
-        media_map,
-        chart_map,
-        rel_map,
-        theme,
-        None,
-        &mut FieldState::default(),
-        &mut Vec::new(),
-    );
-    if !parsed.runs.is_empty()
-        || parsed.numbering.is_some()
-        || parsed.frame_pr.is_some()
-        || parsed.borders.is_some()
-        || parsed.shading.is_some()
-        || parsed.mark_vanish
-    {
+        paragraphs.push(parsed);
+    }
+    if paragraphs.is_empty() {
         return None;
     }
-    Some((mark, parsed))
-}
-
-/// Element equality by expanded names, attributes and child elements.
-fn same_xml_element(
-    a: Option<roxmltree::Node<'_, '_>>,
-    b: Option<roxmltree::Node<'_, '_>>,
-) -> bool {
-    let (a, b) = match (a, b) {
-        (None, None) => return true,
-        (Some(a), Some(b)) => (a, b),
-        _ => return false,
-    };
-    fn attributes<'a>(node: roxmltree::Node<'a, '_>) -> Vec<(Option<&'a str>, &'a str, &'a str)> {
-        let mut values: Vec<_> = node
-            .attributes()
-            .map(|attribute| (attribute.namespace(), attribute.name(), attribute.value()))
-            .collect();
-        values.sort_unstable();
-        values
+    let marked = paragraphs
+        .iter()
+        .flat_map(|paragraph| &paragraph.runs)
+        .filter(|run| matches!(run, DocRun::Text(text) if text.note_separator_marker))
+        .count();
+    // Every surviving marker is one marker run of the parsed story.
+    if marked != kinds.len() {
+        return None;
     }
-    let mut left = a.children().filter(|child| child.is_element());
-    let mut right = b.children().filter(|child| child.is_element());
-    a.tag_name() == b.tag_name()
-        && attributes(a) == attributes(b)
-        && loop {
-            match (left.next(), right.next()) {
-                (None, None) => break true,
-                (Some(x), Some(y)) if same_xml_element(Some(x), Some(y)) => {}
-                _ => break false,
-            }
-        }
+    let mark = match kinds.first() {
+        Some(&"separator") => NoteSeparatorMark::Short,
+        Some(_) => NoteSeparatorMark::Full,
+        None => NoteSeparatorMark::None,
+    };
+    Some((mark, paragraphs))
 }
 
 fn is_empty_note_separator(note: roxmltree::Node<'_, '_>) -> bool {
@@ -2659,6 +3507,44 @@ fn reserved_note_separator_mark(
         "continuationSeparator" => Some(NoteSeparatorMark::Full),
         _ => None,
     }
+}
+
+/// The marker kind of a listed story this projection cannot otherwise
+/// represent (authored text, borders, several runs): its one
+/// WordprocessingML `w:separator` or `w:continuationSeparator` element
+/// (§17.11.23 / §17.11.1), so the rule keeps its authored width.
+fn authored_note_separator_mark(
+    note: roxmltree::Node<'_, '_>,
+) -> Option<crate::types::NoteSeparatorMark> {
+    use crate::types::NoteSeparatorMark;
+    let is_w = |node: Option<roxmltree::Node<'_, '_>>, name: &str| {
+        node.is_some_and(|node| {
+            is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == name
+        })
+    };
+    // Only a marker of a run of one of the story's own paragraphs counts.
+    let mut marks = note.descendants().filter(|node| {
+        let run = node.parent();
+        let paragraph = run.and_then(|run| run.parent());
+        node.is_element()
+            && is_w_ns(node.tag_name().namespace())
+            && matches!(
+                node.tag_name().name(),
+                "separator" | "continuationSeparator"
+            )
+            && is_w(run, "r")
+            && is_w(paragraph, "p")
+            && paragraph.and_then(|paragraph| paragraph.parent()) == Some(note)
+    });
+    let mark = marks.next()?;
+    if marks.next().is_some() {
+        return None;
+    }
+    Some(if mark.tag_name().name() == "separator" {
+        NoteSeparatorMark::Short
+    } else {
+        NoteSeparatorMark::Full
+    })
 }
 
 #[cfg(test)]
@@ -2721,31 +3607,106 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn projects_only_document_listed_special_stories_without_losing_numbered_notes() {
+    fn moved_note_shapes_keep_revisions_and_remap_ranges() {
+        let rect = r#"<w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" style="position:absolute;margin-left:300pt;margin-top:0;width:40pt;height:20pt;mso-position-horizontal-relative:text;mso-position-vertical-relative:text" fillcolor="black" stroked="f"/></w:pict></w:r>"#;
+        let story = format!(
+            r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:separator/></w:r></w:p><w:p/></w:footnote>
+               <w:footnote w:id="2"><w:p>
+                 <w:del w:id="9" w:author="a">{rect}</w:del>
+                 <w:commentRangeStart w:id="5"/>
+                 <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+                 <w:r><w:instrText xml:space="preserve"> REF Destination \h </w:instrText></w:r>
+                 <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                 <w:r><w:t>After</w:t></w:r>
+                 <w:r><w:fldChar w:fldCharType="end"/></w:r>
+                 <w:commentRangeEnd w:id="5"/>
+               </w:p></w:footnote>"#
+        );
+        let document = selected_note_package(
+            Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
+            crate::xml_util::W_NS,
+            "42",
+            Some(&story),
+        );
+        let note = document
+            .footnotes
+            .iter()
+            .find(|note| note.id == "2")
+            .expect("note 2");
+        let BodyElement::Paragraph(paragraph) = &note.content[0] else {
+            panic!("note paragraph");
+        };
+        assert!(matches!(
+            paragraph.runs.as_slice(),
+            [DocRun::Text(text)] if text.text == "After"
+                && text.is_link && text.hyperlink_anchor.as_deref() == Some("Destination")
+        ));
+        let boundaries: Vec<_> = paragraph
+            .complex_field_boundaries
+            .iter()
+            .map(|boundary| (boundary.run_index, boundary.hyperlink_anchor.as_deref()))
+            .collect();
+        assert_eq!(
+            boundaries,
+            [(0, Some("Destination")), (1, Some("Destination"))]
+        );
+        // The remaining run keeps no revision of the moved shape.
+        assert!(paragraph.run_revisions.iter().all(Option::is_none));
+        let marks: Vec<_> = paragraph
+            .comment_marks
+            .iter()
+            .map(|mark| (mark.kind.as_str(), mark.run_index))
+            .collect();
+        assert_eq!(marks, [("rangeStart", 0), ("rangeEnd", 1)]);
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(
+            settings.footnote_separator,
+            Some(crate::types::NoteSeparatorMark::Short)
+        );
+        assert_eq!(settings.footnote_separator_story.unwrap().len(), 2);
+        let group = settings
+            .note_shapes
+            .iter()
+            .find(|group| group.id == "2")
+            .expect("moved shapes");
+        assert_eq!(group.run_revisions.len(), group.runs.len());
+        assert!(
+            group.run_revisions.iter().any(Option::is_some),
+            "the deletion moves with the shape"
+        );
+    }
+
+    #[test]
+    fn projects_listed_and_conventional_special_stories_without_losing_numbered_notes() {
         use crate::types::NoteSeparatorMark::{Full, Short};
-        for (properties, foot, continuation, end) in [
-            (None, None, None, None),
+        // The unlisted, nonconventional ID 42 leaves the ordinary role at its
+        // default. Typed conventional ID 0 is loaded, with its authored mark.
+        for (properties, foot, continuation, end, end_continuation) in [
+            (None, Short, Full, Short, Short),
             (
                 Some(
                     r#"<w:footnotePr><w:footnote w:id="42"/><w:footnote w:id="0"/></w:footnotePr>"#,
                 ),
-                Some(Short),
-                Some(Full),
-                None,
+                Short,
+                Full,
+                Short,
+                Short,
             ),
             (
                 Some(r#"<w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
-                None,
-                None,
-                Some(Full),
+                Short,
+                Full,
+                Full,
+                Short,
             ),
             (
                 Some(
                     r#"<w:footnotePr><x:footnote w:id="42"/><w:compat><w:footnote w:id="0"/></w:compat></w:footnotePr><w:compat><w:endnotePr><w:endnote w:id="42"/></w:endnotePr></w:compat>"#,
                 ),
-                None,
-                None,
-                None,
+                Short,
+                Full,
+                Short,
+                Short,
             ),
         ] {
             let document = selected_note_package(properties, crate::xml_util::W_NS, "42", None);
@@ -2754,13 +3715,87 @@ mod note_separator_tests {
             assert_eq!(document.footnotes[0].id, "1");
             assert_eq!(document.endnotes[0].id, "1");
             let settings = document.note_layout_settings.unwrap_or_default();
-            assert_eq!(settings.footnote_separator, foot, "{properties:?}");
+            assert_eq!(settings.footnote_separator, Some(foot), "{properties:?}");
             assert_eq!(
-                settings.footnote_continuation_separator, continuation,
+                settings.footnote_continuation_separator,
+                Some(continuation),
                 "{properties:?}"
             );
-            assert_eq!(settings.endnote_separator, end, "{properties:?}");
+            assert_eq!(settings.endnote_separator, Some(end), "{properties:?}");
+            assert_eq!(
+                settings.endnote_continuation_separator,
+                Some(end_continuation),
+                "{properties:?}"
+            );
+            assert!(settings.footnote_separator_story.is_some());
+            assert!(settings.endnote_separator_story.is_some());
+            if properties.is_none() {
+                assert!(settings.footnote_continuation_uses_separator);
+                // Word's default story is single-spaced with no space after,
+                // over the package's exact 12pt default line.
+                for paragraph in [
+                    &settings.footnote_separator_story.as_deref().unwrap()[0],
+                    &settings.endnote_separator_story.as_deref().unwrap()[0],
+                ] {
+                    assert_eq!(paragraph.space_after, 0.0);
+                    let spacing = paragraph.line_spacing.as_ref().unwrap();
+                    assert_eq!((spacing.rule.as_str(), spacing.value), ("auto", 1.0));
+                }
+            }
         }
+    }
+
+    #[test]
+    fn listed_separator_takes_precedence_over_conventional_id_in_either_order() {
+        use crate::types::NoteSeparatorMark::Full;
+        let implicit = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+        let listed = r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
+        for stories in [format!("{implicit}{listed}"), format!("{listed}{implicit}")] {
+            let document = selected_note_package(
+                Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
+                crate::xml_util::W_NS,
+                "42",
+                Some(&stories),
+            );
+            assert_eq!(
+                document.note_layout_settings.unwrap().footnote_separator,
+                Some(Full)
+            );
+        }
+    }
+
+    #[test]
+    fn rejecting_a_numbered_separator_preserves_live_list_counters() {
+        let namespace = crate::xml_util::W_NS;
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{namespace}">
+                <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            </w:numbering>"#
+        );
+        let media = HashMap::new();
+        let mut numbers = NumberingMap::parse(&numbering, &media);
+        assert_eq!(numbers.advance(1, 0), 1);
+        let separator = format!(
+            r#"<w:footnote xmlns:w="{namespace}" w:type="separator" w:id="-1">
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+                    <w:r><w:separator/></w:r>
+                </w:p>
+            </w:footnote>"#
+        );
+        let separator = roxmltree::Document::parse(&separator).unwrap();
+        assert!(selected_note_separator_story(
+            separator.root_element(),
+            &StyleMap::parse(""),
+            &mut numbers,
+            &media,
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            false,
+        )
+        .is_none());
+        assert_eq!(numbers.advance(1, 0), 2);
     }
 
     #[test]
@@ -2802,20 +3837,28 @@ mod note_separator_tests {
         assert_eq!(settings.footnote_separator, Some(Short));
         // Mark kind still wins over role (§17.11.1/.23).
         assert_eq!(settings.footnote_continuation_separator, Some(Short));
+        assert!(!settings.footnote_continuation_uses_separator);
         let separator = settings
-            .footnote_separator_paragraph
-            .expect("A24 paragraph");
+            .footnote_separator_story
+            .expect("A24 paragraph")
+            .remove(0);
         let line = separator
             .line_spacing
             .as_ref()
             .expect("authored exact line");
         assert_eq!((line.value, line.rule.as_str()), (24.0, "exact"));
         assert_eq!((separator.space_before, separator.space_after), (0.0, 0.0));
-        assert!(separator.runs.is_empty(), "the marker is not text");
+        // The marker stays one empty marker run, laid out in place.
+        assert!(
+            matches!(separator.runs.as_slice(), [DocRun::Text(marker)]
+                if marker.note_separator_marker && marker.text.is_empty()),
+            "the marker is one empty marker run"
+        );
         assert_eq!(separator.default_font_size, Some(10.0));
         let continuation = settings
-            .footnote_continuation_separator_paragraph
-            .expect("formatted continuation paragraph");
+            .footnote_continuation_separator_story
+            .expect("formatted continuation paragraph")
+            .remove(0);
         assert_eq!(continuation.line_spacing.as_ref().unwrap().value, 6.0);
 
         let continued_endnotes = selected_note_package(
@@ -2832,8 +3875,9 @@ mod note_separator_tests {
         );
         assert_eq!(
             continued_endnotes
-                .endnote_continuation_separator_paragraph
+                .endnote_continuation_separator_story
                 .unwrap()
+                .remove(0)
                 .line_spacing
                 .unwrap()
                 .value,
@@ -2858,14 +3902,17 @@ mod note_separator_tests {
             ),
             (Some(Short), Some(Full))
         );
-        for paragraph in [
-            bare.footnote_separator_paragraph,
-            bare.footnote_continuation_separator_paragraph,
+        for story in [
+            bare.footnote_separator_story,
+            bare.footnote_continuation_separator_story,
         ] {
-            let paragraph =
-                paragraph.expect("bare selected story retains inherited paragraph metrics");
+            let paragraph = story
+                .expect("bare selected story retains inherited paragraph metrics")
+                .remove(0);
             assert_eq!(paragraph.line_spacing.as_ref().unwrap().value, 12.0);
-            assert!(paragraph.runs.is_empty());
+            assert!(
+                matches!(paragraph.runs.as_slice(), [DocRun::Text(marker)] if marker.note_separator_marker)
+            );
         }
         let empty = selected_note_package(
             Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr><w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
@@ -2878,8 +3925,9 @@ mod note_separator_tests {
         );
         assert_eq!(
             empty
-                .footnote_separator_paragraph
+                .footnote_separator_story
                 .unwrap()
+                .remove(0)
                 .line_spacing
                 .unwrap()
                 .value,
@@ -2887,8 +3935,9 @@ mod note_separator_tests {
         );
         assert_eq!(
             empty
-                .endnote_separator_paragraph
+                .endnote_separator_story
                 .unwrap()
+                .remove(0)
                 .line_spacing
                 .unwrap()
                 .value,
@@ -2929,12 +3978,175 @@ mod note_separator_tests {
             )
             .note_layout_settings
             .unwrap_or_default();
-            assert_eq!(settings.footnote_separator, None, "{paragraph}");
-            assert!(
-                settings.footnote_separator_paragraph.is_none(),
+            // The authored Short mark survives in every case.
+            assert_eq!(
+                settings.footnote_separator,
+                Some(crate::types::NoteSeparatorMark::Short),
                 "{paragraph}"
             );
+            let marker = settings.footnote_separator_story.as_ref().map(|story| {
+                story[0]
+                    .runs
+                    .iter()
+                    .any(|run| matches!(run, DocRun::Text(text) if text.note_separator_marker))
+            });
+            // A marker run formatted unlike its mark, beside a text run or
+            // with text inside it, is retained in place, as are paragraph
+            // borders and shading; a hidden mark is not represented.
+            let represented = !paragraph.contains("vanish");
+            assert_eq!(marker, represented.then_some(true), "{paragraph}");
+            if paragraph.contains("<w:separator/><w:t>") {
+                // The marker is split from the text of its run.
+                let runs = &settings.footnote_separator_story.as_ref().unwrap()[0].runs;
+                let texts: Vec<_> = runs
+                    .iter()
+                    .filter_map(|run| match run {
+                        DocRun::Text(text) => {
+                            Some((text.text.as_str(), text.note_separator_marker))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(texts, [("", true), ("x", false)], "{paragraph}");
+            }
         }
+    }
+
+    #[test]
+    fn keeps_a_normal_note_with_id_zero() {
+        // §17.18.33: w:type marks a special story, not its id (§17.11.10).
+        let document = selected_note_package(
+            None,
+            crate::xml_util::W_NS,
+            "42",
+            Some(r#"<w:footnote w:id="0"><w:p><w:r><w:t>ZERO</w:t></w:r></w:p></w:footnote>"#),
+        );
+        let ids: Vec<_> = document
+            .footnotes
+            .iter()
+            .map(|note| note.id.as_str())
+            .collect();
+        assert_eq!(ids, ["0", "1"]);
+    }
+
+    #[test]
+    fn fixed_story_process_content_requires_an_ignorable_namespace() {
+        let story = r#"<w:footnote w:id="2" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:y="urn:foreign">
+            <x:wrapper mc:ProcessContent="x:*"><w:p><w:r><w:t>Hidden</w:t></w:r></w:p></x:wrapper>
+            <w:customXml mc:Ignorable="y" mc:ProcessContent="y:wrapper">
+                <x:wrapper><w:p><w:r><w:t>Visible</w:t></w:r></w:p></x:wrapper>
+            </w:customXml>
+        </w:footnote>"#;
+        let document = selected_note_package(None, crate::xml_util::W_NS, "42", Some(story));
+        let note = document
+            .footnotes
+            .iter()
+            .find(|note| note.id == "2")
+            .unwrap();
+        let [BodyElement::Paragraph(paragraph)] = note.content.as_slice() else {
+            panic!(
+                "expected only the exposed paragraph, got {:?}",
+                note.content
+            );
+        };
+        assert!(
+            matches!(paragraph.runs.as_slice(), [DocRun::Text(text)] if text.text == "Visible")
+        );
+    }
+
+    #[test]
+    fn reads_the_section_footnote_position() {
+        let xml = format!(
+            r#"<w:sectPr xmlns:w="{}"><w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr></w:sectPr>"#,
+            crate::xml_util::W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        assert_eq!(
+            section_note_numbering_wire(doc.root_element())
+                .footnote_position
+                .as_deref(),
+            Some("beneathText")
+        );
+    }
+
+    #[test]
+    fn listed_separator_stories_keep_their_whole_content() {
+        use crate::types::NoteSeparatorMark::{None as NoRule, Short};
+        let listed = Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#);
+        let parse = |content: &str| {
+            let story =
+                format!(r#"<w:footnote w:type="separator" w:id="42">{content}</w:footnote>"#);
+            let settings = selected_note_package(listed, crate::xml_util::W_NS, "42", Some(&story))
+                .note_layout_settings
+                .unwrap_or_default();
+            let texts: Vec<Vec<(String, bool)>> = settings
+                .footnote_separator_story
+                .unwrap_or_default()
+                .iter()
+                .map(|paragraph| {
+                    paragraph
+                        .runs
+                        .iter()
+                        .filter_map(|run| match run {
+                            DocRun::Text(text) => {
+                                Some((text.text.clone(), text.note_separator_marker))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .collect();
+            (settings.footnote_separator, texts)
+        };
+        let text = |value: &str| (value.to_string(), false);
+        let marker = (String::new(), true);
+        // A story without a marker keeps its text and draws no rule.
+        assert_eq!(
+            parse("<w:p><w:r><w:t>NOTES</w:t></w:r></w:p>"),
+            (Some(NoRule), vec![vec![text("NOTES")]])
+        );
+        // Text in another paragraph than the marker is kept.
+        assert_eq!(
+            parse("<w:p><w:r><w:t>NOTES</w:t></w:r></w:p><w:p><w:r><w:t>A</w:t></w:r><w:r><w:separator/></w:r></w:p>"),
+            (Some(Short), vec![vec![text("NOTES")], vec![text("A"), marker.clone()]])
+        );
+        // A second prefix bound to WordprocessingML reads the same runs.
+        assert_eq!(
+            parse(&format!(
+                r#"<w:p xmlns:a="{}"><w:r><w:t>W1</w:t><w:separator/><w:t>W2</w:t></w:r><a:r><a:t>A1</a:t></a:r></w:p>"#,
+                crate::xml_util::W_NS
+            )),
+            (
+                Some(Short),
+                vec![vec![text("W1"), marker.clone(), text("W2"), text("A1")]]
+            )
+        );
+        // Inline containers hold story text: a hyperlink, a content control,
+        // a smart tag, an insertion; a deletion leaves the final story.
+        assert_eq!(
+            parse(
+                r#"<w:p><w:r><w:separator/></w:r></w:p><w:p><w:hyperlink w:anchor="src"><w:r><w:t>Return to source</w:t></w:r></w:hyperlink><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>S</w:t></w:r></w:sdtContent></w:sdt><w:smartTag w:uri="u" w:element="e"><w:r><w:t>T</w:t></w:r></w:smartTag><w:ins w:id="1" w:author="a"><w:r><w:t>I</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#
+            ),
+            (
+                Some(Short),
+                vec![
+                    vec![marker.clone()],
+                    vec![text("Return to source"), text("S"), text("T"), text("I")]
+                ]
+            )
+        );
+        // Range markup around the marker run is zero-width.
+        assert_eq!(
+            parse(
+                r#"<w:p><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="s"/><w:r><w:t>Sources</w:t><w:lastRenderedPageBreak/><w:separator/></w:r><w:bookmarkEnd w:id="1"/></w:p>"#
+            ),
+            (Some(Short), vec![vec![text("Sources"), marker.clone()]])
+        );
+        // Authored U+FFFC and U+200B stay text; only the marker is flagged.
+        assert_eq!(
+            parse("<w:p><w:r><w:t>\u{fffc}</w:t></w:r><w:r><w:t>\u{200b}</w:t></w:r><w:r><w:separator/></w:r><w:r><w:t>AFTER</w:t></w:r></w:p>"),
+            (Some(Short), vec![vec![text("\u{fffc}"), text("\u{200b}"), marker, text("AFTER")]])
+        );
     }
 
     #[test]
@@ -2949,6 +4161,93 @@ mod note_separator_tests {
         assert_eq!(settings.footnote_separator, Some(Short));
         assert_eq!(settings.footnote_continuation_separator, Some(Full));
         assert_eq!(settings.endnote_separator, Some(Full));
+    }
+
+    #[test]
+    fn stories_select_mce_branches_skip_ignorable_blocks_and_unwrap_custom_xml() {
+        use crate::types::NoteSeparatorMark::Short;
+        const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+        let marker_paragraph =
+            r#"<w:p><w:r><w:t>Sources</w:t></w:r><w:r><w:separator/></w:r></w:p>"#;
+        let texts = |content: &[BodyElement]| -> Vec<String> {
+            content
+                .iter()
+                .filter_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => Some(paragraph),
+                    _ => None,
+                })
+                .flat_map(|paragraph| paragraph.runs.iter())
+                .filter_map(|run| match run {
+                    DocRun::Text(text) if !text.text.is_empty() => Some(text.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (label, body) in [
+            (
+                "unsupported choice",
+                format!(
+                    r#"<mc:AlternateContent><mc:Choice Requires="u"><w:p><w:r><w:t>Choice</w:t></w:r></w:p></mc:Choice><mc:Fallback>{marker_paragraph}</mc:Fallback></mc:AlternateContent>"#
+                ),
+            ),
+            (
+                "ignorable foreign block",
+                format!(
+                    r#"<vendor:p><w:r><w:t>Extension metadata</w:t><w:separator/></w:r></vendor:p>{marker_paragraph}"#
+                ),
+            ),
+            (
+                "block custom XML",
+                format!(
+                    r#"<w:customXml w:element="separator"><w:customXmlPr/>{marker_paragraph}</w:customXml>"#
+                ),
+            ),
+            (
+                "hidden empty paragraph",
+                format!(
+                    r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>{marker_paragraph}"#
+                ),
+            ),
+        ] {
+            let scope = format!(
+                r#"xmlns:mc="{MC}" xmlns:vendor="urn:vendor" xmlns:u="urn:unsupported" mc:Ignorable="vendor""#
+            );
+            let stories = format!(
+                r#"<w:footnote w:type="separator" w:id="42" {scope}>{body}</w:footnote><w:footnote w:id="7" {scope}>{body}</w:footnote>"#
+            );
+            let document = selected_note_package(
+                Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
+                crate::xml_util::W_NS,
+                "42",
+                Some(&stories),
+            );
+            let settings = document.note_layout_settings.unwrap_or_default();
+            assert_eq!(settings.footnote_separator, Some(Short), "{label}");
+            let story = settings.footnote_separator_story.expect(label);
+            let story_blocks: Vec<BodyElement> = story
+                .into_iter()
+                .map(|paragraph| BodyElement::Paragraph(Box::new(paragraph)))
+                .collect();
+            assert_eq!(texts(&story_blocks), vec!["Sources".to_string()], "{label}");
+            // A note body takes the same branch, skips the same blocks and
+            // unwraps the same wrapper.
+            let note = document
+                .footnotes
+                .iter()
+                .find(|note| note.id == "7")
+                .expect(label);
+            let body_texts = texts(&note.content);
+            assert!(
+                body_texts.contains(&"Sources".to_string()),
+                "{label}: {body_texts:?}"
+            );
+            assert!(
+                !body_texts
+                    .iter()
+                    .any(|text| text == "Choice" || text == "Extension metadata"),
+                "{label}: {body_texts:?}"
+            );
+        }
     }
 
     #[test]
@@ -2969,12 +4268,25 @@ mod note_separator_tests {
             );
             assert_eq!(document.footnotes.len(), 1);
             assert_eq!(document.footnotes[0].id, "1");
+            // A foreign element is no listed story: Word's default applies.
+            // Foreign content inside a listed story is read as the story
+            // parser reads it everywhere.
+            // A foreign block is no paragraph (a story without one stays
+            // unrepresented); a foreign run or marker leaves an empty
+            // paragraph without a marker.
+            let expected = if story.starts_with("<x:footnote") {
+                Some(crate::types::NoteSeparatorMark::Short)
+            } else if story.contains("<x:p") {
+                None
+            } else {
+                Some(crate::types::NoteSeparatorMark::None)
+            };
             assert_eq!(
                 document
                     .note_layout_settings
                     .unwrap_or_default()
                     .footnote_separator,
-                None,
+                expected,
                 "{story}"
             );
         }
@@ -3397,26 +4709,35 @@ fn parse_note_layout_settings(
             .and_then(|node| child_w(node, name))
             .and_then(|node| attr_w(node, "val"))
     };
-    // §17.11.20 numStart is an ST_DecimalNumber; an unparsable value is
-    // treated as absent (the default start of 1).
-    let start = |properties: &str| {
-        value(properties, "numStart").and_then(|value| value.trim().parse::<i64>().ok())
-    };
+    // word-section-note-numbering: the document-wide numFmt, numStart and
+    // numRestart of settings.xml do not number notes; each section's own
+    // footnotePr/endnotePr (or the defaults) does. They are not retained.
     let result = crate::types::NoteLayoutSettingsWire {
-        footnote_position: value("footnotePr", "pos"),
+        // word-footnote-beneath-text: a document-wide footnote position in
+        // settings.xml places no footnote; only a section's own does.
+        footnote_position: None,
         endnote_position: value("endnotePr", "pos"),
-        footnote_number_format: value("footnotePr", "numFmt"),
-        footnote_number_start: start("footnotePr"),
-        endnote_number_format: value("endnotePr", "numFmt"),
-        endnote_number_start: start("endnotePr"),
+        footnote_number_format: None,
+        footnote_number_start: None,
+        endnote_number_format: None,
+        endnote_number_start: None,
+        footnote_number_restart: None,
+        endnote_number_restart: None,
+        footnote_number_custom_format: None,
+        endnote_number_custom_format: None,
+        section_note_numbering: Vec::new(),
         footnote_separator: None,
         endnote_separator: None,
         endnote_continuation_separator: None,
         footnote_continuation_separator: None,
-        footnote_separator_paragraph: None,
-        footnote_continuation_separator_paragraph: None,
-        endnote_separator_paragraph: None,
-        endnote_continuation_separator_paragraph: None,
+        note_shape_host_paragraph: None,
+        note_shapes: Vec::new(),
+        footnote_continuation_uses_separator: false,
+        footnote_separator_story: None,
+        footnote_continuation_separator_story: None,
+        endnote_separator_story: None,
+        endnote_continuation_separator_story: None,
+        footnote_continuation_notice_story: None,
         reserved_separators: None,
     };
     if result.footnote_position.is_none()
@@ -3425,6 +4746,8 @@ fn parse_note_layout_settings(
         && result.footnote_number_start.is_none()
         && result.endnote_number_format.is_none()
         && result.endnote_number_start.is_none()
+        && result.footnote_number_restart.is_none()
+        && result.endnote_number_restart.is_none()
     {
         (None, special_references)
     } else {
@@ -3432,10 +4755,124 @@ fn parse_note_layout_settings(
     }
 }
 
+/// Numbering facts of a footnote or endnote properties element (§17.11.4/.5/
+/// .11/.12): numFmt (§17.11.17/.18, with its `format` pattern when `custom`),
+/// numStart (§17.11.20, an unparsable value is absent) and numRestart
+/// (§17.11.19). A numFmt inside `mc:AlternateContent` takes the branch a
+/// consumer that understands WordprocessingML 2010 selects (Part 3 §10.2).
+fn note_numbering_wire(properties: roxmltree::Node) -> Option<crate::types::NoteNumberingWire> {
+    let understood = |namespace: &str| {
+        crate::document_projector::docx_understands_namespace(namespace)
+            || namespace == crate::xml_util::W14_NS
+    };
+    let num_fmt = properties
+        .children()
+        .filter(|node| node.is_element())
+        .find_map(|node| {
+            if is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "numFmt" {
+                return Some(node);
+            }
+            if node.tag_name().namespace() == Some(ooxml_common::bounded_xml::MCE_NS)
+                && node.tag_name().name() == "AlternateContent"
+            {
+                return ooxml_common::mce::select_alternate_content(node, &understood)
+                    .and_then(|branch| child_w(branch, "numFmt"));
+            }
+            None
+        });
+    let format = num_fmt.and_then(|node| attr_w(node, "val"));
+    let custom_format = num_fmt
+        .filter(|_| format.as_deref() == Some("custom"))
+        .and_then(|node| attr_w(node, "format"));
+    let start = child_w(properties, "numStart")
+        .and_then(|node| attr_w(node, "val"))
+        .and_then(|value| value.trim().parse::<i64>().ok());
+    let restart = child_w(properties, "numRestart").and_then(|node| attr_w(node, "val"));
+    let wire = crate::types::NoteNumberingWire {
+        format,
+        custom_format,
+        start,
+        restart,
+    };
+    (wire != crate::types::NoteNumberingWire::default()).then_some(wire)
+}
+
+/// Retain section-wide note numbering only when a section overrides it.
+fn attach_section_note_numbering(
+    settings: &mut Option<crate::types::NoteLayoutSettingsWire>,
+    list: Vec<crate::types::SectionNoteNumberingWire>,
+) {
+    if list
+        .iter()
+        .all(|entry| *entry == crate::types::SectionNoteNumberingWire::default())
+    {
+        return;
+    }
+    settings
+        .get_or_insert_with(Default::default)
+        .section_note_numbering = list;
+}
+
+/// §17.11.5 / §17.11.11 section-wide note numbering of one `w:sectPr`.
+fn section_note_numbering_wire(sect_pr: roxmltree::Node) -> crate::types::SectionNoteNumberingWire {
+    crate::types::SectionNoteNumberingWire {
+        footnote: child_w(sect_pr, "footnotePr").and_then(note_numbering_wire),
+        endnote: child_w(sect_pr, "endnotePr").and_then(note_numbering_wire),
+        footnote_position: child_w(sect_pr, "footnotePr")
+            .and_then(|properties| child_w(properties, "pos"))
+            .and_then(|node| attr_w(node, "val")),
+    }
+}
+
+/// §17.6.17–18: inspect one logical body block, in the same order as
+/// SectionBreak emission. Only the paragraph mark or a top-level sectPr
+/// owns section-wide note numbering.
+fn body_block_section_properties<'a, 'input>(
+    block: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    if !is_w_ns(block.tag_name().namespace()) {
+        return None;
+    }
+    match block.tag_name().name() {
+        "p" => child_w(block, "pPr").and_then(|properties| child_w(properties, "sectPr")),
+        "sectPr" => Some(block),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod page_layout_settings_tests {
     use super::*;
     use ooxml_common::ns::wordprocessingml;
+
+    /// §17.11.4/.5/.11/.12 numbering facts: numFmt (with a custom pattern,
+    /// also inside mc:AlternateContent), numStart and numRestart.
+    #[test]
+    fn note_numbering_reads_format_pattern_start_and_restart() {
+        let xml = r#"<w:root xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+          <w:footnotePr><mc:AlternateContent><mc:Choice Requires="w14"><w:numFmt w:val="custom" w:format="001, 002, 003, ..."/></mc:Choice><mc:Fallback><w:numFmt w:val="decimal"/></mc:Fallback></mc:AlternateContent>
+            <w:numStart w:val="3"/><w:numRestart w:val="eachPage"/></w:footnotePr>
+          <w:endnotePr><w:numFmt w:val="upperLetter"/><w:numRestart w:val="eachSect"/></w:endnotePr>
+          <w:sectPr/></w:root>"#;
+        let doc = roxmltree::Document::parse(xml).expect("fixture");
+        let root = doc.root_element();
+        let footnote = note_numbering_wire(child_w(root, "footnotePr").unwrap()).unwrap();
+        assert_eq!(footnote.format.as_deref(), Some("custom"));
+        assert_eq!(
+            footnote.custom_format.as_deref(),
+            Some("001, 002, 003, ...")
+        );
+        assert_eq!(footnote.start, Some(3));
+        assert_eq!(footnote.restart.as_deref(), Some("eachPage"));
+        let endnote = note_numbering_wire(child_w(root, "endnotePr").unwrap()).unwrap();
+        assert_eq!(endnote.format.as_deref(), Some("upperLetter"));
+        assert_eq!(endnote.custom_format, None);
+        assert_eq!(endnote.restart.as_deref(), Some("eachSect"));
+        let section = section_note_numbering_wire(child_w(root, "sectPr").unwrap());
+        assert_eq!(section, crate::types::SectionNoteNumberingWire::default());
+    }
 
     #[test]
     fn reads_only_direct_wordprocessingml_settings_children() {
@@ -3477,7 +4914,7 @@ mod note_layout_settings_tests {
     use ooxml_common::ns::wordprocessingml;
 
     #[test]
-    fn preserves_document_wide_note_positions_for_layout_diagnostics() {
+    fn keeps_the_endnote_position_but_no_document_footnote_position() {
         for namespace in [wordprocessingml::TRANSITIONAL, wordprocessingml::STRICT] {
             let xml = format!(
                 r#"<w:settings xmlns:w="{namespace}">
@@ -3489,33 +4926,30 @@ mod note_layout_settings_tests {
             let settings = parse_note_layout_settings(&xml)
                 .0
                 .expect("authored note settings");
-            assert_eq!(settings.footnote_position.as_deref(), Some("beneathText"));
+            // word-footnote-beneath-text: only a section footnote position
+            // places footnotes.
+            assert_eq!(settings.footnote_position, None);
             assert_eq!(settings.endnote_position.as_deref(), Some("sectEnd"));
         }
     }
 
     #[test]
-    fn preserves_document_wide_note_number_formats_and_starts() {
+    fn does_not_retain_document_wide_note_numbering() {
+        // word-section-note-numbering: settings.xml numbering does not number
+        // notes, so only the position facts survive.
         let xml = r#"<w:settings
                        xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                     <w:footnotePr><w:numFmt w:val="upperLetter"/><w:numStart w:val="4"/></w:footnotePr>
-                     <w:endnotePr><w:numFmt w:val="lowerRoman"/><w:numStart w:val="x"/></w:endnotePr>
+                     <w:footnotePr><w:numFmt w:val="upperLetter"/><w:numStart w:val="4"/><w:numRestart w:val="eachPage"/></w:footnotePr>
+                     <w:endnotePr><w:pos w:val="sectEnd"/><w:numFmt w:val="lowerRoman"/></w:endnotePr>
                    </w:settings>"#;
         let settings = parse_note_layout_settings(xml)
             .0
-            .expect("authored note numbering");
-        assert_eq!(
-            settings.footnote_number_format.as_deref(),
-            Some("upperLetter")
-        );
-        assert_eq!(settings.footnote_number_start, Some(4));
-        assert_eq!(
-            settings.endnote_number_format.as_deref(),
-            Some("lowerRoman")
-        );
-        // An invalid ST_DecimalNumber keeps the default start.
-        assert_eq!(settings.endnote_number_start, None);
-        assert_eq!(settings.footnote_position, None);
+            .expect("authored note position");
+        assert_eq!(settings.footnote_number_format, None);
+        assert_eq!(settings.footnote_number_start, None);
+        assert_eq!(settings.footnote_number_restart, None);
+        assert_eq!(settings.endnote_number_format, None);
+        assert_eq!(settings.endnote_position.as_deref(), Some("sectEnd"));
     }
 
     #[test]
@@ -3703,6 +5137,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         split_pg_break_and_para_mark,
         compatibility_mode,
         footnote_column_bands: false,
+        whole_header_footer_stories: false,
         plain_font_line_boxes: false,
         libre_office_line_boxes: false,
         libre_office_ms_word_grid_metrics: false,
@@ -4179,17 +5614,8 @@ fn parse_embedded_fonts(
 fn body_children_with_cover_breaks<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
 ) -> Vec<(roxmltree::Node<'a, 'input>, bool)> {
-    // A row-less table is no block (see `table_has_rows`): skipping it here,
-    // as the streamed projector does, keeps it out of the Cover Pages tail,
-    // the §17.4.37 sequence and the REF passes, exactly as if absent.
-    let block = |n: &roxmltree::Node| {
-        n.is_element()
-            && !(is_w_ns(n.tag_name().namespace())
-                && n.tag_name().name() == "tbl"
-                && !table_has_rows(*n))
-    };
     let mut out: Vec<(roxmltree::Node, bool)> = Vec::new();
-    for child in node.children().filter(block) {
+    for child in story_block_children(node, false) {
         let tn = child.tag_name();
         if is_w_ns(tn.namespace()) && tn.name() == "sdt" {
             let is_cover = child_w(child, "sdtPr")
@@ -4199,10 +5625,7 @@ fn body_children_with_cover_breaks<'a, 'input>(
                 .as_deref()
                 == Some("Cover Pages");
             if let Some(content) = child_w(child, "sdtContent") {
-                let inner: Vec<_> = element_children_flat(content)
-                    .into_iter()
-                    .filter(block)
-                    .collect();
+                let inner = story_block_children(content, true);
                 let last = inner.len();
                 for (idx, c) in inner.into_iter().enumerate() {
                     out.push((c, is_cover && idx + 1 == last));
@@ -4213,6 +5636,108 @@ fn body_children_with_cover_breaks<'a, 'input>(
         }
     }
     out
+}
+
+/// A story's block-level children after markup compatibility and transparent
+/// wrappers, in document order (a top-level block content control is
+/// returned as is for its Cover Pages handling; inside one, nested controls
+/// are flattened). ECMA-376 Part 3 §9.3 selects the branch of an
+/// `mc:AlternateContent`. An unsupported wrapper contributes its children
+/// when named by a valid `mc:ProcessContent` declaration (§§7.3, 9.2); a block-level
+/// `w:customXml` (§17.5.1.6) holds blocks. A row-less table is no block (see
+/// `table_has_rows`): skipping it here, as the streamed projector does, keeps
+/// it out of the Cover Pages tail, the §17.4.37 sequence and the REF passes.
+fn story_block_children<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    // Inside a content control: nested controls are flattened too.
+    nested: bool,
+) -> Vec<roxmltree::Node<'a, 'input>> {
+    fn walk<'a, 'input>(
+        node: roxmltree::Node<'a, 'input>,
+        nested: bool,
+        out: &mut Vec<roxmltree::Node<'a, 'input>>,
+    ) {
+        for child in node.children().filter(|n| n.is_element()) {
+            let namespace = child.tag_name().namespace();
+            let local = child.tag_name().name();
+            if namespace == Some(ooxml_common::bounded_xml::MCE_NS) {
+                if local == "AlternateContent" {
+                    if let Some(branch) = ooxml_common::mce::select_alternate_content(
+                        child,
+                        &crate::document_projector::docx_understands_namespace,
+                    ) {
+                        walk(branch, nested, out);
+                    }
+                }
+                continue;
+            }
+            if namespace.is_some_and(|namespace| {
+                !crate::document_projector::docx_understands_namespace(namespace)
+            }) {
+                if mce_processes_content(child) {
+                    walk(child, nested, out);
+                }
+                continue;
+            }
+            if is_w_ns(namespace) {
+                match local {
+                    "customXml" => {
+                        walk(child, nested, out);
+                        continue;
+                    }
+                    "customXmlPr" => continue,
+                    "sdt" if nested => {
+                        if let Some(content) = child_w(child, "sdtContent") {
+                            walk(content, nested, out);
+                        }
+                        continue;
+                    }
+                    "tbl" if !table_has_rows(child) => continue,
+                    _ => {}
+                }
+            }
+            out.push(child);
+        }
+    }
+    let mut out = Vec::new();
+    walk(node, nested, &mut out);
+    out
+}
+
+/// Part 3 §§7.3, 9.2: a ProcessContent name pair must refer to a namespace
+/// declared ignorable at the declaration itself or an ancestor.
+fn mce_processes_content(node: roxmltree::Node<'_, '_>) -> bool {
+    let (Some(namespace), local) = (node.tag_name().namespace(), node.tag_name().name()) else {
+        return false;
+    };
+    node.ancestors()
+        .filter(|ancestor| ancestor.is_element())
+        .find(|ancestor| {
+            ancestor
+                .attribute((ooxml_common::bounded_xml::MCE_NS, "ProcessContent"))
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .any(|name| {
+                    name.split_once(':').is_some_and(|(prefix, name_local)| {
+                        ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
+                            && (name_local == "*" || name_local == local)
+                    })
+                })
+        })
+        .is_some_and(|declaration| {
+            declaration
+                .ancestors()
+                .filter(roxmltree::Node::is_element)
+                .any(|ancestor| {
+                    ancestor
+                        .attribute((ooxml_common::bounded_xml::MCE_NS, "Ignorable"))
+                        .into_iter()
+                        .flat_map(str::split_whitespace)
+                        .any(|prefix| {
+                            ancestor.lookup_namespace_uri(Some(prefix)) == Some(namespace)
+                        })
+                })
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4265,21 +5790,30 @@ fn parse_body_elements_with_diagnostics(
     theme: &ThemeColors,
     section_hf: &HashMap<roxmltree::NodeId, ResolvedSectionHf>,
     flow: StoryFlow,
+    section_character_deltas: Vec<f64>,
 ) -> (Vec<BodyElement>, Vec<ParseDiagnostic>) {
     let mut diagnostics = Vec::new();
-    let body = parse_body_elements_in_story(
-        body_node,
-        style_map,
-        num_map,
-        media_map,
-        chart_map,
-        rel_map,
-        theme,
-        section_hf,
-        TablePositioningContext::Normal,
-        Some(&mut diagnostics),
-        flow,
-    );
+    let parse = || {
+        parse_story_body_elements(
+            body_node,
+            style_map,
+            num_map,
+            media_map,
+            chart_map,
+            rel_map,
+            theme,
+            section_hf,
+            TablePositioningContext::Normal,
+            Some(&mut diagnostics),
+            flow,
+            section_character_deltas,
+        )
+    };
+    let body = if vml_shape_types_active() {
+        parse()
+    } else {
+        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+    };
     (body, diagnostics)
 }
 
@@ -4469,23 +6003,125 @@ fn logical_table_sequence_contexts(
 /// as an inline run of its unsplit paragraph, which layout treats as it
 /// already treats a page or column break in a table cell or a text box (an
 /// ignored character, see the line breaker's segment builder). A stray sectPr
-/// or Cover Pages gallery in such a story starts nothing either. Whether Word
-/// ends the line at such a break is unmeasured.
+/// or Cover Pages gallery in such a story starts nothing either. Word ends the
+/// line at such a break in a header or footnote paragraph (measured, see
+/// `Fixed`); footers, endnotes and other containers stay unmeasured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoryFlow {
     /// The main document body. splitPgBreakAndParaMark (Part 4 §14.8.3.38)
     /// is body-only normalization.
-    MainBody { split_pg_break_and_para_mark: bool },
-    /// A header, footer, footnote or endnote story.
-    Fixed,
+    MainBody {
+        split_pg_break_and_para_mark: bool,
+        /// Whether the page under the body is white paper, the only ground
+        /// `shading_over_auto_fill` (styles.rs) is measured on; see
+        /// `page_background_is_white_paper`.
+        white_paper: bool,
+    },
+    /// A header, footer, footnote or endnote story. `breaks_end_lines` is set
+    /// for header and footnote stories (WORD_STORY_BREAK_LINE_ADVANCE in
+    /// layout/line-compatibility.ts): a page or column break in one of their
+    /// own unframed paragraphs becomes a textWrapping break.
+    Fixed { breaks_end_lines: bool },
+}
+
+/// Whether the §17.2.1 page background leaves white paper under the body:
+/// not shown (§17.15.1.26 `w:displayBackgroundShape` off), absent, or a
+/// plain automatic or #FFFFFF `w:color` with no theme color, fill or drawing.
+/// Word's docx-037 auto-fill pattern composites were measured only there.
+fn page_background_is_white_paper(display: bool, background: Option<roxmltree::Node>) -> bool {
+    let Some(background) = background.filter(|_| display) else {
+        return true;
+    };
+    !background.children().any(|child| child.is_element())
+        && attr_w(background, "themeColor").is_none()
+        && attr_w(background, "color").is_none_or(|color| {
+            color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("ffffff")
+        })
 }
 
 impl Default for StoryFlow {
     fn default() -> Self {
         Self::MainBody {
             split_pg_break_and_para_mark: false,
+            white_paper: true,
         }
     }
+}
+
+/// Acquire the ordinary leading column-break case from its direct run.
+/// The authored break font controls this line independently of pPr/rPr.
+fn leading_column_break_line(
+    node: roxmltree::Node,
+    paragraph: &DocParagraph,
+    style_map: &StyleMap,
+    theme: &ThemeColors,
+) -> Option<DocParagraph> {
+    if paragraph.page_break_before
+        || paragraph.keep_next
+        || paragraph.keep_lines
+        || paragraph.mark_vanish
+        || paragraph.frame_pr.is_some()
+        || paragraph.numbering.is_some()
+        || paragraph.borders.is_some()
+        || paragraph.shading.is_some()
+        || paragraph.space_before != 0.0
+        || paragraph.space_after != 0.0
+        || paragraph.before_autospacing == Some(true)
+        || paragraph.after_autospacing == Some(true)
+    {
+        return None;
+    }
+    let [DocRun::Break {
+        break_type: BreakType::Column,
+    }, DocRun::Text(text), ..] = paragraph.runs.as_slice()
+    else {
+        return None;
+    };
+    if text.text.trim().is_empty() {
+        return None;
+    }
+    // The retained break token identifies its kind, but not which run
+    // authored it. Only the verified leading direct-run form is admitted.
+    let run = node
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .find(|child| {
+            !matches!(
+                child.tag_name().name(),
+                "pPr" | "bookmarkStart" | "bookmarkEnd"
+            )
+        })?;
+    if !is_w_ns(run.tag_name().namespace()) || run.tag_name().name() != "r" {
+        return None;
+    }
+    let first = run
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .find(|child| child.tag_name().name() != "rPr")?;
+    if !is_w_ns(first.tag_name().namespace())
+        || first.tag_name().name() != "br"
+        || attr_w(first, "type").as_deref() != Some("column")
+    {
+        return None;
+    }
+    let style_id = child_w(node, "pPr")
+        .and_then(|ppr| child_w(ppr, "pStyle"))
+        .and_then(|style| attr_w(style, "val"));
+    let (_, base_run) = style_map.resolve_para_cond(style_id.as_deref(), None, None);
+    let fmt = run_formatting(child_w(run, "rPr"), &base_run, style_map);
+    if fmt.vanish == Some(true) {
+        return None;
+    }
+    let fonts = resolved_run_font_facts(&fmt, theme);
+    Some(DocParagraph {
+        alignment: paragraph.alignment.clone(),
+        default_font_size: fonts.font_size,
+        default_font_family: fonts.font_family.clone(),
+        default_font_family_east_asia: fonts.font_family_east_asia.clone(),
+        paragraph_mark_font_facts: Some(fonts),
+        line_spacing: paragraph.line_spacing.clone(),
+        ..DocParagraph::default()
+    })
 }
 
 /// Cross-block semantic state for one WordprocessingML story. Complex fields
@@ -4497,6 +6133,10 @@ struct BodyParseCursor {
     field: FieldState,
     section_ordinal: usize,
     ref_leading_breaks: HashMap<String, String>,
+    /// The main body's §17.6.5 character-grid delta of each section, indexed
+    /// by `section_ordinal` (`section_character_grid_delta_pt`). Empty for a
+    /// nested or fixed story, which keeps its host's scope.
+    section_character_deltas: Vec<f64>,
 }
 
 impl BodyParseCursor {
@@ -4517,10 +6157,63 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        // A block belongs to the section its own or a later sectPr ends.
+        let delta = self
+            .section_character_deltas
+            .get(self.section_ordinal)
+            .copied();
+        let parse = || {
+            self.parse_section_block(
+                child,
+                is_final_body_sect_pr,
+                style_map,
+                num_map,
+                media_map,
+                chart_map,
+                rel_map,
+                theme,
+                section_hf,
+                table_positioning_context,
+                table_sequence,
+                source_body_index,
+                diagnostics,
+            )
+        };
+        match delta {
+            Some(delta) => with_character_grid_delta(delta, parse),
+            None => parse(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn parse_section_block(
+        &mut self,
+        child: roxmltree::Node,
+        is_final_body_sect_pr: bool,
+        style_map: &StyleMap,
+        num_map: &mut NumberingMap,
+        media_map: &HashMap<String, String>,
+        chart_map: &ChartMap,
+        rel_map: &HashMap<String, String>,
+        theme: &ThemeColors,
+        section_hf: &HashMap<roxmltree::NodeId, ResolvedSectionHf>,
+        table_positioning_context: TablePositioningContext,
+        table_sequence: Option<LogicalTableSequenceContext>,
+        source_body_index: usize,
+        diagnostics: Option<&mut Vec<ParseDiagnostic>>,
+    ) -> Vec<BodyElement> {
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
-        match child.tag_name().name() {
+        // Blocks are WordprocessingML elements by expanded name: a foreign
+        // element with the same local name is none.
+        let block_name = if is_w_ns(child.tag_name().namespace()) {
+            child.tag_name().name()
+        } else {
+            ""
+        };
+        match block_name {
             "p" => {
+                let starts_in_field = self.field.top().is_some();
                 let mut result = parse_paragraph_with_diagnostics(
                     child,
                     style_map,
@@ -4532,15 +6225,44 @@ impl BodyParseCursor {
                     None,
                     &mut self.field,
                     &mut child_diagnostics,
+                    // Headers, footers and notes are unmeasured for the
+                    // auto-fill composite; only the main body paints it.
+                    matches!(
+                        self.flow,
+                        StoryFlow::MainBody {
+                            white_paper: true,
+                            ..
+                        }
+                    ),
                 );
+                // Only breaks authored in this paragraph end lines, before
+                // REF synthesis copies a bookmarked break into a field result.
+                // Unmeasured containers keep the ignored break: a framed
+                // paragraph (§17.18.4 ignores page breaks in frames), table
+                // cells and text boxes, which are not parsed through this path.
+                if self.flow
+                    == (StoryFlow::Fixed {
+                        breaks_end_lines: true,
+                    })
+                    && result.frame_pr.is_none()
+                {
+                    for run in &mut result.runs {
+                        if let DocRun::Break { break_type } = run {
+                            if matches!(break_type, BreakType::Page | BreakType::Column) {
+                                *break_type = BreakType::Line;
+                            }
+                        }
+                    }
+                }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
                 let split_pg_break_and_para_mark = match self.flow {
                     StoryFlow::MainBody {
                         split_pg_break_and_para_mark,
+                        ..
                     } => split_pg_break_and_para_mark,
                     // See StoryFlow: the paragraph stays whole, its page and
                     // column breaks inline, and a paragraph sectPr is ignored.
-                    StoryFlow::Fixed => {
+                    StoryFlow::Fixed { .. } => {
                         remove_rendered_page_hints(&mut result);
                         output.push(BodyElement::Paragraph(Box::new(result)));
                         return Self::commit_block(
@@ -4561,8 +6283,7 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
-                let paragraph_sect_pr =
-                    child_w(child, "pPr").and_then(|ppr| child_w(ppr, "sectPr"));
+                let paragraph_sect_pr = body_block_section_properties(child);
                 let mut push_section_break = |output: &mut Vec<BodyElement>| {
                     if let Some(sect_pr) = paragraph_sect_pr {
                         output.push(section_break_element(
@@ -4607,8 +6328,14 @@ impl BodyParseCursor {
                         push_section_break(&mut output);
                     }
                     _ => {
-                        // Column breaks, alone or not, keep their paragraph mark
-                        // (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN) in the shared splitter.
+                        let mut leading_line = if starts_in_field {
+                            None
+                        } else {
+                            leading_column_break_line(child, &result, style_map, theme)
+                                .map(Box::new)
+                        };
+                        // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
+                        // and the outgoing line preserve separate line ownership.
                         for piece in split_para_on_page_breaks(result, split_pg_break_and_para_mark)
                         {
                             match piece {
@@ -4630,7 +6357,9 @@ impl BodyParseCursor {
                                     same_paragraph_as_previous: None,
                                     page_break_before: Some(true),
                                 }),
-                                ParaPiece::ColumnBreak => output.push(BodyElement::ColumnBreak),
+                                ParaPiece::ColumnBreak => output.push(BodyElement::ColumnBreak {
+                                    leading_line: leading_line.take(),
+                                }),
                             }
                         }
                         push_section_break(&mut output);
@@ -4654,7 +6383,7 @@ impl BodyParseCursor {
                 );
                 output.push(BodyElement::Table(Box::new(table)));
             }
-            "sectPr" if !is_final_body_sect_pr && self.flow != StoryFlow::Fixed => {
+            "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
                 output.push(section_break_element(
                     child,
                     section_hf,
@@ -4715,6 +6444,7 @@ fn parse_body_elements_in_story(
             table_positioning_context,
             diagnostics,
             flow,
+            Vec::new(),
         )
     };
     if vml_shape_types_active() {
@@ -4737,10 +6467,12 @@ fn parse_story_body_elements(
     table_positioning_context: TablePositioningContext,
     mut diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     flow: StoryFlow,
+    section_character_deltas: Vec<f64>,
 ) -> Vec<BodyElement> {
     let mut body: Vec<BodyElement> = Vec::new();
     let mut cursor = BodyParseCursor {
         flow,
+        section_character_deltas,
         ..BodyParseCursor::default()
     };
     // The body-level sectPr (the last element) defines the final section and
@@ -4810,7 +6542,7 @@ fn parse_story_body_elements(
         // in Word — the following content (even a "continuous" section) starts on
         // the next page. Emit the page break after the cover's content.
         // Fixed stories start no page (see StoryFlow).
-        if cover_break_after && cursor.flow != StoryFlow::Fixed {
+        if cover_break_after && !matches!(cursor.flow, StoryFlow::Fixed { .. }) {
             cover_break_positions.push(body.len());
             body.push(BodyElement::PageBreak {
                 origin: Some(PageBreakOrigin::CoverPageSynthetic),
@@ -4924,8 +6656,8 @@ fn drawing_extent(container: roxmltree::Node) -> DrawingExtent {
 
 /// Pre-order descendants of `root` (including `root`) that belong to the same
 /// DrawingML object rather than to a text box story inside it. A
-/// `w:txbxContent` (ECMA-376 §17.17.1.1, reached through `wps:txbx` or a
-/// group child's `wps:txbx`) is a separate WordprocessingML story whose runs
+/// `w:txbxContent` (ECMA-376 Part 4 §14.9.1.1; reached through `wps:txbx` or a
+/// group child's `wps:txbx`, [MS-ODRAWXML]) is a separate WordprocessingML story whose runs
 /// may hold their own `w:drawing`s; its subtree is skipped so lookups for the
 /// enclosing drawing's payload (`wpg:wgp`, `wps:wsp`, `c:chart`, `a:blip`, …)
 /// never resolve to a nested drawing's payload. The story element itself is
@@ -5926,7 +7658,10 @@ fn load_header_footer_set(
             &local_rel_map,
             theme,
             &HashMap::new(),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: root_tag == "hdr",
+            },
+            Vec::new(),
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
         let hf = HeaderFooter { body };
@@ -6204,6 +7939,7 @@ fn parse_paragraph(
         table_style_id,
         field,
         &mut ignored_diagnostics,
+        true,
     )
 }
 
@@ -6219,6 +7955,8 @@ fn parse_paragraph_with_diagnostics(
     table_style_id: Option<&str>,
     field: &mut FieldState,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
+    // The main-body story only; see `parse_paragraph_cond_at_depth_with_diagnostics`.
+    auto_fill_shading_surface: bool,
 ) -> DocParagraph {
     parse_paragraph_cond_at_depth_with_diagnostics(
         node,
@@ -6233,6 +7971,7 @@ fn parse_paragraph_with_diagnostics(
         field,
         DepthGuard::root(),
         diagnostics,
+        auto_fill_shading_surface,
     )
 }
 
@@ -6267,7 +8006,150 @@ fn parse_paragraph_cond_at_depth(
         field,
         depth,
         &mut ignored_diagnostics,
+        false,
     )
+}
+
+thread_local! {
+    /// §17.6.5 character-grid delta (charSpace / 4096 pt) of the section whose
+    /// story is being parsed; `None` (no delta) outside any scope. Set by
+    /// `with_character_grid_delta` around each main-body block and each
+    /// section's header/footer stories; the notes, comments and separator
+    /// stories parsed after the body take the final section's (a note in an
+    /// earlier section with another character grid is not distinguished).
+    static ACTIVE_CHARACTER_GRID_DELTA: std::cell::Cell<Option<f64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `parse` with `delta` as the active section's character-grid delta.
+fn with_character_grid_delta<R>(delta: f64, parse: impl FnOnce() -> R) -> R {
+    let previous = ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.replace(Some(delta)));
+    let result = parse();
+    ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.set(previous));
+    result
+}
+
+/// ECMA-376 §17.6.5: a `linesAndChars` or `snapToChars` grid widens (or
+/// narrows) every character cell by charSpace / 4096 pt; other grid types
+/// leave the character unit at the font size. Same conversion as the layout
+/// context's grid pitch (layout-context.ts).
+fn character_grid_delta_pt(grid_type: Option<&str>, char_space: Option<f64>) -> f64 {
+    match grid_type {
+        Some("linesAndChars" | "snapToChars") => char_space
+            .filter(|value| value.is_finite())
+            .map_or(0.0, |value| value / 4096.0),
+        _ => 0.0,
+    }
+}
+
+fn section_character_grid_delta_pt(sect_pr: Option<roxmltree::Node>) -> f64 {
+    let grid = sect_pr.and_then(|node| child_w(node, "docGrid"));
+    character_grid_delta_pt(
+        grid.and_then(|node| attr_w(node, "type")).as_deref(),
+        grid.and_then(|node| attr_w(node, "charSpace"))
+            .and_then(|value| value.parse::<f64>().ok()),
+    )
+}
+
+/// The size of a paragraph's first character: its first text run with text.
+fn first_character_font_size_pt(runs: &[DocRun]) -> Option<f64> {
+    runs.iter().find_map(|run| match run {
+        DocRun::Text(text) if !text.text.is_empty() => Some(text.font_size),
+        _ => None,
+    })
+}
+
+/// ECMA-376 §17.3.1.12 character-unit indents. The standard does not define
+/// the character unit; MS-OI29500 (notes a and b on §17.3.1.12) says a
+/// non-zero character indent anywhere in the style hierarchy overrides the
+/// point indent of the same axis, and an authored zero only cancels the
+/// character indent inherited before it (handled by the `ParaFmt` merge).
+///
+/// The unit is a §17.6.5 grid character cell: a font size plus the section's
+/// character-grid delta (`character_grid_delta_pt`), as for the grid pitch.
+/// Which font size is library evidence from the point companions Word writes
+/// beside every character indent (`w:firstLine` beside `w:firstLineChars`),
+/// over the private Word corpus (325 companions): the first-line and hanging
+/// axes follow the size of the paragraph's first character, or of its mark
+/// when it has no text (227 of 238; the mark alone 221, the Normal style 99;
+/// where first character and mark differ, Word's own PDFs place the lines by
+/// the first character), the start and end axes the Normal style's size (85
+/// of 87, the grid's own pitch), and a start indent written with a hanging
+/// indent stores `leftChars` cells plus the hanging width (the start edge of
+/// the first line sits `leftChars` cells in; see the hanging case below).
+/// The public specimen docx-034 confirms the grid case against Word for
+/// Windows: `firstLineChars="100"` under `linesAndChars charSpace=-3426` with
+/// 9pt text indents 8.16pt, and `leftChars="200"` 16.32pt.
+fn resolve_character_unit_indents(
+    chars: &ParaFmt,
+    (indent_left, indent_first, indent_right): (f64, f64, f64),
+    first_character_size_pt: f64,
+    style_map: &StyleMap,
+) -> (f64, f64, f64) {
+    let nonzero = |value: Option<f64>| value.filter(|v| *v != 0.0);
+    let left_chars = nonzero(chars.indent_left_chars);
+    let right_chars = nonzero(chars.indent_right_chars);
+    let first_chars = nonzero(chars.indent_first_chars);
+    if left_chars.is_none() && right_chars.is_none() && first_chars.is_none() {
+        return (indent_left, indent_first, indent_right);
+    }
+    let delta = ACTIVE_CHARACTER_GRID_DELTA
+        .with(|active| active.get())
+        .unwrap_or(0.0);
+    let normal_unit = || {
+        style_map
+            .resolve_normal_paragraph_style()
+            .1
+            .font_size
+            .unwrap_or(DEFAULT_FONT_SIZE)
+            + delta
+    };
+    let indent_first = first_chars.map_or(indent_first, |c| c * (first_character_size_pt + delta));
+    // A hanging indent in character units also places the start edge, from
+    // zero character units when no leftChars applies: Word stores w:left equal
+    // to the hanging width beside every hangingChars without leftChars (121
+    // companions in the private corpus), and the public specimen docx-039 (B)
+    // shows Word ignoring a 31680-twip w:left next to hangingChars.
+    let hanging_chars = first_chars.is_some_and(|c| c < 0.0);
+    let indent_left = match left_chars {
+        Some(c) => c * normal_unit() + (-indent_first).max(0.0),
+        None if hanging_chars => -indent_first,
+        None => indent_left,
+    };
+    let indent_right = right_chars.map_or(indent_right, |c| c * normal_unit());
+    (indent_left, indent_first, indent_right)
+}
+
+/// The character-unit indents of a numbered paragraph: the level's
+/// `w:ind` joins the cascade at the same layer as in
+/// `resolve_numbered_indent_axes` (above the paragraph style for direct
+/// numbering, below it for style-origin numbering), so its authored zero
+/// cancels a style's character indent (MS-OI29500 note a on §17.3.1.12).
+fn numbered_character_indents(
+    direct: &ParaFmt,
+    paragraph_style: &ParaFmt,
+    lower_layers: &ParaFmt,
+    level: &LevelDef,
+    direct_numbering: bool,
+) -> ParaFmt {
+    let axis = |pick: fn(&ParaFmt) -> Option<f64>, level_value: Option<f64>| {
+        if direct_numbering {
+            pick(direct)
+                .or(level_value)
+                .or(pick(paragraph_style))
+                .or(pick(lower_layers))
+        } else {
+            pick(direct)
+                .or(pick(paragraph_style))
+                .or(level_value)
+                .or(pick(lower_layers))
+        }
+    };
+    let mut chars = ParaFmt::default();
+    chars.indent_left_chars = axis(|f| f.indent_left_chars, level.indent_left_chars);
+    chars.indent_right_chars = axis(|f| f.indent_right_chars, level.indent_right_chars);
+    chars.indent_first_chars = axis(|f| f.indent_first_chars, level.indent_first_chars);
+    chars
 }
 
 /// Resolve the three paragraph-indent axes when a numbering level is active.
@@ -6470,6 +8352,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     field: &mut FieldState,
     depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
+    // True only for a main-body-story paragraph (not a header, footer, note,
+    // table cell or text box):
+    // the one context where `shading_over_auto_fill` is measured.
+    auto_fill_shading_surface: bool,
 ) -> DocParagraph {
     // Get style ID from pPr/pStyle. When absent, resolve_para falls back to the
     // paragraph style marked w:default="1" via StyleMap::default_para_style_id.
@@ -6479,7 +8365,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .and_then(|s| attr_w(s, "val"));
 
     // Resolve base formatting from style (incl. table-style conditional rPr/pPr).
-    let (mut base_para, base_run) =
+    let (mut base_para, mut base_run) =
         style_map.resolve_para_cond(explicit_style_id.as_deref(), table_style_id, cond);
     let paragraph_style = style_map.resolve_paragraph_style_layer(explicit_style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
@@ -6516,7 +8402,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // drift: an earlier hand-written copy here omitted para_borders / shading /
         // pageBreakBefore / contextualSpacing / keepNext / keepLines / widowControl,
         // dropping every DIRECT pBdr (sample-14's full-width references rule).
-        apply_para(&mut base_para, &direct_para);
+        apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
@@ -6613,6 +8499,28 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             fallback_indent_right,
         )
     };
+    // A de-listed paragraph keeps only its direct indents (above), its
+    // character-unit ones included.
+    // Owned before the runs are parsed: `level` borrows the numbering map.
+    let numbered_chars = level.map(|l| {
+        numbered_character_indents(
+            &direct_para,
+            &paragraph_style,
+            &base_para,
+            l,
+            direct_numbering,
+        )
+    });
+
+    // `shading_over_auto_fill` (styles.rs) paints only on the measured
+    // surface: a body-story paragraph, and its runs when the paragraph itself
+    // shows no shading beneath them.
+    if auto_fill_shading_surface {
+        base_para.shading = base_para
+            .shading_surface
+            .displayed(base_para.shading.as_ref());
+    }
+    base_run.auto_fill_shading_surface = auto_fill_shading_surface && base_para.shading.is_none();
 
     // Parse runs
     let mut runs = vec![];
@@ -6633,6 +8541,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         &mut complex_field_boundaries,
         &mut comment_marks,
         None,
+        None,
         field,
         depth,
         diagnostics,
@@ -6644,6 +8553,18 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     if run_revisions.iter().all(Option::is_none) {
         run_revisions.clear();
     }
+
+    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
+        match &numbered_chars {
+            Some(chars) => chars,
+            None if base_para.num_id == Some(0) => &direct_para,
+            None => &base_para,
+        },
+        (indent_left, indent_first, indent_right),
+        first_character_font_size_pt(&runs)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
+        style_map,
+    );
 
     // ECMA-376 §17.13.6.2 — bookmark destinations that start inside this
     // paragraph. A `<w:bookmarkStart w:name>` can sit directly under `<w:p>` or
@@ -6839,6 +8760,8 @@ struct FieldFrame {
     /// Formatting from the first non-empty cached-result run. ECMA-376
     /// §17.16.4.3 requires `\* MERGEFORMAT` updates to reuse this structure.
     result_fmt: Option<RunFmt>,
+    /// Enclosing hyperlink of the first non-empty cached-result run.
+    result_link: Option<HyperlinkTarget>,
     /// Fallback text captured between `separate` and `end`.
     fallback: String,
     /// True when we recompute this field (PAGE/NUMPAGES) and swallow its cached result.
@@ -6961,6 +8884,14 @@ impl FieldState {
     }
 }
 
+/// §17.16.22 hyperlink target threaded to the runs inside the link:
+/// `href` is the resolved external URL, `anchor` the §17.16.23 bookmark.
+#[derive(Clone)]
+struct HyperlinkTarget {
+    href: Option<String>,
+    anchor: Option<String>,
+}
+
 // Threads the immutable parse context (style/media/rel maps, theme) plus the
 // running output buffer and revision state through the paragraph walk; grouping
 // these into a context struct would only relocate the same fields.
@@ -6979,6 +8910,8 @@ fn parse_para_content(
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
     revision: Option<&RunRevision>,
+    // The enclosing §17.16.22 hyperlink, when this content is inside one.
+    link: Option<&HyperlinkTarget>,
     // Complex-field state threaded across paragraphs. A field is delimited by
     // its fldChar begin/end (§17.16.18), NOT by paragraph boundaries — a TOC
     // field's result spans one paragraph per entry. The caller owns this so the
@@ -7006,8 +8939,7 @@ fn parse_para_content(
                     comment_marks,
                     complex_field_boundaries,
                     field,
-                    None,
-                    None,
+                    link,
                     preserve_comment_boundary,
                     revision,
                     depth,
@@ -7041,49 +8973,29 @@ fn parse_para_content(
                 // but the anchor is threaded through so an anchor-only link (no
                 // r:id) is captured as an internal target.
                 let anchor = attr_w(child, "anchor");
-                for inner in child.children().filter(|n| n.is_element()) {
-                    match inner.tag_name().name() {
-                        "r" if is_w_ns(inner.tag_name().namespace()) => {
-                            let preserve_comment_boundary = comment_marks
-                                .last()
-                                .is_some_and(|mark| mark.run_index as usize == runs.len());
-                            handle_run_in_para(
-                                inner,
-                                base_run,
-                                style_map,
-                                num_map,
-                                media_map,
-                                chart_map,
-                                rel_map,
-                                theme,
-                                runs,
-                                comment_marks,
-                                complex_field_boundaries,
-                                field,
-                                Some(href.clone()),
-                                anchor.clone(),
-                                preserve_comment_boundary,
-                                revision,
-                                depth,
-                                diagnostics,
-                            );
-                        }
-                        // §17.13.4 range boundaries are legal inside hyperlink
-                        // content (EG_PContent); record them at the same run
-                        // boundary they occupy in document order.
-                        "commentRangeStart" | "commentRangeEnd"
-                            if is_w_ns(inner.tag_name().namespace()) =>
-                        {
-                            let kind = if inner.tag_name().name() == "commentRangeStart" {
-                                "rangeStart"
-                            } else {
-                                "rangeEnd"
-                            };
-                            push_comment_mark(comment_marks, kind, attr_w(inner, "id"), runs);
-                        }
-                        _ => {}
-                    }
-                }
+                // EG_PContent: the link holds runs, revisions, fields, smart
+                // tags and range markup alike, so its content walks the same
+                // paragraph-content grammar with the link target attached.
+                let target = HyperlinkTarget { href, anchor };
+                parse_para_content(
+                    child,
+                    base_run,
+                    style_map,
+                    num_map,
+                    media_map,
+                    chart_map,
+                    rel_map,
+                    theme,
+                    runs,
+                    run_revisions,
+                    complex_field_boundaries,
+                    comment_marks,
+                    revision,
+                    Some(&target),
+                    field,
+                    depth,
+                    diagnostics,
+                );
             }
             "ins" | "del" | "moveFrom" | "moveTo" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.5 — build a RunRevision context covering
@@ -7131,12 +9043,15 @@ fn parse_para_content(
                     complex_field_boundaries,
                     comment_marks,
                     Some(&inner),
+                    link,
                     field,
                     depth,
                     diagnostics,
                 );
             }
-            "smartTag" => {
+            // §17.5.1.9 smartTag / §17.5.1.3 inline customXml: transparent
+            // wrappers of paragraph content (their *Pr children hold no runs).
+            "smartTag" | "customXml" if is_w_ns(child.tag_name().namespace()) => {
                 parse_para_content(
                     child,
                     base_run,
@@ -7151,6 +9066,7 @@ fn parse_para_content(
                     complex_field_boundaries,
                     comment_marks,
                     revision,
+                    link,
                     field,
                     depth,
                     diagnostics,
@@ -7169,7 +9085,9 @@ fn parse_para_content(
                     }
                 }
                 let fallback = extract_text_from_runs(child);
-                runs.push(make_field_run(&instr, &fmt, &fallback, theme, revision));
+                runs.push(make_field_run(
+                    &instr, &fmt, &fallback, theme, revision, link,
+                ));
             }
             "oMath" => {
                 let nodes = crate::math::parse_omath_nodes(child);
@@ -7363,6 +9281,7 @@ fn end_complex_field(
     base_run: &RunFmt,
     theme: &ThemeColors,
     revision: Option<&RunRevision>,
+    link: Option<&HyperlinkTarget>,
     runs: &mut Vec<DocRun>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
 ) {
@@ -7399,6 +9318,11 @@ fn end_complex_field(
                 &fallback,
                 theme,
                 revision,
+                if frame.result_fmt.is_some() {
+                    frame.result_link.as_ref()
+                } else {
+                    link
+                },
             ));
         } else if frame.past_separate && !frame.legacy_checkbox_nested {
             complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
@@ -7422,12 +9346,7 @@ fn handle_run_in_para(
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     field: &mut FieldState,
-    // Outer None = not inside a hyperlink. Some(None) = hyperlink without URL. Some(Some(url)) = hyperlink with URL.
-    link_href: Option<Option<String>>,
-    // §17.16.23 `w:anchor` — internal bookmark target, threaded alongside
-    // `link_href`. `None` when the enclosing `<w:hyperlink>` has no anchor (or
-    // the run is not inside a hyperlink at all).
-    link_anchor: Option<String>,
+    link: Option<&HyperlinkTarget>,
     // Keep the first visible text produced by this run distinct from its
     // predecessor when a zero-width comment anchor occupies that boundary.
     preserve_comment_boundary: bool,
@@ -7435,6 +9354,8 @@ fn handle_run_in_para(
     depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
+    let link_href = link.map(|link| link.href.clone());
+    let link_anchor = link.and_then(|link| link.anchor.clone());
     // ECMA-376 §17.3.2.25 allows any combination of run content, while
     // §17.16.18 gives fldChar its position in that parent run. Word may serialize
     // the complete begin/instruction/separate/result/end sequence in one CT_R,
@@ -7518,6 +9439,7 @@ fn handle_run_in_para(
                         base_run,
                         theme,
                         revision,
+                        link,
                         runs,
                         complex_field_boundaries,
                     ),
@@ -7563,6 +9485,7 @@ fn handle_run_in_para(
                             frame.fallback.push_str(text);
                             if frame.result_fmt.is_none() {
                                 frame.result_fmt = Some(cached_result_fmt);
+                                frame.result_link = link.cloned();
                             }
                         }
                     }
@@ -7625,6 +9548,7 @@ fn handle_run_in_para(
                 frame.fallback.push_str(&swallowed);
                 if frame.result_fmt.is_none() {
                     frame.result_fmt = Some(cached_result_fmt);
+                    frame.result_link = link.cloned();
                 }
             }
         }
@@ -7771,16 +9695,22 @@ fn set_inline_object_position(run: &mut DocRun, position: Option<f64>) {
     match run {
         DocRun::Shape(shape) if shape.inline => shape.inline_position = position,
         DocRun::Image(image) if !image.anchor => image.inline_position = position,
-        // An unavailable inline picture keeps the position its picture would
-        // have (charts keep their established placement either way).
-        DocRun::UnavailableDrawing(drawing)
-            if drawing.anchor_acquisition.is_none()
-                && matches!(drawing.resource_kind, UnavailableDrawingResourceKind::Image) =>
-        {
+        DocRun::Chart(chart) if !chart.anchor => chart.inline_position = position,
+        // An unavailable inline picture or chart keeps the position its
+        // resource would have.
+        DocRun::UnavailableDrawing(drawing) if drawing.anchor_acquisition.is_none() => {
             drawing.inline_position = position
         }
         _ => {}
     }
+}
+
+/// Whether a §17.3.2.20 axis is automatic for Canvas
+/// (`TextRun::lang_east_asia_automatic`): the deepest level that names the
+/// attribute names it empty (`empty`) while the per-attribute merge keeps an
+/// inherited `regional` tag. An omitted attribute inherits and is not automatic.
+fn language_axis_automatic(regional: &Option<String>, empty: bool) -> bool {
+    regional.is_some() && empty
 }
 
 fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
@@ -7804,6 +9734,13 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
         lang_east_asia: fmt.lang_east_asia.clone(),
+        lang: fmt.lang.clone(),
+        lang_script_class: None,
+        lang_east_asia_automatic: language_axis_automatic(
+            &fmt.lang_east_asia,
+            fmt.lang_east_asia_empty,
+        ),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         kerning: fmt.kerning,
     }
 }
@@ -7884,31 +9821,51 @@ fn ruby_typography_wire(
                 return None;
             }
             let mut fmt = base_fmt.clone();
+            // The script controls that select among the guide run's rFonts
+            // slots (§17.3.2.26 hint, §17.3.2.30 rtl, §17.3.2.7 cs) are the
+            // guide run's own: a w:rt run is not text of the run that holds
+            // the ruby, whose direction and script belong to the base.
+            let mut own = RunFmt::default();
             let rpr = child_w(run, "rPr");
             if let Some(style_id) = rpr
                 .and_then(|properties| child_w(properties, "rStyle"))
                 .and_then(|style| attr_w(style, "val"))
             {
-                apply_direct_run(&mut fmt, &style_map.resolve_run_style(&style_id));
+                let style = style_map.resolve_run_style(&style_id);
+                apply_direct_run(&mut fmt, &style);
+                apply_direct_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
-                apply_direct_run(&mut fmt, &parse_run_fmt(properties));
+                let direct = parse_run_fmt(properties);
+                apply_direct_run(&mut fmt, &direct);
+                apply_direct_run(&mut own, &direct);
             }
             let language = rpr
                 .and_then(|properties| child_w(properties, "lang"))
                 .and_then(|lang| attr_w(lang, "val"))
                 .map(|value| value.to_lowercase());
             let east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
+            let ascii = theme.resolve_font_ref(fmt.font_family_ascii.clone());
+            let fonts = RubyGuideRunFontsWire {
+                ascii: ascii.clone(),
+                high_ansi: theme.resolve_font_ref(fmt.font_family_high_ansi.clone()),
+                east_asia: east_asia.clone(),
+                complex_script: theme.resolve_font_ref(fmt.font_family_cs.clone()),
+            };
             Some(RubyGuideRunTypographyWire {
                 text,
-                font_family: theme
-                    .resolve_font_ref(fmt.font_family_ascii.clone())
-                    .or(east_asia),
+                font_family: ascii.or(east_asia),
+                fonts,
                 font_size_pt: fmt.font_size,
                 bold: fmt.bold.unwrap_or(false),
                 italic: fmt.italic.unwrap_or(false),
                 color: fmt.color.clone(),
                 language,
+                font_hint: own.font_hint.clone(),
+                rtl: own.rtl.unwrap_or(false),
+                cs: own.cs_toggle.unwrap_or(false),
+                bold_cs: fmt.bold_cs.unwrap_or(false),
+                italic_cs: fmt.italic_cs.unwrap_or(false),
             })
         })
         .collect();
@@ -7933,6 +9890,7 @@ fn run_typography_wire(
         caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
         color_auto: fmt.color_auto,
+        auto_fill_shading: fmt.auto_fill_shading_surface && fmt.background_surface.is_composite(),
         vertical_align: fmt
             .vertical_align_typography
             .clone()
@@ -7954,6 +9912,7 @@ fn run_typography_wire(
             .clone()
             .unwrap_or_else(missing_typography_value),
         languages: TypographyLanguagesWire {
+            val: fmt.lang.clone(),
             east_asia: fmt.lang_east_asia.clone(),
             bidi: fmt.lang_bidi.clone(),
         },
@@ -7983,12 +9942,16 @@ fn make_field_run(
     fallback: &str,
     theme: &ThemeColors,
     revision: Option<&RunRevision>,
+    link: Option<&HyperlinkTarget>,
 ) -> DocRun {
     let field_type = classify_field(instr);
     DocRun::Field(Box::new(FieldRun {
         field_type,
         instruction: instr.trim().to_string(),
         fallback_text: fallback.to_string(),
+        is_link: link.is_some(),
+        hyperlink: link.and_then(|target| target.href.clone()),
+        hyperlink_anchor: link.and_then(|target| target.anchor.clone()),
         bold: fmt.bold.unwrap_or(false),
         italic: fmt.italic.unwrap_or(false),
         underline: fmt.underline.unwrap_or(false),
@@ -8010,7 +9973,14 @@ fn make_field_run(
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
         lang_east_asia: fmt.lang_east_asia.clone(),
-        background: fmt.background.clone(),
+        lang: fmt.lang.clone(),
+        lang_script_class: None,
+        lang_east_asia_automatic: language_axis_automatic(
+            &fmt.lang_east_asia,
+            fmt.lang_east_asia_empty,
+        ),
+        lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
+        background: crate::styles::run_displayed_background(fmt),
         vert_align: fmt.vert_align.clone(),
         all_caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
@@ -8073,7 +10043,11 @@ fn has_mergeformat_switch(instr: &str) -> bool {
 /// contents — merging text into (or out of) such a run would be wrong even
 /// if the annotation happened to match.
 fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
-    !a.optional_hyphen
+    // A separator marker run stays its own empty run: text before or after
+    // it in the same `w:r` never joins it.
+    !a.note_separator_marker
+        && !b.note_separator_marker
+        && !a.optional_hyphen
         && !b.optional_hyphen
         && a.ruby.is_none()
         && b.ruby.is_none()
@@ -8100,6 +10074,7 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.border == b.border
         && a.vert_align == b.vert_align
         && a.hyperlink == b.hyperlink
+        && a.hyperlink_anchor == b.hyperlink_anchor
         && a.all_caps == b.all_caps
         && a.small_caps == b.small_caps
         && a.double_strikethrough == b.double_strikethrough
@@ -8113,6 +10088,9 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.italic_cs == b.italic_cs
         && a.lang_bidi == b.lang_bidi
         && a.lang_east_asia == b.lang_east_asia
+        && a.lang == b.lang
+        && a.lang_east_asia_automatic == b.lang_east_asia_automatic
+        && a.lang_bidi_automatic == b.lang_bidi_automatic
         && a.snap_to_grid == b.snap_to_grid
         // Character metrics change measured or painted geometry, so every one
         // must match before a noBreakHyphen run can be folded into its neighbour.
@@ -8402,6 +10380,10 @@ fn parse_run_inner(
     let italic_cs = fmt.italic_cs;
     let lang_bidi = fmt.lang_bidi.clone();
     let lang_east_asia = fmt.lang_east_asia.clone();
+    let lang = fmt.lang.clone();
+    let lang_east_asia_automatic =
+        language_axis_automatic(&fmt.lang_east_asia, fmt.lang_east_asia_empty);
+    let lang_bidi_automatic = language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty);
     let font_hint = fmt.font_hint.clone();
     let snap_to_grid = fmt.snap_to_grid;
     // Run character metrics (ECMA-376 §17.3.2.35 spacing / §17.3.2.43 w /
@@ -8462,6 +10444,7 @@ fn parse_run_inner(
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
+                        ruby_base_continuation: false,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -8478,7 +10461,7 @@ fn parse_run_inner(
                         font_family_east_asia: font_family_east_asia.clone(),
                         font_hint: font_hint.clone(),
                         is_link,
-                        background: fmt.background.clone(),
+                        background: crate::styles::run_displayed_background(&fmt),
                         color_auto,
                         border: border.clone(),
                         vert_align: vert_align.clone(),
@@ -8499,6 +10482,10 @@ fn parse_run_inner(
                         italic_cs,
                         lang_bidi: lang_bidi.clone(),
                         lang_east_asia: lang_east_asia.clone(),
+                        lang: lang.clone(),
+                        lang_script_class: None,
+                        lang_east_asia_automatic,
+                        lang_bidi_automatic,
                         snap_to_grid,
                         char_spacing,
                         fit_text_val,
@@ -8511,6 +10498,7 @@ fn parse_run_inner(
                         east_asian_combine,
                         east_asian_combine_brackets: east_asian_combine_brackets.clone(),
                         note_ref: None,
+                        note_separator_marker: false,
                         typography_acquisition: typography_acquisition.clone(),
                     };
                     match runs.last_mut() {
@@ -8533,6 +10521,88 @@ fn parse_run_inner(
                         _ => runs.push(DocRun::Text(Box::new(this))),
                     }
                 }
+                preserve_next_comment_boundary = false;
+            }
+            "separator" | "continuationSeparator"
+                if is_w_ns(child.tag_name().namespace())
+                    && PARSING_SEPARATOR_STORY.with(std::cell::Cell::get) =>
+            {
+                // §17.11.23 / §17.11.1: the separator marker of a separator
+                // story, kept in place as an empty marker run with its run
+                // properties (only separator stories read it).
+                let kind = if child.tag_name().name() == "separator" {
+                    "separator"
+                } else {
+                    "continuationSeparator"
+                };
+                let omitted = revision.is_some_and(|revision| {
+                    matches!(revision.kind.as_str(), "deletion" | "moveFrom")
+                });
+                PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().push((kind, omitted)));
+                let this = TextRun {
+                    text: String::new(),
+                    no_break_before: false,
+                    no_break_after: false,
+                    no_break_hyphen_offsets: Vec::new(),
+                    optional_hyphen: false,
+                    space_advance_pt: None,
+                    list_label: None,
+                    bold,
+                    italic,
+                    underline,
+                    underline_style: underline_style.clone(),
+                    underline_color: underline_color.clone(),
+                    strikethrough,
+                    font_size,
+                    color: color.clone(),
+                    font_family: font_family.clone(),
+                    font_family_high_ansi: font_family_high_ansi.clone(),
+                    font_slots: font_slots.clone(),
+                    font_family_east_asia: font_family_east_asia.clone(),
+                    font_hint: font_hint.clone(),
+                    is_link,
+                    background: crate::styles::run_displayed_background(&fmt),
+                    color_auto,
+                    border: border.clone(),
+                    vert_align: vert_align.clone(),
+                    hyperlink: hyperlink.clone(),
+                    hyperlink_anchor: hyperlink_anchor.clone(),
+                    all_caps,
+                    small_caps,
+                    double_strikethrough,
+                    highlight: highlight.clone(),
+                    emphasis_mark: emphasis_mark.clone(),
+                    ruby: None,
+                    ruby_base_continuation: false,
+                    revision: revision.cloned(),
+                    rtl,
+                    cs: cs_toggle,
+                    font_family_cs: font_family_cs.clone(),
+                    font_size_cs,
+                    bold_cs,
+                    italic_cs,
+                    lang_bidi: lang_bidi.clone(),
+                    lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
+                    snap_to_grid,
+                    char_spacing,
+                    fit_text_val,
+                    fit_text_id: fit_text_id.clone(),
+                    char_scale,
+                    position,
+                    kerning,
+                    east_asian_vert,
+                    east_asian_vert_compress,
+                    east_asian_combine,
+                    east_asian_combine_brackets: east_asian_combine_brackets.clone(),
+                    note_ref: None,
+                    note_separator_marker: true,
+                    typography_acquisition: typography_acquisition.clone(),
+                };
+                runs.push(DocRun::Text(Box::new(this)));
                 preserve_next_comment_boundary = false;
             }
             "commentReference" if is_w_ns(child.tag_name().namespace()) => {
@@ -8567,6 +10637,7 @@ fn parse_run_inner(
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
+                        ruby_base_continuation: false,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -8588,7 +10659,7 @@ fn parse_run_inner(
                         font_family_east_asia: sym_font,
                         font_hint: font_hint.clone(),
                         is_link,
-                        background: fmt.background.clone(),
+                        background: crate::styles::run_displayed_background(&fmt),
                         color_auto,
                         border: border.clone(),
                         vert_align: vert_align.clone(),
@@ -8609,6 +10680,10 @@ fn parse_run_inner(
                         italic_cs,
                         lang_bidi: lang_bidi.clone(),
                         lang_east_asia: lang_east_asia.clone(),
+                        lang: lang.clone(),
+                        lang_script_class: None,
+                        lang_east_asia_automatic,
+                        lang_bidi_automatic,
                         snap_to_grid,
                         char_spacing,
                         fit_text_val,
@@ -8621,6 +10696,7 @@ fn parse_run_inner(
                         east_asian_combine,
                         east_asian_combine_brackets: east_asian_combine_brackets.clone(),
                         note_ref: None,
+                        note_separator_marker: false,
                         typography_acquisition: typography_acquisition.clone(),
                     })));
                 }
@@ -8633,6 +10709,7 @@ fn parse_run_inner(
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
+                    ruby_base_continuation: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -8649,7 +10726,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     vert_align: vert_align.clone(),
@@ -8670,6 +10747,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -8682,6 +10763,7 @@ fn parse_run_inner(
                     east_asian_combine,
                     east_asian_combine_brackets: east_asian_combine_brackets.clone(),
                     note_ref: None,
+                    note_separator_marker: false,
                     typography_acquisition: typography_acquisition.clone(),
                 })));
             }
@@ -8741,6 +10823,7 @@ fn parse_run_inner(
                         "-".to_string()
                     },
                     optional_hyphen: optional,
+                    ruby_base_continuation: false,
                     space_advance_pt: None,
                     list_label: None,
                     // If the hyphen cannot merge with the previous text run,
@@ -8763,7 +10846,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     vert_align: vert_align.clone(),
@@ -8784,6 +10867,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -8796,6 +10883,7 @@ fn parse_run_inner(
                     east_asian_combine,
                     east_asian_combine_brackets: east_asian_combine_brackets.clone(),
                     note_ref: None,
+                    note_separator_marker: false,
                     typography_acquisition: typography_acquisition.clone(),
                 };
                 if optional {
@@ -8922,18 +11010,23 @@ fn parse_run_inner(
                             None,
                         );
                     }
-                    // Attach ruby to the FIRST text run produced from rubyBase
-                    // (typical case is a single base run carrying one or two
-                    // glyphs). Splitting the annotation across multiple runs
-                    // is uncommon — sample data has 1 base run per ruby.
+                    // §17.3.3.25: the annotation rides on the FIRST text run
+                    // produced from rubyBase; the later base runs are marked
+                    // as its continuation so layout forms one ruby cell.
                     if let Some(rb_anno) = ruby {
+                        let mut first = true;
                         for r in &mut runs[before..] {
                             if let DocRun::Text(t) = r {
-                                t.ruby = Some(rb_anno.clone());
-                                if let Some(typography) = &mut t.typography_acquisition {
-                                    typography.ruby = rb_anno.typography.clone();
+                                if first {
+                                    t.ruby = Some(rb_anno.clone());
+                                    if let Some(typography) = &mut t.typography_acquisition {
+                                        typography.ruby = rb_anno.typography.clone();
+                                    }
+                                    first = false;
+                                } else {
+                                    // Every later base run joins the same ruby cell.
+                                    t.ruby_base_continuation = true;
                                 }
-                                break;
                             }
                         }
                     }
@@ -8982,6 +11075,7 @@ fn parse_run_inner(
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
+                    ruby_base_continuation: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -8998,7 +11092,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     // Effective §17.3.2.42 value only; absence stays absent.
@@ -9023,6 +11117,10 @@ fn parse_run_inner(
                     italic_cs,
                     lang_bidi: lang_bidi.clone(),
                     lang_east_asia: lang_east_asia.clone(),
+                    lang: lang.clone(),
+                    lang_script_class: None,
+                    lang_east_asia_automatic,
+                    lang_bidi_automatic,
                     snap_to_grid,
                     char_spacing,
                     fit_text_val,
@@ -9045,6 +11143,7 @@ fn parse_run_inner(
                             .and_then(parse_on_off)
                             == Some(true),
                     }),
+                    note_separator_marker: false,
                     typography_acquisition: typography_acquisition.clone(),
                 })));
             }
@@ -9672,7 +11771,7 @@ fn parse_inline_drawing_impl(
 /// pictures and shapes alike). Recorded on the container's inline picture and
 /// inline shape runs; anchors keep it in their wrap facts.
 fn apply_inline_effect_extent(container: roxmltree::Node, runs: &mut [DocRun]) {
-    if container.tag_name().name() != "inline" {
+    if !drawing_container_flows_inline(container) {
         return;
     }
     let Some(node) = container
@@ -9706,6 +11805,27 @@ fn apply_inline_effect_extent(container: roxmltree::Node, runs: &mut [DocRun]) {
     }
 }
 
+/// Whether a `wp:inline` / `wp:anchor` drawing container lays out as an
+/// inline object (ECMA-376 §20.4.2.8). A `wp:anchor` (§20.4.2.3) inside a text
+/// box story (`w:txbxContent`, Part 4 §14.9.1.1, reached through `wps:txbx` or
+/// `v:textbox`) or a footnote/endnote story (`w:footnote` / `w:endnote`,
+/// §17.11.10 / §17.11.2) is laid out inline as well, as a `wp:inline` of the
+/// same `wp:extent` (word-story-anchor-inline).
+fn drawing_container_flows_inline(container: roxmltree::Node) -> bool {
+    match container.tag_name().name() {
+        "inline" => true,
+        "anchor" => container.ancestors().skip(1).any(|node| {
+            node.is_element()
+                && matches!(
+                    node.tag_name().name(),
+                    "txbxContent" | "footnote" | "endnote"
+                )
+                && is_w_ns(node.tag_name().namespace())
+        }),
+        _ => false,
+    }
+}
+
 /// One `wp:inline` / `wp:anchor` container of a `w:drawing`.
 #[allow(clippy::too_many_arguments)]
 fn parse_drawing_container(
@@ -9718,7 +11838,7 @@ fn parse_drawing_container(
     theme: &ThemeColors,
     depth: DepthGuard,
 ) -> Vec<DocRun> {
-    let is_anchor = drawing_container.tag_name().name() == "anchor";
+    let is_anchor = !drawing_container_flows_inline(drawing_container);
 
     if !is_anchor {
         let container = drawing_container;
@@ -9788,6 +11908,7 @@ fn parse_drawing_container(
                                 anchor_x_relative_from: None,
                                 anchor_y_relative_from: None,
                                 anchor_acquisition: None,
+                                inline_position: None,
                             }))];
                         }
                     }
@@ -10143,6 +12264,7 @@ fn parse_drawing_container(
                             anchor_x_relative_from: rel_h.clone(),
                             anchor_y_relative_from: rel_v.clone(),
                             anchor_acquisition: Some(anchor_acquisition.clone()),
+                            inline_position: None,
                         }))];
                     }
                 }
@@ -10335,7 +12457,7 @@ fn collect_drawing_extent_diagnostic(
     });
     // An inline group/shape payload is sized from `wp:extent` exactly like a
     // picture (§20.4.2.7), so a missing/invalid extent omits it too.
-    let inline_extent_shape = container.tag_name().name() == "inline"
+    let inline_extent_shape = drawing_container_flows_inline(container)
         && (inline_group_payload(container).is_some() || inline_wps_payload(container).is_some());
     if !retained_extent_consumer && !inline_extent_shape {
         // The anchored group/shape branches size from `a:xfrm` and never
@@ -10957,6 +13079,8 @@ fn parse_anchor_acquisition_wire(container: &roxmltree::Node) -> AnchorAcquisiti
             layout_in_cell_status: anchor_value_status(layout_in_cell_raw, layout_in_cell),
         },
         group: None,
+        story_top_margin_floor: false,
+        story_page_position: false,
     }
 }
 
@@ -12765,6 +14889,37 @@ fn extract_simple_paragraph_text(
                 .unwrap_or(0.0),
         )
     };
+    let chars = match level {
+        Some(l) => numbered_character_indents(
+            &direct_ind,
+            &paragraph_style,
+            &style_para,
+            l,
+            direct_numbering,
+        ),
+        None => {
+            let mut chars = ParaFmt::default();
+            chars.indent_left_chars = direct_ind
+                .indent_left_chars
+                .or(style_para.indent_left_chars);
+            chars.indent_right_chars = direct_ind
+                .indent_right_chars
+                .or(style_para.indent_right_chars);
+            chars.indent_first_chars = direct_ind
+                .indent_first_chars
+                .or(style_para.indent_first_chars);
+            chars
+        }
+    };
+    let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
+        &chars,
+        (indent_left, indent_first, indent_right),
+        runs.iter()
+            .find(|run| !run.text.is_empty())
+            .map(|run| run.font_size_pt)
+            .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
+        style_map,
+    );
 
     // ECMA-376 §17.3.1.33 — the txbxContent paragraph's own `<w:spacing>` is
     // reserved INSIDE the text box (twips → pt). Word offsets the text down by
@@ -14274,6 +16429,11 @@ fn vml_word_anchor_reference(shape: roxmltree::Node, style: &str, axis: &str) ->
 /// shapes stay on the legacy compatibility path because manufacturing the
 /// defaults changes their anchor-line behavior and pagination.
 fn vml_word_has_complete_anchor_reference(shape: roxmltree::Node, style: &str) -> bool {
+    // A text box or note story places the shape from the page origin
+    // (word-story-vml-page-position); its authored frames are not consulted.
+    if vml_hosting_story(shape).is_some() {
+        return true;
+    }
     let wrap = shape
         .children()
         .find(|child| child.is_element() && child.tag_name().name() == "wrap");
@@ -14604,7 +16764,117 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     )
 }
 
+/// The story kind hosting a VML drawing, when it is not the main, header or
+/// footer story: the nearest `w:txbxContent` (Part 4 §14.9.1.1) or `w:footnote` /
+/// `w:endnote` (§17.11.10 / §17.11.2) ancestor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VmlHostingStory {
+    TextBox,
+    Note,
+}
+
+fn vml_hosting_story(node: roxmltree::Node) -> Option<VmlHostingStory> {
+    node.ancestors().skip(1).find_map(|ancestor| {
+        if !ancestor.is_element() || !is_w_ns(ancestor.tag_name().namespace()) {
+            return None;
+        }
+        match ancestor.tag_name().name() {
+            "txbxContent" => Some(VmlHostingStory::TextBox),
+            "footnote" | "endnote" => Some(VmlHostingStory::Note),
+            _ => None,
+        }
+    })
+}
+
+/// word-story-vml-page-position: an absolutely positioned VML shape of a
+/// text box or note story is placed by its numeric offsets from the page
+/// origin, whatever its `mso-position-*-relative` frames. An alignment or a
+/// percentage position keeps its authored frame (page, margin, or the column
+/// for a text frame); a vertical alignment or percentage against a text or
+/// line frame places the shape at the page top. In a text box story a text-
+/// or line-relative shape placed by numeric offsets that wraps text is held
+/// at the top margin.
+fn apply_vml_story_page_position(
+    shape: roxmltree::Node,
+    style: &str,
+    acquisition: &mut AnchorAcquisitionWire,
+) {
+    let Some(story) = vml_hosting_story(shape) else {
+        return;
+    };
+    let page = || AnchorAxisWire {
+        relative_from: Some("page".to_string()),
+        relative_from_status: AnchorValueStatusWire::Valid,
+        choice: AnchorAxisChoiceWire::Missing,
+    };
+    let positioned = |axis: &AnchorAxisWire| {
+        matches!(
+            axis.choice,
+            AnchorAxisChoiceWire::Align { .. } | AnchorAxisChoiceWire::Percent { .. }
+        )
+    };
+    let vertical_numeric = !positioned(&acquisition.vertical);
+    let floor = story == VmlHostingStory::TextBox
+        && vertical_numeric
+        && matches!(
+            acquisition.vertical.relative_from.as_deref(),
+            Some("paragraph" | "line")
+        )
+        && !matches!(acquisition.wrap.kind, AnchorWrapKindWire::None);
+    if !positioned(&acquisition.horizontal) {
+        acquisition.horizontal = AnchorAxisWire {
+            choice: AnchorAxisChoiceWire::Offset {
+                value_pt: vml_numeric_offset_pt(style, "left", "margin-left"),
+            },
+            ..page()
+        };
+    }
+    if vertical_numeric {
+        acquisition.vertical = AnchorAxisWire {
+            choice: AnchorAxisChoiceWire::Offset {
+                value_pt: vml_numeric_offset_pt(style, "top", "margin-top"),
+            },
+            ..page()
+        };
+    } else if matches!(
+        acquisition.vertical.relative_from.as_deref(),
+        Some("paragraph" | "line")
+    ) {
+        acquisition.vertical = AnchorAxisWire {
+            choice: AnchorAxisChoiceWire::Offset { value_pt: 0.0 },
+            ..page()
+        };
+    }
+    acquisition.story_top_margin_floor = floor;
+    acquisition.story_page_position = true;
+    // The page origin is the frame, so a table cell of the story does not
+    // stand in for it.
+    acquisition.behavior.layout_in_cell = Some(false);
+    if story == VmlHostingStory::Note {
+        // Library policy: a note story is laid out before its page-final
+        // position is known, so a page-positioned shape does not exclude
+        // note lines (word-story-vml-page-position records the measured
+        // wrap types; overlapping placements are outside it).
+        acquisition.wrap.kind = AnchorWrapKindWire::None;
+        acquisition.wrap.side = None;
+        acquisition.wrap.polygon = None;
+    }
+}
+
 fn vml_word_anchor_acquisition(
+    shape: roxmltree::Node,
+    definition: Option<roxmltree::Node>,
+    style: &str,
+    width_pt: f64,
+    height_pt: f64,
+) -> AnchorAcquisitionWire {
+    let mut acquisition =
+        vml_word_anchor_acquisition_in_frames(shape, definition, style, width_pt, height_pt);
+    apply_vml_story_page_position(shape, style, &mut acquisition);
+    acquisition
+}
+
+fn vml_word_anchor_acquisition_in_frames(
     shape: roxmltree::Node,
     definition: Option<roxmltree::Node>,
     style: &str,
@@ -14928,12 +17198,17 @@ fn parse_vml_pict_image(
     };
     // The first shape carrying an <v:imagedata r:id>, that is NOT nested in a
     // <v:group> (grouped geometry is in group units, handled elsewhere).
-    let shape = pict.descendants().find(|n| {
+    // A picture inside the pict's own text box story belongs to that story's
+    // run, not to this pict (whose shape is then the text box).
+    // Only a group inside this pict counts: a text box story's own pict
+    // inside an outer group is a pict of its own.
+    let shape = story_bounded_descendants(pict).find(|n| {
         is_shape(n)
             && n.children()
                 .any(|c| c.is_element() && c.tag_name().name() == "imagedata")
             && !n
                 .ancestors()
+                .take_while(|a| *a != pict)
                 .any(|a| a.is_element() && a.tag_name().name() == "group")
     })?;
 
@@ -16853,6 +19128,7 @@ fn parse_table_cell(
                     &mut field,
                     depth,
                     diagnostics,
+                    false,
                 ),
             ))),
             // A nested table resolves its OWN table style + conditional
@@ -18505,6 +20781,7 @@ mod tests {
             &mut run_revisions,
             &mut complex_field_boundaries,
             &mut comment_marks,
+            None,
             None,
             &mut field,
             DepthGuard::root(),
@@ -21163,6 +23440,7 @@ mod split_page_break_mark_tests {
                 None,
                 StoryFlow::MainBody {
                     split_pg_break_and_para_mark: true,
+                    white_paper: true,
                 },
             );
             let paragraphs: Vec<_> = elements
@@ -22308,6 +24586,11 @@ mod rtl_tests {
         );
         assert_eq!(run.font_hint.as_deref(), Some("eastAsia"));
         assert_eq!(run.lang_east_asia.as_deref(), Some("zh-cn"));
+        assert_eq!(
+            run.lang.as_deref(),
+            Some("en-ae"),
+            "w:lang@w:val lower-cased → run.lang"
+        );
     }
 
     /// Legacy VML text box (ECMA-376 Part 4 §14.1): `<w:pict>` with a
@@ -24927,19 +27210,18 @@ mod anchor_image_relative_from_tests {
         assert_eq!(after.text, "After image");
         assert_eq!(image.image_path, "word/media/image1.png");
         assert_eq!((image.width_pt, image.height_pt), (20.0, 10.0));
-        assert_eq!(image.anchor, inner_anchor);
-        if inner_anchor {
-            assert_eq!((image.anchor_x_pt, image.anchor_y_pt), (30.0, 40.0));
-            assert_eq!(image.wrap_mode.as_deref(), Some("none"));
-            assert_eq!(image.anchor_x_relative_from.as_deref(), Some("page"));
-            assert_eq!(image.anchor_y_relative_from.as_deref(), Some("page"));
-        } else {
-            assert!(image.anchor_acquisition.is_none());
-        }
+        // word-story-anchor-inline: an anchored picture in the text box
+        // story is the story's inline object, whatever its own container.
+        assert!(!image.anchor);
+        assert!(image.anchor_acquisition.is_none());
+        assert_eq!(
+            image.inline_object_origin,
+            Some(InlineObjectOrigin::DrawingMl)
+        );
     }
 
     #[test]
-    fn inline_textbox_retains_nested_floating_image() {
+    fn inline_textbox_lays_nested_anchor_inline() {
         assert_nested_drawing(false, true);
     }
 
@@ -25199,6 +27481,29 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
+    fn unavailable_inline_chart_keeps_its_run_position() {
+        // WORD_INLINE_OBJECT_EXACT_LINE: an inline chart moves with its
+        // hosting run's §17.3.2.24 position like a picture, and so does its
+        // placeholder.
+        let body = r#"<w:p><w:r><w:rPr><w:position w:val="10"/></w:rPr><w:drawing>
+  <wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+             xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+    <wp:extent cx="508000" cy="203200"/>
+    <wp:docPr id="1" name="chart"/>
+    <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+      <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rIdMissing"/>
+    </a:graphicData></a:graphic>
+  </wp:inline>
+</w:drawing></w:r></w:p>"#;
+        let doc = parse_from_bytes(&build_docx_without_media(body))
+            .expect("a dangling chart relationship must not abort parsing");
+        let drawing = first_unavailable_drawing(&doc);
+        assert_eq!(drawing.resource_kind, UnavailableDrawingResourceKind::Chart);
+        assert_eq!(drawing.inline_position, Some(5.0));
+    }
+
+    #[test]
     fn unavailable_anchored_picture_keeps_anchor_host_and_acquisition_geometry() {
         let body = anchor_body(
             r#"<wp:positionH relativeFrom="page"><wp:posOffset>12700</wp:posOffset></wp:positionH>"#,
@@ -25279,6 +27584,181 @@ mod anchor_image_relative_from_tests {
                 (container == "inline").then_some(InlineObjectOrigin::DrawingMl)
             );
         }
+    }
+
+    /// word-story-anchor-inline: a `wp:anchor` inside a text box story
+    /// (DrawingML or VML text box) is parsed as an inline object of its run;
+    /// the same anchor in the body keeps its floating acquisition.
+    #[test]
+    fn grouped_vml_text_box_keeps_its_story_picture() {
+        const NS: &str = r#"xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+        let picture = r#"<w:r><w:pict><v:shape id="vi" style="width:40pt;height:20pt"><v:imagedata r:id="rIdPng"/></v:shape></w:pict></w:r>"#;
+        let text_box = format!(
+            r#"<v:shape id="vtb" style="position:absolute;left:0;top:0;width:468;height:200"><v:textbox inset="0,0,0,0"><w:txbxContent><w:p>{picture}<w:r><w:t>G</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape>"#
+        );
+        let standalone = format!(
+            r#"<w:p {NS}><w:r><w:pict>{}</w:pict></w:r></w:p>"#,
+            text_box.replace(
+                "left:0;top:0;width:468;height:200",
+                "position:absolute;width:468pt;height:200pt"
+            )
+        );
+        let grouped = format!(
+            r#"<w:p {NS}><w:r><w:pict><v:group id="g" style="position:absolute;width:468pt;height:200pt" coordsize="468,200">{text_box}</v:group></w:pict></w:r></w:p>"#
+        );
+        for body in [standalone, grouped] {
+            let doc = parse_from_bytes(&build_docx(&body)).expect("text box parses");
+            let json = serde_json::to_string(&doc.body).unwrap();
+            assert!(
+                json.contains("word/media/"),
+                "the story picture survives: {body}"
+            );
+            assert!(json.contains(r#""text":"G""#), "{body}");
+        }
+    }
+
+    #[test]
+    fn text_box_story_anchors_flow_inline() {
+        const NS: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+            xmlns:v="urn:schemas-microsoft-com:vml""#;
+        let anchored = |payload: &str, uri: &str| {
+            format!(
+                r#"<w:r><w:rPr><w:sz w:val="30"/></w:rPr><w:drawing><wp:anchor {NS} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">
+                  <wp:simplePos x="0" y="0"/>
+                  <wp:positionH relativeFrom="page"><wp:posOffset>3810000</wp:posOffset></wp:positionH>
+                  <wp:positionV relativeFrom="page"><wp:posOffset>3810000</wp:posOffset></wp:positionV>
+                  <wp:extent cx="508000" cy="254000"/><wp:effectExtent l="0" t="12700" r="0" b="0"/>
+                  <wp:wrapSquare wrapText="bothSides"/><wp:docPr id="7" name="d"/>
+                  <a:graphic><a:graphicData uri="{uri}">{payload}</a:graphicData></a:graphic>
+                </wp:anchor></w:drawing></w:r>"#
+            )
+        };
+        let picture = anchored(
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+               <pic:blipFill><a:blip r:embed="rIdPng"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+               <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr></pic:pic>"#,
+            "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        );
+        let rectangle = anchored(
+            r#"<wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm>
+               <a:prstGeom prst="rect"/></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+        );
+        let story = format!(r#"<w:p>{picture}{rectangle}<w:r><w:t>Ab</w:t></w:r></w:p>"#);
+        let vml_picture = r#"<w:r><w:pict><v:shape id="vi" style="position:absolute;margin-left:300pt;width:40pt;height:20pt"><v:imagedata r:id="rIdPng"/></v:shape></w:pict></w:r>"#;
+        let drawingml_box = anchored(
+            &format!(
+                r#"<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm>
+                   <a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>{story}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+            ),
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+        );
+        let vml_box = format!(
+            r#"<w:r><w:pict><v:shape {NS} id="vtb" style="position:absolute;margin-top:30pt;width:468pt;height:200pt">
+               <v:textbox inset="0,0,0,0"><w:txbxContent>{story}<w:p>{vml_picture}<w:r><w:t>V</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>"#
+        );
+        let body = format!(r#"{story}<w:p>{drawingml_box}</w:p><w:p {NS}>{vml_box}</w:p>"#)
+            .replace("<w:p>", &format!("<w:p {NS}>"));
+        let doc = parse_from_bytes(&build_docx(&body)).expect("text box anchors parse");
+        let paragraph_runs = |element: &BodyElement| match element {
+            BodyElement::Paragraph(paragraph) => paragraph.runs.clone(),
+            _ => panic!("expected a paragraph"),
+        };
+        // Body control: the same anchors float.
+        let body_runs = paragraph_runs(&doc.body[0]);
+        assert!(matches!(body_runs[0], DocRun::AnchorHost(_)));
+        assert!(body_runs
+            .iter()
+            .any(|run| matches!(run, DocRun::Image(image) if image.anchor)));
+        assert!(body_runs
+            .iter()
+            .any(|run| matches!(run, DocRun::Shape(shape) if !shape.inline)));
+        for (index, label) in [(1, "DrawingML text box"), (2, "VML text box")] {
+            let host = paragraph_runs(&doc.body[index]);
+            let text_box = host
+                .iter()
+                .find_map(|run| match run {
+                    DocRun::Shape(shape) if !shape.text_box_content.is_empty() => Some(shape),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label}: text box shape"));
+            let TextBoxBlockWire::Body(BodyElement::Paragraph(paragraph)) =
+                &text_box.text_box_content[0]
+            else {
+                panic!("{label}: story paragraph");
+            };
+            assert!(
+                !paragraph
+                    .runs
+                    .iter()
+                    .any(|run| matches!(run, DocRun::AnchorHost(_))),
+                "{label}: no floating host character"
+            );
+            let image = paragraph
+                .runs
+                .iter()
+                .find_map(|run| match run {
+                    DocRun::Image(image) => Some(image),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label}: picture"));
+            assert!(!image.anchor, "{label}: picture flows inline");
+            assert!(image.anchor_acquisition.is_none(), "{label}");
+            assert_eq!(
+                image.inline_object_origin,
+                Some(InlineObjectOrigin::DrawingMl)
+            );
+            assert_eq!(
+                image.inline_effect_extent,
+                Some([0.0, 1.0, 0.0, 0.0]),
+                "{label}"
+            );
+            assert_eq!((image.width_pt, image.height_pt), (40.0, 20.0));
+            assert_eq!(
+                image
+                    .inline_object_font_facts
+                    .as_ref()
+                    .and_then(|facts| facts.font_size),
+                Some(15.0),
+                "{label}: the hosting run sizes the inline object's line"
+            );
+            let shape = paragraph
+                .runs
+                .iter()
+                .find_map(|run| match run {
+                    DocRun::Shape(shape) => Some(shape),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label}: rectangle"));
+            assert!(shape.inline, "{label}: rectangle flows inline");
+            assert!(shape.anchor_acquisition.is_none(), "{label}");
+            assert_eq!((shape.width_pt, shape.height_pt), (40.0, 20.0));
+        }
+        // A VML picture inside the VML text box belongs to the story: the
+        // text box keeps its text and the picture stays one of its runs.
+        let host = paragraph_runs(&doc.body[2]);
+        let text_box = host
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) if !shape.text_box_content.is_empty() => Some(shape),
+                _ => None,
+            })
+            .expect("VML text box survives its nested picture");
+        assert!(!host.iter().any(|run| matches!(run, DocRun::Image(_))));
+        let TextBoxBlockWire::Body(BodyElement::Paragraph(last)) =
+            text_box.text_box_content.last().unwrap()
+        else {
+            panic!("VML picture paragraph");
+        };
+        assert!(last.runs.iter().any(|run| matches!(run, DocRun::Image(_))));
+        assert!(last
+            .runs
+            .iter()
+            .any(|run| matches!(run, DocRun::Text(text) if text.text == "V")));
     }
 
     #[test]
@@ -27424,7 +29904,7 @@ mod column_tests {
         // The break, then the paragraph mark's empty line at the top of the
         // next column (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN).
         assert_eq!(body.len(), 2);
-        assert!(matches!(body[0], BodyElement::ColumnBreak));
+        assert!(matches!(body[0], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[1], BodyElement::Paragraph(p) if p.runs.is_empty()));
     }
 
@@ -27443,7 +29923,7 @@ mod column_tests {
                 ..
             }
         ));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(
             matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty() && !p.page_break_before)
         );
@@ -27484,7 +29964,7 @@ mod column_tests {
             r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:br w:type="column"/></w:r><w:commentRangeEnd w:id="0"/></w:p>"#,
         ] {
             let body = body_from(xml);
-            assert!(matches!(body[0], BodyElement::ColumnBreak), "{xml}");
+            assert!(matches!(body[0], BodyElement::ColumnBreak { .. }), "{xml}");
             let BodyElement::Paragraph(mark) = &body[1] else {
                 panic!("mark paragraph expected for {xml}");
             };
@@ -27522,7 +30002,10 @@ mod column_tests {
             .comment_marks
             .iter()
             .all(|comment| comment.run_index as usize <= mark.runs.len()));
-        assert!(matches!(body[body.len() - 2], BodyElement::ColumnBreak));
+        assert!(matches!(
+            body[body.len() - 2],
+            BodyElement::ColumnBreak { .. }
+        ));
     }
 
     #[test]
@@ -27532,7 +30015,7 @@ mod column_tests {
         );
         assert_eq!(body.len(), 3);
         assert!(matches!(&body[0], BodyElement::Paragraph(p) if !p.runs.is_empty()));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty()));
     }
 
@@ -27548,7 +30031,7 @@ mod column_tests {
         // Para("before"), ColumnBreak, Para("after").
         assert_eq!(body.len(), 3);
         assert!(matches!(body[0], BodyElement::Paragraph(_)));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
     }
 
@@ -27577,7 +30060,7 @@ mod column_tests {
         assert_eq!(wire["sameParagraphAsPrevious"], true);
         assert!(wire.get("same_paragraph_as_previous").is_none());
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
-        assert!(matches!(body[3], BodyElement::ColumnBreak));
+        assert!(matches!(body[3], BodyElement::ColumnBreak { .. }));
         assert!(matches!(body[4], BodyElement::Paragraph(_)));
     }
 
@@ -27637,20 +30120,24 @@ mod column_tests {
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
     }
 
-    /// The leading-break rule preserves the break KIND: a paragraph that opens with a
-    /// `<w:br w:type="column"/>` yields ColumnBreak, Para(...) — not PageBreak.
+    /// A plain leading column break preserves its own font for the depth
+    /// of the outgoing column and keeps the following text in its own piece.
     #[test]
     fn leading_column_break_in_paragraph_emits_column_break() {
         let body = body_from(
             r#"<w:p>
-                 <w:r><w:br w:type="column"/></w:r>
+                 <w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr>
+                 <w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:br w:type="column"/></w:r>
                  <w:r><w:t>next-col</w:t></w:r>
                </w:p>"#,
         );
-        // ColumnBreak, Para(next-col).
         assert_eq!(body.len(), 2);
-        assert!(matches!(body[0], BodyElement::ColumnBreak));
-        assert!(matches!(body[1], BodyElement::Paragraph(_)));
+        assert!(
+            matches!(&body[0], BodyElement::ColumnBreak { leading_line: Some(line) }
+            if line.runs.is_empty() && line.default_font_size == Some(20.0))
+        );
+        assert!(matches!(&body[1], BodyElement::Paragraph(paragraph)
+            if paragraph.default_font_size == Some(10.0)));
     }
 
     /// A leading `<w:lastRenderedPageBreak/>` (Word's ignored layout hint, not a hard
@@ -27823,7 +30310,7 @@ mod column_tests {
         // PageBreak (synthetic, kept), Para(body).
         assert_eq!(body.len(), 5);
         assert!(matches!(body[0], BodyElement::Paragraph(_)));
-        assert!(matches!(body[1], BodyElement::ColumnBreak));
+        assert!(matches!(body[1], BodyElement::ColumnBreak { .. }));
         assert!(matches!(&body[2], BodyElement::Paragraph(p) if p.runs.is_empty()));
         assert!(matches!(body[3], BodyElement::PageBreak { .. }));
         assert!(matches!(body[4], BodyElement::Paragraph(_)));
@@ -31134,6 +33621,206 @@ mod inline_wps_shape_tests {
         assert!(outer.text_blocks[0].text.starts_with("OUTER"));
     }
 
+    /// word-story-vml-page-position: an absolute VML shape in a text box or
+    /// note story is placed from the page origin; text box text/line frames
+    /// that wrap keep the top-margin floor; note shapes do not wrap.
+    #[test]
+    fn story_vml_shapes_take_page_positions() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word""#;
+        let rect = |frames: &str, wrap: &str| {
+            format!(
+                r#"<w:r><w:pict><v:rect style="position:absolute;margin-left:300pt;margin-top:0;width:40pt;height:20pt;{frames}" fillcolor="black" stroked="f"><w10:wrap type="{wrap}"/></v:rect></w:pict></w:r>"#
+            )
+        };
+        let text = "mso-position-horizontal-relative:text;mso-position-vertical-relative:text";
+        let margin =
+            "mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin";
+        for (host, frames, wrap, floor, note) in [
+            ("txbx", text, "square", true, false),
+            ("txbx", margin, "square", false, false),
+            ("txbx", text, "none", false, false),
+            ("footnote", text, "square", false, true),
+            ("endnote", text, "topAndBottom", false, true),
+            ("body", text, "square", false, false),
+        ] {
+            let run = rect(frames, wrap);
+            let xml = match host {
+                "txbx" => format!(
+                    r#"<w:root {NS}><w:txbxContent><w:p>{run}</w:p></w:txbxContent></w:root>"#
+                ),
+                "body" => format!(r#"<w:root {NS}><w:p>{run}</w:p></w:root>"#),
+                note => format!(
+                    r#"<w:root {NS}><w:{note} w:id="1"><w:p>{run}</w:p></w:{note}></w:root>"#
+                ),
+            };
+            let doc = roxmltree::Document::parse(&xml).expect("fixture");
+            let shape = doc
+                .descendants()
+                .find(|node| node.tag_name().name() == "rect")
+                .expect("rect");
+            let acquisition = vml_word_anchor_acquisition(
+                shape,
+                None,
+                shape.attribute("style").unwrap(),
+                40.0,
+                20.0,
+            );
+            let case = format!("{host} {frames} {wrap}");
+            let expected_frames = if host == "body" {
+                (Some("column"), Some("paragraph"))
+            } else {
+                (Some("page"), Some("page"))
+            };
+            assert_eq!(
+                (
+                    acquisition.horizontal.relative_from.as_deref(),
+                    acquisition.vertical.relative_from.as_deref()
+                ),
+                expected_frames,
+                "{case}"
+            );
+            assert!(
+                matches!(
+                    acquisition.horizontal.choice,
+                    AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 300.0
+                ),
+                "{case}"
+            );
+            if host != "body" {
+                assert!(
+                    matches!(
+                        acquisition.vertical.choice,
+                        AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 0.0
+                    ),
+                    "{case}"
+                );
+            }
+            assert_eq!(acquisition.story_top_margin_floor, floor, "{case}");
+            assert_eq!(
+                matches!(acquisition.wrap.kind, AnchorWrapKindWire::None),
+                note || wrap == "none",
+                "{case}"
+            );
+        }
+    }
+
+    /// word-story-vml-page-position: alignment and percentage positions keep
+    /// their authored frames; a vertical alignment against the text frame
+    /// takes the page top.
+    #[test]
+    fn story_vml_alignment_keeps_its_frames() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word""#;
+        let acquire = |host: &str, position: &str| {
+            let run = format!(
+                r#"<w:r><w:pict><v:rect style="position:absolute;margin-left:300pt;margin-top:50pt;width:40pt;height:20pt;{position}" fillcolor="black" stroked="f"><w10:wrap type="none"/></v:rect></w:pict></w:r>"#
+            );
+            let xml = if host == "txbx" {
+                format!(r#"<w:root {NS}><w:txbxContent><w:p>{run}</w:p></w:txbxContent></w:root>"#)
+            } else {
+                format!(
+                    r#"<w:root {NS}><w:footnote w:id="1"><w:p>{run}</w:p></w:footnote></w:root>"#
+                )
+            };
+            let doc = roxmltree::Document::parse(&xml).expect("fixture");
+            let shape = doc
+                .descendants()
+                .find(|node| node.tag_name().name() == "rect")
+                .unwrap();
+            vml_word_anchor_acquisition(shape, None, shape.attribute("style").unwrap(), 40.0, 20.0)
+        };
+        for host in ["txbx", "footnote"] {
+            let aligned = acquire(host, "mso-position-horizontal:center;mso-position-vertical:bottom;mso-position-horizontal-relative:margin;mso-position-vertical-relative:page");
+            assert_eq!(aligned.horizontal.relative_from.as_deref(), Some("margin"));
+            assert!(
+                matches!(&aligned.horizontal.choice, AnchorAxisChoiceWire::Align { value } if value == "center")
+            );
+            assert_eq!(aligned.vertical.relative_from.as_deref(), Some("page"));
+            assert!(
+                matches!(&aligned.vertical.choice, AnchorAxisChoiceWire::Align { value } if value == "bottom")
+            );
+            let percent = acquire(host, "mso-left-percent:500;mso-top-percent:200;mso-position-horizontal-relative:page;mso-position-vertical-relative:margin");
+            assert!(matches!(
+                percent.horizontal.choice,
+                AnchorAxisChoiceWire::Percent { .. }
+            ));
+            assert_eq!(percent.vertical.relative_from.as_deref(), Some("margin"));
+            let text = acquire(host, "mso-position-horizontal:center;mso-position-vertical:bottom;mso-position-horizontal-relative:text;mso-position-vertical-relative:text");
+            assert_eq!(text.horizontal.relative_from.as_deref(), Some("column"));
+            assert_eq!(text.vertical.relative_from.as_deref(), Some("page"));
+            assert!(
+                matches!(text.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 0.0)
+            );
+            // Numeric offsets keep the page origin.
+            let numeric = acquire(
+                host,
+                "mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin",
+            );
+            assert_eq!(numeric.vertical.relative_from.as_deref(), Some("page"));
+            assert!(
+                matches!(numeric.vertical.choice, AnchorAxisChoiceWire::Offset { value_pt } if value_pt == 50.0)
+            );
+        }
+    }
+
+    /// word-story-anchor-inline: an anchored picture in a footnote or endnote
+    /// story is the story's inline object; outside those stories (a header
+    /// here) the anchor keeps floating.
+    #[test]
+    fn note_story_anchors_flow_inline() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+        let drawing = r#"<w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+            <wp:simplePos x="0" y="0"/>
+            <wp:positionH relativeFrom="column"><wp:posOffset>3810000</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+            <wp:extent cx="508000" cy="254000"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="d"/>
+            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+              <pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill>
+              <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr></pic:pic>
+            </a:graphicData></a:graphic></wp:anchor></w:drawing>"#;
+        let media = HashMap::from([("rIdImg".into(), "word/media/p.png".into())]);
+        for (root, story, inline) in [
+            ("footnotes", "footnote", true),
+            ("endnotes", "endnote", true),
+            ("hdr", "p", false),
+        ] {
+            let xml = if story == "p" {
+                format!(r#"<w:{root} {NS}><w:p><w:r>{drawing}</w:r></w:p></w:{root}>"#)
+            } else {
+                format!(
+                    r#"<w:{root} {NS}><w:{story} w:id="1"><w:p><w:r>{drawing}</w:r></w:p></w:{story}></w:{root}>"#
+                )
+            };
+            let doc = roxmltree::Document::parse(&xml).expect("story fixture");
+            let node = doc
+                .descendants()
+                .find(|node| node.has_tag_name((W_NS, "drawing")))
+                .expect("drawing");
+            let runs = parse_inline_drawing_impl(
+                &StyleMap::default(),
+                &mut NumberingMap::default(),
+                node,
+                &media,
+                &ChartMap::default(),
+                &HashMap::new(),
+                &ThemeColors::default(),
+                DepthGuard::root(),
+            );
+            let [DocRun::Image(image)] = runs.as_slice() else {
+                panic!("{root}: one picture, got {runs:?}")
+            };
+            assert_eq!(image.anchor, !inline, "{root}");
+            assert_eq!(image.anchor_acquisition.is_none(), inline, "{root}");
+            assert_eq!((image.width_pt, image.height_pt), (40.0, 20.0), "{root}");
+        }
+    }
+
     /// ECMA-376 §17.3.3.9 / §20.4.2.3 / §20.4.2.8 — `wp:inline` and `wp:anchor`
     /// are children of `w:drawing`. A drawing nested in a text box story owns
     /// its own container, so it must not decide whether the containing drawing
@@ -31238,15 +33925,10 @@ mod inline_wps_shape_tests {
                 let [inner] = images.as_slice() else {
                     panic!("{case}: nested picture missing")
                 };
-                assert_eq!(inner.anchor, inner_floating, "{case}: inner container");
+                // word-story-anchor-inline: a text box story lays either
+                // container out inline.
+                assert!(!inner.anchor, "{case}: inner container");
                 assert_eq!((inner.width_pt, inner.height_pt), (50.0, 25.0), "{case}");
-                if inner_floating {
-                    assert_eq!(
-                        (inner.anchor_x_pt, inner.anchor_y_pt),
-                        (10.0, 20.0),
-                        "{case}"
-                    );
-                }
             }
         }
 
@@ -32654,6 +35336,321 @@ mod numbering_marker_font_tests {
         assert_eq!(cells[1].background.as_deref(), Some("dddddd"));
         // Non-percentage patterns keep the fill-only projection.
         assert_eq!(cells[2].background.as_deref(), Some("00ff00"));
+    }
+
+    fn body_paragraphs(body: &str, styles: &StyleMap) -> Vec<DocParagraph> {
+        let xml = format!(r#"<w:body xmlns:w="{ns}">{body}</w:body>"#, ns = W_NS);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        parse_body_elements(
+            doc.root_element(),
+            styles,
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+        )
+        .into_iter()
+        .filter_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn first_text_background(paragraph: &DocParagraph) -> Option<String> {
+        paragraph.runs.iter().find_map(|run| match run {
+            DocRun::Text(text) => Some(text.background.clone()),
+            _ => None,
+        })?
+    }
+
+    const AUTO_PCT50: &str = r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#;
+
+    #[test]
+    fn auto_fill_pattern_paints_only_on_the_measured_surface() {
+        // docx-037 B/F: Word paints a pattern over w:fill="auto" on a body
+        // run or paragraph with nothing shaded beneath it.
+        let paragraphs = body_paragraphs(
+            &format!(
+                r#"<w:p><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>run</w:t></w:r></w:p>
+                <w:p><w:pPr><w:shd w:val="pct15" w:color="auto" w:fill="auto"/></w:pPr>
+                    <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>over</w:t></w:r></w:p>
+                <w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/></w:pPr>
+                    <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>over</w:t></w:r></w:p>"#
+            ),
+            &phase_styles(),
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(paragraphs[0].shading, None);
+        assert_eq!(paragraphs[1].shading.as_deref(), Some("d9d9d9"));
+        // A run over a shaded paragraph is not measured: unpainted as before.
+        assert_eq!(first_text_background(&paragraphs[1]), None);
+        assert_eq!(paragraphs[2].shading.as_deref(), Some("ffff00"));
+        assert_eq!(first_text_background(&paragraphs[2]), None);
+    }
+
+    fn styles_with(doc_defaults: &str, styles: &str) -> StyleMap {
+        StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:docDefaults>{doc_defaults}</w:docDefaults>
+                <w:style w:type="paragraph" w:default="1" w:styleId="Normal"/>{styles}</w:styles>"#,
+            ns = W_NS
+        ))
+    }
+
+    #[test]
+    fn auto_fill_pattern_stays_unpainted_outside_the_main_body() {
+        // Headers, footers and notes (StoryFlow::Fixed) are unmeasured.
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{ns}"><w:p><w:pPr>{AUTO_PCT50}</w:pPr>
+                <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>h</w:t></w:r></w:p></w:hdr>"#,
+            ns = W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        let paragraph = parse_body_elements_in_story(
+            doc.root_element(),
+            &phase_styles(),
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+            TablePositioningContext::Normal,
+            None,
+            StoryFlow::Fixed {
+                breaks_end_lines: true,
+            },
+        )
+        .into_iter()
+        .find_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .expect("header paragraph");
+        assert_eq!(paragraph.shading, None);
+        assert_eq!(first_text_background(&paragraph), None);
+    }
+
+    #[test]
+    fn explicit_clear_shading_cancels_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            &format!(
+                "<w:rPrDefault><w:rPr>{AUTO_PCT50}</w:rPr></w:rPrDefault>\
+                 <w:pPrDefault><w:pPr>{AUTO_PCT50}</w:pPr></w:pPrDefault>"
+            ),
+            "",
+        );
+        let clear = r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#;
+        let paragraphs = body_paragraphs(
+            &format!(
+                r#"<w:p><w:pPr>{clear}</w:pPr><w:r><w:rPr>{clear}</w:rPr><w:t>x</w:t></w:r></w:p>
+                <w:p><w:r><w:t>y</w:t></w:r></w:p>"#
+            ),
+            &styles,
+        );
+        assert_eq!(paragraphs[0].shading, None);
+        assert_eq!(first_text_background(&paragraphs[0]), None);
+        // Without the override the inherited composite paints the paragraph
+        // (its run then sits over shading and stays unpainted).
+        assert_eq!(paragraphs[1].shading.as_deref(), Some("7f7f7f"));
+        assert_eq!(first_text_background(&paragraphs[1]), None);
+    }
+
+    #[test]
+    fn folded_character_style_keeps_the_later_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="character" w:styleId="Red"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Gray"><w:basedOn w:val="Red"/>
+                    <w:rPr>{AUTO_PCT50}</w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:r><w:rPr><w:rStyle w:val="Gray"/></w:rPr><w:t>x</w:t></w:r></w:p>
+            <w:p><w:r><w:rPr><w:rStyle w:val="Red"/></w:rPr><w:t>y</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[1]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn folded_character_style_clear_cancels_a_paragraph_style_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="Pat"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Clr"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="Pat"/></w:pPr>
+                <w:r><w:rPr><w:rStyle w:val="Clr"/></w:rPr><w:t>x</w:t></w:r>
+                <w:r><w:t>y</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        let backgrounds: Vec<_> = paragraphs[0]
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Text(text) => Some(text.background.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backgrounds, vec![None, Some("7f7f7f".to_string())]);
+    }
+
+    #[test]
+    fn clear_over_a_character_style_composite_falls_back_to_the_fill_beneath() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="RedRuns"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Gray"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="RedRuns"/></w:pPr><w:r><w:rPr><w:rStyle w:val="Gray"/>
+                <w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:rPr><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn style_paragraph_mark_rpr_does_not_feed_the_auto_fill_pattern_to_content() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="MarkPat"><w:pPr><w:rPr>{AUTO_PCT50}</w:rPr></w:pPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="MarkPat"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(first_text_background(&paragraphs[0]), None);
+    }
+
+    #[test]
+    fn style_paragraph_mark_fill_replaces_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="Pat"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>
+                <w:style w:type="paragraph" w:styleId="RedMark"><w:basedOn w:val="Pat"/>
+                    <w:pPr><w:rPr><w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:pPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="RedMark"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn auto_fill_pattern_needs_white_paper_under_the_body() {
+        let bg = |xml: &str| {
+            let xml = format!(r#"<w:background xmlns:w="{ns}" {xml}/>"#, ns = W_NS);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            (
+                page_background_is_white_paper(true, Some(doc.root_element())),
+                page_background_is_white_paper(false, Some(doc.root_element())),
+            )
+        };
+        assert_eq!(bg(r#"w:color="FFFFFF""#), (true, true));
+        assert_eq!(bg(r#"w:color="auto""#), (true, true));
+        assert_eq!(bg(r#"w:color="FFFF99""#), (false, true));
+        assert_eq!(
+            bg(r#"w:color="FFFFFF" w:themeColor="accent1""#),
+            (false, true)
+        );
+        assert!(page_background_is_white_paper(true, None));
+        // A non-white page keeps the body's auto-fill patterns unpainted.
+        let xml = format!(
+            r#"<w:body xmlns:w="{ns}"><w:p><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>x</w:t></w:r></w:p></w:body>"#,
+            ns = W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        let paragraph = parse_body_elements_in_story(
+            doc.root_element(),
+            &phase_styles(),
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+            TablePositioningContext::Normal,
+            None,
+            StoryFlow::MainBody {
+                split_pg_break_and_para_mark: false,
+                white_paper: false,
+            },
+        )
+        .into_iter()
+        .find_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .expect("body paragraph");
+        assert_eq!(first_text_background(&paragraph), None);
+    }
+
+    #[test]
+    fn auto_fill_pattern_stays_unpainted_in_table_cells() {
+        // Cells and table-style fills are not measured: a direct pct50/auto
+        // cell keeps the conditional style fill, and cell runs and paragraphs
+        // paint nothing for an auto-fill pattern, as before.
+        let tables = parse_body_tables(
+            &format!(
+                r#"<w:tbl><w:tblPr><w:tblStyle w:val="Phase"/><w:tblLook w:firstRow="1"/></w:tblPr>
+                <w:tr><w:tc><w:tcPr>{AUTO_PCT50}</w:tcPr><w:p/></w:tc></w:tr>
+                <w:tr><w:tc><w:tcPr>{AUTO_PCT50}</w:tcPr>
+                    <w:p><w:pPr>{AUTO_PCT50}</w:pPr><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>x</w:t></w:r></w:p>
+                </w:tc></w:tr></w:tbl>"#
+            ),
+            &phase_styles(),
+        );
+        let rows = &tables[0].rows;
+        assert_eq!(rows[0].cells[0].background.as_deref(), Some("ff0000"));
+        let cell = &rows[1].cells[0];
+        assert_eq!(cell.background, None);
+        let paragraph = cell
+            .content
+            .iter()
+            .find_map(|element| match element {
+                CellElement::Paragraph(paragraph) => Some(paragraph),
+                _ => None,
+            })
+            .expect("cell paragraph");
+        assert_eq!(paragraph.shading, None);
+        assert_eq!(first_text_background(paragraph), None);
     }
 
     fn phase_styles() -> StyleMap {
@@ -35564,6 +38561,39 @@ mod streamed_body_equivalence_tests {
     }
 
     #[test]
+    fn note_numbering_follows_emitted_body_sections() {
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:x="urn:unsupported"><w:body>
+                <w:tbl><w:tr><w:tc><w:p><w:pPr><w:sectPr/></w:pPr></w:p></w:tc></w:tr></w:tbl>
+                <mc:AlternateContent>
+                    <mc:Choice Requires="x"><w:p><w:pPr><w:sectPr/></w:pPr></w:p></mc:Choice>
+                    <mc:Fallback><w:p/></mc:Fallback>
+                </mc:AlternateContent>
+                <w:p><w:pPr><w:sectPr/></w:pPr></w:p>
+                <w:p/>
+                <w:sectPr><w:footnotePr><w:numFmt w:val="lowerLetter"/><w:numRestart w:val="eachSect"/></w:footnotePr></w:sectPr>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let data = build_docx(&xml);
+        for parser in [parse, parse_streamed] {
+            let document = parse_with(&data, parser);
+            let numbering = document
+                .note_layout_settings
+                .unwrap()
+                .section_note_numbering;
+            let [first, final_section] = numbering.as_slice() else {
+                panic!("expected two body sections, got {numbering:?}");
+            };
+            assert!(first.footnote.is_none());
+            let final_footnote = final_section.footnote.as_ref().unwrap();
+            assert_eq!(final_footnote.format.as_deref(), Some("lowerLetter"));
+            assert_eq!(final_footnote.restart.as_deref(), Some("eachSect"));
+        }
+    }
+
+    #[test]
     fn two_pass_body_matches_compatibility_model_for_cross_block_state() {
         let w = wordprocessingml::TRANSITIONAL;
         let r = relationships::TRANSITIONAL;
@@ -37378,6 +40408,351 @@ mod nested_story_payload_tests {
             };
             assert_eq!((outer.width_pt, outer.height_pt), (300.0, 100.0));
             assert!(diagnostics.is_empty(), "{payload:?}: {diagnostics:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hyperlink_content_tests {
+    use super::*;
+    use crate::xml_util::W_NS;
+
+    fn parse_p(inner: &str) -> DocParagraph {
+        let xml = format!(r#"<w:p xmlns:w="{W_NS}">{inner}</w:p>"#);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let style_map = StyleMap::parse("");
+        let mut num_map = NumberingMap::default();
+        let media: HashMap<String, String> = HashMap::new();
+        let rels: HashMap<String, String> = HashMap::new();
+        let theme = ThemeColors::default();
+        let mut field = FieldState::default();
+        parse_paragraph(
+            doc.root_element(),
+            &style_map,
+            &mut num_map,
+            &media,
+            &ChartMap::default(),
+            &rels,
+            &theme,
+            None,
+            &mut field,
+        )
+    }
+
+    fn texts(paragraph: &DocParagraph) -> Vec<(String, bool, Option<String>, Option<String>)> {
+        paragraph
+            .runs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, run)| match run {
+                DocRun::Text(text) => Some((
+                    text.text.clone(),
+                    text.is_link,
+                    text.hyperlink_anchor.clone(),
+                    paragraph
+                        .run_revisions
+                        .get(index)
+                        .cloned()
+                        .flatten()
+                        .map(|revision| revision.kind),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // EG_PContent inside §17.16.22: tracked changes, smart tags and fields in
+    // a hyperlink keep their runs, their revisions and the link target.
+    #[test]
+    fn hyperlink_keeps_nested_revisions_and_wrappers() {
+        let paragraph = parse_p(
+            r#"<w:hyperlink w:anchor="target"><w:ins w:id="1" w:author="A"><w:r><w:t>INSERTED</w:t></w:r></w:ins><w:r><w:t>KEPT</w:t></w:r><w:del w:id="2" w:author="A"><w:r><w:delText>GONE</w:delText></w:r></w:del><w:smartTag w:uri="u" w:element="e"><w:r><w:t>TAG</w:t></w:r></w:smartTag></w:hyperlink><w:r><w:t>PLAIN</w:t></w:r>"#,
+        );
+        let link = Some("target".to_string());
+        assert_eq!(
+            texts(&paragraph),
+            vec![
+                (
+                    "INSERTED".into(),
+                    true,
+                    link.clone(),
+                    Some("insertion".into())
+                ),
+                ("KEPT".into(), true, link.clone(), None),
+                ("GONE".into(), true, link.clone(), Some("deletion".into())),
+                ("TAG".into(), true, link.clone(), None),
+                ("PLAIN".into(), false, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn hyperlink_keeps_simple_and_complex_field_results_linked() {
+        let paragraph = parse_p(
+            r#"<w:hyperlink w:anchor="target">
+                <w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>
+                <w:r><w:fldChar w:fldCharType="begin"/><w:instrText>NUMPAGES</w:instrText>
+                    <w:fldChar w:fldCharType="separate"/><w:t>2</w:t><w:fldChar w:fldCharType="end"/></w:r>
+            </w:hyperlink>"#,
+        );
+        let [DocRun::Field(page), DocRun::Field(num_pages)] = paragraph.runs.as_slice() else {
+            panic!("expected two field results, got {:?}", paragraph.runs);
+        };
+        for (field, fallback) in [(page, "1"), (num_pages, "2")] {
+            assert_eq!(field.fallback_text, fallback);
+            let wire = serde_json::to_value(field).unwrap();
+            assert_eq!(wire["hyperlinkAnchor"], "target");
+        }
+    }
+
+    #[test]
+    fn hyperlink_child_does_not_merge_across_bookmark_targets() {
+        let paragraph = parse_p(
+            r#"<w:hyperlink w:anchor="first"><w:r><w:t>left</w:t></w:r></w:hyperlink>
+            <w:hyperlink w:anchor="second"><w:smartTag w:uri="u" w:element="e">
+                <w:r><w:noBreakHyphen/><w:t>right</w:t></w:r>
+            </w:smartTag></w:hyperlink>"#,
+        );
+        assert_eq!(
+            texts(&paragraph),
+            vec![
+                ("left".into(), true, Some("first".into()), None),
+                ("-right".into(), true, Some("second".into()), None),
+            ]
+        );
+    }
+
+    // §17.5.1.3 inline customXml wraps paragraph content transparently.
+    #[test]
+    fn inline_custom_xml_keeps_its_runs() {
+        let paragraph = parse_p(
+            r#"<w:customXml w:element="e"><w:customXmlPr/><w:r><w:t>INNER</w:t></w:r><w:ins w:id="1" w:author="A"><w:r><w:t>NEW</w:t></w:r></w:ins></w:customXml><w:r><w:t>AFTER</w:t></w:r>"#,
+        );
+        assert_eq!(
+            texts(&paragraph),
+            vec![
+                ("INNER".into(), false, None, None),
+                ("NEW".into(), false, None, Some("insertion".into())),
+                ("AFTER".into(), false, None, None),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod character_unit_indent_tests {
+    use std::io::{Cursor, Write};
+
+    use super::*;
+    use zip::write::SimpleFileOptions;
+
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /// Normal is 10pt; the "Big" paragraph style is 14pt.
+    fn build(body: &str, header_body: &str) -> Vec<u8> {
+        let document = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+        );
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Big"><w:name w:val="Big"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Indented"><w:name w:val="Indented"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLineChars="200" w:leftChars="100"/></w:pPr></w:style>
+            </w:styles>"#
+        );
+        let header = format!(r#"<w:hdr xmlns:w="{W}">{header_body}</w:hdr>"#);
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:leftChars="0" w:left="420" w:hanging="420"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+        );
+        let relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+          <Relationship Id="rNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+        </Relationships>"#;
+        let mut bytes = Vec::new();
+        {
+            let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            write_test_content_types(&mut archive);
+            for (path, content) in [
+                ("word/document.xml", document.as_str()),
+                ("word/styles.xml", styles.as_str()),
+                ("word/header1.xml", header.as_str()),
+                ("word/numbering.xml", numbering.as_str()),
+                ("word/_rels/document.xml.rels", relationships),
+            ] {
+                archive
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                archive.write_all(content.as_bytes()).unwrap();
+            }
+            archive.finish().unwrap();
+        }
+        bytes
+    }
+
+    /// Both parsers (the whole-part one and the streamed cursor) must agree.
+    fn parse_both(body: &str, header_body: &str) -> Vec<Document> {
+        let data = build(body, header_body);
+        [
+            parse as fn(&mut Zip) -> Result<Document, String>,
+            parse_streamed,
+        ]
+        .into_iter()
+        .map(|parser| {
+            let mut zip = open_zip(data.clone()).expect("test package opens");
+            zip.run_operation("character-unit-indents", parser)
+                .expect("parses")
+        })
+        .collect()
+    }
+
+    fn indents(document: &Document) -> Vec<(f64, f64, f64)> {
+        document
+            .body
+            .iter()
+            .filter_map(|element| match element {
+                BodyElement::Paragraph(p) => Some((p.indent_left, p.indent_first, p.indent_right)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn close(actual: (f64, f64, f64), expected: (f64, f64, f64)) {
+        let ok = (actual.0 - expected.0).abs() < 1e-9
+            && (actual.1 - expected.1).abs() < 1e-9
+            && (actual.2 - expected.2).abs() < 1e-9;
+        assert!(ok, "indents {actual:?}, expected {expected:?}");
+    }
+
+    const GRID: &str =
+        r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="-3426"/>"#;
+
+    #[test]
+    fn first_line_and_hanging_cells_follow_the_first_character_plus_the_grid_delta() {
+        let delta = -3426.0 / 4096.0;
+        for document in parse_both(
+            &format!(
+                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:hangingChars="50" w:firstLineChars="300"/></w:pPr></w:p>
+                <w:sectPr>{GRID}</w:sectPr>"#
+            ),
+            "",
+        ) {
+            let got = indents(&document);
+            // The 9pt first character, not the 12pt mark.
+            close(got[0], (0.0, 9.0 + delta, 0.0));
+            // An empty paragraph: its mark (the Big style's 14pt).
+            // hangingChars wins over firstLineChars and places the start edge.
+            close(got[1], (0.5 * (14.0 + delta), -0.5 * (14.0 + delta), 0.0));
+        }
+    }
+
+    #[test]
+    fn start_and_end_cells_follow_the_normal_size_and_a_start_indent_holds_the_hanging_width() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:leftChars="200" w:rightChars="150"/></w:pPr></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Big"/><w:ind w:startChars="100" w:hangingChars="100" w:left="999" w:hanging="999"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="100" w:hanging="360"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            close(got[0], (20.0, 0.0, 15.0));
+            close(got[1], (10.0 + 14.0, -14.0, 0.0));
+            close(got[2], (10.0 + 18.0, -18.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_zero_character_indent_cancels_the_inherited_one_and_a_nonzero_one_beats_points() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Indented"/><w:ind w:left="720" w:firstLine="0"/></w:pPr></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Indented"/><w:ind w:leftChars="0" w:left="720" w:firstLineChars="0" w:firstLine="240"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="0" w:left="360"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            // MS-OI29500 note b: the style's character indents beat the direct points.
+            close(got[0], (10.0, 20.0, 0.0));
+            // Note a: an authored zero cancels them, and the points apply.
+            close(got[1], (36.0, 12.0, 0.0));
+            close(got[2], (18.0, 0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn each_section_and_its_header_use_their_own_character_grid() {
+        let delta = -3426.0 / 4096.0;
+        for document in parse_both(
+            &format!(
+                r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>
+                <w:p><w:pPr><w:ind w:firstLineChars="100"/><w:sectPr><w:headerReference w:type="default" r:id="rHeader"/>{GRID}</w:sectPr></w:pPr></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p></w:tc></w:tr></w:tbl>
+                <w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>
+                <w:sectPr><w:docGrid w:type="lines" w:linePitch="360" w:charSpace="4096"/></w:sectPr>"#
+            ),
+            r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>"#,
+        ) {
+            let got = indents(&document);
+            close(got[0], (0.0, 10.0 + delta, 0.0));
+            close(got[1], (0.0, 10.0 + delta, 0.0));
+            // A lines grid has no character cells: charSpace does not apply.
+            close(got[2], (0.0, 10.0, 0.0));
+            let cell = document.body.iter().find_map(|element| match element {
+                BodyElement::Table(table) => match &table.rows[0].cells[0].content[0] {
+                    CellElement::Paragraph(p) => Some(p.indent_first),
+                    _ => None,
+                },
+                _ => None,
+            });
+            assert_eq!(cell, Some(10.0), "a table in the last section");
+            let section_break = document.body.iter().find_map(|element| match element {
+                BodyElement::SectionBreak { headers, .. } => headers.default.as_ref(),
+                _ => None,
+            });
+            let header = section_break.expect("first section header");
+            let BodyElement::Paragraph(p) = &header.body[0] else {
+                panic!("header paragraph")
+            };
+            assert!(
+                (p.indent_first - (10.0 + delta)).abs() < 1e-9,
+                "{}",
+                p.indent_first
+            );
+        }
+    }
+
+    #[test]
+    fn a_hanging_in_character_units_places_the_start_edge_without_left_chars() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:ind w:left="31680" w:hangingChars="400" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:leftChars="100" w:left="31680" w:hangingChars="1100" w:firstLine="31680"/></w:pPr></w:p>
+            <w:p><w:pPr><w:ind w:left="720" w:firstLineChars="100"/></w:pPr></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            let got = indents(&document);
+            close(got[0], (40.0, -40.0, 0.0));
+            close(got[1], (10.0 + 110.0, -110.0, 0.0));
+            // A first-line (not hanging) character indent leaves w:left alone.
+            close(got[2], (36.0, 10.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_numbering_level_cancels_the_style_character_indent_at_its_layer() {
+        for document in parse_both(
+            r#"<w:p><w:pPr><w:pStyle w:val="Indented"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+            <w:sectPr/>"#,
+            "",
+        ) {
+            // Direct numbering: the level (leftChars 0, left 21pt, hanging
+            // 21pt) is above the style's leftChars 100 / firstLineChars 200
+            // on the start axis; the style's first-line characters still
+            // beat the level's point hanging (MS-OI29500 note b).
+            let got = indents(&document);
+            close(got[0], (21.0, 20.0, 0.0));
         }
     }
 }

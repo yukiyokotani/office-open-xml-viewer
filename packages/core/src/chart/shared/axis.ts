@@ -1,7 +1,7 @@
 // Classic chart axis helpers.
 import type { ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
-import { formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide } from '../layout.js';
@@ -370,7 +370,8 @@ export function formatPrimaryValueAxisTick(
     (percentStacked ? value / 100 : value) / displayUnitDivisor(chart.valAxisDisplayUnits),
     percentStacked ? (chart.valAxisFormatCode ?? '0%') : chart.valAxisFormatCode,
     chart.date1904,
-    chart.valAxisFormatDivisors,
+    chartFormatSections(chart, 'valAxisFormat'),
+    chart.regionalFormat,
   );
 }
 
@@ -386,14 +387,15 @@ export function formatAxisTickWithUnits(
   formatCode: string | null | undefined,
   date1904: boolean | undefined,
   units: ChartDisplayUnits | null | undefined,
-  /** Section divisors of `formatCode` ({@link formatChartValWithCode}). */
-  formatDivisors?: readonly number[] | null,
+  /** Section metadata for `formatCode` ({@link formatChartValWithCode}). */
+  formatSections?: ChartFormatSections,
+  regionalFormat?: string,
 ): string {
-  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatDivisors);
+  return formatChartValWithCode(value / displayUnitDivisor(units), formatCode, date1904, formatSections, regionalFormat);
 }
 
 
-function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
+function automaticDisplayUnitLabel(units: ChartDisplayUnits, regionalFormat?: string): string {
   const names: Record<string, string> = {
     hundreds: 'Hundreds',
     thousands: 'Thousands',
@@ -405,7 +407,7 @@ function automaticDisplayUnitLabel(units: ChartDisplayUnits): string {
     billions: 'Billions',
     trillions: 'Trillions',
   };
-  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor);
+  return units.builtInUnit ? (names[units.builtInUnit] ?? units.builtInUnit) : formatChartVal(units.divisor, regionalFormat);
 }
 
 
@@ -430,7 +432,7 @@ export function drawChartDisplayUnitLabels(
   for (const { units, vertical, fallbackX, fallbackY, axis } of entries) {
     const label = units?.label;
     if (!units || !label) continue;
-    const text = label.text ?? automaticDisplayUnitLabel(units);
+    const text = label.text ?? automaticDisplayUnitLabel(units, chart.regionalFormat);
     const chartText = chart.chartTextStyle;
     const fontPx = chartTextFontSizePx(
       label.fontSizeHpt ?? axis.size ?? chartText?.fontSizeHpt,

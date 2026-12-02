@@ -1117,6 +1117,31 @@ describe('retained table pagination', () => {
     expect(result.fragment?.unpaintedOverflowPt).toBe(20);
   });
 
+  it('cuts a page-end-clipped fragment at the page bottom only, keeping edge-centred side borders', () => {
+    // Vertical table borders straddle the table edge; the page-end clip must
+    // not shave their outer half off the continued fragment.
+    const rule = { widthPt: 4, color: '000000', authoredStyle: 'single' };
+    const ruledRow = row(0, 120, { paragraph: paragraph('over-page-line', [120]) });
+    const source = acquisition([{
+      ...ruledRow,
+      cells: ruledRow.cells.map((cell) => ({
+        ...cell, borders: { ...noBorders, left: rule, right: rule },
+      })),
+    }]);
+
+    const fragment = take(source, 100).fragment!;
+    // Content, fills and cell-anchored drawings keep the flow-box clip.
+    expect(fragment.clipBounds).toEqual(fragment.flowBounds);
+    const clip = fragment.borderClipBounds!;
+    expect(clip.yPt + clip.heightPt).toBe(fragment.flowBounds.yPt + 100);
+    const sides = fragment.borders.filter((border) => border.from.xPt === border.to.xPt);
+    expect(sides.length).toBeGreaterThan(0);
+    for (const border of sides) {
+      expect(clip.xPt).toBeLessThanOrEqual(border.from.xPt - border.widthPt / 2);
+      expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(border.from.xPt + border.widthPt / 2);
+    }
+  });
+
   // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP: fresh-band recovery of cell units
   // that no page can hold.
   const rangesOf = (result: ReturnType<typeof take>, rowIndex = 0) =>
@@ -1211,8 +1236,8 @@ describe('retained table pagination', () => {
       { kind: 'whole', blockIndex: 1 },
     ]]);
     expect(fresh.nextCursor).toBeNull();
-    // The left-out interval no longer grows the row; its drawing is clipped
-    // with the fragment.
+    // The drawing itself (30pt) fits a band, so the left-out interval does
+    // not grow the row; the drawing is clipped with the fragment.
     expect(fresh.fragment?.advancePt).toBe(40);
     expect(fresh.fragment?.clipBounds?.heightPt).toBe(40);
     expect(visibleLines(fresh)).toHaveLength(4);
@@ -2339,7 +2364,7 @@ describe('table fragment selection conservation', () => {
         chargeSourceScan: (units) => { scans += units; },
       });
       expect(result.nextCursor).toBeNull();
-      expect(result.fragment?.advancePt).toBe(40);
+      expect(result.fragment?.advancePt).toBe(BAND_PT);
       return scans;
     };
     const [at4, at8, at16] = [4, 8, 16].map(scansAt) as [number, number, number];
@@ -2419,10 +2444,11 @@ describe('table fragment selection conservation', () => {
       expect(floats).toEqual(item.floating ? ['floating-table'] : []);
       if (item.wrap === 'bare' && item.compatibility === 'word') {
         // Every level completes in its first fragment, so each enclosing
-        // table keeps what the leaf selected: the recovered 40pt of text, or
-        // the cantSplit row's 100pt clip. Neither returns to its source
+        // table keeps what the leaf selected: the recovered row grown to the
+        // band by its over-band layoutInCell drawing (docx-085), or the
+        // cantSplit row's 100pt clip. Neither returns to its source
         // extent (140pt, 120pt) under any number of enclosing tables.
-        if (item.leaf === 'recovery') expect(advances).toEqual([40]);
+        if (item.leaf === 'recovery') expect(advances).toEqual([BAND_PT]);
         if (item.leaf === 'cantSplit') expect(advances).toEqual([BAND_PT]);
       }
     },

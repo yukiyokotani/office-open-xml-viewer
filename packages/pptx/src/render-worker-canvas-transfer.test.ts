@@ -107,7 +107,7 @@ async function loadWorker(variant: 'parser' | 'model-source' | 'odp-source' = 'p
   await dispatch({ kind: 'init', wasmUrl: 'x' });
   await dispatch({
     kind: 'parse', id: 100, buffer: new ArrayBuffer(1),
-    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null },
+    resourcePolicy: { maxArchiveEntryBytes: null, maxTotalInflatedBytes: null, maxArchiveEntries: null , internalLimitScale: 1},
     ...(variant !== 'parser' ? {
       source: { protocol: 'ooxml-model-source-module/v2', target: 'pptx', moduleUrl: 'x', config: {} },
       sourceOwnerUrl: new URL('./test-support/worker-source-owner.ts', import.meta.url).href,
@@ -202,6 +202,40 @@ describe('PPTX render worker table row sizing', () => {
   );
 });
 
+describe('PPTX render worker table cell text columns', () => {
+  // One-column table cells are a PPTX parser rule; a model source's
+  // (legacyPpt, odp) cells keep their authored columns.
+  it.each([['parser', 'single'], ['model-source', undefined], ['odp-source', undefined]] as const)(
+    'passes tableCellTextColumns for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { tableCellTextColumns?: string }).tableCellTextColumns).toBe(expected);
+      }
+    },
+  );
+});
+
+describe('PPTX render worker lone-tab line break', () => {
+  it.each([['parser', true], ['model-source', false], ['odp-source', false]] as const)(
+    'passes loneTabAtLeftStop for %s slides when painting and collecting runs', async (variant, expected) => {
+      const { presentation } = await loadWorker(variant);
+
+      await presentation.renderSlideToBitmap(0, { width: 320, dpr: 1 });
+      await presentation.collectSlideRuns(0, 320);
+
+      expect(mocks.render).toHaveBeenCalledTimes(2);
+      for (const call of mocks.render.mock.calls) {
+        expect((call[4] as { loneTabAtLeftStop?: boolean }).loneTabAtLeftStop).toBe(expected);
+      }
+    },
+  );
+});
+
 describe('PPTX render worker parsed text-colour chain', () => {
   // Issue #1989's hard black default needs the built-in parser's resolved
   // colour chain; a model source keeps the 0.89.7 fallback.
@@ -279,5 +313,40 @@ describe('PPTX render worker table hit testing', () => {
     mocks.render.mockImplementation(reporting(24));
     await dispatch({ kind: 'collectRuns', id: 8, slideIndex: 0, width: 320 });
     expect(reply(worker, 8).tableExtents).toBeUndefined();
+  });
+});
+
+describe('PPTX collectSlideElements worker parity', () => {
+  it('returns the contexts main mode builds from the same slide', async () => {
+    const EMU = 12700;
+    const frame = { rotation: 0, flipH: false, flipV: false };
+    const picture = {
+      type: 'picture', id: '4', x: 0, y: 0, width: 100 * EMU, height: 60 * EMU, ...frame,
+      mimeType: 'image/png', dataUrl: '', imagePath: 'ppt/media/image1.png',
+    };
+    const turned = {
+      type: 'shape', id: '5', name: 'Turned', x: 20 * EMU, y: 10 * EMU, width: 80 * EMU, height: 40 * EMU,
+      rotation: 45, flipH: false, flipV: true, geometry: 'rect', fill: null, stroke: null, textBody: null,
+      defaultTextColor: null, custGeom: null, adj: null, adj2: null, adj3: null, adj4: null, adj5: null,
+      adj6: null, adj7: null, adj8: null, shadow: null,
+    };
+    mocks.elements = [picture, turned];
+    const { presentation, worker } = await loadWorker();
+    const fromWorker = await presentation.collectSlideElements(0, { maxTextCharacters: 2 });
+    expect(worker.posted.find((post) => post.message.kind === 'collectElements')!.message.options)
+      .toEqual({ maxTextCharacters: 2 });
+
+    const main = Object.create(PptxPresentation.prototype) as Record<string, unknown>;
+    Object.assign(main, {
+      _mode: 'main', _resourceFailure: null, _destroyed: false, _preflight: { slideCount: 1 },
+      _slides: { withSlide: async (_index: number, consume: (slide: unknown) => unknown) => consume({
+        index: 0, slideNumber: 1, background: null, elements: mocks.elements,
+      }) },
+    });
+    const fromMain = await (main as unknown as PptxPresentation).collectSlideElements(0, { maxTextCharacters: 2 });
+
+    expect(fromMain.map(({ elementType, bounds }) => [elementType, bounds.rotation, bounds.flipV]))
+      .toEqual([['picture', 0, false], ['shape', 45, true]]);
+    expect(structuredClone(fromWorker)).toEqual(fromMain);
   });
 });

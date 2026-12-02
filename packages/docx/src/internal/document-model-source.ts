@@ -1,7 +1,7 @@
 import { loadDocxOfficeFontFallbacks as loadOfficeFontFallbacks } from '../host-font-line-metrics.js';
 import { recordResourceDiagnostics } from '../resource-diagnostics.js';
 import { resolveBundledAssetUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { resolveCjkFallback } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback } from '@silurus/ooxml-core';
 import {
   unloadOfficeFontFallbacks,
   unregisterEmbeddedFonts,
@@ -52,7 +52,7 @@ function modelSourceFields(
 }
 
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
-  '_metrics' | '_cjkFallback' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
+  '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
   '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_officeFontFaces' |
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
@@ -138,7 +138,7 @@ export async function loadDocxModelSource(
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     try {
-      publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl]) as DocxDocument;
+      publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale]) as DocxDocument;
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
@@ -146,6 +146,7 @@ export async function loadDocxModelSource(
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
+      doc._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       // Same library default as DocxDocument.load: continuation unless the
       // caller passes exactly false.
       doc._allowFootnoteContinuation = opts.allowFootnoteContinuation !== false;
@@ -230,6 +231,7 @@ export async function loadDocxModelSource(
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
+          resourceOptions.policy.internalLimitScale,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
@@ -266,6 +268,7 @@ export async function loadDocxModelSource(
         const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
         const serviceOptions = {
+          internalLimitScale: resourceOptions.policy.internalLimitScale,
           allowFootnoteContinuation: doc._allowFootnoteContinuation,
           fontMetrics: embeddedMetrics,
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),

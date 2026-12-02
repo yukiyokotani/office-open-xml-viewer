@@ -51,13 +51,25 @@ impl ChartNumberFormatCache {
                         && is_x_ns(node.tag_name().namespace())
                 })
             });
+        let style_limit = reporter.limit(
+            HardResourceLimitKind::ChartStyleFormats,
+            MAX_CHART_STYLE_FORMATS as u64,
+        );
+        let format_limit = reporter.limit(
+            HardResourceLimitKind::ChartCustomNumberFormats,
+            MAX_CHART_CUSTOM_NUMBER_FORMATS as u64,
+        );
+        let byte_limit = reporter.limit(
+            HardResourceLimitKind::ChartNumberFormatBytes,
+            MAX_CHART_NUMBER_FORMAT_BYTES as u64,
+        );
         let mut style_num_fmt_ids = Vec::new();
         for (index, xf) in style_formats.enumerate() {
-            if index >= MAX_CHART_STYLE_FORMATS {
+            if index as u64 >= style_limit {
                 reporter.observe_hard_limit(
                     HardResourceLimitKind::ChartStyleFormats,
                     Some("xl/styles.xml"),
-                    MAX_CHART_STYLE_FORMATS as u64,
+                    style_limit,
                     index as u64 + 1,
                 )?;
             }
@@ -68,7 +80,7 @@ impl ChartNumberFormatCache {
         }
 
         let mut custom_num_formats = HashMap::new();
-        let mut remaining_bytes = MAX_CHART_NUMBER_FORMAT_BYTES;
+        let mut remaining_bytes = byte_limit;
         if let Some(num_fmts) = document.descendants().find(|node| {
             node.is_element()
                 && node.tag_name().name() == "numFmts"
@@ -83,11 +95,11 @@ impl ChartNumberFormatCache {
                 })
                 .enumerate()
             {
-                if index >= MAX_CHART_CUSTOM_NUMBER_FORMATS {
+                if index as u64 >= format_limit {
                     reporter.observe_hard_limit(
                         HardResourceLimitKind::ChartCustomNumberFormats,
                         Some("xl/styles.xml"),
-                        MAX_CHART_CUSTOM_NUMBER_FORMATS as u64,
+                        format_limit,
                         index as u64 + 1,
                     )?;
                 }
@@ -100,16 +112,15 @@ impl ChartNumberFormatCache {
                 let Some(code) = num_fmt.attribute("formatCode") else {
                     continue;
                 };
-                if code.len() > remaining_bytes {
+                if code.len() as u64 > remaining_bytes {
                     reporter.observe_hard_limit(
                         HardResourceLimitKind::ChartNumberFormatBytes,
                         Some("xl/styles.xml"),
-                        MAX_CHART_NUMBER_FORMAT_BYTES as u64,
-                        (MAX_CHART_NUMBER_FORMAT_BYTES - remaining_bytes) as u64
-                            + code.len() as u64,
+                        byte_limit,
+                        (byte_limit - remaining_bytes).saturating_add(code.len() as u64),
                     )?;
                 }
-                remaining_bytes -= code.len();
+                remaining_bytes -= code.len() as u64;
                 custom_num_formats.insert(id, code.to_string());
             }
         }
@@ -2402,6 +2413,32 @@ mod worksheet_reference_tests {
     }
 
     #[test]
+    fn category_axis_without_numfmt_preserves_numeric_cache_provenance() {
+        let chart = |source: &str| {
+            load_model(&format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+                <c:chart><c:plotArea><c:barChart><c:barDir val="col"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/><c:cat>{source}</c:cat></c:ser>
+                <c:axId val="10"/><c:axId val="100"/></c:barChart>
+                <c:catAx><c:axId val="10"/><c:axPos val="b"/></c:catAx>
+                <c:valAx><c:axId val="100"/><c:axPos val="l"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            ))
+        };
+        let numeric = chart(
+            r#"<c:numRef><c:f>Sheet1!$A$1</c:f><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>1.500</c:v></c:pt></c:numCache></c:numRef>"#,
+        );
+        let text = chart(
+            r#"<c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1.500</c:v></c:pt></c:strLit>"#,
+        );
+        assert_eq!(numeric.cat_axis_format_code, None);
+        assert_eq!(numeric.categories, ["1.500"]);
+        assert_eq!(numeric.categories_numeric, Some(true));
+        assert_eq!(text.categories, numeric.categories);
+        assert_eq!(text.categories_numeric, None);
+    }
+
+    #[test]
     fn cacheless_unicode_chart_resolves_cross_sheet_series() {
         let xml = chart_xml(false);
         let chart = load_model(&xml);
@@ -2909,6 +2946,10 @@ mod chartex_tests {
     }
 
     fn archive_with_chartex_part(chartex_xml: &str) -> crate::XlsxZip {
+        archive_with_chartex_drawing(chartex_xml, &chartex_drawing_xml())
+    }
+
+    fn archive_with_chartex_drawing(chartex_xml: &str, drawing_xml: &str) -> crate::XlsxZip {
         let mut buf = Vec::new();
         {
             let mut zw = zip::ZipWriter::new(Cursor::new(&mut buf));
@@ -2919,7 +2960,7 @@ mod chartex_tests {
             zw.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#).unwrap();
 
             zw.start_file("xl/drawings/drawing1.xml", o).unwrap();
-            zw.write_all(chartex_drawing_xml().as_bytes()).unwrap();
+            zw.write_all(drawing_xml.as_bytes()).unwrap();
 
             zw.start_file("xl/drawings/_rels/drawing1.xml.rels", o)
                 .unwrap();
@@ -3067,6 +3108,33 @@ mod chartex_tests {
             assert_eq!(charts.len(), 1);
         }
         archive.assert_healthy().expect("package remains usable");
+    }
+
+    #[test]
+    fn dated_chartex_choices_select_supported_layouts() {
+        for (namespace, layout, expected) in [
+            ("2015/10/21", "funnel", Some("funnel")),
+            ("2016/5/10", "regionMap", Some("regionMap")),
+            ("2099/1/1", "funnel", None),
+        ] {
+            let drawing_xml = chartex_drawing_xml().replace("2015/9/8", namespace);
+            let chart_xml = waterfall_chartex_xml().replace("waterfall", layout);
+            let mut archive = archive_with_chartex_drawing(&chart_xml, &drawing_xml);
+            let charts = load_sheet_charts_with_theme_images(
+                &mut archive,
+                "worksheets/sheet1.xml",
+                None,
+                &theme(),
+                (None, None),
+                None,
+                &Default::default(),
+            );
+            let actual = charts
+                .iter()
+                .map(|anchor| anchor.chart.chart_type.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected.as_slice(), "{namespace}, {layout}");
+        }
     }
 
     #[test]

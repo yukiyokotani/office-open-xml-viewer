@@ -1,6 +1,7 @@
-import { localizedExcelShortDateTexts } from '../chart/chart-number-format.js';
-import { hostLocale, hostNumberSymbols, numberSymbolTexts } from '../number-symbols.js';
-import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
+import { resolveRegionalFormat } from '../regional-format.js';
+import { localizedExcelBuiltinDateTexts } from '../chart/chart-number-format.js';
+import { formatSectionLocales, numberFormatSymbols, numberSymbolTexts } from '../number-symbols.js';
+import { excelDateTimeSectionNameTexts, excelSystemDateTimeTexts, isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
 
 /**
  * The texts a DrawingML chart may paint, for `unicode-range` font demand
@@ -16,7 +17,7 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  *   format codes whose literals a formatted label copies). Face names are not
  *   painted and are left out;
  * - generated numbers and dates: §18.8.30 formatting writes ASCII digits,
- *   signs and exponents (printable ASCII below), the host locale's decimal
+ *   signs and exponents (printable ASCII below), the regional format's decimal
  *   and group separators (core `numberSymbolTexts`), the code's own
  *   literals (above) and, for a date / time section, the formatter's name
  *   tables (core `excelDateTimeSectionNameTexts`: month, weekday, AM/PM,
@@ -28,10 +29,9 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  * - the painter's own literals ({@link CHART_SYNTHESIZED_TEXT}): elision,
  *   histogram bin bounds and trendline equations.
  *
- * `locale` is the host locale the labels paint with; a caller in another
- * module realm than the painter (the PPTX font-demand sidecar has its own
- * copy of number-symbols state) passes it explicitly instead of relying on
- * the adopted worker locale.
+ * Pass the concrete regional format used by the painter, including across
+ * the worker and sidecar boundary. Standalone calls default to the calling
+ * realm’s regional format.
  *
  * `'all'` (every subset) when that set is not provable: a region map (its
  * labels come from bundled geodata names), an image fill of unknown type, or
@@ -39,12 +39,13 @@ import { excelDateTimeSectionNameTexts, isDateFormatSection, splitFormatSections
  * records are demanded when it plays ({@link paintsTextFreeImage}). Strings are collected by the caller's scalar collector,
  * which applies its own scalar rules (PUA, unknown scalars, closures).
  */
-export function chartPaintTexts(chart: unknown, locale?: string): readonly string[] | 'all' {
+export function chartPaintTexts(chart: unknown, locale = resolveRegionalFormat()): readonly string[] | 'all' {
   const texts: string[] = [CHART_SYNTHESIZED_TEXT];
-  let localizedShortDate = false;
+  const localizedBuiltins = new Set<number>();
   const pending: unknown[] = [chart];
   const seen = new Set<object>();
   const formatArrays = new Set<unknown[]>();
+  const formatCodes = new Set<string>();
   while (pending.length) {
     const value = pending.pop();
     if (value === null || typeof value !== 'object' || seen.has(value) || ArrayBuffer.isView(value)) continue;
@@ -53,7 +54,7 @@ export function chartPaintTexts(chart: unknown, locale?: string): readonly strin
     if (!Array.isArray(value)) {
       if (record.chartType === 'regionMap') return 'all';
       if (typeof record.imagePath === 'string' && !paintsTextFreeImage(record.imagePath, record.mimeType)) return 'all';
-      if (record.catFormatBuiltinId === 14) localizedShortDate = true;
+      if (record.catFormatBuiltinId === 14 || record.catFormatBuiltinId === 22) localizedBuiltins.add(record.catFormatBuiltinId);
     }
     // A string under a format key (`formatCode`, `valAxisFormatCode`,
     // `catFormatCodes[i]`, `numberFormat.formatCode`, …) may be a §18.8.30
@@ -65,23 +66,41 @@ export function chartPaintTexts(chart: unknown, locale?: string): readonly strin
         if (CHART_FACE_KEY.test(key)) continue;
         texts.push(child);
         if (!formatArray && !FORMAT_KEY.test(key)) continue;
-        for (const section of splitFormatSections(child)) {
-          if (!isDateFormatSection(section)) continue;
-          texts.push(...excelDateTimeSectionNameTexts(section));
+        const sectionLocales = CHART_SECTION_FORMAT_KEY.test(key)
+          ? formatSectionLocales(record, `__${key.slice(0, -4)}Locales`)
+          : undefined;
+        if (!sectionLocales?.length) {
+          if (formatCodes.has(child)) continue;
+          formatCodes.add(child);
+        }
+        const sections = splitFormatSections(child);
+        for (const [index, section] of sections.entries()) {
+          if (isDateFormatSection(section)) {
+            texts.push(...excelDateTimeSectionNameTexts(section, locale, sectionLocales?.[index]));
+            const system = excelSystemDateTimeTexts(section, locale);
+            if (system && !system.complete) return 'all';
+            if (system) texts.push(...system.texts);
+          }
         }
       } else if (child !== null && typeof child === 'object') {
+        if (Array.isArray(child) && /^__(?:catAxisFormat|valAxisFormat|format|percentFormat)Locales$/.test(key)) {
+          for (const tag of formatSectionLocales(record, key) ?? []) {
+            if (tag) texts.push(...numberSymbolTexts(numberFormatSymbols(tag, locale)));
+          }
+          continue;
+        }
         if (Array.isArray(child) && FORMAT_KEY.test(key)) formatArrays.add(child);
         pending.push(child);
       }
     }
   }
-  // Value labels and number-format codes paint the host locale's decimal
+  // Value labels and number-format codes paint the regional format's decimal
   // and group separators (number-symbols.ts).
-  texts.push(...numberSymbolTexts(hostNumberSymbols(locale ?? hostLocale())));
-  if (localizedShortDate) {
-    const shortDate = localizedExcelShortDateTexts(locale);
-    if (!shortDate.complete) return 'all';
-    texts.push(...shortDate.texts);
+  texts.push(...numberSymbolTexts(numberFormatSymbols(undefined, locale)));
+  for (const id of localizedBuiltins) {
+    const builtin = localizedExcelBuiltinDateTexts(id, locale)!;
+    if (!builtin.complete) return 'all';
+    texts.push(...builtin.texts);
   }
   return texts;
 }
@@ -111,6 +130,7 @@ const METAFILE_PATH = /\.(?:wmf|emf|wmz|emz)$/i;
 /** Keys holding a §18.8.30 format code: every ChartModel code field
  * (`*FormatCode`, `*FormatCodes`, `formatCode` of a number-format object). */
 const FORMAT_KEY = /format/i;
+const CHART_SECTION_FORMAT_KEY = /^(?:catAxisFormat|valAxisFormat|format|percentFormat)Code$/;
 
 /** Keys naming a face (core chart-font-sources CHART_FACE_KEY): not painted. */
 const CHART_FACE_KEY = /^(?:fontFace|[A-Za-z]+FontFace|themeMajorFontLatin|themeMinorFontLatin)$/;

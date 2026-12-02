@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
 import { prefetchImages, decodeImageSource, renderWorksheetViewport } from './render-orchestrator';
 import type { Worksheet, ParsedWorkbook, ImageAnchor } from './types';
 import {
@@ -17,6 +17,12 @@ import { isOptionalImageUnavailable } from './internal/optional-image-fallback.j
 import { captureInitialAnchorSizes, bindInitialAnchorSizes } from './internal/initial-anchor-sizes.js';
 import { getGridGeometryForWorksheet } from './renderer.js';
 import { GridGeometry } from './internal/grid-geometry.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 /**
  * The render orchestrator decodes embedded images lazily by zip path:
@@ -1520,7 +1526,7 @@ describe('render-pass lease: >cap prefetch never draws a closed bitmap', () => {
         stage: 'decompression', violation: {
           format: 'xlsx', operation: 'extract-image', resource: 'archive-entry',
           metric: 'actual-inflated-bytes', part: 'xl/media/limit.png',
-          limit: 1, observed: 2, configurable: true,
+          limit: 1, observed: 2, configurable: true, scalable: false,
           usage: { archiveEntryCount: 1, declaredInflatedBytes: 2,
             distinctInflatedBytes: 2, operationInflatedBytes: 2 },
         },

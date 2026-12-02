@@ -294,10 +294,15 @@ function resolveFillImpl(
       let dx = Math.cos(rad);
       let dy = Math.sin(rad);
       if (fill.scaled === true) {
-        // §20.1.8.41: (cos x, sin x) becomes (w cos x, h sin x)
-        // before normalization.
-        dx *= tileW;
-        dy *= tileH;
+        // §20.1.8.41's text reads (w cos x, h sin x); PowerPoint's output
+        // differs. The angle is authored in a unit square that is stretched to
+        // the fill rectangle, so the direction is the inverse transpose,
+        // (cos x / w, sin x / h). Measured from PowerPoint axial shading in
+        // PDF exports: text frames (45 deg on 226.4x48 pt -> 78.0 deg;
+        // 30 deg on 377.6x96 pt -> 66.2 deg), a freeform shape fill (45 deg,
+        // 4.3:1 -> 76.9 deg) and a slide background (45 deg, 4:3 -> 53.13 deg).
+        dx = tileW > 0 ? dx / tileW : 0;
+        dy = tileH > 0 ? dy / tileH : 0;
         const magnitude = Math.hypot(dx, dy);
         if (magnitude > 0) {
           dx /= magnitude;

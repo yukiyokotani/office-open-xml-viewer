@@ -59,6 +59,12 @@ pub struct RunFmt {
     /// ECMA-376 §17.3.2.26 rFonts@hint, resolved through the run style chain.
     pub font_hint: Option<String>,
     pub background: Option<String>, // hex 6
+    /// The run `w:shd` cascade including auto-fill composites; see
+    /// `SurfaceShading`. Painted only where `auto_fill_shading_surface`.
+    pub background_surface: SurfaceShading,
+    /// True only for runs of a body-story paragraph with no shading beneath
+    /// them, the one context where `background_surface` is painted.
+    pub auto_fill_shading_surface: bool,
     /// "super" | "sub" — mapped from w:vertAlign val="superscript|subscript"
     pub vert_align: Option<String>,
     /// All caps (w:caps)
@@ -133,6 +139,23 @@ pub struct RunFmt {
     pub lang_bidi: Option<String>,
     /// ECMA-376 §17.3.2.20 w:lang/@w:eastAsia, lower-cased.
     pub lang_east_asia: Option<String>,
+    /// ECMA-376 §17.3.2.20 w:lang/@w:val, lower-cased — the language of text
+    /// that is neither East Asian nor complex script.
+    pub lang: Option<String>,
+    /// True when `w:lang/@w:val` is present at THIS level (or anywhere in a
+    /// style chain already folded into this value). Word inherits §17.3.2.20
+    /// per attribute: a `<w:lang>` that omits w:val keeps the previous level's
+    /// Western language, while a present w:val replaces it, even when the
+    /// value is empty or ill-formed (`lang` is then `None`), so `apply_run`
+    /// needs the attribute's presence, not only the retained value.
+    pub lang_val_set_here: bool,
+    /// True where the deepest level that names w:eastAsia (w:bidi) names it
+    /// with an empty value. Such a level keeps the inherited regional tag in
+    /// `lang_east_asia` (`lang_bidi`) for font selection and bidi digit
+    /// classes but leaves the axis to automatic determination for Canvas
+    /// (`TextRun::lang_east_asia_automatic`). An omitted attribute inherits.
+    pub lang_east_asia_empty: bool,
+    pub lang_bidi_empty: bool,
     /// ECMA-376 §17.3.2.35 `<w:spacing w:val>` — character-spacing adjustment,
     /// the pitch added AFTER each character before the next is rendered
     /// ("equivalent to the additional character pitch added by a document
@@ -205,6 +228,17 @@ pub struct ParaFmt {
     pub indent_left: Option<f64>,  // pt
     pub indent_right: Option<f64>, // pt
     pub indent_first: Option<f64>, // pt
+    /// ECMA-376 §17.3.1.12 character-unit indents, in character units (the
+    /// authored hundredths / 100): `leftChars`/`startChars`,
+    /// `rightChars`/`endChars`, and the signed first line (`firstLineChars`
+    /// positive, `hangingChars` negative). Each merges through the style
+    /// hierarchy on its own; an authored zero is kept (`Some(0.0)`) because
+    /// MS-OI29500 (Part 1 §17.3.1.12, note a) says it cancels the character indent inherited
+    /// from earlier in the hierarchy. Resolved to points by
+    /// `resolve_character_unit_indents` (parser.rs).
+    pub indent_left_chars: Option<f64>,
+    pub indent_right_chars: Option<f64>,
+    pub indent_first_chars: Option<f64>,
     pub space_before: Option<f64>, // pt
     pub space_after: Option<f64>,  // pt
     /// ECMA-376 §17.3.1.33: per-side automatic margin toggles inherit independently;
@@ -233,6 +267,9 @@ pub struct ParaFmt {
     pub run: RunFmt,
     /// Paragraph background hex color (w:shd fill on paragraph)
     pub shading: Option<String>,
+    /// The paragraph `w:shd` cascade including auto-fill composites; see
+    /// `SurfaceShading`. Painted only for a body-story paragraph.
+    pub shading_surface: SurfaceShading,
     /// Force page break before paragraph (w:pageBreakBefore)
     pub page_break_before: Option<bool>,
     /// Suppress spacing between adjacent same-style paragraphs (w:contextualSpacing)
@@ -292,6 +329,8 @@ pub struct ParaFmt {
     /// A neutral document default supplies attributes to higher framePr layers.
     /// Share it across resolutions until a paragraph actually declares a frame.
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
+    /// The neutral default is the bare `w="0" h="0"` element (docx-083).
+    neutral_frame_bare: bool,
 }
 
 /// The authored attributes of one `<w:framePr>` level, every one optional so
@@ -361,7 +400,11 @@ impl FramePrFacts {
     /// produced an actual frame. ECMA-376 §17.3.1.11 makes omitted widths
     /// automatic; the observed exception is scoped to an explicit zero in
     /// §17.7.5.3 document defaults, without other sizing or positioning intent.
-    fn matches_inert_document_default(&self) -> bool {
+    /// The bare spelling `<w:framePr w:w="0" w:h="0"/>` (public corpus
+    /// docx-083, Word for Windows and Mac PDFs) is inert too. Only these two
+    /// spellings have Office evidence; a mixed form (for example adding only
+    /// `w:x="0"` or `w:vAnchor="margin"`) keeps its frame.
+    fn matches_explicit_inert_default(&self) -> bool {
         self.h.unwrap_or(0.0) == 0.0
             && self.h_space.unwrap_or(0.0) == 0.0
             && self.v_space.unwrap_or(0.0) == 0.0
@@ -615,6 +658,20 @@ pub struct StyleMap {
 /// at five or fewer levels; 64 leaves ample headroom while bounding each
 /// resolution. A longer chain fails closed with a typed resource error.
 pub(crate) const MAX_STYLE_INHERITANCE_DEPTH: usize = 64;
+/// Longest w:lang@w:val retained as a Canvas language, in UTF-16 units: the
+/// renderer bound (packages/docx/src/layout/language-tag.ts MAX_LANGUAGE_TAG_UNITS).
+pub(crate) const MAX_CANVAS_LANGUAGE_TAG_UNITS: usize = 64;
+
+/// Whether a w:lang@w:val spelling can be a Canvas language: non-empty, at
+/// most MAX_CANVAS_LANGUAGE_TAG_UNITS long and written in the RFC 5646 §2.1
+/// alphabet (ASCII letters, digits and "-"), judged before any case folding.
+fn canvas_language_tag_spelling(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_CANVAS_LANGUAGE_TAG_UNITS
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
 
 /// The largest number of distinct styles any one `basedOn` chain applies,
 /// counted exactly as [`StyleMap::apply_style_chain`] and
@@ -732,15 +789,19 @@ impl StyleMap {
                 // in a docGrid section that yields 1 grid line per text
                 // line rather than pitch × M.
                 defaults_para.line_spacing_explicit = None;
-                if defaults_para
-                    .frame_pr
-                    .as_deref()
-                    .is_some_and(FramePrFacts::matches_inert_document_default)
-                    && child_w(ppr_def, "framePr")
-                        .and_then(|node| attr_w(node, "w"))
-                        .and_then(|value| parse_measure_to_pt(&value, 20.0))
-                        == Some(0.0)
+                let default_frame = child_w(ppr_def, "framePr");
+                let bare = default_frame.is_some_and(is_bare_zero_size_frame);
+                if bare
+                    || defaults_para
+                        .frame_pr
+                        .as_deref()
+                        .is_some_and(FramePrFacts::matches_explicit_inert_default)
+                        && default_frame
+                            .and_then(|node| attr_w(node, "w"))
+                            .and_then(|value| parse_measure_to_pt(&value, 20.0))
+                            == Some(0.0)
                 {
+                    defaults_para.neutral_frame_bare = bare;
                     defaults_para.neutral_frame_defaults =
                         defaults_para.frame_pr.take().map(Arc::from);
                 }
@@ -1009,6 +1070,11 @@ impl StyleMap {
     /// Normal paragraph style, preserve the ordinary default-style fallback.
     /// A paragraph style whose ID is literally `Normal` is accepted only as a
     /// compatibility fallback for producers that omit its required name.
+    /// The style id of the Normal paragraph style (by name, else by id).
+    pub fn normal_paragraph_style_id(&self) -> Option<&str> {
+        self.normal_para_style_id.as_deref()
+    }
+
     pub fn resolve_normal_paragraph_style(&self) -> (ParaFmt, RunFmt) {
         if let Some(style_id) = self.normal_para_style_id.as_deref() {
             self.resolve_para(Some(style_id), None)
@@ -1137,7 +1203,15 @@ impl StyleMap {
             apply_para(merged_para, &def.para);
             apply_run(merged_run, &def.run);
             // pPr/rPr (paragraph mark run properties) also apply to runs
-            apply_run(merged_run, &def.para.run);
+            apply_run_layer(merged_run, &def.para.run);
+            // Its explicit fill still replaces an inherited composite (as
+            // the fill-only cascade paints it); its own composites and
+            // clears stay out of content runs.
+            if matches!(def.para.run.background_surface, SurfaceShading::Fill(_)) {
+                merged_run
+                    .background_surface
+                    .apply(&def.para.run.background_surface);
+            }
         }
     }
 
@@ -1267,6 +1341,15 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_first.is_some() {
         dst.indent_first = src.indent_first;
     }
+    if src.indent_left_chars.is_some() {
+        dst.indent_left_chars = src.indent_left_chars;
+    }
+    if src.indent_right_chars.is_some() {
+        dst.indent_right_chars = src.indent_right_chars;
+    }
+    if src.indent_first_chars.is_some() {
+        dst.indent_first_chars = src.indent_first_chars;
+    }
     if src.space_before.is_some() {
         dst.space_before = src.space_before;
     }
@@ -1311,6 +1394,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.shading.is_some() {
         dst.shading = src.shading.clone();
     }
+    dst.shading_surface.apply(&src.shading_surface);
     if src.page_break_before.is_some() {
         dst.page_break_before = src.page_break_before;
     }
@@ -1412,6 +1496,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     // width and alignment.
     if let Some(defaults) = &src.neutral_frame_defaults {
         dst.neutral_frame_defaults = Some(Arc::clone(defaults));
+        dst.neutral_frame_bare = src.neutral_frame_bare;
     }
     if let Some(src_frame) = &src.frame_pr {
         dst.frame_pr
@@ -1427,6 +1512,46 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     }
 }
 
+/// The bare `<w:framePr w:w="0" w:h="0"/>` document default, judged on the
+/// element itself: its attributes are exactly `w` and `h` (namespace
+/// declarations are not attributes), each a zero in the xsd:integer lexical
+/// form after whitespace collapse. Parsed facts cannot decide this, because
+/// an unparseable or padded value of another attribute is dropped there.
+fn is_bare_zero_size_frame(node: roxmltree::Node) -> bool {
+    let zero = |value: &str| {
+        let value = value.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+        !digits.is_empty() && digits.bytes().all(|b| b == b'0')
+    };
+    let mut names = Vec::new();
+    for attr in node.attributes() {
+        if !ooxml_common::ns::is_w_ns(attr.namespace()) || !zero(attr.value()) {
+            return false;
+        }
+        names.push(attr.name());
+    }
+    names.sort_unstable();
+    names == ["h", "w"]
+}
+
+/// Layer a paragraph's DIRECT pPr over its resolved style chain.
+///
+/// Word's PDFs of public corpus docx-083 size a frame that the paragraph
+/// itself declares without a width (B2, B3) to its content when the only
+/// inherited frame attributes are the bare `<w:framePr w:w="0" w:h="0"/>`
+/// document default, as for an omitted width (§17.3.1.11). The explicit
+/// #2344 default and frames that a style declares keep the inherited width.
+pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
+    let inherited_frame = dst.frame_pr.is_some();
+    apply_para(dst, src);
+    let direct_without_width = src.frame_pr.as_ref().is_some_and(|frame| frame.w.is_none());
+    if !inherited_frame && direct_without_width && dst.neutral_frame_bare {
+        if let Some(frame) = dst.frame_pr.as_mut() {
+            frame.w = None;
+        }
+    }
+}
+
 /// Layer the run format `src` OVER `dst`: every property `src` explicitly sets
 /// replaces `dst`'s. The single source of truth for "which run properties
 /// override on merge" — used by the style cascade (docDefaults → style chain →
@@ -1436,6 +1561,15 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
 /// folded rStyle sub-chain still mirrors `w:sz`→szCs when re-applied; the direct
 /// path resets them afterwards because it is the terminal merge.
 pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
+    apply_run_layer(dst, src);
+    dst.background_surface.apply(&src.background_surface);
+}
+
+/// `apply_run` without the auto-fill shading cascade (`background_surface`),
+/// for a style's paragraph-mark `w:pPr/w:rPr`: that layer is tolerated as a
+/// content-run default, but the auto-fill composite was not measured there,
+/// so it keeps main's fill-only shading.
+fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
     if src.bold.is_some() {
         dst.bold = src.bold;
     }
@@ -1581,11 +1715,27 @@ pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     if src.italic_cs.is_some() {
         dst.italic_cs = src.italic_cs;
     }
+    // ECMA-376 §17.3.2.20 w:lang, merged per attribute as Word does (public
+    // specimen docx-067): a level whose <w:lang> omits an attribute keeps the
+    // previous level's value for that axis. A present w:val replaces the
+    // inherited one even when it names no Canvas language (`lang` is `None`).
+    // A present but empty w:eastAsia / w:bidi keeps the inherited regional tag
+    // and marks the axis automatic; a later non-empty value clears the mark.
     if src.lang_bidi.is_some() {
         dst.lang_bidi = src.lang_bidi.clone();
+        dst.lang_bidi_empty = false;
+    } else if src.lang_bidi_empty {
+        dst.lang_bidi_empty = true;
     }
     if src.lang_east_asia.is_some() {
         dst.lang_east_asia = src.lang_east_asia.clone();
+        dst.lang_east_asia_empty = false;
+    } else if src.lang_east_asia_empty {
+        dst.lang_east_asia_empty = true;
+    }
+    if src.lang_val_set_here {
+        dst.lang = src.lang.clone();
+        dst.lang_val_set_here = true;
     }
     // Run character-metric axes (§17.3.2.14 fitText / §17.3.2.35 spacing /
     // §17.3.2.43 w / §17.3.2.24 position / §17.3.2.19 kern). Each carries the
@@ -1724,6 +1874,26 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
         if let Some(v) = attr_w(ind, "hanging") {
             fmt.indent_first = Some(-twips_to_pt(&v));
         }
+        // §17.3.1.12 character-unit forms (ST_DecimalNumber hundredths). The
+        // logical names win over left/right as start/end do above, and
+        // hangingChars wins over firstLineChars as hanging wins over firstLine.
+        let chars = |name: &str| {
+            attr_w(ind, name)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .map(|v| v / 100.0)
+        };
+        if let Some(v) = chars("startChars").or_else(|| chars("leftChars")) {
+            fmt.indent_left_chars = Some(v);
+        }
+        if let Some(v) = chars("endChars").or_else(|| chars("rightChars")) {
+            fmt.indent_right_chars = Some(v);
+        }
+        if let Some(v) = chars("hangingChars") {
+            fmt.indent_first_chars = Some(-v);
+        } else if let Some(v) = chars("firstLineChars") {
+            fmt.indent_first_chars = Some(v);
+        }
     }
 
     // Numbering
@@ -1772,6 +1942,7 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // Paragraph shading
     if let Some(shd) = child_w(ppr, "shd") {
         fmt.shading = shading_fill(shd);
+        fmt.shading_surface = SurfaceShading::from_shd(shd, fmt.shading.as_deref());
     }
 
     // Page break before paragraph
@@ -2357,13 +2528,37 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // cased; its primary subtag later decides European-digit AN classification.
     if let Some(lang) = child_w(rpr, "lang") {
         if let Some(bidi) = attr_w(lang, "bidi") {
-            if !bidi.is_empty() {
-                fmt.lang_bidi = Some(bidi.to_lowercase());
+            if bidi.is_empty() {
+                fmt.lang_bidi_empty = true;
+            } else {
+                fmt.lang_bidi = Some(bidi.to_ascii_lowercase());
             }
         }
         if let Some(east_asia) = attr_w(lang, "eastAsia") {
-            if !east_asia.is_empty() {
-                fmt.lang_east_asia = Some(east_asia.to_lowercase());
+            if east_asia.is_empty() {
+                fmt.lang_east_asia_empty = true;
+            } else {
+                fmt.lang_east_asia = Some(east_asia.to_ascii_lowercase());
+            }
+        }
+        // `lang` is the Canvas-only w:val fact. ECMA-376 §17.3.2.20 types
+        // w:val as ST_Lang (a language identifier); the renderer admits at
+        // most MAX_LANGUAGE_TAG_UNITS (64) UTF-16 units and treats a longer
+        // value as naming no language, so it is not retained here and is not
+        // cloned into every inheriting run. The attribute's presence
+        // (`lang_val_set_here`) still replaces the inherited value; an
+        // omitted w:val inherits it.
+        // A value outside the RFC 5646 §2.1 alphabet (ASCII letters, digits,
+        // hyphen) names no language either; the written spelling is checked
+        // before folding, since Unicode lowering maps non-ASCII letters
+        // (U+212A KELVIN SIGN → "k") onto ASCII ones. w:eastAsia and w:bidi
+        // keep their value for the other consumers; ASCII-only folding leaves
+        // any non-ASCII letter in place, so the renderer's tag function
+        // rejects it as a Canvas language.
+        if let Some(val) = attr_w(lang, "val") {
+            fmt.lang_val_set_here = true;
+            if canvas_language_tag_spelling(&val) {
+                fmt.lang = Some(val.to_ascii_lowercase());
             }
         }
     }
@@ -2433,6 +2628,7 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // local to runs; paragraph/cell/shape patterns have different paint paths.
     if let Some(shd) = child_w(rpr, "shd") {
         fmt.background = shading_fill(shd);
+        fmt.background_surface = SurfaceShading::from_shd(shd, fmt.background.as_deref());
     }
 
     // Vertical alignment (superscript / subscript)
@@ -2611,54 +2807,52 @@ fn shd_fill_color(shd: roxmltree::Node) -> Option<String> {
     }
 }
 
-/// ECMA-376 `w:shd` (paragraph §17.3.1.31, run §17.3.2.32, table cell and
-/// table-style cell §17.4.32/§17.4.33) as one displayed fill. The element has
-/// the same semantics in every location: ST_Shd `pctN` (§17.18.78) is an N%
-/// `w:color` pattern over `w:fill`, which Word paints as one solid color (its
-/// PDF of a `pct15` run with an automatic pattern color over white is
-/// #D9D9D9). Other patterns keep the fill-only projection.
-pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
-    let fill = shd_fill_color(shd)?;
-    // ST_Shd's pct12/pct37/pct62/pct87 mean 12.5/37.5/62.5/87.5%,
-    // respectively (§17.18.78), not the integer encoded in their names.
-    // Represent every legal percentage shade in tenths of a percent so the
-    // Office-observed 8-bit coverage conversion below stays exact.
-    let Some(percent_tenths): Option<u16> =
-        attr_w(shd, "val").as_deref().and_then(|value| match value {
-            "pct5" => Some(50),
-            "pct10" => Some(100),
-            "pct12" => Some(125),
-            "pct15" => Some(150),
-            "pct20" => Some(200),
-            "pct25" => Some(250),
-            "pct30" => Some(300),
-            "pct35" => Some(350),
-            "pct37" => Some(375),
-            "pct40" => Some(400),
-            "pct45" => Some(450),
-            "pct50" => Some(500),
-            "pct55" => Some(550),
-            "pct60" => Some(600),
-            "pct62" => Some(625),
-            "pct65" => Some(650),
-            "pct70" => Some(700),
-            "pct75" => Some(750),
-            "pct80" => Some(800),
-            "pct85" => Some(850),
-            "pct87" => Some(875),
-            "pct90" => Some(900),
-            "pct95" => Some(950),
-            _ => None,
-        })
-    else {
-        return Some(fill);
-    };
-    let foreground = match attr_w(shd, "color") {
-        None => "000000".to_string(),
-        Some(color) if color == "auto" => "000000".to_string(),
-        Some(color) if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) => color,
-        _ => return Some(fill),
-    };
+/// ST_Shd `pctN` (§17.18.78) in tenths of a percent. pct12/pct37/pct62/pct87
+/// mean 12.5/37.5/62.5/87.5%, not the integer encoded in their names; tenths
+/// keep the Office-observed 8-bit coverage conversion in `blend_pattern` exact.
+fn shd_percent_tenths(val: &str) -> Option<u16> {
+    match val {
+        "pct5" => Some(50),
+        "pct10" => Some(100),
+        "pct12" => Some(125),
+        "pct15" => Some(150),
+        "pct20" => Some(200),
+        "pct25" => Some(250),
+        "pct30" => Some(300),
+        "pct35" => Some(350),
+        "pct37" => Some(375),
+        "pct40" => Some(400),
+        "pct45" => Some(450),
+        "pct50" => Some(500),
+        "pct55" => Some(550),
+        "pct60" => Some(600),
+        "pct62" => Some(625),
+        "pct65" => Some(650),
+        "pct70" => Some(700),
+        "pct75" => Some(750),
+        "pct80" => Some(800),
+        "pct85" => Some(850),
+        "pct87" => Some(875),
+        "pct90" => Some(900),
+        "pct95" => Some(950),
+        _ => None,
+    }
+}
+
+/// The `w:shd` pattern color (`w:color`) as hex; an automatic or absent
+/// color is black, as Word paints it. None for a malformed value.
+fn shd_pattern_color(shd: roxmltree::Node) -> Option<String> {
+    match attr_w(shd, "color") {
+        None => Some("000000".to_string()),
+        Some(color) if color == "auto" => Some("000000".to_string()),
+        Some(color) if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) => {
+            Some(color.to_lowercase())
+        }
+        _ => None,
+    }
+}
+
+fn blend_pattern(fill: &str, foreground: &str, percent_tenths: u16) -> Option<String> {
     // PDF color operands reveal an 8-bit foreground coverage before mixing:
     // pct50 over white is 127/255 (not the 128 from a direct 50% gray round).
     let alpha = ((u32::from(percent_tenths) * 255 + 500) / 1000) as u16;
@@ -2673,6 +2867,122 @@ pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
         blend(2)?,
         blend(4)?
     ))
+}
+
+/// ECMA-376 `w:shd` (paragraph §17.3.1.31, run §17.3.2.32, table cell and
+/// table-style cell §17.4.32/§17.4.33) as one displayed fill. The element has
+/// the same semantics in every location: ST_Shd `pctN` (§17.18.78) is an N%
+/// `w:color` pattern over `w:fill`, which Word paints as one solid color (its
+/// PDF of a `pct15` run with an automatic pattern color over white is
+/// #D9D9D9). Other patterns keep the fill-only projection, and an automatic
+/// fill is no fill here; see `shading_over_auto_fill` for the measured case.
+pub(crate) fn shading_fill(shd: roxmltree::Node) -> Option<String> {
+    let fill = shd_fill_color(shd)?;
+    let Some(percent_tenths) = attr_w(shd, "val").as_deref().and_then(shd_percent_tenths) else {
+        return Some(fill);
+    };
+    let Some(foreground) = shd_pattern_color(shd) else {
+        return Some(fill);
+    };
+    blend_pattern(&fill, &foreground, percent_tenths)
+}
+
+/// One `w:shd` layer's effect in cascade order (§17.7.2), keeping the
+/// auto-fill composite of `shading_over_auto_fill` apart from the plain fill
+/// (`shading_fill`) that every other context paints.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SurfaceShading {
+    /// No layer had a `w:shd`.
+    #[default]
+    Unset,
+    /// `shading_fill` painted a fill.
+    Fill(String),
+    /// A pattern over an automatic fill (`shading_over_auto_fill`).
+    Composite(String),
+    /// A `w:shd` that paints nothing (e.g. `clear` over an automatic fill).
+    Cleared,
+}
+
+impl SurfaceShading {
+    fn from_shd(shd: roxmltree::Node, fill: Option<&str>) -> Self {
+        match (fill, shading_over_auto_fill(shd)) {
+            (Some(fill), _) => Self::Fill(fill.to_string()),
+            (None, Some(composite)) => Self::Composite(composite),
+            (None, None) => Self::Cleared,
+        }
+    }
+
+    /// Layer `src` over `self`. A fill or composite replaces what lies
+    /// beneath. A clearing `w:shd` replaces an inherited composite (and is
+    /// kept over Unset, so a folded style chain carries it to the run) but
+    /// not an inherited fill.
+    fn apply(&mut self, src: &Self) {
+        match src {
+            Self::Unset => {}
+            Self::Fill(_) | Self::Composite(_) => *self = src.clone(),
+            Self::Cleared => {
+                if !matches!(self, Self::Fill(_)) {
+                    *self = Self::Cleared;
+                }
+            }
+        }
+    }
+
+    /// The shading shown: the composite when it is the cascade's last word,
+    /// otherwise the fill-only cascade (`legacy`) that every other context
+    /// paints. A clear that cancels a composite therefore falls back to the
+    /// fill beneath it, as main painted.
+    pub(crate) fn displayed(&self, legacy: Option<&String>) -> Option<String> {
+        match self {
+            Self::Composite(fill) => Some(fill.clone()),
+            _ => legacy.cloned(),
+        }
+    }
+
+    pub(crate) fn is_composite(&self) -> bool {
+        matches!(self, Self::Composite(_))
+    }
+}
+
+/// The run fill shown on the page: the cascade with auto-fill composites on
+/// the measured surface (see `shading_over_auto_fill`), otherwise as before.
+pub(crate) fn run_displayed_background(fmt: &RunFmt) -> Option<String> {
+    if fmt.auto_fill_shading_surface {
+        fmt.background_surface.displayed(fmt.background.as_ref())
+    } else {
+        fmt.background.clone()
+    }
+}
+
+/// The fill of a `solid` or `pctN` pattern over an automatic (or absent)
+/// `w:fill`, which `shading_fill` leaves unpainted. Word's PDFs of docx-037
+/// paint run `pct15`/`pct50` black patterns over `w:fill="auto"` as
+/// #D9D9D9/#7F7F7F (the pattern composited over white) and `solid` (a 100%
+/// pattern, §17.18.78) as `w:color`; a paragraph `pct15` over auto paints
+/// #D9D9D9 as well.
+///
+/// Only that context is measured: a run or paragraph with no shading beneath
+/// it on the page. The caller applies this value only there. Unmeasured, and
+/// therefore left unpainted as before: a pattern over auto fill in a table
+/// cell or table style, in a text box, or over an underlying shaded
+/// paragraph or cell (whether the "auto" fill there is white or the shading
+/// beneath has not been checked against Word). Theme pattern/fill colors
+/// (`w:themeColor`/`w:themeFill`, §17.3.5) are not resolved for shading
+/// anywhere in the parser, so a theme-colored pattern also stays unpainted
+/// rather than taking the automatic black/white defaults.
+fn shading_over_auto_fill(shd: roxmltree::Node) -> Option<String> {
+    if !attr_w(shd, "fill").is_none_or(|fill| fill == "auto") {
+        return None;
+    }
+    if shd.attributes().any(|a| a.name().starts_with("theme")) {
+        return None;
+    }
+    let val = attr_w(shd, "val")?;
+    if val == "solid" {
+        return shd_pattern_color(shd);
+    }
+    let percent_tenths = shd_percent_tenths(&val)?;
+    blend_pattern("ffffff", &shd_pattern_color(shd)?, percent_tenths)
 }
 
 fn parse_edge_border(node: roxmltree::Node) -> EdgeBorder {
@@ -3478,6 +3788,28 @@ mod tests {
     }
 
     #[test]
+    fn run_language_spelling_is_validated_before_ascii_folding() {
+        // RFC 5646 §2.1 tags are ASCII; U+212A KELVIN SIGN lowers to "k" under
+        // Unicode folding, so the written spelling is judged first.
+        for val in ["\u{212A}o-KR", "x-\u{212A}", "en_US", "en US"] {
+            let fmt = run_fmt_from(&format!(r#"<w:lang w:val="{val}"/>"#));
+            assert!(fmt.lang_val_set_here);
+            assert_eq!(fmt.lang, None, "{val:?}");
+        }
+        let fmt =
+            run_fmt_from("<w:lang w:val=\"KO-kr\" w:eastAsia=\"\u{212A}o-KR\" w:bidi=\"AR-sa\"/>");
+        assert_eq!(fmt.lang.as_deref(), Some("ko-kr"));
+        // The other attributes fold ASCII only: the non-ASCII letter stays
+        // for the renderer's tag function to reject.
+        assert_eq!(fmt.lang_east_asia.as_deref(), Some("\u{212A}o-kr"));
+        assert_eq!(fmt.lang_bidi.as_deref(), Some("ar-sa"));
+        // A present but malformed value still clears the inherited language.
+        let mut dst = run_fmt_from(r#"<w:lang w:val="fr-FR"/>"#);
+        apply_run(&mut dst, &run_fmt_from("<w:lang w:val=\"x-\u{212A}\"/>"));
+        assert_eq!(dst.lang, None);
+    }
+
+    #[test]
     fn run_border_bdr_is_parsed() {
         // ECMA-376 §17.3.2.4 w:bdr — a run-level border ("box"). w:sz is in
         // eighths of a point (4 → 0.5pt); w:space is in points (1 → 1.0pt).
@@ -3489,6 +3821,86 @@ mod tests {
         // color=auto on a border means "automatic" → recorded as None so the
         // renderer falls back to the default text color.
         assert_eq!(b.color, None);
+    }
+
+    #[test]
+    fn pattern_shading_over_auto_fill_composites_over_white() {
+        // §17.18.78 ST_Shd: a pctN / solid w:color pattern over an automatic
+        // w:fill. Word's PDF of docx-037 paints #D9D9D9, #7F7F7F and the
+        // solid pattern color. The composite is kept apart from `background`
+        // so only the measured surface paints it.
+        let over = |shd: &str| {
+            let fmt = run_fmt_from(shd);
+            assert_eq!(fmt.background, None, "{shd}");
+            fmt.background_surface.displayed(fmt.background.as_ref())
+        };
+        let cases: [(&str, Option<&str>); 9] = [
+            (
+                r#"<w:shd w:val="pct15" w:color="000000" w:fill="auto"/>"#,
+                Some("d9d9d9"),
+            ),
+            (
+                r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#,
+                Some("7f7f7f"),
+            ),
+            (r#"<w:shd w:val="pct50" w:color="000000"/>"#, Some("7f7f7f")),
+            (
+                r#"<w:shd w:val="solid" w:color="12BFD8" w:fill="auto"/>"#,
+                Some("12bfd8"),
+            ),
+            (
+                r#"<w:shd w:val="clear" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            (
+                r#"<w:shd w:val="nil" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            // A malformed percentage is not a supported pattern.
+            (
+                r#"<w:shd w:val="pct100" w:color="000000" w:fill="auto"/>"#,
+                None,
+            ),
+            // Theme pattern/fill colors are not resolved for shading; they
+            // must not take the automatic black-over-white defaults.
+            (
+                r#"<w:shd w:val="pct20" w:themeColor="accent6" w:themeFill="accent3"/>"#,
+                None,
+            ),
+            (r#"<w:shd w:val="solid" w:themeColor="accent1"/>"#, None),
+        ];
+        for (shd, expected) in cases {
+            assert_eq!(over(shd).as_deref(), expected, "{shd}");
+        }
+        // An explicit fill keeps the existing projection.
+        let fmt = run_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#);
+        assert_eq!(fmt.background.as_deref(), Some("ffff00"));
+        assert_eq!(
+            fmt.background_surface,
+            SurfaceShading::Fill("ffff00".into())
+        );
+    }
+
+    #[test]
+    fn paragraph_pattern_shading_over_auto_fill_is_kept_apart() {
+        // docx-037 section F: w:pPr/w:shd pct15 over w:fill="auto" inside a
+        // box border; Word's PDF paints #D9D9D9.
+        let fmt = para_fmt_from(r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(fmt.shading, None);
+        assert_eq!(
+            fmt.shading_surface,
+            SurfaceShading::Composite("d9d9d9".into())
+        );
+        let fmt = para_fmt_from(r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(fmt.shading_surface, SurfaceShading::Cleared);
+    }
+
+    #[test]
+    fn run_displayed_background_uses_the_composite_only_on_the_surface() {
+        let mut fmt = run_fmt_from(r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#);
+        assert_eq!(run_displayed_background(&fmt), None);
+        fmt.auto_fill_shading_surface = true;
+        assert_eq!(run_displayed_background(&fmt).as_deref(), Some("7f7f7f"));
     }
 
     #[test]
@@ -4122,6 +4534,8 @@ mod tests {
                 Some("00ff00"),
             ),
             (
+                // Outside the measured surface an automatic fill stays
+                // unpainted; see `shading_over_auto_fill`.
                 r#"<w:shd w:val="pct15" w:color="auto" w:fill="auto"/>"#,
                 None,
             ),

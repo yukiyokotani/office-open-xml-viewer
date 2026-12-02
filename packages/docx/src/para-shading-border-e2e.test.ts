@@ -14,23 +14,21 @@ import type {
 // edges must meet its retained top and bottom border segments.
 
 interface FillRectCall { x: number; y: number; w: number; h: number; fillStyle: string; }
-interface HStroke { y: number; strokeStyle: string; }
+interface BorderStroke { coordinate: number; horizontal: boolean; width: number; strokeStyle: string; }
 
 function makeRecordingCanvas(): {
   canvas: HTMLCanvasElement;
   fillRects: FillRectCall[];
-  hStrokes: HStroke[];
+  strokes: BorderStroke[];
   textBaselines: number[];
 } {
   let font = '10px serif';
   let fillStyle = '#000';
   let strokeStyle = '#000';
   const fillRects: FillRectCall[] = [];
-  const hStrokes: HStroke[] = [];
+  const strokes: BorderStroke[] = [];
   const textBaselines: number[] = [];
-  // Pending path points for the current beginPath..stroke cycle. We only care
-  // about axis-aligned HORIZONTAL segments (y1 === y2), which is how a paragraph
-  // bottom border materializes.
+  // Pending path points for the current beginPath..stroke cycle.
   let path: { x: number; y: number }[] = [];
   const ctx = {
     get font() { return font; },
@@ -54,10 +52,11 @@ function makeRecordingCanvas(): {
     moveTo(x: number, y: number) { path.push({ x, y }); },
     lineTo(x: number, y: number) { path.push({ x, y }); },
     stroke() {
-      // Record every horizontal segment (consecutive points sharing a y).
       for (let i = 1; i < path.length; i++) {
-        if (path[i].y === path[i - 1].y) {
-          hStrokes.push({ y: path[i].y, strokeStyle });
+        const { x, y } = path[i];
+        const horizontal = y === path[i - 1].y;
+        if (horizontal || x === path[i - 1].x) {
+          strokes.push({ coordinate: horizontal ? y : x, horizontal, width: this.lineWidth, strokeStyle });
         }
       }
     },
@@ -77,7 +76,7 @@ function makeRecordingCanvas(): {
     globalAlpha: 1, lineCap: 'butt' as CanvasLineCap, lineJoin: 'miter' as CanvasLineJoin,
   };
   const canvas = { width: 0, height: 0, style: {} as Record<string, string>, getContext: () => ctx };
-  return { canvas: canvas as unknown as HTMLCanvasElement, fillRects, hStrokes, textBaselines };
+  return { canvas: canvas as unknown as HTMLCanvasElement, fillRects, strokes, textBaselines };
 }
 
 // A single edge: `single` style, distinct color, and space 0 so the shading rect
@@ -131,7 +130,7 @@ function docOf(...paras: DocParagraph[]): DocxDocumentModel {
 
 describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', () => {
   it('the drawn shading rect bottom coincides with the drawn bottom border (multi-line)', async () => {
-    const { canvas, fillRects, hStrokes, textBaselines } = makeRecordingCanvas();
+    const { canvas, fillRects, strokes, textBaselines } = makeRecordingCanvas();
     // Many short words wrap to several retained lines at PAGE_WIDTH=120.
     const text = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt';
     await renderDocumentToCanvas(docOf(borderedShadedPara(text)), canvas, 0, {
@@ -150,10 +149,10 @@ describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', (
 
     // The bottom border is the bottom-most horizontal stroke painted in the
     // border color (top border is at the same-color stroke with the SMALLEST y).
-    const borderStrokes = hStrokes.filter((s) => s.strokeStyle === `#${BORDER_COLOR}`);
+    const borderStrokes = strokes.filter((s) => s.horizontal && s.strokeStyle === `#${BORDER_COLOR}`);
     expect(borderStrokes.length).toBeGreaterThanOrEqual(2); // at least top + bottom
-    const bottomBorderY = Math.max(...borderStrokes.map((s) => s.y));
-    const topBorderY = Math.min(...borderStrokes.map((s) => s.y));
+    const bottomBorderY = Math.max(...borderStrokes.map((s) => s.coordinate));
+    const topBorderY = Math.min(...borderStrokes.map((s) => s.coordinate));
 
     // Axis-aligned strokes can receive a sub-pixel device snap, so allow less
     // than one pixel while requiring both shading edges to meet their borders.
@@ -172,5 +171,44 @@ describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', (
     const boxH = bottomBorderY - topBorderY;
     const singleLineMaxH = 40; // generous upper bound for one 11 pt line box (px)
     expect(boxH).toBeGreaterThan(singleLineMaxH);
+  });
+});
+
+async function paintParagraphBox(style: 'single' | 'double', width: number) {
+  const recording = makeRecordingCanvas();
+  const border = { ...edge(), style, width };
+  const paragraph = {
+    ...borderedShadedPara('Box'),
+    borders: { top: border, bottom: border, left: border, right: border, between: null },
+  };
+  const doc = docOf(paragraph);
+  doc.section = {
+    ...doc.section, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+  };
+  // One point maps to one device pixel at this width and DPR.
+  await renderDocumentToCanvas(doc, recording.canvas, 0, { dpr: 1, width: PAGE_WIDTH });
+  return recording;
+}
+
+describe('paragraph box device-pixel painting', () => {
+  it('strokes a 0.75 pt single-rule box on crisp device pixel centres', async () => {
+    const { strokes } = await paintParagraphBox('single', 0.75);
+    const borders = strokes.filter((s) => s.strokeStyle === `#${BORDER_COLOR}`);
+    expect(borders).toHaveLength(4);
+    expect(borders.filter((s) => s.horizontal)).toHaveLength(2);
+    for (const { coordinate, width } of borders) {
+      expect(width).toBe(1);
+      expect(coordinate % 1).toBeCloseTo(0.5);
+    }
+  });
+
+  it('paints every rail of a 0.5 pt double box at least one device pixel thick', async () => {
+    const { fillRects } = await paintParagraphBox('double', 0.5);
+    const rails = fillRects.filter((rect) => rect.fillStyle === `#${BORDER_COLOR}`);
+    expect(rails).toHaveLength(8);
+    expect(rails.filter(({ w, h }) => w > h)).toHaveLength(4);
+    for (const { w, h } of rails) {
+      expect(Math.min(w, h)).toBeGreaterThanOrEqual(1);
+    }
   });
 });

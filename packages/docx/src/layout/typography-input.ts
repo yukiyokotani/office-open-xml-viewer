@@ -37,6 +37,8 @@ export interface InternalRunTypographyWire {
   readonly caps: boolean;
   readonly smallCaps: boolean;
   readonly colorAuto: boolean;
+  /** The displayed run background is an auto-fill pattern composite. */
+  readonly autoFillShading?: boolean;
   readonly verticalAlign: TypographyValueInput<'super' | 'sub'>;
   readonly positionPt: TypographyValueInput<number>;
   readonly snapToGrid: boolean | null;
@@ -61,11 +63,26 @@ export interface InternalRunTypographyWire {
     guideRuns: readonly Readonly<{
       text: string;
       fontFamily: string | null;
+      /** The run's resolved §17.3.2.26 rFonts slots (absent from older wires). */
+      fonts?: Readonly<{
+        ascii: string | null;
+        highAnsi: string | null;
+        eastAsia: string | null;
+        complexScript: string | null;
+      }>;
       fontSizePt: number | null;
       bold: boolean;
       italic: boolean;
       color: string | null;
       language: string | null;
+      /** The run's own script controls (absent from older wires):
+       * §17.3.2.26 rFonts@hint, §17.3.2.30 rtl, §17.3.2.7 cs. */
+      fontHint?: string | null;
+      rtl?: boolean;
+      cs?: boolean;
+      /** §17.3.2.2 bCs / §17.3.2.17 iCs (absent from older wires). */
+      boldCs?: boolean;
+      italicCs?: boolean;
     }>[];
   }>;
   readonly revision?: Readonly<{

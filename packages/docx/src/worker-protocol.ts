@@ -146,8 +146,8 @@ export type RenderWorkerRequest =
       fonts?: readonly import('@silurus/ooxml-core/internal/font-sources').FontSourceDescriptor[];
       allowFootnoteContinuation?: boolean;
       cjkFallback?: import('@silurus/ooxml-core').CjkLang;
-      /** Main thread's host locale for number symbols (core `adoptHostLocale`). */
-      hostLocale?: string;
+      /** Regional format snapshotted by the loader. */
+      regionalFormat: string;
       defaultCurrentDateMs: number;
       currentDateMs?: number;
       showTrackedChanges?: boolean;
@@ -171,6 +171,7 @@ export type RenderWorkerRequest =
   // layout they are read from, placed against it: one answer from one
   // retained layout, so the two cannot come from different publications.
   | { type: 'collectRuns'; id: number; pageIndex: number; opts: WireRenderPageOptions; commentAnchors?: true }
+  | { type: 'collectElements'; id: number; pageIndex: number; opts: DocxElementContextOptions }
   | {
       type: 'hitTestElement';
       id: number;
@@ -234,6 +235,7 @@ export type RenderWorkerResponse =
       commentAnchorPlacements?: (CommentAnchorPlacement | null)[];
     }
   | { type: 'outlineBuilt'; id: number; entries: DocxOutlineEntry[] }
+  | { type: 'elementsCollected'; id: number; contexts: DocxElementContext[] }
   // Progressive layout in worker mode: the worker publishes its provisional
   // prefixes as they are primed, then answers the original `parse` with the
   // authoritative `parsedMeta`. Keyed by `forId` rather than `id` ON PURPOSE —

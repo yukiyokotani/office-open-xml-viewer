@@ -22,10 +22,12 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
+    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories !== true,
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
     additiveParagraphGap: s.doNotUseHtmlParagraphAutoSpacing === true,
+    leadingColumnBreakLine: mode === 15,
     tableOriginMeasuredMode: mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableOriginPlacementMode: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableMode15Geometry: mode === 15,
@@ -40,6 +42,9 @@ function previousGates(s: DocxCompatSettingsInput) {
     specifiedTextLineBoxMode: mode === 14 || mode === 15,
     specifiedTextLineBoxMode15: mode === 15,
     inlinePictureAutoLeading: mode === 15,
+    gridEdgeBesideFloatKeepsRelief: mode === 15,
+    hostFloatBottomMarginDeferral: mode === 15,
+    gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
@@ -48,6 +53,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     mode14TightAnchor: mode === 14,
     mode14ColumnLineStartOrigin: mode === 14,
     throughWrapStepsLines: mode === 15,
+    paragraphBorderBoxSplitsOnEdgeChange: mode === 15,
     tabDisplacedReadingFrame: mode === undefined || mode < 15,
     compressedSpaceLineFitMode: mode !== undefined && mode < 15,
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),
@@ -57,6 +63,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     adjustLineHeightInTable: s.adjustLineHeightInTable === true,
     useFeLayout: s.useFeLayout === true,
     balanceSingleByteDoubleByteWidth: s.balanceSingleByteDoubleByteWidth === true,
+    characterSpacingKeepsPunctuationCells: mode === 15,
     lineWrapLikeWord6: s.lineWrapLikeWord6 === true,
     enableOpenTypeFeatures: s.enableOpenTypeFeatures === true,
     ulTrailSpace: s.ulTrailSpace === true,
@@ -113,7 +120,7 @@ function* settingsCases(): Generator<DocxCompatSettingsInput> {
               enableOpenTypeFeatures,
               lineWrapLikeWord6,
               ...(shared ? {
-                footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, adjustLineHeightInTable: true,
+                footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, __wholeHeaderFooterStories: true, adjustLineHeightInTable: true,
                 useFeLayout: true, balanceSingleByteDoubleByteWidth: true, ulTrailSpace: true,
                 doNotExpandShiftReturn: true, doNotUseHtmlParagraphAutoSpacing: true,
               } : {}),
@@ -129,7 +136,10 @@ describe('DocxCompatProfile', () => {
   it('reproduces every previous gate expression', () => {
     for (const settings of settingsCases()) {
       const profile = buildDocxCompatProfile(settings);
-      const { latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang, ...booleans } = profile;
+      const {
+        latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
+        verticalExactLineAxisMode15: _verticalExactLineAxis, ...booleans
+      } = profile;
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
       for (const explicit of [false, true]) {

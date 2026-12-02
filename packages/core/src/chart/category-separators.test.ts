@@ -12,9 +12,8 @@ import originMain from './category-separators.origin-main.json';
 // Scope guard for #2346 on chart category text (chart-number-format.ts
 // `localizedCategoryText`): separators only. For one representative chart per
 // paint-site class,
-// - en-US paints exactly what origin/main painted before this change: every
-//   label, position and font equals the frozen capture in
-//   category-separators.origin-main.json;
+// - en-US matches the frozen origin/main capture, with day-spaced date
+//   ticks for the four half-day major interval cases (#2369);
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
 // - authored text (no numbers, no formats) paints under fr-FR exactly what
@@ -142,7 +141,7 @@ function withoutProvenance(chart: ChartModel): ChartModel {
 }
 
 const labelled: ChartSeriesDataLabels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
-const secondaryAxis = { min: 0, max: 20, title: null, hidden: false, lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 } as never;
+const secondaryAxis = { min: 0, max: 20, title: null, hidden: false, lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 };
 const table = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: false } as never;
 
 interface Site {
@@ -228,7 +227,7 @@ const sites: Site[] = [
     name: 'secondary category axis from the secondary series\' own list',
     chart: model({
       categories: ['Alpha'],
-      secondaryValAxis: secondaryAxis, secondaryCatAxis: secondaryAxis,
+      secondaryValAxis: secondaryAxis, secondaryCatAxis: { ...secondaryAxis, crosses: 'max' },
       series: [series({ values: [1] }), series({ values: [2], useSecondaryAxis: true, categories: ['1.2'], categoriesNumeric: true })],
     }),
     en: ['1.2'],
@@ -429,43 +428,37 @@ const sites: Site[] = [
     fr: ['1,5', '2.5'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'line date axis with fractional serial ticks',
+    name: 'line date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'line', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'column date axis with fractional serial ticks',
+    name: 'column date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'clusteredColumn', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    // A generated date-axis tick is a serial number by construction; with a
-    // half-day major unit and no axis format it carries a decimal point.
-    name: 'area date axis with fractional serial ticks',
+    name: 'area date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'area', categories: ['45658', '45659'], catAxisIsDate: true,
       catAxisBaseTimeUnit: 'days', catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 0.5,
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
-    name: 'stock date axis with fractional serial ticks',
+    name: 'stock date axis with half-day major interval',
     formatted: true,
     chart: model({
       chartType: 'stock', categories: ['45658', '45659'], catAxisIsDate: true,
@@ -476,8 +469,8 @@ const sites: Site[] = [
         series({ name: 'Close', values: [10, 12] }),
       ],
     }),
-    en: ['45658.5'],
-    fr: ['45658,5'],
+    en: ['45658', '45659'],
+    fr: ['45658', '45659'],
   },
   {
     // plotVisOnly leaves no shared list (its only label is hidden) and
@@ -623,9 +616,9 @@ const sites: Site[] = [
   },
 ];
 
-/** `tests/fixtures`-style frozen output: what origin/main painted for every
- * site above under en-US, before this change existed. See the file's
- * `capturedFrom`. To capture again, copy this test file into a checkout of
+/** `tests/fixtures`-style frozen output under en-US. The file's
+ * `capturedFrom` records the source and the date tick correction.
+ * To capture again, copy this test file into a checkout of
  * the revision to freeze and run it with `CHART_CATEGORY_FIXTURE_OUT=<path>`
  * (that revision ignores `categoriesNumeric`). */
 const records = (labels: Label[]) => labels.map(entry => [entry.text, entry.x, entry.y, entry.align, entry.baseline, entry.font]);
@@ -648,7 +641,7 @@ describe('chart category text: separators only (#2346)', () => {
     it(site.name, () => {
       const en = inLocale('en-US', () => render(site.chart)).labels;
       const fr = inLocale('fr-FR', () => render(site.chart)).labels;
-      // en-US: every label, its position and its font are origin/main's.
+      // en-US: compare every label, position and font with the fixture.
       expect(records(en)).toEqual((originMain.sites as Record<string, unknown>)[site.name]);
       const categoryLabels = new Set(site.en);
       expect(en.map(entry => entry.text).filter(text => categoryLabels.has(text))).toEqual(site.en);
@@ -691,23 +684,45 @@ describe('chart category text: separators only (#2346)', () => {
   });
 });
 
+it.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('paints projected style separators on chart axes and includes them in font demand', () => {
+  const chart = {
+    ...model({
+      categories: ['001.20', '1234.5'], categoriesNumeric: true,
+      valAxisFormatCode: '#,##0.0', valMin: 1000, valMax: 2000, valAxisMajorUnit: 500,
+      series: [series({ values: [1250, 1750] })],
+    }),
+    __catAxisFormatLocales: ['de'],
+    __valAxisFormatLocales: ['fr'],
+  };
+  const labels = render(chart).labels.map(label => label.text);
+  expect(labels).toContain('001,20');
+  expect(labels).toContain('1\u202f500,0');
+  expect(chartPaintTexts(chart)).toContain(',\u202f');
+});
+
 // The column renderer lets a numeric label overhang its slot by a small
-// metric tolerance. Whether a label is such a number is decided on the label
-// as en-US writes it, so the same number wraps the same way in every locale.
-describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric category overhang is locale independent', () => {
-  it('wraps a grouped number at the same chart widths under fr-FR as under en-US', () => {
-    const chart = model({ categories: ['1234'], categoriesNumeric: true, catAxisFormatCode: '#,##0', series: [series({ values: [10] })] });
-    const lines = (locale: string, w: number) => inLocale(locale, () =>
-      render(chart, { x: 0, y: 0, w, h: 200 }).labels
-        .map(entry => locale === 'fr-FR' ? invariant(entry.text) : entry.text));
-    const outcomes = new Set<string>();
-    for (let w = 40; w <= 140; w++) {
-      const en = lines('en-US', w);
-      expect(lines('fr-FR', w), `width ${w}`).toEqual(en);
-      outcomes.add(en.includes('1,234') ? 'one line' : 'split');
+// metric tolerance. Locale must not change the decision.
+describe.skipIf(Boolean(process.env.CHART_CATEGORY_FIXTURE_OUT))('numeric category overhang', () => {
+  it.each([
+    ['#,##0', '1234', ['1,234', '1.234', '1\u202f234', '1\u00a0234'], true],
+    ['#,##0.0', '1234.5', ['1,234.5', '1.234,5', '1\u202f234,5', '1\u00a0234,5'], false],
+  ] as const)('keeps the en-US overhang decision for %s in every document locale', (code, value, labels, toleratesOverhang) => {
+    const chart = model({
+      categories: [value], categoriesNumeric: true, catAxisFormatCode: code,
+      series: [series({ values: [10] })],
+    });
+    for (const [index, locale] of ['en-US', 'de-DE', 'fr-FR', 'fr-CA'].entries()) {
+      const label = labels[index];
+      const lines = (slotWidth: number) => inLocale('en-US', () => render({
+        ...chart,
+        regionalFormat: locale,
+        plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.2, w: slotWidth / 200, h: 0.5 },
+      }, { x: 0, y: 0, w: 200, h: 200 }).labels.map(entry => entry.text));
+      const width = label.length * 7;
+      expect(lines(width), locale).toContain(label);
+      expect(lines(width - 1).includes(label), locale).toBe(toleratesOverhang);
+      expect(lines(width - 2), locale).not.toContain(label);
     }
-    // The sweep crosses the width at which the label stops fitting.
-    expect([...outcomes].sort()).toEqual(['one line', 'split']);
   });
 });
 

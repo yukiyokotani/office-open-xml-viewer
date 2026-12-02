@@ -7,6 +7,7 @@ import type {
 import { acquireShapeTextBoxLayout } from './layout/paragraph.js';
 import { paintTextBoxLayout } from './paint/canvas-text.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { verticalGlyphMeasurementServiceOf } from './layout/runtime-state.js';
 import { type DecodedImage } from './test-support/renderer-internals.test-support.js';
 import type { BodyAcquisitionState } from './layout/acquisition-context.js';
 import { textBoxAcquisitionInput } from './parser-model.js';
@@ -120,6 +121,7 @@ export function acquireShapeTextBoxForTest(
         ?? services.text.fontMetrics
         ?? services.text.localMetrics,
       layoutServices: services,
+      verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
     },
     input: textBoxAcquisitionInput(shape, source),
   });

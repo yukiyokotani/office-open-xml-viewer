@@ -67,6 +67,9 @@ try {
     await writeFile(join(scratch, 'public', `unsupported.${family}`), new Uint8Array(fixtures.buildCfbFixture(['Root Entry', stream])));
   }
   await writeFile(join(scratch, 'public', 'deferred.ppt'), fixtures.buildPptFixture());
+  // A public demo workbook with classic charts: their renderer is a lazily
+  // loaded chunk the consumer's bundler must emit (core classic-chart-runtime).
+  await writeFile(join(scratch, 'public', 'charts.xlsx'), readFileSync(join(root, 'packages/xlsx/public/demo/sample-1.xlsx')));
   // A text deck for the font-source path: the main-mode parse worker imports
   // the font-demand collector sidecar by URL from the consumer's build.
   await writeFile(join(scratch, 'public', 'sample.pptx'), readFileSync(join(root, 'packages/pptx/public/demo/sample-1.pptx')));
@@ -91,6 +94,14 @@ import { assertCompanionRuntime, CompanionRuntimeMismatchError } from '@silurus/
 for (const value of [DocxViewer, XlsxViewer, PptxViewer, createLegacyDoc, createLegacyXls, createLegacyPpt, createOdt]) assert.equal(typeof value, 'function');
 for (const [value, target] of [[legacyDoc, 'docx'], [legacyXls, 'xlsx'], [legacyPpt, 'pptx'], [odt, 'docx']]) assert.equal(value.target, target);
 for (const [entry, key] of [['chart-ex','chartEx'], ['tiff','tiff']]) assert.equal(typeof (await import('@silurus/ooxml/' + entry))[key].render, 'function');
+{
+  // Node resolves the classic chart renderer's lazy chunk next to the entry.
+  const dist = new URL('.', import.meta.resolve('@silurus/ooxml/node'));
+  const { readdir } = await import('node:fs/promises');
+  const chunks = (await readdir(dist)).filter(name => /^classic-chart-module-[\\w-]+\\.js$/.test(name));
+  assert.equal(chunks.length, 1);
+  assert.equal(typeof (await import(new URL(chunks[0], dist).href)).renderChart, 'function');
+}
 assert.equal(typeof globalThis.document, 'undefined');
 assert.throws(() => assertCompanionRuntime('0.0.0', 'stale'), error => error instanceof CompanionRuntimeMismatchError && error.code === 'companion-runtime-mismatch');
 for (const entry of ['legacy-doc','legacy-xls','legacy-ppt']) await assert.rejects(import('@silurus/ooxml/' + entry), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
@@ -167,6 +178,27 @@ try {
       finally { viewer.destroy(); element.remove(); }
     }
   }
+  // Nothing above has a chart, so nothing above may have loaded the chart
+  // renderer chunk; the decks and workbooks below do.
+  console.log('ooxml-packed:chart-phase');
+  // Every sheet of a workbook with classic charts paints in both modes: main
+  // mode loads the renderer chunk the consumer build emitted, the worker
+  // carries it inlined.
+  for (const mode of ['main', 'worker']) {
+    const workbook = await XlsxWorkbook.load(await (await fetch('/charts.xlsx')).arrayBuffer(), { mode });
+    try {
+      const viewport = { row: 0, col: 0, rows: 60, cols: 30 };
+      for (let sheet = 0; sheet < workbook.sheetCount; sheet += 1) {
+        if (mode === 'worker') {
+          (await workbook.renderViewportToBitmap(sheet, viewport, { width: 800, height: 600 })).close();
+        } else {
+          const canvas = document.createElement('canvas');
+          canvas.width = 800; canvas.height = 600;
+          await workbook.renderViewport(canvas, sheet, viewport, { width: 800, height: 600 });
+        }
+      }
+    } finally { workbook.destroy(); }
+  }
   // Font sources make the parse worker import the font-demand collector
   // sidecar; a sidecar the consumer build did not emit fails the load.
   for (const [file, sourceOptions] of [['/sample.pptx', {}], ['/sample.ppt', { legacyPpt }]]) {
@@ -183,6 +215,9 @@ try {
   // checked here directly.
   const sidecars = (await readdir(join(scratch, 'dist', 'assets'))).filter(name => /^pptx-font-demand.*\.mjs$/.test(name));
   assert.equal(sidecars.length, 1, `consumer build emitted ${sidecars.length} font-demand sidecars`);
+  // The consumer build emitted the classic chart renderer as its own chunk.
+  const chartChunks = (await readdir(join(scratch, 'dist', 'assets'))).filter(name => /^classic-chart-module.*\.js$/.test(name));
+  assert.equal(chartChunks.length, 1, `consumer build emitted ${chartChunks.length} classic chart chunks`);
   server = await preview({ configFile: false, root: scratch, preview: { host: '127.0.0.1', port: 0, open: false } });
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage();
@@ -192,12 +227,26 @@ try {
     if (isSidecar(request)) sidecarResponses.push((await request.response())?.status());
   });
   page.context().on('requestfailed', (request) => { if (isSidecar(request)) sidecarResponses.push('failed'); });
+  const chartChunkResponses = [];
+  const chartChunkRequestsBeforeCharts = [];
+  let chartPhase = false;
+  page.on('console', (message) => { if (message.text() === 'ooxml-packed:chart-phase') chartPhase = true; });
+  page.on('request', (request) => {
+    if (!chartPhase && new URL(request.url()).pathname.endsWith(`/${chartChunks[0]}`)) chartChunkRequestsBeforeCharts.push(request.url());
+  });
+  page.on('requestfinished', async (request) => {
+    if (new URL(request.url()).pathname.endsWith(`/${chartChunks[0]}`)) chartChunkResponses.push((await request.response())?.status());
+  });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.packedResult !== undefined, undefined, { timeout: 90_000 });
   assert.equal(await page.evaluate(() => window.packedResult), 'passed');
   assert.deepEqual(errors, []);
+  // Chart-free documents never fetched the renderer chunk; charts did.
+  assert.deepEqual(chartChunkRequestsBeforeCharts, []);
+  // Main-mode chart sheets fetched the renderer chunk.
+  assert.ok(chartChunkResponses.length >= 1 && chartChunkResponses.every(status => status === 200), `chart chunk responses ${JSON.stringify(chartChunkResponses)}`);
   // Both font-source loads' parse workers (PPTX and the legacy PPT source)
   // fetched the sidecar successfully, before any page-side import.
   const workerResponses = [...sidecarResponses];
@@ -206,7 +255,7 @@ try {
   assert.equal(await page.evaluate(async (file) => typeof (await import(new URL('assets/' + file, location.href).href)).collectSlideFontDemand,
     sidecars[0]), 'function');
 
-  console.log('Packed Vite viewers/loaders: DOC/XLS/PPT/ODT main + worker passed');
+  console.log('Packed Vite viewers/loaders: DOC/XLS/PPT/ODT and classic charts main + worker passed');
 } finally {
   await browser?.close();
   await server?.close();

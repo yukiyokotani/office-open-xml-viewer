@@ -25,9 +25,13 @@ interface Options {
   rowSpacing?: boolean; nested?: boolean; header?: boolean; floating?: boolean;
   repeatedHeader?: boolean; bodyLines?: number;
   spacingScope?: 'row' | 'exception' | 'style';
-  vertical?: boolean; long?: boolean; texts?: string[]; pageHeight?: number; rightBorderColor?: string;
+  cellTextDirection?: string; pageField?: boolean; long?: boolean; texts?: string[]; pageHeight?: number; rightBorderColor?: string;
 }
-const para = (text: string, allowOrphans = false) => `<w:p><w:pPr>${allowOrphans ? '<w:widowControl w:val="0"/>' : ''}<w:spacing w:before="0" w:after="0" w:line="368" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const para = (text: string, allowOrphans = false, pageField = false) => {
+  const run = `<w:r><w:t>${text}</w:t></w:r>`;
+  const content = pageField ? `<w:fldSimple w:instr="PAGE">${run}</w:fldSimple>` : run;
+  return `<w:p><w:pPr>${allowOrphans ? '<w:widowControl w:val="0"/>' : ''}<w:spacing w:before="0" w:after="0" w:line="368" w:lineRule="exact"/></w:pPr>${content}</w:p>`;
+};
 function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
   const widths = o.widths ?? [2000, 2000, 2000];
   const border = (side: string, size = o.border ?? 24) => `<w:${side} w:val="${size ? 'single' : 'nil'}" w:sz="${size}" w:color="${side === 'right' ? o.rightBorderColor ?? '000000' : '000000'}"/>`;
@@ -45,11 +49,12 @@ function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
       : o.spacingScope === 'exception' ? `<w:tblPrEx><w:tblCellSpacing w:w="${o.spacing ?? 200}" w:type="dxa"/></w:tblPrEx>` : '')
     + widths.flatMap((_width, col) => o.span && col === 1 ? [] : [`<w:tc><w:tcPr><w:tcW w:w="${o.auto ? 0 : o.span && col === 0 ? widths[0]! + widths[1]! : widths[col]}" w:type="${o.auto ? 'auto' : 'dxa'}"/>`
       + `${o.span && col === 0 ? '<w:gridSpan w:val="2"/>' : ''}${o.verticalMerge && col === 0 ? `<w:vMerge${row === 0 ? ' w:val="restart"' : ''}/>` : ''}`
-      + `${o.cellBorder && col === 0 ? `<w:tcBorders>${border('left')}</w:tcBorders>` : ''}${o.vertical ? '<w:textDirection w:val="tbRl"/>' : ''}`
+      + `${o.cellBorder && col === 0 ? `<w:tcBorders>${border('left')}</w:tcBorders>` : ''}`
+      + (o.cellTextDirection ? `<w:textDirection w:val="${o.cellTextDirection}"/>` : '')
       + `</w:tcPr>${para(row === 1 && o.bodyLines !== undefined
         ? Array(o.bodyLines).fill('Q').join('</w:t><w:br/><w:t>')
         : o.texts?.[col] ?? (o.long ? 'w '.repeat(100) : ['Q', 'bb', 'ccc'][col] ?? 'Q'),
-      row === 1 && o.bodyLines !== undefined)}</w:tc>`]).join('') + '</w:tr>').join('');
+      row === 1 && o.bodyLines !== undefined, o.pageField)}</w:tc>`]).join('') + '</w:tr>').join('');
   const table = `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows}</w:tbl>`;
   const outer = `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>${table}${para('end')}</w:tc></w:tr></w:tbl>`;
   const mode = o.mode === undefined ? 15 : o.mode;
@@ -93,9 +98,24 @@ function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
 beforeAll(async () => { await init({ module_or_path: await readFile(new URL('../wasm/docx_parser_bg.wasm', import.meta.url)) }); });
 const right = (rect: { xPt: number; widthPt: number }) => rect.xPt + rect.widthPt;
 const bottom = (rect: { yPt: number; heightPt: number }) => rect.yPt + rect.heightPt;
-// Digests re-recorded when cells gained contentClipBounds (word-cell-content-clip);
-// without that field they equal the earlier base-renderer digests.
-const fingerprint = (values: Options[]) => createHash('sha256').update(JSON.stringify(values.map((value) => geometry(value)), withoutGlyphAdvances)).digest('hex');
+// Pin placement against the #2333 merge parent (7dfc9776d). The second
+// digest excludes exact-line baseline coordinates so it also guards table,
+// border, and clip geometry independently of text placement.
+function withoutExactBaselineCoordinates(key: string, value: unknown): unknown {
+  if (key === 'baselinePt') return undefined;
+  if ((key === 'origin' || key === 'highlightBounds') && value && typeof value === 'object' && 'yPt' in value) {
+    const { yPt: _, ...rest } = value;
+    return rest;
+  }
+  return withoutGlyphAdvances(key, value);
+}
+
+function expectPlacementFingerprints(values: Options[], placement: string, unchangedGeometry: string): void {
+  const layouts = values.map(value => geometry(value));
+  expect(createHash('sha256').update(JSON.stringify(layouts, withoutGlyphAdvances)).digest('hex')).toBe(placement);
+  expect(createHash('sha256').update(JSON.stringify(layouts, withoutExactBaselineCoordinates)).digest('hex'))
+    .toBe(unchangedGeometry);
+}
 
 describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
   it.each([[60, 24], [200, 4], [200, 0], [200, 24]])('reserves 2s gaps, cell border boxes and vertical outer borders (s=%s, sz=%s)', (spacing, border) => {
@@ -165,15 +185,17 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
     // Three 120pt maxima, each with two 3pt borders; four 20pt gaps.
     expect(fits.flowBounds.widthPt).toBeCloseTo(458, 8);
   });
-  it('keeps binding spaced AutoFit byte-identical to the base renderer', () => {
+  it('pins binding spaced AutoFit placement and preserves table geometry', () => {
     const binding = { auto: true, texts: Array(3).fill('w '.repeat(11)) };
     // Maxima + borders + gaps need 494pt, exceeding the 468pt band. The
     // entire retained layout must use the base path, including vertical flow.
     expect(geometry(binding).flowBounds.widthPt).toBe(300);
-    // Captured at 5b6d291540f122570b801086a52b43e6718b6fbe with this helper.
-    expect(fingerprint([binding])).toBe('41cae49a558c80958d4b3af61a61921c8c9da7a3357853b2da491e0dc5862c4a');
-    expect(fingerprint([{ auto: true, widths: [5000, 5000, 5000], long: true }]))
-      .toBe('332cf56a6cd7084d5a09f00e0dc9cdbd5e213cdbe7fa9ea218409e7019e06dbf');
+    expectPlacementFingerprints([binding],
+      '5f39f395f0434b79c0e183ded3e0ef49799298aa48d3bf488078c767964c18a9',
+      'c2bf37124711c721adb8c0a47e8f47ceb836bcb21f719b7837108074a7501957');
+    expectPlacementFingerprints([{ auto: true, widths: [5000, 5000, 5000], long: true }],
+      '2c2d3dce3b098740b24f78ce1dd28cbe55eb1300fbddbbb1d6819338c236cf44',
+      '29857a3b2bbcf09834a121f223f1882a90a1eb622bcd85a666c02dfc0733374a');
   });
   // Captured from the unmodified stacked parent cb1746fad^ using these same
   // synthetic inputs. These guard the explicit byte-identical retained-layout
@@ -227,19 +249,52 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
       expect(table.rows[0]!.cells[0]!.flowBounds.xPt - table.flowBounds.xPt).toBe(100);
     }
   });
-  it('keeps all no-spacing retained geometry byte-identical to the previous renderer', () => {
+  it('pins no-spacing placement and preserves table geometry', () => {
     const cases = [null, 11, 12, 14, 15].flatMap((mode) => [false, true].flatMap((bidi) => ['left', 'center', 'end'].flatMap((jc) =>
       [false, true].map((auto) => ({ spacing: 0, mode, bidi, jc, auto, indent: 720, margin: 108 })))));
-    expect(fingerprint(cases)).toBe('e941c037ec3671d20c8834484f77e0015aa9f3fe38e18958da86d1a0ebfcfbbf');
+    expectPlacementFingerprints(cases.filter((entry) => !entry.auto),
+      'cb9c86c56fa45954d3656d6ae5030bc90dc3ad406c8619db3e3e99f5b6739a88',
+      'fabe8cff15a03ae73d2a4cf8f1f784ee7dd64285d96c1f00ff71b2ba0f245636');
+    // Unspaced AutoFit follows WORD_AUTOFIT_CONTENT_RESOLUTION.
+    expectPlacementFingerprints(cases.filter((entry) => entry.auto),
+      'aa455b1ea520d98fca1717cb63b7abd9847abaa3c203a8d19936f09544c1a8ec',
+      '73596f37db4d5f4d30e82a140f2a430136818ca146d96453c5e48ce0a0b74fa6');
   });
-  it('keeps unmeasured classes byte-identical to the previous renderer', () => {
-    expect(fingerprint([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
-      { header: true }, { floating: true }, { vertical: true }, { verticalMerge: true }])).toBe('12cc23c6c91ec46e06e75161ec9c4dedd436d67ef8b151424806f33bd468743c');
+  it('pins placement and preserves table geometry in unmeasured spacing classes', () => {
+    expectPlacementFingerprints([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
+      { header: true }, { floating: true }, { cellTextDirection: 'tbRl' }, { verticalMerge: true }],
+      'd5656d11b4fedc97408e2d65ead27aa8e924b20c5f8517d84f465508292f5b92',
+      'd86046802617b881c874cd45f834fa53477b22bd985d0cf5f3d3111ed7050220');
   });
-  it.each(['row', 'exception'] as const)('keeps uniform %s spacing byte-identical to the base renderer', (spacingScope) => {
+  it.each([
+    ['tbRl', (18.4 - 10) / 2 + 8],
+    ['btLr', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2], // The upright frame has a symmetric line box.
+    ['lrTbV', 18.4 * 0.8], // This direction currently lays out horizontally.
+  ])('keeps the exact-line baseline appropriate for a %s cell', (cellTextDirection, offset) => {
+    const table = geometry({ cellTextDirection });
+    const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
+    if (paragraph.kind !== 'paragraph') throw new Error('Expected cell paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.advancePt).toBeCloseTo(18.4, 8);
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
+  });
+  it.each([
+    ['tbRl', (18.4 - 10) / 2 + 8],
+    ['tbRlV', 18.4 / 2],
+  ])('keeps the %s exact-line baseline when resolving a PAGE field', (cellTextDirection, offset) => {
+    const table = geometry({ cellTextDirection, pageField: true });
+    const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
+    if (paragraph.kind !== 'paragraph') throw new Error('Expected cell paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.placements).toContainEqual(expect.objectContaining({ kind: 'text', text: '1' }));
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
+  });
+  it.each(['row', 'exception'] as const)('pins placement and preserves table geometry with uniform %s spacing', (spacingScope) => {
     expect(geometry({ spacingScope }).flowBounds.heightPt).toBeCloseTo(66.8, 8);
-    // Captured independently for both sources at 5b6d291540f122570b801086a52b43e6718b6fbe.
-    expect(fingerprint([{ spacingScope }])).toBe('4d9ecca017fe8f43c3eb10fb829170a0bc0163f0d60ce335aef70a754fec6d53');
+    expectPlacementFingerprints([{ spacingScope }],
+      'e32b153e1cac2ed3f41ccef9b4b2be0f8acfef8ec350bb929f7d8d8fef3db0a7',
+      '3d6dbf3b9dcd15f644a6fe8881eb5697292db047533b5767168c95d06c253b31');
   });
   it('keeps style-inherited table-level spacing in the measured class', () => {
     expect(geometry({ spacingScope: 'style' })).toEqual(geometry());

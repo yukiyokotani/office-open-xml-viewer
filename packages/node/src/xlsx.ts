@@ -1,3 +1,4 @@
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import type { ParsedWorkbook, Row, Worksheet } from '@silurus/ooxml-xlsx';
 import {
   OoxmlResourceLimitError,
@@ -7,8 +8,6 @@ import {
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   type OoxmlResourceMetricsSession,
   type PullSessionCommand,
   type PullSessionResponse,
@@ -136,6 +135,7 @@ export async function openXlsxWorkbook(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenXlsxWorkbookOptions = {},
 ): Promise<XlsxWorkbookSession> {
+  resolveRegionalFormat(options.regionalFormat);
   const policy = normalizeXlsxWorksheetPolicy(options);
   // Rebind the local parameter to an immutable policy capture so later caller
   // mutation cannot affect this session, while keeping the canonical
@@ -156,6 +156,7 @@ export async function openXlsxWorkbook(
     acquired.usage,
     options.signal,
     acquired.worksheetPolicy,
+    acquired.internalLimitScale,
   );
 }
 
@@ -187,10 +188,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   private emittedRows = 0;
   private released = false;
   private resourceFailure: OoxmlResourceLimitError | undefined;
-  private readonly rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly rawParts: BoundedRawPartCache;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -200,7 +198,9 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     usage: OoxmlResourceUsageSnapshot | undefined,
     private readonly signal?: AbortSignal,
     policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
+    internalLimitScale = 1,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     sessionWorksheetPolicies.set(this, policy);
     this.workbookIndex = freezeRecursively(workbook);
     this.sheetNames = Object.freeze(this.workbookIndex.workbook.sheets.map((sheet) => sheet.name));
@@ -215,11 +215,12 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       () => undefined,
     );
     this.worksheetPullClient = new XlsxWorksheetPullClient({
+      internalLimitScale,
       transport: this.transport,
       sharedStrings: workbook.sharedStrings,
       open: async (sheetIndex, sheetName, identity) => {
         this.pull.reserveOpen(identity);
-        await this.pull.open(sheetIndex, sheetName, identity);
+        await this.pull.open(sheetIndex, sheetName, identity, internalLimitScale);
       },
       onUsage: (nextUsage) => {
         this.lastUsage = nextUsage;

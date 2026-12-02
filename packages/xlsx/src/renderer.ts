@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, classifyCjkFont, classifyFontGeneric, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, classifyCjkFont, classifyFontGeneric, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, officeRequestKey, shapeOfficeRouteKey, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -1878,10 +1878,11 @@ function fitNumberToCell(
   cellW: number,
   reservedW: number,
   measure: (text: string) => number = (text) => ctx.measureText(text).width,
+  regionalFormat?: string,
 ): FormattedCell {
   if (xf.shrinkToFit || xf.textRotation || xf.wrapText) return formatted;
   const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
-  return fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW);
+  return fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
 }
 
 /** How a candidate cell text (a General number shortening) is measured: in
@@ -2109,6 +2110,7 @@ interface TextRunBuffer {
 }
 
 interface RenderContext {
+  regionalFormat: string;
   worksheet: Worksheet;
   styles: Styles;
   cellMap: Map<string, Cell>;
@@ -2466,7 +2468,7 @@ function renderQuadrant(
     mergeBorderTasks.push(() => renderBorder(ctx, preBorder, aCx, aCy, cW, cH, dpr));
 
     if (!cell) continue;
-    const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts));
+    const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
@@ -2495,7 +2497,7 @@ function renderQuadrant(
     // change when the anchor scrolls out of view.
     const iconReserve = cf.iconSet ? Math.max(8, Math.round(Math.min(cW, cH) * 0.55)) + 4 : 0;
     const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX + iconReserve,
-      cellTextMeasure(ctx, fontForDraw, cs, cjkFallback));
+      cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
@@ -2852,7 +2854,7 @@ function renderQuadrant(
       }
 
       if (!cell) continue;
-      const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts));
+      const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
       if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
       textTasks.push(() => {
@@ -2918,6 +2920,7 @@ function renderQuadrant(
         ctx, cell, unfitted, xf,
         alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
         cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
+        rc.regionalFormat,
       );
       const text = formatted.text;
       // The value as it paints: every measurement below and every paint use
@@ -3758,12 +3761,14 @@ function cellCanGrowAutomaticRow(
  * rotation geometry as cell paint. The sheet-default distinction was verified
  * with an Office boundary workbook that varied only sheetFormatPr@customHeight.
  * The function mutates only a viewer/render-owned worksheet projection.
+ * Standalone calls default to the calling realm’s regional format.
  */
 export function applyAutoRowHeights(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
   styles: Styles,
   cjkFallback?: CjkLang,
+  regionalFormat = resolveRegionalFormat(),
 ): boolean {
   if (autoRowHeightState.has(worksheet) || worksheet.isChartSheet) return false;
   if (worksheet.defaultRowHeightCustom === true) {
@@ -3824,7 +3829,7 @@ export function applyAutoRowHeights(
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
         const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
-        const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts));
+        const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
         const text = formatted.text;
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
@@ -4078,6 +4083,7 @@ function virtualizedTextOverflowOverscan(
   mdw: number,
   rtl: boolean,
   cjkFallback?: CjkLang,
+  regionalFormat?: string,
 ): OverflowColumnOverscan {
   let startCol = visibleStartCol;
   let endCol = visibleEndCol;
@@ -4100,7 +4106,7 @@ function virtualizedTextOverflowOverscan(
     // inherits the column style, §18.3.1.13).
     const { font, xf } = resolveXf(styles, effectiveCellStyleIndex(worksheet, cell, col));
     const cf = evaluateCf(cell, row, col, cfContext, styles.dxfs ?? []);
-    const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts));
+    const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
     const text = formatted.text;
     if (
       !text ||
@@ -4239,6 +4245,7 @@ export function renderViewport(
   opts: RenderViewportOptions = {},
   cjkFallback?: CjkLang,
 ): void {
+  const regionalFormat = opts.regionalFormat ?? resolveRegionalFormat();
   bindXlsxOfficeFontRoutes(ctx, worksheet, opts.officeFontRoutes, opts.fontSources, opts.symbolFaces);
   pinXlsxGridGeometry(worksheet, opts.authoritativeMdw);
   const dpr = opts.dpr ?? 1;
@@ -4359,7 +4366,7 @@ export function renderViewport(
     visibleEndCol,
     cs,
     mdw,
-    worksheet.rightToLeft === true, cjkFallback
+    worksheet.rightToLeft === true, cjkFallback, regionalFormat
   );
   // The frozen pane has the same rule on its own fixed band 1..freezeCols:
   // only values to its right can reach it, through leftward or centred spill.
@@ -4380,7 +4387,7 @@ export function renderViewport(
       freezeCols,
       cs,
       mdw,
-      worksheet.rightToLeft === true, cjkFallback
+      worksheet.rightToLeft === true, cjkFallback, regionalFormat
     )
     : { startCol: 1, endCol: 0, anchorKeys: new Set<string>() };
   const renderFrozenColBands = frozenOverflowOverscan.endCol > freezeCols
@@ -4399,6 +4406,7 @@ export function renderViewport(
     - colAxis.offsetOf(overflowOverscan.startCol);
 
   const rc: RenderContext = {
+    regionalFormat,
     worksheet, styles, cellMap, mergeAnchorMap, mergeSkipSet, cfContext,
     colWidths: renderScrollColWidths,
     rowHeights: scrollRowHeights,
@@ -4518,7 +4526,7 @@ export function renderViewport(
     ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
     startRow, startCol, scrollOffsetX, scrollOffsetY,
     scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
-    worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback
+    worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
   );
 
   // ── Anchored slicers (Office 2010+ pivot/table filter buttons) ──
@@ -4828,6 +4836,7 @@ function renderAnchoredDrawings(
   regionMap?: ChartRegionMapRenderer,
   chartEx?: ChartExRenderer,
   cjkFallback?: CjkLang,
+  regionalFormat?: string,
 ): void {
   const drawings: AnchoredDrawing[] = [];
   let fallbackOrder = 0;
@@ -4872,6 +4881,7 @@ function renderAnchoredDrawings(
         threeD,
         regionMap,
         chartEx,
+        regionalFormat,
       );
     }
   }
@@ -5204,23 +5214,25 @@ function drawShape(
   loadedImages?: Map<string, CanvasImageSource | null>,
   cjkFallback?: CjkLang,
   group?: { readonly nativeExtCx: number; readonly nativeExtCy: number },
+  hitStroke?: (lineEnds?: LineEndAnchors) => void,
 ): void {
-  if (usesPathShade(shape.strokeFill)) ctx = trackPaintPath(ctx);
+  if (!hitStroke && usesPathShade(shape.strokeFill)) ctx = trackPaintPath(ctx);
   // Line width and line-end sizes use the same zoomed scale as the geometry
   // (see shapeStrokeScale), so the body stroke and its decorations agree.
   const strokeScale = shapeStrokeScale(cs);
+  const strokePath = hitStroke ?? (() => strokeShapePath(ctx, shape, sw, sh, cs));
   ctx.save();
-  if (shape.rot !== 0 || shape.flipH || shape.flipV) {
+  if (!hitStroke && (shape.rot !== 0 || shape.flipH || shape.flipV)) {
     ctx.translate(sx + sw / 2, sy + sh / 2);
     ctx.rotate((shape.rot * Math.PI) / 180);
     ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
     ctx.translate(-sw / 2, -sh / 2);
-  } else {
+  } else if (!hitStroke) {
     ctx.translate(sx, sy);
   }
 
   if (shape.geom.type === 'custom') {
-    const fill = resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
+    const fill = hitStroke ? null : resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
     const paths = shape.geom.paths.filter(path => path.w > 0 && path.h > 0);
     // ECMA-376 §20.1.8.38 / §20.1.8.57: a custom-geometry line (an
     // `xdr:cxnSp` / `xdr:sp` with `a:custGeom`, or an OpenDocument connector
@@ -5239,7 +5251,7 @@ function drawShape(
       // stroke flag. `fill="none"` leaves the path unfilled and `stroke="0"`
       // unstroked. The lighten/darken modes shade the fill by the amounts
       // measured from PowerPoint's output (shared with the preset engine).
-      if (path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
+      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
         const overlay = pathFillModeOverlay(path.fill);
         if (overlay) {
           ctx.fillStyle = overlay;
@@ -5253,10 +5265,11 @@ function drawShape(
         ctx.beginPath();
         traceTrimmedPath(ctx, sink => appendSpreadsheetCustomPath(sink, path, 0, 0, sw, sh), head, tail);
       }
-      strokeShapePath(ctx, shape, sw, sh, cs);
+      strokePath();
     });
     if (lineEnds && stroke) {
-      drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
+      if (hitStroke) hitStroke(lineEnds);
+      else drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
         { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
         { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
     }
@@ -5267,9 +5280,9 @@ function drawShape(
     // renders with its true outline instead of the old rect fallback. The
     // engine returns false for presets it doesn't carry; only then do we fall
     // back to a plain rectangle.
-    const baseFill = resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
+    const baseFill = hitStroke ? null : resolveSpreadsheetShapeFill(ctx, shape, sw, sh, cs, loadedImages);
     const applyAndStroke = shape.strokeColor && shape.strokeWidth > 0
-      ? () => strokeShapePath(ctx, shape, sw, sh, cs)
+      ? strokePath
       : null;
     // ECMA-376 §20.1.8.38 / §20.1.8.57 `a:headEnd` / `a:tailEnd` on a
     // connector or callout leader (an `xdr:cxnSp`, a line `xdr:sp`, or an
@@ -5284,8 +5297,8 @@ function drawShape(
     // Hatches, staggered picture tiles and translucent pictures are painted,
     // not set as a fill style: the preset engine hands its path to the same
     // painter.
-    const paintFill = shape.fill?.fillType === 'hatch'
-      || (shape.fill?.fillType === 'image' && (shape.fill.shift || shape.fill.alpha !== undefined))
+    const paintFill = !hitStroke && (shape.fill?.fillType === 'hatch'
+      || (shape.fill?.fillType === 'image' && (shape.fill.shift || shape.fill.alpha !== undefined)))
       ? (target: CanvasRenderingContext2D) => fillShape(target, shape, sw, sh, cs, baseFill)
       : undefined;
     const adj = shape.geom.adj ?? [];
@@ -5313,11 +5326,12 @@ function drawShape(
         // gradient / pattern `a:ln` resolves against the leader's own coverage.
         ctx.beginPath();
         if (tracePlannedPresetLeader(ctx, lineEnds, geomName, anchors, 0, 0, sw, sh, adj)) {
-          strokeShapePath(ctx, shape, sw, sh, cs);
+          strokePath();
         }
         // Gradient / pattern decorations continue the leader's brush: the
         // same shade frame, pattern transform and host CTM as strokeShapePath.
-        drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
+        if (hitStroke) hitStroke(anchors);
+        else drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
           { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
           { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
       }
@@ -5325,10 +5339,10 @@ function drawShape(
     if (!drawn) {
       ctx.beginPath();
       ctx.rect(0, 0, sw, sh);
-      fillShape(ctx, shape, sw, sh, cs, baseFill);
-      strokeShapePath(ctx, shape, sw, sh, cs);
+      if (!hitStroke) fillShape(ctx, shape, sw, sh, cs, baseFill);
+      strokePath();
     }
-  } else if (shape.geom.type === 'image') {
+  } else if (!hitStroke && shape.geom.type === 'image') {
     // Image leaf inside a group (e.g. a sun-emoji clip-art nested in the
     // calendar header). The caller pre-decodes every image path seen in
     // `ws.shapeGroups[*].shapes[*].geom` via XlsxWorkbook.renderViewport,
@@ -5365,7 +5379,7 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  if (shape.text) {
+  if (!hitStroke && shape.text) {
     const stacked = shape.text.vert === 'wordArtVert' || shape.text.vert === 'wordArtVertRtl';
     if (stacked && (shape.flipH || shape.flipV)) {
       // Issue #1668 Excel controls: WordArt stays readable under flipH;
@@ -5383,6 +5397,34 @@ function drawShape(
     }
   }
   ctx.restore();
+}
+
+/** Hit the solid leader and its decorations with two extra logical pixels per side. */
+export function hitSpreadsheetShapeStroke(
+  ctx: CanvasRenderingContext2D, shape: ShapeInfo,
+  width: number, height: number, scale: number, x: number, y: number,
+): boolean {
+  if (!(width >= 0 && height >= 0 && (width > 0 || height > 0))) return false;
+  const stroke = shapeStroke(shape);
+  if (!stroke) return false;
+  const tolerance = 2;
+  const strokeScale = shapeStrokeScale(scale);
+  applyStroke(ctx, stroke, strokeScale);
+  ctx.setLineDash([]);
+  ctx.lineWidth += 2 * tolerance;
+  const hitsEnd = (tip: LineEndAnchors['start'], end: Stroke['headEnd']): boolean => {
+    if (!tip || !end) return false;
+    const extent = lineEndPaintExtent(end, stroke, strokeScale, EMU_PER_PT);
+    return extent > 0 && Math.hypot(x - tip.x, y - tip.y) <= extent + tolerance;
+  };
+  let hit = false;
+  drawShape(ctx, shape, 0, 0, width, height, scale, undefined, undefined, undefined, lineEnds => {
+    hit ||= lineEnds
+      ? hitsEnd(lineEnds.start, stroke.headEnd) || hitsEnd(lineEnds.end, stroke.tailEnd)
+      : ctx.isPointInStroke(x, y);
+  });
+  ctx.beginPath();
+  return hit;
 }
 
 /**
@@ -6725,6 +6767,7 @@ function renderCharts(
   threeD?: ChartThreeDRenderer,
   regionMap?: ChartRegionMapRenderer,
   chartEx?: ChartExRenderer,
+  regionalFormat?: string,
 ): void {
   if (scrollAreaW <= 0 || scrollAreaH <= 0) return;
 
@@ -6783,6 +6826,7 @@ function renderCharts(
       regionMap,
       loadedImages ? chartImageFillStoreLookup(loadedImages) : undefined,
       chartEx,
+      regionalFormat,
       // Excel PDF controls at 75/100/200% view zoom and two scroll positions
       // retain the same page-grid tile matrix. Moving the chart 5 pt moves its
       // fill rectangle but leaves that matrix fixed. Keep the chart pattern on

@@ -160,8 +160,222 @@ describe('header/footer text frames (§17.3.1.11)', () => {
     expect(exclusions.length).toBeLessThanOrEqual(1);
   });
 
-  it('keeps page-anchored story frames in ordinary flow', () => {
-    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', y: 5 })), paragraph('')]).footer);
+  it('places a page-anchored header frame on the page without moving the header flow', () => {
+    // Header flow starts at headerDistance 10; the frame is at page y 5.
+    const layers = layout([], [paragraph('77', frame({ vAnchor: 'page', y: 5, xAlign: 'left' })), paragraph('abc')]);
+    const nodes = paragraphs(layers.header);
+    const framed = nodes.find((node) => textOf(node) === '77')!;
+    const anchor = nodes.find((node) => textOf(node) === 'abc')!;
+    expect(framed.ordinaryFlow).toBe(false);
+    expect(framed.flowBounds.xPt).toBeCloseTo(20);
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    // The anchor keeps the header's flow top and wraps beside the frame,
+    // which covers page y 5..15 on its first line (10..20).
+    expect(anchor.flowBounds.yPt).toBeCloseTo(10);
+    const text = anchor.lines[0]!.placements.find((placement) => placement.kind === 'text')!;
+    expect(text.bounds.xPt).toBeGreaterThanOrEqual(40 - 1e-6);
+    // The frame adds no story advance: the body keeps its top margin.
+    const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;
+    expect(body.flowBounds.yPt).toBeCloseTo(20);
+  });
+
+  it('keeps a header table pushed below a page-anchored frame on the page', () => {
+    // The frame covers page y 5..15 across the band; the table cannot sit
+    // beside it, so it starts below it while the band stays at headerDistance.
+    const shared = frame({ vAnchor: 'page', y: 5, xAlign: 'right', w: 60 });
+    const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+    const cell = (text: string) => ({
+      content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+      background: null, vAlign: 'top', widthPt: 80,
+    });
+    const table = {
+      type: 'table', colWidths: [80, 80],
+      rows: [{ cells: [cell('c1'), cell('c2')], rowHeight: null, rowHeightRule: 'auto', isHeader: false }],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const layers = layout([], [paragraph('77', shared), table]);
+    const framed = paragraphs(layers.header).find((node) => textOf(node) === '77')!;
+    expect(framed.flowBounds.yPt).toBeCloseTo(5);
+    const placed = layers.header.find((node) => node.kind === 'table')!;
+    expect(placed.flowBounds.yPt).toBeGreaterThanOrEqual(15 - 1e-6);
+  });
+
+  it('places a margin-anchored header frame from the top margin', () => {
+    const nodes = paragraphs(layout([], [paragraph('77', frame({ vAnchor: 'margin', y: 3 })), paragraph('')]).header);
+    // Margin band top = marginTop 20.
+    expect(nodes.find((node) => textOf(node) === '77')!.flowBounds.yPt).toBeCloseTo(23);
+  });
+
+  // WORD_FOOTER_PAGE_FRAME_FIXED_BAND. Footer edge 130; the one-line anchor
+  // sits at 120..130 when nothing displaces it.
+  const footerFrame = (over: Partial<FramePr>, anchor = 'ab') => {
+    const nodes = paragraphs(layout([paragraph('12', frame({ xAlign: 'left', ...over })), paragraph(anchor)]).footer);
+    return {
+      framed: nodes.find((node) => textOf(node) === '12')!,
+      anchor: nodes.find((node) => textOf(node) === anchor)!,
+    };
+  };
+
+  it('places page- and margin-anchored footer frames on the page', () => {
+    const page = footerFrame({ vAnchor: 'page', y: 100 });
+    expect(page.framed.ordinaryFlow).toBe(false);
+    expect(page.framed.flowBounds.yPt).toBeCloseTo(100);
+    expect(page.anchor.flowBounds.yPt).toBeCloseTo(120);
+    // Margin band top = marginTop 20.
+    expect(footerFrame({ vAnchor: 'margin', y: 3 }).framed.flowBounds.yPt).toBeCloseTo(23);
+  });
+
+  it('pushes footer text a notBeside frame covers below it without moving the band', () => {
+    for (const y of [112, 115, 118, 120, 121, 125]) {
+      const { framed, anchor } = footerFrame({ vAnchor: 'page', y, wrap: 'notBeside' });
+      expect(framed.flowBounds.yPt).toBeCloseTo(y);
+      // The band is the unwrapped footer's: the anchor line moves to the
+      // frame bottom (one 10pt line below the frame's) and may extend below
+      // the footer edge.
+      const top = (node: typeof anchor) =>
+        node.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt;
+      expect(top(anchor)).toBeCloseTo(top(framed) + 10);
+    }
+  });
+
+  it('keeps footer text beside an around frame and under a none frame', () => {
+    for (const wrap of ['around', 'none'] as const) {
+      for (const y of [115, 120]) {
+        const { anchor } = footerFrame({ vAnchor: 'page', y, wrap });
+        const top = anchor.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt;
+        const free = footerFrame({ vAnchor: 'page', y: 60, wrap }).anchor;
+        expect(top).toBeCloseTo(free.lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.yPt);
+      }
+    }
+  });
+
+  it('lets a margin-anchored footer frame extend into the bottom margin', () => {
+    // Margin box 20..120; the frame at 20 + 103 ends at 133, inside the page.
+    expect(footerFrame({ vAnchor: 'margin', y: 103 }).framed.flowBounds.yPt).toBeCloseTo(123);
+  });
+
+  it('keeps the body reserve of a footer whose frame pushes its text', () => {
+    const layers = layout([paragraph('12', frame({ vAnchor: 'page', y: 112, wrap: 'notBeside' })), paragraph('')]);
+    const body = paragraphs(layers.body).find((node) => textOf(node) === 'body')!;
+    expect(body.flowBounds.yPt).toBeCloseTo(20);
+  });
+
+  it('keeps page-anchored drop caps of a story in ordinary flow', () => {
+    const footer = paragraphs(layout([paragraph('12', frame({ vAnchor: 'page', dropCap: 'drop' })), paragraph('x')]).footer);
     expect(footer.find((node) => textOf(node) === '12')!.ordinaryFlow).toBe(true);
+  });
+});
+
+describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
+  // The footer story keeps its physical page (140pt, margins 20) although its
+  // flow is unbounded, so a yAlign frame resolves exactly as in a header.
+  it.each([
+    ['page', 'bottom', 130],
+    ['page', 'center', 65],
+    ['margin', 'bottom', 110],
+  ] as const)('places a %s-anchored yAlign=%s frame at %dpt', (vAnchor, yAlign, yPt) => {
+    const framed = (nodes: readonly PaintNode[]) =>
+      paragraphs(nodes).find((node) => textOf(node) === '12')!.flowBounds.yPt;
+    const make = () => [paragraph('12', frame({ vAnchor, yAlign, xAlign: 'left' })), paragraph('ab')];
+    expect(framed(layout(make()).footer)).toBeCloseTo(yPt);
+    expect(framed(layout([], make()).header)).toBeCloseTo(yPt);
+  });
+});
+
+// ECMA-376 §17.10 sets no limit on a header or footer's extent (#2436). Page
+// 140pt, margins 20, distances 10, 10pt lines: the body area is 20..120 and
+// a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
+// same cases at A4 size.
+describe('headers and footers taller than the body area', () => {
+  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), spaceAfter }) as BodyElement);
+    const story = (body: BodyElement[]) => body.length ? { body } : null;
+    const model: DocxDocumentModel = {
+      body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
+      section,
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  const bodyTops = (pages: ReturnType<typeof pagesWith>) =>
+    pages.map((page) => paragraphs(page.layers.body).map((node) => [textOf(node), node.flowBounds.yPt]));
+
+  it('places one body line per page at the header bottom when the header fills the body area', () => {
+    // 11 lines end at 120, the body bottom; 12 lines end below it.
+    for (const [lines, top] of [[11, 120], [12, 130]] as const) {
+      expect(bodyTops(pagesWith(lines, 0))).toEqual([[['b1', top]], [['b2', top]], [['b3', top]]]);
+    }
+  });
+
+  it('puts the body below a header taller than the page and shows only the lines within 40% of the page height', () => {
+    const pages = pagesWith(20, 0);
+    expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+    // 40% of 140pt is 56pt: five 10pt lines (50pt) fit, a sixth does not.
+    const header = paragraphs(pages[0]!.layers.header);
+    expect(header.map(textOf)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(50);
+  });
+
+  it('shows the first lines of a tall footer within 40% of the page height, ending at the footer distance', () => {
+    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(80);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
+  });
+
+  // Word (word-header-footer-displayed-extent): a line is shown when its line
+  // box ends within the extent, whatever its space after; the footer is placed
+  // by its last shown paragraph with that space after.
+  it('judges a line without its space after and places the footer by the space after it keeps', () => {
+    // 10pt lines, 4pt after: line k ends at 14(k-1) + 10, so four fit 56pt.
+    const footer = paragraphs(pagesWith(0, 20, 4)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4']);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10 - 42);
+    const header = paragraphs(pagesWith(4, 0, 30)[0]!.layers.header);
+    // 30pt after: lines end at 10, 50 and 90 from the story top, so two fit.
+    expect(header.map(textOf)).toEqual(['h1', 'h2']);
+  });
+
+  it('ends a cut footer at its last kept line when an earlier contextual space after is suppressed', () => {
+    // LEAD (10pt) has 60pt after, suppressed by contextualSpacing before the
+    // same-style LONG; LONG wraps to 10pt lines. The 56pt extent keeps LEAD
+    // and LONG's lines ending at 20..50, and the last kept line ends at 130.
+    const styled = (text: string, spaceAfter: number) => ({
+      ...paragraph(text), styleId: 'S', contextualSpacing: true, spaceAfter,
+    }) as BodyElement;
+    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)]).footer);
+    const last = footer.at(-1)!;
+    const lastLine = last.kind === 'paragraph' ? last.lines.at(-1)!.bounds : last.flowBounds;
+    expect(footer).toHaveLength(2);
+    expect(lastLine.yPt + lastLine.heightPt).toBeCloseTo(130);
+  });
+
+  it('keeps a footer whose only line is taller than the extent intact, with its space after', () => {
+    // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
+    // and the footer ends with its space after at the footer distance.
+    const tall = { ...paragraph(''), runs: [textRun('T', 80)], defaultFontSize: 80, spaceAfter: 10 } as BodyElement;
+    const footer = paragraphs(layout([tall]).footer);
+    expect(footer.map(textOf)).toEqual(['T']);
+    expect(footer[0]!.advancePt).toBeCloseTo(footer[0]!.flowBounds.heightPt + 10);
+    expect(footer[0]!.flowBounds.yPt + footer[0]!.advancePt).toBeCloseTo(130);
+  });
+
+  it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
+    for (const lines of [13, 20]) {
+      expect(bodyTops(pagesWith(0, lines))).toEqual([[['b1', 20]], [['b2', 20]], [['b3', 20]]]);
+    }
+  });
+
+  it('puts the body at the header bottom when the header and footer together cover the body area', () => {
+    // Header ends at 80, the footer starts at 60.
+    expect(bodyTops(pagesWith(7, 7))).toEqual([[['b1', 80]], [['b2', 80]], [['b3', 80]]]);
   });
 });

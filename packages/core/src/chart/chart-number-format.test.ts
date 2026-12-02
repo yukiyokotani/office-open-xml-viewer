@@ -272,8 +272,8 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
     try {
       return {
         // No code: the raw string, whose `.` is localized for a numeric list only.
-        numericRaw: formatCategoryLabel('1.2', null, false, null, true),
-        textRaw: formatCategoryLabel('1.2', null),
+        numericRaw: formatCategoryLabel('1.500', null, false, null, true),
+        textRaw: formatCategoryLabel('1.500', null, false, null, false),
         unknownRaw: formatCategoryLabel('1.2', null, false, null, undefined),
         // Not a number, or nothing to repaint.
         numericListText: formatCategoryLabel('v1.2', null, false, null, true),
@@ -290,35 +290,15 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
 
   it('fr-FR', () => {
     expect(labels('fr-FR')).toEqual({
-      numericRaw: '1,2', textRaw: '1.2', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
+      numericRaw: '1,500', textRaw: '1.500', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
       numericCode: '1,20', textCode: '1,20',
     });
   });
 
   it('en-US is unchanged whatever the provenance', () => {
     expect(labels('en-US')).toEqual({
-      numericRaw: '1.2', textRaw: '1.2', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
+      numericRaw: '1.500', textRaw: '1.500', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
       numericCode: '1.20', textCode: '1.20',
     });
-  });
-});
-
-// Intentional difference from pre-#2346 worker output: main-mode parity. A
-// worker realm's own navigator (en-US here) is not the page's locale; the
-// worker paints what the main thread (fr-FR) paints for the same page.
-describe('built-in short dates: worker mode paints what main mode paints', () => {
-  it('uses the main-thread locale a worker adopted, not the worker realm\'s navigator (main-mode parity)', async () => {
-    vi.resetModules();
-    vi.stubGlobal('navigator', { language: 'en-US' });
-    try {
-      const { adoptHostLocale } = await import('../number-symbols');
-      const { formatLocalizedExcelShortDate } = await import('./chart-number-format');
-      expect(formatLocalizedExcelShortDate(45_659, false)).toBe('1/2/2025');
-      adoptHostLocale('fr-FR');
-      expect(formatLocalizedExcelShortDate(45_659, false)).toBe('02/01/2025');
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
   });
 });

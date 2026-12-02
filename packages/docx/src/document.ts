@@ -3,7 +3,7 @@ import { measureServedFaceLines, prepareServedFaceLines } from './served-face-li
 import { documentRoutedFontFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
 import type { DocxDiagnostic } from './types.js';
-import { hostLocale, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
@@ -34,8 +34,6 @@ import {
 import {
   deserializeWorkerError,
   disposeRejectedLoad,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   normalizeLoadResourceOptions,
   OOXML_RESOURCE_METRICS_PROBE_TIMEOUT_MS,
   OoxmlResourceMetricsSession,
@@ -85,6 +83,7 @@ import {
   type ReviewProjectionIndex,
 } from './layout/text-index.js';
 import {
+  collectSelectedDocxElementContexts,
   hitTestSelectedDocxElementContext,
   type DocxElementContextOptions,
 } from './element-context.js';
@@ -131,7 +130,7 @@ import { docxPartFailureLog, type DocxPartFailure } from './part-failures.js';
 
 /** Options for {@link DocxDocument.load}. Extends the shared load-options type
  *  from `@silurus/ooxml-core` (`fonts`, `resourceLimits`, and the deprecated
- *  `useGoogleFonts` / `maxZipEntryBytes` aliases) with the opt-in math engine.
+ *  `maxZipEntryBytes` alias) with the opt-in math engine.
  *  Font acquisition stays inside the document/browser paths: ordinary loading
  *  must not require an application font catalog or device-font permission.
  *  Embedded fonts and the optional application font sources remain supported. */
@@ -436,6 +435,7 @@ export class DocxDocument {
   }
 
   private _metrics: OoxmlResourceMetricsSession | null = null;
+  private _regionalFormat = 'en-US';
   private _cjkFallback: CjkLang = 'jp';
   private _allowFootnoteContinuation = false;
   private _document: DocxDocumentModel | null = null;
@@ -487,10 +487,7 @@ export class DocxDocument {
   private _tiff: import('@silurus/ooxml-core').TiffRenderer | undefined;
   private _worker: Worker;
   private _bridge: WorkerBridge<WorkerResponse | RenderWorkerResponse>;
-  private readonly _rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly _rawParts: BoundedRawPartCache;
   /** Embedded `FontFace` objects this document registered into `document.fonts`
    *  (main mode only — in worker mode the worker owns them and terminates with
    *  its own FontFaceSet). Released in {@link destroy} so they do not leak into
@@ -530,7 +527,9 @@ export class DocxDocument {
     mode: 'main' | 'worker',
     defaultCurrentDateMs: number,
     wasmUrlOverride?: string | URL,
+    internalLimitScale = 1,
   ) {
+    this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this._worker = worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
@@ -574,10 +573,12 @@ export class DocxDocument {
 
   static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<DocxDocument> {
     const control = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
-    // Before anything else reads the options: `useGoogleFonts` becomes
-    // `fonts: [googleFonts()]` (deprecated alias, warned once per realm) and
-    // `fonts` is validated. Nothing below reads `useGoogleFonts`.
-    opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {});
+    // Before anything else reads the options: the removed `useGoogleFonts` is
+    // dropped (warned once per realm) and `fonts` is validated. Nothing below
+    // reads `useGoogleFonts`.
+    opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
+      regionalFormat: resolveRegionalFormat(opts.regionalFormat),
+    });
     const signal = control?.signal;
     const checkAbort = () => {
       if (signal?.aborted) throw new PaginationAbortError();
@@ -643,11 +644,12 @@ export class DocxDocument {
       doc.destroy();
     };
     try {
-      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl);
+      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
+      doc._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       // Library default: continuation unless the caller passes exactly false
       // (LoadOptions.allowFootnoteContinuation). The normalized boolean then
       // reaches main, sliced and worker layout explicitly.
@@ -752,6 +754,7 @@ export class DocxDocument {
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
+          resourceOptions.policy.internalLimitScale,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
@@ -788,6 +791,7 @@ export class DocxDocument {
         const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
         const serviceOptions = {
+          internalLimitScale: resourceOptions.policy.internalLimitScale,
           allowFootnoteContinuation: doc._allowFootnoteContinuation,
           fontMetrics: embeddedMetrics,
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
@@ -1180,8 +1184,8 @@ export class DocxDocument {
       (id) => {
         this._parseRequestId = id;
         return this._mode === 'worker'
-          ? ({ type: 'parse', id, data: buffer, resourcePolicy, ...(fonts ? { fonts } : {}), allowFootnoteContinuation: this._allowFootnoteContinuation, cjkFallback: this._cjkFallback, hostLocale: hostLocale(), defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
-          : ({ type: 'parse', id, data: buffer, resourcePolicy } satisfies WorkerRequest);
+          ? ({ type: 'parse', id, data: buffer, resourcePolicy, ...(fonts ? { fonts } : {}), allowFootnoteContinuation: this._allowFootnoteContinuation, cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
+          : ({ type: 'parse', id, data: buffer, resourcePolicy, regionalFormat: this._regionalFormat } satisfies WorkerRequest);
       },
       [buffer],
       { timeoutMs },
@@ -1196,7 +1200,7 @@ export class DocxDocument {
         const adapted = await materializeDocumentPullAdapterSession(
           this._bridge.transport(isDocumentPullResponse),
           res,
-          { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+          { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
         );
         this._source = adapted.source;
         this._document = adapted.document;
@@ -1211,7 +1215,7 @@ export class DocxDocument {
       const adapted = await materializeDocumentPullAdapterSession(
         this._bridge.transport(isDocumentPullResponse),
         identity,
-        { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+        { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
       );
       this._source = adapted.source;
       this._document = adapted.document;
@@ -1528,7 +1532,7 @@ export class DocxDocument {
           ...(fonts ? { fonts } : {}),
           allowFootnoteContinuation: this._allowFootnoteContinuation,
           cjkFallback: this._cjkFallback,
-          hostLocale: hostLocale(),
+          regionalFormat: this._regionalFormat,
           defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs,
           ...this._parseViewFields(),
           renderers,
@@ -1560,7 +1564,7 @@ export class DocxDocument {
           const adapted = await materializeDocumentPullAdapterSession(
             this._bridge.transport(isDocumentPullResponse),
             res,
-            { timeoutMs, onUsage, lifetime: () => this._lifetimeSignal() },
+            { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
           );
           this._source = adapted.source;
           this._document = adapted.document;
@@ -2216,6 +2220,12 @@ export class DocxDocument {
       );
     }
     if (!this._source) throw new Error('Document not loaded');
+    // The retained services measured in this document's realm, with the
+    // faces registered there (embedded, local, route sentinels) and the run
+    // languages admitted for them. A caller canvas owned by another document
+    // (an iframe) paints with that document's font set, which this contract
+    // has never covered for registered faces either; a canvas of this
+    // realm (or an OffscreenCanvas) paints exactly what was measured.
     return renderLayoutSourceToCanvas(this._source, target, pageIndex, {
       ...this._withActiveView(opts),
       onDiagnostic: diagnostic => recordResourceDiagnostics(this, [diagnostic]),
@@ -2228,6 +2238,7 @@ export class DocxDocument {
       threeD: this._threeD,
       regionMap: this._regionMap,
       chartEx: this._chartEx,
+      regionalFormat: this._regionalFormat,
       tiff: this._tiff,
       chartFontSubstitutions: this._chartFontSubstitutions,
     });
@@ -2385,6 +2396,63 @@ export class DocxDocument {
       pageIndex,
       { includeResolved },
     );
+  }
+
+  /**
+   * Enumerate every rendered picture, chart and shape of a page, including
+   * inline resources, in paint order (back to front), with one detached,
+   * structured-cloneable context per occurrence: overlapping and fully
+   * covered occurrences are all listed. No painting is needed. Each context
+   * is the one {@link DocxDocument.getElementContextAt} returns for that
+   * occurrence (same `elementIndex`, `bounds`, `source` and text bounding),
+   * except that `point` is the centre of `bounds` in physical page points.
+   * `bounds` is the axis-aligned extent of the drawing's ink, or of an
+   * inline picture's visible outline (turned as painted and clipped to its
+   * line); enclosing text-box or cell clips are not applied. A picture its
+   * line clips away entirely paints nothing and is not listed. An anchored
+   * DrawingML group is one drawing and so one context at the group's bounds,
+   * as getElementContextAt reports it, and its members are not listed
+   * separately. That context's `elementType` is `chart` when the group
+   * draws a chart, else `shape` when it draws shape geometry or text, else
+   * `image`. Only an `image` context carries a `mimeType` (its first
+   * picture's). The pictures of an inline group are separate `image`
+   * contexts.
+   *
+   * Options and their defaults are those of getElementContextAt: the active
+   * layout view unless `currentDate` / `showTrackedChanges` override it, and
+   * `maxTextCharacters` per context. Pass a small `maxTextCharacters` when only
+   * geometry is needed, as the text of every chart and shape is returned.
+   * Main-thread and worker modes return identical results.
+   *
+   * Naming contract across formats: `collect<Unit>Elements(unitIndex,
+   * options)` returns that format's own element context type, in paint order
+   * (here `DocxElementContext`; `PptxPresentation.collectSlideElements`
+   * returns `PptxElementContext`). `XlsxWorkbook.collectSheetElements` is a
+   * follow-up: it needs drawing bounds in sheet space.
+   */
+  async collectPageElements(
+    pageIndex: number,
+    opts: DocxElementContextOptions = {},
+  ): Promise<DocxElementContext[]> {
+    // Explicit fields only, as in getElementContextAt (#1974).
+    const viewOpts = this._withActiveView({
+      ...(opts.maxTextCharacters === undefined ? {} : { maxTextCharacters: opts.maxTextCharacters }),
+      ...(opts.currentDate === undefined ? {} : { currentDate: opts.currentDate }),
+      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }),
+    });
+    if (this._mode === 'worker') {
+      const res = await this._bridge.request(
+        (id) => ({ type: 'collectElements', id, pageIndex, opts: viewOpts }) satisfies RenderWorkerRequest,
+      );
+      return (res as Extract<RenderWorkerResponse, { type: 'elementsCollected' }>).contexts;
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    const services = runtime.services;
+    if (!services) throw new Error('Document layout services are not initialized');
+    return collectSelectedDocxElementContexts(services, pageIndex, {
+      ...viewOpts,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+    });
   }
 
   /**

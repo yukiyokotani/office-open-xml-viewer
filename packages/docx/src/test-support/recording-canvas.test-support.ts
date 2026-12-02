@@ -21,6 +21,9 @@ export interface FillCall {
 export function makeRecordingCanvas(options: Readonly<{
   followingGlyphLeftInsetPx?: number;
   closingPunctuationPairKerningPx?: number;
+  // Right ink edge of the full stop's selected glyph. Inside its cell it
+  // leaves a trailing sidebearing that punctuation compression may remove.
+  fullStopInkRightPx?: number;
   spaceAdvancePx?: number;
   contextualShaping?: boolean;
   advanceFactor?: number;
@@ -65,7 +68,8 @@ export function makeRecordingCanvas(options: Readonly<{
         // The punctuation fixture exposes a selected-glyph right ink edge at
         // half its full-width cell. Other text fills its complete advance.
         actualBoundingBoxRight:
-          [...s].length === 1 && /[、．：しない）]/u.test(s) ? p / 2 : w,
+          s === '。' && options.fullStopInkRightPx !== undefined ? options.fullStopInkRightPx
+            : [...s].length === 1 && /[、．：しない）]/u.test(s) ? p / 2 : w,
         fontBoundingBoxAscent: p * 0.8,
         fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8,

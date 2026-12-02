@@ -1,5 +1,5 @@
 import { formatChartValLabel, joinLabelText, labelSourceText } from './chart-number-format.js';
-import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
+import type { ChartFormatSections, ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 
 export interface EffectiveDataLabelTextOptions {
   customText?: string | null;
@@ -19,13 +19,13 @@ export interface EffectiveDataLabelTextOptions {
   percentRatio?: number;
   bubbleSize?: number;
   formatCode?: string | null;
-  /** Section divisors of `formatCode` (an OpenDocument display factor), for
-   *  the value and bubble-size text; the percentage has its own format. */
-  formatDivisors?: readonly number[] | null;
+  /** Section metadata for value and bubble-size text. */
+  formatSections?: ChartFormatSections;
   percentFormatCode?: string | null;
-  /** Section divisors of `percentFormatCode`. */
-  percentFormatDivisors?: readonly number[] | null;
+  /** Section metadata for percentage text. */
+  percentFormatSections?: ChartFormatSections;
   date1904?: boolean;
+  regionalFormat?: string;
   separator?: string | null;
   defaultSeparator?: string;
 }
@@ -50,7 +50,8 @@ export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions):
       : 1;
     parts.push(formatChartValLabel(
       options.sourceValue / divisor, options.formatCode ?? null, options.date1904,
-      options.formatDivisors,
+      options.formatSections,
+      options.regionalFormat,
     ));
   }
   if (options.showPercent && options.percentRatio != null) {
@@ -58,13 +59,15 @@ export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions):
       options.percentRatio,
       options.percentFormatCode ?? options.formatCode ?? '0%',
       options.date1904,
-      options.percentFormatCode != null ? options.percentFormatDivisors : null,
+      options.percentFormatCode != null ? options.percentFormatSections : null,
+      options.regionalFormat,
     ));
   }
   if (options.showBubbleSize && options.bubbleSize != null) {
     parts.push(formatChartValLabel(
       options.bubbleSize, options.formatCode ?? null, options.date1904,
-      options.formatDivisors,
+      options.formatSections,
+      options.regionalFormat,
     ));
   }
   const separator = options.separator ?? options.defaultSeparator ?? ' ';

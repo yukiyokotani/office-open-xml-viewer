@@ -219,6 +219,48 @@ describe('paintTableLayout', () => {
     expect(operations.at(-1)).toBe('restore');
   });
 
+  it('paints a page-end fragment\'s borders under the border clip and its content under the content clip', async () => {
+    const stack: unknown[][] = [[]];
+    let pending: unknown = null;
+    const seen: Array<[string, unknown]> = [];
+    const ctx = {
+      globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1,
+      font: '', textAlign: 'left' as CanvasTextAlign,
+      textBaseline: 'alphabetic' as CanvasTextBaseline,
+      direction: 'ltr' as CanvasDirection, letterSpacing: '0px',
+      fontKerning: 'auto' as CanvasFontKerning,
+      save() { stack.push([...stack.at(-1)!]); }, restore() { stack.pop(); },
+      beginPath() {},
+      rect(x: number, y: number, w: number, h: number) { pending = [x, y, w, h]; },
+      clip() { stack.at(-1)!.push(pending); },
+      translate() {}, rotate() {}, scale() {}, strokeRect() {},
+      fillRect() { seen.push(['fill', stack.at(-1)!.at(-1)]); },
+      setLineDash() {}, moveTo() {}, lineTo() {}, fill() {}, drawImage() {},
+      stroke() { seen.push(['stroke', stack.at(-1)!.at(-1)]); },
+      fillText() {},
+    } as unknown as PaintCanvas2D;
+    const node = tableLayout();
+    const fragment = {
+      ...node,
+      clipBounds: { xPt: 10, yPt: 20, widthPt: 80, heightPt: 8 },
+      borderClipBounds: { xPt: 9, yPt: 20, widthPt: 82, heightPt: 8 },
+    };
+    const { paintTableLayout } = await import('./canvas-table.js');
+
+    paintTableLayout(fragment, { ctx, scale: 1, dpr: 1, resources });
+
+    expect(seen.filter(([op]) => op === 'fill').map(([, clip]) => clip))
+      .toContainEqual([10, 20, 80, 8]);
+    expect(seen.filter(([op]) => op === 'fill').every(([, clip]) => (
+      JSON.stringify(clip) === JSON.stringify([10, 20, 80, 8])
+    ))).toBe(true);
+    const strokes = seen.filter(([op]) => op === 'stroke');
+    expect(strokes.length).toBeGreaterThan(0);
+    expect(strokes.every(([, clip]) => (
+      JSON.stringify(clip) === JSON.stringify([9, 20, 82, 8])
+    ))).toBe(true);
+  });
+
   it('projects an exact-cell clip without scale-dependent geometry expansion', async () => {
     const operations: unknown[] = [];
     const ctx = {

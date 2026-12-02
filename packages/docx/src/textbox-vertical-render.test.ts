@@ -18,10 +18,11 @@ afterEach(() => vi.restoreAllMocks());
 import {
   acquireAndPaintShapeTextBox,
   acquireShapeTextBoxForTest,
+  shapeAcquisitionState,
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
-import type { DocumentLayout } from './layout/types.js';
+import type { DocumentLayout, TextBoxLayout } from './layout/types.js';
 import type { ShapeRun, ShapeText, ShapeTextRun } from './types';
 
 // ECMA-376 §20.1.10.83 ST_TextVerticalType — a DrawingML text-box body direction
@@ -267,6 +268,90 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(lat, 'Latin glyph drawn').toBeDefined();
     expect(NEAR(norm(cjk!.angleDeg), 0), `CJK @${cjk!.angleDeg}`).toBe(true);
     expect(NEAR(norm(lat!.angleDeg), 90), `Latin @${lat!.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert: punctuation and brackets take the vertical-section glyph plan', () => {
+    // ECMA-376 §20.1.10.83 eaVert sets East Asian text as a tbRl section does
+    // (§17.18.93): the same UAX #50 / vert routing chooses each glyph form.
+    // The mock canvas proves no `vert` feature, so the routing falls back to
+    // the Unicode vertical presentation forms.
+    const { ctx, glyphs } = makeMatrixCtx();
+    acquireAndPaintShapeTextBox(richTextbox([run('「経、。」（経）')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    const drawn = glyphs.map((g) => g.text).join('');
+    for (const form of ['\uFE41', '\uFE11', '\uFE12', '\uFE42', '\uFE35', '\uFE36']) {
+      expect(drawn, `vertical form U+${form.codePointAt(0)!.toString(16)}`).toContain(form);
+    }
+    for (const horizontal of ['、', '。', '「', '」', '（', '）']) expect(drawn).not.toContain(horizontal);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert: a grapheme cluster stays one upright glyph with its base (UAX #50 §3.2.1)', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const dakuten = '\u304B\u3099';
+    const ivs = '\u845B\u{E0100}';
+    acquireAndPaintShapeTextBox(richTextbox([run(dakuten + ivs)], 'eaVert'), 0, 0, 200, 100, ctx, 1, {});
+    expect(glyphs.map((g) => g.text)).toEqual([dakuten, ivs]);
+    for (const g of glyphs) expect(NEAR(norm(g.angleDeg), 0), `${g.text}@${g.angleDeg}`).toBe(true);
+  });
+
+  it('eaVert on a snapToChars grid keeps each planned glyph in its own cell', () => {
+    const { ctx, glyphs } = makeMatrixCtx();
+    const state = {
+      ...shapeAcquisitionState(ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    acquireAndPaintShapeTextBox(richTextbox([run('「文」')], 'eaVert'), 0, 0, 200, 100, ctx, 1, {}, new Map(), state);
+    expect(glyphs.map((g) => g.text)).toEqual(['\uFE41', '文', '\uFE42']);
+    // 14pt cells (10pt + 4pt): each 10pt glyph is centred in its own cell, so
+    // successive upright glyphs sit one pitch apart down the column.
+    expect(glyphs[1]!.devY - glyphs[0]!.devY).toBeCloseTo(14, 6);
+    expect(glyphs[2]!.devY - glyphs[1]!.devY).toBeCloseTo(14, 6);
+  });
+
+  it('eaVert on a snapToChars grid keeps the fitter\'s cells for an ink-grown glyph', () => {
+    // A vo=Tr long-vowel mark whose 21pt ink outgrows its 10pt advance takes
+    // two 14pt cells in the fitter (§17.6.5); paint and hit testing keep them.
+    const recording = makeMatrixCtx();
+    const measure = recording.ctx.measureText.bind(recording.ctx);
+    recording.ctx.measureText = ((text: string) => {
+      const metrics = measure(text);
+      return text === '\u30FC'
+        ? { ...metrics, actualBoundingBoxLeft: 10.5, actualBoundingBoxRight: 10.5 } as TextMetrics
+        : metrics;
+    }) as typeof recording.ctx.measureText;
+    const state = {
+      ...shapeAcquisitionState(recording.ctx, {}),
+      sectionLayout: { grid: { kind: 'snapToChars', linePitchPt: 18, charSpacePt: 4 } },
+      layoutSettings: { normalStyleFontSizePt: 10 },
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[9];
+    const shape = richTextbox([run('\u6587\u30FC\u6587')], 'eaVert');
+    const box = acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, recording.ctx, 1, {}, state)!;
+    const [paragraph] = box.story.blocks;
+    if (paragraph?.kind !== 'paragraph') throw new Error('Expected text box paragraph');
+    const placement = paragraph.lines[0]!.placements.find((p) => p.kind === 'text');
+    if (placement?.kind !== 'text') throw new Error('Expected text placement');
+    expect(placement.clusters.map((c) => c.advancePt)).toEqual([14, 28, 14]);
+    acquireAndPaintShapeTextBox(shape, 0, 0, 200, 100, recording.ctx, 1, {}, new Map(), state);
+    const outer = recording.glyphs.filter((g) => g.text === '\u6587');
+    expect(outer[1]!.devY - outer[0]!.devY).toBeCloseTo(42, 6);
+  });
+
+  it.each([
+    ['vert', (20 - 11) / 2 + 8.8],
+    ['vert270', (20 - 11) / 2 + 8.8],
+    ['eaVert', 20 / 2],
+  ] as const)('%s keeps the centered exact-line box', (mode, offset) => {
+    const { ctx } = makeMatrixCtx();
+    const shape = richTextbox([{ text: CJK, fontSizePt: 11, fontFamily: 'NotInMetrics' }], mode);
+    Object.assign(shape.textBlocks![0]!, { lineSpacingRule: 'exact', lineSpacingVal: 20 });
+    const box = acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, ctx, 1, {})!;
+    const [paragraph] = box.story.blocks;
+    if (paragraph?.kind !== 'paragraph') throw new Error('Expected text box paragraph');
+    const [line] = paragraph.lines;
+    expect(line!.advancePt).toBe(20);
+    // The turned glyph box keeps the mock font's 80/20 split. The upright box is symmetric.
+    expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo(offset, 8);
   });
 
   it.each(['wordArtVert', 'wordArtVertRtl'])(
@@ -570,13 +655,8 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(withRuby - plain, `ruby advance ${withRuby} vs plain ${plain}`).toBeCloseTo(9, 5);
   });
 
-  // GT (Word PDF): mongolianVert's first column is the exact MIRROR of the
-  // eaVert first column (sample-53: flow-start-edge → label glyph-box gap is
-  // preserved within 0.5pt). Reflecting only the band ORIGIN keeps the baseline
-  // measured from the band's physical RIGHT edge, so asymmetric leading (line
-  // box taller than the glyph em box) shoves the mongolian line toward the
-  // physical left — the centerline inside the band must be reflected too.
-  it('mongolianVert mirrors the line centerline within its cross-axis band', () => {
+  // WORD_VERTICAL_LINE_CENTRED_BOX.
+  it('mongolianVert reverses the strip order and keeps the arrangement inside each strip', () => {
     const firstColumnCenterX = (mode: 'eaVert' | 'mongolianVert'): number => {
       const { ctx, glyphs } = makeMatrixCtx();
       const shape = richTextbox([{ text: CJK, fontSizePt: 11, fontFamily: 'NotInMetrics' }], mode);
@@ -594,9 +674,10 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     };
     const eaX = firstColumnCenterX('eaVert');
     const mongolianX = firstColumnCenterX('mongolianVert');
-    // Equal glyphs have equal cross extents, so mirrored centerlines imply equal
-    // flow-start-edge → glyph-box gaps (box spans x ∈ [0, 200], insets 0).
-    expect(mongolianX, `mongolian centerline ${mongolianX} mirrors eaVert ${eaX}`).toBeCloseTo(200 - eaX, 5);
+    // The strips run in reverse order but each keeps the eaVert arrangement
+    // (WORD_VERTICAL_LINE_CENTRED_BOX): the exact 20pt line's axis stands as
+    // far from the strip's right edge as in the first eaVert strip [180, 200].
+    expect(mongolianX, `mongolian axis ${mongolianX} keeps the eaVert offset ${eaX}`).toBeCloseTo(eaX - 180, 5);
   });
 
   // mongolianVert + ruby: the furigana keeps its orientation side (physical
@@ -687,10 +768,15 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       fallback.columnAdvance - plain.columnAdvance,
       'absent hpsRaise reserves selected-face base ascent + guide descent',
     ).toBeCloseTo(13.5, 5);
+    // Each strip keeps its own arrangement and the upright frame centres its
+    // box (WORD_VERTICAL_LINE_CENTRED_BOX), so the next column follows the
+    // ruby line's head extent: the 15pt raise plus half the guide's vertical
+    // single line against half the base's plus the 13.5pt fallback.
+    const vertical = (sizePt: number) => Math.round((sizePt + sizePt / 30 * 1.3) * 20) / 20;
     expect(
       raised.columnAdvance - fallback.columnAdvance,
-      'the authored 15pt raise grows from the 13.5pt ink-touching fallback',
-    ).toBeCloseTo(1.5, 5);
+      'the authored 15pt raise and guide replace the ink-touching fallback',
+    ).toBeCloseTo((15 + vertical(7.5) / 2) - (vertical(15) / 2 + 13.5), 5);
     expect(zero.columnAdvance, 'zero hpsRaise adds no column reservation')
       .toBeCloseTo(plain.columnAdvance, 5);
     expect(zero.rubyCrossOffset, 'zero hpsRaise draws ruby on the base centerline').toBeCloseTo(0, 5);
@@ -859,4 +945,64 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
   } finally {
     vi.mocked(rasterizeMathSvg).mockResolvedValue({ source: {} as CanvasImageSource, widthPx: 3, heightPx: 2 });
   }
+});
+
+describe('public textBlocks frames (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
+  it.each(['vert', 'vert270', 'eaVert', 'mongolianVert'] as const)(
+    'gives %s lines the vertical single line', (mode) => {
+      const { ctx, glyphs } = makeMatrixCtx();
+      const block = (text: string): ShapeText => ({
+        text, fontSizePt: 10, alignment: 'left',
+        runs: [{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }],
+      });
+      const shape = richTextbox([{ text: 'A', fontSizePt: 10, fontFamily: 'NotInMetrics' }], mode);
+      (shape as unknown as { textBlocks: ShapeText[] }).textBlocks = [block('A'), block('B')];
+      acquireAndPaintShapeTextBox(shape, 0, 0, 200, 100, ctx, 1, {});
+      const a = glyphs.find((g) => g.text.includes('A'))!;
+      const b = glyphs.find((g) => g.text.includes('B'))!;
+      // The stub's 10pt box plus one thirtieth of the em, in whole twips.
+      expect(Math.abs(b.devX - a.devX)).toBeCloseTo(Math.round((10 + 10 / 30) * 20) / 20, 5);
+    },
+  );
+});
+
+it.each([
+  ['wordArtVert', 10, 8],
+  ['wordArtVertRtl', 10, 8],
+  ['vert', 10.35, 8.175],
+] as const)('uses the %s line box in both text-box paths', (mode, advance, baseline) => {
+  const { ctx } = makeMatrixCtx();
+  const run = (text: string): ShapeTextRun => ({ text, fontSizePt: 10, fontFamily: 'NotInMetrics' });
+  const para = (runs: unknown[]) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs,
+  });
+  const blocks = ['A', 'B'].map((text): ShapeText => ({
+    text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
+  }));
+  const shape = { ...richTextbox([], mode), textBlocks: blocks, widthPt: 200, heightPt: 100 };
+  const completeShape = { ...shape, textBoxContent: blocks.map(({ text }) => para([{
+    type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+    bold: false, italic: false, underline: false, strikethrough: false,
+  }])) };
+  const { document } = normalizeInternalDocumentModel({
+    section: { pageWidth: 300, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0,
+      marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+    body: [para([completeShape])],
+    headers: { default: null, first: null, even: null },
+    footers: { default: null, first: null, even: null },
+    fontFamilyClasses: {},
+  } as unknown as import('./types.js').DocxDocumentModel);
+  const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+  const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+  const checkGeometry = (box: TextBoxLayout) => {
+    const lines = box.story.blocks.flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line.advancePt).toBeCloseTo(advance, 6);
+      expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(baseline, 6);
+    }
+  };
+  checkGeometry(acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, ctx, 1)!);
+  checkGeometry(host.textBoxes[0]!);
 });

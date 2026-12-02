@@ -17,6 +17,7 @@
  * text, charts, slicers, theme cell fonts) before any of its rows is measured
  * or painted. Each delta names only families and scalars not demanded before.
  */
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import {
   classifyCjkFont,
   isSymbolFontFamily,
@@ -112,6 +113,7 @@ export class XlsxFontDemand {
     private readonly workbook: ParsedWorkbook,
     cjkFallback: CjkLang,
     substitutions: readonly FontSubstitution[],
+    private readonly regionalFormat = resolveRegionalFormat(),
   ) {
     for (const substitution of substitutions) {
       if (!substitution.script) continue;
@@ -158,7 +160,7 @@ export class XlsxFontDemand {
     // so it proves for every style font. A locale/calendar-dependent output
     // the formatter cannot enumerate demands 'all' scalars, while its sampled
     // texts still prove their scripts.
-    const formats = numberFormatPaintTexts(workbook.styles);
+    const formats = numberFormatPaintTexts(workbook.styles, this.regionalFormat);
     if (!formats.complete) this.collector.decline();
     const styleFamily = (fontId: number | undefined) =>
       workbook.styles?.fonts?.[fontId ?? 0]?.name?.trim() || 'Calibri';
@@ -314,7 +316,7 @@ export class XlsxFontDemand {
     // carry their chart in `charts` as well.
     for (const anchor of worksheet.charts ?? []) {
       for (const family of chartFontFamilies(anchor.chart)) this.addFamily(family);
-      const texts = chartPaintTexts(anchor.chart);
+      const texts = chartPaintTexts(anchor.chart, this.regionalFormat);
       if (texts === 'all') this.collector.decline();
       else for (const text of texts) this.collector.add(text);
     }

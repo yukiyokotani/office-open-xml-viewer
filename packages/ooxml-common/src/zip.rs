@@ -4,8 +4,8 @@
 //! policy, accounting, usage snapshots, and poison state live in `resource`.
 
 use crate::resource::{
-    self, OoxmlFormat, ResourceGovernor, ResourceScope, HARD_MAX_ARCHIVE_ENTRIES,
-    HARD_MAX_CENTRAL_DIRECTORY_BYTES,
+    self, HardResourceLimitKind, OoxmlFormat, ResourceGovernor, ResourceScope,
+    HARD_MAX_ARCHIVE_ENTRIES, HARD_MAX_CENTRAL_DIRECTORY_BYTES,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -329,13 +329,7 @@ fn inspect_eocd_candidate(
     eocd: usize,
     policy: ItemNamePolicy,
 ) -> Result<Option<ArchivePreflight>, String> {
-    let Some(comment_len) = le_u16(data, eocd + 20) else {
-        return Ok(None);
-    };
-    if eocd.checked_add(22 + comment_len as usize) != Some(data.len())
-        || le_u16(data, eocd + 4) != Some(0)
-        || le_u16(data, eocd + 6) != Some(0)
-    {
+    if le_u16(data, eocd + 4) != Some(0) || le_u16(data, eocd + 6) != Some(0) {
         return Ok(None);
     }
 
@@ -811,9 +805,10 @@ fn inspect_central_directory(
 
     resource::observe_archive_metadata(directory.entry_count, 0)
         .map_err(CandidateError::Rejected)?;
-    if directory.entry_count > HARD_MAX_ARCHIVE_ENTRIES {
+    let entry_limit = HardResourceLimitKind::ArchiveEntries.limit(HARD_MAX_ARCHIVE_ENTRIES);
+    if directory.entry_count > entry_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard entry-count limit of {HARD_MAX_ARCHIVE_ENTRIES}"
+            "ZIP archive exceeds hard entry-count limit of {entry_limit}"
         )));
     }
     let fixed_metadata_bytes = directory
@@ -822,9 +817,11 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(fixed_metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if fixed_metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    let metadata_limit =
+        HardResourceLimitKind::ArchiveCentralDirectoryBytes.limit(HARD_MAX_CENTRAL_DIRECTORY_BYTES);
+    if fixed_metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 
@@ -833,9 +830,9 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    if metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 
@@ -1159,7 +1156,7 @@ fn preflight_archive_limits(data: &[u8]) -> Result<ArchivePreflight, String> {
     preflight_archive_with_policy(data, ItemNamePolicy::Opc)
 }
 
-/// Validate the legal EOCD tail and walk its central directory before
+/// Validate the EOCD tail and walk its central directory before
 /// `zip::ZipArchive::new` allocates its filename index. Malformed/truncated
 /// metadata is left to the ZIP crate's ordinary corruption path rather than
 /// being mislabeled as a resource violation.
@@ -1180,31 +1177,61 @@ fn inspect_archive(
     data: &[u8],
     policy: ItemNamePolicy,
 ) -> Result<Option<ArchivePreflight>, String> {
-    const MAX_EOCD_SEARCH: usize = 22 + u16::MAX as usize;
+    const EOCD_FIXED_BYTES: usize = 22;
+    const MAX_EOCD_SEARCH: usize = EOCD_FIXED_BYTES + u16::MAX as usize;
 
-    if data.len() < 22 {
+    if data.len() < EOCD_FIXED_BYTES {
         return Ok(None);
     }
+    // The classic search window bounds the declared comment and trailing bytes
+    // together. Prefer exact-end records over early-ending ones in their comments.
     let start = data.len().saturating_sub(MAX_EOCD_SEARCH);
-    let mut resolved = None;
-    for relative in data[start..]
-        .windows(4)
+    let candidates = data[start..]
+        .windows(EOCD_FIXED_BYTES)
         .enumerate()
-        .filter_map(|(index, bytes)| (bytes == EOCD_SIGNATURE.to_le_bytes()).then_some(index))
-    {
-        let eocd = start + relative;
-        let Some(comment_end) = le_u16(data, eocd + 20)
-            .and_then(|comment_len| eocd.checked_add(22 + comment_len as usize))
-        else {
-            continue;
-        };
-        if comment_end != data.len() {
+        .filter_map(|(relative, footer)| {
+            if le_u32(footer, 0) != Some(EOCD_SIGNATURE) {
+                return None;
+            }
+            let eocd = start + relative;
+            let comment_len = usize::from(le_u16(footer, 20)?);
+            let available = data.len() - eocd - EOCD_FIXED_BYTES;
+            Some((eocd, available.checked_sub(comment_len)?))
+        });
+
+    let mut resolved = None;
+    for (eocd, trailing) in candidates.clone() {
+        if trailing != 0 {
             continue;
         }
         if let Some(preflight) = inspect_eocd_candidate(data, eocd, policy)? {
             if resolved.replace((eocd, preflight)).is_some() {
                 return Err("ambiguous ZIP end-of-central-directory records".to_string());
             }
+        }
+    }
+    if resolved.is_none() {
+        let mut rejected = None;
+        for (eocd, trailing) in candidates.rev() {
+            if trailing == 0 {
+                continue;
+            }
+            match resource::try_archive_candidate(|| inspect_eocd_candidate(data, eocd, policy)) {
+                Ok(Some(preflight)) => {
+                    resolved = Some((eocd, preflight));
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    rejected.get_or_insert(eocd);
+                }
+            }
+        }
+        if let (None, Some(eocd)) = (&resolved, rejected) {
+            // Preserve the diagnostic and resource accounting of the highest
+            // rejected candidate if no candidate passed validation.
+            resolved =
+                inspect_eocd_candidate(data, eocd, policy)?.map(|preflight| (eocd, preflight));
         }
     }
     let Some((eocd, mut preflight)) = resolved else {
@@ -2680,15 +2707,24 @@ mod tests {
     }
 
     #[test]
-    fn trailing_garbage_is_rejected_before_zip_archive_allocation() {
-        let mut bytes = zip_bytes(false);
-        bytes.extend_from_slice(b"trailing-garbage");
-        assert!(zip::ZipArchive::new(Cursor::new(bytes.as_slice())).is_ok());
-
+    fn eocd_search_bounds_comment_and_trailing_bytes_together() {
         let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), None);
         let _scope = governor.scope("open");
-        let error = preflight_archive_limits(&bytes).unwrap_err();
-        assert!(!error.starts_with("OOXML_RESOURCE_LIMIT:"));
+        for comment_len in [0u16, 13] {
+            let mut bytes = zip_bytes(false);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            bytes[eocd + 20..eocd + 22].copy_from_slice(&comment_len.to_le_bytes());
+            bytes.resize(bytes.len() + usize::from(comment_len), b'c');
+            bytes.resize(eocd + 22 + usize::from(u16::MAX), b'\n');
+            assert_eq!(open_validated_slice(&bytes).unwrap().len(), 2);
+
+            bytes.push(b'\n');
+            assert!(zip::ZipArchive::new(Cursor::new(bytes.as_slice())).is_ok());
+            assert_eq!(
+                preflight_archive_limits(&bytes).unwrap_err(),
+                "ZIP central directory preflight failed"
+            );
+        }
         assert!(governor.first_error().is_none());
     }
 
@@ -2890,6 +2926,72 @@ mod tests {
             resource::STANDARD_MAX_ARCHIVE_ENTRIES + 1
         );
         assert_eq!(violation["configurable"], true);
+    }
+
+    #[test]
+    fn opens_classic_and_zip64_with_bytes_after_the_declared_comment() {
+        for zip64 in [false, true] {
+            for comment_len in [0u16, 13] {
+                for trailing in [1, 3, 4096] {
+                    let mut bytes = zip_bytes(zip64);
+                    let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+                    bytes[eocd + 20..eocd + 22].copy_from_slice(&comment_len.to_le_bytes());
+                    bytes.resize(bytes.len() + usize::from(comment_len), b'c');
+                    bytes.resize(bytes.len() + trailing, b'\n');
+
+                    let mut archive = open_validated_slice(&bytes).unwrap_or_else(|error| {
+                        panic!(
+                            "zip64={zip64} comment_len={comment_len} trailing={trailing}: {error}"
+                        )
+                    });
+                    assert_eq!(archive.len(), 2);
+                    assert_eq!(read_zip_bytes(&mut archive, "word/b.xml").unwrap(), b"b");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_trailing_candidate_keeps_the_governor_healthy_if_another_validates() {
+        let mut bytes = archive_bytes_with_single("word/document.xml", b"document");
+        bytes.extend_from_slice(&zip_bytes(false));
+        bytes.extend_from_slice(b"end");
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), Some(1));
+        let _scope = governor.scope("open");
+        assert_eq!(open_validated_slice(&bytes).unwrap().len(), 1);
+        assert_eq!(governor.usage().archive_entry_count, 1);
+        assert!(governor.first_error().is_none());
+    }
+
+    #[test]
+    fn trailing_archive_without_a_valid_candidate_keeps_its_resource_error() {
+        let mut bytes = zip_bytes(false);
+        bytes.extend_from_slice(b"end");
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), Some(1));
+        let _scope = governor.scope("open");
+        let error = open_validated_slice(&bytes).unwrap_err();
+        assert_eq!(
+            details(&error)["details"]["violation"]["metric"],
+            "entry-count"
+        );
+        assert_eq!(governor.first_error().as_deref(), Some(error.as_str()));
+    }
+
+    #[test]
+    fn trailing_bytes_leave_the_highest_valid_eocd_authoritative() {
+        let mut bytes = zip_bytes(false);
+        bytes.extend_from_slice(&archive_bytes_with_single("word/last.xml", b"last"));
+        append_classic_eocd(&mut bytes, 0, 46, 1, &[]);
+        bytes.extend_from_slice(b"end");
+
+        let mut archive = open_validated_slice(&bytes).unwrap();
+        assert_eq!(archive.len(), 1);
+        assert_eq!(
+            read_zip_bytes(&mut archive, "word/last.xml").unwrap(),
+            b"last"
+        );
     }
 
     #[test]

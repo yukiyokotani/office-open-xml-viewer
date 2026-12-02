@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import { build } from 'rolldown';
 import { fileURLToPath } from 'node:url';
 
-const rendererEntry = fileURLToPath(new URL('../../packages/xlsx/src/renderer.ts', import.meta.url));
+// The synchronous renderer plus the chart renderer load that production paint
+// entries await first (core classic-chart-runtime).
+const rendererEntry = fileURLToPath(new URL('./fixtures/xlsx-renderer-entry.ts', import.meta.url));
 
 test.beforeEach(async ({ page }) => {
   const bundle = await build({
@@ -33,7 +35,7 @@ test('worksheet shape pattern scales with zoom through renderViewport', async ({
   const samples = await page.evaluate(({ worksheet, styles, fill }) => {
     const output: number[] = [];
     const renderer = (globalThis as typeof globalThis & {
-      xlsxRenderer: typeof import('../../packages/xlsx/src/renderer.js');
+      xlsxRenderer: typeof import('./fixtures/xlsx-renderer-entry.js');
     }).xlsxRenderer;
     for (const scale of [1, 1.5, 2]) {
       const canvas = document.createElement('canvas');
@@ -80,10 +82,11 @@ test('worksheet shape pattern scales with zoom through renderViewport', async ({
 });
 
 test('chart pattern keeps the fixed viewport grid while scrolling', async ({ page }) => {
-  const samples = await page.evaluate(({ worksheet, styles, fill }) => {
+  const samples = await page.evaluate(async ({ worksheet, styles, fill }) => {
     const renderer = (globalThis as typeof globalThis & {
-      xlsxRenderer: typeof import('../../packages/xlsx/src/renderer.js');
+      xlsxRenderer: typeof import('./fixtures/xlsx-renderer-entry.js');
     }).xlsxRenderer;
+    await renderer.ensureClassicChartRenderer();
     const chart = {
       chartType: 'clusteredBar', categories: [], series: [],
       authoredWithoutSeries: true, chartFill: fill,
@@ -148,7 +151,7 @@ test('chart pattern keeps the fixed viewport grid while scrolling', async ({ pag
 test('shape rotation and reflection transform the geometry while preserving the pattern grid', async ({ page }) => {
   const comparisons = await page.evaluate(({ worksheet, styles }) => {
     const renderer = (globalThis as typeof globalThis & {
-      xlsxRenderer: typeof import('../../packages/xlsx/src/renderer.js');
+      xlsxRenderer: typeof import('./fixtures/xlsx-renderer-entry.js');
     }).xlsxRenderer;
     const cases = [
       { rot: 0, flipH: false, flipV: false },

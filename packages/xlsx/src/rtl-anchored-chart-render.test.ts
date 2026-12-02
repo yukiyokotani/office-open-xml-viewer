@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { ChartModel } from '@silurus/ooxml-core';
 import { renderViewport } from './renderer.js';
 import type { Styles, Worksheet } from './types.js';
+import { ensureClassicChartRenderer } from '@silurus/ooxml-core';
+
+// These tests call synchronous paint internals directly; production paint
+// entries await the lazily loaded chart renderer first (core
+// classic-chart-runtime).
+beforeAll(() => ensureClassicChartRenderer());
 
 type FillRectCall = { x: number; y: number; w: number; h: number; color: string };
 

@@ -19,6 +19,8 @@ interface NoteAreaSearch {
   readonly outcomes: Map<number, boolean>;
 }
 
+const NOTHING_BEHIND = Object.freeze({ recovery: false, ids: () => Object.freeze([]) });
+
 /** A single live page's note-space transaction. No preceding page or body
  * prefix is retained here. Trial acceptance is grounded by actual committed
  * reference occurrences, never speculative shaping or a source flag. Trials
@@ -47,6 +49,10 @@ export class PageNoteController {
     private readonly allowContinuation: boolean,
     private readonly recoveryAllowed: (ids: readonly string[]) => boolean = () => false,
     private readonly capacityFailure: (ids: readonly string[], error: Error) => never = (_ids, error) => { throw error; },
+    /** The waiting notes queued behind `sources`, which the page cannot
+     * reach: whether any holds a recovery permission, and their ids. They
+     * count wherever the whole queue does (`committed`, `evaluate`). */
+    private readonly behind: Readonly<{ recovery: boolean; ids: () => readonly string[] }> = NOTHING_BEHIND,
   ) {
     this.sources = sources;
     this.incoming = new Set(sources.map(source => source.id));
@@ -70,7 +76,7 @@ export class PageNoteController {
 
   /** False asks the ordinary selector to relocate this reference. New plans
    * throw PageNoteReplay so every column sees their common reserve. */
-  discover(ids: readonly string[], mandatoryUnit: boolean, allowPartial?: boolean): boolean {
+  discover(ids: readonly string[], mandatoryUnit: boolean): boolean {
     if (ids.some(id => this.blocked.has(id))) return false;
     const known = new Set(this.sources.map(source => source.id));
     const added = [...new Set(ids)].filter(id => !known.has(id));
@@ -80,10 +86,7 @@ export class PageNoteController {
     const baseSources = prior?.baseSources ?? this.sources;
     const baseRequired = prior?.baseRequired ?? this.required;
     const baseArea = prior?.baseArea ?? this.retained;
-    this.sources = Object.freeze([...this.sources,
-      ...added.map((id, index) => Object.freeze({ id, cursor: null,
-        allowPartial: allowPartial === undefined || (allowPartial && index === added.length - 1),
-      }))]);
+    this.sources = Object.freeze([...this.sources, ...added.map(id => Object.freeze({ id, cursor: null }))]);
     this.required = Object.freeze([...this.required, ...added]);
     this.search = {
       baseSources, baseRequired, baseArea,
@@ -123,7 +126,13 @@ export class PageNoteController {
     ids.forEach(id => this.actual.add(id));
     const search = this.search;
     if (!search || !this.required.every(id => this.actual.has(id))) return;
-    if (this.recoveryAllowed(this.required)) { this.search = undefined; return; }
+    // The builder uses unbalanced recovery flow for the entire queue,
+    // including incoming tails. Once every body reference commits, another
+    // trial would only repartition that recovered source to balance it.
+    if (this.behind.recovery || this.recoveryAllowed(this.sources.map(source => source.id))) {
+      this.search = undefined;
+      return;
+    }
     if (search.finalizing) {
       this.search = undefined;
       return;
@@ -153,7 +162,7 @@ export class PageNoteController {
   private evaluate(capacityPt: number, balanced: boolean): PageNoteFlow {
     // Resource policy, shared by all reference groups on this one page. Work
     // credits are not restored when body/source state rolls back.
-    if (++this.evaluations > 1024) this.capacityFailure(this.sources.map(source => source.id),
+    if (++this.evaluations > 1024) this.capacityFailure([...this.sources.map(source => source.id), ...this.behind.ids()],
       new Error('Page note planning exceeded its operational evaluation limit'));
     return this.build(this.sources, capacityPt, balanced);
   }

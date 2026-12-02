@@ -28,6 +28,9 @@ pub use worksheet_resource_policy::WorksheetResourcePolicy;
 mod pivot;
 use pivot::*;
 
+mod shared_formula;
+use shared_formula::{DefinedColumns, SharedFormulaCell};
+
 mod worksheet_reference;
 use worksheet_reference::{
     extend_lookup_transactionally, resolve_worksheet_reference, ReferenceIndexLimit,
@@ -275,6 +278,7 @@ fn open_zip_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )
 }
 
@@ -283,13 +287,17 @@ fn open_zip_with_policy(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<XlsxZip, String> {
-    PackageSessionHandle::open(
+    PackageSessionHandle::open_with_governor(
         data,
-        ooxml_common::resource::OoxmlFormat::Xlsx,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
+        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
+            ooxml_common::resource::OoxmlFormat::Xlsx,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            internal_limit_scale,
+        ),
     )
     .map(|session| XlsxZip {
         session,
@@ -312,12 +320,14 @@ fn open_workbook_package(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
     max_archive_entries: Option<u64>,
+    internal_limit_scale: Option<u32>,
 ) -> Result<XlsxZip, String> {
     let zip = open_zip_with_policy(
         data,
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         max_archive_entries,
+        internal_limit_scale,
     )
     .map_err(ooxml_common::opc::container_open_error)?;
     ooxml_common::opc::require_ooxml_package(
@@ -382,6 +392,7 @@ struct WorkbookShared {
     workbook_xml: String,
     rels_xml: String,
     sheets: Vec<SheetMeta>,
+    defined_columns: Rc<DefinedColumns>,
     theme_colors: Rc<[String]>,
     /// DrawingML `fmtScheme`, parsed once per workbook and reused by every
     /// sheet's shape tree. Keeping the complete recipes avoids the previous
@@ -513,12 +524,11 @@ impl WorkbookShared {
         include_full_styles: bool,
     ) -> Result<(WorkbookShared, Option<Result<Styles, String>>), String> {
         let workbook_xml = read_zip_string(archive, "xl/workbook.xml")?;
-        let (sheets, date1904) = {
+        let (sheets, defined_columns, date1904) = {
             let wb_doc = parse_guarded(&workbook_xml).map_err(|e| e.to_string())?;
-            (
-                parse_workbook_sheets(&wb_doc),
-                parse_workbook_date1904(&wb_doc),
-            )
+            let sheets = parse_workbook_sheets(&wb_doc);
+            let defined_columns = Rc::new(DefinedColumns::read(&wb_doc, &sheets));
+            (sheets, defined_columns, parse_workbook_date1904(&wb_doc))
         };
         let rels_xml = read_zip_string(archive, "xl/_rels/workbook.xml.rels").unwrap_or_default();
         let theme = XlsxThemeData::load(archive, &rels_xml);
@@ -570,6 +580,7 @@ impl WorkbookShared {
                 workbook_xml,
                 rels_xml,
                 sheets,
+                defined_columns,
                 theme_colors,
                 theme_format_scheme,
                 theme_format_scheme_present,
@@ -680,13 +691,10 @@ fn parse_sheet_model_with(
     let sheet_read_parse = match sheet_part_kind {
         SheetPartKind::ChartSheet => parse_chart_sheet_shell(archive, &sheet_part, name),
         SheetPartKind::DialogSheet => parse_dialog_sheet_shell(archive, &sheet_part, name),
-        SheetPartKind::Worksheet => stream_sheet_data_from_archive(
-            archive,
-            &sheet_part,
-            Rc::clone(&shared.shared_strings),
-            Rc::clone(&shared.theme_colors),
-        )
-        .and_then(|streamed| parse_projected_worksheet(streamed, theme_colors, name)),
+        SheetPartKind::Worksheet => {
+            stream_sheet_data_from_archive(archive, &sheet_part, shared, sheet_index)
+                .and_then(|streamed| parse_projected_worksheet(streamed, theme_colors, name))
+        }
     };
     let parsed = match sheet_read_parse {
         Ok(parsed) => parsed,
@@ -1231,6 +1239,7 @@ fn parse_xlsx_inner_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     archive.run_operation("parse", |archive| {
         let (shared, styles) = WorkbookShared::load_with_styles(archive)?;
@@ -1743,13 +1752,12 @@ fn x14_formula_phases(rule: roxmltree::Node<'_, '_>, kind: &str) -> u8 {
 fn stream_sheet_data_from_archive(
     archive: &mut XlsxZip,
     part: &str,
-    shared_strings: Rc<[SharedString]>,
-    theme_colors: Rc<[String]>,
+    shared: &WorkbookShared,
+    sheet_index: u32,
 ) -> Result<StreamedSheetData, String> {
     let policy = archive.worksheet_policy();
     let reporter = archive.operation()?.limit_reporter()?;
-    let mut cursor =
-        archive.open_worksheet_cursor(part, Rc::clone(&shared_strings), theme_colors)?;
+    let mut cursor = archive.open_worksheet_cursor(part, shared, sheet_index)?;
     let mut rows = Vec::new();
     let mut usage = WorksheetModelUsage::default();
     loop {
@@ -1777,7 +1785,8 @@ fn stream_sheet_data_from_archive(
                     .cells
                     .checked_add(batch_cells)
                     .ok_or_else(|| "worksheet cell count overflow".to_string())?;
-                let batch_strings = row_cell_content_utf8_bytes(&batch, shared_strings.as_ref())?;
+                let batch_strings =
+                    row_cell_content_utf8_bytes(&batch, shared.shared_strings.as_ref())?;
                 let next_strings = usage
                     .owned_utf8_bytes
                     .checked_add(batch_strings)
@@ -3785,6 +3794,7 @@ fn parse_row_cells(
     // with `parse_worksheet`'s threading; prefixed `_` to silence the warning.
     _shared_strings: &[SharedString],
     theme_colors: &[String],
+    shared_formulas: &mut Vec<SharedFormulaCell>,
 ) -> Result<Vec<Cell>, String> {
     let mut cells = Vec::new();
     // ECMA-376 §18.3.1.4 (CT_Cell, sml.xsd) makes `@r` on `<c>` optional with no
@@ -3833,9 +3843,15 @@ fn parse_row_cells(
 
         // Formula text, if any (<f>…</f>). Carried as information only; the
         // renderer never calculates it and always shows the cached <v>.
-        let formula: Option<String> = c_node
+        let formula_node = c_node
             .children()
-            .find(|n| n.tag_name().name() == "f")
+            .find(|n| n.tag_name().name() == "f" && is_x_ns(n.tag_name().namespace()));
+        if let Some(shared) =
+            formula_node.and_then(|node| SharedFormulaCell::read(cells.len(), node))
+        {
+            shared_formulas.push(shared);
+        }
+        let formula = formula_node
             .and_then(|n| n.text())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -4167,7 +4183,10 @@ fn serialize_cursor_preview(
         Some(reporter),
         HardResourceLimitKind::WorksheetJsonBytes,
         Some(part),
-        HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        reporter.limit(
+            HardResourceLimitKind::WorksheetJsonBytes,
+            HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        ),
         "worksheet preview JSON exceeds its hard ceiling",
     )
 }
@@ -4272,7 +4291,7 @@ fn serialize_cursor_finished(
         limit_reporter,
         HardResourceLimitKind::WorksheetJsonBytes,
         part,
-        HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+        HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES),
         "worksheet JSON exceeds its hard ceiling",
     )
 }
@@ -4280,6 +4299,23 @@ fn serialize_cursor_finished(
 // independent hard 64 MiB transport/shell cap (configurable:false). They measure
 // envelope bytes, not the worksheet graph, so the adjustable maxJsonBytes policy
 // is never passed to them.
+
+impl XlsxArchive {
+    pub fn new(
+        data: Vec<u8>,
+        max_archive_entry_bytes: Option<u64>,
+        max_total_inflated_bytes: Option<u64>,
+        max_archive_entries: Option<u64>,
+    ) -> Result<Self, JsValue> {
+        Self::new_with_internal_limit_scale(
+            data,
+            max_archive_entry_bytes,
+            max_total_inflated_bytes,
+            max_archive_entries,
+            None,
+        )
+    }
+}
 
 #[wasm_bindgen]
 impl XlsxArchive {
@@ -4295,11 +4331,12 @@ impl XlsxArchive {
     /// the `Cursor` could own its backing store, transiently doubling WASM
     /// linear memory to ~2x the file size during construction.
     #[wasm_bindgen(constructor)]
-    pub fn new(
+    pub fn new_with_internal_limit_scale(
         data: Vec<u8>,
         max_archive_entry_bytes: Option<u64>,
         max_total_inflated_bytes: Option<u64>,
         max_archive_entries: Option<u64>,
+        internal_limit_scale: Option<u32>,
     ) -> Result<XlsxArchive, JsValue> {
         console_error_panic_hook::set_once();
         let archive = open_workbook_package(
@@ -4307,6 +4344,7 @@ impl XlsxArchive {
             max_archive_entry_bytes,
             max_total_inflated_bytes,
             max_archive_entries,
+            internal_limit_scale,
         )
         .map_err(|error| JsValue::from_str(&error))?;
         Ok(XlsxArchive {
@@ -4480,11 +4518,7 @@ impl XlsxArchive {
                     if let Err(resource_error) = zip.assert_healthy() {
                         ActiveWorksheetSource::Poisoned(resource_error)
                     } else {
-                        let cursor_result = zip.open_worksheet_cursor(
-                            &part,
-                            Rc::clone(&shared.shared_strings),
-                            Rc::clone(&shared.theme_colors),
-                        );
+                        let cursor_result = zip.open_worksheet_cursor(&part, shared, sheet_index);
                         match cursor_result {
                             Ok(cursor) => ActiveWorksheetSource::Streaming(Box::new(cursor)),
                             Err(error) => {
@@ -4933,6 +4967,7 @@ fn to_markdown_impl_with_limits(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
         None,
+        None,
     )?;
     archive.run_operation("markdown", to_markdown_from_archive)
 }
@@ -4959,7 +4994,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
             serde_json::from_slice(&sheet_json).map_err(|e| e.to_string())?;
         // Comments are retained for the end of the document, so they share
         // the budget every later table is checked against.
-        let table_budget = MAX_XLSX_MARKDOWN_BYTES.saturating_sub(review_comments.len() as u64);
+        let table_budget = xlsx_markdown_limit().saturating_sub(review_comments.len() as u64);
         let rendered =
             markdown::render_sheet(&sheet, &shared.shared_strings, &mut out, table_budget);
         if let Err(observed) = rendered {
@@ -4968,7 +5003,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
         }
         // Comments are appended after every table; charge them to the same
         // budget as they are written, so they cannot accumulate past it.
-        let comment_budget = MAX_XLSX_MARKDOWN_BYTES.saturating_sub(out.len() as u64);
+        let comment_budget = xlsx_markdown_limit().saturating_sub(out.len() as u64);
         if let Err(observed) = markdown::render_sheet_comments(
             &sheet,
             &mut review_comments,
@@ -4980,7 +5015,7 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
         }
     }
     let total = (out.len() as u64).saturating_add(review_comments.len() as u64);
-    if total > MAX_XLSX_MARKDOWN_BYTES {
+    if total > xlsx_markdown_limit() {
         return Err(markdown_limit_error(archive, total));
     }
     out.push_str(&review_comments);
@@ -4990,7 +5025,10 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
 /// Markdown output ceiling, matching the DOCX and PPTX markdown hard ceilings.
 /// Implementation resource policy: a projection larger than this fails with a
 /// typed `xlsx-markdown:bytes` violation instead of exhausting WASM memory.
-const MAX_XLSX_MARKDOWN_BYTES: u64 = ooxml_common::resource::HARD_MAX_PPTX_MARKDOWN_BYTES;
+fn xlsx_markdown_limit() -> u64 {
+    HardResourceLimitKind::XlsxMarkdownBytes
+        .limit(ooxml_common::resource::HARD_MAX_PPTX_MARKDOWN_BYTES)
+}
 
 fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
     let reported = archive
@@ -5000,14 +5038,17 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
             reporter.observe_hard_limit(
                 HardResourceLimitKind::XlsxMarkdownBytes,
                 None,
-                MAX_XLSX_MARKDOWN_BYTES,
+                xlsx_markdown_limit(),
                 observed,
             )
         });
     match reported {
         Err(error) => error,
         Ok(()) => {
-            format!("xlsx markdown projection exceeds {MAX_XLSX_MARKDOWN_BYTES} bytes ({observed})")
+            format!(
+                "xlsx markdown projection exceeds {} bytes ({observed})",
+                xlsx_markdown_limit()
+            )
         }
     }
 }
@@ -5018,7 +5059,7 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
 /// the WASM `parse_sheet`, then decodes the JSON bytes to a `String` — so the
 /// native and WASM paths can never drift.
 pub fn parse_sheet_native(data: &[u8], sheet_index: u32, name: &str) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5030,7 +5071,7 @@ pub fn parse_sheet_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
@@ -5054,7 +5095,7 @@ pub fn parse_sheet_model_native(
     sheet_index: u32,
     name: &str,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5066,7 +5107,7 @@ pub fn parse_sheet_model_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None)?;
+    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
@@ -8302,7 +8343,7 @@ mod rb7_partial_degradation_tests {
             };
             assert_rejected(
                 "archive",
-                open_workbook_package(bytes.to_vec(), None, None, None)
+                open_workbook_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );
@@ -8464,7 +8505,7 @@ mod rb7_partial_degradation_tests {
         let violation = &json["details"]["violation"];
         assert_eq!(violation["resource"], "xlsx-markdown");
         assert_eq!(violation["metric"], "bytes");
-        assert_eq!(violation["limit"], MAX_XLSX_MARKDOWN_BYTES);
+        assert_eq!(violation["limit"], xlsx_markdown_limit());
 
         // Review comments are charged to the same budget as they accumulate
         // across sheets, before the final copy.
@@ -8579,7 +8620,13 @@ mod rb7_partial_degradation_tests {
     }
 
     fn build_sheet_xml_workbook(sheet: &str) -> Vec<u8> {
-        let workbook = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        build_sheet_and_names_xml_workbook(sheet, "")
+    }
+
+    fn build_sheet_and_names_xml_workbook(sheet: &str, names: &str) -> Vec<u8> {
+        let workbook = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>{names}</workbook>"#
+        );
         let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
         let mut bytes = Vec::new();
         {
@@ -8588,7 +8635,7 @@ mod rb7_partial_degradation_tests {
                 .compression_method(zip::CompressionMethod::Stored);
             for (path, body) in [
                 ("xl/worksheets/sheet1.xml", sheet),
-                ("xl/workbook.xml", workbook),
+                ("xl/workbook.xml", &workbook),
                 ("xl/_rels/workbook.xml.rels", rels),
             ] {
                 writer.start_file(path, options).unwrap();
@@ -8814,6 +8861,73 @@ mod rb7_partial_degradation_tests {
         };
         assert_eq!(first["worksheet"], terminal["worksheet"].take());
         archive.acknowledge_sheet_cursor_terminal_inner().unwrap();
+    }
+
+    #[test]
+    fn shared_formula_spans_projection_batches_and_cursor_pulls() {
+        let empty_rows = "<row/>".repeat(512);
+        let sheet = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row r="1"><c r="D1"><f t="shared" ref="D1:E515" si="7">A1+$A1+A$1</f></c></row>
+            {empty_rows}
+            <row r="514"><c r="D514"><f>42</f></c><c><f t="shared" si="7">99</f></c></row>
+            <row r="515"><c r="D515"><f t="shared" si="7"/></c></row>
+            </sheetData></worksheet>"#
+        );
+        let mut archive =
+            XlsxArchive::new(build_sheet_xml_workbook(&sheet), None, None, None).unwrap();
+        archive.open_sheet_cursor(0, "Sheet1").unwrap();
+        let mut formulas = Vec::new();
+        loop {
+            let unit: serde_json::Value =
+                serde_json::from_slice(&archive.pull_sheet_cursor_inner(128).unwrap()).unwrap();
+            if unit["kind"] == "finished" {
+                break;
+            }
+            if let Some(rows) = unit["rows"].as_array() {
+                for cell in rows.iter().flat_map(|row| row["cells"].as_array().unwrap()) {
+                    formulas.push(cell["formula"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        archive.acknowledge_sheet_cursor_terminal_inner().unwrap();
+        assert_eq!(
+            formulas,
+            ["A1+$A1+A$1", "42", "B514+$A514+B$1", "A515+$A515+A$1"]
+        );
+    }
+
+    #[test]
+    fn shared_formula_respects_defined_names_in_ranges() {
+        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row><c r="D1"><f t="shared" ref="D1:E1" si="0">SUM(lo:HI,A:B,$A:HI,HI:$B,'Sheet1'!HI:LO,A1)</f></c>
+            <c r="E1"><f t="shared" si="0"/></c></row></sheetData></worksheet>"#;
+        let names = r#"<definedNames><definedName name="LO">Sheet1!$C$1</definedName><definedName name="HI" localSheetId="0">Sheet1!$C$4</definedName></definedNames>"#;
+        let workbook = build_sheet_and_names_xml_workbook(sheet, names);
+        let worksheet = parse_sheet_model_native(&workbook, 0, "Sheet1").unwrap();
+        assert_eq!(
+            worksheet.rows[0].cells[1].formula.as_deref(),
+            Some("SUM(lo:HI,B:C,$A:HJ,HJ:$B,'Sheet1'!HI:LO,B1)")
+        );
+    }
+
+    #[test]
+    fn shared_formula_expansion_respects_streamed_worksheet_budget() {
+        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row><c><f t="shared" ref="A1:A2" si="1">"XY"</f></c></row>
+            <row><c><f t="shared" si="1"/></c></row>
+            </sheetData></worksheet>"#;
+        let mut archive =
+            XlsxArchive::new(build_sheet_xml_workbook(sheet), None, None, None).unwrap();
+        archive.set_worksheet_limits(10, 10, 7, 100_000).unwrap();
+        archive.open_sheet_cursor(0, "Sheet1").unwrap();
+        archive.pull_sheet_cursor_inner(1).unwrap(); // Preview.
+        archive.pull_sheet_cursor_inner(1).unwrap(); // Master.
+        let error = archive.pull_sheet_cursor_inner(1).unwrap_err();
+        assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"));
+        assert!(error.contains("\"resource\":\"worksheet-cell-content\""));
+        assert!(error.contains("\"metric\":\"owned-utf8-bytes\""));
+        assert!(error.contains("\"configurable\":true"));
     }
 
     #[test]
@@ -10500,6 +10614,30 @@ mod implicit_reference_tests {
 #[cfg(test)]
 mod cached_empty_string_regression_tests {
     use super::*;
+
+    #[test]
+    fn shared_formula_followers_resolve_across_rows() {
+        let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+          <row r="3"><c r="D3"><f t="shared" ref="D3:D10" si="0">WEEKNUM(A3,21)</f><v>2</v></c></row>
+          <row r="10"><c r="D10"><f t="shared" si="0"/><v>2</v></c></row>
+          <row r="11"><c r="D11"><f t="shared" si="0"/></c><c r="E11"><f t="shared" si="1"/></c></row>
+        </sheetData></worksheet>"#;
+        let (ws, _) = parse_worksheet(xml, &[], &[], "Sheet1").unwrap();
+        assert_eq!(
+            ws.rows[0].cells[0].formula.as_deref(),
+            Some("WEEKNUM(A3,21)")
+        );
+        assert_eq!(
+            ws.rows[1].cells[0].formula.as_deref(),
+            Some("WEEKNUM(A10,21)")
+        );
+        assert!(matches!(
+            ws.rows[1].cells[0].value,
+            CellValue::Number { number: 2.0 }
+        ));
+        assert_eq!(ws.rows[2].cells[0].formula, None);
+        assert_eq!(ws.rows[2].cells[1].formula, None);
+    }
 
     #[test]
     fn cached_formula_empty_string_is_text_while_missing_cache_stays_empty() {

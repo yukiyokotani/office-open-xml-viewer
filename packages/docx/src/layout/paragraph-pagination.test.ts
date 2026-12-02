@@ -123,6 +123,24 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.nextCursor).toBeNull();
   });
 
+  it.each([
+    // 60 exact 12pt advances from 56.6pt leave a 60pt remainder measured as
+    // 59.999999999999886pt (docx-019-mixed-columns page 2, column 2).
+    ['accumulated binary64 drift', 20 - 1.1368683772161603e-13, 2],
+    ['one EMU, a distinct authored length', 20 - 1 / 12700, 1],
+  ] as const)('decides line fit at layout resolution: %s short', (_label, availablePt, expectedLines) => {
+    const selected = selectParagraphFragment(
+      paragraph(), { boundary: null },
+      splittable([
+        { segIndex: 0, charOffset: 1 },
+        { segIndex: 0, charOffset: 2 },
+        { segIndex: 0, charOffset: 3 },
+      ]),
+      availablePt, 40, true, { keepLines: false, widowControl: false },
+    );
+    expect(selected.fragment?.lines).toHaveLength(expectedLines);
+  });
+
   it.each([false, true])('admits a continuing grid line while retaining preceding cells and shading=%s', shaded => {
     const retained = paragraph();
     const selected = selectParagraphFragment(
@@ -187,18 +205,48 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: 1 });
   });
 
-  it.each([[4, 8, 'page'], [17, 10, 'page'], [4, 10, 'host']] as const)('checks exclusions at the keep-next successor position for exclusion top %s, extent %s, owner %s', (exclusionTop, expectedExtent, verticalOwnership) => {
+  it.each([[4, 8, 'page'], [17, 10, 'page'], [14, 10, 'host']] as const)('checks exclusions at the keep-next successor position for exclusion top %s, extent %s, owner %s', (exclusionTop, expectedExtent, verticalOwnership) => {
     const retained = paragraph();
     const successor = {
       ...retained,
-      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      flowBounds: { ...retained.flowBounds, yPt: 10 },
+      lines: [{
+        ...retained.lines[0],
+        bounds: { ...retained.lines[0]!.bounds, yPt: 10 },
+        gridAfterLeadingPt: 2,
+      }],
       exclusions: [{ id: 'float', wrap: 'topAndBottom' as const, verticalOwnership,
         bounds: { xPt: 0, yPt: exclusionTop, widthPt: 100, heightPt: 5 }, polygon: [] }],
     };
-    // Lookahead acquired the successor at y=0; a 10pt heading places its
-    // actual line at y=10. A page-owned exclusion ending at 9pt is above
-    // that line; a host-owned exclusion moves down with its paragraph.
-    expect(wordGridLineAdmissionExtentPt(successor, true, 10, 18, 0, 10)).toBe(expectedExtent);
+    // The successor starts after a 10pt heading. A page-owned exclusion
+    // ending at 9pt is above it; a host-owned exclusion starts at y=14.
+    expect(wordGridLineAdmissionExtentPt(successor, true, 10, 18)).toBe(expectedExtent);
+  });
+
+  it('lets a mode-15 float beside the trailing line keep the grid relief', () => {
+    const retained = paragraph();
+    const candidate = {
+      ...retained,
+      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      exclusions: [{ id: 'float', wrap: 'square' as const,
+        bounds: { xPt: 0, yPt: 0, widthPt: 40, heightPt: 9 }, polygon: [] }],
+    };
+    // word-grid-line-content-fit-admission: the mode-15 flag keeps the relief.
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9)).toBe(10);
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9, 0, true)).toBe(8);
+  });
+
+  it('counts a float starting at the body bottom beside the line cell', () => {
+    const retained = paragraph();
+    const candidate = {
+      ...retained,
+      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      exclusions: [{ id: 'float', wrap: 'square' as const,
+        bounds: { xPt: 0, yPt: 9, widthPt: 40, heightPt: 20 }, polygon: [] }],
+    };
+    // Body bottom 9pt, cell 0-10pt: the band is the whole cell
+    // (word-grid-line-content-fit-admission).
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9)).toBe(10);
   });
 
   it.each(['paragraph', 'line', 'text', 'glyph'] as const)(
@@ -230,7 +278,8 @@ describe('paragraph page-local reserve selection', () => {
     )).toThrow(/align with retained lines/i);
   });
 
-  it('admits a vertical-rl final visible baseline when only the retained line box crosses the block end', () => {
+  it('relocates a vertical-rl final text line whose retained line box crosses the block end', () => {
+    // WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION.
     const selected = selectParagraphFragment(
       verticalEdgeParagraph('vertical-rl', 17.5),
       { boundary: null }, splittable([{ segIndex: 0, charOffset: 1 }]),
@@ -238,12 +287,10 @@ describe('paragraph page-local reserve selection', () => {
       { keepLines: false, widowControl: false, writingMode: 'vertical-rl' },
     );
 
-    expect(selected.fragment?.lines).toHaveLength(1);
-    expect(selected.fragment?.advancePt).toBe(25);
     expect(selected).toMatchObject({
-      nextCursor: null,
-      requiresFreshFlowRegion: false,
-      admittedBlockExtentPt: 20,
+      fragment: null,
+      nextCursor: { boundary: null },
+      requiresFreshFlowRegion: true,
     });
   });
 

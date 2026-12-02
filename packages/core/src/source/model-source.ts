@@ -1,3 +1,4 @@
+import { normalizeInternalLimitScale } from '../worker/resource-policy.js';
 /**
  * Application-supplied model sources.
  *
@@ -111,6 +112,7 @@ export interface ModelSourceResourcePolicy {
   readonly maxArchiveEntryBytes: number | null;
   readonly maxTotalInflatedBytes: number | null;
   readonly maxArchiveEntries: number | null;
+  readonly internalLimitScale: number;
 }
 
 /** One resolved worksheet counter set of the XLSX worksheet policy. */
@@ -528,6 +530,7 @@ export function freezeModelSourceOpenContext(context: ModelSourceOpenContext): M
     maxArchiveEntryBytes: limit(policy?.maxArchiveEntryBytes, true),
     maxTotalInflatedBytes: limit(policy?.maxTotalInflatedBytes, true),
     maxArchiveEntries: limit(policy?.maxArchiveEntries, true),
+    internalLimitScale: normalizeInternalLimitScale(policy?.internalLimitScale),
   });
   const worksheet = context.worksheetPolicy;
   return Object.freeze(worksheet === undefined

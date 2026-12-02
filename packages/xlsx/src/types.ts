@@ -631,6 +631,8 @@ export interface ShapeAnchor {
 export interface ShapeInfo {
   /** DrawingML document order of this leaf within the drawing part. */
   zOrder?: number;
+  /** Authored as `xdr:cxnSp` (ECMA-376 §20.5.2.13), even with custom geometry. */
+  isConnector?: boolean;
   /** Normalized [0,1] position/size relative to the anchor rect. */
   x: number; y: number; w: number; h: number;
   /** Rotation in degrees, clockwise. */
@@ -1380,6 +1382,8 @@ export interface XlsxLoadedFontSources {
  * frame-local decoded image map, so these fields are not part of its public
  * method contract. */
 export interface RenderViewportOptions extends XlsxRenderViewportOptions {
+  /** @internal Workbook’s resolved regional format. */
+  regionalFormat?: string;
   /** @internal Viewer/main-realm MDW for identical hit testing and worker paint.
    * Reapply after every font bind, including render-local row-height clones. */
   authoritativeMdw?: number;
@@ -1409,6 +1413,7 @@ export type WorkerRequest =
   | { type: 'init'; wasmUrl: string }
   | {
       type: 'parse';
+      regionalFormat: string;
       id: number;
       data: ArrayBuffer;
       resourcePolicy: NormalizedOoxmlResourcePolicy;

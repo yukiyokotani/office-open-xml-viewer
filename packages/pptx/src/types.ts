@@ -94,11 +94,9 @@ export interface Paragraph extends CoreParagraph {
    */
   fontAlgn?: 't' | 'ctr' | 'b';
   /**
-   * `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — the default tab-stop interval in
-   * EMU. When a `\t` has no reachable explicit `a:tabLst` stop, it advances to
-   * the next multiple of this grid (issue #1006). Absent ⇒ the renderer uses the
-   * PowerPoint universal default of 914400 EMU (1 inch). Omitted from JSON when
-   * the parser found no explicit value.
+   * Resolved defTabSz (ECMA-376 §21.1.2.2.7), in EMU. Zero gives tabs without
+   * a reachable explicit stop zero advance. If the field is omitted, the
+   * renderer uses PowerPoint's 1-inch default.
    */
   defTabSz?: number;
 }
@@ -590,9 +588,17 @@ export interface TableElement {
  * line keeps its line box and may take the resolved font's design box.
  *
  * Cells whose text is not effectively horizontal (rotated, stacked or
- * unknown `vert`), warped (`prstTxWarp` other than textNoShape), set in
- * several columns (`numCol` > 1) or holding an equation object follow
- * `fixedUnlessSlack` in every table, and shrink-to-fit cells never grow a row.
+ * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
+ * holding an equation object follow `fixedUnlessSlack` in every table,
+ * and shrink-to-fit cells never grow a row. PowerPoint ignores
+ * `numCol` in a table cell: a cell set in several columns is sized and
+ * painted as one column at its full width (public corpus pptx-021
+ * slide 8 and a PowerPoint for Mac control). That column layout follows
+ * source admission, not the row rule: it applies to this package's PPTX
+ * parser input, `fixedUnlessSlack` tables included, while a model from
+ * any other source keeps its cells' columns under either rule, and a cell
+ * that keeps more than one column follows `fixedUnlessSlack` for row
+ * sizing in every table.
  *
  * Precedence: a model source option may set a rule for every table of its
  * slides (the `odp` option sets `fixedUnlessSlack`). That rule wins over the

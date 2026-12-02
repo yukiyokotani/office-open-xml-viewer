@@ -11,6 +11,7 @@ import {
   wordExactRowFloorPt,
   wordCellContentClipBounds,
   wordExactRowVerticalClipBounds,
+  wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
   wordVerticalMergeInteriorBorderPt,
 } from './table-compatibility.js';
@@ -42,6 +43,9 @@ interface CellFlowGeometry {
   readonly inkHeightPt: number;
   readonly cellContainmentTopPt: number | null;
   readonly cellContainmentBottomPt: number | null;
+  /** Row height floor from an over-limit layoutInCell interval (recovery
+   * only). Row materialization applies it; admission measures never do. */
+  readonly overLimitFloorPt: number;
 }
 
 interface CellOwner {
@@ -87,6 +91,7 @@ function resolveCellFlow(
   let lastInkBottomPt = 0;
   let cellContainmentTopPt: number | null = null;
   let cellContainmentBottomPt: number | null = null;
+  let overLimitFloorPt = 0;
 
   for (const block of blocks) {
     const layout = block.layout;
@@ -109,9 +114,26 @@ function resolveCellFlow(
       const ownContainmentTopPt = layout.cellContainmentBounds
         ? layout.cellContainmentBounds.yPt - layout.flowBounds.yPt
         : 0;
-      if (layout.cellContainmentBounds
+      const overLimit = layout.cellContainmentBounds !== undefined
         && Math.max(0, ownContainmentTopPt + layout.cellContainmentBounds.heightPt)
-          - Math.min(0, ownContainmentTopPt) <= containmentLimitPt + 1e-6) {
+          - Math.min(0, ownContainmentTopPt) > containmentLimitPt + 1e-6;
+      if (overLimit) {
+        // Word grows a row to the band for a layoutInCell object taller than
+        // the page and clips the object there (docx-085 Windows and Mac
+        // PDFs). The object neither charges admission nor moves the text;
+        // only row materialization applies the floor.
+        // Only an object whose own height exceeds the limit: a small object
+        // that merely sits far down (a margin-aligned anchor, docx-043) must
+        // not fill the band.
+        // cellContainmentBounds is the union of the paragraph's drawings, so
+        // the tallest single drawing decides.
+        const tallestPt = Math.max(0, ...layout.drawings
+          .filter((drawing) => drawing.anchorLayer?.cellContainment === true)
+          .map((drawing) => drawing.flowBounds.heightPt));
+        if (tallestPt > containmentLimitPt + 1e-6) {
+          overLimitFloorPt = containmentLimitPt;
+        }
+      } else if (layout.cellContainmentBounds) {
         const containmentTopPt = offsetPt + ownContainmentTopPt;
         const containmentBottomPt = containmentTopPt
           + layout.cellContainmentBounds.heightPt;
@@ -148,6 +170,7 @@ function resolveCellFlow(
     inkHeightPt: Math.max(0, lastInkBottomPt - inkTopPt),
     cellContainmentTopPt,
     cellContainmentBottomPt,
+    overLimitFloorPt,
   };
 }
 
@@ -177,9 +200,11 @@ function cellContentRequiredHeightPt(flow: CellFlowGeometry): number {
  * spacing collapse cannot disagree with the geometry materialized afterwards.
  *
  * `containmentLimitPt` is for the fresh-band recovery only: a paragraph's
- * layoutInCell containment interval whose own extent exceeds it is left out,
- * top and bottom alike (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). The recovered
- * cells carry the same limit, so row layout materializes the admitted flow.
+ * layoutInCell containment interval whose own extent exceeds it is left out of
+ * this measure, top and bottom alike (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP);
+ * row layout alone floors the row at the limit for it (cellRequiredHeight).
+ * The recovered cells carry the same limit, so row layout materializes the
+ * admitted flow.
  */
 export function measureTableCellBlockFlowHeightPt(
   blocks: readonly TableCellBlockInput[],
@@ -231,7 +256,7 @@ function cellRequiredHeight(
   // block extent (which spans the cell width instead).
   const contentPt = input.verticalText
     ? input.verticalText.requiredLineLengthPt
-    : cellContentRequiredHeightPt(flow);
+    : Math.max(cellContentRequiredHeightPt(flow), flow.overLimitFloorPt);
   return spacing.topPt
     + input.margins.topPt
     + contentPt
@@ -1463,6 +1488,30 @@ function placedChildInkBounds(
   };
 }
 
+const verticalBoundaryCache = new WeakMap<TableLayoutInput, ReturnType<typeof resolvedBoundaries>['vertical']>();
+
+/** WORD_ROTATED_CELL_RULE_INSET: the physical left and right content insets
+ * of a rotated cell in a collapsed-border table, from the widths of the
+ * cell's winning vertical rules. */
+function rotatedCellAcrossLineMargins(
+  input: TableLayoutInput,
+  rowIndex: number,
+  cell: TableCellLayoutInput,
+  margins: TableCellLayoutInput['margins'],
+): TableCellLayoutInput['margins'] {
+  let vertical = verticalBoundaryCache.get(input);
+  if (!vertical) {
+    vertical = resolvedBoundaries(input).vertical;
+    verticalBoundaryCache.set(input, vertical);
+  }
+  const start = cell.columnStart;
+  const end = cell.columnStart + cell.columnSpan;
+  const leftBoundary = input.bidiVisual ? end : start;
+  const rightBoundary = input.bidiVisual ? start : end;
+  const widthAt = (boundary: number) => vertical![boundary]?.[rowIndex]?.border.widthPt ?? 0;
+  return wordRotatedCellRuleInsets(margins, widthAt(leftBoundary), widthAt(rightBoundary));
+}
+
 /**
  * Place a rotated cell (ECMA-376 §17.4.72). The blocks keep the horizontal
  * geometry they were acquired with in a local frame whose width is the
@@ -1726,7 +1775,7 @@ function materializeTableRow(
       .every((ownedRow) => ownedRow.heightRule === 'exact');
     if (cell.verticalText && cell.verticalMerge !== 'continue') {
       return rotatedCellLayout(
-        { ...cell, margins },
+        { ...cell, margins: horizontalSpacingPt > 0 ? margins : rotatedCellAcrossLineMargins(input, rowIndex, cell, margins) },
         flow,
         { xPt: cellXPt, yPt: cellTopPt, widthPt: cellWidthPt, heightPt: cellHeightPt },
         physicalContentHeightPt,

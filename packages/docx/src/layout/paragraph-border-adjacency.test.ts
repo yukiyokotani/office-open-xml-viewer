@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ParagraphBorders } from '../types.js';
-import { bottomBorderExtentPt, topBorderExtentPt } from './paragraph-border-adjacency.js';
+import { bottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
+import type { ParagraphLayoutSource } from './text.js';
 
 describe('paragraph border flow extent', () => {
-  it('reserves spacing plus half the visible bottom stroke', () => {
+  it('reserves spacing plus the whole visible bottom stroke (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
     const borders = {
       top: null,
       right: null,
@@ -12,7 +13,7 @@ describe('paragraph border flow extent', () => {
       between: null,
     } as ParagraphBorders;
 
-    expect(bottomBorderExtentPt(borders)).toBe(4);
+    expect(bottomBorderExtentPt(borders)).toBe(5);
     expect(bottomBorderExtentPt(borders, { suppressBottom: true })).toBe(0);
     expect(bottomBorderExtentPt({
       ...borders,
@@ -27,9 +28,142 @@ describe('paragraph border flow extent', () => {
       between: { style: 'single', width: 1, space: 2 },
       bottom: null, left: null, right: null,
     } as ParagraphBorders;
-    expect(topBorderExtentPt(borders, 'top')).toBe(4);
-    expect(topBorderExtentPt(borders, 'between')).toBe(2.5);
+    expect(topBorderExtentPt(borders, 'top')).toBe(5);
+    // A between border takes its spacing on both sides of its stroke.
+    expect(topBorderExtentPt(borders, 'between')).toBe(5);
     expect(topBorderExtentPt(borders, 'none')).toBe(0);
     expect(topBorderExtentPt({ ...borders, top: { style: 'nil', width: 2, space: 3 } } as ParagraphBorders, 'top')).toBe(0);
+  });
+});
+
+describe('wordParagraphBorderThicknessPt (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
+  it.each([
+    ['single', 1.5, 1.5], ['dotted', 1.5, 1.5], ['outset', 3, 3],
+    ['double', 1.5, 4.5], ['triple', 3, 15],
+    ['thinThickSmallGap', 0.5, 2], ['thickThinSmallGap', 6, 7.5], ['thinThickThinSmallGap', 1.5, 4.5],
+    ['thinThickMediumGap', 3, 6], ['thinThickThinMediumGap', 6, 18],
+    ['thickThinLargeGap', 0.5, 2.75], ['thinThickThinLargeGap', 6, 15],
+    ['threeDEmboss', 0.5, 2], ['threeDEngrave', 3, 6], ['threeDEmboss', 6, 9],
+    ['wave', 1.5, 3.75], ['wave', 3, 3], ['doubleWave', 0.5, 5.25],
+  ] as const)('gives %s at %spt a %spt band', (style, width, thickness) => {
+    expect(wordParagraphBorderThicknessPt(style, width)).toBeCloseTo(thickness, 10);
+  });
+
+  it('keeps a wave band independent of w:sz except at w:sz 12', () => {
+    for (const sz of [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 36, 48]) {
+      expect(wordParagraphBorderThicknessPt('wave', sz / 8)).toBe(sz === 12 ? 3.75 : 3);
+      expect(wordParagraphBorderThicknessPt('doubleWave', sz / 8)).toBe(5.25);
+    }
+  });
+});
+
+describe('paragraph border groups (§17.3.1.24)', () => {
+  const edge = { style: 'single', width: 0.5, space: 4 };
+  const box = { top: edge, left: edge, bottom: edge, right: edge, between: null } as ParagraphBorders;
+  // The compatibility-mode-15 policy (DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange).
+  const edges = (
+    previous: ParagraphLayoutSource | null, current: ParagraphLayoutSource, next: ParagraphLayoutSource | null,
+  ) => resolveParagraphBorderEdges(previous, current, next, false, true);
+  const paragraph = (indentLeft: number, indentRight: number) =>
+    ({ borders: box, indentLeft, indentRight }) as unknown as ParagraphLayoutSource;
+
+  it('starts a new box with all four edges where the indents change', () => {
+    const p1 = paragraph(18, 18);
+    const p2 = paragraph(72, 18);
+    const p3 = paragraph(18, 18);
+    // P1 keeps its own full-width bottom and P3 its own full-width top; P2
+    // draws its own narrower top and bottom.
+    expect(edges(null, p1, p2)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(edges(p1, p2, p3)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(edges(p2, p3, null)).toEqual({ top: 'top', bottom: 'bottom' });
+  });
+
+  it('compares physical edges with a half-twip tolerance', () => {
+    const ltr = { borders: box, indentLeft: 18, indentRight: 36 } as unknown as ParagraphLayoutSource;
+    const rtl = { borders: box, indentLeft: 36, indentRight: 18, bidi: true } as unknown as ParagraphLayoutSource;
+    expect(edges(null, ltr, rtl).bottom).toBe('none');
+    const chars = paragraph(9.450000000000001, 0);
+    const twips = paragraph(9.45, 0);
+    expect(edges(null, chars, twips).bottom).toBe('none');
+  });
+
+  it('keeps a separator-only group across different indents', () => {
+    const sep = { style: 'single', width: 0.5, space: 1 };
+    const only = { top: null, left: null, bottom: null, right: null, between: sep } as unknown as ParagraphBorders;
+    const a = { borders: only, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: only, indentLeft: 72, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(edges(a, b, null).top).toBe('between');
+  });
+
+  it('keeps one group when a side border is missing', () => {
+    const noSides = { top: edge, bottom: edge, between: edge, left: null, right: null } as unknown as ParagraphBorders;
+    const a = { borders: noSides, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: noSides, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(edges(a, b, null).top).toBe('between');
+  });
+
+  it('compares the painted box, including a hanging indent', () => {
+    const flat = { borders: box, indentLeft: 18, indentRight: 0, indentFirst: 0 } as unknown as ParagraphLayoutSource;
+    const hanging = { borders: box, indentLeft: 36, indentRight: 0, indentFirst: -18 } as unknown as ParagraphLayoutSource;
+    expect(edges(null, flat, hanging).bottom).toBe('none');
+    const deeper = { borders: box, indentLeft: 36, indentRight: 0, indentFirst: 0 } as unknown as ParagraphLayoutSource;
+    expect(edges(null, flat, deeper).bottom).toBe('bottom');
+  });
+
+  it('keeps the group when a numbering marker can widen a box after grouping', () => {
+    // A marker's extent is known only once the lines are laid out, so a
+    // numbered paragraph's painted box cannot be compared here.
+    const numbering = { numId: 1, level: 0 };
+    const flat = { borders: box, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const numbered = { borders: box, indentLeft: 36, indentRight: 0, numbering } as unknown as ParagraphLayoutSource;
+    expect(edges(null, flat, numbered)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(flat, numbered, flat)).toEqual({ top: 'none', bottom: 'none' });
+    expect(edges(numbered, flat, null)).toEqual({ top: 'none', bottom: 'bottom' });
+  });
+
+  it('keeps the group when only one paragraph takes the character-grid right adjustment', () => {
+    // w:adjustRightInd (default on) moves the painted right edge by a
+    // section-grid remainder the predicate does not have.
+    const on = { borders: box, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const off = { borders: box, indentLeft: 36, indentRight: 0, adjustRightInd: false } as unknown as ParagraphLayoutSource;
+    expect(edges(null, on, off).bottom).toBe('none');
+    expect(edges(on, off, null).top).toBe('none');
+    // The same setting on both sides shifts both right edges alike.
+    const explicitOn = { borders: box, indentLeft: 36, indentRight: 0, adjustRightInd: true } as unknown as ParagraphLayoutSource;
+    expect(edges(null, on, explicitOn).bottom).toBe('bottom');
+    const offToo = { borders: box, indentLeft: 18, indentRight: 0, adjustRightInd: false } as unknown as ParagraphLayoutSource;
+    expect(edges(null, offToo, off).bottom).toBe('bottom');
+  });
+
+  it('keeps an authored between separator across different indents', () => {
+    const between = { style: 'single', width: 0.5, space: 1, color: '00FF00' };
+    const withBetween = { ...box, between } as ParagraphBorders;
+    const a = { borders: withBetween, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const b = { borders: withBetween, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(a, b, null)).toEqual({ top: 'between', bottom: 'bottom' });
+    // A between border of style none is no separator.
+    const none = { ...box, between: { style: 'none', width: 0.5, space: 1 } } as ParagraphBorders;
+    const c = { borders: none, indentLeft: 18, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    const d = { borders: none, indentLeft: 36, indentRight: 0 } as unknown as ParagraphLayoutSource;
+    expect(edges(null, c, d).bottom).toBe('bottom');
+  });
+
+  it('keeps the group outside the measured mode, as for a binary Word document', () => {
+    // A .doc model is compatibility mode 11: same indents, a 9pt hanging
+    // indent on the second paragraph.
+    const flat = { borders: box, indentLeft: 18, indentRight: 18, indentFirst: 0 } as unknown as ParagraphLayoutSource;
+    const hanging = { borders: box, indentLeft: 18, indentRight: 18, indentFirst: -9 } as unknown as ParagraphLayoutSource;
+    expect(edges(null, flat, hanging).bottom).toBe('bottom');
+    expect(resolveParagraphBorderEdges(null, flat, hanging)).toEqual({ top: 'top', bottom: 'none' });
+    expect(resolveParagraphBorderEdges(flat, hanging, null)).toEqual({ top: 'none', bottom: 'bottom' });
+    expect(resolveParagraphBorderEdges(null, flat, hanging, false, false).bottom).toBe('none');
+  });
+
+  it('keeps one box across paragraphs with the same borders and indents', () => {
+    const a = paragraph(18, 18);
+    const b = paragraph(18, 18);
+    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(a, b, null)).toEqual({ top: 'none', bottom: 'bottom' });
   });
 });

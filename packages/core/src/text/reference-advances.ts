@@ -38,6 +38,8 @@
  * in the decision; it is a probe of the measuring context itself.
  */
 
+import { saveCanvasState } from '../internal/canvas-language.js';
+
 /**
  * Reference em in CSS px. Embedded bitmap strikes are indexed by a uint8 ppem
  * (OpenType `EBLC`/`CBLC` BitmapSize.ppemX/ppemY) and `hdmx` device records by
@@ -181,6 +183,12 @@ export function createTextAdvancePlanner(
     const previousFont = context.font;
     const previousSpacing = context.letterSpacing;
     const previousKerning = context.fontKerning;
+    // The probe runs in the context's ambient text state, `lang` included
+    // (HTML canvas text drawing styles): a caller's own context measures as
+    // it always has, with no language read or write. The decision is per
+    // font, shared by text of every language, so callers that measure a route
+    // in a run language assign its font (which probes) before selecting that
+    // language (DOCX production-services.ts measure).
     try {
       if (typeof previousSpacing === 'string') context.letterSpacing = '0px';
       if (previousKerning !== undefined) context.fontKerning = 'none';
@@ -299,6 +307,22 @@ export interface ReferenceAdvanceContext {
   direction: CanvasDirection;
   readonly canvas: unknown;
   measureText(text: string): TextMetrics;
+  /** The applied font state (the logical shorthand and the plan it was
+   * applied with), for a caller that restores it with {@link restoreFont}. */
+  saveFont(): ReferenceFontState;
+  /** Put back a state {@link saveFont} returned, exactly as it was applied:
+   * no planner lookup and no shorthand parse. Assigning `font` instead would
+   * plan the shorthand, which for the target's own starting shorthand (never
+   * planned, measured at its own size) runs a probe of every probe cluster,
+   * East Asian ones through the host's font fallback, at three sizes. */
+  restoreFont(state: ReferenceFontState): void;
+}
+
+/** A logical shorthand with the reference em it was applied at (`null`: its
+ * own size). Opaque to callers; only {@link ReferenceAdvanceContext} reads it. */
+export interface ReferenceFontState {
+  readonly font: string;
+  readonly reference: ReferenceTextFont | null;
 }
 
 export function createReferenceAdvanceContext(
@@ -306,22 +330,28 @@ export function createReferenceAdvanceContext(
   planner: TextAdvancePlanner,
 ): ReferenceAdvanceContext {
   let font = target.font;
+  /** The plan `font` was applied with; the target's starting shorthand is
+   * measured at its own size, unplanned. */
+  let reference: ReferenceTextFont | null = null;
   let letterSpacing = target.letterSpacing;
   /** Requested px per target px of the shorthand applied to the target. A
    * shorthand measured at its own size leaves the target's spacing as set. */
   let appliedScale = 1;
+  const apply = (value: string, planned: ReferenceTextFont | null) => {
+    font = value;
+    reference = planned;
+    target.font = planned ? planned.font : value;
+    const scale = planned ? planned.scale : 1;
+    if (scale !== appliedScale) {
+      appliedScale = scale;
+      target.letterSpacing = scaledLetterSpacing(letterSpacing, 1 / scale);
+    }
+  };
   return {
     get font() { return font; },
-    set font(value: string) {
-      font = value;
-      const reference = planner.plan(value);
-      target.font = reference ? reference.font : value;
-      const scale = reference ? reference.scale : 1;
-      if (scale !== appliedScale) {
-        appliedScale = scale;
-        target.letterSpacing = scaledLetterSpacing(letterSpacing, 1 / scale);
-      }
-    },
+    set font(value: string) { apply(value, planner.plan(value)); },
+    saveFont: () => ({ font, reference }),
+    restoreFont: (state: ReferenceFontState) => apply(state.font, state.reference),
     get letterSpacing() { return letterSpacing; },
     set letterSpacing(value: string) {
       letterSpacing = value;
@@ -385,16 +415,20 @@ export interface ReferenceTextPaintTarget {
  * reference-em advances a planned layout measured. The caller's current
  * `letterSpacing` (requested px) is converted to reference px; alignment,
  * baseline, direction, kerning and fill state are scale invariant. The font
- * and spacing are restored with the drawing state. */
+ * and spacing are restored with the drawing state. `lang` is the Canvas
+ * language the caller selected for this text, kept across the internal
+ * `save()`; untagged text passes none and gets a plain `save()`. */
 export function fillTextAtReference(
   ctx: ReferenceTextPaintTarget,
   reference: ReferenceTextFont,
   text: string,
   x: number,
   y: number,
+  lang?: string,
 ): void {
   const spacing = ctx.letterSpacing;
-  ctx.save();
+  if (lang === undefined) ctx.save();
+  else saveCanvasState(ctx, lang);
   try {
     ctx.translate(x, y);
     ctx.scale(reference.scale, reference.scale);

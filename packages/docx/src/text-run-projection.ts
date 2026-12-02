@@ -112,7 +112,7 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  return {
+  const run: DocxTextRunInfo = {
     source: {
       story: geometry.source.story,
       storyInstance: geometry.source.storyInstance,
@@ -173,6 +173,9 @@ function projectTextRun(
     ...(placement.tateChuYoko ? { eastAsianVert: true } : {}),
     ...(clips.length > 0 ? { clips } : {}),
   };
+  // (The Canvas language the run was drawn in, only where one was applied.)
+  if (placement.fontRoute.lang !== undefined) run.lang = placement.fontRoute.lang;
+  return run;
 }
 
 export function textRunsForPage(

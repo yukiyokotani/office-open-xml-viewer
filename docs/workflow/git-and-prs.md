@@ -53,6 +53,16 @@ How work moves from a branch to `main`, and what may be committed.
   are hard constraints, not prices for small fidelity gains.
 - Fix regressions from merged work forward: keep the behavior the original
   change was for and fix the cause. Do not revert.
+- Open an issue for a finding outside the PR only when the layout is broken or
+  misleading and the fix is simple and cheap, or for a crash, a resource or
+  performance defect, or a user request
+  ([base policy](../design-docs/core-beliefs.md#base-policy)). A difference
+  from Office whose cause is a font or web platform limit is an accepted
+  difference: note it in the PR body, do not open an issue. A difference that
+  comes from this library's own fallback or approximation is not accepted
+  for being minor or costly to fix: investigate it, and fix it or record the
+  measured trade-off. This applies to findings from reviews, VRT triage and
+  fidelity runs.
 - Set-aside issues that are in scope get the `deferred` label and a one-line
   comment giving the reason; propose deferral to the user first. Skip
   `deferred` issues unless the user brings one back. Do not create release
