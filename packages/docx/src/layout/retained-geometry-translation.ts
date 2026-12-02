@@ -431,6 +431,8 @@ export function translateTableLayout(table: TableLayout, translation: LayoutTran
     ...table,
     flowBounds: translateRect(table.flowBounds, delta), inkBounds: translateRect(table.inkBounds, delta),
     ...(table.clipBounds ? { clipBounds: translateRect(table.clipBounds, delta) } : {}),
+    ...(table.borderClipBounds
+      ? { borderClipBounds: translateRect(table.borderClipBounds, delta) } : {}),
     borders: table.borders.map((border) => translateBorder(border, delta)),
     ...(table.compoundBorderFrames ? {
       compoundBorderFrames: table.compoundBorderFrames.map((frame) => ({

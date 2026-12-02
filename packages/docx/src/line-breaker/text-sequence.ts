@@ -70,6 +70,9 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     underline: run.underline, underlineStyle: run.underlineStyle, underlineColor: run.underlineColor,
     strikethrough: run.strikethrough, doubleStrikethrough: run.doubleStrikethrough,
     color: run.color, colorAuto: run.colorAuto, background: run.background,
+    // An auto-fill composite picks automatic text colour differently from an
+    // equal explicit fill (`wordAutoTextColor`), so the two never merge.
+    autoFillShading: input?.autoFillShading === true || undefined,
     highlight: run.highlight, emphasisMark: run.emphasisMark,
     // ECMA-376 §17.3.2.4 groups borders only when every attribute agrees.
     // Public borders omit theme/shadow/frame facts retained by the parser.

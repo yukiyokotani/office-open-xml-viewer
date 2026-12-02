@@ -34,7 +34,7 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
+    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
     parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
@@ -1916,6 +1916,12 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
                 .as_ref()
                 .and_then(|settings| settings.split_pg_break_and_para_mark)
                 == Some(true),
+            white_paper: page_background_is_white_paper(
+                environment.display_background_shape,
+                xml_doc.root_element().children().find(|node| {
+                    is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "background"
+                }),
+            ),
         },
         section_character_deltas,
     );
@@ -2087,6 +2093,7 @@ impl DocxBodyCursor {
             }
         }
 
+        let mut white_paper = true;
         if let Some(xml) = preflight.background_xml.as_deref() {
             let xml = std::str::from_utf8(xml).map_err(|error| DocumentCursorFailure {
                 error: format!("{DOCUMENT_PART}: projected background is not UTF-8: {error}"),
@@ -2097,6 +2104,10 @@ impl DocxBodyCursor {
                 theme: Box::new(degraded_theme.clone()),
             })?;
             environment.acquire_page_background(document.root_element(), &mut story_diagnostics);
+            white_paper = page_background_is_white_paper(
+                environment.display_background_shape,
+                Some(document.root_element()),
+            );
         }
 
         let projector =
@@ -2123,6 +2134,7 @@ impl DocxBodyCursor {
             semantic: BodyParseCursor {
                 flow: StoryFlow::MainBody {
                     split_pg_break_and_para_mark,
+                    white_paper,
                 },
                 ref_leading_breaks: preflight.ref_leading_breaks,
                 section_character_deltas: preflight.section_character_deltas,
@@ -2529,6 +2541,7 @@ fn finish_document_in_final_section(
                 None,
                 &mut FieldState::default(),
                 &mut Vec::new(),
+                false,
             );
             host.runs = Vec::new();
             // The moved anchor characters take the host paragraph's mark
@@ -2980,7 +2993,9 @@ fn parse_notes(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             Some(&mut local_diagnostics),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: element_name == "footnote",
+            },
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
         let mut content = content;
@@ -3075,7 +3090,9 @@ fn parse_notes(
                 &HashMap::new(),
                 TablePositioningContext::IgnoredStory,
                 None,
-                StoryFlow::Fixed,
+                StoryFlow::Fixed {
+                    breaks_end_lines: false,
+                },
             )
         });
         let paragraphs: Option<Vec<DocParagraph>> = content
@@ -3358,7 +3375,9 @@ fn selected_note_separator_story(
             &HashMap::new(),
             TablePositioningContext::IgnoredStory,
             None,
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: false,
+            },
         )
     });
     PARSING_SEPARATOR_STORY.with(|flag| flag.set(false));
@@ -5118,6 +5137,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         split_pg_break_and_para_mark,
         compatibility_mode,
         footnote_column_bands: false,
+        whole_header_footer_stories: false,
         plain_font_line_boxes: false,
         libre_office_line_boxes: false,
         libre_office_ms_word_grid_metrics: false,
@@ -5983,21 +6003,47 @@ fn logical_table_sequence_contexts(
 /// as an inline run of its unsplit paragraph, which layout treats as it
 /// already treats a page or column break in a table cell or a text box (an
 /// ignored character, see the line breaker's segment builder). A stray sectPr
-/// or Cover Pages gallery in such a story starts nothing either. Whether Word
-/// ends the line at such a break is unmeasured.
+/// or Cover Pages gallery in such a story starts nothing either. Word ends the
+/// line at such a break in a header or footnote paragraph (measured, see
+/// `Fixed`); footers, endnotes and other containers stay unmeasured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoryFlow {
     /// The main document body. splitPgBreakAndParaMark (Part 4 §14.8.3.38)
     /// is body-only normalization.
-    MainBody { split_pg_break_and_para_mark: bool },
-    /// A header, footer, footnote or endnote story.
-    Fixed,
+    MainBody {
+        split_pg_break_and_para_mark: bool,
+        /// Whether the page under the body is white paper, the only ground
+        /// `shading_over_auto_fill` (styles.rs) is measured on; see
+        /// `page_background_is_white_paper`.
+        white_paper: bool,
+    },
+    /// A header, footer, footnote or endnote story. `breaks_end_lines` is set
+    /// for header and footnote stories (WORD_STORY_BREAK_LINE_ADVANCE in
+    /// layout/line-compatibility.ts): a page or column break in one of their
+    /// own unframed paragraphs becomes a textWrapping break.
+    Fixed { breaks_end_lines: bool },
+}
+
+/// Whether the §17.2.1 page background leaves white paper under the body:
+/// not shown (§17.15.1.26 `w:displayBackgroundShape` off), absent, or a
+/// plain automatic or #FFFFFF `w:color` with no theme color, fill or drawing.
+/// Word's docx-037 auto-fill pattern composites were measured only there.
+fn page_background_is_white_paper(display: bool, background: Option<roxmltree::Node>) -> bool {
+    let Some(background) = background.filter(|_| display) else {
+        return true;
+    };
+    !background.children().any(|child| child.is_element())
+        && attr_w(background, "themeColor").is_none()
+        && attr_w(background, "color").is_none_or(|color| {
+            color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("ffffff")
+        })
 }
 
 impl Default for StoryFlow {
     fn default() -> Self {
         Self::MainBody {
             split_pg_break_and_para_mark: false,
+            white_paper: true,
         }
     }
 }
@@ -6179,15 +6225,44 @@ impl BodyParseCursor {
                     None,
                     &mut self.field,
                     &mut child_diagnostics,
+                    // Headers, footers and notes are unmeasured for the
+                    // auto-fill composite; only the main body paints it.
+                    matches!(
+                        self.flow,
+                        StoryFlow::MainBody {
+                            white_paper: true,
+                            ..
+                        }
+                    ),
                 );
+                // Only breaks authored in this paragraph end lines, before
+                // REF synthesis copies a bookmarked break into a field result.
+                // Unmeasured containers keep the ignored break: a framed
+                // paragraph (§17.18.4 ignores page breaks in frames), table
+                // cells and text boxes, which are not parsed through this path.
+                if self.flow
+                    == (StoryFlow::Fixed {
+                        breaks_end_lines: true,
+                    })
+                    && result.frame_pr.is_none()
+                {
+                    for run in &mut result.runs {
+                        if let DocRun::Break { break_type } = run {
+                            if matches!(break_type, BreakType::Page | BreakType::Column) {
+                                *break_type = BreakType::Line;
+                            }
+                        }
+                    }
+                }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
                 let split_pg_break_and_para_mark = match self.flow {
                     StoryFlow::MainBody {
                         split_pg_break_and_para_mark,
+                        ..
                     } => split_pg_break_and_para_mark,
                     // See StoryFlow: the paragraph stays whole, its page and
                     // column breaks inline, and a paragraph sectPr is ignored.
-                    StoryFlow::Fixed => {
+                    StoryFlow::Fixed { .. } => {
                         remove_rendered_page_hints(&mut result);
                         output.push(BodyElement::Paragraph(Box::new(result)));
                         return Self::commit_block(
@@ -6308,7 +6383,7 @@ impl BodyParseCursor {
                 );
                 output.push(BodyElement::Table(Box::new(table)));
             }
-            "sectPr" if !is_final_body_sect_pr && self.flow != StoryFlow::Fixed => {
+            "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
                 output.push(section_break_element(
                     child,
                     section_hf,
@@ -6467,7 +6542,7 @@ fn parse_story_body_elements(
         // in Word — the following content (even a "continuous" section) starts on
         // the next page. Emit the page break after the cover's content.
         // Fixed stories start no page (see StoryFlow).
-        if cover_break_after && cursor.flow != StoryFlow::Fixed {
+        if cover_break_after && !matches!(cursor.flow, StoryFlow::Fixed { .. }) {
             cover_break_positions.push(body.len());
             body.push(BodyElement::PageBreak {
                 origin: Some(PageBreakOrigin::CoverPageSynthetic),
@@ -7583,7 +7658,9 @@ fn load_header_footer_set(
             &local_rel_map,
             theme,
             &HashMap::new(),
-            StoryFlow::Fixed,
+            StoryFlow::Fixed {
+                breaks_end_lines: root_tag == "hdr",
+            },
             Vec::new(),
         );
         commit_story_diagnostics(local_diagnostics, diagnostics);
@@ -7862,6 +7939,7 @@ fn parse_paragraph(
         table_style_id,
         field,
         &mut ignored_diagnostics,
+        true,
     )
 }
 
@@ -7877,6 +7955,8 @@ fn parse_paragraph_with_diagnostics(
     table_style_id: Option<&str>,
     field: &mut FieldState,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
+    // The main-body story only; see `parse_paragraph_cond_at_depth_with_diagnostics`.
+    auto_fill_shading_surface: bool,
 ) -> DocParagraph {
     parse_paragraph_cond_at_depth_with_diagnostics(
         node,
@@ -7891,6 +7971,7 @@ fn parse_paragraph_with_diagnostics(
         field,
         DepthGuard::root(),
         diagnostics,
+        auto_fill_shading_surface,
     )
 }
 
@@ -7925,6 +8006,7 @@ fn parse_paragraph_cond_at_depth(
         field,
         depth,
         &mut ignored_diagnostics,
+        false,
     )
 }
 
@@ -8270,6 +8352,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     field: &mut FieldState,
     depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
+    // True only for a main-body-story paragraph (not a header, footer, note,
+    // table cell or text box):
+    // the one context where `shading_over_auto_fill` is measured.
+    auto_fill_shading_surface: bool,
 ) -> DocParagraph {
     // Get style ID from pPr/pStyle. When absent, resolve_para falls back to the
     // paragraph style marked w:default="1" via StyleMap::default_para_style_id.
@@ -8279,7 +8365,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .and_then(|s| attr_w(s, "val"));
 
     // Resolve base formatting from style (incl. table-style conditional rPr/pPr).
-    let (mut base_para, base_run) =
+    let (mut base_para, mut base_run) =
         style_map.resolve_para_cond(explicit_style_id.as_deref(), table_style_id, cond);
     let paragraph_style = style_map.resolve_paragraph_style_layer(explicit_style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
@@ -8316,7 +8402,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // drift: an earlier hand-written copy here omitted para_borders / shading /
         // pageBreakBefore / contextualSpacing / keepNext / keepLines / widowControl,
         // dropping every DIRECT pBdr (sample-14's full-width references rule).
-        apply_para(&mut base_para, &direct_para);
+        apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
@@ -8425,6 +8511,16 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             direct_numbering,
         )
     });
+
+    // `shading_over_auto_fill` (styles.rs) paints only on the measured
+    // surface: a body-story paragraph, and its runs when the paragraph itself
+    // shows no shading beneath them.
+    if auto_fill_shading_surface {
+        base_para.shading = base_para
+            .shading_surface
+            .displayed(base_para.shading.as_ref());
+    }
+    base_run.auto_fill_shading_surface = auto_fill_shading_surface && base_para.shading.is_none();
 
     // Parse runs
     let mut runs = vec![];
@@ -9794,6 +9890,7 @@ fn run_typography_wire(
         caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
         color_auto: fmt.color_auto,
+        auto_fill_shading: fmt.auto_fill_shading_surface && fmt.background_surface.is_composite(),
         vertical_align: fmt
             .vertical_align_typography
             .clone()
@@ -9883,7 +9980,7 @@ fn make_field_run(
             fmt.lang_east_asia_empty,
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
-        background: fmt.background.clone(),
+        background: crate::styles::run_displayed_background(fmt),
         vert_align: fmt.vert_align.clone(),
         all_caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
@@ -10364,7 +10461,7 @@ fn parse_run_inner(
                         font_family_east_asia: font_family_east_asia.clone(),
                         font_hint: font_hint.clone(),
                         is_link,
-                        background: fmt.background.clone(),
+                        background: crate::styles::run_displayed_background(&fmt),
                         color_auto,
                         border: border.clone(),
                         vert_align: vert_align.clone(),
@@ -10464,7 +10561,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     vert_align: vert_align.clone(),
@@ -10562,7 +10659,7 @@ fn parse_run_inner(
                         font_family_east_asia: sym_font,
                         font_hint: font_hint.clone(),
                         is_link,
-                        background: fmt.background.clone(),
+                        background: crate::styles::run_displayed_background(&fmt),
                         color_auto,
                         border: border.clone(),
                         vert_align: vert_align.clone(),
@@ -10629,7 +10726,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     vert_align: vert_align.clone(),
@@ -10749,7 +10846,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     vert_align: vert_align.clone(),
@@ -10995,7 +11092,7 @@ fn parse_run_inner(
                     font_family_east_asia: font_family_east_asia.clone(),
                     font_hint: font_hint.clone(),
                     is_link,
-                    background: fmt.background.clone(),
+                    background: crate::styles::run_displayed_background(&fmt),
                     color_auto,
                     border: border.clone(),
                     // Effective §17.3.2.42 value only; absence stays absent.
@@ -19031,6 +19128,7 @@ fn parse_table_cell(
                     &mut field,
                     depth,
                     diagnostics,
+                    false,
                 ),
             ))),
             // A nested table resolves its OWN table style + conditional
@@ -23342,6 +23440,7 @@ mod split_page_break_mark_tests {
                 None,
                 StoryFlow::MainBody {
                     split_pg_break_and_para_mark: true,
+                    white_paper: true,
                 },
             );
             let paragraphs: Vec<_> = elements
@@ -35237,6 +35336,321 @@ mod numbering_marker_font_tests {
         assert_eq!(cells[1].background.as_deref(), Some("dddddd"));
         // Non-percentage patterns keep the fill-only projection.
         assert_eq!(cells[2].background.as_deref(), Some("00ff00"));
+    }
+
+    fn body_paragraphs(body: &str, styles: &StyleMap) -> Vec<DocParagraph> {
+        let xml = format!(r#"<w:body xmlns:w="{ns}">{body}</w:body>"#, ns = W_NS);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        parse_body_elements(
+            doc.root_element(),
+            styles,
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+        )
+        .into_iter()
+        .filter_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn first_text_background(paragraph: &DocParagraph) -> Option<String> {
+        paragraph.runs.iter().find_map(|run| match run {
+            DocRun::Text(text) => Some(text.background.clone()),
+            _ => None,
+        })?
+    }
+
+    const AUTO_PCT50: &str = r#"<w:shd w:val="pct50" w:color="auto" w:fill="auto"/>"#;
+
+    #[test]
+    fn auto_fill_pattern_paints_only_on_the_measured_surface() {
+        // docx-037 B/F: Word paints a pattern over w:fill="auto" on a body
+        // run or paragraph with nothing shaded beneath it.
+        let paragraphs = body_paragraphs(
+            &format!(
+                r#"<w:p><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>run</w:t></w:r></w:p>
+                <w:p><w:pPr><w:shd w:val="pct15" w:color="auto" w:fill="auto"/></w:pPr>
+                    <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>over</w:t></w:r></w:p>
+                <w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/></w:pPr>
+                    <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>over</w:t></w:r></w:p>"#
+            ),
+            &phase_styles(),
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(paragraphs[0].shading, None);
+        assert_eq!(paragraphs[1].shading.as_deref(), Some("d9d9d9"));
+        // A run over a shaded paragraph is not measured: unpainted as before.
+        assert_eq!(first_text_background(&paragraphs[1]), None);
+        assert_eq!(paragraphs[2].shading.as_deref(), Some("ffff00"));
+        assert_eq!(first_text_background(&paragraphs[2]), None);
+    }
+
+    fn styles_with(doc_defaults: &str, styles: &str) -> StyleMap {
+        StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:docDefaults>{doc_defaults}</w:docDefaults>
+                <w:style w:type="paragraph" w:default="1" w:styleId="Normal"/>{styles}</w:styles>"#,
+            ns = W_NS
+        ))
+    }
+
+    #[test]
+    fn auto_fill_pattern_stays_unpainted_outside_the_main_body() {
+        // Headers, footers and notes (StoryFlow::Fixed) are unmeasured.
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{ns}"><w:p><w:pPr>{AUTO_PCT50}</w:pPr>
+                <w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>h</w:t></w:r></w:p></w:hdr>"#,
+            ns = W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        let paragraph = parse_body_elements_in_story(
+            doc.root_element(),
+            &phase_styles(),
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+            TablePositioningContext::Normal,
+            None,
+            StoryFlow::Fixed {
+                breaks_end_lines: true,
+            },
+        )
+        .into_iter()
+        .find_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .expect("header paragraph");
+        assert_eq!(paragraph.shading, None);
+        assert_eq!(first_text_background(&paragraph), None);
+    }
+
+    #[test]
+    fn explicit_clear_shading_cancels_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            &format!(
+                "<w:rPrDefault><w:rPr>{AUTO_PCT50}</w:rPr></w:rPrDefault>\
+                 <w:pPrDefault><w:pPr>{AUTO_PCT50}</w:pPr></w:pPrDefault>"
+            ),
+            "",
+        );
+        let clear = r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#;
+        let paragraphs = body_paragraphs(
+            &format!(
+                r#"<w:p><w:pPr>{clear}</w:pPr><w:r><w:rPr>{clear}</w:rPr><w:t>x</w:t></w:r></w:p>
+                <w:p><w:r><w:t>y</w:t></w:r></w:p>"#
+            ),
+            &styles,
+        );
+        assert_eq!(paragraphs[0].shading, None);
+        assert_eq!(first_text_background(&paragraphs[0]), None);
+        // Without the override the inherited composite paints the paragraph
+        // (its run then sits over shading and stays unpainted).
+        assert_eq!(paragraphs[1].shading.as_deref(), Some("7f7f7f"));
+        assert_eq!(first_text_background(&paragraphs[1]), None);
+    }
+
+    #[test]
+    fn folded_character_style_keeps_the_later_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="character" w:styleId="Red"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Gray"><w:basedOn w:val="Red"/>
+                    <w:rPr>{AUTO_PCT50}</w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:r><w:rPr><w:rStyle w:val="Gray"/></w:rPr><w:t>x</w:t></w:r></w:p>
+            <w:p><w:r><w:rPr><w:rStyle w:val="Red"/></w:rPr><w:t>y</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("7f7f7f")
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[1]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn folded_character_style_clear_cancels_a_paragraph_style_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="Pat"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Clr"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="Pat"/></w:pPr>
+                <w:r><w:rPr><w:rStyle w:val="Clr"/></w:rPr><w:t>x</w:t></w:r>
+                <w:r><w:t>y</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        let backgrounds: Vec<_> = paragraphs[0]
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Text(text) => Some(text.background.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backgrounds, vec![None, Some("7f7f7f".to_string())]);
+    }
+
+    #[test]
+    fn clear_over_a_character_style_composite_falls_back_to_the_fill_beneath() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="RedRuns"><w:rPr>
+                    <w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="Gray"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="RedRuns"/></w:pPr><w:r><w:rPr><w:rStyle w:val="Gray"/>
+                <w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:rPr><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn style_paragraph_mark_rpr_does_not_feed_the_auto_fill_pattern_to_content() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="MarkPat"><w:pPr><w:rPr>{AUTO_PCT50}</w:rPr></w:pPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="MarkPat"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(first_text_background(&paragraphs[0]), None);
+    }
+
+    #[test]
+    fn style_paragraph_mark_fill_replaces_an_inherited_auto_fill_pattern() {
+        let styles = styles_with(
+            "",
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="Pat"><w:rPr>{AUTO_PCT50}</w:rPr></w:style>
+                <w:style w:type="paragraph" w:styleId="RedMark"><w:basedOn w:val="Pat"/>
+                    <w:pPr><w:rPr><w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:rPr></w:pPr></w:style>"#
+            ),
+        );
+        let paragraphs = body_paragraphs(
+            r#"<w:p><w:pPr><w:pStyle w:val="RedMark"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+            &styles,
+        );
+        assert_eq!(
+            first_text_background(&paragraphs[0]).as_deref(),
+            Some("ff0000")
+        );
+    }
+
+    #[test]
+    fn auto_fill_pattern_needs_white_paper_under_the_body() {
+        let bg = |xml: &str| {
+            let xml = format!(r#"<w:background xmlns:w="{ns}" {xml}/>"#, ns = W_NS);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            (
+                page_background_is_white_paper(true, Some(doc.root_element())),
+                page_background_is_white_paper(false, Some(doc.root_element())),
+            )
+        };
+        assert_eq!(bg(r#"w:color="FFFFFF""#), (true, true));
+        assert_eq!(bg(r#"w:color="auto""#), (true, true));
+        assert_eq!(bg(r#"w:color="FFFF99""#), (false, true));
+        assert_eq!(
+            bg(r#"w:color="FFFFFF" w:themeColor="accent1""#),
+            (false, true)
+        );
+        assert!(page_background_is_white_paper(true, None));
+        // A non-white page keeps the body's auto-fill patterns unpainted.
+        let xml = format!(
+            r#"<w:body xmlns:w="{ns}"><w:p><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>x</w:t></w:r></w:p></w:body>"#,
+            ns = W_NS
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut num_map = NumberingMap::default();
+        let paragraph = parse_body_elements_in_story(
+            doc.root_element(),
+            &phase_styles(),
+            &mut num_map,
+            &HashMap::new(),
+            &ChartMap::default(),
+            &HashMap::new(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+            TablePositioningContext::Normal,
+            None,
+            StoryFlow::MainBody {
+                split_pg_break_and_para_mark: false,
+                white_paper: false,
+            },
+        )
+        .into_iter()
+        .find_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => Some(*paragraph),
+            _ => None,
+        })
+        .expect("body paragraph");
+        assert_eq!(first_text_background(&paragraph), None);
+    }
+
+    #[test]
+    fn auto_fill_pattern_stays_unpainted_in_table_cells() {
+        // Cells and table-style fills are not measured: a direct pct50/auto
+        // cell keeps the conditional style fill, and cell runs and paragraphs
+        // paint nothing for an auto-fill pattern, as before.
+        let tables = parse_body_tables(
+            &format!(
+                r#"<w:tbl><w:tblPr><w:tblStyle w:val="Phase"/><w:tblLook w:firstRow="1"/></w:tblPr>
+                <w:tr><w:tc><w:tcPr>{AUTO_PCT50}</w:tcPr><w:p/></w:tc></w:tr>
+                <w:tr><w:tc><w:tcPr>{AUTO_PCT50}</w:tcPr>
+                    <w:p><w:pPr>{AUTO_PCT50}</w:pPr><w:r><w:rPr>{AUTO_PCT50}</w:rPr><w:t>x</w:t></w:r></w:p>
+                </w:tc></w:tr></w:tbl>"#
+            ),
+            &phase_styles(),
+        );
+        let rows = &tables[0].rows;
+        assert_eq!(rows[0].cells[0].background.as_deref(), Some("ff0000"));
+        let cell = &rows[1].cells[0];
+        assert_eq!(cell.background, None);
+        let paragraph = cell
+            .content
+            .iter()
+            .find_map(|element| match element {
+                CellElement::Paragraph(paragraph) => Some(paragraph),
+                _ => None,
+            })
+            .expect("cell paragraph");
+        assert_eq!(paragraph.shading, None);
+        assert_eq!(first_text_background(paragraph), None);
     }
 
     fn phase_styles() -> StyleMap {

@@ -658,7 +658,7 @@ function fitToAvailableWidth(
 
 /** Column facts of WORD_AUTOFIT_CONTENT_RESOLUTION. `minimums` hold content;
  * `maximums` are what a column takes when nothing constrains the table. */
-interface ContentResolutionColumns {
+export interface ContentResolutionColumns {
   readonly kinds: readonly ('dxa' | 'pct' | 'auto')[];
   readonly minimums: readonly number[];
   readonly maximums: readonly number[];
@@ -668,6 +668,8 @@ interface ContentResolutionColumns {
   readonly insets: readonly number[];
   /** A column with a noWrap cell of preferred dxa width (§17.4.29). */
   readonly protectedColumns: boolean;
+  /** The spanning cells, in the order their minima were placed. */
+  readonly spans: readonly TableColumnCellConstraint[];
 }
 
 /**
@@ -779,7 +781,7 @@ function contentResolutionColumns(
       }
     }
   }
-  return { kinds, minimums, maximums, fractions, insets, protectedColumns };
+  return { kinds, minimums, maximums, fractions, insets, protectedColumns, spans };
 }
 
 /** The width the table takes when nothing constrains it: every percentage
@@ -817,6 +819,68 @@ function interpolateToward(
   }
 }
 
+/**
+ * The measured one-line share (docx-021): in a top-level table without a
+ * preferred table width or a protected noWrap width, a span without a dxa
+ * preferred width over columns that all have one asks for its content on
+ * one line; what passes the maxima of its columns is shared by those
+ * maxima. It reads the maxima left once every span's minimum is placed, so
+ * neither the order of the rows nor another span's share changes it. Other
+ * tables, spans and columns are unmeasured and keep the minimum share
+ * alone. Returns the grown maxima, or null when no span grows any or the
+ * share cannot stand: the grown maxima or the minima would pass the
+ * ceiling. Growth only adds, so the first span that passes it ends the work.
+ */
+export function contentResolutionOneLineMaximums(
+  input: TableColumnLayoutInput, columns: ContentResolutionColumns,
+): number[] | null {
+  if (input.contentResolutionSpanOneLine !== true || input.tablePreferredWidthPt !== null
+    || columns.protectedColumns || columns.spans.length === 0) return null;
+  const { kinds, maximums: placed, minimums } = columns;
+  const ceilingPt = contentResolutionCeilingPt(input) + EPSILON_PT;
+  // The desired width is at least the sum of the maxima outside percentage
+  // columns, which the spanned dxa columns grow.
+  let totalPt = 0;
+  let minimumPt = 0;
+  for (let column = 0; column < kinds.length; column += 1) {
+    if (kinds[column] !== 'pct') totalPt += placed[column]!;
+    minimumPt += minimums[column]!;
+  }
+  if (totalPt > ceilingPt || minimumPt > ceilingPt) return null;
+  // Prefix counts of columns without a dxa width and prefix sums of the
+  // placed maxima: each span is screened and summed in constant time.
+  let otherKinds: number[] | null = null;
+  let placedSums: number[] | null = null;
+  let grown: number[] | null = null;
+  for (const cell of columns.spans) {
+    if (cell.preferredWidth?.kind === 'dxa') continue;
+    if (!otherKinds || !placedSums) {
+      otherKinds = [0];
+      placedSums = [0];
+      for (let column = 0; column < kinds.length; column += 1) {
+        otherKinds.push(otherKinds[column]! + (kinds[column] === 'dxa' ? 0 : 1));
+        placedSums.push(placedSums[column]! + placed[column]!);
+      }
+    }
+    const start = cell.columnStart;
+    const end = start + cell.columnSpan;
+    if (otherKinds[end]! !== otherKinds[start]!) continue;
+    const oneLinePt = finiteNonNegative(cell.maxContentWidthPt);
+    const maximumPt = placedSums[end]! - placedSums[start]!;
+    if (oneLinePt <= maximumPt + EPSILON_PT || maximumPt <= EPSILON_PT) continue;
+    for (let column = start; column < end; column += 1) {
+      const sharePt = oneLinePt * placed[column]! / maximumPt;
+      // A column grows only by more than the solver's tolerance.
+      if (sharePt <= (grown ?? placed)[column]! + EPSILON_PT) continue;
+      grown ??= [...placed];
+      totalPt += sharePt - grown[column]!;
+      grown[column] = sharePt;
+    }
+    if (totalPt > ceilingPt) return null;
+  }
+  return grown;
+}
+
 /** WORD_AUTOFIT_CONTENT_RESOLUTION: column widths from content, preferred
  * cell widths and the table width; tblGrid takes no part. */
 export function contentResolutionWidthsPt(
@@ -824,10 +888,34 @@ export function contentResolutionWidthsPt(
 ): number[] | null {
   const columns = contentResolutionColumns(input, columnCount);
   if (!columns) return null;
+  // WORD_AUTOFIT_CONTENT_RESOLUTION scopes the one-line share of spans to
+  // a table that takes its grown maxima unconstrained; where they would
+  // bind the ceiling the table keeps the resolution without the share.
+  const grownMaximums = contentResolutionOneLineMaximums(input, columns);
+  if (grownMaximums) {
+    const grown = { ...columns, maximums: grownMaximums };
+    const ceilingPt = contentResolutionCeilingPt(input);
+    const desiredPt = contentResolutionDesiredWidthPt(grown);
+    if (Number.isFinite(desiredPt) && desiredPt <= ceilingPt + EPSILON_PT
+      && columns.minimums.reduce((sum, width) => sum + width, 0) <= ceilingPt + EPSILON_PT) {
+      const widths = resolveContentResolutionColumns(input, grown, columnCount);
+      if (widths) return widths;
+    }
+  }
+  return resolveContentResolutionColumns(input, columns, columnCount);
+}
+
+function contentResolutionCeilingPt(input: TableColumnLayoutInput): number {
+  return input.availableWidthPt === null ? Infinity
+    : Math.max(0, finiteNonNegative(input.availableWidthPt) - finiteNonNegative(input.contentResolutionCeilingInsetPt));
+}
+
+function resolveContentResolutionColumns(
+  input: TableColumnLayoutInput, columns: ContentResolutionColumns, columnCount: number,
+): number[] | null {
   const { kinds, minimums, maximums, fractions } = columns;
   const minimumPt = minimums.reduce((sum, width) => sum + width, 0);
-  const ceilingPt = input.availableWidthPt === null ? Infinity
-    : Math.max(0, finiteNonNegative(input.availableWidthPt) - finiteNonNegative(input.contentResolutionCeilingInsetPt));
+  const ceilingPt = contentResolutionCeilingPt(input);
   const binds = minimumPt > ceilingPt + EPSILON_PT || (input.tablePreferredWidthPt === null
     && contentResolutionDesiredWidthPt(columns) > ceilingPt + EPSILON_PT);
   if (binds && input.contentResolutionCeilingEstablished === false) return null;

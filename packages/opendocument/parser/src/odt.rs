@@ -316,6 +316,9 @@ fn read_documents<'a>(
         // under the column holding its reference and continues at the top of
         // the next column's area.
         footnote_column_bands: true,
+        // LibreOffice grows a header or footer to its whole content; Word's
+        // 40% displayed extent does not apply.
+        whole_header_footer_stories: true,
         // LibreOffice counts grid cells for a snapped line from the face's
         // own box, without Word's Far East 1.3 x usWin rule (measured:
         // MS Mincho and Meiryo grid controls; unsnapped lines keep 1.3),

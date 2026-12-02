@@ -19,6 +19,7 @@ import type { MeasuredParagraph } from '../paragraph-measure.js';
 import { measureParagraph } from '../paragraph-measure.js';
 import { buildSegments, layoutLines } from '../line-layout.js';
 import { createLayoutServices } from '../layout-runtime.js';
+import { verticalGlyphMeasurementServiceOf } from './runtime-state.js';
 import type { DocParagraph, DocxDocumentModel } from '../types.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
 import type { LayoutRect } from './types.js';
@@ -2224,6 +2225,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
         environment: {
           pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
           layoutServices: services,
+          verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
           pageWritingMode: verticalSection ? 'vertical-rl' : 'horizontal-tb',
           verticalPageFrame: verticalSection,
         } as never,

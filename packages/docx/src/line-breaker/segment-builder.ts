@@ -56,7 +56,7 @@ import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
-  findNearbyFontSize,
+  nearbyFontSizeLookup,
   formatNoteNumber,
   hasCJKBreakOpportunity,
   isRtlBidiLang,
@@ -104,6 +104,10 @@ export function resolveFitTextSegments(
     let naturalWidthPx = 0;
     let charCount = 0;
     for (const segment of members) {
+      // Resolution may run again on the same segments (another pass or scale):
+      // start from the authored w:w, never from a previous compression scale.
+      if (!('fitTextAuthoredCharScale' in segment)) segment.fitTextAuthoredCharScale = segment.charScale;
+      segment.charScale = segment.fitTextAuthoredCharScale;
       naturalWidthPx += measureNaturalWidthPx(segment) * charScaleFactor(segment);
       charCount += [...segment.text].length;
     }
@@ -120,6 +124,9 @@ export function resolveFitTextSegments(
     )[0];
     if (!resolved) continue;
     members.forEach((segment, index) => {
+      // `word-fit-text-inter-character-expansion`: compression travels through the
+      // w:w glyph-scale path, so measurement, hit geometry and paint agree.
+      if (resolved.glyphScale !== 1) segment.charScale = charScaleFactor(segment) * resolved.glyphScale;
       segment.fitTextPerGapPx = resolved.perGapPx;
       segment.fitTextTrailingPadPx =
         index === members.length - 1 ? resolved.trailingPadPx : undefined;
@@ -1834,6 +1841,16 @@ function pushSegmentPiece(
 /** The shape request of one piece of the run's display text in the
  * language state `emissionState.r`, before its route language is acquired
  * (withAcquiredRouteLanguage). */
+/** ECMA-376 §20.1.10.83 eaVert/mongolianVert and the §17.18.93 `V` cell
+ * directions keep East Asian glyphs upright in vertical lines, as a tbRl
+ * section (§17.6.20) does: the same UAX #50 / OpenType `vert` glyph plan
+ * (vertical forms of punctuation and brackets, corner placement) applies to
+ * the glyphs of such a frame. Its line geometry stays the frame's own
+ * (verticalFrameLines); only glyph routing joins the section path. */
+function verticalGlyphFlow(environment: LineLayoutEnvironment): boolean {
+  return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
+}
+
 function unpinnedPieceShapeRequest(
   emissionState: SegmentEmissionState,
   text: string,
@@ -1884,12 +1901,12 @@ function unpinnedPieceShapeRequest(
       kerning: wordKerningApplies(fontSizePt, effectiveKerningThreshold),
       measure: false,
     };
-    if (r.langEastAsia !== undefined && environment.verticalCJK && r.eastAsianVert !== true) {
+    if (r.langEastAsia !== undefined && verticalGlyphFlow(environment) && r.eastAsianVert !== true) {
       request.verticalForms = true;
     }
     return Object.freeze(request);
   }
-  const verticalForms = environment.verticalCJK && r.eastAsianVert !== true;
+  const verticalForms = verticalGlyphFlow(environment) && r.eastAsianVert !== true;
   return Object.freeze({
         text,
         ...(retainedContext ? { substituteContext: retainedContext } : {}),
@@ -2408,7 +2425,9 @@ function emitResolvedTextSegment(
     // #1014 — an upright-vertical (tbRl) per-glyph segment (NOT a 縦中横 cell,
     // which is one drawTateChuYokoRun cell). Marks the segment for the vo=Tr
     // rotate-fallback ink-extent advance correction in the measure passes.
-    verticalRun: environment.verticalCJK && r.eastAsianVert !== true ? true : undefined,
+    // An upright vertical frame (eaVert/mongolianVert text box, tbRlV cell)
+    // sets its East Asian glyphs as a tbRl section does (verticalGlyphFlow).
+    verticalRun: verticalGlyphFlow(environment) && r.eastAsianVert !== true ? true : undefined,
   });
   // A piece crossing language ranges keeps them: its eastAsiaLanguage and
   // overflowPunctuationBidiLanguage above are then read per character
@@ -2557,6 +2576,7 @@ function appendRunsToSegments(
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
+  const nearbyFontSize = nearbyFontSizeLookup(runs);
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
     const sequence = sequences.get(runIndex);
@@ -2807,7 +2827,7 @@ function appendRunsToSegments(
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
         // Determine font size for the line break height from surrounding text runs
-        const fontSize = findNearbyFontSize(runs, runs.indexOf(run));
+        const fontSize = nearbyFontSize(runIndex);
         segs.push({ lineBreak: true, fontSize, measuredWidth: 0 });
       }
       // page/column breaks handled at the document level (splitPages)
@@ -2829,7 +2849,7 @@ function appendRunsToSegments(
     } else if (run.type === 'math') {
       // The parser resolves the paragraph font size; fall back to a nearby run only
       // if it is somehow absent.
-      const fontSize = run.fontSize || findNearbyFontSize(runs, runs.indexOf(run));
+      const fontSize = run.fontSize || nearbyFontSize(runIndex);
       const resourceKey = 'resourceKey' in run ? run.resourceKey : undefined;
       if (environment.layoutServices && !resourceKey) {
         throw new Error('Service-backed math layout requires a normalized structural resource key');
@@ -2856,7 +2876,7 @@ function appendRunsToSegments(
       // the paragraph's tab stops) and fills the gap with the run's leader.
       segs.push({
         isTab: true,
-        fontSize: run.fontSize || findNearbyFontSize(runs, runs.indexOf(run)),
+        fontSize: run.fontSize || nearbyFontSize(runIndex),
         measuredWidth: 0,
         leader: run.leader,
         ptab: { alignment: run.alignment, relativeTo: run.relativeTo },

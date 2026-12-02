@@ -27,16 +27,17 @@ describe('vertical render capability', () => {
     expect(documentRequiresDomVerticalGlyphLayout(sectioned)).toBe(true);
   });
 
-  it('keeps horizontal, all-rotated, and text-box-only vertical text on the OffscreenCanvas path', () => {
+  it('keeps horizontal and all-rotated text boxes on the OffscreenCanvas path', () => {
     const document = model() as unknown as Record<string, unknown>;
     document.section = { textDirection: 'btLr' };
-    document.body = [
-      { textVert: 'vert' },
-      { textVert: 'vert270' },
-      { textVert: 'eaVert' },
-      { textVert: 'mongolianVert' },
-    ];
+    document.body = [{ textVert: 'vert' }, { textVert: 'vert270' }, { textVert: 'wordArtVert' }];
     expect(documentRequiresDomVerticalGlyphLayout(document as unknown as DocxDocumentModel)).toBe(false);
+  });
+
+  it.each(['eaVert', 'mongolianVert'])('routes a %s text box through the DOM glyph path', (textVert) => {
+    const document = model() as unknown as Record<string, unknown>;
+    document.body = [{ type: 'paragraph', runs: [{ type: 'shape', textVert }] }];
+    expect(documentRequiresDomVerticalGlyphLayout(document as unknown as DocxDocumentModel)).toBe(true);
   });
 
   it('yields both capability facts from one walk, safely on a cyclic caller model', () => {

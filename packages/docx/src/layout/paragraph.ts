@@ -86,8 +86,8 @@ import {
   calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, LIST_LABEL_PICTURE_INSET_PT,
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
-import { eastAsianUprightPaintOps, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
+import { wordAutoTextColor, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -131,6 +131,7 @@ import {
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
+  paragraphBorderHangingOutsetPt,
   paragraphBorderStrokeOutsetPt,
   topBorderExtentPt,
   wordParagraphWaveBorder,
@@ -249,6 +250,11 @@ import type {
 } from './types.js';
 
 const EMPTY_NOTE_NUMBERS: ReadonlyMap<string, number> = new Map();
+
+function finitePt(value: number, name: string): number {
+  if (!Number.isFinite(value)) throw new RangeError(`${name} must be finite`);
+  return value;
+}
 
 function finiteNonNegative(value: number, name: string): number {
   if (!Number.isFinite(value) || value < 0) {
@@ -494,7 +500,8 @@ export interface PlanLineInput {
   readonly underlineOverSide?: true;
   readonly firstLineIndentPt?: number;
   readonly numbering?: Readonly<{
-    /** Resolved logical-start offset of the first-line body after the marker. */
+    /** Resolved logical-start offset of the first-line body after the marker;
+     * negative when the body starts inside the hanging region. */
     bodyOffsetPt: number;
   }>;
   /** Decimal stop relative to paragraphXPt for Word's numeric no-tab alignment. */
@@ -1624,7 +1631,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   const logicalStartOffsetPt = (!input.isFirstLine
     ? 0
     : input.numbering
-      ? finiteNonNegative(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
+      // A nothing or space suffix can start the body inside the hanging
+      // region (§17.9.28), so the offset may be negative like a first indent.
+      ? finitePt(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
       : input.firstLineIndentPt ?? 0)
     // An end- or centre-aligned list label starts before its position.
     - (input.listLabelShiftPt ?? 0);
@@ -2840,11 +2849,23 @@ function textPlacement(
       ...(sourceMetrics ? { sourceMetrics } : {}),
     };
   }
+  // Automatic text contrasts with the colour actually visible behind it: a
+  // highlight (§17.3.2.15) paints over the run shading (§17.3.2.32).
+  const autoBackground = segment.highlight
+    ? retainedHighlightColor(segment.highlight)
+    : segment.background ? `#${segment.background}` : undefined;
+  // `word-auto-text-contrast-effective-background`: on an auto-fill pattern
+  // composite (and nothing painted over it) automatic text takes Word's
+  // docx-037 colour; every other background keeps the shared picker.
+  const autoFillContrast = !segment.color && !segment.highlight
+    && typography?.autoFillShading === true && autoBackground !== undefined;
   const color: TextPlacement['color'] = segment.color
     ? { kind: 'explicit', color: `#${segment.color}` }
-    : segment.colorAuto
-      ? { kind: 'auto', ...(segment.background ? { background: `#${segment.background}` } : {}) }
-      : { kind: 'default' };
+    : autoFillContrast
+      ? { kind: 'explicit', color: wordAutoTextColor(autoBackground) }
+      : segment.colorAuto
+        ? { kind: 'auto', ...(autoBackground ? { background: autoBackground } : {}) }
+        : { kind: 'default' };
   const fontRoute = segment.fontRoute ?? createCanvasFontRoute(
     segment.fontFamily ? quoteCssFontFamily(segment.fontFamily) : 'sans-serif',
     segment.fontFamily ? 'native' : 'generic',
@@ -3277,7 +3298,9 @@ function retainEffectiveTextBackground(
     const placements = line.placements.map((placement) => {
       if (placement.kind !== 'text') return placement;
       // `word-auto-text-contrast-effective-background`
-      const effectiveBackground = placement.background
+      // The highlight paints over the run shading, so it is the visible colour.
+      const effectiveBackground = placement.highlight
+        ?? placement.background
         ?? paragraphBackground
         ?? containerBackground;
       if (!effectiveBackground || placement.color.kind === 'explicit') return placement;
@@ -3312,10 +3335,9 @@ function paragraphDecorationBox(
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
-  if (paragraph.indentFirst < 0) {
-    if (paragraph.bidi) rightPt -= paragraph.indentFirst;
-    else leftPt += paragraph.indentFirst;
-  }
+  const hangingOutset = paragraphBorderHangingOutsetPt(paragraph);
+  leftPt -= hangingOutset.leftPt;
+  rightPt += hangingOutset.rightPt;
   for (const placement of lines.flatMap((line) => line.placements)) {
     const marker = placement.kind === 'text' && placement.role === 'numbering-marker'
       || placement.kind === 'resource' && placement.resourceKind === 'picture-bullet';
@@ -3692,6 +3714,84 @@ function textPlanSegment(
       });
     }
   }
+  // An ordinary planned vertical run paints its cells at the planner's
+  // advances (a `vert` form's cell, a rotated glyph's ink growth), which
+  // differ from the horizontal shaping advances the clusters were built from.
+  // Its clusters take the same advances, so caret and selection intervals
+  // stay on the painted glyphs: each cell starts where its operation's pen
+  // does (the planned advances before it and the punctuation compressions
+  // ending before it) and an upright or rotated cell's clusters share its
+  // advance. A sideways cell is one contextual operation whose graphemes
+  // the line was fitted with: they keep their shaped places and their fitted
+  // advances from the cell's start, with everything fitting gave them that
+  // the plan does not carry (the width-balanced advance of an authored
+  // space, contextual kerning), and the cells after it follow that fitted
+  // extent. A snapToChars East Asian run is rebuilt from its grid cells
+  // below instead, and a floored plan above already follows its cells.
+  if (verticalCells && !flooredVerticalCells && clusters.length > 0
+    && !(segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx)) {
+    const owners = plannedCellOwners(verticalCells, clusters.map((cluster) => ({
+      start: cluster.range.start - sourceOffset,
+      end: cluster.range.end - sourceOffset,
+    })));
+    // Every cluster lies in one cell, or the shaped geometry is kept whole.
+    if (owners.every((owner) => owner >= 0)) {
+      const leadPt = clusters[0]!.offset.xPt;
+      const compressions = segment.punctuationCompressions;
+      let compressionIndex = 0;
+      let compressedPt = 0;
+      let cellStartPt = 0;
+      let cellIndex = 0;
+      // Fitted extent of the sideways cells so far beyond their planned one.
+      let fittedExcessPt = 0;
+      const placed: TextClusterLayout[] = [];
+      for (let first = 0; first < clusters.length;) {
+        const owner = owners[first]!;
+        let end = first + 1;
+        while (end < clusters.length && owners[end] === owner) end += 1;
+        for (; cellIndex < owner; cellIndex += 1) cellStartPt += verticalCells[cellIndex]!.advancePt;
+        const cell = verticalCells[owner]!;
+        // Compressions are ordered by their end, as the cells are.
+        while (compressions && compressionIndex < compressions.length
+          && compressions[compressionIndex]!.end <= cell.range.start) {
+          compressedPt += compressions[compressionIndex]!.adjustmentPt;
+          compressionIndex += 1;
+        }
+        let withinPt = 0;
+        for (let probe = compressionIndex; compressions && probe < compressions.length
+          && compressions[probe]!.end <= cell.range.end; probe += 1) {
+          withinPt += compressions[probe]!.adjustmentPt;
+        }
+        const startPt = leadPt + cellStartPt + compressedPt + fittedExcessPt;
+        const advancePt = Math.max(0, cell.advancePt + withinPt)
+          + (end === clusters.length ? segment.fitTextTrailingPadPx ?? 0 : 0);
+        const shapedStartPt = clusters[first]!.offset.xPt;
+        for (let index = first; index < end; index += 1) {
+          const cluster = clusters[index]!;
+          let offsetPt: number;
+          let ownPt: number;
+          if (cell.orientation === 'sideways') {
+            offsetPt = startPt + (cluster.offset.xPt - shapedStartPt);
+            ownPt = cluster.advancePt;
+          } else {
+            ownPt = advancePt / (end - first);
+            offsetPt = startPt + (index - first) * ownPt;
+          }
+          // Where the plan and the shaping agree (most text), the shaped
+          // cluster is kept as it is, to the last bit.
+          placed.push(Math.abs(offsetPt - cluster.offset.xPt) <= 1e-9 && Math.abs(ownPt - cluster.advancePt) <= 1e-9
+            ? cluster
+            : { ...cluster, offset: { xPt: offsetPt, yPt: cluster.offset.yPt }, advancePt: ownPt });
+        }
+        if (cell.orientation === 'sideways' && end < clusters.length) {
+          const last = clusters[end - 1]!;
+          fittedExcessPt += last.offset.xPt + last.advancePt - shapedStartPt - advancePt;
+        }
+        first = end;
+      }
+      clusters = placed;
+    }
+  }
   if (segment.latinSpaceCompressionPx && segment.text.endsWith(' ') && clusters.length > 0) {
     // The fit projections remove only the segment's trailing invisible U+0020
     // advances, shrinking each by the same share: one space under
@@ -3724,19 +3824,39 @@ function textPlanSegment(
   // ones they keep the segment's lead (the seam pair, the automatic East
   // Asian gap and the ruby base offset inside its cell), which every
   // projection of the clusters (an upright cell's paint, hit-testing) reads.
+  //
+  // A horizontal cluster stays a pen: its offset is where its glyph is drawn
+  // from, centred in its cells, and its paint operation takes that offset. A
+  // planned vertical cluster (verticalRun) is the cells themselves: its
+  // offset is the fitted cell start and its advance the cells, so the cells
+  // of one line tile and never overlap however their glyph advances differ,
+  // and the pen it centres is kept apart (glyphOffsetPt). Its operation is
+  // derived once from that cell below: an upright or rotated glyph is drawn
+  // centred on its origin, so it takes the cell midpoint and the planner's
+  // own offset from its planned cell centre.
+  const snappedCells = segment.verticalRun === true;
   if (segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx) {
     const cellPitchPt = segment.snapGridCellPitchPx;
     const leadPt = (segment.leadingWordBoundaryPx ?? 0) + (segment.autoSpaceLeadingPx ?? 0)
       + rubyBaseOffsetPx(segment);
     let precedingCells = 0;
+    // The fitter's per-cluster allocation (it counts a vertical glyph's ink
+    // growth), walked with one forward cursor over the ordered ranges.
+    const fittedCells = segment.snapGridClusterCells;
+    let fittedIndex = 0;
     clusters = clusters.map((cluster, index) => {
-      const cells = wordSnapToCharsEastAsianCellCount(
-        cluster.advancePt,
-        cellPitchPt,
-      );
+      const relativeStart = cluster.range.start - sourceOffset;
+      while (fittedCells && fittedIndex < fittedCells.length
+        && fittedCells[fittedIndex]!.start < relativeStart) fittedIndex++;
+      const fitted = fittedCells?.[fittedIndex];
+      const cells = fitted && fitted.start === relativeStart
+        && fitted.end === cluster.range.end - sourceOffset
+        ? fitted.cells
+        : wordSnapToCharsEastAsianCellCount(cluster.advancePt, cellPitchPt);
       const allocatedAdvancePt = cells * cellPitchPt;
-      const centeredOffsetPt = leadPt + precedingCells * cellPitchPt
-        + (allocatedAdvancePt - cluster.advancePt) / 2;
+      const cellStartPt = leadPt + precedingCells * cellPitchPt;
+      const centringPt = (allocatedAdvancePt - cluster.advancePt) / 2;
+      const centeredOffsetPt = cellStartPt + centringPt;
       if (index === clusters.length - 1) {
         decorationTerminalAdvancePt = centeredOffsetPt + cluster.advancePt;
         const naturalClusterOffsetPt = shapedClusters?.[index]?.offsetPt;
@@ -3757,10 +3877,11 @@ function textPlanSegment(
       const placed = {
         ...cluster,
         offset: {
-          xPt: centeredOffsetPt,
+          xPt: snappedCells ? cellStartPt : centeredOffsetPt,
           yPt: cluster.offset.yPt,
         },
         advancePt: allocatedAdvancePt,
+        ...(snappedCells && centringPt !== 0 ? { glyphOffsetPt: centringPt } : {}),
       };
       precedingCells += cells;
       return placed;
@@ -3956,6 +4077,52 @@ function textPlanSegment(
     ? (() => {
         const template = unpaddedPaintOps[0];
         if (!template) return unpaddedPaintOps;
+        const plannedCells = segment.verticalRun ? flooredVerticalCells ?? verticalCells : undefined;
+        if (plannedCells && plannedCells.length === unpaddedPaintOps.length) {
+          // A planned vertical run keeps each cell's own glyph (its vertical
+          // form, orientation, `vert` feature and draw offset) in its snapped
+          // grid cell (the cluster: cell start and cells). An upright or
+          // rotated glyph is drawn centred on its origin: the cell midpoint
+          // and its offset from its planned cell centre, each applied once.
+          // A sideways piece is drawn from its pen, centred in the cell, with
+          // its offset from its planned cell's leading edge.
+          let startPt = 0;
+          const placed = plannedCells.map((cell, index) => {
+            const startOfCell = startPt;
+            startPt += cell.advancePt;
+            return { cell, operation: unpaddedPaintOps[index]!, startPt: startOfCell };
+          });
+          const owners = plannedCellOwners(plannedCells, clusters.map((cluster) => ({
+            start: cluster.range.start - sourceOffset,
+            end: cluster.range.end - sourceOffset,
+          })));
+          return clusters.map((cluster, clusterIndex) => {
+            const start = cluster.range.start - sourceOffset;
+            const end = cluster.range.end - sourceOffset;
+            const owner = owners[clusterIndex]! >= 0 ? placed[owners[clusterIndex]!] : undefined;
+            const penPt = cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
+            if (!owner) {
+              return {
+                ...template,
+                text: segment.text.slice(start, end),
+                range: cluster.range,
+                offset: { xPt: penPt, yPt: cluster.offset.yPt },
+              };
+            }
+            const { cell, operation, startPt: cellStartPt } = owner;
+            const whole = cell.range.start === start && cell.range.end === end;
+            const xPt = cell.orientation === 'sideways'
+              ? penPt + (whole ? cell.originPt - cellStartPt : 0)
+              : cluster.offset.xPt + cluster.advancePt / 2
+                + (cell.originPt - (cellStartPt + cell.advancePt / 2));
+            return {
+              ...operation,
+              text: whole ? operation.text : segment.text.slice(start, end),
+              range: cluster.range,
+              offset: { xPt, yPt: operation.offset.yPt },
+            };
+          });
+        }
         return clusters.map((cluster) => ({
           ...template,
           text: segment.text.slice(
@@ -3963,7 +4130,9 @@ function textPlanSegment(
             cluster.range.end - sourceOffset,
           ),
           range: cluster.range,
-          offset: cluster.offset,
+          offset: cluster.glyphOffsetPt
+            ? { xPt: cluster.offset.xPt + cluster.glyphOffsetPt, yPt: cluster.offset.yPt }
+            : cluster.offset,
         }));
       })()
     : snapLeadingPadPt === 0
@@ -4648,13 +4817,25 @@ function planMeasuredLines(
       : planned;
     return raw.availWidth !== undefined && (raw.availWidth < availableWidthPt || (raw.xOffset ?? 0) !== 0)
       ? sealLineCopy({ ...retained, wrapBounds: {
-          xPt: paragraphXPt + (raw.xOffset ?? 0) + (lineIndex === 0 ? Math.min(0, context.firstIndentPt) : 0),
+          xPt: paragraphXPt + (raw.xOffset ?? 0) + firstLineWrapShiftPt(raw, lineIndex, context),
           yPt: measuredLine.topYPt,
-          widthPt: raw.availWidth - (lineIndex === 0 ? Math.min(0, context.firstIndentPt) : 0),
+          widthPt: raw.availWidth - firstLineWrapShiftPt(raw, lineIndex, context),
           heightPt: measuredLine.advancePt,
         } }, [retained])
       : retained;
   }), measured.lines.map((line, index) => line.layout.physicalLineIndex ?? index));
+}
+
+/** A first line extends its wrap bounds back over a negative first indent,
+ * except a numbered first line a float window already moved: its window
+ * edge is the resolved start (the marker sits there), so shading stays out
+ * of the float's exclusion. */
+function firstLineWrapShiftPt(
+  raw: Readonly<{ numberingFirstLine?: unknown }>,
+  lineIndex: number,
+  context: ParagraphLayoutContext,
+): number {
+  return lineIndex === 0 && raw.numberingFirstLine === undefined ? Math.min(0, context.firstIndentPt) : 0;
 }
 
 /** Retain §17.18.84 bar-tab rules for every laid-out line. A bar is measured
@@ -5802,6 +5983,9 @@ function textBoxParagraphContext(
     endsAtHardBreak: _hostEndsAtHardBreak,
     cjkClosingMarkHang: _hostCjkClosingMarkHang,
     lineEdgeRules: _hostLineEdgeRules,
+    // The host's resolved marker geometry describes the host paragraph; a
+    // numbered child resolves its own from its own indents and marker.
+    numberingMarkerGeometry: _hostNumberingMarkerGeometry,
     documentKinsoku,
     ...host
   } = inherited;
@@ -7327,8 +7511,19 @@ export function acquireParagraphResult(
   );
   const numberingPlan = continuation || options.continuesFromPrevious
     ? undefined : retainedNumberingPlan(paragraph, options.context, options);
+  // A context without retained geometry (a text-box paragraph) breaks its
+  // first line at the same resolved body offset it is placed at, with the
+  // admission of applyNumberingBodyOffset (numbering-marker.ts).
+  const resolvesBodyOffset = numberingPlan !== undefined && !options.context.numberingMarkerGeometry
+    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null)
+    && (!options.context.baseRtl
+      || ((paragraph.numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0));
   const acquisitionOptions = numberingPlan && !options.context.numberingMarkerGeometry
-    ? { ...options, context: { ...options.context, numberingMarkerGeometry: numberingPlan } }
+    ? { ...options, context: {
+        ...options.context,
+        numberingMarkerGeometry: numberingPlan,
+        ...(resolvesBodyOffset ? { firstIndentPt: numberingPlan.bodyOffsetPt } : {}),
+      } }
     : options;
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)

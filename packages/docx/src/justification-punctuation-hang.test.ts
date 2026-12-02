@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { verticalGlyphMeasurementServiceOf } from './layout/runtime-state.js';
 import { acquireShapeTextBoxLayout } from './layout/paragraph.js';
 import { normalizeInternalDocumentModel, textBoxAcquisitionInput } from './parser-model.js';
 import { layoutDocument } from './document-layout.js';
@@ -409,6 +410,7 @@ describe('word-justification-punctuation-hang', () => {
       environment: {
         pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb',
         documentHasEastAsianText: true, layoutServices: services,
+        verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
       },
       input: textBoxAcquisitionInput(shape, source),
     });

@@ -24,6 +24,7 @@ export const MAIN_BODY_STORY_CONTEXT: StoryContext = Object.freeze({
   ...BODY_STORY_CONTEXT,
   closingMarkHangAdmitted: true,
   inlineObjectRunLeadingAdmitted: true,
+  mainBodyFlow: true,
 });
 
 type ParagraphContextState = Pick<

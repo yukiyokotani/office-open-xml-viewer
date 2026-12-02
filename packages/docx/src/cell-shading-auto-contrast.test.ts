@@ -199,4 +199,44 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
   });
+  it('contrasts automatic text with a highlight that covers dark run shading', async () => {
+    // §17.3.2.15 highlight paints over §17.3.2.32 run shading, so the
+    // visible colour behind the glyphs is the white highlight.
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('H', { colorAuto: true, background: '000000', highlight: 'white' }))], null),
+    ])).find((x) => x.text.includes('H'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
+  it('keeps automatic text black on a pct50 #7F7F7F auto-fill composite (docx-037 Word PDFs)', async () => {
+    const run = {
+      ...textRun('P', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const g = (await renderGlyphs([cell([cellPara(run)], null)])).find((x) => x.text.includes('P'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
+
+  it('keeps the shared contrast picker on an explicit #7F7F7F fill', async () => {
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('Q', { colorAuto: true, background: '7F7F7F' }))], null),
+    ])).find((x) => x.text.includes('Q'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#FFFFFF');
+  });
+  it('does not merge a composite run with an equal explicit fill run', async () => {
+    const composite = {
+      ...textRun('AAA', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const para = cellPara(composite);
+    para.runs = [
+      ...para.runs,
+      { type: 'text', ...textRun('BBB', { colorAuto: true, background: '7F7F7F' }) } as DocParagraph['runs'][number],
+    ];
+    const glyphs = await renderGlyphs([cell([para], null)]);
+    expect(glyphs.find((x) => x.text.includes('A'))?.style).toBe('#000000');
+    expect(glyphs.find((x) => x.text.includes('B'))?.style).toBe('#FFFFFF');
+  });
 });

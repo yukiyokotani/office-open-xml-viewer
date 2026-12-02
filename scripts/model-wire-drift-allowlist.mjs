@@ -177,6 +177,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__libreOfficeMsWordGridMetrics: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeNoExternalLeading: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainFontLineBoxes: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__wholeHeaderFooterStories: missing-in-ts': 'internal channel',
     'FieldRun<type=field>.__typographyAcquisition: missing-in-ts': 'internal channel',
     'FramePr.__anchorLock: missing-in-ts': 'internal channel',
     'ImageRun(ts Pick).__anchorAcquisition: missing-in-ts': 'internal channel',

@@ -70,6 +70,7 @@ describe('retained table acquisition', () => {
       { story: 'header', storyInstance: 'first', path: [0] },
       {
         layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
         tableFormat: (source) => formats.get(source)!,
         resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
@@ -126,6 +127,7 @@ describe('retained table acquisition', () => {
       [],
       {
         layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
         tableFormat: () => ({
           effectiveStyleId: 'TableNormal', ordinaryFlow: true, positioning: null,
           firstRowException: null, rows: [],
@@ -210,6 +212,7 @@ describe('retained table acquisition', () => {
       [0],
       {
         layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
         tableFormat: (source) => source === floating
           ? {
               effectiveStyleId: null,
@@ -384,6 +387,7 @@ describe('retained table acquisition', () => {
       [0],
       {
         layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
         tableFormat: () => format,
         resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,
@@ -440,6 +444,7 @@ describe('retained table acquisition', () => {
       [0],
       {
         layoutServices: () => ({}) as LayoutServices,
+      splitsChangedBorderBox: () => false,
         tableFormat: () => format,
         resolveColumns: () => ({ widthsPt: [] }),
         createCellState: (state) => state,

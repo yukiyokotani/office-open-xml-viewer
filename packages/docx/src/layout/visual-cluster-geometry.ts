@@ -365,7 +365,8 @@ function rightmostCluster(placement: ClusteredText, visual: VisualClusters | nul
  *   its pen): the cluster's retained glyph advance (its contextual advance
  *   in that operation) from its pen, the left edge, or the right edge of a
  *   right-to-left cluster, whose tracking lies on its left. Without a
- *   retained glyph advance the glyph fills its advance. */
+ *   retained glyph advance the glyph fills its advance. The pen of a cluster
+ *   that is a whole grid cell stands inside the advance (glyphOffsetPt). */
 function paintedGlyphPt(
   placement: ClusteredText,
   cluster: ClusteredText['clusters'][number],
@@ -389,7 +390,9 @@ function paintedGlyphPt(
     };
   }
   const widthPt = Math.max(0, cluster.glyphAdvancePt ?? advancePt);
-  return { startPt: odd ? startPt + advancePt - widthPt : startPt, widthPt };
+  // A cluster that is a whole grid cell keeps its pen inside its advance.
+  const penPt = cluster.glyphOffsetPt ?? 0;
+  return { startPt: odd ? startPt + advancePt - widthPt - penPt : startPt + penPt, widthPt };
 }
 
 /** Cluster `index`'s advance from its pen to the next cluster's pen, so

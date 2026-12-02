@@ -31,6 +31,7 @@ import {
   type LayoutSeg,
   type LayoutTabSeg,
   type LayoutTextSeg,
+  type SnapGridClusterCells,
   type LineBoundary,
   type RubyCellGeometry,
   type WrapLayoutCtx,
@@ -1403,6 +1404,8 @@ interface SnapPlacement {
   readonly trailingPadPx: number;
   /** The open script block after the piece. */
   readonly block: SnapBlockSummary | null;
+  /** East Asian pieces: the per-cluster cells the allocation was summed from. */
+  readonly clusterCells?: readonly SnapGridClusterCells[];
   /** The piece joins the open block: the block's slack is re-divided, its
    * first member takes this leading pad and its last gives up its trailing
    * pad to the piece. */
@@ -1430,17 +1433,23 @@ function snapPlacement(
     // natural box, the one its guide was compared with.
     const share = rubyPieceWideningPx(s, performRubyCell(operationState, s));
     const baseNatural = naturalWidth - share;
+    const clusterCells = kind === 'eastAsia' ? performEastAsianSnapClusterCells(operationState, s) : undefined;
     const allocated = kind === 'latin' ? baseNatural
-      : snapToCharsAllocatedWidthPx(baseNatural, kind, snapPitchPx, eastAsianSnapCellCount(s));
+      : snapToCharsAllocatedWidthPx(baseNatural, kind, snapPitchPx,
+        clusterCells ? snapCellTotal(clusterCells) : eastAsianSnapCellCount(s));
     const advancePx = allocated + share;
     return {
+      ...(clusterCells ? { clusterCells } : {}),
       kind, advancePx, measuredPx: advancePx, leadingPadPx: 0,
       trailingPadPx: advancePx - baseNatural - rubyBaseOffsetPx(s), block: null,
     };
   }
   if (kind === 'eastAsia') {
-    const advancePx = snapToCharsAllocatedWidthPx(naturalWidth, kind, snapPitchPx, eastAsianSnapCellCount(s));
+    // One allocation: its total sizes the piece and its clusters are retained.
+    const clusterCells = performEastAsianSnapClusterCells(operationState, s);
+    const advancePx = snapToCharsAllocatedWidthPx(naturalWidth, kind, snapPitchPx, snapCellTotal(clusterCells));
     return {
+      clusterCells,
       kind, advancePx, measuredPx: advancePx, leadingPadPx: 0,
       trailingPadPx: advancePx - naturalWidth, block: null,
     };
@@ -1549,6 +1558,7 @@ export function performAddToLine(
         open.last.snapGridTrailingPadPx = 0;
       }
       s.snapGridClass = placement.kind;
+      s.snapGridClusterCells = placement.clusterCells;
       s.snapGridNaturalWidthPx = naturalWidth;
       s.snapGridCellPitchPx = snapPitchPx!;
       s.snapGridLeadingPadPx = placement.leadingPadPx;
@@ -1560,6 +1570,7 @@ export function performAddToLine(
         : null;
     } else {
       s.snapGridClass = undefined;
+      s.snapGridClusterCells = undefined;
       s.snapGridLeadingPadPx = undefined;
       s.snapGridTrailingPadPx = undefined;
       s.snapGridCellPitchPx = undefined;
@@ -1956,10 +1967,26 @@ export function performEastAsianSnapCellCount(
   operationState: PassOperationState,
   s: LayoutTextSeg,
 ): number {
+  return snapCellTotal(performEastAsianSnapClusterCells(operationState, s));
+}
+
+function snapCellTotal(clusters: readonly SnapGridClusterCells[]): number {
+  return Math.max(1, clusters.reduce((sum, cluster) => sum + cluster.cells, 0));
+}
+
+/** §17.6.5 snapToChars: the whole cells each East Asian cluster of `s` takes
+ * (its natural advance with any vertical ink growth, rounded up to cells).
+ * The per-cluster counts are retained on the segment (snapGridClusterCells)
+ * so paint and hit testing place each cluster in the cells the fitter
+ * allocated. Ranges are offsets into `s.text`. */
+export function performEastAsianSnapClusterCells(
+  operationState: PassOperationState,
+  s: LayoutTextSeg,
+): readonly SnapGridClusterCells[] {
   const { snapPitchPx, measurement, measureText, verticalInkExtra, scale, characterGrid } =
     operationState;
 
-  if (snapPitchPx == null) return 1;
+  if (snapPitchPx == null) return [];
   if (s.textLayoutService && s.textShapeRequest && !s.shapedClusters) {
     measureText(s, true);
   }
@@ -1979,7 +2006,7 @@ export function performEastAsianSnapCellCount(
       end: boundaries![index + 1]!,
       advancePx: undefined,
     }));
-  let cells = 0;
+  const counted: SnapGridClusterCells[] = [];
   for (const range of ranges) {
     const { start, end } = range;
     if (end <= start) continue;
@@ -2009,9 +2036,9 @@ export function performEastAsianSnapCellCount(
         scale,
       );
     }
-    cells += wordSnapToCharsEastAsianCellCount(naturalAdvancePx, snapPitchPx);
+    counted.push({ start, end, cells: wordSnapToCharsEastAsianCellCount(naturalAdvancePx, snapPitchPx) });
   }
-  return Math.max(1, cells);
+  return counted;
 }
 
 export function performStrAdvance(

@@ -203,6 +203,7 @@ export {
   withReferenceAdvances,
   type ReferenceAdvanceContext,
   type ReferenceAdvanceTarget,
+  type ReferenceFontState,
   type ReferenceTextFont,
   type ReferenceTextPaintTarget,
   type TextAdvanceLookup,

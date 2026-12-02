@@ -689,6 +689,97 @@ describe('table intrinsic content widths', () => {
     expect(resolveColumnWidths(source, 200, columnState(measuringContext()))).toEqual([77]);
   });
 
+  it('measures a tab constraint from the start of the line that owns it', () => {
+    // left = hanging = 36: the "1." marker (10pt) sits at the margin and a
+    // nothing suffix starts the first-line body at 10pt (§17.9.28). The tab
+    // reaches the 90pt stop and y ends at 95pt; the 36pt continuation indent
+    // must not be added to that first-line span.
+    const numbered = paragraph([textRun('xxxxxx\ty')], {
+      indentLeft: 36,
+      indentFirst: -36,
+      tabStops: [{ pos: 90, alignment: 'left', leader: 'none' }],
+      numbering: {
+        numId: 1, level: 0, format: 'decimal', text: '1.',
+        indentLeft: 36, tab: 36, suff: 'nothing', jc: 'left',
+      } as NonNullable<DocParagraph['numbering']>,
+    });
+    const source = table([row([cell([numbered as CellElement])])], [0]);
+
+    expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([95]);
+  });
+
+  it.each(['nothing', 'space'] as const)(
+    'keeps a right-to-left %s-suffix marker and body inside the AutoFit cell',
+    (suff) => {
+      // The right-to-left mirror of the case above: start = hanging = 36. No
+      // Word control measures right-to-left nothing/space suffixes, so they
+      // keep the established clamped path (numbering-marker.ts) and its
+      // line-independent tab fold (intrinsic-width.ts): 36 + 95 = 131pt.
+      const run = { ...textRun('\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\t\u05d8'), rtl: true };
+      const numbered = paragraph([run as DocParagraph['runs'][number]], {
+        bidi: true,
+        indentLeft: 36,
+        indentFirst: -36,
+        tabStops: [{ pos: 90, alignment: 'left', leader: 'none' }],
+        numbering: {
+          numId: 1, level: 0, format: 'decimal', text: '1.',
+          indentLeft: 36, tab: 36, suff, jc: 'left',
+        } as NonNullable<DocParagraph['numbering']>,
+      });
+      const document = model([table([row([cell([numbered as CellElement])])], [0], 'autofit') as BodyElement]);
+      const layout = layoutDocument(
+        document,
+        createLayoutServices(document, { measureContext: measuringContext() }),
+        { currentDateMs: 0 },
+      );
+      const retained = layout.pages[0]?.layers.body.find((node) => node.kind === 'table');
+      if (!retained || retained.kind !== 'table') throw new Error('Expected retained table');
+      const block = retained.rows[0]?.cells[0]?.blocks[0]?.layout;
+      if (!block || block.kind !== 'paragraph') throw new Error('Expected retained paragraph');
+      const line = block.lines[0]!;
+      const marker = line.placements.find((placement) => 'role' in placement
+        && placement.role === 'numbering-marker')!;
+      const cellWidthPt = retained.columnWidthsPt[0]!;
+      expect(cellWidthPt).toBe(131);
+      expect(line.bounds.xPt).toBeGreaterThanOrEqual(0);
+      expect(line.bounds.xPt + line.bounds.widthPt).toBeLessThanOrEqual(cellWidthPt);
+      expect(marker.bounds!.xPt + marker.bounds!.widthPt).toBeLessThanOrEqual(cellWidthPt);
+    },
+  );
+
+  it.each([
+    ['nothing', 0, 10],
+    ['space', 0, 10],
+    // left = hanging: the body enters the hanging region after the marker.
+    ['nothing', 36, 10],
+    ['space', 36, 15],
+  ] as const)('keeps a %s-suffix cell body (left %dpt) inside the cell at %dpt', (suff, left, bodyX) => {
+    // A zero-margin cell, hanging 36 and a 10pt marker: with left 0 the marker
+    // sits outside the cell as on main, but the body never precedes the
+    // paragraph frame edge (numbering-marker.ts).
+    const numbered = paragraph([textRun('word')], {
+      indentLeft: left,
+      indentFirst: -36,
+      numbering: {
+        numId: 1, level: 0, format: 'decimal', text: '1.',
+        indentLeft: left, tab: 36, suff, jc: 'left',
+      } as NonNullable<DocParagraph['numbering']>,
+    });
+    const document = model([table([row([cell([numbered as CellElement])])], [150], 'fixed') as BodyElement]);
+    const layout = layoutDocument(
+      document,
+      createLayoutServices(document, { measureContext: measuringContext() }),
+      { currentDateMs: 0 },
+    );
+    const retained = layout.pages[0]?.layers.body.find((node) => node.kind === 'table');
+    if (!retained || retained.kind !== 'table') throw new Error('Expected retained table');
+    const block = retained.rows[0]?.cells[0]?.blocks[0]?.layout;
+    if (!block || block.kind !== 'paragraph') throw new Error('Expected retained paragraph');
+    const body = block.lines[0]!.placements.find((placement) => placement.kind === 'text'
+      && placement.role !== 'numbering-marker');
+    expect(body?.bounds?.xPt).toBe(left === 0 ? 0 : bodyX);
+  });
+
   it('uses a fixed nested table as an outer minimum-content atom', () => {
     const nested = table([row([cell([])])], [80], 'fixed');
     const source = table([row([cell([nested as CellElement])])], [0]);

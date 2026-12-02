@@ -50,7 +50,11 @@ import type {
   RenderWorkerRequest,
   RenderWorkerResponse,
 } from './worker-protocol';
-import { findPptxElementBoundsByIds, hitTestPptxSlideContext } from './element-selection';
+import {
+  collectPptxSlideElementContexts,
+  findPptxElementBoundsByIds,
+  hitTestPptxSlideContext,
+} from './element-selection';
 import { loadEmbeddedFonts, uncoveredOfficeFontRequests } from './embedded-fonts';
 import { ProgressivePreflightGate } from './progressive-preflight-gate';
 import type { WorkerPresentationSourceOwner, WorkerCursorArchive } from './internal/worker-presentation-source';
@@ -550,6 +554,13 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       const bounds = await requireSlides().withSlide(request.slideIndex, (slide) =>
         findPptxElementBoundsByIds(slide, request.elementIds));
       post({ kind: 'elementBoundsResolved', id: request.id, bounds });
+      return;
+    }
+
+    if (request.kind === 'collectElements') {
+      const contexts = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        collectPptxSlideElementContexts(request.slideIndex, slide, request.options));
+      post({ kind: 'elementsCollected', id: request.id, contexts });
       return;
     }
 
