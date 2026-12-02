@@ -4342,6 +4342,11 @@ function planMeasuredLines(
   /** `word-section-tblrv-line-strip`: lines reflected across their block band. */
   blockReflectedLines = false,
   underlineOverSide = false,
+  /** `word-vertical-section-upright-block-table`: the only wrap exclusions
+   * the paragraph is laid out against are those of upright block tables. A
+   * strip that flows around such a table keeps the line axis of the strips
+   * beside it; it is not float-conditioned (WORD_EXACT_LINE_BASELINE). */
+  uprightTableWrapOnly = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
@@ -4411,12 +4416,13 @@ function planMeasuredLines(
     // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
       && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
-      && raw.wrapAffected !== true
+      && (raw.wrapAffected !== true || uprightTableWrapOnly)
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
-      wrapOrigin: verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true,
+      wrapOrigin: !uprightTableWrapOnly
+        && (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true),
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
         && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
     });
@@ -8285,6 +8291,7 @@ function projectAcquiredParagraphLines(
         options.environment.pageWritingMode,
         linesBlockReflected(options.environment),
       ),
+    options.exclusions.length > 0 && options.exclusions.every((exclusion) => exclusion.bandStartInclusive === true),
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);

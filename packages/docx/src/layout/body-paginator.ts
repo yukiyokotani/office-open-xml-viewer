@@ -1621,7 +1621,7 @@ function* paginateBodyPassSteps(
   // starts the next one (`word-vertical-section-upright-block-table`; the
   // other pins stay, so of two raised tables the later gives way).
   //
-  // Termination: on each page a table (or owner segment) is pinned at most
+  // Termination: on each page a table (or row fragment) is pinned at most
   // once and a table released at most once, a released table asks for no
   // pin there, and each further layout of a page does at least one of the
   // two, so a page is laid out at most twice per table on it, plus once;

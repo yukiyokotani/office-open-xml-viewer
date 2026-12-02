@@ -298,14 +298,15 @@ describe('upright block table placement work', () => {
 
   it('pins a run raised over the first column once, however many tables it holds', () => {
     // A paragraph and a column break, then one-row tables with nothing
-    // between them ending with an 800 pt one: the run is raised over column 1
-    // and the page laid out once more. The tables after the first are already
-    // pinned then and ask for nothing further.
+    // between them ending with a tall one, about 800 pt together (a run the
+    // page holds whole): the run is raised over column 1 and the page laid
+    // out once more. The tables after the first are already pinned then and
+    // ask for nothing further.
     const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
     for (const count of [4, 8, 16]) {
       const before = work.registered;
       const pages = layOutPages('tbLrV', [
-        P, columnBreak, ...Array.from({ length: count - 1 }, () => table(1, 18)), table(1, 800),
+        P, columnBreak, ...Array.from({ length: count - 1 }, () => table(1, 18)), table(1, 800 - 19 * (count - 1)),
       ], 2);
       expect(pages).toHaveLength(1);
       expect(pages[0]!.tables).toHaveLength(count);

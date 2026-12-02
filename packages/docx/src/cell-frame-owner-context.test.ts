@@ -492,54 +492,26 @@ describe('a page-aligned body-root host whose extent depends on its page positio
   });
 });
 
-describe('a page-aligned upright vertical-section host whose extent depends on its page position', () => {
-  // The same direct body-root host and child in a §17.6.20 tbRl section. The
-  // host is an upright physical table (library policy; vertical sections are
-  // outside the native cell-owner controls): its frame
-  // resolves on the physical page, which here is the same 400×400pt page
-  // with 40pt margins, and its child is placed on that physical page. So the
-  // operands of the horizontal body case decide it unchanged: laid out at
-  // the frame of its 44pt unplaced extent (top 178) ANCH (188) meets the
-  // child (176–200) and the host is no longer 44pt; the one consistent
-  // placement is centred with ANCH below the child, 166–234 (68pt).
-  // The host is atomic and takes no vertical flow, so pagination does not
-  // decide either. Coordinates below are physical page points.
-
-  it('centres the host by the extent it is painted with', () => {
-    const { model, result } = layout({ body: alignedHost('center', 176), textDirection: 'tbRl' });
-    // Preconditions: a vertical section whose host is an upright root.
-    expect(result.pages).toHaveLength(1);
-    expect(result.pages[0]!.section.textDirection).toBe('tbRl');
-    const tableRoots = result.pages[0]!.layers.roots.filter((root) => root.node.kind === 'table');
-    expect(tableRoots.length).toBeGreaterThan(0);
-    expect(new Set(tableRoots.map((root) => root.coordinateSpace))).toEqual(new Set(['upright-physical']));
-    expect(frameDeclarations(model)).toHaveLength(1);
-    expect(result.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([]);
-    // Each run placed once: the child at its authored physical position,
-    // ANCH displaced to the child's bottom, HOST in the consistent frame.
-    const child = placedOnce(result, 'CHILD');
-    const host = placedOnce(result, 'HOST');
-    const anchor = placedOnce(result, 'ANCH');
-    expect(child).toEqual({ x: 150, y: 176 });
-    expect(anchor).toEqual({ x: 150, y: 200 });
-    expect(host).toEqual({ x: FRAME_X, y: 166 + CELL_TOP_PT });
-    // The painted extent (HOST's top cell margin to ANCH's exact line and
-    // bottom cell margin) is the extent it is centred by on the 400pt page.
-    const topPt = host.y - CELL_TOP_PT;
-    const bottomPt = anchor.y + 24 + CELL_TOP_PT;
-    expect(bottomPt - topPt).toBe(68);
-    expect(topPt + bottomPt).toBe(400);
-  });
-
-  it('fails closed when no placement is consistent with its own extent', () => {
-    // The header case's bottom-aligned operands on the upright physical
-    // page: a 44pt host at 356 displaces ANCH and is 72pt, which bottom
-    // alignment moves to where ANCH misses the child. An atomic upright host
-    // has no other region to try, so layout must fail closed with the
-    // library's exact-solve error instead of painting off its frame.
-    expect(() => layout({ body: alignedHost('bottom', 370), textDirection: 'tbRl' }))
-      .toThrow(/NON_CONVERGENCE/);
-  });
+describe('a leading cell frame in an upright block table of a vertical section', () => {
+  // `word-vertical-section-cell-frame-stays-in-cell`: in a §17.6.20 tbRl
+  // section the row is not promoted. The frame paragraph is ordinary content
+  // of its cell and the table renders as the frame-free control does.
+  // Defect caught: projecting the table into owner segments and moving the
+  // framed row to the frame position, as in a horizontal body root.
+  for (const cellCount of CELL_COUNTS) {
+    it(`keeps a ${cellCount}-cell page-framed row in its table as plain content`, () => {
+      const stories = (framed: boolean) => ({
+        body: para('BEFORE') + hostTable(cellCount, framed ? { kind: 'page', yPt: 200 } : null) + para('AFTER'),
+        textDirection: 'tbRl' as const,
+      });
+      const { result } = layout(stories(true));
+      expect(result.pages[0]!.section.textDirection).toBe('tbRl');
+      const tableRoots = result.pages[0]!.layers.roots.filter((root) => root.node.kind === 'table');
+      expect(tableRoots).toHaveLength(1);
+      expect(tableRoots[0]!.coordinateSpace).toBe('upright-physical');
+      expectInert(stories(true), stories(false));
+    });
+  }
 });
 
 describe('cell-owner carriers that Word imports as inert', () => {

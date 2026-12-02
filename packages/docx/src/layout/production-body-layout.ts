@@ -2619,6 +2619,8 @@ function measureFollowingBodyBlock(
       availableBlockExtentPt: reached.availableBounds.heightPt,
       freshPageBlockExtentPt: request.freshPageBlockExtentPt ?? Number.POSITIVE_INFINITY,
       pageHasContent: true,
+      // The keep set before the table ends with a keepNext paragraph.
+      followsKeepWithNext: true,
       ...(request.lastColumnOfPage === undefined ? {} : { lastColumnOfPage: request.lastColumnOfPage }),
       ...(request.precedingDrawings ? { precedingDrawings: request.precedingDrawings } : {}),
     }, tableOperations);
@@ -4138,7 +4140,9 @@ function computeTablePtLayout(
       [sourceIndex],
       state.retainedTableAcquisition,
       member,
-      { kind: 'story-root', story: 'body' },
+      // `word-vertical-section-cell-frame-stays-in-cell`: an upright block
+      // table of a vertical section elects no carrier.
+      { kind: 'story-root', story: 'body', uprightInVerticalSection: state.uprightPhysicalTable === true },
     );
   })();
   // Reusability is a property of the rows and nested tables, which the

@@ -288,7 +288,11 @@ export function layOutPages(
       rule: { mark, control: { run } }, paragraph: { paragraph: noticeParagraph, contentMark: { run } },
     });
     const settings = model as unknown as { __noteLayoutSettings?: Record<string, unknown> };
-    settings.__noteLayoutSettings = { ...settings.__noteLayoutSettings, reservedSeparators: { footnote: {
+    // The reserved stories take the place of the document's own separator
+    // stories: a model retains one or the other.
+    const { footnoteSeparatorStory: _separator, footnoteContinuationSeparatorStory: _continuation, ...kept }
+      = settings.__noteLayoutSettings ?? {};
+    settings.__noteLayoutSettings = { ...kept, reservedSeparators: { footnote: {
       separator: rule('short'), continuationSeparator: rule('full'),
       continuationNotice: stories.continuationNotice
         ? { paragraph: { paragraph: stories.continuationNoticeLinePt === undefined ? noticeParagraph

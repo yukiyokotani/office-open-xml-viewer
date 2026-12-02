@@ -19,14 +19,14 @@ import type {
   TableBorders,
 } from './types.js';
 
-// Block tables of a one-column tbRl section are placed upright (§17.6.20):
-// their physical width is the section's block advance and their rows run
-// down the physical band from the column top. WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT
-// paginates those rows; the keep-with-next look-ahead charges the same
-// physical width. A row whose first cell starts with a framePr paragraph is a
-// cell-owner host (table-owner-runs.ts) and splits the table into ordinary
-// segments around it. Synthetic linear metrics (one 10pt glyph advance per
-// character, 10pt lines) are a test measurement service only.
+// Block tables of a one-column tbRl section are placed upright (§17.6.20)
+// and add no block advance (`word-vertical-section-upright-block-table`);
+// their rows run down the physical band from the column top.
+// WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT paginates those rows. A row whose first
+// cell starts with a framePr paragraph stays in its table
+// (`word-vertical-section-cell-frame-stays-in-cell`). Synthetic linear
+// metrics (one 10pt glyph advance per character, 10pt lines) are a test
+// measurement service only.
 
 function measureContext(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -272,18 +272,18 @@ describe('upright table rows in a one-column vertical section', () => {
     expect(pagesOf(result, ['r0', 'tall', 'r2'])).toEqual([0, 1, 2]);
   });
 
-  it('paginates the ordinary rows after a framed row and keeps the framed row whole (#2394)', () => {
+  it('paginates a table with a framed row between rows (#2394)', () => {
     const result = layout([
       table([labelRow('r0'), labelRow('host', frame({ x: 100, y: 100 })), ...labelRows(2, 16)], {
         colWidths: [100],
       }),
     ], { section: vertical() });
-    expect(pageOf(result, 'r0')).toBe(0);
-    expect(pageOf(result, 'host')).toBe(0);
-    // The ordinary rows after the host form an upright table of their own:
-    // content precedes them, so they start the next page and fill its band.
-    expect(pagesOf(result, labels(2, 16))).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2]);
-    expectRowsInsideBand(result, labels(2, 16));
+    // `word-vertical-section-cell-frame-stays-in-cell`: the framed row
+    // stays in its table, which is first on its page and so splits in place
+    // between rows; every row lies inside the band.
+    const all = ['r0', 'host', ...labels(2, 16)];
+    expect(pagesOf(result, all)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]);
+    expectRowsInsideBand(result, all);
   });
 
   it('takes a repeated header taller than the band whole instead of failing', () => {
@@ -321,7 +321,7 @@ describe('upright table rows in a one-column vertical section', () => {
     expectRowsInsideBand(kept, labels(0, 14));
   });
 
-  it('keeps an owner segment with repeated headers whole in a two-column section', () => {
+  it('keeps a table with a framed row and repeated headers whole in a two-column section', () => {
     const rows = [
       { ...labelRow('hdr'), isHeader: true },
       labelRow('r1'),

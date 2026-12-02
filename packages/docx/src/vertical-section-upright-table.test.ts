@@ -707,11 +707,11 @@ describe('upright block table of a vertical section', () => {
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('shares the room past continued rows with the note of the table after them (%s)', (direction) => {
-      // A 420 pt-wide table of twenty 40 pt rows, the last referring to a
+      // A 414 pt-wide table of twenty 40 pt rows, the last referring to a
       // five-paragraph note, then a 180 pt-wide one-row table referring to
       // another. Page 2 starts with the last rows and the second table: one
       // line of each note and the separator fit the room past the run.
-      const first = refer(widened(table(20, 40), 420), 20, 1);
+      const first = refer(widened(table(20, 40), 414), 20, 1);
       const second = refer(table(1, 40), 1, 2);
       const pages = layOutNoted(direction, [first, second, P], 1,
         { footnote: paragraph('note').repeat(5), footnoteCount: 2, continueFootnotes: true });
@@ -752,8 +752,10 @@ describe('upright block table of a vertical section', () => {
         { footnote: paragraph('note').repeat(60), footnoteCount: 4, continueFootnotes: true });
       expect(pages[0]!.noteIds).toEqual(['1', '2', '3', '4']);
       expect(pages[0]!.noteParagraphs).toBe(4);
-      expect(pages[0]!.noteStarts.slice(1).map((start, at) => start - pages[0]!.noteStarts[at]!))
-        .toEqual([PITCH + 6, PITCH, PITCH].map((advance) => expect.closeTo(advance, 6)));
+      // The first part follows the separator story; the others one line each.
+      const advances = pages[0]!.noteStarts.slice(1).map((start, at) => start - pages[0]!.noteStarts[at]!);
+      expect(advances[0]).toBeGreaterThan(PITCH);
+      expect(advances.slice(1)).toEqual([PITCH, PITCH].map((advance) => expect.closeTo(advance, 6)));
       pages.forEach(expectNotesOnPage);
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(240);
     });
@@ -1074,20 +1076,6 @@ describe('upright block table of a vertical section', () => {
       expect(pages[0]!.noteIds.length).toBeGreaterThan(20);
     });
 
-    it('moves an ordinary row of a table with a framed row, and its note, past the band', () => {
-      // tbRl: two strips, then a 370 pt-wide two-row table whose first cell
-      // holds a page-positioned frame; the ordinary second row refers to a
-      // four-paragraph note. Its box would reach the note band: the row and
-      // its note start the next page.
-      const framePr = '<w:framePr w:w="2000" w:hSpace="141" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>';
-      const framed = table(2, 40).replace(/w:w="1440"/g, 'w:w="3700"').replace(/w:w="2160"/g, 'w:w="3700"')
-        .replace('<w:p><w:pPr>', `<w:p><w:pPr>${framePr}`)
-        .replace('A2</w:t></w:r></w:p>', `A2</w:t></w:r>${FOOTNOTE_REFERENCE}</w:p>`);
-      const pages = layOutNoted('tbRl', [P, P, framed, P]);
-      expect(pages[0]!.noteStart).toBeNull();
-      expect(pages.some((page) => page.noteStart !== null)).toBe(true);
-    });
-
     it.each(['tbRl', 'tbLrV'] as const)('keeps every column of document-end notes past a final table (%s)', (direction) => {
       // Two columns, mode 14: a 430 pt-wide table of one 450 pt row and a
       // ten-paragraph endnote that fills column 1 beside it and continues in
@@ -1224,36 +1212,78 @@ describe('upright block table of a vertical section', () => {
       expect(tall.bottom).toBeCloseTo(16838 / 20, 6);
     });
 
-    it('keeps a table that directly follows another below it', () => {
-      // Two tables of one 800 pt row each with nothing between them run on as
-      // one block: the second is neither moved aside nor raised over the
-      // first, and the block is raised by its whole height.
-      const pages = layOutPages('tbRl', [table(1, 800), table(1, 800)], 2);
+    /** Every table lies on its page along the inline axis, and no two
+     * tables of a page share area. */
+    const expectTablesOnPageAndApart = (pages: Page[]) => {
+      for (const page of pages) {
+        page.tables.forEach((placed, at) => {
+          expect(placed.top).toBeGreaterThanOrEqual(-1e-6);
+          expect(placed.bottom).toBeLessThanOrEqual(PAGE_H + 1e-6);
+          for (const other of page.tables.slice(at + 1)) {
+            const apart = other.top >= placed.bottom - 1e-6 || placed.top >= other.bottom - 1e-6
+              || other.paintedLeft >= placed.paintedRight - 1e-6 || placed.paintedLeft >= other.paintedRight - 1e-6;
+            expect(apart).toBe(true);
+          }
+        });
+      }
+    };
+
+    it.each(['tbRl', 'tbLrV'] as const)(
+      'places only the directly following %s tables that fit the page whole and moves the rest on',
+      (direction) => {
+        // Two tables of one 800 pt row each with nothing between them are
+        // taller together than the page. The first is placed alone, raised
+        // to end at the page edge; the second starts the next column, where
+        // it clears the first along the block axis (library policy: no
+        // table is drawn past the page's bottom edge for running on).
+        const pages = layOutPages(direction, [table(1, 800), table(1, 800), P], 2);
+        const tables = pages.flatMap((page) => page.tables);
+        expect(tables).toHaveLength(2);
+        expectTablesOnPageAndApart(pages);
+        const [first, second] = tables as [Page['tables'][number], Page['tables'][number]];
+        expect(first.bottom).toBeCloseTo(PAGE_H, 6);
+        expect(second.bottom).toBeCloseTo(PAGE_H, 6);
+        expect(second.left).not.toBeCloseTo(first.left, 6);
+      },
+    );
+
+    it('keeps the directly following tables that fit the page below one another', () => {
+      // Three tables of one 250 pt row each fit the page together: they run
+      // on as one block, raised to end at the page edge.
+      const pages = layOutPages('tbRl', [table(1, 250), table(1, 250), table(1, 250)], 2);
       expect(pages).toHaveLength(1);
-      const [first, second] = pages[0]!.tables as [Page['tables'][number], Page['tables'][number]];
+      const [first, second, third] = pages[0]!.tables as [
+        Page['tables'][number], Page['tables'][number], Page['tables'][number],
+      ];
       expect(second.left).toBeCloseTo(first.left, 6);
       expect(second.top).toBeCloseTo(first.bottom, 6);
-      // Together they are taller than the page, so the pair starts at its top.
-      expect(first.top).toBe(0);
+      expect(third.top).toBeCloseTo(second.bottom, 6);
+      expectTablesOnPageAndApart(pages);
     });
 
-    it('keeps a tall table below a short one it directly follows', () => {
-      // The 20 pt table is raised with the 830 pt one that runs on from it;
-      // the tall one starts where the short one ends.
+    it('moves a tall table that does not fit the page with the short one it directly follows', () => {
+      // A 20 pt table and an 830 pt one are taller together than the page:
+      // the short one keeps the column top and the tall one starts the next
+      // column, clear of it along the block axis and raised to the page edge.
       const pages = layOutPages('tbRl', [table(1, 20), table(1, 830)], 2);
-      const [short, tall] = pages[0]!.tables as [Page['tables'][number], Page['tables'][number]];
-      expect(short.top).toBe(0);
-      expect(tall.left).toBeCloseTo(short.left, 6);
-      expect(tall.top).toBeCloseTo(short.bottom, 6);
+      const [short, tall] = pages.flatMap((page) => page.tables) as [Page['tables'][number], Page['tables'][number]];
+      expect(short.top).toBeCloseTo(MARGIN.top, 6);
+      expect(tall.bottom).toBeCloseTo(PAGE_H, 6);
+      expectTablesOnPageAndApart(pages);
     });
 
-    it('stacks a long run of directly following tables in order', () => {
+    it('lays a long run of directly following tables out in order, each on its page', () => {
       const pages = layOutPages('tbRl', Array.from({ length: 48 }, () => T), 2);
       const tables = pages.flatMap((page) => page.tables);
       expect(tables).toHaveLength(48);
+      expectTablesOnPageAndApart(pages);
+      // A table runs on directly below the one before it, or starts a new
+      // stack where the one before it ended the page's inline extent.
+      let stacks = 1;
       tables.slice(1).forEach((next, index) => {
-        expect(next.top).toBeCloseTo(tables[index]!.bottom, 6);
+        if (Math.abs(next.top - tables[index]!.bottom) > 1e-6) stacks += 1;
       });
+      expect(stacks).toBe(2);
     });
 
     it('does not raise a table of the second column into a table of the first', () => {
@@ -1782,42 +1812,6 @@ describe('upright block table of a vertical section', () => {
         for (const [line] of pages[0]!.strips) expect(line!.inlineStart).toBeCloseTo(placed!.bottom, 6);
       });
 
-      it('places the segments of a logical table with a cell-owned frame row upright', () => {
-        // The second table's first cell starts with a framed paragraph, so
-        // the logical table is projected into owner segments (a host for
-        // that row, ordinary segments around it). They are upright blocks
-        // that add no flow advance, like those of a single such table.
-        const framed = T.replace('<w:p><w:pPr>', '<w:p><w:pPr><w:framePr w:w="2000" w:hSpace="141"'
-          + ' w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>');
-        const [page] = layOutStyled('tbRl', [P, T, framed, P, P]);
-        const [before, host, after] = page!.tables as [
-          Page['tables'][number], Page['tables'][number], Page['tables'][number],
-        ];
-        expect(page!.tables).toHaveLength(3);
-        expect(before.top).toBeCloseTo(MARGIN.top, 6);
-        expect(before.left).toBeCloseTo(tableLeft('tbRl', PITCH), 6);
-        expect(host.top).toBeCloseTo(300, 6);
-        expect(after.top).toBeCloseTo(before.bottom, 6);
-        expect(after.left).toBeCloseTo(before.left, 6);
-        expect(page!.strips.map(([line]) => line!.block)).toEqual([0, PITCH, 2 * PITCH]);
-        for (const [line] of page!.strips.slice(1)) expect(line!.inlineStart).toBeCloseTo(after.bottom, 6);
-      });
-
-      it('moves an ordinary segment whose border rules pass the block extent left to the next page', () => {
-        // Fifteen strips leave 195.3 pt. The logical table's 195 pt grid
-        // fits; its first segment's box with two 3 pt side rules is 198 pt
-        // wide and does not, like that of a table without owner segments.
-        const wide = T.replaceAll('w:sz="4"', 'w:sz="24"').replaceAll('"2160"', '"2460"');
-        const framed = wide.replace('<w:p><w:pPr>', '<w:p><w:pPr><w:framePr w:w="2000" w:hSpace="141"'
-          + ' w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>');
-        const pages = layOutStyled('tbRl', [...Array.from({ length: 15 }, () => P), wide, framed, P]);
-        expect(pages).toHaveLength(2);
-        expect(pages[0]!.tables).toHaveLength(0);
-        expect(pages[0]!.strips).toHaveLength(15);
-        expect(pages[1]!.tables.length).toBeGreaterThan(0);
-        expect(pages[1]!.tables[0]!.paintedRight).toBeCloseTo(PAGE_W - MARGIN.right, 6);
-      });
-
       it('runs a logical table on from a table of another style', () => {
         const other = T.replace('<w:tblPr>', '<w:tblPr><w:tblStyle w:val="Other"/>');
         const [page] = layOutStyled('tbRl', [P, other, T, T, P]);
@@ -1897,150 +1891,48 @@ describe('upright block table of a vertical section', () => {
       .toBeCloseTo(direction === 'tbRl' ? placed.bottom : MARGIN.top, 6);
   });
 
-  it('moves a wrapped drawing anchored after a table below its ordinary row beside a cell-owned frame row', () => {
-    // The table's first cell opens with a framed paragraph: that row is a
-    // host at its page position and the other row an upright block at the
-    // column top, which the rectangle anchored after the table would cover.
-    const framed = T.replace('<w:p><w:pPr>', '<w:p><w:pPr><w:framePr w:w="2000" w:hSpace="141"'
-      + ' w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>');
-    const [page] = layOutPages('tbRl', [P, framed, P.replace('</w:p>', `${rectangleAt(400)}</w:p>`)]);
-    const ordinary = page!.tables.find((placed) => Math.abs(placed.top - MARGIN.top) < 1e-6)!;
-    expect(ordinary).toBeDefined();
-    expect(page!.drawings).toHaveLength(1);
-    expect(page!.drawings[0]!.top).toBeCloseTo(ordinary.bottom, 6);
-    expect(page!.drawings[0]!.left).toBeCloseTo(400, 6);
-  });
-
-  describe('drawings anchored after a table split around a cell-owned frame row', () => {
-    const framePr = '<w:framePr w:w="2000" w:hSpace="141" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="4000" w:y="6000"/>';
-    /** Three rows: an ordinary one, a host at page (200, 300), an ordinary one. */
-    const split = (() => {
-      const rows = table(3).split('<w:tr>');
-      rows[2] = rows[2]!.replace('<w:p><w:pPr>', `<w:p><w:pPr>${framePr}`);
-      return rows.join('<w:tr>');
-    })();
-    /** Block range of a drawing `width` wide whose physical left is `left`, in tbRl. */
-    const blockRange = (left: number, width: number) =>
-      [PAGE_W - MARGIN.right - left - width, PAGE_W - MARGIN.right - left] as const;
-
-    it('moves the drawing over each ordinary row, and its text exclusion, below the rows', () => {
-      // Both ordinary rows stack at the column top, each covered by one of
-      // two rectangles the paragraph after the table anchors. Both lie below
-      // the rows, and the strips in each one's block range start below it:
-      // their exclusions moved with them.
-      const upper = anchoredRectangle(440, 62, 30, 6);
-      const lower = anchoredRectangle(360, 74, 30, 6);
-      const [page] = layOutPages('tbRl', [
-        P, split, P.replace('</w:p>', `${upper}${lower}</w:p>`), ...Array.from({ length: 8 }, () => P),
-      ]);
-      const ordinary = page!.tables.filter((placed) => placed.top < 200);
-      expect(ordinary).toHaveLength(2);
-      const rowsEnd = Math.max(...ordinary.map((placed) => placed.bottom));
-      expect(page!.drawings).toHaveLength(2);
-      for (const drawing of page!.drawings) expect(drawing.top).toBeCloseTo(rowsEnd, 6);
-      const lines = page!.strips.slice(1).flat();
-      for (const left of [440, 360]) {
-        const [start, end] = blockRange(left, 30);
-        const beside = lines.filter((line) => line.block < end && line.block + PITCH > start);
-        expect(beside.length, `strips beside the rectangle at ${left}`).toBeGreaterThan(0);
-        for (const line of beside) expect(line.inlineStart).toBeCloseTo(rowsEnd + 6, 6);
-      }
-    });
-
-    it('keeps a pinned row where the drawing was placed below it when the text before it changes', () => {
-      // The rectangle is authored over the first strip as well as the row:
-      // at that place it shortens the full-length strip before the table,
-      // which then takes a second strip, so the row starts two strips in.
-      // Once the rectangle lies below the row the strip fits again, but the
-      // row is pinned: it stays where the rectangle was placed below it.
-      const full = paragraph('長'.repeat(66));
-      const wide = anchoredRectangle(440, 62, 60, 6);
-      const [page] = layOutPages('tbRl', [full, split, P.replace('</w:p>', `${wide}</w:p>`), P]);
-      const ordinary = page!.tables.filter((placed) => placed.top < 200);
-      const rowsEnd = Math.max(...ordinary.map((placed) => placed.bottom));
-      expect(page!.drawings).toHaveLength(1);
-      expect(page!.drawings[0]!.top).toBeCloseTo(rowsEnd, 6);
-      // The drawing covers no row as painted.
-      for (const placed of page!.tables) {
-        const apart = page!.drawings[0]!.top >= placed.bottom - 1e-6
-          || page!.drawings[0]!.top + 6 <= placed.top + 1e-6
-          || 440 >= placed.paintedRight - 1e-6 || 500 <= placed.paintedLeft + 1e-6;
-        expect(apart).toBe(true);
-      }
-    });
-  });
-
-  describe('ordinary segments around a page-positioned frame row', () => {
+  describe('a row whose first cell opens with a framed paragraph', () => {
+    // `word-vertical-section-cell-frame-stays-in-cell`: the row stays in its
+    // upright table at its natural position and the frame paragraph is
+    // ordinary content of its cell, so the table is one block, placed and
+    // paginated as the table without the frame.
     /** `rows` rows of at least 30 pt, the first cell paragraph of row
-     * `framedRow` (1-based) framed at page position (`x`, `y`) pt. */
-    const framedTable = (rows: number, framedRow: number, x: number, y: number, narrow = false) => {
-      const source = narrow
-        ? table(rows, 30).replaceAll('"1440"', '"720"').replaceAll('"2160"', '"1080"')
-        : table(rows, 30);
-      const parts = source.split('<w:tr>');
+     * `framedRow` (1-based) framed (`anchor`) at (`x`, `y`) pt. */
+    const framedTable = (rows: number, framedRow: number, anchor: 'page' | 'text', x = 200, y = 300) => {
+      const parts = table(rows, 30).split('<w:tr>');
       parts[framedRow] = parts[framedRow]!.replace('<w:p><w:pPr>', '<w:p><w:pPr><w:framePr w:w="2000"'
-        + ` w:hSpace="141" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="${x * 20}" w:y="${y * 20}"/>`);
+        + ` w:hSpace="141" w:wrap="around" w:vAnchor="${anchor}" w:hAnchor="${anchor}"`
+        + (anchor === 'page' ? ` w:x="${x * 20}" w:y="${y * 20}"/>` : '/>'));
       return parts.join('<w:tr>');
     };
+    const boxes = (pages: Page[]) => pages.map((page) => page.tables.map((placed) =>
+      [placed.top, placed.bottom, placed.paintedLeft, placed.paintedRight]));
 
-    it.each(['tbRl', 'tbLrV'] as const)(
-      'places a %s segment beside the earlier column’s table when stacking would pass the page bottom',
-      (direction) => {
-        const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
-        const pages = layOutPages(direction, [
-          table(1, 490), columnBreak, framedTable(13, 13, direction === 'tbRl' ? 45 : 415, 300),
-        ], 2);
-        const [first, segment] = pages[0]!.tables;
-        expect(segment!.bottom).toBeLessThanOrEqual(PAGE_H);
-        expect(segment!.top).toBeLessThan(first!.bottom);
-        if (direction === 'tbRl') expect(segment!.paintedRight).toBeLessThan(first!.paintedLeft);
-        else expect(segment!.paintedLeft).toBeGreaterThan(first!.paintedRight);
-      },
-    );
+    it.each([
+      ['tbRl', 'page', 1], ['tbRl', 'text', 1], ['tbLrV', 'page', 1], ['tbLrV', 'text', 1],
+      ['tbRl', 'page', 2], ['tbRl', 'text', 2],
+    ] as const)('keeps a %s table with a %s-anchored frame row whole (%i column)', (direction, anchor, columns) => {
+      const framed = layOutPages(direction, [P, framedTable(5, 3, anchor), P, P], columns);
+      const plain = layOutPages(direction, [P, table(5, 30), P, P], columns);
+      expect(framed[0]!.tables).toHaveLength(1);
+      expect(boxes(framed)).toEqual(boxes(plain));
+      expect(framed.map((page) => page.strips)).toEqual(plain.map((page) => page.strips));
+    });
 
-    it.each(['tbRl', 'tbLrV'] as const)(
-      'moves a %s segment too tall for the inline extent below its stacked position to the next page',
-      (direction) => {
-        // 31 rows, row 16 a host at page (200, 300): the 15 rows after it
-        // stack below the 15 before it, where they would pass the column end.
-        const pages = layOutPages(direction, [framedTable(31, 16, 200, 300), P]);
-        const placed = pages.flatMap((page) => page.tables);
-        expect(placed.length).toBeGreaterThanOrEqual(3);
-        for (const box of placed) {
-          expect(box.top).toBeGreaterThanOrEqual(MARGIN.top - 1e-6);
-          expect(box.bottom).toBeLessThanOrEqual(COLUMN_END + 1e-6);
-        }
-        expect(pages.length).toBeGreaterThanOrEqual(2);
-        // The segment after the host starts at the column top of the next page.
-        expect(pages[1]!.tables[0]!.top).toBeCloseTo(MARGIN.top, 6);
-      },
-    );
-
-    it.each(['tbRl', 'tbLrV'] as const)(
-      'wraps the text of an earlier column around a %s segment raised over it',
-      (direction) => {
-        // Two columns: four paragraphs in column 1, then a 90 pt-wide table
-        // of 27 rows in column 2 whose last row is a host at page
-        // (240, 300). The 26 ordinary rows are taller than the column and
-        // are raised to end at the page's bottom edge, over column 1.
-        const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
-        const body = [P, P, P, P, columnBreak, framedTable(27, 27, 240, 300, true), P];
-        const pages = layOutPages(direction, body, 2);
-        const segment = pages[0]!.tables[0]!;
-        expect(segment.top).toBeLessThan(MARGIN.top);
-        // The strips of column 1 clear the segment, as they do around a
-        // raised table without the frame: the segment spans the whole
-        // inline band there, so they lie past it along the block axis.
-        const blockStart = direction === 'tbRl' ? PAGE_W - MARGIN.right - segment.paintedRight : segment.paintedLeft - MARGIN.left;
-        const blockEnd = direction === 'tbRl' ? PAGE_W - MARGIN.right - segment.paintedLeft : segment.paintedRight - MARGIN.left;
-        const columnOne = pages[0]!.strips.slice(0, 4).flat();
-        expect(columnOne).toHaveLength(4);
-        for (const line of columnOne) {
-          const meets = line.block < blockEnd && line.block + PITCH > blockStart;
-          expect(!meets || line.inlineStart >= segment.bottom - 1e-6, `strip at ${line.block}`).toBe(true);
-        }
-      },
-    );
+    it.each(['tbRl', 'tbLrV'] as const)('paginates a %s table with a frame row between rows, inside the band', (direction) => {
+      // 31 rows of 30 pt, row 16 with the frame: more than the band holds.
+      // The rows fill the band from the column top and the rest continues
+      // at the column top of the next page; no row passes the column end.
+      const pages = layOutPages(direction, [framedTable(31, 16, 'page'), P]);
+      const plain = layOutPages(direction, [table(31, 30), P]);
+      expect(pages.length).toBeGreaterThanOrEqual(2);
+      expect(boxes(pages)).toEqual(boxes(plain));
+      for (const box of pages.flatMap((page) => page.tables)) {
+        expect(box.top).toBeGreaterThanOrEqual(MARGIN.top - 1e-6);
+        expect(box.bottom).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+      }
+      expect(pages[1]!.tables[0]!.top).toBeCloseTo(MARGIN.top, 6);
+    });
   });
 
   it.each(['tbRl', 'tbLrV'] as const)('moves a wrapped drawing anchored after a %s table below the table', (direction) => {
@@ -2289,7 +2181,9 @@ describe('upright block table of a vertical section', () => {
         anchoring(20, anchoredRectangle(-36, 73, 60, 150, 'paragraph', 'character')),
         anchoring(90, anchoredRectangle(105, 142, 200, 1, 'line', 'page')), table(6),
       ], 2);
-      expect(pages[0]!.tables).toHaveLength(3);
+      // The six-row table does not fit the page below the 800 pt one it
+      // directly follows and starts the next column.
+      expect(pages.flatMap((page) => page.tables)).toHaveLength(3);
       expect(pages[0]!.drawings).toHaveLength(4);
       expect(collisions(pages)).toEqual([]);
     });

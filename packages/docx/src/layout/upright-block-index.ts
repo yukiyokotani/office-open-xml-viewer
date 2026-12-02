@@ -65,8 +65,8 @@ export interface UprightBlockPageIndex {
    * box obstructs only the fragments after it in body order. */
   readonly boxOrders: Map<LayoutRect, number>;
   readonly slots: Map<number, UprightBlockSlot>;
-  /** The owner segments pinned when the page's layout started, by segment
-   * key (uprightSegmentKey): a pinned segment takes these bounds. */
+  /** The rows of a table pinned when the page's layout started, by segment
+   * key (uprightSegmentKey): pinned rows take these bounds. */
   readonly segmentPins: Map<string, LayoutRect>;
   /** The far block edge of the boxes registered so far: how far the page's
    * upright blocks reach along the block axis, whatever the flow has
@@ -147,7 +147,15 @@ export interface UprightBlockSlot {
 
 /** The last upright block table placed in a column and where it ends: the
  * table that directly follows it in the body continues from there. */
-export type UprightBlockTail = Readonly<{ sourceIndex: number; flowDomainId: string; bounds: LayoutRect }>;
+export type UprightBlockTail = Readonly<{
+  sourceIndex: number;
+  flowDomainId: string;
+  bounds: LayoutRect;
+  /** The run of directly following tables was cut after this table: the
+   * page had no inline extent left for the next one of a multi-column
+   * section, which starts the next column or page. */
+  runCut?: true;
+}>;
 
 /** A wrapped anchored drawing of the page: the body index of the paragraph
  * that anchors it, its text exclusion and its frame, in section-logical page
@@ -174,11 +182,7 @@ export interface UprightBlockRegistration {
   readonly slots: readonly UprightBlockSlot[];
   readonly exclusions: readonly UprightBlockExclusion[];
   readonly tail?: UprightBlockTail;
-  /** A box for the history of placed tables only (addUprightTableBox), where
-   * `box` and `tail` give none: an owner segment's, which a drawing anchored
-   * after its table lies below. */
-  readonly tableBox?: UprightTableBox;
-  /** An owner segment placed for good at `bounds` (a page pin). */
+  /** Rows of a table placed for good at `bounds` (a page pin). */
   readonly segmentPin?: Readonly<{ key: string; bounds: LayoutRect }>;
   /** The footnotes the tables of this registration refer to (every table
    * placed with it, not only the first): their reserve has to leave the
@@ -186,7 +190,7 @@ export interface UprightBlockRegistration {
   readonly footnoteReferenceIds?: readonly string[];
 }
 
-/** Identity of one owner segment of the table at body index `sourceIndex`,
+/** Identity of one row fragment of the table at body index `sourceIndex`,
  * by the fragment-start key of its first row. */
 export function uprightSegmentKey(sourceIndex: number, fragmentStartKey: string): string {
   return `${sourceIndex}|${fragmentStartKey}`;
@@ -496,9 +500,8 @@ export function uprightDrawingMovePt(
 /** The box a registration adds to the history of placed tables
  * (addUprightTableBox), or null when it adds none. */
 export function uprightRegistrationTableBox(registration: UprightBlockRegistration): UprightTableBox | null {
-  return registration.tableBox
-    ?? (registration.tail && registration.box
-      ? { sourceIndex: registration.tail.sourceIndex, box: registration.box } : null);
+  return registration.tail && registration.box
+    ? { sourceIndex: registration.tail.sourceIndex, box: registration.box } : null;
 }
 
 /** Whether two rectangles share an area: more than a common edge, within

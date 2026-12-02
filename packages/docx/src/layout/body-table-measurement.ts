@@ -51,9 +51,7 @@ import {
 } from './table-pagination.js';
 import type { BodyAcquisitionState, PhysicalAnchorFrame } from './acquisition-context.js';
 import {
-  physicalInlineBandTopPt,
   uprightBlockPhysicalOrigin,
-  uprightPhysicalRectToLogical,
 } from './upright-physical-frame.js';
 import {
   bodyOccurrenceKey,
@@ -82,7 +80,6 @@ import {
   ownerSegmentHeaderPrefix,
   ownerSegmentInput,
   tableOwnerSegments,
-  type OwnerHostFrame,
   type TableOwnerSegment,
 } from './table-owner-runs.js';
 import { solveExactTranslation, type StoryPageFrames } from './story-page-frames.js';
@@ -187,10 +184,11 @@ function nestedPagePlacement(
  * A top-level block table of a vertical section (ECMA-376 §17.6.20), laid
  * out upright: a single table, or the tables of one logical table (§17.4.37)
  * acquired as that table (`retained`), ending at body index
- * `lastSourceIndex`. A table projected into owner segments is placed segment
- * by segment; any other is an upright block table
+ * `lastSourceIndex`: an upright block table
  * (`word-vertical-section-upright-block-table`) or, in a counter-clockwise
- * section flow, an atomic block.
+ * section flow, a block that advances the flow. Its rows elect no cell-owner
+ * carrier (`word-vertical-section-cell-frame-stays-in-cell`), so it is never
+ * projected into owner segments.
  */
 function measureUprightTable(
   context: BodyTableMeasurementContext,
@@ -202,19 +200,6 @@ function measureUprightTable(
   physical: PhysicalAnchorFrame,
   lastSourceIndex: number,
 ): TableMeasureResult {
-  const segments = tableOwnerSegments(retained.input);
-  if (segments) {
-    return measureUprightOwnerSegment(context, request, operations, {
-      retained,
-      segments,
-      cursor,
-      continuation: (tableCursor, entry) => Object.freeze({
-        kind: 'table' as const,
-        cursor: tableCursor,
-        ...entry,
-      }),
-    }, acquisitionState);
-  }
   if (uprightBlockPaginates(physical)) {
     return measureUprightBlockTable(
       context, request, operations, uprightRunMember(physical, request.input.source, retained, lastSourceIndex),
@@ -256,7 +241,7 @@ export function measureBodyTableEntry(
   if (request.input.kind === 'adjacent-table-group') {
     // The tables of a logical table (ECMA-376 §17.4.37) are one block table
     // of a vertical section and upright like any other: acquired as that one
-    // table and placed by the same path, owner segments included.
+    // table and placed by the same path.
     const physical = state.verticalPhys;
     const logical = physical
       ? uprightTableAcquisitionAt(context, request, operations, request.input.source.path[0]!, request.input)
@@ -797,6 +782,9 @@ type UprightRunPlan =
     kind: 'placed'; slots: readonly UprightBlockSlot[]; box: LayoutRect; lastSourceIndex: number;
     /** The footnotes the placed tables refer to. */
     footnoteReferenceIds: readonly string[];
+    /** A multi-column page holds only these tables of the run whole; the
+     * next one starts the next column or page (UprightBlockTail.runCut). */
+    runCut: boolean;
   }>;
 
 /** The synthetic inputs of the logical tables a run was taken with, by layout
@@ -916,8 +904,7 @@ function uprightTableAcquisitionAt(
 /**
  * The upright block table that starts at body index `index`, as one member
  * of a run (`word-vertical-section-upright-block-table`). Null when none
- * starts there: no upright table, one without rows, or one projected into
- * owner segments, which is placed segment by segment instead.
+ * starts there: no upright table, or one without rows.
  */
 function uprightUnitAt(
   context: BodyTableMeasurementContext,
@@ -928,8 +915,7 @@ function uprightUnitAt(
   input?: BodyTableRequest['input'],
 ): UprightRunMember | null {
   const acquired = uprightTableAcquisitionAt(context, request, operations, index, input);
-  if (!acquired || acquired.retained.input.rows.length === 0
-    || tableOwnerSegments(acquired.retained.input)) return null;
+  if (!acquired || acquired.retained.input.rows.length === 0) return null;
   return uprightRunMember(physical, acquired.source, acquired.retained, acquired.lastSourceIndex);
 }
 
@@ -1048,8 +1034,10 @@ function uprightRunMemberBlockStartPt(
  * its widest box, and its narrower tables lie at the physical left of that
  * box (the far edge in the clockwise frame, the near edge in vertical-lr).
  *
- * A multi-column section never splits or moves a table: the whole run is one
- * block, raised together from the bottom page edge. In a one-column section
+ * A multi-column section never splits or moves a table: the tables of the
+ * run that fit the page whole are one block, raised together from the bottom
+ * page edge, and the next table of the run starts the next column or page
+ * (library policy, stated where the run is cut below). In a one-column section
  * a run taller than the inline extent below its start starts a fresh page
  * when content precedes it; on a fresh page its tables fill the band whole
  * until one does not fit, which is cut between rows there and continues on
@@ -1102,7 +1090,9 @@ function planUprightRun(
   };
   // `wholeCount` tables from this one placed whole from `inlineStartPt`,
   // then at most one cut by rows.
-  const placedOf = (blockStartPt: number, inlineStartPt: number, wholeCount: number): UprightRunPlan => {
+  const placedOf = (
+    blockStartPt: number, inlineStartPt: number, wholeCount: number, runCut = false,
+  ): UprightRunPlan => {
     const slots: UprightBlockSlot[] = [];
     let inlineEndPt = inlineStartPt;
     const slotOf = (member: UprightRunMember, splitRows: boolean): UprightBlockSlot => Object.freeze({
@@ -1129,7 +1119,8 @@ function planUprightRun(
     const box: LayoutRect = Object.freeze({
       xPt: inlineStartPt, yPt: blockStartPt, widthPt: inlineEndPt - inlineStartPt, heightPt: boxBlockExtentPt,
     });
-    if (at + wholeCount < members.length) slots.push(slotOf(members[at + wholeCount]!, true));
+    const cutsRows = !runCut && at + wholeCount < members.length;
+    if (cutsRows) slots.push(slotOf(members[at + wholeCount]!, true));
     // The notes of the tables placed whole, and of the rows the band holds
     // of a table cut by rows here: the rows its own row pagination will
     // take from the same place (rowsAt for its slot), not the rows that
@@ -1139,7 +1130,7 @@ function planUprightRun(
       const ids = uprightTableFootnoteIds(members[at + offset]!.retained);
       for (let id = 0; id < ids.length; id += 1) footnoteReferenceIds.push(ids[id]!);
     }
-    if (at + wholeCount < members.length) {
+    if (cutsRows) {
       const bandEndPt = physical.pageHeight - physical.marginBottom;
       const kept = takeUprightTableRows(
         context, request, operations, wholeRowAcquisition(members[at + wholeCount]!.retained),
@@ -1151,6 +1142,7 @@ function planUprightRun(
     return Object.freeze({
       kind: 'placed' as const, slots, box, lastSourceIndex: members[at + wholeCount - 1]!.lastSourceIndex,
       footnoteReferenceIds: Object.freeze(footnoteReferenceIds),
+      runCut,
     });
   };
   // Rows that continue the upright table placed just before this one in the
@@ -1159,17 +1151,50 @@ function planUprightRun(
   const continuing = !multiColumn && tail !== null && tail.sourceIndex === leader.sourceIndex - 1
     && tail.flowDomainId === flowDomainId;
   if (uprightBlockTooWide(request, boxBlockExtentPt)) return Object.freeze({ kind: 'fresh-region', freshPage: false });
+  // The page had no inline extent left for this table below the one it
+  // directly follows in this column (`runCut`): it starts the next column,
+  // or the next page from the last one, where it is placed as the first
+  // table of the rest of its run.
+  if (multiColumn && tail !== null && tail.runCut === true && tail.sourceIndex === leader.sourceIndex - 1
+    && tail.flowDomainId === flowDomainId) {
+    return Object.freeze({ kind: 'fresh-region', freshPage: false });
+  }
+  // A multi-column section never splits a table, and a table that runs on
+  // from another lies below it; so the tables of a run a page holds are the
+  // ones that fit it whole, raised together from the bottom page edge, and
+  // the first of them is placed whatever its extent. Library policy: Word
+  // draws the whole run from the page top, past the bottom page edge (see
+  // the rule); the tables that would lie past it start the next column or
+  // page instead, so that none is lost off the page.
+  let pageCount = members.length - at;
+  let pageInlinePt = totalInlinePt;
+  if (multiColumn && totalInlinePt > physical.pageHeight) {
+    pageCount = 1;
+    pageInlinePt = members[at]!.inlineExtentPt;
+    while (at + pageCount < members.length
+      && pageInlinePt + members[at + pageCount]!.inlineExtentPt <= physical.pageHeight) {
+      pageInlinePt += members[at + pageCount]!.inlineExtentPt;
+      pageCount += 1;
+    }
+  }
   const found = searchUprightBlock(
-    index, physical, request, !continuing, totalInlinePt, boxBlockExtentPt,
+    index, physical, request, !continuing, pageInlinePt, boxBlockExtentPt,
     continuing ? { blockStartPt: tail.bounds.yPt, inlineStartPt: tail.bounds.xPt + tail.bounds.widthPt } : undefined,
   );
   if (found.leavesBlockExtent && pageHasContent) return Object.freeze({ kind: 'fresh-region', freshPage: true });
   if (multiColumn || totalInlinePt <= found.inlineRoomPt) {
-    return replanIfStale(placedOf(found.blockStartPt, found.inlineStartPt, members.length - at));
+    return replanIfStale(placedOf(
+      found.blockStartPt, found.inlineStartPt, pageCount, pageCount < members.length - at,
+    ));
   }
   // Too tall for the inline extent below its start: a fresh page when
   // content precedes it, unless it continues the table before it.
-  if (pageHasContent && !continuing) return Object.freeze({ kind: 'fresh-region', freshPage: true });
+  // A table directly after a keepNext paragraph splits where it is instead
+  // (library scope of WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT): moving it would
+  // leave that paragraph behind.
+  if (pageHasContent && !continuing && request.followsKeepWithNext !== true) {
+    return Object.freeze({ kind: 'fresh-region', freshPage: true });
+  }
   // The tables that fit whole, summed in body order. That sum and the run's
   // recorded total are taken in different orders and can differ by rounding,
   // so a run the total calls too tall can still fit to its last table here.
@@ -1189,7 +1214,7 @@ function planUprightRun(
 
 /** `word-vertical-section-upright-block-table`: the top-level upright block
  * table of `request` (a table, or the tables of one logical table), or null
- * when it is none or is projected into owner segments. */
+ * when it is none. */
 function uprightBlockLeader(
   context: BodyTableMeasurementContext,
   request: BodyTableRequest,
@@ -1253,6 +1278,7 @@ function uprightPagePin(
   box: LayoutRect,
   slots: readonly UprightBlockSlot[],
   lastSourceIndex: number,
+  runCut = false,
 ): UprightBlockRegistration {
   return Object.freeze({
     box,
@@ -1260,7 +1286,10 @@ function uprightPagePin(
     slots: Object.freeze(slots.map((slot) =>
       Object.freeze({ ...slot, reserved: true, anyColumn: true, pinned: true }))),
     exclusions: Object.freeze(uprightRunExclusion(request, box)),
-    tail: Object.freeze({ sourceIndex: lastSourceIndex, flowDomainId: request.location.flowDomainId, bounds: box }),
+    tail: Object.freeze({
+      sourceIndex: lastSourceIndex, flowDomainId: request.location.flowDomainId, bounds: box,
+      ...(runCut ? { runCut: true as const } : {}),
+    }),
   });
 }
 
@@ -1343,7 +1372,10 @@ export function planBodyUprightBlocks(
       boxOrder: uprightFragmentOrder(request),
       slots: Object.freeze([...plan.slots]),
       exclusions: Object.freeze(uprightRunExclusion(request, plan.box)),
-      tail: Object.freeze({ sourceIndex: plan.lastSourceIndex, flowDomainId: request.location.flowDomainId, bounds: plan.box }),
+      tail: Object.freeze({
+        sourceIndex: plan.lastSourceIndex, flowDomainId: request.location.flowDomainId, bounds: plan.box,
+        ...(plan.runCut ? { runCut: true as const } : {}),
+      }),
       ...(plan.footnoteReferenceIds.length > 0 ? { footnoteReferenceIds: plan.footnoteReferenceIds } : {}),
     });
   } finally {
@@ -1451,17 +1483,40 @@ function measureUprightBlockTable(
       widthPt: leader.inlineExtentPt,
       heightPt: leader.boxBlockExtentPt,
     };
-    const taken = takeUprightTableRows(
-      context, request, operations, wholeRowAcquisition(retained),
-      uprightBlockTranslationPt(
-        uprightBlockGridOrigin(physical, searched, leader.gridExtentPt, leader.edges), retained.layout,
-      ),
+    const rowsTranslationPt = uprightBlockTranslationPt(
+      uprightBlockGridOrigin(physical, searched, leader.gridExtentPt, leader.edges), retained.layout,
+    );
+    let taken = takeUprightTableRows(
+      context, request, operations, wholeRowAcquisition(retained), rowsTranslationPt,
       acquisitionState, cursor, at.inlineRoomPt, at.inlineBandPt,
     );
-    if (!taken.fragment) {
+    // A fragment must take a body row past the cursor: header rows alone
+    // would repeat on every continuation without progress
+    // (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT, library scope).
+    let headerCount = 0;
+    while (retained.input.rows[headerCount]?.repeatedHeader === true) headerCount += 1;
+    const next = taken.nextCursor;
+    const takesBodyRow = taken.fragment !== null && !taken.requiresFreshPage && (next === null || (
+      next.rowIndex > headerCount && (next.rowIndex > cursor.rowIndex
+        || (next.rowIndex === cursor.rowIndex && next.rowFragmentIndex > cursor.rowFragmentIndex))
+    ));
+    if (!takesBodyRow) {
       if (request.pageHasContent === true) return freshRegion(true);
-      throw new Error('An upright table made no progress on a fresh page');
+      // No body row fits even a band the table starts (a repeated header
+      // block that, with the next body row, overflows the band): the
+      // remaining rows are taken whole and overflow it.
+      const wholeBandPt = Math.max(
+        retained.layout.advancePt, physical.pageHeight - physical.marginTop - physical.marginBottom,
+      );
+      taken = takeUprightTableRows(
+        context, request, operations, retained, rowsTranslationPt,
+        acquisitionState, cursor, wholeBandPt, wholeBandPt,
+      );
+      if (!taken.fragment || taken.requiresFreshPage || taken.nextCursor) {
+        throw new Error('An upright table made no progress on a fresh page');
+      }
     }
+    if (!taken.fragment) throw new Error('An upright table made no progress on a fresh page');
     // The fragment lies inside the position found for the whole table.
     const bounds: LayoutRect = Object.freeze({
       ...searched,
@@ -1547,12 +1602,15 @@ function measureUprightBlockTable(
           boxOrder: uprightFragmentOrder(request),
           slots: Object.freeze(plan.slots.slice(1)),
           exclusions: Object.freeze(uprightRunExclusion(request, plan.box)),
-          tail: Object.freeze({ sourceIndex: plan.lastSourceIndex, flowDomainId, bounds: plan.box }),
+          tail: Object.freeze({
+            sourceIndex: plan.lastSourceIndex, flowDomainId, bounds: plan.box,
+            ...(plan.runCut ? { runCut: true as const } : {}),
+          }),
           ...(plan.footnoteReferenceIds.length > 0 ? { footnoteReferenceIds: plan.footnoteReferenceIds } : {}),
         }),
         uprightBlockReachesEarlierColumn(request, plan.box)
           || uprightBlockCoversLaterDrawing(context.state, request.input.source, plan.box)
-          ? uprightPagePin(request, plan.box, plan.slots, plan.lastSourceIndex) : null,
+          ? uprightPagePin(request, plan.box, plan.slots, plan.lastSourceIndex, plan.runCut) : null,
       );
     }
     return rowsAt(plan.found);
@@ -1568,7 +1626,7 @@ function measureUprightBlockTable(
   ));
 }
 
-/** A §17.6.20 upright physical table (or owner segment) as one atomic
+/** A §17.6.20 upright physical table as one atomic
  * fragment in the physical page frame, translated to `translationPt`. Its
  * page-dependent cell content is reacquired by `owner`, the same upright
  * physical acquisition owner that measured it (bodyTableAcquisitionState). */
@@ -1684,7 +1742,7 @@ type UprightFlowFragment =
     }>;
 
 /**
- * An in-flow upright table, or an ordinary owner segment of one, at the
+ * An in-flow upright table of a counter-clockwise section flow at the
  * request cursor: one fragment whose physical width is its block advance.
  *
  * WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT, in a one-column section: the rows are
@@ -2952,306 +3010,6 @@ function measureOwnerHost(
 }
 
 /**
- * A §17.6.20 vertical section consumes the same owner-run projection over its
- * upright physical table (library policy):
- * - an ordinary segment of a counter-clockwise section flow is an upright
- *   table of its own rows at the flow position (takeUprightFlowFragment),
- *   advancing the vertical flow by its physical grid width, at the same
- *   physical origin an unsegmented upright table takes in the section's own
- *   frame (uprightBlockPhysicalOrigin). In a one-column section its rows
- *   paginate like that table's and a continuation repeats the source
- *   table's header rows; in a multi-column section it stays atomic;
- * - an ordinary segment of a vertical-rl or vertical-lr frame is an upright
- *   block of its own: it adds no flow advance and excludes text as an
- *   unsegmented upright table does, stays at the flow's block position and
- *   clears the blocks it meets along the inline axis (searchUprightBlock);
- * - a host stays atomic. It resolves its carrier in the upright physical page frame — the
- *   frame this path already gives nested floating tables: physical page and
- *   margin, a text anchor's horizontal band is the physical margin box and its
- *   vertical band starts at the physical top of the current column
- *   (physicalInlineBandTopPt) — and advances the flow by 0. Its exclusion
- *   enters the logical body registry through the inverse of the section's
- *   upright projection (uprightPhysicalRectToLogical: clockwise, logical
- *   inline = physical y and logical block start = physical page width −
- *   physical right edge; tbLrV, logical block start = physical left edge; a
- *   section flow, its own counter-clockwise inverse), so
- *   notBeside blocks the vertical lines crossing the host's physical span.
- * Cell content is acquired and reacquired by `acquisitionOwner`, the
- * upright physical owner of the whole table (bodyTableAcquisitionState).
- */
-function measureUprightOwnerSegment(
-  context: BodyTableMeasurementContext,
-  request: BodyTableRequest,
-  operations: BodyTableMeasurementOperations,
-  owner: OwnerSegmentedTable,
-  acquisitionOwner: BodyAcquisitionState,
-): TableMeasureResult {
-  const { services, state, sessionState } = context;
-  const physical = state.verticalPhys;
-  if (!physical) throw new Error('An upright owner segment requires a vertical section');
-  const { retained, segments, cursor } = owner;
-  const segment = ownerSegmentAt(segments, cursor.rowIndex);
-  const atSegmentStart = cursor.rowIndex === segment.rowStart
-    && cursor.rowFragmentIndex === 0
-    && cursor.cells.length === 0;
-  const nextCursor = segment.rowEnd < retained.input.rows.length
-    ? owner.continuation(
-        Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) }),
-        { ownerSegmentEntry: 'same-region' },
-      )
-    : null;
-  const gridWidthPt = retained.input.columnWidthsPt.reduce((sum, width) => sum + width, 0);
-  if (!segment.carrier && !uprightBlockPaginates(physical)) {
-    // An ordinary segment is placed as an upright table of its own rows
-    // (takeUprightFlowFragment). A fragment that resumes inside the segment,
-    // or whose segment start moved to a new region, continues the source
-    // table and repeats its leading header rows, as in the horizontal
-    // owner-segmented path (measureOwnerSegmentedTable).
-    // A multi-column section never splits the table, so its segments stay
-    // atomic and repeat no header row.
-    const paginates = request.location.section.columns.length <= 1;
-    const continuesSource = paginates
-      && (!atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region');
-    const leadingRows = continuesSource ? ownerSegmentHeaderPrefix(retained.input, segment) : [];
-    const shift = segment.rowStart - leadingRows.length;
-    const local = ownerSegmentAcquisition(
-      retained, segment, leadingRows, request.availableInlineExtentPt, services,
-    );
-    const taken = takeUprightFlowFragment(
-      context, request, operations, local,
-      Object.freeze({ ...cursor, rowIndex: cursor.rowIndex - shift }),
-      atSegmentStart, acquisitionOwner,
-    );
-    if (taken.kind === 'fresh-flow-region') {
-      return Object.freeze({
-        layout: local.layout,
-        blockExtentPt: 0,
-        nextCursor: owner.continuation(
-          cursor,
-          atSegmentStart && segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
-        ),
-        requiresFreshFlowRegion: true,
-      });
-    }
-    return Object.freeze({
-      layout: taken.layout,
-      blockExtentPt: taken.blockExtentPt,
-      nextCursor: taken.nextCursor
-        ? owner.continuation(
-            Object.freeze({ ...taken.nextCursor, rowIndex: taken.nextCursor.rowIndex + shift }),
-            {},
-          )
-        : nextCursor,
-      placement: taken.placement,
-    });
-  }
-  if (!segment.carrier) {
-    if (!atSegmentStart) throw new Error('An upright owner segment must remain atomic');
-    const local = ownerSegmentAcquisition(
-      retained, segment, [], request.availableInlineExtentPt, services,
-    );
-    // An ordinary segment of a vertical-rl or vertical-lr frame is fitted as
-    // an upright block table is: by its box, grid and border rules, from the
-    // last column of its page.
-    const segmentEdges = uprightBlockEdgeOverhangsPt(local.layout, gridWidthPt, physical);
-    if (uprightBlockTooWide(request, segmentEdges.nearPt + gridWidthPt + segmentEdges.farPt)) {
-      return Object.freeze({
-        layout: local.layout,
-        blockExtentPt: 0,
-        nextCursor: owner.continuation(
-          cursor,
-          segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
-        ),
-        requiresFreshFlowRegion: true,
-      });
-    }
-    // An ordinary segment is an upright block of its own (library policy): it
-    // stays at the flow's block position and clears the blocks it meets
-    // along the inline axis, unless it was pinned when the page's layout
-    // started, in which case it is where the pin has it.
-    const edges = uprightBlockEdgeOverhangsPt(local.layout, gridWidthPt, physical);
-    const boxExtentPt = edges.nearPt + gridWidthPt + edges.farPt;
-    const segmentIndex = syncUprightDrawings(context.state, request.input.source);
-    const fragmentStartKey = tableFragmentStartKey(request.cursor);
-    const segmentKey = uprightSegmentKey(request.input.source.path[0]!, fragmentStartKey);
-    const pinned = segmentIndex.segmentPins.get(segmentKey);
-    let found = pinned ? null : searchUprightBlock(
-      segmentIndex, physical, request, false, local.layout.advancePt, boxExtentPt,
-    );
-    const multiColumn = request.location.section.columns.length > 1;
-    if (found && multiColumn && found.inlineStartPt + local.layout.advancePt > physical.pageHeight) {
-      // The stack would leave the page. Clear the obstacles laterally as a whole table does.
-      found = searchUprightBlock(segmentIndex, physical, request, true, local.layout.advancePt, boxExtentPt);
-    }
-    // Start a fresh page if lateral clearance exhausts the block extent, or
-    // if a one-column page has too little inline room for the atomic segment.
-    if (found && request.pageHasContent === true
-      && (found.leavesBlockExtent || (!multiColumn && local.layout.advancePt > found.inlineRoomPt))) {
-      return Object.freeze({
-        layout: local.layout,
-        blockExtentPt: 0,
-        nextCursor: owner.continuation(
-          cursor,
-          segment.rowStart > 0 ? { ownerSegmentEntry: 'fresh-region' } : {},
-        ),
-        requiresFreshFlowRegion: true,
-        requiresFreshPage: true,
-      });
-    }
-    const bounds: LayoutRect = pinned ?? Object.freeze({
-      xPt: found!.inlineStartPt, yPt: found!.blockStartPt, widthPt: local.layout.advancePt, heightPt: boxExtentPt,
-    });
-    const origin = uprightBlockGridOrigin(physical, bounds, gridWidthPt, edges);
-    const layout = takeUprightTableFragment(
-      context, request, operations, local, uprightBlockTranslationPt(origin, local.layout), acquisitionOwner,
-    );
-    // A wrapped drawing anchored after the table lies below the segment
-    // too, so its box enters the history of placed tables. Where such a
-    // drawing was registered when the page's layout started, or where a
-    // multi-column section raised the segment over a column laid out before
-    // its own, whose text has to flow around it as well, the segment is
-    // pinned: its box, exclusion and place are registered from the start of
-    // the page's next layout, in which the drawing and its exclusion lie
-    // below it, the earlier column wraps around it, and the segment takes
-    // the same place again.
-    const tableBox = Object.freeze({ sourceIndex: request.input.source.path[0]!, box: bounds });
-    const registered = pinned ? null : uprightBlockRegistrationOf(bounds, uprightFragmentOrder(request), [], [
-      uprightBlockExclusion(request.input.source, fragmentStartKey, bounds),
-    ]);
-    const segmentRegistration = !registered ? {} : {
-      uprightBlocks: Object.freeze({ ...registered, tableBox }),
-      ...(uprightBlockReachesEarlierColumn(request, bounds)
-        || uprightBlockCoversLaterDrawing(context.state, request.input.source, bounds)
-        ? {
-            uprightPagePin: Object.freeze({
-              ...registered, tableBox, segmentPin: Object.freeze({ key: segmentKey, bounds }),
-            }),
-          }
-        : {}),
-    };
-    return Object.freeze({
-      layout,
-      blockExtentPt: 0,
-      nextCursor,
-      ...segmentRegistration,
-      // The far block edge of the segment's box, which the notes admitted
-      // with it may not reach, as for any upright block.
-      uprightBlockEndPt: bounds.yPt + bounds.heightPt,
-      placement: Object.freeze({
-        coordinateSpace: 'upright-physical' as const,
-        xPt: origin.xPt,
-        yPt: origin.yPt + layout.flowBounds.yPt,
-        sectionFlowOwnership: 'host-flow' as const,
-      }),
-    });
-  }
-  if (!atSegmentStart) {
-    throw new Error('An upright owner host must remain atomic');
-  }
-  const framePr = segment.carrier.framePr;
-  const local = ownerSegmentAcquisition(
-    retained, segment, [], Math.max(framePr.w ?? gridWidthPt, gridWidthPt), services,
-  );
-  const frame: OwnerHostFrame = {
-    anchors: {
-      contentX: physical.marginLeft,
-      contentW: Math.max(0, physical.pageWidth - physical.marginLeft - physical.marginRight),
-      pageWidth: physical.pageWidth,
-      marginLeft: physical.marginLeft,
-      marginRight: physical.marginRight,
-      pageH: physical.pageHeight,
-      marginTop: physical.marginTop,
-      marginBottom: physical.marginBottom,
-    },
-    blockOriginPt: 0,
-  };
-  const columnTopPt = physicalInlineBandTopPt(
-    physical, request.location.cursorPt.xPt, request.availableInlineExtentPt,
-  );
-  const frameFor = (extentPt: number) =>
-    ownerHostFrameBox(framePr, frame, columnTopPt, gridWidthPt, extentPt);
-  // The frame depends on the host extent (yAlign, the page clamp) and, through
-  // page-placed content below its cells (a positioned child its anchor
-  // paragraph wraps around), the extent on where the host is placed on the
-  // physical page. As for the horizontal body host above and the story-root
-  // host (production-body-layout.ts layoutStoryOwnerHost), the host is
-  // framed, painted and excluded by ONE placement: the exact fixed point of
-  // box.y = frame(extent of the atomic fragment taken at box.y), starting from
-  // the frame of its acquired extent (library consistency policy, not a Word
-  // guarantee). The frame x does not depend on the extent. A host whose
-  // extent does not move with it is accepted by its first evaluation. The
-  // segment is atomic, so there is no other region to retry: the limit is a
-  // resource guard only and no fixed point fails closed, restated as a plain
-  // invariant so no exact-state recovery around the page can absorb it.
-  const startBox = frameFor(local.layout.advancePt);
-  let solved: Readonly<{
-    box: ReturnType<typeof frameFor>;
-    fragment: ReturnType<typeof takeUprightTableFragment>;
-  }>;
-  try {
-    solved = solveExactTranslation(startBox.y, (yPt) => {
-      const taken = takeUprightTableFragment(
-        context, request, operations, local, { xPt: startBox.x, yPt }, acquisitionOwner,
-      );
-      const next = frameFor(taken.advancePt);
-      return { value: { box: next, fragment: taken }, implied: next.y };
-    }, 16);
-  } catch (error) {
-    if (error instanceof ExactConvergenceError) {
-      throw new LayoutInvariantError(
-        'NON_CONVERGENCE',
-        `upright cell-owner host placement did not converge (${error.reason}; ${error.states.length} states)`,
-      );
-    }
-    throw error;
-  }
-  const { box, fragment } = solved;
-  const layout = finishOwnerHostLayout(fragment, framePr, gridWidthPt, 0);
-  const occupied = ownerHostOccupiedBox(box, framePr, fragment.advancePt);
-  const exclusionMode = frameWrapExclusionMode(framePr);
-  const ownOccurrenceId = bodyOccurrenceKey(
-    request.input.source,
-    request.location.flowDomainId,
-    tableFragmentStartKey(request.cursor),
-  );
-  const toLogical = (xPt: number, yPt: number, widthPt: number, heightPt: number) =>
-    uprightPhysicalRectToLogical(physical, { xPt, yPt, widthPt, heightPt });
-  const base = sessionState.floatRegistry;
-  const entries: FloatRegistryEntryPt[] = occupied.w <= 0 || occupied.h <= 0
-    ? []
-    : [Object.freeze({
-        kind: 'frame' as const,
-        occurrenceId: ownOccurrenceId,
-        exclusionId: ownOccurrenceId,
-        paragraphId: base.nextParagraphId,
-        exclusionMode,
-        bounds: toLogical(occupied.x, occupied.y, occupied.w, occupied.h),
-        exclusionBounds: toLogical(
-          occupied.exLeft,
-          occupied.exTop,
-          occupied.exRight - occupied.exLeft,
-          occupied.exBottom - occupied.exTop,
-        ),
-      })];
-  return Object.freeze({
-    layout,
-    blockExtentPt: 0,
-    nextCursor,
-    ...(entries.length === 0 ? {} : {
-      flowRegistryDelta: Object.freeze({
-        floats: floatingTableRegistryDelta(base, entries, base.nextParagraphId + entries.length),
-      }),
-    }),
-    placement: Object.freeze({
-      coordinateSpace: 'upright-physical' as const,
-      xPt: box.x + layout.flowBounds.xPt,
-      yPt: box.y + layout.flowBounds.yPt,
-      sectionFlowOwnership: 'host-flow' as const,
-    }),
-  });
-}
-
-/**
  * Keep-with-next look-ahead extent of a table projected into owner runs, or
  * `null` for an unsegmented table: a host contributes no flow advance, an
  * ordinary segment its laid-out height (same choice as measurement).
@@ -3276,20 +3034,13 @@ export function ownerSegmentedFlowExtents(
 
 /**
  * Keep-with-next look-ahead extent of a §17.6.20 upright table along the
- * section's block axis (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT), the same charge measurement makes
- * (takeUprightFlowFragment, measureUprightOwnerSegment): an ordinary run of
- * rows advances the flow by its physical width, a cell-owner host by 0.
+ * section's block axis (WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT), the same charge
+ * measurement makes in a counter-clockwise section flow
+ * (takeUprightFlowFragment): its physical width.
  */
 export function uprightTableFlowExtents(
   retained: RetainedTableAcquisition,
 ): Readonly<{ fullExtentPt: number; leadContentExtentPt: number }> {
   const widthPt = retained.layout.columnWidthsPt.reduce((sum, width) => sum + width, 0);
-  const segments = tableOwnerSegments(retained.input);
-  if (!segments) return Object.freeze({ fullExtentPt: widthPt, leadContentExtentPt: widthPt });
-  const gridWidthPt = retained.input.columnWidthsPt.reduce((sum, width) => sum + width, 0);
-  const extents = segments.map((segment) => (segment.kind === 'host' ? 0 : gridWidthPt));
-  return Object.freeze({
-    fullExtentPt: extents.reduce((sum, extent) => sum + extent, 0),
-    leadContentExtentPt: extents[0] ?? 0,
-  });
+  return Object.freeze({ fullExtentPt: widthPt, leadContentExtentPt: widthPt });
 }

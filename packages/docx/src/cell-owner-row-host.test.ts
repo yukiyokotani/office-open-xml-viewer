@@ -1601,116 +1601,35 @@ describe('cell-owner row host at the production layout boundary', () => {
     // idle machine); the default 5 s budget is too tight on loaded CI runners.
   }, 30_000);
 
-  it('places an upright vertical-section host at its physical frame with zero flow advance', () => {
+  it('keeps a framed row of an upright vertical-section table in its table', () => {
+    // `word-vertical-section-cell-frame-stays-in-cell`: the row is not
+    // promoted in a tbRl section. The frame paragraph is ordinary content
+    // of its cell, so every run lies where the frame-free control has it.
     const vertical = section({ textDirection: 'tbRl' } as Partial<SectionProps>);
     const document = (carrier: FramePr | null) => layout([
-      table([markerRow('v', carrier ? { block: 0, framePr: carrier } : null)]),
+      table([markerRow('u', null), markerRow('v', carrier ? { block: 0, framePr: carrier } : null)]),
       paragraph('after') as BodyElement,
     ], { section: vertical });
-    const control = document(null);
-    // The host spans physical x∈[140,340], logical block [60,260]: the first
-    // vertical line of AFTER (10pt plus the vertical single-line addition,
-    // WORD_VERTICAL_LINE_CENTRED_BOX) fits before it.
-    const hosted = document(frame({ x: 140, y: 200 }));
-    // The upright control table starts at the physical top margin, right of
-    // the logical flow start: the outer edge of its 1 pt near border rule is
-    // at the flow start (`word-vertical-section-upright-block-table`), so
-    // physical x = pageWidth − margin − half a rule − grid.
-    const dx = 140 - (PAGE - MARGIN - 0.5 - 200);
-    const dy = 200 - MARGIN;
-    const controlRuns = runs(control);
-    const hostRuns = runs(hosted);
-    for (const text of ['va1', 'va2', 'va3', 'vb']) {
-      const before = at(controlRuns, text);
-      expect(at(hostRuns, text)).toEqual({ ...before, x: before.x + dx, y: before.y + dy });
+    const control = runs(document(null));
+    for (const framePr of [frame({ x: 140, y: 200 }), frame({ x: 150, y: 0, vAnchor: 'text', hAnchor: 'text' })]) {
+      expect(runs(document(framePr))).toEqual(control);
     }
-    // Zero advance, for the host as for the upright control table
-    // (`word-vertical-section-upright-block-table`): AFTER starts the vertical
-    // flow where the table did, not one grid width (200) later. A rotated
-    // paragraph's run bounds stay logical, so `y` here is its logical block
-    // position and `x` its inline start, which the control table pushes down.
-    expect(at(controlRuns, 'after').y).toBe(MARGIN);
-    expect(at(controlRuns, 'after').x).toBeGreaterThan(at(hostRuns, 'after').x);
-    expect(at(hostRuns, 'after').y).toBe(MARGIN);
-    // The notBeside exclusion reaches the vertical text through the inverse
-    // upright projection: a host spanning physical x∈[200,400] blocks the
-    // vertical lines over logical block [0,200], so AFTER starts at 200.
-    const blocking = runs(document(frame({ x: 200, y: 200 })));
-    expect(at(blocking, 'after').y).toBe(PAGE - 200);
   });
 
-  describe('owner segments of an upright table on a bottomToTop section page', () => {
+  it('keeps a framed row of an upright table on a bottomToTop section page in its table', () => {
     // A producer's bottomToTop section flow (on its nominal btLr token) has
-    // a counter-clockwise frame: logical inline runs
-    // physically upward from the bottom edge and logical block runs
-    // rightward, so logical y = physical x. The Transitional btLr token keeps
-    // the clockwise frame. Physical margins top 30 / bottom 70 keep the two
-    // column ends apart; left/right stay 40.
+    // a counter-clockwise frame. Its block tables are upright too and elect
+    // no carrier (library scope of
+    // `word-vertical-section-cell-frame-stays-in-cell`).
     const nativeSection = () => ({
       ...section({ textDirection: 'btLr', marginTop: 30, marginBottom: 70 } as Partial<SectionProps>),
       __sectionPlacement: { sectionId: 'section:0', sectionFlow: 'bottomToTop' },
     }) as unknown as SectionProps;
-    const native = (body: BodyElement[]) => layout(body, { section: nativeSection() });
-    const hostedTable = (framePr: FramePr, ...rows: DocTableRow[]) =>
-      table([markerRow('h', { block: 0, framePr }), ...rows]);
-    // Run origins through their painted transforms, in physical page points.
-    const painted = (result: DocumentLayout) => textRunGeometryForPage(result, 0).map((run) => {
-      const { a, b, c, d, e, f } = run.pointToPage;
-      const { xPt, yPt } = run.placement.bounds;
-      return { text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f };
-    });
-    const paintedAt = (result: DocumentLayout, text: string) => {
-      const matches = painted(result).filter((run) => run.text === text);
-      expect(matches, text).toHaveLength(1);
-      return { x: matches[0]!.x, y: matches[0]!.y };
-    };
-    // A rotated body paragraph's run bounds stay logical: y is its block position.
-    const logicalBlockStart = (result: DocumentLayout, text: string) => {
-      const matches = textRunGeometryForPage(result, 0).filter((run) => run.placement.text === text);
-      expect(matches, text).toHaveLength(1);
-      return matches[0]!.placement.bounds.yPt;
-    };
-
-    it('starts a text-anchored host at the physical top of its column', () => {
-      // §17.3.1.11 vAnchor text: the band starts at the current column's
-      // physical top. In this frame that is the logical inline END, which for
-      // a one-column body is the physical top margin (30), so the host is
-      // placed as a page-anchored host at y 30 is.
-      const textAnchored = native([hostedTable(frame({ x: 150, y: 0, vAnchor: 'text' })), paragraph('after') as BodyElement]);
-      const pageAnchored = native([hostedTable(frame({ x: 150, y: 30 })), paragraph('after') as BodyElement]);
-      for (const text of ['ha1', 'ha2', 'ha3', 'hb']) {
-        expect(paintedAt(textAnchored, text), text).toEqual(paintedAt(pageAnchored, text));
-      }
-    });
-
-    it('places an ordinary segment after a host where an unsegmented upright table at its flow position is placed', () => {
-      // A host advances the vertical flow by 0, so the ordinary segment that
-      // follows it starts at the same flow position as a table holding only
-      // that row, and takes the same physical origin in the section's own
-      // frame (block start at physical x; the block ends at the column's
-      // physical bottom).
-      const segmented = native([
-        hostedTable(frame({ x: 150, y: 200 }), markerRow('w', null)),
-        paragraph('after') as BodyElement,
-      ]);
-      const unsegmented = native([table([markerRow('w', null)]), paragraph('after') as BodyElement]);
-      for (const text of ['wa1', 'wa2', 'wa3', 'wb']) {
-        expect(paintedAt(segmented, text), text).toEqual(paintedAt(unsegmented, text));
-      }
-    });
-
-    it('excludes a notBeside host from the vertical lines over its physical span', () => {
-      // Logical block = physical x here: a 200pt host over physical x [0, 200]
-      // blocks logical block [0, 200], so AFTER starts at 200; over
-      // [200, 400] it leaves AFTER at the logical block start, the physical
-      // left margin. The clockwise inverse would swap the two outcomes.
-      const after = (xPt: number) => logicalBlockStart(
-        native([hostedTable(frame({ x: xPt, y: 200 })), paragraph('after') as BodyElement]),
-        'after',
-      );
-      expect(after(0)).toBe(200);
-      expect(after(200)).toBe(MARGIN);
-    });
+    const document = (carrier: FramePr | null) => layout([
+      table([markerRow('h', carrier ? { block: 0, framePr: carrier } : null), markerRow('w', null)]),
+      paragraph('after') as BodyElement,
+    ], { section: nativeSection() });
+    expect(runs(document(frame({ x: 150, y: 200 })))).toEqual(runs(document(null)));
   });
 
   it('treats a Word-saved split into adjacent one-row tables like the two-row source', () => {
