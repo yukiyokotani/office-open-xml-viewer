@@ -47,22 +47,45 @@ const textBox = (content: string, vert?: string) =>
   + '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
 
 describe('anchor reflow of a paragraph whose drawing keeps moving its own text', () => {
-  const cases: ReadonlyArray<readonly [string, readonly string[], Stories | undefined]> = [
-    ['the body', [unsettled(-44, 39)], undefined],
-    ['a table cell', [P, cellTable(unsettled(59, 61))], undefined],
-    ['a header', [P], { header: unsettled(-44, 39) }],
-    ['a footer', [P], { footer: unsettled(-44, 39) }],
-    ['a table cell of a header', [P], { header: cellTable(unsettled(59, 61)) }],
-    ['a text box', [textBox(unsettled(-44, 39)), P], undefined],
-    ['a vertical text box', [textBox(unsettled(-44, 39), 'eaVert'), P], undefined],
-  ];
+  // Only the body paragraphs of a section that lays block tables out upright
+  // take the hold pass. Every other acquisition keeps the exact-state
+  // convergence of the paragraph reflow and fails closed, as before the
+  // upright table rule: a horizontal section, and the headers, footers,
+  // table cells and text boxes of any section.
   for (const direction of ['tbRl', 'tbLrV'] as const satisfies readonly Direction[]) {
-    it.each(cases)(`ends in a ${direction} section, in %s`, (_story, body, stories) => {
-      const layOut = () => layOutPages(direction, body, 1, 360, undefined, undefined, stories);
+    it(`ends in the body of a ${direction} section`, () => {
+      const layOut = () => layOutPages(direction, [unsettled(-44, 39)]);
       let pages: ReturnType<typeof layOut> = [];
       expect(() => { pages = layOut(); }).not.toThrow();
       expect(pages.length).toBeGreaterThan(0);
       expect(layOut()).toEqual(pages);
+    });
+  }
+
+  const failing: ReadonlyArray<readonly [string, readonly string[], Stories | undefined]> = [
+    ['a table cell', [P, cellTable(unsettled(59, 61))], undefined],
+    ['a header', [P], { header: unsettled(-44, 39) }],
+    ['a footer', [P], { footer: unsettled(-44, 39) }],
+    ['a table cell of a header', [P], { header: cellTable(unsettled(59, 61)) }],
+  ];
+  // A text box story settles by itself in every section.
+  const settling: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ['a text box', [textBox(unsettled(-44, 39)), P]],
+    ['a vertical text box', [textBox(unsettled(-44, 39), 'eaVert'), P]],
+  ];
+  for (const direction of ['lrTb', 'tbRl', 'tbLrV'] as const) {
+    it.each(direction === 'lrTb' ? [['the body', [unsettled(-44, 39)], undefined] as const, ...failing] : failing)(
+      `fails closed in a ${direction} section, in %s`,
+      (_story, body, stories) => {
+        expect(() => layOutPages(direction, body, 1, 360, undefined, undefined, stories)).toThrow(/NON_CONVERGENCE/);
+      },
+    );
+  }
+  for (const direction of ['lrTb', 'tbRl', 'tbLrV'] as const) {
+    it.each(settling)(`lays out in a ${direction} section, in %s`, (_story, body) => {
+      const pages = layOutPages(direction, body);
+      expect(pages.length).toBeGreaterThan(0);
+      expect(layOutPages(direction, body)).toEqual(pages);
     });
   }
 });

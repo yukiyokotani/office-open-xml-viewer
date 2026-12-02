@@ -115,7 +115,7 @@ export const ENDNOTE_REFERENCE =
   '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="1"/></w:r>';
 
 function docx(
-  direction: Direction,
+  direction: Direction | 'lrTb',
   body: readonly string[],
   columns = 1,
   linePitch = 360,
@@ -262,7 +262,7 @@ export interface Page {
  * `styles`: the `w:style` elements of the styles part.
  * `stories`: the section's default header and footer. */
 export function layOutPages(
-  direction: Direction,
+  direction: Direction | 'lrTb',
   body: readonly string[],
   columns = 1,
   linePitch = 360,

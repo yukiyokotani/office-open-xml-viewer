@@ -208,6 +208,23 @@ describe('upright block table of a vertical section', () => {
     expect(pages[1]!.strips.map(([line]) => line!.block)).toEqual([0, PITCH]);
   });
 
+  it.each(['tbRl', 'tbLrV'] as const)('starts the next page with a %s table too tall for the band after its keepNext caption', (direction) => {
+    // One column: a keepNext caption that starts its page, then 15 rows of
+    // at least 60 pt, taller than the band. Measured (see the rule): a table
+    // too tall for the inline extent below its start starts the next page
+    // when content precedes it, also after a keepNext paragraph. So no row
+    // lies under the caption's strip, and the table splits on the page it
+    // starts.
+    const caption = P.replace('<w:pPr>', '<w:pPr><w:keepNext/>');
+    const pages = layOutPages(direction, [caption, table(15, 60), P]);
+    expect(pages[0]!.tables).toHaveLength(0);
+    expect(pages[0]!.strips).toHaveLength(1);
+    expect(pages[1]!.tables).toHaveLength(1);
+    expect(pages[1]!.tables[0]!.top).toBeCloseTo(MARGIN.top, 6);
+    expect(pages[1]!.tables[0]!.bottom).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+    expect(pages[2]!.tables[0]!.top).toBeCloseTo(MARGIN.top, 6);
+  });
+
   it('moves a keepNext paragraph with a table that clearing an earlier table moves to the next page', () => {
     // A 300 pt wide table with a 500 pt row, fifteen strips, then a table
     // with a 350 pt row: its 180 pt box fits the 195.3 pt left, but it meets

@@ -2619,8 +2619,6 @@ function measureFollowingBodyBlock(
       availableBlockExtentPt: reached.availableBounds.heightPt,
       freshPageBlockExtentPt: request.freshPageBlockExtentPt ?? Number.POSITIVE_INFINITY,
       pageHasContent: true,
-      // The keep set before the table ends with a keepNext paragraph.
-      followsKeepWithNext: true,
       ...(request.lastColumnOfPage === undefined ? {} : { lastColumnOfPage: request.lastColumnOfPage }),
       ...(request.precedingDrawings ? { precedingDrawings: request.precedingDrawings } : {}),
     }, tableOperations);
@@ -2979,8 +2977,10 @@ function prescanBodyPageAnchors(
       // `word-vertical-section-upright-block-table`: from that frame the
       // drawing lies below the upright tables in place, as its paragraph's
       // own acquisition places it (paragraph.ts).
-      const carrier = sourceElement(dependencies.source, anchor.paragraphSource);
-      const behavior = carrier.type !== 'paragraph' ? undefined : carrier.runs.flatMap((run) =>
+      // Read only in such a section: a horizontal page places nothing here.
+      const carrier = state.verticalPhys && uprightBlockPaginates(state.verticalPhys)
+        ? sourceElement(dependencies.source, anchor.paragraphSource) : undefined;
+      const behavior = carrier?.type !== 'paragraph' ? undefined : carrier.runs.flatMap((run) =>
         'anchorAcquisitionInput' in run && run.anchorAcquisitionInput?.occurrenceId === anchor.occurrenceId
           ? [run.anchorAcquisitionInput.behavior] : [])[0];
       const { move, pin } = !behavior ? { move: null } : placeAmongObstacles(anchor, {
@@ -3279,9 +3279,12 @@ function resetBodyPageAcquisition(
   state.floatParaSeq = 0;
   state.pageAnchorPrescanned = new Set();
   state.frozenAnchorFrames = new Map();
-  state.pinnedAnchorFrames = new Map();
-  state.registeredDrawings = new Map();
-  state.uprightBlockIndex = emptyUprightBlockPageIndex();
+  // `word-vertical-section-upright-block-table`: the page state of upright
+  // block tables is made by the first use on the page, so a page without
+  // them allocates none.
+  state.pinnedAnchorFrames = undefined;
+  state.registeredDrawings = undefined;
+  state.uprightBlockIndex = undefined;
   sessionState.floatRegistry = Object.freeze({
     coordinateSpace: 'logical-page-points' as const,
     flowDomainId: pageRegistryFlowDomainId(next.pageIndex),

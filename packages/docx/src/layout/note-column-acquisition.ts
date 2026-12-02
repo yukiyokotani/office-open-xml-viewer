@@ -25,7 +25,12 @@ export function acquireNoteColumnPartition(
   notice?: ContinuationNoticeProvider,
   extent?: FootnotePartitionExtent,
   inspectAcquisition?: (note: NoteLayout) => void,
-  noticeChoice?: ContinuationNoticeChoice,
+  /** `word-vertical-section-upright-block-table` (the note bands of vertical
+   * sections, library policy): a part that fits the capacity but not with
+   * the continuation notice after it is kept without the notice. `choice`
+   * shares that decision across the trials of one search. Absent (every
+   * other note band): the notice is part of every cut. */
+  noticelessRetry?: Readonly<{ choice?: ContinuationNoticeChoice }>,
 ): FootnotePartition | null {
   if (!session.layoutNotes) throw new Error('Note continuation requires note acquisition');
   // A row/cell cursor owns a shaped epoch. Complete-block boundaries may
@@ -47,6 +52,13 @@ export function acquireNoteColumnPartition(
   if (acquired) inspectAcquisition?.(acquired);
   if (!acquired) return null;
   const from = reflow ? null : cursor;
+  if (!noticelessRetry) {
+    const result = extent !== 'overflow'
+      ? partition(acquired, from, capacityPt, notice, extent)
+      : partition(acquired, from, capacityPt, notice) ?? partition(acquired, from, capacityPt, notice, 'overflow');
+    return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
+  }
+  const noticeChoice = noticelessRetry.choice;
   // The notice's room is taken from the capacity (not where the caller
   // reserved it, or keeps only the minimum).
   const noticeTakesRoom = notice !== undefined

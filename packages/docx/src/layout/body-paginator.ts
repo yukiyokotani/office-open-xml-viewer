@@ -2305,11 +2305,14 @@ function* paginateBodyPassSteps(
     ownedCount: number;
   }> | null = null;
   const uprightOccupiedEndPt = (): number => {
-    if (activeRegion(state).section.columns.length !== 1) return Number.NEGATIVE_INFINITY;
-    return Math.max(
+    // A page without upright blocks, every page of a horizontal section
+    // among them, answers from the two values alone.
+    const occupiedPt = Math.max(
       session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY,
       candidateUprightEnd?.pageIndex === state.flow.pageIndex ? candidateUprightEnd.endPt : Number.NEGATIVE_INFINITY,
     );
+    if (occupiedPt === Number.NEGATIVE_INFINITY) return occupiedPt;
+    return activeRegion(state).section.columns.length !== 1 ? Number.NEGATIVE_INFINITY : occupiedPt;
   };
   /** Whether an upright box ending at `boxEndPt`, not registered yet, would
    * reach the footnote band of the page once the notes `referenceIds` are
@@ -2343,6 +2346,9 @@ function* paginateBodyPassSteps(
    * `firstOnPage`: it opens the page's note band. A band-dependent tail is
    * acquired with this page's planned band, as a head is
    * (acquireFootnoteHeads); the plan already includes its cut. */
+  // The note bands of vertical sections keep a part the continuation notice
+  // does not fit after without it (acquireNoteColumnPartition).
+  const NOTICELESS_RETRY = Object.freeze({});
   const acquireCarriedNote = (
     id: string,
     cursor: FootnoteCursor | null,
@@ -2372,7 +2378,8 @@ function* paginateBodyPassSteps(
       },
       firstOnPage,
       ...(cursor ? { continuing: true } : {}),
-    }, cursor, capacityPt, partitionFootnote, notice, extent);
+    }, cursor, capacityPt, partitionFootnote, notice, extent, undefined,
+    activeRegion(state).writingMode === 'horizontal-tb' ? undefined : NOTICELESS_RETRY);
   };
   /** Commits the part of a carried note the page keeps; what is left of the
    * note goes back to the front of the queue with its caller. */
@@ -3351,7 +3358,8 @@ function* paginateBodyPassSteps(
           ? continuationNoticeFor(noteLocation, column.wPt, retainAllHeads === true && overflowNoticeRetained, true) : undefined,
         recoveryAllowed('footnote', [source.id]) && ((capacityPt === maximumPt && firstInColumn) || retainAllHeads) ? 'overflow' : undefined, note => {
           if (columnIndex === 0 && firstInColumn) separatorAdvancePt = note.leading?.advancePt ?? note.story.flowBounds.yPt - note.flowBounds.yPt;
-        }, searched ? noticeChoice : undefined);
+        }, ownerRegion.writingMode === 'horizontal-tb' ? undefined
+          : searched ? { choice: noticeChoice } : NOTICELESS_RETRY);
         if (retainAllHeads && result?.fragment.trailing) overflowNoticeRetained = true;
         return result;
       };
@@ -4525,6 +4533,11 @@ function* paginateBodyPassSteps(
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;
         let acquired = requestAt(availableBlockExtentPt);
+        // The notes an upright block refers to: a repeated header row's are
+        // referred to once (footnoteIdsInRetainedSlice). Undefined for every
+        // other table, whose admission reads its own references.
+        const uprightReferenceIds = (block: typeof acquired): readonly string[] | undefined =>
+          block.uprightBlockEndPt === undefined ? undefined : footnoteIdsInRetainedSlice(block.layout, true);
         if (acquired.uprightPagePin && canRecoverOnPage) {
           // `word-vertical-section-upright-block-table`: the table lies over
           // a column laid out before its own, or over a drawing registered
@@ -4549,7 +4562,7 @@ function* paginateBodyPassSteps(
           // ordinary fresh-band table unit before admitting its references;
           // repeatedly moving that unchanged source cut cannot free capacity.
           const fresh = requestAt(freshPageExtent(state));
-          const references = footnoteIdsInRetainedSlice(fresh.layout);
+          const references = footnoteIdsInRetainedSlice(fresh.layout, fresh.uprightBlockEndPt !== undefined);
           if (reservedNotes.every(note => references.includes(note.source.storyInstance))) acquired = fresh;
         }
         // A prior pass may know only a larger future-page header band. Once
@@ -4558,7 +4571,7 @@ function* paginateBodyPassSteps(
         // cannot help here; do not wait through empty pages for that observation.
         const recoveredFreshExtentPt = Math.min(freshPageExtent(state),
           state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt);
-        const references = footnoteIdsInRetainedSlice(acquired.layout);
+        const references = footnoteIdsInRetainedSlice(acquired.layout, acquired.uprightBlockEndPt !== undefined);
         const ownsRecoveredReserve = authorizedReserve
           && reservedNotes.every(note => references.includes(note.source.storyInstance));
         if (acquired.retryAtBlockStartPt !== undefined) {
@@ -4594,10 +4607,11 @@ function* paginateBodyPassSteps(
               reservePt: 0,
             })
           : startsOneColumnPage
-            ? footnoteAdmissionForIds(footnoteIdsInRetainedSlice(acquired.layout), location.availableBounds.widthPt)
+            ? footnoteAdmissionForIds(footnoteIdsInRetainedSlice(acquired.layout, true), location.availableBounds.widthPt)
             : footnoteAdmission(
                 acquired.layout,
                 location.availableBounds.widthPt,
+                uprightReferenceIds(acquired),
               );
         // `word-vertical-section-upright-block-table`: the box this fragment
         // places counts as page content for the notes admitted below
@@ -4753,6 +4767,7 @@ function* paginateBodyPassSteps(
             : footnoteAdmission(
                 acquired.layout,
                 location.availableBounds.widthPt,
+                uprightReferenceIds(acquired),
               );
           if (!acquired.requiresFreshFlowRegion) {
             lastFootnoteAdmission = Object.freeze({

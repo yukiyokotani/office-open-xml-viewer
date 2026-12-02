@@ -2660,6 +2660,10 @@ export interface ParagraphAcquisitionOptions {
   }>;
   /** Set by acquireParagraphResult only, for one reflow pass. */
   readonly anchorReflowMoves?: AnchorReflowMoves;
+  /** Set by acquireParagraphResult only: the exclusions the pass measured
+   * its lines against, when an upright block table's is among them
+   * (planMeasuredLines). */
+  readonly uprightTableWrapExclusions?: readonly WrapExclusion[];
   /** Present only while acquiring a paragraph hosted by a table cell. */
   readonly anchorCellBounds?: LayoutRect;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
@@ -4342,13 +4346,24 @@ function planMeasuredLines(
   /** `word-section-tblrv-line-strip`: lines reflected across their block band. */
   blockReflectedLines = false,
   underlineOverSide = false,
-  /** `word-vertical-section-upright-block-table`: the only wrap exclusions
-   * the paragraph is laid out against are those of upright block tables. A
-   * strip that flows around such a table keeps the line axis of the strips
-   * beside it; it is not float-conditioned (WORD_EXACT_LINE_BASELINE). */
-  uprightTableWrapOnly = false,
+  /** `word-vertical-section-upright-block-table`: the wrap exclusions the
+   * lines were measured against, given only when an upright block table is
+   * among them. A strip that flows around such a table keeps the line axis
+   * of the strips beside it: it is float-conditioned
+   * (WORD_EXACT_LINE_BASELINE) only when another exclusion meets its band. */
+  uprightTableWrapExclusions?: readonly WrapExclusion[],
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
+  const clearOfOtherExclusions = (raw: MeasuredParagraph['lines'][number]['layout']): boolean => {
+    if (!uprightTableWrapExclusions || raw.topY === undefined) return false;
+    const topPt = raw.topY;
+    const bottomPt = topPt + (context.lineSpacing?.rule === 'exact' ? context.lineSpacing.value : raw.height);
+    for (const exclusion of uprightTableWrapExclusions) {
+      if (exclusion.bandStartInclusive === true) continue;
+      if (exclusion.bounds.yPt < bottomPt && exclusion.bounds.yPt + exclusion.bounds.heightPt > topPt) return false;
+    }
+    return true;
+  };
   const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
   // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
   // authored paragraph eligibility before continuation/keep-next slicing removes
@@ -4416,13 +4431,13 @@ function planMeasuredLines(
     // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
       && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
-      && (raw.wrapAffected !== true || uprightTableWrapOnly)
+      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
       lineSpacing: context.lineSpacing,
-      wrapOrigin: !uprightTableWrapOnly
-        && (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true),
+      wrapOrigin: (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true)
+        && !clearOfOtherExclusions(raw),
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
         && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
     });
@@ -6758,8 +6773,10 @@ export function acquireShapeTextBoxLayout(
  * How the anchor reflow of a paragraph ends (acquireParagraphResult), and
  * how the move of a wrapped drawing below upright block tables
  * (`word-vertical-section-upright-block-table`) is resolved with it. Library
- * solver policy, for every story a paragraph is acquired in: body, table
- * cell, header and footer, note, text box and frame.
+ * solver policy for the body paragraphs of a section that lays block tables
+ * out upright (ParagraphAcquisitionOptions.uprightTables). Every other
+ * acquisition (horizontal sections, table cells, headers and footers, notes,
+ * text boxes and frames) keeps the exact-state convergence without it.
  *
  * Each reflow pass lays the paragraph's lines out against the drawings
  * where the pass before left them, then places every drawing from those
@@ -7787,6 +7804,10 @@ export function acquireParagraphResult(
   // place; whether the pass being run is the hold pass; and whether a pass
   // is running (an error from inside a pass is not the passes not ending).
   let heldMoves: AnchorReflowMoves['held'] = new Map();
+  // Whether the external exclusions hold one of an upright block table
+  // (`word-vertical-section-upright-block-table`: vertical page frames only).
+  const besideUprightTable = options.environment.verticalPageFrame === true
+    && options.exclusions.some((exclusion) => exclusion.bandStartInclusive === true);
   let lastPass: Readonly<{ pass: Pass; placed: AnchorReflowMoves['placed'] }> | undefined;
   let holdPass = false;
   let passRunning = false;
@@ -7797,8 +7818,12 @@ export function acquireParagraphResult(
       step: reflowPass = (previous) => {
         passRunning = true;
         // A paragraph that anchors nothing places no drawing: its first
-        // pass leaves the exclusions it was laid out against.
-        const anchorReflowMoves: AnchorReflowMoves | undefined = anchorsPayload
+        // pass leaves the exclusions it was laid out against. Only a body
+        // paragraph of a section that lays block tables out upright
+        // (`uprightTables`) resolves its drawings with the table moves and
+        // the hold pass; every other acquisition keeps the exact-state
+        // convergence alone and fails closed when it does not end.
+        const anchorReflowMoves: AnchorReflowMoves | undefined = anchorsPayload && options.uprightTables
           ? { held: heldMoves, exact: holdPass, placed: new Map() } : undefined;
         const effectiveExclusions = mergeParagraphExclusions(
           options.exclusions,
@@ -7808,10 +7833,12 @@ export function acquireParagraphResult(
           ? placeCachedLineBreaking(lineTemplate, options.placement)
           : measureWithExclusions(effectiveExclusions);
         const projectionOptions = (anchorLineExemptions && anchorLineExemptions.size > 0) || anchorReflowMoves
+          || besideUprightTable
           ? {
               ...acquisitionOptions,
               ...(anchorLineExemptions && anchorLineExemptions.size > 0 ? { anchorLineExemptions } : {}),
               ...(anchorReflowMoves ? { anchorReflowMoves } : {}),
+              ...(besideUprightTable ? { uprightTableWrapExclusions: effectiveExclusions } : {}),
             }
           : acquisitionOptions;
         let layout = projectAcquiredParagraph(
@@ -8291,7 +8318,7 @@ function projectAcquiredParagraphLines(
         options.environment.pageWritingMode,
         linesBlockReflected(options.environment),
       ),
-    options.exclusions.length > 0 && options.exclusions.every((exclusion) => exclusion.bandStartInclusive === true),
+    options.uprightTableWrapExclusions,
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);

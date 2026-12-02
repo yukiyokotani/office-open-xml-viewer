@@ -306,18 +306,20 @@ describe('upright table rows in a one-column vertical section', () => {
     expect(pagesOf(result, ['hdr', 'r1', 'r2', 'r3'])).toEqual([0, 0, 0, 0]);
   });
 
-  it('splits a table after a keepNext paragraph where it is', () => {
+  it('starts the next page with a table too tall for the band after a keepNext paragraph', () => {
     const body = (keepNext: boolean): BodyElement[] => [
       paragraph('first') as BodyElement,
       paragraph('keep', { keepNext }) as BodyElement,
       table(labelRows(0, 14), { colWidths: [100] }),
     ];
-    // Without the keep the table starts the next page; with it, the table
-    // stays with the paragraph and its rows continue on the next page.
+    // Without the keep the table starts the next page. With it, the measured
+    // Word result (`word-vertical-section-upright-block-table`): the keepNext
+    // paragraph moves to the next page, and the table, too tall for the band
+    // below content, starts the page after that and splits there.
     expect(pagesOf(layout(body(false), { section: vertical() }), ['keep', 'r0'])).toEqual([0, 1]);
     const kept = layout(body(true), { section: vertical() });
     expect(pagesOf(kept, ['first', 'keep', ...labels(0, 14)]))
-      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
+      .toEqual([0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3]);
     expectRowsInsideBand(kept, labels(0, 14));
   });
 

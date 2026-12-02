@@ -347,22 +347,22 @@ function noteIdsInRetainedLines(
 function tableNoteIds(
   table: TableLayout,
   kind: 'footnote' | 'endnote',
+  repeatedHeaderRefersOnce: boolean,
 ): readonly string[] {
-  // A header row repeated on a continuation page (§17.4.50) is a copy: its
-  // reference marks print again, but its notes belong to the page of the
-  // source row and are not referred to a second time.
-  return table.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
-    (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind)),
-  ));
+  return table.rows.flatMap((row) => repeatedHeaderRefersOnce
+    && 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
+      (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind, repeatedHeaderRefersOnce)),
+    ));
 }
 
 function noteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
   kind: 'footnote' | 'endnote',
+  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
   const ids = slice.kind === 'paragraph'
     ? noteIdsInRetainedLines(slice.lines, kind)
-    : tableNoteIds(slice, kind);
+    : tableNoteIds(slice, kind, repeatedHeaderRefersOnce);
   return Object.freeze([...new Set(ids)]);
 }
 
@@ -374,8 +374,15 @@ export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readon
  * reference; after splitting, parser-level paragraph/table identity is too broad. */
 export function footnoteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
+  /** `word-vertical-section-upright-block-table` (library policy for the
+   * rows an upright block table continues with): a header row repeated on a
+   * continuation page (§17.4.50) is a copy, whose reference marks print
+   * again while its notes belong to the page of the source row and are not
+   * referred to a second time. Every other table refers to the notes of a
+   * repeated header row on each page that repeats it. */
+  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
-  return noteIdsInRetainedSlice(slice, 'footnote');
+  return noteIdsInRetainedSlice(slice, 'footnote', repeatedHeaderRefersOnce);
 }
 
 /** §17.18.22: unreferenced endnotes are not displayed. */

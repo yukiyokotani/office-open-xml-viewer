@@ -766,7 +766,7 @@ function uprightBlockTooWide(request: BodyTableRequest, boxBlockExtentPt: number
 const uprightTableFootnoteIdsByAcquisition = new WeakMap<RetainedTableAcquisition, readonly string[]>();
 function uprightTableFootnoteIds(retained: RetainedTableAcquisition): readonly string[] {
   let ids = uprightTableFootnoteIdsByAcquisition.get(retained);
-  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout));
+  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout, true));
   return ids;
 }
 
@@ -1137,7 +1137,7 @@ function planUprightRun(
         Object.freeze({ xPt: 0, yPt: 0 }), context.state, startTableFragmentCursor(),
         bandEndPt - inlineEndPt, bandEndPt - request.location.cursorPt.xPt,
       ).fragment;
-      if (kept) for (const id of footnoteIdsInRetainedSlice(kept)) footnoteReferenceIds.push(id);
+      if (kept) for (const id of footnoteIdsInRetainedSlice(kept, true)) footnoteReferenceIds.push(id);
     }
     return Object.freeze({
       kind: 'placed' as const, slots, box, lastSourceIndex: members[at + wholeCount - 1]!.lastSourceIndex,
@@ -1189,12 +1189,7 @@ function planUprightRun(
   }
   // Too tall for the inline extent below its start: a fresh page when
   // content precedes it, unless it continues the table before it.
-  // A table directly after a keepNext paragraph splits where it is instead
-  // (library scope of WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT): moving it would
-  // leave that paragraph behind.
-  if (pageHasContent && !continuing && request.followsKeepWithNext !== true) {
-    return Object.freeze({ kind: 'fresh-region', freshPage: true });
-  }
+  if (pageHasContent && !continuing) return Object.freeze({ kind: 'fresh-region', freshPage: true });
   // The tables that fit whole, summed in body order. That sum and the run's
   // recorded total are taken in different orders and can differ by rounding,
   // so a run the total calls too tall can still fit to its last table here.
