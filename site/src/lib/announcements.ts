@@ -45,7 +45,7 @@ export interface Announcement {
 export const announcements: readonly Announcement[] = [
   {
     slug: 'v091-regional-formats-and-word-layout',
-    date: '2026-12-01',
+    date: '2026-12-02',
     label: 'Release note',
     version: 'v0.91.0',
     title: 'Regional formats, Word page backgrounds and on-demand chart code in v0.91.0',
