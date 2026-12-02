@@ -348,9 +348,12 @@ function tableNoteIds(
   table: TableLayout,
   kind: 'footnote' | 'endnote',
 ): readonly string[] {
-  return table.rows.flatMap((row) => row.cells.flatMap((cell) => cell.blocks.flatMap(
-    (block) => noteIdsInRetainedSlice(block.layout, kind),
-  )));
+  // A header row repeated on a continuation page (§17.4.50) is a copy: its
+  // reference marks print again, but its notes belong to the page of the
+  // source row and are not referred to a second time.
+  return table.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
+    (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind)),
+  ));
 }
 
 function noteIdsInRetainedSlice(

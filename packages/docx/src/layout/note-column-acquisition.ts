@@ -4,6 +4,15 @@ import type { BodyLayoutSession, NoteLayoutAcquisitionInput } from './body-layou
 import type { ContinuationNoticeProvider, FootnoteCursor, FootnotePartition,
   FootnotePartitionExtent, partitionFootnote } from './footnote-fragmentation.js';
 
+/** Whether the cut of one search over note capacities, a balanced page-wide
+ * note area, keeps the continuation notice or drops it because it does not
+ * fit. The first acquisition that cuts the note, at the search's full height,
+ * decides; every smaller trial follows it. Deciding per trial would let a
+ * smaller trial drop the notice and keep more of the note than the full
+ * height did, and the search requires the kept source to grow with the
+ * capacity (page-note-area.ts balancePageNoteArea). */
+export type ContinuationNoticeChoice = { decision?: 'notice' | 'noticeless' };
+
 /** Reuse a shaped note epoch only at its original width. Every different
  * column width starts the unpainted source suffix through canonical paragraph
  * acquisition; a line index must never stand in for a source cut. */
@@ -16,6 +25,7 @@ export function acquireNoteColumnPartition(
   notice?: ContinuationNoticeProvider,
   extent?: FootnotePartitionExtent,
   inspectAcquisition?: (note: NoteLayout) => void,
+  noticeChoice?: ContinuationNoticeChoice,
 ): FootnotePartition | null {
   if (!session.layoutNotes) throw new Error('Note continuation requires note acquisition');
   // A row/cell cursor owns a shaped epoch. Complete-block boundaries may
@@ -35,12 +45,32 @@ export function acquireNoteColumnPartition(
     acquired = acquire();
   }
   if (acquired) inspectAcquisition?.(acquired);
-  if (extent !== 'overflow') {
-    const result = acquired ? partition(acquired, reflow ? null : cursor, capacityPt, notice, extent) : null;
-    return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
+  if (!acquired) return null;
+  const from = reflow ? null : cursor;
+  // The notice's room is taken from the capacity (not where the caller
+  // reserved it, or keeps only the minimum).
+  const noticeTakesRoom = notice !== undefined
+    && (extent === undefined || extent === 'largest' || extent === 'overflow');
+  const largest = extent === 'overflow' ? undefined : extent;
+  const decided = noticeTakesRoom ? noticeChoice?.decision : undefined;
+  const noticed = decided === 'noticeless' ? null : partition(acquired, from, capacityPt, notice, largest);
+  // A part of the note fits the capacity, but none with the continuation
+  // notice (ECMA-376 §17.18.33) after it. A note cut before it on the page
+  // would have left it no room, so the page prints no notice, and a notice
+  // that does not print takes no part in whether the note continues here:
+  // the part is kept without it. A row of a table the note holds is such a
+  // part under note overflow recovery. Every path that places a part of a
+  // carried note comes through here: a page's opening, the page-start band
+  // and each column of a page-wide note area.
+  const kept = noticed ?? (noticeTakesRoom && decided !== 'notice'
+    ? partition(acquired, from, capacityPt, undefined, largest) : null);
+  // The first cut decides for the whole search (see ContinuationNoticeChoice).
+  if (noticeTakesRoom && noticeChoice && decided === undefined && (noticed?.nextCursor || !noticed)) {
+    noticeChoice.decision = noticed || !kept ? 'notice' : 'noticeless';
   }
-  const result = acquired ? partition(acquired, reflow ? null : cursor, capacityPt, notice)
-    ?? partition(acquired, reflow ? null : cursor, capacityPt, notice, 'overflow') : null;
+  const result = kept
+    // Last, the unit no note area holds, with its full ink.
+    ?? (extent === 'overflow' ? partition(acquired, from, capacityPt, notice, 'overflow') : null);
   return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
 }
 
