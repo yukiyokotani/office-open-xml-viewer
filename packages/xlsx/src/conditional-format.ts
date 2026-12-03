@@ -354,8 +354,8 @@ function colorScaleAt(num: number, stops: CfStop[], stopValues: number[]): strin
  *  - the same bgColor when patternType is omitted.
  *  A solid fill that carries a bgColor therefore paints it. One without a
  *  bgColor keeps its fgColor as before: Excel shows no fill for that XLSX
- *  form, but the legacy XLS reader emits the same model for a DXFPat whose
- *  background is unspecified, which is unmeasured. Other patterns keep their
+ *  form, but another model source emits the same model for a differential
+ *  pattern whose background is unspecified, which is unmeasured. Other patterns keep their
  *  foreground and background colours. */
 function conditionalSolidFill(fill: CellFill): CellFill {
   return fill.patternType === 'solid' && !fill.gradient && fill.bgColor && fill.bgColor !== fill.fgColor

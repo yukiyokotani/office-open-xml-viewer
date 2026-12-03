@@ -9,7 +9,7 @@ import type { Cell, CellFill, CfRule, Dxf, Worksheet } from './types.js';
 // fill's bgColor whatever its fgColor is, and black for a black bgColor.
 // Each fill below is the parser's output for one control row. (A solid fill
 // with no bgColor, which Excel leaves unfilled, keeps its fgColor as before:
-// the legacy XLS reader emits that model for an unspecified background.)
+// another model source emits that model for an unspecified background.)
 
 const PINK = '#FFC7CE';
 
