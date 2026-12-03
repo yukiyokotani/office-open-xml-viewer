@@ -5,6 +5,14 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.91.1 — 2026-12-03
+
+Compatible patch release. No migration is required.
+
+- **Excel: conditional format solid fill:** a conditional format whose solid
+  fill carried a black foreground colour beside its background colour painted
+  the cells black. It now paints the background colour, as Excel does (#2469).
+
 ## 0.91.0 — 2026-12-02
 
 Minor release. It adds the `regionalFormat` option, element enumeration for
