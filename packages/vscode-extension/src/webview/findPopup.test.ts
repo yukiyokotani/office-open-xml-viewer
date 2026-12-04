@@ -101,6 +101,12 @@ describe('VS Code find popup', () => {
     expect(elements.root.hidden).toBe(staysHidden);
   });
 
+  it('does not open on a non-Latin Ctrl+F during IME composition', () => {
+    const { elements, keyTarget } = setup();
+    keyTarget.dispatch('keydown', key('а', { ctrlKey: true, code: 'KeyF', isComposing: true }));
+    expect(elements.root.hidden).toBe(true);
+  });
+
   it('searches case-insensitively and Enter/Shift+Enter navigate', async () => {
     const { controller, elements, input, keyTarget, viewer } = setup();
     controller.open();

@@ -15,4 +15,9 @@ describe('isCopyShortcutKey', () => {
   ] as const)('key %s on %s → %s', (key, code, expected) => {
     expect(isCopyShortcutKey({ key, code })).toBe(expected);
   });
+
+  it('leaves a non-Latin letter with Alt (Windows AltGr) to type', () => {
+    expect(isCopyShortcutKey({ key: 'с', code: 'KeyC', altKey: true })).toBe(false);
+    expect(isCopyShortcutKey({ key: 'c', code: 'KeyC', altKey: true })).toBe(true); // as before
+  });
 });
