@@ -87,6 +87,30 @@ export function startsFrameContinuationPage(paragraph: ParagraphLayoutSource): b
   return paragraph.pageBreakBefore === true && !isSwallowedHiddenParagraph(paragraph);
 }
 
+/**
+ * Whether `body[index]` opens the continuation of a shared frame split by
+ * {@link startsFrameContinuationPage}: an earlier laid-out paragraph with the
+ * identical framePr is adjacent to it. A break on the first member of a
+ * differing frame is not a split.
+ */
+export function splitsSharedFrameAt(
+  body: readonly (BodyElement | LayoutStoryBlock)[],
+  index: number,
+): boolean {
+  const current = body[index];
+  if (current?.type !== 'paragraph' || !current.framePr || !startsFrameContinuationPage(current)) {
+    return false;
+  }
+  const identity = effectiveFrameIdentity(current.framePr);
+  for (let previous = index - 1; previous >= 0; previous -= 1) {
+    const candidate = body[previous];
+    if (candidate?.type !== 'paragraph' || !candidate.framePr
+      || effectiveFrameIdentity(candidate.framePr) !== identity) return false;
+    if (!isSwallowedHiddenParagraph(candidate)) return true;
+  }
+  return false;
+}
+
 /** Build the body-local adjacency groups once, before pagination mutates pages. */
 export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
   body: readonly FrameGroupBlock<Paragraph>[],

@@ -139,6 +139,25 @@ describe('pageBreakBefore on a later member of a shared text frame', () => {
     expect(at.B01).toMatchObject({ page: 1, x: 20, y: 20 });
   });
 
+  it('keeps origin behaviour when the break starts a differing frame', () => {
+    // Unmeasured, so kept as before WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME:
+    // N2's framePr differs, so it is its own frame and keeps its break, but
+    // M1 and N2 stay one frame run that follows its anchor B01; M1 is moved
+    // off the page of the preceding text.
+    const { pages, at } = place([
+      para('A01'), para('A02'), para('A03'),
+      member('M1'),
+      para('N2', { framePr: { ...FRAME, w: 100 }, pageBreakBefore: true }),
+      para(bodyText('B01')), para(bodyText('B02')),
+    ]);
+    expect(pages).toBe(3);
+    expect(at.A03).toMatchObject({ page: 0, y: 40 });
+    expect(at.M1).toMatchObject({ page: 1, x: 160, y: 20 });
+    expect(at.N2).toMatchObject({ page: 2, x: 180, y: 20 });
+    expect(at.B01).toMatchObject({ page: 2, x: 20, y: 20 });
+    expect(at.B01!.lines).toEqual([{ y: 20, right: 160 }, { y: 30, right: 110 }]);
+  });
+
   it('splits a frame whose first member ends a full page', () => {
     // 25 body lines fill 20..270; the first member takes the last line.
     const leading = Array.from({ length: 25 }, (_, index) =>
