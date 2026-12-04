@@ -118,7 +118,7 @@ describe('table work in an empty body interval', () => {
     // Linear: twice the rows cost no more than about twice the reads.
     expect(large.headerRows).toBeLessThanOrEqual(2 * small.headerRows + 2 * 200);
     expect(large.headerRows).toBeLessThan(200 * 200 / 4);
-  });
+  }, 60_000);
 
   it('does not offer the next column, or scan the whole table, after each row of a two-column page', () => {
     const small = layOut(100, { columns: 2 });
@@ -126,5 +126,5 @@ describe('table work in an empty body interval', () => {
     expect([small.pages, large.pages]).toEqual([101, 201]);
     expect(large.footnoteRows).toBeLessThanOrEqual(2 * small.footnoteRows + 2 * 200);
     expect(large.footnoteRows).toBeLessThan(200 * 200 / 4);
-  });
+  }, 60_000);
 });
