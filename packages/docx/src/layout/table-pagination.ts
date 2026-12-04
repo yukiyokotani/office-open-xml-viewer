@@ -185,9 +185,9 @@ export interface TableFragmentContext {
   /** An ordinary in-flow body table fragment in an empty body interval: a
    * header or footer covering the body area leaves no extent on this page
    * or a fresh one (reservedBodyInterval). Set by body-table-measurement.ts
-   * only, so it is never set outside an empty body interval; a nested table
-   * inherits it, as its band is a part of that empty one. Library policy
-   * (#2443): see LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
+   * only; never inherited by nested tables, which are laid out whole inside
+   * the row (takeTableFragment). Library policy (#2443): see
+   * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
   readonly emptyBodyBand?: true;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
@@ -453,7 +453,7 @@ function nestedTableFragmentContext(
   });
   // The parent's page translation is not this table's: the nested block's own
   // page origin, stated by the parent's page placement, replaces it.
-  const { pagePlacement: parentPagePlacement, ...inherited } = context;
+  const { pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly, ...inherited } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
     ...inherited,
@@ -763,6 +763,7 @@ function nestedWholeContext(
   return Object.freeze({
     ...context,
     paragraphAnchorReferenceDeltaPt: undefined,
+    emptyBodyBand: undefined,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2328,18 +2329,13 @@ function materializeFragment(
   );
   // Column measurement is acquisition-owned. A fragment may rebuild row and
   // border geometry, but must retain the one authoritative width vector.
-  const recovered = selected.some((row) => row.clipAtPageEnd === true);
-  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy with no Word
-  // control yet (#2443): a recovered fragment in an empty body interval
-  // (TableFragmentContext.emptyBodyBand) is not clipped. A clip there would
-  // paint nothing, and its hidden overflow (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY)
-  // could be charged to no page. The fragment's units, one per cell, are
-  // painted whole at the interval start with no flow extent, as a body
-  // paragraph line there is (body-paginator.ts charges a line no more than
-  // the band), and the table continues on the next page. A band with any
-  // extent is clipped as before.
-  const emptyBand = recovered && context.emptyBodyBand === true;
-  const clipAtPageEnd = recovered && !emptyBand;
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy (#2443): a
+  // fragment in an empty body interval (TableFragmentContext.emptyBodyBand)
+  // holds one whole row (takeTableFragment). It is painted whole and
+  // unclipped at the interval start with no flow extent, as a body paragraph
+  // line there is (body-paginator.ts charges a line no more than the band).
+  const emptyBand = context.emptyBodyBand === true;
+  const clipAtPageEnd = !emptyBand && selected.some((row) => row.clipAtPageEnd === true);
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
@@ -2483,6 +2479,46 @@ const TABLE_CONVERGENCE_PASS_LIMIT = 16;
  * inside its parent's passes.
  */
 export function takeTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
+  return takeTableFragmentPasses(source, cursor, context);
+}
+
+/**
+ * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy (#2443): an empty
+ * body interval holds one row per page, placed whole at the interval start.
+ * The fragment is selected against a band of that row's own extent (its
+ * pagination height plus the table's border and spacing overhead), so the
+ * row and every table nested in it are laid out whole, as on a page with
+ * room, and the following row does not fit. A row continued from an earlier
+ * page with a band is given its whole row's extent, so content of the next
+ * row may share that page.
+ */
+function emptyBodyBandRowContext(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentContext {
+  const rowsPt = source.layout.rows.reduce((sum, row) => sum + Math.max(0, row.heightPt), 0);
+  const overheadPt = Math.max(0, source.layout.flowBounds.heightPt - rowsPt);
+  const bandPt = paginationRowHeight(source, cursor.rowIndex) + overheadPt;
+  const bounds = Object.freeze({ ...context.placement.availableBounds, heightPt: bandPt });
+  return Object.freeze({
+    ...context,
+    availableHeightPt: bandPt,
+    freshPageHeightPt: bandPt,
+    placement: Object.freeze({
+      ...context.placement,
+      container: Object.freeze({ ...context.placement.container, bounds: Object.freeze({ ...context.placement.container.bounds, heightPt: bandPt }) }),
+      availableBounds: bounds,
+    }),
+  });
+}
+
+function takeTableFragmentPasses(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
@@ -2644,7 +2680,7 @@ function takeTableFragmentPass(
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
   const freshSpacedAdmissionTracks = spacedAdmissionTracks ? tablePrefixTracks(source.input, context.services) : null;
   // §17.4.49 repeats header rows on each page, but an empty body interval
-  // (emptyBodyBand) holds one unit per page: a repeated header would be that
+  // (emptyBodyBand) holds one row per page: a repeated header would be that
   // unit on every page and the table would never progress. There the header
   // rows are not repeated (library policy, #2443; LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
   if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0

@@ -32,7 +32,6 @@ import {
 } from './floats.js';
 import { ExactConvergenceError, convergeExactState } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
-import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import type {
   BodyAcquisitionLocation,
   BodyLayoutSession,
@@ -2239,8 +2238,10 @@ function inEmptyBodyBand(request: Readonly<{
   availableBlockExtentPt: number;
   freshPageBlockExtentPt: number;
 }>): boolean {
-  return atMostWithinLayoutPrecision(request.availableBlockExtentPt, 0)
-    && atMostWithinLayoutPrecision(request.freshPageBlockExtentPt, 0);
+  // Exactly empty (reservedBodyInterval clamps a covered interval to zero
+  // extent); a positive extent within layout tolerance keeps the ordinary
+  // clipped pagination.
+  return request.availableBlockExtentPt <= 0 && request.freshPageBlockExtentPt <= 0;
 }
 
 function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
@@ -2248,7 +2249,7 @@ function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyB
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
- * body interval holds one unit per page, as a paragraph line there does, so a
+ * body interval holds one row per page, as it holds one paragraph line, so a
  * table reached on a page that already holds content starts a fresh region.
  * Relocation otherwise needs a fresh page with more extent, which an empty
  * interval never has. */

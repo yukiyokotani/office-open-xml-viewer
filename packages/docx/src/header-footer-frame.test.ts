@@ -381,9 +381,12 @@ describe('headers and footers taller than the body area', () => {
 });
 
 // #2443: a body table under a header or footer that covers the body area (an
-// empty body interval). Library policy, not yet measured against Word: the
-// table is laid out the way a paragraph is (above), one row per page at the
-// interval start, and the following paragraph takes the next page.
+// exactly empty body interval). Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP):
+// the table is laid out the way a paragraph is (above), one whole row per page
+// at the interval start, and the following paragraph takes the next page.
+// Under a 13- or 25-line header that start is the page bottom (140), where
+// the rows, like the paragraph lines above, are not visible; Word's docx-095
+// PDF draws no body text in that case either.
 describe('body tables under headers and footers taller than the body area', () => {
   const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
   const cell = (text: string) => ({
@@ -460,19 +463,48 @@ describe('body tables under headers and footers taller than the body area', () =
     expect(bodyTops(pagesOf([...body], 8, 8))).toEqual(expected.map((texts) => texts.map((text) => [text, 90])));
   });
 
-  it('paints a nested table unclipped, one line per page', () => {
-    const nested = tableOf([row('n1', false, false), row('n2', false, false)]);
-    const outer = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [nested, paragraph('after')] }] }]);
+  // The row is placed whole, so content stacked in one cell keeps its own
+  // offsets: two paragraphs, or two sibling nested tables and a paragraph.
+  const cellTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => node.kind !== 'table' ? [] : node.rows
+    .flatMap((placed) => placed.cells.flatMap((placedCell) => placedCell.blocks.flatMap(({ layout, offsetPt }) => {
+      if (layout.kind !== 'table') return [[textOf(layout as PaintNode), offsetPt]];
+      expect(layout.clipBounds).toBeUndefined();
+      return layout.rows.flatMap((inner) => inner.cells.flatMap((innerCell) =>
+        innerCell.blocks.map((block) => [textOf(block.layout as PaintNode), offsetPt + inner.flowBounds.yPt - layout.flowBounds.yPt + block.offsetPt])));
+    })))));
+  it('places a row of two paragraphs whole on one page', () => {
+    const tall = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [paragraph('x1'), paragraph('x2')] }] }, row('y', false, false)]);
+    const pages = pagesOf([tall, paragraph('p')], 8, 8);
+    expect(cellTexts(pages)).toEqual([[['x1', 0], ['x2', 10]], [['y', 0]], []]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+    expect(pages[0]!.layers.body[0]!.inkBounds.heightPt).toBeCloseTo(20);
+  });
+
+  it('lays out sibling nested tables whole and apart inside the row', () => {
+    const nested = (text: string) => tableOf([row(text, false, false)]);
+    const outer = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [nested('n1'), nested('n2'), paragraph('after')] }] }]);
     const pages = pagesOf([outer, paragraph('p')], 8, 8);
-    const nestedTexts = pages.map((page) => page.layers.body.flatMap((node) => node.kind !== 'table' ? [] : node.rows
-      .flatMap((placed) => placed.cells.flatMap((placedCell) => placedCell.blocks.flatMap(({ layout }) => {
-        if (layout.kind !== 'table') return [`${textOf(layout as PaintNode)}`];
-        expect(layout.clipBounds).toBeUndefined();
-        return layout.rows.flatMap((inner) => inner.cells.flatMap((innerCell) =>
-          innerCell.blocks.map((block) => textOf(block.layout as PaintNode))));
-      })))));
-    expect(nestedTexts).toEqual([['n1'], ['n2'], ['after'], []]);
+    expect(cellTexts(pages)).toEqual([[['n1', 0], ['n2', 10], ['after', 20]], []]);
     expect(bodyTops(pages).at(-1)).toEqual([['p', 90]]);
+  });
+
+  // A positive interval keeps the ordinary clipped pagination, however
+  // small: only an exactly empty interval takes the policy above. There the
+  // row is clipped to the 0.00001pt band and its 10pt hidden overflow
+  // (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) is charged page by page, which
+  // exceeds the page budget, exactly as before this policy.
+  it('keeps clipped pagination in a body interval of 0.00001pt', () => {
+    const model: DocxDocumentModel = {
+      body: [tableOf([row('r1', false, false)])],
+      section: { ...section, pageHeight: 40.00001 },
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    expect(() => layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }))
+      .toThrow('Document page budget exceeded');
   });
 
   // The first page keeps a body band (titlePage, a one-line first header);

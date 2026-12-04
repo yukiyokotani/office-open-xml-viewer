@@ -5019,7 +5019,7 @@ function* paginateBodyPassSteps(
             // hold none of the hidden overflow, so charging stops at the last
             // page that has a band, and the content after the table continues
             // from the flow position there.
-            if (atMostWithinLayoutPrecision(pageExtentPt, 0)) break;
+            if (pageExtentPt === 0) break;
             const hasMoreHiddenPages = hiddenOverflowPt > pageExtentPt;
             yield* commitTransition(
               advanceToPage(state.flow, state.flow.section, 'overflow'),
@@ -5701,7 +5701,7 @@ function measurePageHeaderFooterReserve(
         // interval's start. Public specimen docx-095 and its Windows and Mac
         // references show this: the body below the header, or at the top
         // margin under a tall footer, one line per page. A body table there
-        // is placed the same way, one unit per page. That is library policy
+        // is placed one whole row per page. That is library policy
         // (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP); no Word control
         // covers a table here yet.
         capacity: 'unbounded',
