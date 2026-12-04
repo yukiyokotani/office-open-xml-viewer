@@ -24,6 +24,9 @@ export interface BodyFrameGroup<Paragraph extends ParagraphLayoutSource = Paragr
   readonly members: readonly Paragraph[];
   readonly sourceIndices: readonly number[];
   readonly framePr: FramePr;
+  /** This group continues a shared frame split before its owner by
+   * {@link splitsFrameBeforeMember}; it starts a new frame run. */
+  readonly continuesSplitFrame?: true;
 }
 
 /**
@@ -76,12 +79,30 @@ type FrameGroupBlock<Paragraph extends ParagraphLayoutSource> =
   | Exclude<BodyElement | LayoutStoryBlock, { type: 'paragraph' }>
   | (Paragraph & Readonly<{ type: 'paragraph' }>);
 
+/**
+ * Gate of WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME
+ * (body-pagination-compatibility.ts): a member after the first laid-out one
+ * that carries pageBreakBefore (§17.3.1.23) starts a new frame group, and a
+ * new frame run, on the next page. Measured for text-anchored frames only
+ * (vAnchor=text, not a drop cap, the frames whose runs follow their anchor
+ * paragraph); page- and margin-anchored frames and drop caps keep the break
+ * dropped. The caller has already decided that the member lays out. Only
+ * body flow paginates, so story groups (cells, headers, notes) never split.
+ */
+export function splitsFrameBeforeMember(paragraph: ParagraphLayoutSource): boolean {
+  return paragraph.pageBreakBefore === true
+    && paragraph.framePr?.vAnchor === 'text'
+    && paragraph.framePr.dropCap === 'none';
+}
+
 /** Build the body-local adjacency groups once, before pagination mutates pages. */
 export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
   body: readonly FrameGroupBlock<Paragraph>[],
   laysOut: (paragraph: Paragraph) => boolean = (paragraph) => !isSwallowedHiddenParagraph(paragraph),
+  splitsAtPageBreak = false,
 ): WeakMap<ParagraphLayoutSource, BodyFrameGroup> {
   const result = new WeakMap<ParagraphLayoutSource, BodyFrameGroup>();
+  let continuesSplitFrame = false;
   for (let index = 0; index < body.length;) {
     const element = body[index];
     if (element?.type !== 'paragraph' || !element.framePr) {
@@ -89,6 +110,8 @@ export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
       continue;
     }
     const identity = effectiveFrameIdentity(element.framePr);
+    const continuation = continuesSplitFrame;
+    continuesSplitFrame = false;
     const members: Paragraph[] = [];
     const sourceIndices: number[] = [];
     // Source adjacency determines the group. A swallowed mark contributes no
@@ -102,6 +125,10 @@ export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
         || (next !== index && effectiveFrameIdentity(candidate.framePr) !== identity)
       ) break;
       if (!laysOut(candidate)) continue;
+      if (splitsAtPageBreak && members.length > 0 && splitsFrameBeforeMember(candidate)) {
+        continuesSplitFrame = true;
+        break;
+      }
       members.push(candidate);
       sourceIndices.push(next);
     }
@@ -113,6 +140,7 @@ export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
         members: Object.freeze(members),
         sourceIndices: Object.freeze(sourceIndices),
         framePr: element.framePr,
+        ...(continuation ? { continuesSplitFrame: true as const } : {}),
       });
       for (const member of members) result.set(member, group);
     }
@@ -129,7 +157,7 @@ export function prepareBodyFrameMetadata(
   body: readonly (BodyElement | LayoutStoryBlock)[],
   splitChangedBorderBox: boolean,
 ): void {
-  const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body);
+  const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body, undefined, true);
   for (let index = 0; index < body.length; index += 1) {
     const element = body[index]!;
     if (element.type !== 'paragraph') continue;

@@ -270,6 +270,7 @@ export function measureBodyTableEntry(
       blockExtentPt: 0,
       nextCursor: Object.freeze({ kind: 'table' as const, cursor }),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;
@@ -504,7 +505,7 @@ function takeUprightFlowFragment(
 
 type InFlowTableFragment =
   | Readonly<{ kind: 'retry'; retryAtBlockStartPt: number }>
-  | Readonly<{ kind: 'fresh-flow-region' }>
+  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true }>
   | Readonly<{
       kind: 'fragment';
       result: ReturnType<typeof takeTableFragment>;
@@ -520,11 +521,13 @@ function takeInFlowTableFragment(
   retained: RetainedTableAcquisition,
   cursor: ReturnType<typeof startTableFragmentCursor>,
 ): InFlowTableFragment {
+  if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const, freshPage: true as const });
   const { dependencies, services, state, sessionState } = context;
   const pageHeightPt = state.pageH;
   const fragmentContext: TableFragmentContext = {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
     placement: {
       container: {
         id: request.location.flowDomainId,
@@ -821,9 +824,19 @@ function measureAdjacentGroupAt(
       },
     });
   }
+  if (startsFreshRegionInEmptyBodyBand(request)) {
+    return Object.freeze({
+      layout: combined.layout,
+      blockExtentPt: 0,
+      nextCursor: Object.freeze({ kind: 'adjacent-table-group' as const, cursor: groupCursor }),
+      requiresFreshFlowRegion: true,
+      requiresFreshPage: true,
+    });
+  }
   const result = takeTableFragment(combined, cursor, {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
@@ -869,6 +882,37 @@ function measureAdjacentGroupAt(
         }
       : {}),
   });
+}
+
+/** An ordinary in-flow body table in an empty body interval: a header or
+ * footer covers the body area of this page, so its reserved interval has
+ * exactly zero extent (#2443, TableFragmentContext.emptyBodyBand). A positive
+ * extent, however small, keeps the ordinary clipped pagination. The fresh
+ * page is not consulted: its reserve may not be measured yet in this reserve
+ * pass, and the next page decides for itself when the table reaches it. */
+function inEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  emptyBodyInterval?: true;
+}>): boolean {
+  return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
+}
+
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
+  return inEmptyBodyBand(request) ? { emptyBodyBand: true } : {};
+}
+
+/** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
+ * body interval holds one row per page, as it holds one paragraph line, so a
+ * table reached on a page that already holds content starts the next page
+ * (every column of the page shares the empty interval).
+ * Relocation otherwise needs a fresh page with more extent, which an empty
+ * interval never has. */
+function startsFreshRegionInEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  emptyBodyInterval?: true;
+  pageHasContent?: boolean;
+}>): boolean {
+  return request.pageHasContent === true && inEmptyBodyBand(request);
 }
 
 function adjacentGroupCursorAt(
@@ -1384,6 +1428,7 @@ function measureOwnerSegmentedTable(
       blockExtentPt: 0,
       nextCursor: owner.continuation(cursor, movedEntry),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;
