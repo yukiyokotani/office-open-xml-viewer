@@ -26,6 +26,7 @@ import {
   continuesMergeFromAbove,
   laidOutTableTracks,
   layoutTable,
+  leadingHeaderCount,
   measureTableCellBlockFlowHeightPt,
   mergeEndRow,
   projectedMergeRole,
@@ -182,6 +183,13 @@ export interface TableFragmentContext {
   readonly finalPlacementTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
   /** Initial ordinary body fragment only; never inherited by nested tables. */
   readonly paragraphAnchorReferenceDeltaPt?: number;
+  /** An ordinary in-flow body table fragment in an empty body interval: a
+   * header or footer covering the body area leaves this page exactly zero
+   * extent (reservedBodyInterval). Set by body-table-measurement.ts
+   * only; never inherited by nested tables, which are laid out whole inside
+   * the row (takeTableFragment). Library policy (#2443): see
+   * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
+  readonly emptyBodyBand?: true;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -367,12 +375,6 @@ function mergeOpeners(source: RetainedTableAcquisition): ReadonlyMap<string, Mer
   return openers;
 }
 
-function leadingHeaderCount(input: TableLayoutInput): number {
-  let count = 0;
-  while (input.rows[count]?.repeatedHeader === true) count += 1;
-  return count;
-}
-
 function paginationRowHeight(source: RetainedTableAcquisition, rowIndex: number): number {
   const row = source.layout.rows[rowIndex];
   if (!row) return 0;
@@ -446,7 +448,7 @@ function nestedTableFragmentContext(
   });
   // The parent's page translation is not this table's: the nested block's own
   // page origin, stated by the parent's page placement, replaces it.
-  const { pagePlacement: parentPagePlacement, ...inherited } = context;
+  const { pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly, ...inherited } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
     ...inherited,
@@ -756,6 +758,7 @@ function nestedWholeContext(
   return Object.freeze({
     ...context,
     paragraphAnchorReferenceDeltaPt: undefined,
+    emptyBodyBand: undefined,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2321,7 +2324,13 @@ function materializeFragment(
   );
   // Column measurement is acquisition-owned. A fragment may rebuild row and
   // border geometry, but must retain the one authoritative width vector.
-  const clipAtPageEnd = selected.some((row) => row.clipAtPageEnd === true);
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy (#2443): a
+  // fragment in an empty body interval (TableFragmentContext.emptyBodyBand)
+  // holds one whole row (takeTableFragment). It is painted whole and
+  // unclipped at the interval start with no flow extent, as a body paragraph
+  // line there is (body-paginator.ts charges a line no more than the band).
+  const emptyBand = context.emptyBodyBand === true;
+  const clipAtPageEnd = !emptyBand && selected.some((row) => row.clipAtPageEnd === true);
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
@@ -2336,6 +2345,10 @@ function materializeFragment(
   return Object.freeze({
     ...laidOut,
     flowBounds,
+    ...(emptyBand ? {
+      flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: 0 }),
+      advancePt: 0,
+    } : {}),
     ...(clipAtPageEnd ? {
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
@@ -2465,6 +2478,44 @@ export function takeTableFragment(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
+  if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
+  return takeTableFragmentPasses(source, cursor, context);
+}
+
+/**
+ * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy (#2443): an empty
+ * body interval holds one logical row per page, placed whole at the interval
+ * start. The pass stops after one source row (takeTableFragmentPass); the
+ * band it selects against only has to hold that row whole, the rest of a
+ * continued row included, so it is the retained table's own extent plus the
+ * row's: no page band, read in constant time. The row and every table nested
+ * in it are then laid out whole, as on a page with room.
+ */
+function emptyBodyBandRowContext(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentContext {
+  const bandPt = Math.max(0, source.layout.flowBounds.heightPt, source.layout.advancePt)
+    + paginationRowHeight(source, cursor.rowIndex);
+  const bounds = Object.freeze({ ...context.placement.availableBounds, heightPt: bandPt });
+  return Object.freeze({
+    ...context,
+    availableHeightPt: bandPt,
+    freshPageHeightPt: bandPt,
+    placement: Object.freeze({
+      ...context.placement,
+      container: Object.freeze({ ...context.placement.container, bounds: Object.freeze({ ...context.placement.container.bounds, heightPt: bandPt }) }),
+      availableBounds: bounds,
+    }),
+  });
+}
+
+function takeTableFragmentPasses(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
   const passLimit = scaleInternalLimit(TABLE_CONVERGENCE_PASS_LIMIT, layoutLimitScaleOf(context.services));
   let hints: ReadonlyMap<number, FragmentPositionHint> = new Map();
   for (let pass = 1; ; pass += 1) {
@@ -2560,6 +2611,15 @@ function retainedRemainderFitsWithin(source: RetainedTableAcquisition, rowIndex:
   return heightPt <= limitPt;
 }
 
+// The leading header run of a retained table input, walked once per input
+// rather than once per fragment.
+const leadingHeaderCounts = new WeakMap<TableLayoutInput, number>();
+function leadingHeaderCountOf(input: TableLayoutInput): number {
+  let count = leadingHeaderCounts.get(input);
+  if (count === undefined) leadingHeaderCounts.set(input, count = leadingHeaderCount(input));
+  return count;
+}
+
 function takeTableFragmentPass(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -2618,9 +2678,18 @@ function takeTableFragmentPass(
   let floatParagraphId = registrySnapshot?.nextParagraphId ?? 0;
   let availablePt = Math.max(0, context.availableHeightPt);
   const pageOriginTracks = startFragmentRowTracks(source, context);
-  const headerCount = leadingHeaderCount(source.input);
+  // §17.4.49 repeats header rows on each page, but an empty body interval
+  // (emptyBodyBand) holds one row per page: a repeated header would be that
+  // unit on every page and the table would never progress. There the header
+  // rows are not repeated (library policy, #2443;
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), and neither the header rows nor
+  // the fresh-band prefix tracks are read: one row per fragment must not cost
+  // a walk of a table whose rows are all headers.
+  const emptyBand = context.emptyBodyBand === true;
+  const headerCount = emptyBand ? 0 : leadingHeaderCountOf(source.input);
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
-  const freshSpacedAdmissionTracks = spacedAdmissionTracks ? tablePrefixTracks(source.input, context.services) : null;
+  const freshSpacedAdmissionTracks = spacedAdmissionTracks && !emptyBand
+    ? tablePrefixTracks(source.input, context.services) : null;
   if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0) {
     for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
       const position = selected.length;
@@ -2693,6 +2762,10 @@ function takeTableFragmentPass(
       : retainedRemainderFitsWithin(source, cursor.rowIndex, availablePt + EPSILON_PT));
   let followsCompletedPartialRow = false;
   while (rowIndex < source.input.rows.length) {
+    // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP (#2443): one logical row per
+    // empty-band fragment, whatever the band would still admit (a completed
+    // continuation, a zero-height row); the next row starts the next page.
+    if (context.emptyBodyBand === true && selected.some((item) => item.ownership === 'source')) break;
     const ownership: TableFragmentOwnership = 'source';
     const rowCursor = rowIndex === cursor.rowIndex
       ? cursor
