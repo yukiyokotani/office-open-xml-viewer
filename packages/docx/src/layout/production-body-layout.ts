@@ -199,7 +199,7 @@ import { isNoteSeparatorMarkerRun } from './selected-note-separators.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import { retainedTableFromPassMemo, retainedTablePassKey, retainTableInPassMemo } from './retained-table-pass-cache.js';
-import { collectBodyFrameGroups, prepareBodyFrameMetadata, splitsSharedFrameAt } from './frame.js';
+import { collectBodyFrameGroups, prepareBodyFrameMetadata } from './frame.js';
 import {
   createSectionRegionCoordinateSpace,
   physicalToLogicalMatrix,
@@ -4552,7 +4552,9 @@ function frameRunStartIndex(
     // pageBreakBefore starts a new run: the members before the break keep
     // their own page (WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME). A break on
     // a differing frame inside a run is unmeasured and keeps the run.
-    if (splitsSharedFrameAt(elements, start)) break;
+    const current = elements[start];
+    const currentGroup = current?.type === 'paragraph' ? bodyFrameGroupFor(current) : undefined;
+    if (currentGroup?.continuesSplitFrame && currentGroup.owner === current) break;
     const previous = elements[start - 1];
     if (previous?.type !== 'paragraph' || !previous.framePr) break;
     start -= 1;

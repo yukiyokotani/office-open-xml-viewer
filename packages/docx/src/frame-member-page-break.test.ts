@@ -158,6 +158,61 @@ describe('pageBreakBefore on a later member of a shared text frame', () => {
     expect(at.B01!.lines).toEqual([{ y: 20, right: 160 }, { y: 30, right: 110 }]);
   });
 
+  it('leaves the frames before the split on their page with the rest of their run', () => {
+    // T1 is a differing text frame in the same run as M1. Once M2 splits the
+    // shared frame, the run of T1 and M1 has no anchor after the break and
+    // both stay where they were placed.
+    const { pages, at } = place([
+      para('A01'), para('A02'), para('A03'),
+      para('T1', { framePr: { ...FRAME, w: 60, xAlign: 'left' } }),
+      member('M1'), member('M2', true),
+      para(bodyText('B01')),
+    ]);
+    expect(pages).toBe(2);
+    expect(at.T1).toMatchObject({ page: 0, x: 20, y: 50 });
+    expect(at.M1).toMatchObject({ page: 0, x: 160, y: 50 });
+    expect(at.M2).toMatchObject({ page: 1, x: 160, y: 20 });
+    expect(at.B01).toMatchObject({ page: 1, x: 20, y: 20 });
+  });
+
+  it('splits by the parser visibility of a vanished member holding an unavailable picture', () => {
+    // The vanished mark does not swallow M2: its inline picture lays out
+    // although its resource is unavailable, so its break splits the frame.
+    const picture = {
+      type: 'unavailableDrawing', resourceKind: 'image', widthPt: 10, heightPt: 10,
+    } as unknown as DocParagraph['runs'][number];
+    const { pages, at } = place([
+      para('A01'), para('A02'), para('A03'),
+      member('M1'),
+      para('', { framePr: { ...FRAME }, runs: [picture], markVanish: true, pageBreakBefore: true }),
+      member('M3'),
+      para('B01'),
+    ]);
+    expect(pages).toBe(2);
+    expect(at.M1).toMatchObject({ page: 0, x: 160, y: 50 });
+    expect(at.M3).toMatchObject({ page: 1, x: 160 });
+    expect(at.M3!.y).toBeGreaterThan(20);
+    expect(at.B01).toMatchObject({ page: 1, x: 20, y: 20 });
+  });
+
+  it('keeps origin behaviour for a margin-anchored frame after a text-anchored one', () => {
+    // Unmeasured: pageBreakBefore on a later member of a margin-anchored frame
+    // is dropped as before, and the text-anchored frame before it is not moved.
+    const margin: FramePr = { ...FRAME, vAnchor: 'margin', xAlign: 'left', y: 150 };
+    const { pages, at } = place([
+      para('A01'), para('A02'),
+      para('T1', { framePr: { ...FRAME } }),
+      para('M1', { framePr: { ...margin } }),
+      para('M2', { framePr: { ...margin }, pageBreakBefore: true }),
+      para(bodyText('B01')), para(bodyText('B02')),
+    ]);
+    expect(pages).toBe(1);
+    expect([at.T1, at.M1, at.M2, at.B01, at.B02].map((item) => item!.page)).toEqual([0, 0, 0, 0, 0]);
+    expect(at.T1).toMatchObject({ x: 160, y: 40 });
+    expect(at.M1).toMatchObject({ x: 20, y: 170 });
+    expect(at.M2).toMatchObject({ x: 20, y: 180 });
+  });
+
   it('splits a frame whose first member ends a full page', () => {
     // 25 body lines fill 20..270; the first member takes the last line.
     const leading = Array.from({ length: 25 }, (_, index) =>
