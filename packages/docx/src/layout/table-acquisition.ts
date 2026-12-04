@@ -56,7 +56,10 @@ export interface RetainedTableAcquisitionDependencies<State> {
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
-    verticalMode: TableCellVerticalMode | undefined): State;
+    verticalMode: TableCellVerticalMode | undefined,
+    /** layoutInCellAnchorCellHeightPt: the content height of the cell box
+     * its layoutInCell anchors align in; null where the cell has none. */
+    anchorCellMinimumHeightPt?: number | null): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -705,6 +708,7 @@ export function acquireRetainedTable<State>(
   // all its rows.
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
+  const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
     const rowFormat = format.rows[rowIndex];
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
@@ -767,6 +771,8 @@ export function acquireRetainedTable<State>(
           - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
+      const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
+        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
       const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -790,7 +796,7 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -897,6 +903,7 @@ export function acquireRetainedTable<State>(
         source: sourceAt(cellPath),
         columnStart: currentColumnStart,
         columnSpan,
+        ...(anchorCellContentHeightPt !== 0 ? { anchorCellContentHeightPt } : {}),
         verticalMerge: cell.vMerge === true
           ? 'restart' as const
           : cell.vMerge === false ? 'continue' as const : 'none' as const,
@@ -1031,4 +1038,29 @@ export function acquireRetainedTable<State>(
       'RetainedTableAcquisition.floatingTables',
     ) as readonly NestedFloatingTableOccurrence[],
   });
+}
+
+/** ECMA-376 §20.4.2.3: the content height of the cell box a layoutInCell
+ * anchor positions against (word-layout-in-cell-reference-box). The cell's
+ * text height is not known while its own anchors are resolved, so the box is
+ * the authored minimum row height less the cell's top and bottom margins, or
+ * 0 for an automatic row; the anchor grows it to its own extent
+ * (paragraph.ts). Null where the cell has no cell box and keeps the page and
+ * margin frames: an exact row, whose content height also leaves out the
+ * collapsed rules resolved only once the rows are laid out together
+ * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), a vertically merged cell,
+ * whose height spans rows, a rotated cell, and a cell of a table with cell
+ * spacing (§17.4.43-§17.4.45), whose content height also leaves out the
+ * spacing insets that row layout resolves from the rows of each laid-out
+ * fragment (table.ts rowSpacingInsets). */
+function layoutInCellAnchorCellHeightPt(
+  height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
+  margins: Readonly<{ top: number; bottom: number }>,
+  vMerge: boolean | null | undefined,
+  rotated: boolean,
+  tableHasCellSpacing: boolean,
+): number | null {
+  if (vMerge === true || vMerge === false || rotated || tableHasCellSpacing || height?.rule === 'exact') return null;
+  if (!height || height.rule === 'auto' || height.valuePt === null) return 0;
+  return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }

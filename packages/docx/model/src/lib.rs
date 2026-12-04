@@ -2273,6 +2273,12 @@ pub struct AnchorAcquisitionWire {
     pub wrap: AnchorWrapWire,
     pub behavior: AnchorBehaviorWire,
     pub group: Option<AnchorGroupWire>,
+    /// The anchor is a VML shape (ECMA-376 Part 4 §19.1), not a DrawingML
+    /// `wp:anchor`: its `layout_in_cell` is `o:allowincell`, which
+    /// word-layout-in-cell-reference-box does not cover. Serialized only
+    /// when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vml: bool,
     /// word-story-vml-page-position: a text-box story's text- or
     /// line-relative wrapping VML shape stays at or below the page's top
     /// margin. Serialized only when set.

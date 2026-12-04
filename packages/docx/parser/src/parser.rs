@@ -13152,6 +13152,7 @@ fn parse_anchor_acquisition_wire(container: &roxmltree::Node) -> AnchorAcquisiti
             layout_in_cell_status: anchor_value_status(layout_in_cell_raw, layout_in_cell),
         },
         group: None,
+        vml: false,
         story_top_margin_floor: false,
         story_page_position: false,
     }
@@ -16999,6 +17000,7 @@ fn vml_word_anchor_acquisition_in_frames(
             layout_in_cell: Some(office_bool("allowincell").unwrap_or(true)),
             layout_in_cell_status: AnchorValueStatusWire::Valid,
         },
+        vml: true,
         ..Default::default()
     }
 }
@@ -22404,6 +22406,7 @@ mod anchor_acquisition_wire_tests {
         );
 
         assert!(wire.occurrence_id.starts_with("wp-anchor-"));
+        assert!(!wire.vml);
         assert_eq!(wire.simple_position.enabled, Some(true));
         assert_eq!(wire.simple_position.x_pt, Some(0.5));
         assert_eq!(wire.simple_position.x_status, AnchorValueStatusWire::Valid);
@@ -33770,6 +33773,8 @@ mod inline_wps_shape_tests {
                 );
             }
             assert_eq!(acquisition.story_top_margin_floor, floor, "{case}");
+            // The VML provenance word-layout-in-cell-reference-box excludes.
+            assert!(acquisition.vml, "{case}");
             assert_eq!(
                 matches!(acquisition.wrap.kind, AnchorWrapKindWire::None),
                 note || wrap == "none",

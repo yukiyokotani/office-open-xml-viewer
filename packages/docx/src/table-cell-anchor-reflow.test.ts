@@ -218,7 +218,7 @@ function model(paragraphs: DocParagraph[] = [
     ...anchoredImageRuns(),
     textRun('B'.repeat(8)),
   ]),
-], cellWidthPt = 160): DocxDocumentModel {
+], cellWidthPt = 160, rowHeightPt?: number, rowHeightRule: 'exact' | 'atLeast' = 'exact'): DocxDocumentModel {
   const cell = {
     content: paragraphs,
     colSpan: 1,
@@ -230,8 +230,8 @@ function model(paragraphs: DocParagraph[] = [
   } as unknown as DocTableCell;
   const row = {
     cells: [cell],
-    rowHeight: null,
-    rowHeightRule: 'auto',
+    rowHeight: rowHeightPt ?? null,
+    rowHeightRule: rowHeightPt === undefined ? 'auto' : rowHeightRule,
     isHeader: false,
   } as unknown as DocTableRow;
   const table = {
@@ -1200,5 +1200,332 @@ describe('line-relative wrap frames across containers and objects', () => {
     expect(second.flowBounds.yPt).toBe(55);
     // The retained objects now clear the original host line, so B leaves it above them.
     expect(result.lines[0]!.bounds.yPt).toBe(20);
+  });
+});
+
+describe('layoutInCell vertical alignment against the page or margin', () => {
+  for (const relativeFrom of ['margin', 'page'] as const) {
+    for (const align of ['bottom', 'center', 'top'] as const) {
+      it(`places a ${relativeFrom} ${align}-aligned square object at the cell top`, () => {
+        const runs = anchoredImageRuns({
+          occurrenceId: `cell-${relativeFrom}-${align}`,
+          verticalRelativeFrom: relativeFrom,
+          widthPt: 40,
+          heightPt: 48,
+          wrapKind: 'square',
+        });
+        const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+        image.__anchorAcquisition = {
+          ...image.__anchorAcquisition,
+          vertical: {
+            ...image.__anchorAcquisition.vertical,
+            choice: { kind: 'align', value: align },
+          },
+        };
+        const paragraphs = cellParagraphs(model([
+          paragraph([textRun('A'.repeat(4))]),
+          paragraph([...runs, textRun('B'.repeat(4))]),
+        ]));
+        const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
+          candidate.anchorLayer?.occurrenceId.endsWith(`cell-${relativeFrom}-${align}`));
+        expect(drawing).toBeDefined();
+        // `word-layout-in-cell-reference-box`: in an automatic row the cell
+        // box is as tall as the object, so every alignment lands on its top.
+        // Drawing frames are in the owning cell's coordinate space.
+        const top = drawing!.flowBounds.yPt;
+        expect(top).toBeCloseTo(0, 3);
+      });
+    }
+  }
+});
+
+describe('layoutInCell alignment in an at-least row', () => {
+  const cases = [['bottom', 124], ['center', 62], ['top', 0]] as const;
+  for (const relativeFrom of ['margin', 'page'] as const) {
+    for (const [align, expectedTopPt] of cases) {
+      it(`aligns a 20pt ${relativeFrom} ${align} object in a 144pt cell at ${expectedTopPt}pt`, () => {
+        const occurrenceId = `exact-${relativeFrom}-${align}`;
+        const runs = anchoredImageRuns({
+          occurrenceId, verticalRelativeFrom: relativeFrom, widthPt: 20, heightPt: 20, wrapKind: 'none',
+        });
+        const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+        image.__anchorAcquisition = {
+          ...image.__anchorAcquisition,
+          vertical: { ...image.__anchorAcquisition.vertical, choice: { kind: 'align', value: align } },
+        };
+        const paragraphs = cellParagraphs(model([paragraph([...runs, textRun('B')])], 160, 144, 'atLeast'));
+        const drawing = paragraphs.flatMap((p) => p.drawings).find((candidate) =>
+          candidate.anchorLayer?.occurrenceId.endsWith(occurrenceId));
+        // §20.4.2.3 + §20.4.3.2: the authored alignment against the cell box.
+        expect(drawing!.flowBounds.yPt).toBeCloseTo(expectedTopPt, 3);
+      });
+    }
+  }
+});
+
+function alignedRuns(occurrenceId: string, align: string, options: Parameters<typeof anchoredImageRuns>[0] = {}) {
+  const runs = anchoredImageRuns({
+    occurrenceId, verticalRelativeFrom: 'margin', widthPt: 20, heightPt: 20, wrapKind: 'none', ...options,
+  });
+  const image = runs[1] as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+  image.__anchorAcquisition = {
+    ...image.__anchorAcquisition,
+    vertical: { ...image.__anchorAcquisition.vertical, choice: { kind: 'align', value: align } },
+  };
+  return { runs, image };
+}
+
+function allCellParagraphs(document: DocxDocumentModel) {
+  const layout = layoutDocument(
+    document,
+    createLayoutServices(document, { measureContext: makeCtx() }),
+    { currentDateMs: 0 },
+  );
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'table'
+    ? node.rows.flatMap((row) => row.cells.flatMap((cell) => cell.blocks.flatMap((block) =>
+      block.layout.kind === 'paragraph' ? [block.layout] : [])))
+    : []));
+}
+
+function allCellDrawings(document: DocxDocumentModel) {
+  return allCellParagraphs(document).flatMap((paragraph) => paragraph.drawings.filter((d) => d.anchorLayer));
+}
+
+describe('word-layout-in-cell-reference-box carried through layout', () => {
+  it('keeps the cell box when a PAGE field reacquires the paragraph', () => {
+    const { runs } = alignedRuns('field-bottom', 'bottom');
+    const drawings = allCellDrawings(model([paragraph([pageFieldRun(), ...runs])], 160, 144, 'atLeast'));
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]!.flowBounds.yPt).toBeCloseTo(124, 3);
+  });
+
+  it('does not reuse a cached placement across cells of different heights', () => {
+    const first = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 144, 'atLeast');
+    const second = model([paragraph([...alignedRuns('cache-bottom', 'bottom').runs, textRun('B')])], 160, 60, 'atLeast');
+    first.body = [...first.body, ...second.body];
+    const drawings = allCellDrawings(first);
+    expect(drawings.map((drawing) => Math.round(drawing.flowBounds.yPt))).toEqual([124, 40]);
+  });
+
+  it('resolves a page-relative percentage height once', () => {
+    const sized = (layoutInCellAlign: string) => {
+      const { runs, image } = alignedRuns(`pct-${layoutInCellAlign}`, layoutInCellAlign);
+      image.__anchorAcquisition = {
+        ...image.__anchorAcquisition,
+        relativeSize: {
+          horizontal: null,
+          vertical: {
+            relativeFrom: 'page', relativeFromStatus: 'valid', fraction: 0.5, fractionStatus: 'valid',
+          },
+        },
+      };
+      return allCellParagraphs(model([paragraph([...runs, textRun('B')])]))[0]!;
+    };
+    const host = sized('top');
+    // Half of the 200pt page, not half of a box that 100pt height grew.
+    expect(host.drawings.find((drawing) => drawing.anchorLayer)!.flowBounds.heightPt).toBeCloseTo(100, 3);
+    // The size keeps its provenance in the placement diagnostics.
+    const [frame] = host.anchorFrames ?? [];
+    expect(frame?.status === 'resolved' ? frame.geometry.size.vertical : null).toEqual({
+      source: 'relative', valuePt: 100, relativeFrom: 'page', referenceFrame: 'page', fraction: 0.5,
+    });
+  });
+
+});
+
+describe('word-layout-in-cell-reference-box against the retained cell geometry', () => {
+  /** The 20pt bottom-aligned overlay of a one-cell 100pt row: its painted
+   * top below the cell top, and its anchor layer. */
+  const overlay = (rule: 'exact' | 'atLeast', mutate: (table: DocTable) => void = () => {}) => {
+    const { runs } = alignedRuns('geometry-bottom', 'bottom');
+    const document = model([paragraph([...runs, textRun('B')])], 160, 100, rule);
+    mutate(document.body[0] as unknown as DocTable);
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    const page = layout.pages[0]!;
+    const table = page.layers.body.find((node) => node.kind === 'table');
+    const entry = page.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+    if (table?.kind !== 'table' || entry?.kind !== 'drawing') throw new Error('expected a table and its overlay');
+    const translationPt = entry.frames.reduce((sum, frame) => frame.kind === 'transform' ? sum + frame.transform.f : sum, 0);
+    const cell = table.rows[0]!.cells[0]!;
+    return {
+      topPt: translationPt + entry.node.flowBounds.yPt - cell.flowBounds.yPt,
+      contentHeightPt: cell.contentBounds.heightPt,
+      layer: entry.node.anchorLayer!,
+    };
+  };
+  const set = (key: string, value: unknown) => (table: DocTable) => {
+    (table.rows[0]!.cells[0] as unknown as Record<string, unknown>)[key] = value;
+  };
+
+  it('aligns in the at-least row at 80pt', () => {
+    expect(overlay('atLeast').topPt).toBeCloseTo(80, 3);
+  });
+
+  it('places the overlay from the cell content top whatever the cell vAlign', () => {
+    for (const vAlign of ['center', 'bottom']) expect(overlay('atLeast', set('vAlign', vAlign)).topPt).toBeCloseTo(80, 3);
+  });
+
+  it('aligns against the content height an at-least row keeps below a 6pt top rule', () => {
+    const rule = { style: 'single', width: 6, color: '000000' };
+    const ruled = overlay('atLeast', (table) => {
+      (table as unknown as { borders: Record<string, unknown> }).borders = { ...noBorders(), top: rule, bottom: rule };
+    });
+    expect(ruled.contentHeightPt).toBeCloseTo(100, 3);
+    expect(ruled.topPt).toBeCloseTo(6 + 80, 3);
+  });
+
+  it('places the overlay from the cell content top whatever its paragraph spacing or place in the cell', () => {
+    // §20.4.2.3: the object is positioned in the cell, not below the
+    // paragraph spacing (§17.3.1.33) or the paragraphs before its anchor.
+    const spaced = overlay('atLeast', (table) => {
+      (table.rows[0]!.cells[0]!.content[0] as DocParagraph).spaceBefore = 12;
+    });
+    expect(spaced.layer.cellTopVertical).toBe(true);
+    expect(spaced.topPt).toBeCloseTo(80, 3);
+    const later = overlay('atLeast', (table) => {
+      const cell = table.rows[0]!.cells[0]!;
+      const lead = paragraph([textRun('A')]);
+      lead.spaceAfter = 6;
+      (cell.content[0] as DocParagraph).spaceBefore = 12;
+      (cell as { content: unknown[] }).content = [lead, ...cell.content];
+    });
+    expect(later.topPt).toBeCloseTo(80, 3);
+    for (const vAlign of ['center', 'bottom']) {
+      expect(overlay('atLeast', (table) => {
+        (table.rows[0]!.cells[0]!.content[0] as DocParagraph).spaceBefore = 12;
+        set('vAlign', vAlign)(table);
+      }).topPt).toBeCloseTo(80, 3);
+    }
+  });
+
+  it('gives no cell box to a cell of a table with cell spacing', () => {
+    // The content height of a spaced cell leaves out the spacing insets row
+    // layout resolves per laid-out fragment, so it is not known here.
+    const spacing = (value: string | null) => (table: DocTable) => {
+      (table as unknown as Record<string, unknown>).__tableLayout = {
+        effectiveStyleId: null, ordinaryFlow: true,
+        grid: { authored: false, columns: [], requiredColumnCount: 0 },
+        preferredWidth: null, layout: { kind: 'fixed' },
+        cellSpacing: value === null ? null : { kind: 'dxa', value },
+      };
+    };
+    // Precondition: the same table without spacing has the cell box.
+    expect(overlay('atLeast', spacing(null)).layer.cellTopVertical).toBe(true);
+    const spaced = overlay('atLeast', spacing('200'));
+    // 10pt spacing leaves less than the authored 100pt to the content.
+    expect(spaced.contentHeightPt).toBeLessThan(100);
+    expect(spaced.layer.cellTopVertical).toBeUndefined();
+    // The frame is the cell with the page band height, as before the rule.
+    expect(spaced.topPt).toBeCloseTo(overlay('exact', spacing('200')).topPt, 3);
+  });
+
+  it('gives no cell box to a VML anchor', () => {
+    // allowincell (VML) is not the measured DrawingML layoutInCell.
+    const vml = (rule: 'exact' | 'atLeast') => overlay(rule, (table) => {
+      const image = (table.rows[0]!.cells[0]!.content[0] as DocParagraph).runs[1] as unknown as {
+        __anchorAcquisition: AnchorAcquisitionInput;
+      };
+      image.__anchorAcquisition = { ...image.__anchorAcquisition, vml: true };
+    });
+    expect(vml('atLeast').layer.cellTopVertical).toBeUndefined();
+    expect(vml('atLeast').topPt).toBeCloseTo(180, 3);
+  });
+
+  it('gives no cell box to an exact row, a vertically merged cell or a rotated cell', () => {
+    const merge = (table: DocTable) => {
+      const row = table.rows[0]!;
+      (row.cells[0] as { vMerge: boolean | null }).vMerge = true;
+      table.rows.push({ ...row, cells: [{ ...row.cells[0]!, content: [], vMerge: false }] } as never);
+    };
+    const rotate = set('textDirection', 'tbRl');
+    const cases = [
+      overlay('exact'),
+      overlay('atLeast', merge),
+      overlay('atLeast', (table) => { rotate(table); set('vAlign', 'bottom')(table); }),
+      overlay('atLeast', (table) => { rotate(table); merge(table); }),
+    ];
+    // No overlay is placed from a cell box, so none takes a vAlign shift back.
+    for (const { layer } of cases) expect(layer.cellTopVertical).toBeUndefined();
+    // The frames are the cell with the page band height, as before the rule.
+    expect(cases[0]!.topPt).toBeCloseTo(180, 3);
+    expect(cases[1]!.topPt).toBeCloseTo(180, 3);
+  });
+});
+
+describe('word-layout-in-cell-reference-box across pages', () => {
+  /** Every anchored overlay the paint plan holds: its page and painted top. */
+  const painted = (document: DocxDocumentModel) => {
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    return layout.pages.flatMap((page, pageIndex) => page.layers.paintOrder.flatMap((entry) => {
+      if (entry.kind !== 'drawing') return [];
+      const dyPt = entry.frames.reduce((sum, frame) => frame.kind === 'transform' ? sum + frame.transform.f : sum, 0);
+      return [{
+        pageIndex,
+        topPt: Math.round((dyPt + entry.node.flowBounds.yPt) * 1000) / 1000,
+        cellBox: entry.node.anchorLayer?.cellTopVertical === true,
+      }];
+    }));
+  };
+  /** The same anchor as a VML shape, which keeps the frames it had before
+   * the rule (the cell with the page band height). */
+  const asVml = (runs: DocParagraph['runs']) => runs.map((run) => {
+    const acquisition = (run as unknown as { __anchorAcquisition?: AnchorAcquisitionInput }).__anchorAcquisition;
+    return acquisition ? { ...run, __anchorAcquisition: { ...acquisition, vml: true } } as unknown as typeof run : run;
+  });
+  const lead = (lines: number) => Array.from({ length: lines }, () => paragraph([textRun('L')]));
+
+  it('admits a row by where its overlay is painted, whatever the cell vAlign', () => {
+    // Body 20-180pt. Two 20pt lines put the 100pt row at 60-160pt; its 20pt
+    // bottom-aligned overlay is painted at 140-160pt for every vAlign.
+    const document = (vAlign: string) => {
+      const result = model([paragraph([...alignedRuns('admit', 'bottom').runs, textRun('B')])], 160, 100, 'atLeast');
+      ((result.body[0] as unknown as DocTable).rows[0]!.cells[0] as unknown as { vAlign: string }).vAlign = vAlign;
+      result.body = [...lead(2) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    for (const vAlign of ['top', 'center', 'bottom']) {
+      expect(painted(document(vAlign)), vAlign).toEqual([{ pageIndex: 0, topPt: 140, cellBox: true }]);
+    }
+  });
+
+  it('keeps the frames of a split row for an overlay in the continued part of a paragraph', () => {
+    // Five 20pt lines leave 60pt of page 1 to the automatic row, whose
+    // paragraph of seven 16-character lines continues on page 2 with its
+    // anchor.
+    const document = (vml: boolean) => {
+      const { runs } = alignedRuns('continued', 'center');
+      const result = model([paragraph([
+        textRun('A'.repeat(16 * 4)), ...(vml ? asVml(runs) : runs), textRun('B'.repeat(16 * 3)),
+      ])]);
+      result.body = [...lead(5) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    const control = painted(document(true));
+    // Precondition: the anchor is on page 2, inside the page.
+    expect(control).toHaveLength(1);
+    expect(control[0]!.pageIndex).toBe(1);
+    expect(control[0]!.topPt).toBeGreaterThan(20);
+    expect(painted(document(false))).toEqual(control);
+  });
+
+  it('keeps the frames of a split row for an overlay in the final fragment of an at-least row', () => {
+    // A 100pt at-least row with a 5pt top margin after four lines: page 1
+    // holds three of its five lines, and the last anchors a bottom-aligned
+    // overlay in the fragment on page 2.
+    const document = (vml: boolean) => {
+      const { runs } = alignedRuns('final-fragment', 'bottom');
+      const result = model([
+        ...Array.from({ length: 4 }, () => paragraph([textRun('A')])),
+        paragraph([...(vml ? asVml(runs) : runs), textRun('B')]),
+      ], 160, 100, 'atLeast');
+      (result.body[0] as unknown as { cellMarginTop: number }).cellMarginTop = 5;
+      result.body = [...lead(4) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    const control = painted(document(true));
+    expect(control).toHaveLength(1);
+    expect(control[0]!.pageIndex).toBe(1);
+    expect(control[0]!.cellBox).toBe(false);
+    expect(painted(document(false))).toEqual(control);
   });
 });
