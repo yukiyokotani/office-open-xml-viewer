@@ -1604,20 +1604,23 @@ function* paginateBodyPassSteps(
   let beforeNotePageClose = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
-  // Sections that author w15:footnoteColumns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
+  // Note layout facts of each section (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS):
+  // the sections that author w15:footnoteColumns, and those that began on a
+  // page of their own (the first section, or a nextPage start).
   const footnoteColumnsAuthoredBySection = new Set<string>();
+  const sectionsOnOwnPages = new Set<string>([input.initialSection.sectionOccurrenceId]);
   {
     const authored = input.noteLayoutSettings?.sectionFootnoteColumnsAuthored;
-    if (authored !== undefined) {
-      [input.initialSection, ...input.sequence.flatMap((entry) =>
-        entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
-        if (authored[index]) footnoteColumnsAuthoredBySection.add(section.sectionOccurrenceId);
-      });
-    }
+    [input.initialSection, ...input.sequence.flatMap((entry) =>
+      entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
+      if (authored?.[index]) footnoteColumnsAuthoredBySection.add(section.sectionOccurrenceId);
+      if (index > 0 && section.startType === 'nextPage') sectionsOnOwnPages.add(section.sectionOccurrenceId);
+    });
   }
   const footnoteColumnsOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
     footnoteColumnsAuthored: footnoteColumnsAuthoredBySection.has(sectionOccurrenceId),
     bodyColumnCount: section.columns.length,
+    beganOnOwnPage: sectionsOnOwnPages.has(sectionOccurrenceId),
   });
   // `word-vertical-section-upright-block-table`: the upright block tables of
   // the live page placed ahead of the flow reaching them, by table source key.
@@ -1880,14 +1883,23 @@ function* paginateBodyPassSteps(
   // Note recovery facts for progressive publication (`notePublicationPageLimit`).
   let footnotesCarriedFromClosedPage: PendingNoteQueueSnapshot<FootnoteCursor> | null = null;
   // The notes whose tails WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS laid out
-  // before the section of `entryIndex`, from page `fromPageIndex` on, and the
-  // first page of that section. No page checkpoint owns it: a replayed tail
-  // page adds to it, and a replay of the section's first page reads it again.
+  // before the section of each `begin-section` entry, from page
+  // `fromPageIndex` on, and the first page of that section. No page
+  // checkpoint owns them: a replayed tail page adds to its entry's record,
+  // and a replay of the section's start writes it again.
   type DrainedFootnotes = {
-    readonly entryIndex: number; readonly fromPageIndex: number;
+    readonly fromPageIndex: number;
     readonly ids: ReadonlySet<string>; pageIndex: number;
   };
-  const drainedFootnotes: { beforeSection: DrainedFootnotes | null } = { beforeSection: null };
+  const drainedFootnotesBySection = new Map<number, DrainedFootnotes>();
+  /** A drained note was printed whole before its section: no reference from
+   * that section's first page on starts it again. */
+  const drainedFootnoteAt = (id: string, pageIndex: number): boolean => {
+    for (const drained of drainedFootnotesBySection.values()) {
+      if (drained.pageIndex >= 0 && pageIndex >= drained.pageIndex && drained.ids.has(id)) return true;
+    }
+    return false;
+  };
   const footnoteQueryPages = new Map<string, number>();
   let endnoteFlowStartPage = Number.POSITIVE_INFINITY;
   const permissionsAtPassStart = notePolicy?.permissionCount ?? 0;
@@ -2172,14 +2184,12 @@ function* paginateBodyPassSteps(
     // Only the queue as this page found it counts; a tail this page's own
     // trial queued belongs to a reference the page may still lay out again.
     const carried = footnotesCarriedFromClosedPage;
-    // The page that would have taken a waiting tail, had the tail not been
-    // laid out before its section, does not admit that note again either.
-    const drained = drainedFootnotes.beforeSection?.pageIndex === state.flow.pageIndex
-      ? drainedFootnotes.beforeSection.ids : null;
+    // Nor is a note whose tail was laid out before the section, on the
+    // section's pages (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
     const ids = [...new Set(retainedReferenceIds)]
       .filter((id) => !committed.has(id) && !pendingIds.has(id)
         && !(carried && pendingFootnotes.waitedAt(carried, id))
-        && !drained?.has(id));
+        && !drainedFootnoteAt(id, state.flow.pageIndex));
     const location = acquisitionLocation(state);
     if (ids.length > 0 && continuousSectionNotePage === state.flow.pageIndex) {
       return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
@@ -3648,10 +3658,11 @@ function* paginateBodyPassSteps(
       const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
-      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: an authored nextPage section
-      // whose implicit note column count differs waits until the outgoing
-      // section's note tails end; their pages keep the outgoing section's
-      // geometry and hold no body text.
+      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a nextPage section (authored
+      // or by the §17.6.22 default) whose implicit note column count differs
+      // from that of an outgoing section that began on a page of its own
+      // waits until the outgoing section's note tails end; their pages keep
+      // the outgoing section's geometry and hold no body text.
       if (pendingFootnotes.size > 0
         && effectiveStartType === entry.section.startType
         && wordNextPageSectionDrainsFootnoteTails(
@@ -3661,19 +3672,18 @@ function* paginateBodyPassSteps(
           footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
         )) {
         // A replayed tail page re-enters here with what is left of the queue.
-        const earlier: DrainedFootnotes | null = drainedFootnotes.beforeSection?.entryIndex === entryIndex
-          && drainedFootnotes.beforeSection.fromPageIndex < state.flow.pageIndex
-          ? drainedFootnotes.beforeSection : null;
-        drainedFootnotes.beforeSection = {
-          entryIndex,
+        const recorded = drainedFootnotesBySection.get(entryIndex);
+        const earlier = recorded !== undefined && recorded.fromPageIndex < state.flow.pageIndex
+          ? recorded : null;
+        drainedFootnotesBySection.set(entryIndex, {
           fromPageIndex: earlier?.fromPageIndex ?? state.flow.pageIndex,
           ids: new Set([...(earlier?.ids ?? []), ...pendingFootnotes.entries().map(note => note.id)]),
           pageIndex: -1,
-        };
+        });
         yield* drainPendingFootnotes(entryIndex);
-      } else if (drainedFootnotes.beforeSection?.entryIndex === entryIndex) {
+      } else {
         // An earlier page was laid out again and left no tail waiting here.
-        drainedFootnotes.beforeSection = null;
+        drainedFootnotesBySection.delete(entryIndex);
       }
       const incomingInterval = pageBodyInterval(
         entry.section,
@@ -3700,9 +3710,8 @@ function* paginateBodyPassSteps(
           ),
           entryIndex + 1,
         );
-        if (drainedFootnotes.beforeSection?.entryIndex === entryIndex) {
-          drainedFootnotes.beforeSection.pageIndex = state.flow.pageIndex;
-        }
+        const drained = drainedFootnotesBySection.get(entryIndex);
+        if (drained !== undefined) drained.pageIndex = state.flow.pageIndex;
         if (notesBeforeBoundary && mayShareFootnotePage && !compat.continuousSectionKeepsFootnotePage
           && effectiveStartType === 'continuous' && state.flow.pageIndex === boundaryPage) {
           continuousSectionNotePage = boundaryPage;

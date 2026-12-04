@@ -190,13 +190,16 @@ const longNote = (count: number) => Array.from({ length: count }, (_, i) => exac
 const longNoteText = (count: number) => Array.from({ length: count }, (_, i) => `N${i + 1}`).join('');
 const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
 function sectionAfterTail(
-  incoming: string, incomingStart = 'nextPage', outgoing = '',
+  incoming: string, incomingStart: string | null = 'nextPage', outgoing = '',
   settings: string | undefined = mode15, nextRuns = run('Next'),
+  { after = '' }: { after?: string } = {},
 ) {
   const body = exactLine(run('A') + ref(1))
     + `<w:p><w:pPr><w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
     + exactLine(nextRuns)
-    + `<w:sectPr xmlns:w15="${W15}"><w:type w:val="${incomingStart}"/>${a4Geometry}${incoming}</w:sectPr>`;
+    + after
+    + `<w:sectPr xmlns:w15="${W15}">${incomingStart === null ? '' : `<w:type w:val="${incomingStart}"/>`}`
+    + `${a4Geometry}${incoming}</w:sectPr>`;
   return parse(body, noteXml(1, longNote(120)) + noteXml(2, exactLine(run('M'))), settings);
 }
 
@@ -211,8 +214,13 @@ function expectIncomingPageTakesTail(layout: DocumentLayout) {
   expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
 }
 
-it('starts a nextPage section with another note layout after the outgoing note tail ends', () => {
-  const layout = render(sectionAfterTail(''));
+// §17.6.22: an omitted w:type is a nextPage break, as Word itself writes
+// one, so the rule does not ask whether the type was authored.
+it.each([
+  { name: 'an authored nextPage type', start: 'nextPage' },
+  { name: 'an omitted type', start: null },
+])('starts a nextPage section with another note layout after the outgoing note tail ends ($name)', ({ start }) => {
+  const layout = render(sectionAfterTail('', start));
   const bodies = bodyByPage(layout);
   const next = bodies.findIndex(lines => lines.includes('Next'));
   expect(next).toBeGreaterThan(1);
@@ -238,6 +246,26 @@ it.each([
   expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
 });
 
+// A continuous section between the two-column section and the nextPage
+// section shares the two-column section's page and refers to the long note;
+// it is the outgoing section and did not begin on a page of its own, so the
+// earlier behaviour stays: the incoming page takes the waiting tail.
+it('keeps the waiting tail on the incoming page after an intervening continuous section of three columns', () => {
+  const body = exactLine(run('A'))
+    + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Mid') + ref(1))
+    + `<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>${a4Geometry}<w:cols w:num="3"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Next'))
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`;
+  const layout = render(parse(body, noteXml(1, longNote(120)), mode15));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(bodies.findIndex(lines => lines.some(line => line.startsWith('Mid')))).toBe(0);
+  expect(next).toBe(1);
+  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+}, 30_000);
+
 // Without a compatibility mode the notes of both sections use one page-wide
 // band, so the column change does not change the note layout.
 it('keeps the waiting tail on the incoming page when no compatibility mode is authored', () => {
@@ -255,6 +283,19 @@ it.each([
   expect(next).toBeGreaterThan(1);
   expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
   expect(notesByPage(layout).slice(next)).toEqual([own]);
+});
+
+// A later page of the incoming section refers to the drained note again: the
+// note was printed whole before the section, so it is not started again.
+it('prints a drained note once when a later page of the incoming section refers to it again', () => {
+  const after = Array.from({ length: 60 }, (_, i) => exactLine(run(`F${i}`))).join('') + exactLine(run('Again') + ref(1));
+  const layout = render(sectionAfterTail('', 'nextPage', '', mode15, run('Next'), { after }));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  const again = bodies.findIndex(lines => lines.some(line => line.startsWith('Again')));
+  expect(again).toBeGreaterThan(next);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout).slice(next).flat()).toEqual([]);
 });
 
 // The drained tail pages do not scan the incoming body for page anchors, so

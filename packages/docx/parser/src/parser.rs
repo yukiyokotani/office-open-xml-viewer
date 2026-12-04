@@ -4845,33 +4845,56 @@ fn section_note_numbering_wire(sect_pr: roxmltree::Node) -> crate::types::Sectio
     }
 }
 
-/// [MS-DOCX] `w15:footnoteColumns` of one `w:sectPr`. Inside
-/// `mc:AlternateContent` it takes the branch a consumer that understands
-/// WordprocessingML 2012 selects (Part 3 §10.2), as the body projector does.
+/// [MS-DOCX] `w15:footnoteColumns` of one `w:sectPr`, after Markup
+/// Compatibility processing as the body projector applies it: the selected
+/// branch of each `mc:AlternateContent` (Part 3 §9.3), nested ones too, and
+/// the content of an ignorable element named by `mc:ProcessContent` (§9.2).
 fn section_footnote_columns<'a, 'input>(
     sect_pr: roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {
-    let own = |parent: roxmltree::Node<'a, 'input>| {
-        parent.children().find(|node| {
-            node.is_element()
-                && node.tag_name().namespace() == Some(W15_NS)
-                && node.tag_name().name() == "footnoteColumns"
-        })
-    };
+    use ooxml_common::bounded_xml::{MceScope, MCE_NS};
+    use ooxml_common::mce::derive_scope;
+    use std::rc::Rc;
+
     let understood = |namespace: &str| {
         crate::document_projector::docx_understands_namespace(namespace) || namespace == W15_NS
     };
-    own(sect_pr).or_else(|| {
-        sect_pr
+    fn find<'a, 'input>(
+        parent: roxmltree::Node<'a, 'input>,
+        scope: &Rc<MceScope>,
+        understood: &dyn Fn(&str) -> bool,
+    ) -> Option<roxmltree::Node<'a, 'input>> {
+        parent
             .children()
-            .filter(|node| {
-                node.tag_name().namespace() == Some(ooxml_common::bounded_xml::MCE_NS)
-                    && node.tag_name().name() == "AlternateContent"
-            })
+            .filter(|node| node.is_element())
             .find_map(|node| {
-                ooxml_common::mce::select_alternate_content(node, &understood).and_then(own)
+                let scope = derive_scope(node, scope);
+                let namespace = node.tag_name().namespace();
+                let local_name = node.tag_name().name();
+                if namespace == Some(W15_NS) && local_name == "footnoteColumns" {
+                    return Some(node);
+                }
+                if namespace == Some(MCE_NS) && local_name == "AlternateContent" {
+                    let branch = ooxml_common::mce::select_alternate_content(node, understood)?;
+                    return find(branch, &derive_scope(branch, &scope), understood);
+                }
+                let namespace = namespace?;
+                (scope.is_ignorable(namespace)
+                    && !crate::document_projector::docx_understands_namespace(namespace)
+                    && scope.processes_content(namespace, local_name))
+                .then(|| find(node, &scope, understood))
+                .flatten()
             })
-    })
+    }
+    let mut ancestors: Vec<_> = sect_pr
+        .ancestors()
+        .filter(|node| node.is_element())
+        .collect();
+    ancestors.reverse();
+    let scope = ancestors
+        .into_iter()
+        .fold(MceScope::root(), |scope, node| derive_scope(node, &scope));
+    find(sect_pr, &scope, &understood)
 }
 
 /// §17.6.17–18: inspect one logical body block, in the same order as
@@ -38647,19 +38670,36 @@ mod streamed_body_equivalence_tests {
     fn mce_projection_keeps_the_section_footnote_columns() {
         // w15 is not a namespace the parser understands in general, so both
         // an Ignorable w15 element and a Choice requiring w15 would be dropped
-        // by MCE processing without the section-property exception.
+        // by MCE processing without the section-property exception. Part 3
+        // §9.3 selects one branch of each AlternateContent, nested ones too,
+        // and §9.2 keeps the content of a ProcessContent element.
         let w15 = "http://schemas.microsoft.com/office/word/2012/wordml";
         let choice = r#"<mc:AlternateContent><mc:Choice Requires="w15"><w15:footnoteColumns w:val="1"/></mc:Choice><mc:Fallback/></mc:AlternateContent>"#;
+        let nested_choice = r#"<mc:AlternateContent><mc:Choice Requires="w"><mc:AlternateContent><mc:Choice Requires="w15"><w15:footnoteColumns w:val="3"/></mc:Choice><mc:Fallback/></mc:AlternateContent></mc:Choice><mc:Fallback/></mc:AlternateContent>"#;
+        let nested_fallback = r#"<mc:AlternateContent><mc:Choice Requires="x"><w15:footnoteColumns w:val="9"/></mc:Choice><mc:Fallback><mc:AlternateContent><mc:Choice Requires="w15"><w15:footnoteColumns w:val="4"/></mc:Choice><mc:Fallback/></mc:AlternateContent></mc:Fallback></mc:AlternateContent>"#;
+        let process_content = r#"<x:wrap><w15:footnoteColumns w:val="5"/></x:wrap>"#;
+        let process_content_choice = r#"<x:wrap><mc:AlternateContent><mc:Choice Requires="w15"><w15:footnoteColumns w:val="6"/></mc:Choice><mc:Fallback/></mc:AlternateContent></x:wrap>"#;
+        let unselected = r#"<mc:AlternateContent><mc:Choice Requires="w"><w:cols w:num="2"/></mc:Choice><mc:Fallback><w15:footnoteColumns w:val="7"/></mc:Fallback></mc:AlternateContent>"#;
+        let ignored_wrapper = r#"<y:wrap><w15:footnoteColumns w:val="8"/></y:wrap>"#;
+        let section =
+            |inner: &str| format!(r#"<w:p><w:pPr><w:sectPr>{inner}</w:sectPr></w:pPr></w:p>"#);
         let xml = format!(
-            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w15="{w15}" mc:Ignorable="w15"><w:body>
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w15="{w15}" xmlns:x="urn:example:x" xmlns:y="urn:example:y" mc:Ignorable="w15 x y" mc:ProcessContent="x:wrap"><w:body>
                 <w:p><w:pPr><w:sectPr><w:cols w:num="2"/><w15:footnoteColumns w:val="2"/></w:sectPr></w:pPr></w:p>
-                <w:p><w:pPr><w:sectPr>{choice}</w:sectPr></w:pPr></w:p>
+                {}{}{}{}{}{}{}
                 <w:p><w:pPr><w:sectPr><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
                 <w:p/>
                 <w:sectPr>{choice}</w:sectPr>
             </w:body></w:document>"#,
             wordprocessingml::TRANSITIONAL,
             ooxml_common::bounded_xml::MCE_NS,
+            section(choice),
+            section(nested_choice),
+            section(nested_fallback),
+            section(process_content),
+            section(process_content_choice),
+            section(unselected),
+            section(ignored_wrapper),
         );
         let data = build_docx(&xml);
         for parser in [parse, parse_streamed] {
@@ -38671,13 +38711,20 @@ mod streamed_body_equivalence_tests {
                 .into_iter()
                 .map(|section| section.footnote_columns)
                 .collect();
+            let some = |value: &str| Some(value.to_string());
             assert_eq!(
                 columns,
                 [
-                    Some("2".to_string()),
-                    Some("1".to_string()),
+                    some("2"),
+                    some("1"),
+                    some("3"),
+                    some("4"),
+                    some("5"),
+                    some("6"),
                     None,
-                    Some("1".to_string())
+                    None,
+                    None,
+                    some("1")
                 ]
             );
         }

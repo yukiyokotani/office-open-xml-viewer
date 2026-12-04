@@ -1037,13 +1037,29 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         });
         // A section's w15:footnoteColumns ([MS-DOCX]) is read by the parser,
         // so a Choice of the section properties requiring w15 is understood.
-        let in_section_properties = self.frames.iter().rev().nth(1).is_some_and(|frame| {
-            matches!(
-                &frame.kind,
-                ProcessedElementKind::Retained { namespace, local_name, .. }
-                    if is_w_ns(namespace.as_deref()) && local_name == "sectPr"
-            )
-        });
+        // Part 3 §9: the Choice's processed parent is the nearest retained
+        // ancestor, past selected branches of enclosing AlternateContent and
+        // ProcessContent elements that the projection removes.
+        let in_section_properties = self
+            .frames
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|frame| {
+                !matches!(
+                    frame.kind,
+                    ProcessedElementKind::AlternateContent { .. }
+                        | ProcessedElementKind::AlternateBranch { .. }
+                        | ProcessedElementKind::Unwrapped
+                )
+            })
+            .is_some_and(|frame| {
+                matches!(
+                    &frame.kind,
+                    ProcessedElementKind::Retained { namespace, local_name, .. }
+                        if is_w_ns(namespace.as_deref()) && local_name == "sectPr"
+                )
+            });
         let classification = bounded_xml::classify_bounded_mce_choice_requires(
             choice,
             context,
