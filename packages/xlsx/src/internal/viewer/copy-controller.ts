@@ -32,6 +32,11 @@ export interface CopyControllerHost {
   workbook(): XlsxWorkbook | null;
   /** Resolved only once a bounded TSV is ready to write. */
   clipboard(): Clipboard | undefined;
+  /** Writes through the document's copy command when the async Clipboard API
+   *  is absent (an insecure context, such as plain HTTP on a LAN host). It
+   *  succeeds only inside a user gesture, so it serves the keyboard shortcut;
+   *  returns whether the browser reported the copy. */
+  legacyCopy?(text: string): boolean;
 }
 
 /**
@@ -116,7 +121,12 @@ export class CopyController {
       lines.push(cols.join('\t'));
     }
     const clipboard = this.host.clipboard();
-    if (!clipboard) return { status: 'clipboard-unavailable' };
+    if (!clipboard) {
+      // Nothing above awaits, so a key press's user activation still holds.
+      return this.host.legacyCopy?.(lines.join('\n'))
+        ? { status: 'copied', cellCount, utf16CodeUnits }
+        : { status: 'clipboard-unavailable' };
+    }
     try {
       await clipboard.writeText(lines.join('\n'));
       return { status: 'copied', cellCount, utf16CodeUnits };
@@ -124,4 +134,41 @@ export class CopyController {
       return { status: 'clipboard-denied' };
     }
   }
+}
+
+/**
+ * Copies text through a temporary read-only textarea and the document's copy
+ * command, for documents without the async Clipboard API. The command is
+ * deprecated but still the only way to reach the clipboard from an insecure
+ * context; it needs a user gesture. Focus and the document selection return
+ * to where they were.
+ */
+export function legacyDocumentCopy(doc: Document | undefined, text: string): boolean {
+  if (!doc?.body || typeof doc.execCommand !== 'function') return false;
+  const active = doc.activeElement as HTMLElement | null;
+  const selection = doc.getSelection?.() ?? null;
+  const ranges: Range[] = [];
+  for (let i = 0; selection && i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i));
+  const area = doc.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.setAttribute('aria-hidden', 'true');
+  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  doc.body.appendChild(area);
+  let copied = false;
+  try {
+    area.focus({ preventScroll: true });
+    area.select();
+    copied = doc.execCommand('copy');
+  } catch {
+    copied = false;
+  } finally {
+    area.remove();
+    if (selection) {
+      selection.removeAllRanges();
+      for (const range of ranges) selection.addRange(range);
+    }
+    active?.focus?.({ preventScroll: true });
+  }
+  return copied;
 }

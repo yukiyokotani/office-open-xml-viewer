@@ -745,7 +745,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'get selectionState(): XlsxSelectionState | null', desc: 'Detached canonical state for the current selection.' },
         { sig: 'setSelection(input: string | XlsxSelectionState | null): void', desc: 'Set one A1 area, a complete canonical selection state, or clear the selection. A1 endpoint order does not encode ActiveCell.' },
         { sig: 'getSelectionContext(options?: { maxCells?: number; maxTextCharacters?: number }): XlsxSelectionContext | null', desc: 'Return bounded `{ kind: "range" }` cell content, including attached comments, or `{ kind: "element" }` clicked-object context for read-only AI/MCP handoff.' },
-        { sig: 'copySelection(): Promise<XlsxCopyResult>', desc: 'Copy a bounded TSV and report copied, resource-limit, unsupported-multiple-area, or Clipboard API outcomes.' },
+        { sig: 'copySelection(): Promise<XlsxCopyResult>', desc: 'Copy a bounded TSV and report copied, resource-limit, unsupported-multiple-area, or Clipboard API outcomes. Where the async Clipboard API is absent (an insecure context such as plain HTTP), it uses the document copy command, which works only inside a user gesture such as Ctrl+C.' },
         { sig: 'getViewportOffset(): XlsxViewportOffset', desc: 'Return the active sheet viewport offset in logical CSS pixels.' },
         { sig: 'setViewportOffset(offset: XlsxViewportOffset): Promise<void>', desc: 'Move the active viewport to a finite offset, clamped to the used scroll extent.' },
         { sig: 'scrollToCell(ref: string, options?: XlsxScrollToCellOptions): Promise<void>', desc: 'Scroll a cell reference into view, optionally aligning it to the start, center, end, or nearest edge.' },
