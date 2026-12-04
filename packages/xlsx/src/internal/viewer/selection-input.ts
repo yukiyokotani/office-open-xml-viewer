@@ -22,6 +22,23 @@ import type { ValidationPanel } from './validation-panel.js';
 import { rowResizeRanges, MAX_ROW_RESIZE_INTERVALS,
   type RowBandRange, type RowResizePreview } from '../row-resize-overrides.js';
 
+/** Whether a Ctrl/Cmd key press is the copy shortcut. A Latin layout's own
+ *  `key` decides, in either case (Caps Lock gives `C`), so a Dvorak user's C
+ *  copies wherever that letter sits. A non-Latin layout (Cyrillic, Greek, …)
+ *  types its own letter on the C key, so its physical position (`code`
+ *  `KeyC`) decides there, as the browser's own copy shortcut does, but not
+ *  with Alt held: Windows reports AltGr as Ctrl+Alt, and those combinations
+ *  type characters. */
+export function isCopyShortcutKey(
+  e: Pick<KeyboardEvent, 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'altKey' | 'shiftKey'>>,
+): boolean {
+  if (e.key === 'c') return true;
+  // Shift-modified forms stay the browser's (Ctrl+Shift+C inspects).
+  if (e.shiftKey) return false;
+  if (e.key === 'C') return !e.altKey;
+  return !e.altKey && e.code === 'KeyC' && /^\p{L}$/u.test(e.key) && !/\p{Script=Latin}/u.test(e.key);
+}
+
 /** Half-width (CSS px) of the grab zone around a header border for
  *  drag-to-resize (issue #567), and the minimum size a column/row can be
  *  dragged to (logical px) so a collapsed band keeps a grabbable border. */
@@ -1164,7 +1181,7 @@ export class SelectionInput {
     });
 
     this.on('keydown', (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+      if ((e.ctrlKey || e.metaKey) && isCopyShortcutKey(e)) {
         if (e.defaultPrevented || e.isComposing) return;
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName;

@@ -1267,6 +1267,14 @@ describe('XlsxSheetViewer canvas mount', () => {
     expect(popupWrite).toHaveBeenCalledWith('popup');
     expect(openerWrite).not.toHaveBeenCalled();
 
+    // A Russian layout types Cyrillic es on the C key (#2473).
+    viewportInput.dispatch('keydown', {
+      key: 'с', code: 'KeyC', ctrlKey: true, metaKey: false, defaultPrevented: false,
+      isComposing: false, target: viewportInput, preventDefault() {},
+    });
+    await Promise.resolve();
+    expect(popupWrite).toHaveBeenCalledTimes(2);
+
     viewer.destroy();
     expect(popupDocument.listenerCount('keydown')).toBe(0);
     expect(viewportInput._listeners.get('keydown')).toHaveLength(0);
