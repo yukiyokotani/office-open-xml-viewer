@@ -3668,8 +3668,10 @@ function* paginateBodyPassSteps(
         && wordNextPageSectionDrainsFootnoteTails(
           compat,
           entry.section.startType,
-          footnoteColumnsOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
-          footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
+          { ...footnoteColumnsOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
+            horizontal: currentWritingMode === 'horizontal-tb' },
+          { ...footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
+            horizontal: incomingWritingMode === 'horizontal-tb' },
         )) {
         // A replayed tail page re-enters here with what is left of the queue.
         const recorded = drainedFootnotesBySection.get(entryIndex);

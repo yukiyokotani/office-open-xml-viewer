@@ -242,6 +242,8 @@ it.each([
   { name: 'an incoming section that authors w15:footnoteColumns', outgoing: '', incoming: '<w15:footnoteColumns w:val="2"/>', start: 'nextPage' },
   { name: 'a footnotePr position change alone', outgoing: '', incoming: '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr><w:cols w:num="2"/>', start: 'nextPage' },
   { name: 'an evenPage section', outgoing: '', incoming: '', start: 'evenPage' },
+  // docx-074: Word's PDFs show no tail page between vertical sections.
+  { name: 'vertical (tbRl) sections', outgoing: '<w:textDirection w:val="tbRl"/>', incoming: '<w:textDirection w:val="tbRl"/>', start: 'nextPage' },
 ])('keeps the waiting tail on the incoming page for $name', ({ outgoing, incoming, start }) => {
   expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
 });
