@@ -139,15 +139,16 @@ jobs:
   # Builds every WASM parser once per run and publishes the outputs as the
   # `wasm-outputs` artifact for the jobs below. The outputs are also cached,
   # keyed on everything that can change them (Rust sources, manifests and
-  # lockfile, the wasm build scripts and commands, the Rust version), so a run
+  # lockfiles, the full package manifests and wasm build scripts, the pinned
+  # wasm-pack and the effective Rust toolchain), so a run
   # whose Rust did not change restores them and skips `pnpm build:wasm`.
   #
-  # The tarball holds exactly what `pnpm build:wasm` writes: the three OOXML
-  # parsers (`src/wasm`), the three legacy Office readers
-  # (`src/wasm-direct-{doc,ppt,xls}`) and the three OpenDocument readers
-  # (`src/wasm-{odt,odp,ods}`, one per package export). The verify step fails
-  # on any directory missing its glue, declarations or binary, whether the
-  # tarball was just built or restored.
+  # The tarball holds exactly what `pnpm build:wasm` writes. The directories
+  # are listed by scripts/list-wasm-outputs.mjs from the same manifests the
+  # build reads (the three OOXML parsers, the legacy Office readers, and one
+  # OpenDocument reader per package export). The verify step fails on any
+  # directory missing a generated file, whether the tarball was just built or
+  # restored.
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -159,24 +160,44 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      # Pinned, and installed before the key is computed so its version is a
+      # key input. Bump the pin deliberately; the key then changes.
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: 0.15.1
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.local/bin" "wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       # Computed before dependencies are installed so hashFiles sees only
-      # checked-in sources. wasm-pack and wasm-bindgen output follows
-      # Cargo.lock, so a new wasm-pack release alone does not invalidate.
+      # checked-in sources. Inputs: every Rust source, manifest and lockfile;
+      # the full package manifests the build reads (root and per-package
+      # scripts, and package.json#exports, which selects the OpenDocument
+      # readers); the build scripts; any cargo or toolchain config in the
+      # tree; the effective toolchain (rustc -vV, cargo -V, wasm-pack) and
+      # build environment (RUSTFLAGS, CARGO_*, RUSTUP_*).
       - name: Compute WASM cache key
         id: key
         run: |
-          scripts_hash=$(cat scripts/append-wasm-reinit.mjs scripts/build-opendocument-wasm.mjs | sha256sum | cut -c1-16)
-          cmds_hash=$(grep -h '"wasm\(:[a-z-]*\)\?":\|"build:wasm' package.json packages/*/package.json | sha256sum | cut -c1-16)
-          rustc_version=$(rustc --version | cut -d' ' -f2)
-          echo "scripts=$scripts_hash-$cmds_hash" >> "$GITHUB_OUTPUT"
-          echo "rustc=$rustc_version" >> "$GITHUB_OUTPUT"
+          {
+            rustc -vV
+            cargo -V
+            wasm-pack --version
+            env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTUP_TOOLCHAIN|CARGO_[A-Z_]*|WASM_[A-Z_]*)=' | grep -v '^CARGO_HOME=' | sort || true
+            node scripts/list-wasm-outputs.mjs
+          } > "$RUNNER_TEMP/toolchain.txt"
+          cat "$RUNNER_TEMP/toolchain.txt"
+          sha=$( { cat "$RUNNER_TEMP/toolchain.txt"; cat package.json packages/*/package.json scripts/append-wasm-reinit.mjs scripts/build-opendocument-wasm.mjs scripts/list-wasm-outputs.mjs; } | sha256sum | cut -c1-24)
+          echo "inputs=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Restore cached WASM parser outputs
         id: cache
         uses: actions/cache@v6
         with:
           path: wasm-outputs.tgz
-          key: wasm-${{ runner.os }}-rustc${{ steps.key.outputs.rustc }}-${{ steps.key.outputs.scripts }}-${{ hashFiles('**/*.rs', '**/Cargo.toml', 'Cargo.lock', 'rust-toolchain*', '.cargo/config*') }}
+          key: wasm-${{ runner.os }}-${{ steps.key.outputs.inputs }}-${{ hashFiles('**/*.rs', '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain*', '**/.cargo/config*') }}
 
       - name: Cache cargo build
         if: steps.cache.outputs.cache-hit != 'true'
@@ -188,10 +209,6 @@ jobs:
             packages/docx/parser
             packages/legacy-office/parser
             packages/opendocument/parser
-
-      - name: Install wasm-pack
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - uses: pnpm/action-setup@v6
         if: steps.cache.outputs.cache-hit != 'true'
@@ -206,41 +223,42 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
 
+      # wasm-pack passes no --locked to cargo, so enforce the lockfile here:
+      # fail if Cargo.lock would need an update, and again after the build.
       - name: Build WASM
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
+          cargo metadata --locked --format-version 1 > /dev/null
           pnpm build:wasm
-          tar -czf wasm-outputs.tgz \
-            packages/docx/src/wasm packages/xlsx/src/wasm packages/pptx/src/wasm \
-            packages/legacy-office/src/wasm-direct-doc packages/legacy-office/src/wasm-direct-ppt packages/legacy-office/src/wasm-direct-xls \
-            packages/opendocument/src/wasm-odt packages/opendocument/src/wasm-odp packages/opendocument/src/wasm-ods
+          git diff --exit-code -- Cargo.lock
+          mapfile -t dirs < <(node scripts/list-wasm-outputs.mjs | cut -d' ' -f1)
+          tar -czf wasm-outputs.tgz "${dirs[@]}"
 
+      # Fail on an incomplete set whether it was just built or restored. The
+      # expected readers come from the manifests, like the build.
       - name: Verify WASM outputs are complete
         run: |
           mkdir verify && tar -xzf wasm-outputs.tgz -C verify
-          check() {
-            for f in "$1/$2.js" "$1/$2_bg.wasm" "$1/$2.d.ts"; do
-              test -s "verify/$f" || { echo "missing or empty: $f"; exit 1; }
+          node scripts/list-wasm-outputs.mjs | while read -r dir name; do
+            for f in "$name.js" "$name.d.ts" "${name}_bg.wasm" "${name}_bg.wasm.d.ts" package.json; do
+              test -s "verify/$dir/$f" || { echo "missing or empty: $dir/$f"; exit 1; }
             done
-          }
-          check packages/docx/src/wasm docx_parser
-          check packages/xlsx/src/wasm xlsx_parser
-          check packages/pptx/src/wasm pptx_parser
-          check packages/legacy-office/src/wasm-direct-doc legacy_doc_direct
-          check packages/legacy-office/src/wasm-direct-ppt legacy_ppt_direct
-          check packages/legacy-office/src/wasm-direct-xls legacy_xls_direct
-          check packages/opendocument/src/wasm-odt opendocument_odt
-          check packages/opendocument/src/wasm-odp opendocument_odp
-          check packages/opendocument/src/wasm-ods opendocument_ods
-          find verify -type f | sort
+            # append-wasm-reinit.mjs deletes wasm-pack's nested ignore file;
+            # a leftover would hide the glue from packaging.
+            test ! -e "verify/$dir/.gitignore" || { echo "unexpected $dir/.gitignore"; exit 1; }
+            echo "ok $dir"
+          done
+          test "$(find verify -name '*_bg.wasm' | wc -l)" = "$(node scripts/list-wasm-outputs.mjs | wc -l)"
           rm -rf verify
 
+      # The repository maximum is 90 days; 30 covers the rerun window of a
+      # failed consumer job.
       - name: Upload WASM outputs
         uses: actions/upload-artifact@v7
         with:
           name: wasm-outputs
           path: wasm-outputs.tgz
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   # Checks that need neither the WASM outputs nor a build, so they start at
