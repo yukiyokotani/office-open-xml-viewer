@@ -2673,6 +2673,9 @@ export interface ParagraphAcquisitionOptions {
    * (`word-layout-in-cell-reference-box`). Null when the cell has no cell
    * box (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
   readonly anchorCellContentHeightPt?: number | null;
+  /** The cell is a fragment of a row split across pages: an overlay keeps
+   * the frames it had before `word-layout-in-cell-reference-box`. */
+  readonly anchorCellSplitRow?: boolean;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -5726,11 +5729,33 @@ function acquireAnchorOccurrence(
       pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
     };
   }
-  const acquiredResult = resolveAnchorFrame({
+  let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  // An overlay aligned in the cell box (cellTopVerticalAt below) is stated
+  // from the content top and authored height of a whole cell. A fragment of
+  // a row split across pages has neither, so there the overlay keeps the
+  // frames it had before the rule: directly when the cell is known to be
+  // such a fragment, otherwise through the translation retained for
+  // paragraphInSplitRow.
+  let splitRowTranslationPt: PointPt | undefined;
+  if (cellFrames && acquiredResult.status === 'resolved'
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame)
+    && !wordLayoutInCellOwnsRowContainment(behavior.allowOverlap === true, acquiredResult.geometry.wrap.kind)) {
+    const unboxed = resolveAnchorFrame({ acquisition: outer.run.anchorAcquisitionInput, frames: referenceFrames });
+    if (options.anchorCellSplitRow) {
+      acquiredResult = unboxed;
+      cellFrames = null;
+    } else if (unboxed.status === 'resolved') {
+      splitRowTranslationPt = {
+        xPt: unboxed.geometry.objectFrame.xPt - acquiredResult.geometry.objectFrame.xPt,
+        yPt: unboxed.geometry.objectFrame.yPt - acquiredResult.geometry.objectFrame.yPt,
+      };
+    }
+  }
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
   }
@@ -5783,7 +5808,7 @@ function acquireAnchorOccurrence(
   // contains, or one that wraps text, stays with its paragraph.
   const cellBoxVertical = cellFrames !== null
     && acquiredResult.axes.vertical.status === 'resolved'
-    && ['page', 'margin', 'topMargin', 'bottomMargin'].includes(acquiredResult.axes.vertical.referenceFrame);
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame);
   const cellTopVerticalAt = (placed: ResolvedAnchor): boolean => cellBoxVertical && !containsInCellAt(placed);
   // The outer drawing's final placement. With `storyPageFrames` its text box
   // story's page-placed content (positioned tables of its tables) resolves
@@ -6079,7 +6104,10 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
-      ...(cellTopVerticalAt(effectiveResult) ? { cellTopVertical: true as const } : {}),
+      ...(cellTopVerticalAt(effectiveResult) ? {
+        cellTopVertical: true as const,
+        ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
+      } : {}),
       ...(options.anchorCellBounds && wordExactRowDrawingKeepsBlockIntervalOnly({
         layoutInCell: behavior.layoutInCell,
         drawingMlGroupMember: outer.run.anchorAcquisitionInput.group !== null,
@@ -7527,6 +7555,7 @@ function paragraphAcquisitionKey(
     lineOnly || !hasAnchoredPayload ? null : JSON.stringify(options.anchorCellBounds ?? null),
     lineOnly || options.anchorCellBounds === undefined ? null
       : options.anchorCellContentHeightPt === null ? 'none' : options.anchorCellContentHeightPt ?? 0,
+    lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
@@ -8888,6 +8917,32 @@ function sliceParagraphDecoration(
     }];
   });
   return { box, borders };
+}
+
+const CELL_BOX_VERTICAL_FRAMES: ReadonlySet<string> = new Set(['page', 'margin', 'topMargin', 'bottomMargin']);
+
+/** A cell paragraph in a fragment of a row split across pages: each overlay
+ * aligned in the cell box (`word-layout-in-cell-reference-box`) returns to
+ * the place it has without the box and travels with the paragraph again. The
+ * same paragraph when it holds none. */
+export function paragraphInSplitRow(paragraph: ParagraphLayout): ParagraphLayout {
+  if (!paragraph.drawings.some((drawing) => drawing.anchorLayer?.splitRowTranslationPt)) return paragraph;
+  const moved = new Map<string, PointPt>();
+  const drawings = paragraph.drawings.map((drawing) => {
+    const delta = drawing.anchorLayer?.splitRowTranslationPt;
+    if (!delta) return drawing;
+    for (const id of [drawing.id.replace(':drawing:', ':textbox:'), ...(drawing.textBoxIds ?? [])]) moved.set(id, delta);
+    const { cellTopVertical: _cellTopVertical, splitRowTranslationPt: _translation, ...anchorLayer } = drawing.anchorLayer!;
+    return Object.freeze({ ...translateDrawing(drawing, delta), anchorLayer: Object.freeze(anchorLayer) });
+  });
+  return Object.freeze({
+    ...paragraph,
+    drawings: Object.freeze(drawings),
+    textBoxes: Object.freeze(paragraph.textBoxes.map((textBox) => {
+      const delta = moved.get(textBox.id);
+      return delta ? translateTextBox(textBox, delta) : textBox;
+    })),
+  });
 }
 
 /** Produces a continuation without reacquiring text or touching a measurer. */

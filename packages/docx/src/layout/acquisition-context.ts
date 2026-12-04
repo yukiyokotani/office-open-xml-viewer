@@ -158,6 +158,9 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   /** The authored content height of the table cell this state lays out
    * (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
   anchorCellMinimumHeightPt?: number | null;
+  /** That cell is a fragment of a row split across pages
+   * (TableCellLayoutInput.splitRowFragment). */
+  anchorCellSplitRow?: boolean;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;

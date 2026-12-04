@@ -21,7 +21,7 @@ import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-polic
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import type { StoryPageFrames } from './story-page-frames.js';
-import { sliceParagraphLayout } from './paragraph.js';
+import { paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
 import {
   continuesMergeFromAbove,
   laidOutTableTracks,
@@ -134,6 +134,8 @@ export interface PageDependentTableBlockRequest {
   readonly verticalCellMode?: TableCellVerticalMode;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
   readonly anchorCellContentHeightPt?: number | null;
+  /** The cell's TableCellLayoutInput.splitRowFragment. */
+  readonly splitRowFragment?: true;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -616,6 +618,7 @@ function rowForOccurrence(
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
           }
         : block),
@@ -1147,6 +1150,7 @@ function rowPagePlacement(
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1562,6 +1566,7 @@ function finalFrameRow(
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };
@@ -2151,9 +2156,18 @@ function partialRow(
     id: `${row.id}:fragment:${cursor.rowFragmentIndex}`,
     heightPt: null,
     heightRule: 'auto',
+    // `word-layout-in-cell-reference-box` states an overlay from the content
+    // top and authored height of a whole cell, which no fragment of a split
+    // row has: there the overlay keeps the frames it had before the rule.
     cells: selectedCells.map((cell, index) => recovered({
       ...cell.input,
       id: `${cell.input.id}:fragment:${cursor.rowFragmentIndex}:${index}`,
+      splitRowFragment: true as const,
+      blocks: cell.input.blocks.map((block) => {
+        if (block.layout.kind !== 'paragraph') return block;
+        const layout = paragraphInSplitRow(block.layout);
+        return layout === block.layout ? block : { ...block, layout };
+      }),
     })),
   };
   return {
@@ -2355,8 +2369,11 @@ function firstCellAnchorPastPageBand(
             || drawing.anchorLayer.cellContainment === true
             || drawing.anchorLayer.verticalOwnership !== 'host'
             || drawing.orientation === 'upright-physical') continue;
-          const bottomPt = cell.contentBounds.yPt + block.offsetPt
-            + drawing.flowBounds.yPt - paragraph.flowBounds.yPt
+          // An overlay placed from the cell content top is measured from
+          // there, as it is painted (page-layers.ts).
+          const bottomPt = (drawing.anchorLayer.cellTopVertical
+            ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
+            : cell.contentBounds.yPt + block.offsetPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
             + drawing.flowBounds.heightPt;
           if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
         }

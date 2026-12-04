@@ -1451,3 +1451,81 @@ describe('word-layout-in-cell-reference-box against the retained cell geometry',
     expect(cases[1]!.topPt).toBeCloseTo(180, 3);
   });
 });
+
+describe('word-layout-in-cell-reference-box across pages', () => {
+  /** Every anchored overlay the paint plan holds: its page and painted top. */
+  const painted = (document: DocxDocumentModel) => {
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    return layout.pages.flatMap((page, pageIndex) => page.layers.paintOrder.flatMap((entry) => {
+      if (entry.kind !== 'drawing') return [];
+      const dyPt = entry.frames.reduce((sum, frame) => frame.kind === 'transform' ? sum + frame.transform.f : sum, 0);
+      return [{
+        pageIndex,
+        topPt: Math.round((dyPt + entry.node.flowBounds.yPt) * 1000) / 1000,
+        cellBox: entry.node.anchorLayer?.cellTopVertical === true,
+      }];
+    }));
+  };
+  /** The same anchor as a VML shape, which keeps the frames it had before
+   * the rule (the cell with the page band height). */
+  const asVml = (runs: DocParagraph['runs']) => runs.map((run) => {
+    const acquisition = (run as unknown as { __anchorAcquisition?: AnchorAcquisitionInput }).__anchorAcquisition;
+    return acquisition ? { ...run, __anchorAcquisition: { ...acquisition, vml: true } } as unknown as typeof run : run;
+  });
+  const lead = (lines: number) => Array.from({ length: lines }, () => paragraph([textRun('L')]));
+
+  it('admits a row by where its overlay is painted, whatever the cell vAlign', () => {
+    // Body 20-180pt. Two 20pt lines put the 100pt row at 60-160pt; its 20pt
+    // bottom-aligned overlay is painted at 140-160pt for every vAlign.
+    const document = (vAlign: string) => {
+      const result = model([paragraph([...alignedRuns('admit', 'bottom').runs, textRun('B')])], 160, 100, 'atLeast');
+      ((result.body[0] as unknown as DocTable).rows[0]!.cells[0] as unknown as { vAlign: string }).vAlign = vAlign;
+      result.body = [...lead(2) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    for (const vAlign of ['top', 'center', 'bottom']) {
+      expect(painted(document(vAlign)), vAlign).toEqual([{ pageIndex: 0, topPt: 140, cellBox: true }]);
+    }
+  });
+
+  it('keeps the frames of a split row for an overlay in the continued part of a paragraph', () => {
+    // Five 20pt lines leave 60pt of page 1 to the automatic row, whose
+    // paragraph of seven 16-character lines continues on page 2 with its
+    // anchor.
+    const document = (vml: boolean) => {
+      const { runs } = alignedRuns('continued', 'center');
+      const result = model([paragraph([
+        textRun('A'.repeat(16 * 4)), ...(vml ? asVml(runs) : runs), textRun('B'.repeat(16 * 3)),
+      ])]);
+      result.body = [...lead(5) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    const control = painted(document(true));
+    // Precondition: the anchor is on page 2, inside the page.
+    expect(control).toHaveLength(1);
+    expect(control[0]!.pageIndex).toBe(1);
+    expect(control[0]!.topPt).toBeGreaterThan(20);
+    expect(painted(document(false))).toEqual(control);
+  });
+
+  it('keeps the frames of a split row for an overlay in the final fragment of an at-least row', () => {
+    // A 100pt at-least row with a 5pt top margin after four lines: page 1
+    // holds three of its five lines, and the last anchors a bottom-aligned
+    // overlay in the fragment on page 2.
+    const document = (vml: boolean) => {
+      const { runs } = alignedRuns('final-fragment', 'bottom');
+      const result = model([
+        ...Array.from({ length: 4 }, () => paragraph([textRun('A')])),
+        paragraph([...(vml ? asVml(runs) : runs), textRun('B')]),
+      ], 160, 100, 'atLeast');
+      (result.body[0] as unknown as { cellMarginTop: number }).cellMarginTop = 5;
+      result.body = [...lead(4) as unknown as BodyElement[], ...result.body];
+      return result;
+    };
+    const control = painted(document(true));
+    expect(control).toHaveLength(1);
+    expect(control[0]!.pageIndex).toBe(1);
+    expect(control[0]!.cellBox).toBe(false);
+    expect(painted(document(false))).toEqual(control);
+  });
+});

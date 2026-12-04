@@ -255,6 +255,10 @@ export interface DrawingLayout extends LayoutNodeBase {
      * cell's vAlign and the paragraph spacing move. Its text box story, its
      * paint and its index entry all take that origin. */
     cellTopVertical?: true;
+    /** @internal Present with `cellTopVertical`: the translation to the
+     * place this overlay has without the cell box, which it takes in a row
+     * split across pages (paragraph.ts paragraphInSplitRow). */
+    splitRowTranslationPt?: PointPt;
     /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
      * only the block interval of the cell clip
      * (wordExactRowDrawingKeepsBlockIntervalOnly). */
@@ -1746,6 +1750,10 @@ export interface TableCellLayoutInput {
    * carried to page-dependent block reacquisition. Absent when 0; null when
    * the cell has no cell box. */
   readonly anchorCellContentHeightPt?: number | null;
+  /** @internal A cell of a fragment of a row split across pages
+   * (table-pagination.ts partialRow): its overlays keep the frames they had
+   * before `word-layout-in-cell-reference-box`. */
+  readonly splitRowFragment?: true;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
   readonly margins: Readonly<{
     topPt: number;

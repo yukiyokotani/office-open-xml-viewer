@@ -341,6 +341,7 @@ function buildMeasureState(
         floatParaSeq: 0,
         pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
         anchorCellMinimumHeightPt,
+        anchorCellSplitRow: false,
       }),
       acquireParagraph: (
         cellState,
@@ -405,6 +406,7 @@ function buildMeasureState(
             // `word-layout-in-cell-reference-box`
             anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt === undefined
               ? 0 : cellState.anchorCellMinimumHeightPt,
+            ...(cellState.anchorCellSplitRow ? { anchorCellSplitRow: true } : {}),
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
@@ -3745,6 +3747,7 @@ function reacquireBodyTableBlock(
       request.verticalCellMode,
     ),
     anchorCellMinimumHeightPt: request.anchorCellContentHeightPt === undefined ? 0 : request.anchorCellContentHeightPt,
+    anchorCellSplitRow: request.splitRowFragment === true,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,
