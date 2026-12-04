@@ -32,29 +32,34 @@ describe('copy without the async Clipboard API (#2472)', () => {
     await expect(controller().copy()).resolves.toEqual({ status: 'clipboard-unavailable' });
   });
 
-  it('copies through a temporary textarea and restores focus', () => {
-    const removed: unknown[] = [];
-    const area = {
-      value: '', style: { cssText: '' }, setAttribute: vi.fn(), focus: vi.fn(), select: vi.fn(),
-      remove: () => removed.push(area),
+  it('supplies the exact text to the copy event the command fires', () => {
+    let listener: ((event: unknown) => void) | null = null;
+    const data = new Map<string, string>();
+    const event = {
+      clipboardData: { setData: (type: string, value: string) => data.set(type, value) },
+      preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
     };
-    const active = { focus: vi.fn() };
-    let copiedText = '';
     const doc = {
-      body: { appendChild: vi.fn() },
-      activeElement: active,
-      getSelection: () => null,
-      createElement: () => area,
-      execCommand: vi.fn(() => { copiedText = area.value; return true; }),
+      addEventListener: (_: string, fn: (event: unknown) => void) => { listener = fn; },
+      removeEventListener: vi.fn(() => { listener = null; }),
+      execCommand: vi.fn(() => { listener?.(event); return true; }),
     } as unknown as Document;
-    expect(legacyDocumentCopy(doc, 'x\ty')).toBe(true);
-    expect(copiedText).toBe('x\ty');
-    expect(removed).toEqual([area]);
-    expect(active.focus).toHaveBeenCalled();
+    expect(legacyDocumentCopy(doc, 'x\ry\r\nz')).toBe(true);
+    expect(data.get('text/plain')).toBe('x\ry\r\nz');
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(listener).toBeNull();
+  });
+
+  it('reports failure when the command fires no copy event', () => {
+    const doc = {
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      execCommand: vi.fn(() => true),
+    } as unknown as Document;
+    expect(legacyDocumentCopy(doc, 'x')).toBe(false);
   });
 
   it('returns false without a document copy command', () => {
     expect(legacyDocumentCopy(undefined, 'x')).toBe(false);
-    expect(legacyDocumentCopy({ body: {} } as unknown as Document, 'x')).toBe(false);
+    expect(legacyDocumentCopy({} as unknown as Document, 'x')).toBe(false);
   });
 });

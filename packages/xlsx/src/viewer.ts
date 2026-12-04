@@ -2161,7 +2161,14 @@ class XlsxViewerEngine implements ZoomableViewer {
    */
   async copySelection(): Promise<XlsxCopyResult> {
     this.assertOpen();
-    if (this.previewCompletion) await this.previewCompletion;
+    if (this.previewCompletion) {
+      // Without the async Clipboard API the copy must run inside the key
+      // press's user activation, which a wait for the full sheet would
+      // outlast; the preview may also lack rows of the selection. Report it
+      // unavailable so the user can copy again once the sheet has loaded.
+      if (!this.hostWindow.navigator.clipboard) return { status: 'clipboard-unavailable' };
+      await this.previewCompletion;
+    }
     return this.copier.copy();
   }
 
