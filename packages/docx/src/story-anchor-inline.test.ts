@@ -662,6 +662,29 @@ describe('word-note-vml-host-paragraph formatting and story shape indexing', () 
     }
   });
 
+  it.each(['reference', 'shape'] as const)(
+    'keeps a margin-aligned footnote shape at its live position when the %s is deleted',
+    (deleted) => {
+      const rect = '<w:r><w:pict><v:rect style="position:absolute;margin-left:300pt;width:40pt;height:20pt;'
+        + 'mso-position-vertical:bottom;mso-position-vertical-relative:margin"/></w:pict></w:r>';
+      const reference = '<w:r><w:footnoteReference w:id="1"/></w:r>';
+      const deletion = (runs: string) => `<w:del w:id="9" w:author="a">${runs}</w:del>`;
+      const body = (references: string) => `<w:p><w:r><w:t>BODY</w:t></w:r>${references}</w:p>`;
+      try {
+        variant = { body: body(reference), storyRuns: rect, markup: true };
+        const live = bodyHostDrawingBoxes('footnote', 'inline');
+        expect(live).toHaveLength(1);
+
+        variant = deleted === 'reference'
+          ? { ...variant, body: body(deletion(reference)) }
+          : { ...variant, storyRuns: deletion(rect) };
+        expect(bodyHostDrawingBoxes('footnote', 'inline')).toEqual(live);
+      } finally {
+        variant = {};
+      }
+    },
+  );
+
   it('aligns a story shape in a text box table against the real page and the enclosing column', () => {
     const rect = (position: string) => '<w:r><w:pict><v:rect style="position:absolute;margin-left:300pt;margin-top:50pt;'
       + `width:40pt;height:20pt;${position}" fillcolor="black" stroked="f"><w10:wrap type="none"/></v:rect></w:pict></w:r>`;

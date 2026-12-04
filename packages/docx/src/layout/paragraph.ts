@@ -2670,6 +2670,8 @@ export interface ParagraphAcquisitionOptions {
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
   readonly storyAnchorMarginBottomPt?: number;
+  /** The same frame for markup-only note shapes carried by a body paragraph. */
+  readonly carriedNoteMarginBottomPt?: number;
   /** Effective enclosing fill, retained only for automatic text-color resolution. */
   readonly containerShading?: string | null;
   /** Layout-owned §17.3.1.7 edge selection for adjacent/sliced border boxes. */
@@ -5545,6 +5547,11 @@ interface AcquiredAnchorOccurrence {
   readonly hostRange: import('./types.js').TextRange;
 }
 
+function usesCarriedNoteMargin(input: AnchorAcquisitionInput | undefined): boolean {
+  return input?.storyPagePosition === true && input.vertical.relativeFrom === 'margin'
+    && (input.vertical.choice.kind === 'align' || input.vertical.choice.kind === 'percent');
+}
+
 function acquireAnchorOccurrence(
   occurrenceId: string,
   payloads: readonly Readonly<{ run: AnchoredPayloadRun; runIndex: number }>[],
@@ -5600,7 +5607,10 @@ function acquireAnchorOccurrence(
       );
   // WORD_STORY_VML_PAGE_POSITION: a page-positioned note shape aligns in the
   // margin frame above the page's notes.
-  const storyMarginBottomPt = storyPagePosition ? options.storyAnchorMarginBottomPt : undefined;
+  const storyMarginBottomPt = storyPagePosition
+    ? (usesCarriedNoteMargin(outer.run.anchorAcquisitionInput) ? options.carriedNoteMarginBottomPt : undefined)
+      ?? options.storyAnchorMarginBottomPt
+    : undefined;
   const baseFrames = storyMarginBottomPt !== undefined && anchorFrames?.margin
     ? {
         ...anchorFrames,
@@ -6854,6 +6864,7 @@ class ParagraphAnchorReflowNonConvergenceError extends LayoutInvariantError {
 interface AcquiredParagraphResult {
   readonly measured: MeasuredParagraph;
   readonly layout: ParagraphLayout;
+  readonly layoutWithCarriedNoteMarginBottom?: (marginBottomPt: number) => ParagraphLayout;
 }
 
 /** Project retained wrap exclusions onto the float-wrap geometry authority. */
@@ -7707,7 +7718,17 @@ export function acquireParagraphResult(
       carrier = Object.freeze(rest) as ParagraphAcquisitionInput;
       carrierParagraphs.set(paragraph, carrier);
     }
-    return withCarriedAnchors(acquireParagraphResult(carrier, options, continuation), paragraph, options);
+    const { carriedNoteMarginBottomPt, ...carrierOptions } = options;
+    const acquired = acquireParagraphResult(carrier, carrierOptions, continuation);
+    const placed = withCarriedAnchors(acquired, paragraph, options);
+    if (carriedNoteMarginBottomPt === undefined || !paragraph.carriedAnchorRuns.some((run) =>
+      anchoredPayloadRun(run) && usesCarriedNoteMargin(run.anchorAcquisitionInput))) return placed;
+    return Object.freeze({
+      ...placed,
+      layoutWithCarriedNoteMarginBottom: (marginBottomPt: number) => withCarriedAnchors(
+        acquired, paragraph, { ...options, carriedNoteMarginBottomPt: marginBottomPt },
+      ).layout,
+    });
   }
   if (options.environment.closingPairRootSource && !closingPairRootSourceEligible(options)) {
     options = { ...options, environment: { ...options.environment, closingPairRootSource: undefined } };
