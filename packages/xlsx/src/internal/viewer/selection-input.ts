@@ -29,8 +29,13 @@ import { rowResizeRanges, MAX_ROW_RESIZE_INTERVALS,
  *  `KeyC`) decides there, as the browser's own copy shortcut does, but not
  *  with Alt held: Windows reports AltGr as Ctrl+Alt, and those combinations
  *  type characters. */
-export function isCopyShortcutKey(e: Pick<KeyboardEvent, 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'altKey'>>): boolean {
-  if (e.key.toLowerCase() === 'c') return true;
+export function isCopyShortcutKey(
+  e: Pick<KeyboardEvent, 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'altKey' | 'shiftKey'>>,
+): boolean {
+  if (e.key === 'c') return true;
+  // Shift-modified forms stay the browser's (Ctrl+Shift+C inspects).
+  if (e.shiftKey) return false;
+  if (e.key === 'C') return true;
   return !e.altKey && e.code === 'KeyC' && /^\p{L}$/u.test(e.key) && !/\p{Script=Latin}/u.test(e.key);
 }
 

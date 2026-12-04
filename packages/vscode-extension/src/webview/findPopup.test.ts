@@ -101,6 +101,12 @@ describe('VS Code find popup', () => {
     expect(elements.root.hidden).toBe(staysHidden);
   });
 
+  it('leaves a non-Latin Ctrl+Shift+F to workspace search', () => {
+    const { elements, keyTarget } = setup();
+    keyTarget.dispatch('keydown', key('А', { ctrlKey: true, shiftKey: true, code: 'KeyF' }));
+    expect(elements.root.hidden).toBe(true);
+  });
+
   it('does not open on a non-Latin Ctrl+F during IME composition', () => {
     const { elements, keyTarget } = setup();
     keyTarget.dispatch('keydown', key('а', { ctrlKey: true, code: 'KeyF', isComposing: true }));
