@@ -488,6 +488,40 @@ describe('body tables under headers and footers taller than the body area', () =
     expect(bodyTops(pages).at(-1)).toEqual([['p', 90]]);
   });
 
+  // One logical row per empty-band page, whatever else would fit with it.
+  const rowTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) =>
+    node.kind === 'paragraph' ? [textOf(node)] : node.kind !== 'table' ? [] : node.rows.map((placed) =>
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''))));
+
+  it('does not place a zero-height exact row on the page of the row before it', () => {
+    const zero = { ...row('z', false, false), rowHeight: 0, rowHeightRule: 'exact' };
+    const pages = pagesOf([tableOf([row('r1', false, false), zero, row('r2', false, false)]), paragraph('p')], 8, 8);
+    expect(rowTexts(pages)).toEqual([['r1'], ['z'], ['r2'], ['p']]);
+  });
+
+  it('ends a row continued onto an empty-band page with that row', () => {
+    // titlePage: page 1 has a one-line footer and a 100pt band; every later
+    // page has a 25-line footer and an empty interval at the top margin. A
+    // 16-line row puts its first 10 lines on page 1 and the other 6 on page 2.
+    const long = { ...row('', false, false), cells: [{ ...cell(''), content: Array.from({ length: 16 }, (_, index) => paragraph(`l${index + 1}`)) }] };
+    const model: DocxDocumentModel = {
+      body: [tableOf([long, row('a', false, false), row('b', false, false)]), paragraph('p')],
+      section: { ...section, titlePage: true },
+      headers: { default: null, first: null, even: null },
+      footers: {
+        default: { body: Array.from({ length: 25 }, (_, index) => paragraph(`f${index + 1}`)) },
+        first: { body: [paragraph('first')] },
+        even: null,
+      },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `l${from + index}`).join('');
+    expect(rowTexts(pages)).toEqual([[lines(1, 10)], [lines(11, 16)], ['a'], ['b'], ['p']]);
+  });
+
   // A positive interval keeps the ordinary clipped pagination, however
   // small: only an exactly empty interval takes the policy above. There the
   // row is clipped to the 0.00001pt band and its 10pt hidden overflow

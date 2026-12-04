@@ -2232,16 +2232,16 @@ function measureAdjacentGroupAt(
 }
 
 /** An ordinary in-flow body table in an empty body interval: a header or
- * footer covering the body area leaves no extent on this page and none on a
- * fresh one (#2443, TableFragmentContext.emptyBodyBand). */
+ * footer covers the body area of this page, so its reserved interval has
+ * exactly zero extent (#2443, TableFragmentContext.emptyBodyBand). A positive
+ * extent, however small, keeps the ordinary clipped pagination. The fresh
+ * page is not consulted: its reserve may not be measured yet in this reserve
+ * pass, and the next page decides for itself when the table reaches it. */
 function inEmptyBodyBand(request: Readonly<{
   availableBlockExtentPt: number;
-  freshPageBlockExtentPt: number;
+  emptyBodyInterval?: true;
 }>): boolean {
-  // Exactly empty (reservedBodyInterval clamps a covered interval to zero
-  // extent); a positive extent within layout tolerance keeps the ordinary
-  // clipped pagination.
-  return request.availableBlockExtentPt <= 0 && request.freshPageBlockExtentPt <= 0;
+  return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
 }
 
 function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
@@ -2255,7 +2255,7 @@ function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyB
  * interval never has. */
 function startsFreshRegionInEmptyBodyBand(request: Readonly<{
   availableBlockExtentPt: number;
-  freshPageBlockExtentPt: number;
+  emptyBodyInterval?: true;
   pageHasContent?: boolean;
 }>): boolean {
   return request.pageHasContent === true && inEmptyBodyBand(request);

@@ -4665,6 +4665,10 @@ function* paginateBodyPassSteps(
             availableBlockExtentPt,
             freshPageBlockExtentPt: freshPageExtent(state),
             pageHasContent: state.flow.pageHasContent,
+            // The page's own interval, not the fresh page's: a later page's
+            // reserve may not be measured yet in this reserve pass.
+            ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+              ? { emptyBodyInterval: true as const } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(cursor ? { cursor } : {}),

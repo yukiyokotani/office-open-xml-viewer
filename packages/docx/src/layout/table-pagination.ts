@@ -183,8 +183,8 @@ export interface TableFragmentContext {
   /** Initial ordinary body fragment only; never inherited by nested tables. */
   readonly paragraphAnchorReferenceDeltaPt?: number;
   /** An ordinary in-flow body table fragment in an empty body interval: a
-   * header or footer covering the body area leaves no extent on this page
-   * or a fresh one (reservedBodyInterval). Set by body-table-measurement.ts
+   * header or footer covering the body area leaves this page exactly zero
+   * extent (reservedBodyInterval). Set by body-table-measurement.ts
    * only; never inherited by nested tables, which are laid out whole inside
    * the row (takeTableFragment). Library policy (#2443): see
    * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
@@ -2489,22 +2489,20 @@ export function takeTableFragment(
 
 /**
  * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy (#2443): an empty
- * body interval holds one row per page, placed whole at the interval start.
- * The fragment is selected against a band of that row's own extent (its
- * pagination height plus the table's border and spacing overhead), so the
- * row and every table nested in it are laid out whole, as on a page with
- * room, and the following row does not fit. A row continued from an earlier
- * page with a band is given its whole row's extent, so content of the next
- * row may share that page.
+ * body interval holds one logical row per page, placed whole at the interval
+ * start. The pass stops after one source row (takeTableFragmentPass); the
+ * band it selects against only has to hold that row whole, the rest of a
+ * continued row included, so it is the retained table's own extent plus the
+ * row's: no page band, read in constant time. The row and every table nested
+ * in it are then laid out whole, as on a page with room.
  */
 function emptyBodyBandRowContext(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentContext {
-  const rowsPt = source.layout.rows.reduce((sum, row) => sum + Math.max(0, row.heightPt), 0);
-  const overheadPt = Math.max(0, source.layout.flowBounds.heightPt - rowsPt);
-  const bandPt = paginationRowHeight(source, cursor.rowIndex) + overheadPt;
+  const bandPt = Math.max(0, source.layout.flowBounds.heightPt, source.layout.advancePt)
+    + paginationRowHeight(source, cursor.rowIndex);
   const bounds = Object.freeze({ ...context.placement.availableBounds, heightPt: bandPt });
   return Object.freeze({
     ...context,
@@ -2756,6 +2754,10 @@ function takeTableFragmentPass(
       : retainedRemainderFitsWithin(source, cursor.rowIndex, availablePt + EPSILON_PT));
   let followsCompletedPartialRow = false;
   while (rowIndex < source.input.rows.length) {
+    // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP (#2443): one logical row per
+    // empty-band fragment, whatever the band would still admit (a completed
+    // continuation, a zero-height row); the next row starts the next page.
+    if (context.emptyBodyBand === true && selected.some((item) => item.ownership === 'source')) break;
     const ownership: TableFragmentOwnership = 'source';
     const rowCursor = rowIndex === cursor.rowIndex
       ? cursor
