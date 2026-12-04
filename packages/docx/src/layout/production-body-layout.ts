@@ -308,7 +308,7 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell, verticalMode) => ({
+      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null) => ({
         ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
@@ -318,6 +318,8 @@ function buildMeasureState(
         floats: [],
         floatParaSeq: 0,
         pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
+        anchorCellMinimumHeightPt,
+        anchorCellSplitRow: false,
       }),
       acquireParagraph: (
         cellState,
@@ -379,6 +381,10 @@ function buildMeasureState(
               widthPt: paragraphWidthPt,
               heightPt: cellState.pageH,
             },
+            // `word-layout-in-cell-reference-box`
+            anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt === undefined
+              ? 0 : cellState.anchorCellMinimumHeightPt,
+            ...(cellState.anchorCellSplitRow ? { anchorCellSplitRow: true } : {}),
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
@@ -678,6 +684,9 @@ function acquireBodyParagraphAtLocation(
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
+      ...(environment.showTrackedChanges && paragraph.carriedAnchorRuns?.length
+        ? { carriedNoteMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
+        : {}),
       acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
       // Body paragraphs are acquired at their page position.
       hostFlowPageTranslationPt: BODY_HOST_FLOW_PAGE_TRANSLATION,
@@ -755,10 +764,10 @@ interface BodyStoryAcquisitionContext {
  */
 function textBoxStoryHostOptions(
   state: Pick<BodyAcquisitionState, 'textBoxStoryHostFrames'>,
-  inStoryPt: Readonly<{ xPt: number; yPt: number }> | undefined,
+  inStoryPt: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }> | undefined,
 ): Readonly<{
   hostPageFrames?: StoryPageFrames | null;
-  hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
 }> {
   const chain = state.textBoxStoryHostFrames;
   if (chain === undefined) return {};
@@ -768,6 +777,9 @@ function textBoxStoryHostOptions(
     hostFlowPageTranslationPt: Object.freeze({
       xPt: inStoryPt.xPt + chain.flowPt.xPt,
       yPt: inStoryPt.yPt + chain.flowPt.yPt,
+      ...(inStoryPt.cellContentTopPt === undefined ? {} : {
+        cellContentTopPt: inStoryPt.cellContentTopPt + chain.flowPt.yPt,
+      }),
     }),
   };
 }
@@ -1949,6 +1961,9 @@ function measureBodyParagraphEntry(
   const collisionEntries = ownedParagraphAnchorCollisions(layout);
   return Object.freeze({
     layout,
+    ...(acquired.layoutWithCarriedNoteMarginBottom
+      ? { layoutWithCarriedNoteMarginBottom: acquired.layoutWithCarriedNoteMarginBottom }
+      : {}),
     blockExtentPt: layout.advancePt,
     fragmentation: measured.markOnly
       ? Object.freeze({ kind: 'indivisible' as const })
@@ -3276,6 +3291,8 @@ function reacquireBodyTableBlock(
       sourceCellChainFlowsHorizontally(sourceStore, request.acquired.source),
       request.verticalCellMode,
     ),
+    anchorCellMinimumHeightPt: request.anchorCellContentHeightPt === undefined ? 0 : request.anchorCellContentHeightPt,
+    anchorCellSplitRow: request.splitRowFragment === true,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,

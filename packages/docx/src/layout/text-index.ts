@@ -456,7 +456,11 @@ function visitDrawing(
     }));
   }
   for (const textBox of textBoxes) {
-    visitTextBox(textBox, ownedProjection, context, promoted ? drawingProjection.clips : storyAnchorClips);
+    // Story anchors bypass the host paragraph clip and keep the entry's
+    // story anchor clip, applied before the drawing's own transforms as
+    // paint applies it (paint/canvas-text.ts paintDrawingWithOwnedTextBoxes).
+    visitTextBox(textBox, ownedProjection, context, promoted
+      ? withClip(drawingProjection, promoted.storyAnchorClip).clips : storyAnchorClips);
   }
 }
 

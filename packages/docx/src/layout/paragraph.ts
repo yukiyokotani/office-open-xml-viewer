@@ -40,7 +40,7 @@ import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
-import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
+import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
 import {
   autoContrastColor,
   canvasFontString,
@@ -177,6 +177,7 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
+  wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
@@ -2644,10 +2645,21 @@ export interface ParagraphAcquisitionOptions {
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   /** Present only while acquiring a paragraph hosted by a table cell. */
   readonly anchorCellBounds?: LayoutRect;
+  /** The authored content height of that cell (0 when it has none): the
+   * height of the cell box a horizontal-section layoutInCell anchor aligns
+   * in before the anchor grows it to its own extent
+   * (`word-layout-in-cell-reference-box`). Null when the cell has no cell
+   * box (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
+  readonly anchorCellContentHeightPt?: number | null;
+  /** The cell is a fragment of a row split across pages: an overlay keeps
+   * the frames it had before `word-layout-in-cell-reference-box`. */
+  readonly anchorCellSplitRow?: boolean;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
   readonly storyAnchorMarginBottomPt?: number;
+  /** The same frame for markup-only note shapes carried by a body paragraph. */
+  readonly carriedNoteMarginBottomPt?: number;
   /** Effective enclosing fill, retained only for automatic text-color resolution. */
   readonly containerShading?: string | null;
   /** Layout-owned §17.3.1.7 edge selection for adjacent/sliced border boxes. */
@@ -2674,8 +2686,11 @@ export interface ParagraphAcquisitionOptions {
    * header, footer or note story given one. Absent (a table cell, whose page
    * position only pagination knows) the page frames of its drawings' text box
    * stories are unknown. Page-owned drawing axes never receive it.
+   * `cellContentTopPt` is the block translation of a table cell's content
+   * top, which an overlay placed from it receives instead of `yPt`
+   * (DrawingLayout.anchorLayer.cellTopVertical).
    */
-  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -5388,6 +5403,11 @@ interface AcquiredAnchorOccurrence {
   readonly hostRange: import('./types.js').TextRange;
 }
 
+function usesCarriedNoteMargin(input: AnchorAcquisitionInput | undefined): boolean {
+  return input?.storyPagePosition === true && input.vertical.relativeFrom === 'margin'
+    && (input.vertical.choice.kind === 'align' || input.vertical.choice.kind === 'percent');
+}
+
 function acquireAnchorOccurrence(
   occurrenceId: string,
   payloads: readonly Readonly<{ run: AnchoredPayloadRun; runIndex: number }>[],
@@ -5443,7 +5463,10 @@ function acquireAnchorOccurrence(
       );
   // WORD_STORY_VML_PAGE_POSITION: a page-positioned note shape aligns in the
   // margin frame above the page's notes.
-  const storyMarginBottomPt = storyPagePosition ? options.storyAnchorMarginBottomPt : undefined;
+  const storyMarginBottomPt = storyPagePosition
+    ? (usesCarriedNoteMargin(outer.run.anchorAcquisitionInput) ? options.carriedNoteMarginBottomPt : undefined)
+      ?? options.storyAnchorMarginBottomPt
+    : undefined;
   const baseFrames = storyMarginBottomPt !== undefined && anchorFrames?.margin
     ? {
         ...anchorFrames,
@@ -5528,10 +5551,64 @@ function acquireAnchorOccurrence(
         pageParity: baseFrames?.pageParity ?? null,
         pageBandDistances: baseFrames?.pageBandDistances ?? null,
       };
-  const acquiredResult = resolveAnchorFrame({
+  // `word-layout-in-cell-reference-box`: in a horizontal section the page and
+  // margin references of a layoutInCell object are the cell box, as tall as
+  // the cell's authored content height grown to the object's own extent. The
+  // object size keeps resolving against the frames the box replaces
+  // (sizeFrames), so a size relative to the page or margin is not resolved
+  // again against a box it has itself grown. The page band insets of `inside`
+  // and `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
+  // A VML shape (allowincell) is not the measured DrawingML layoutInCell
+  // and keeps the frames it had before the rule.
+  const objectSize = layoutInCellFrame && !coordinateSpace && options.anchorCellContentHeightPt !== null
+    && outer.run.anchorAcquisitionInput.vml !== true
+    ? resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames) : null;
+  let cellFrames: AnchorReferenceFramesInput | null = null;
+  if (layoutInCellFrame && objectSize) {
+    const effects = outer.run.anchorAcquisitionInput.parentEffectExtent;
+    const cellBox = {
+      ...layoutInCellFrame,
+      heightPt: wordLayoutInCellReferenceHeightPt(
+        options.anchorCellContentHeightPt ?? 0,
+        objectSize.heightPt
+          + (effects.topStatus === 'valid' ? effects.topPt ?? 0 : 0)
+          + (effects.bottomStatus === 'valid' ? effects.bottomPt ?? 0 : 0),
+      ),
+    };
+    cellFrames = {
+      ...referenceFrames,
+      page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
+      margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+      pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
+    };
+  }
+  let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: referenceFrames,
+    frames: cellFrames ?? referenceFrames,
+    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  // An overlay aligned in the cell box (cellTopVerticalAt below) is stated
+  // from the content top and authored height of a whole cell. A fragment of
+  // a row split across pages has neither, so there the overlay keeps the
+  // frames it had before the rule: directly when the cell is known to be
+  // such a fragment, otherwise through the translation retained for
+  // paragraphInSplitRow.
+  let splitRowTranslationPt: PointPt | undefined;
+  if (cellFrames && acquiredResult.status === 'resolved'
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame)
+    && !wordLayoutInCellOwnsRowContainment(behavior.allowOverlap === true, acquiredResult.geometry.wrap.kind)) {
+    const unboxed = resolveAnchorFrame({ acquisition: outer.run.anchorAcquisitionInput, frames: referenceFrames });
+    if (options.anchorCellSplitRow) {
+      acquiredResult = unboxed;
+      cellFrames = null;
+    } else if (unboxed.status === 'resolved') {
+      splitRowTranslationPt = {
+        xPt: unboxed.geometry.objectFrame.xPt - acquiredResult.geometry.objectFrame.xPt,
+        yPt: unboxed.geometry.objectFrame.yPt - acquiredResult.geometry.objectFrame.yPt,
+      };
+    }
+  }
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
   }
@@ -5575,6 +5652,17 @@ function acquireAnchorOccurrence(
   }
   const allowOverlap = behavior.allowOverlap;
   const layoutInCell = behavior.layoutInCell;
+  type ResolvedAnchor = Extract<AnchorFrameResult, { status: 'resolved' }>;
+  const containsInCellAt = (placed: ResolvedAnchor): boolean => layoutInCell
+    && options.anchorCellBounds !== undefined
+    && wordLayoutInCellOwnsRowContainment(allowOverlap, placed.geometry.wrap.kind);
+  // `word-layout-in-cell-reference-box`: an overlay aligned in the cell box
+  // states its block coordinate from the cell content top. A drawing the row
+  // contains, or one that wraps text, stays with its paragraph.
+  const cellBoxVertical = cellFrames !== null
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame);
+  const cellTopVerticalAt = (placed: ResolvedAnchor): boolean => cellBoxVertical && !containsInCellAt(placed);
   // The outer drawing's final placement. With `storyPageFrames` its text box
   // story's page-placed content (positioned tables of its tables) resolves
   // against those page frames (stated in the box's frame), so the placement
@@ -5743,10 +5831,15 @@ function acquireAnchorOccurrence(
       vertical: anchorAxisOwnership(placed.effectiveResult, 'vertical', inCell) === 'host',
     };
     if ((follows.horizontal || follows.vertical) && !hostFlow) return null;
+    // An overlay placed from the cell content top is painted and indexed
+    // from there (page-layers.ts), so its story's page frames come back
+    // through that origin, not through the paragraph's.
+    const fromCellTop = cellTopVerticalAt(placed.effectiveResult);
+    if (follows.vertical && fromCellTop && hostFlow!.cellContentTopPt === undefined) return null;
     const toPage = composeAffine(
       translationAffine(
         follows.horizontal ? hostFlow!.xPt : 0,
-        follows.vertical ? hostFlow!.yPt : 0,
+        follows.vertical ? fromCellTop ? hostFlow!.cellContentTopPt! : hostFlow!.yPt : 0,
       ),
       composeAffine(
         placed.uprightTransform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
@@ -5834,6 +5927,7 @@ function acquireAnchorOccurrence(
       }
     }
   }
+  const containsInCell = containsInCellAt(effectiveResult);
   const drawing: DrawingLayout = {
     kind: 'drawing',
     id: `${options.id}:anchor-drawing:${occurrenceId}`,
@@ -5867,14 +5961,15 @@ function acquireAnchorOccurrence(
       ...(behavior.layoutInCell && options.anchorCellBounds
         ? { layoutInCell: true as const }
         : {}),
-      ...(behavior.layoutInCell
-        && wordLayoutInCellOwnsRowContainment(
-          behavior.allowOverlap,
-          effectiveResult.geometry.wrap.kind,
-        )
-        && options.anchorCellBounds
-        ? { cellContainment: true as const }
-        : {}),
+      ...(containsInCell ? { cellContainment: true as const } : {}),
+      ...(cellTopVerticalAt(effectiveResult) ? {
+        cellTopVertical: true as const,
+        ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
+      } : {}),
+      ...(options.anchorCellBounds && wordExactRowDrawingKeepsBlockIntervalOnly({
+        layoutInCell: behavior.layoutInCell,
+        drawingMlGroupMember: outer.run.anchorAcquisitionInput.group !== null,
+      }) ? { exactRowBlockClip: true as const } : {}),
       ...(outer.run.anchorAcquisitionInput.storyPagePosition === true
         ? { storyPagePosition: true as const } : {}),
     },
@@ -6654,6 +6749,7 @@ class ParagraphAnchorReflowNonConvergenceError extends LayoutInvariantError {
 interface AcquiredParagraphResult {
   readonly measured: MeasuredParagraph;
   readonly layout: ParagraphLayout;
+  readonly layoutWithCarriedNoteMarginBottom?: (marginBottomPt: number) => ParagraphLayout;
 }
 
 /** Project retained wrap exclusions onto the float-wrap geometry authority. */
@@ -7232,11 +7328,15 @@ function paragraphAcquisitionKey(
         : null,
     ] : null,
     lineOnly || !hasAnchoredPayload ? null : JSON.stringify(options.anchorCellBounds ?? null),
+    lineOnly || options.anchorCellBounds === undefined ? null
+      : options.anchorCellContentHeightPt === null ? 'none' : options.anchorCellContentHeightPt ?? 0,
+    lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
       ? null
-      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt],
+      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
+        options.hostFlowPageTranslationPt.cellContentTopPt ?? null],
     lineOnly || !hasCompleteTextBox || options.hostPageFrames === undefined
       ? null
       : JSON.stringify(options.hostPageFrames),
@@ -7471,7 +7571,17 @@ export function acquireParagraphResult(
       carrier = Object.freeze(rest) as ParagraphAcquisitionInput;
       carrierParagraphs.set(paragraph, carrier);
     }
-    return withCarriedAnchors(acquireParagraphResult(carrier, options, continuation), paragraph, options);
+    const { carriedNoteMarginBottomPt, ...carrierOptions } = options;
+    const acquired = acquireParagraphResult(carrier, carrierOptions, continuation);
+    const placed = withCarriedAnchors(acquired, paragraph, options);
+    if (carriedNoteMarginBottomPt === undefined || !paragraph.carriedAnchorRuns.some((run) =>
+      anchoredPayloadRun(run) && usesCarriedNoteMargin(run.anchorAcquisitionInput))) return placed;
+    return Object.freeze({
+      ...placed,
+      layoutWithCarriedNoteMarginBottom: (marginBottomPt: number) => withCarriedAnchors(
+        acquired, paragraph, { ...options, carriedNoteMarginBottomPt: marginBottomPt },
+      ).layout,
+    });
   }
   if (options.environment.closingPairRootSource && !closingPairRootSourceEligible(options)) {
     options = { ...options, environment: { ...options.environment, closingPairRootSource: undefined } };
@@ -8541,6 +8651,32 @@ function sliceParagraphDecoration(
     }];
   });
   return { box, borders };
+}
+
+const CELL_BOX_VERTICAL_FRAMES: ReadonlySet<string> = new Set(['page', 'margin', 'topMargin', 'bottomMargin']);
+
+/** A cell paragraph in a fragment of a row split across pages: each overlay
+ * aligned in the cell box (`word-layout-in-cell-reference-box`) returns to
+ * the place it has without the box and travels with the paragraph again. The
+ * same paragraph when it holds none. */
+export function paragraphInSplitRow(paragraph: ParagraphLayout): ParagraphLayout {
+  if (!paragraph.drawings.some((drawing) => drawing.anchorLayer?.splitRowTranslationPt)) return paragraph;
+  const moved = new Map<string, PointPt>();
+  const drawings = paragraph.drawings.map((drawing) => {
+    const delta = drawing.anchorLayer?.splitRowTranslationPt;
+    if (!delta) return drawing;
+    for (const id of [drawing.id.replace(':drawing:', ':textbox:'), ...(drawing.textBoxIds ?? [])]) moved.set(id, delta);
+    const { cellTopVertical: _cellTopVertical, splitRowTranslationPt: _translation, ...anchorLayer } = drawing.anchorLayer!;
+    return Object.freeze({ ...translateDrawing(drawing, delta), anchorLayer: Object.freeze(anchorLayer) });
+  });
+  return Object.freeze({
+    ...paragraph,
+    drawings: Object.freeze(drawings),
+    textBoxes: Object.freeze(paragraph.textBoxes.map((textBox) => {
+      const delta = moved.get(textBox.id);
+      return delta ? translateTextBox(textBox, delta) : textBox;
+    })),
+  });
 }
 
 /** Produces a continuation without reacquiring text or touching a measurer. */

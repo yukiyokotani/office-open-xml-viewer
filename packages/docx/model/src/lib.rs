@@ -1153,6 +1153,11 @@ pub struct SectionNoteNumberingWire {
     /// the document-wide position ([MS-OI29500] §2.1.309).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footnote_position: Option<String>,
+    /// [MS-DOCX] `w15:footnoteColumns` of the section: its `w:val`, or an
+    /// empty string when the element carries none. Any value but 0 (§2.5.1.8:
+    /// automatic) keeps a section out of WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_columns: Option<String>,
 }
 
 /** Parser-private section placement facts. This wire is deliberately emitted
@@ -2268,6 +2273,12 @@ pub struct AnchorAcquisitionWire {
     pub wrap: AnchorWrapWire,
     pub behavior: AnchorBehaviorWire,
     pub group: Option<AnchorGroupWire>,
+    /// The anchor is a VML shape (ECMA-376 Part 4 §19.1), not a DrawingML
+    /// `wp:anchor`: its `layout_in_cell` is `o:allowincell`, which
+    /// word-layout-in-cell-reference-box does not cover. Serialized only
+    /// when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vml: bool,
     /// word-story-vml-page-position: a text-box story's text- or
     /// line-relative wrapping VML shape stays at or below the page's top
     /// margin. Serialized only when set.

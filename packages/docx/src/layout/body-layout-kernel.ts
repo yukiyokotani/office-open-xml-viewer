@@ -121,6 +121,8 @@ export interface BodyTableAcquisitionInput {
 
 export interface AcquiredParagraphBlock {
   readonly layout: ParagraphLayout;
+  /** Reacquire only carried drawings when their paragraph adds a note reserve. */
+  readonly layoutWithCarriedNoteMarginBottom?: (marginBottomPt: number) => ParagraphLayout;
   readonly blockExtentPt: number;
   readonly fragmentation: ParagraphFragmentation;
   readonly uniformRubyAdvancePt?: number;

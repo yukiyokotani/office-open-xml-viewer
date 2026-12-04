@@ -380,7 +380,7 @@ export const WORD_CELL_CONTENT_CLIP = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.4 defines no clipping of cell content; an exact line (§17.3.1.33) or a run position (§17.3.2.24) can push an inline object past the cell. Windows Word 16.0.20625 controls (compatibility modes omitted, 12, 14 and 15; 40x30pt DrawingML pictures raised 5pt or lowered 10/15pt in exact 24pt lines; table borders none, 0.5pt and 3pt; cell margins 0 or 10pt top/bottom, table-level and tcMar; paragraph spacing 12pt before/after; atLeast 100pt rows with vAlign top/center/bottom; one, three and wrapped exact lines; a short cell beside a taller one; vertically merged, gridSpan and cell-spacing cells; exact 30/48pt rows; a row split across pages; a table in the header and in a text box; tbRl and bidiVisual cells) clip the paragraphs of each cell to one box: horizontally the cell from its left rule to its right edge (left and right margins included; a 300pt picture in a 144pt cell is cut at the cell edge, on the trailing side in a bidiVisual table too), vertically from below the top rule and top margin to above the bottom margin (paragraph spacing and vAlign slack included). The box is the cell, not the line: a picture overlapping a neighbouring line inside the cell is drawn whole, and one crossing the cell edge is cut there whichever line holds it. The same box clips text, DrawingML pictures (a 60pt picture in a 24pt line), WPS shapes, a merged cell over its whole span, a row fragment at its page top, and an exact row (to the row box). VML pictures are not clipped and overlap the table rules; floating wrapNone pictures (layoutInCell on or off) are not clipped; a nested table wider than its cell is painted whole, its own cells clipping their content. Library scope: the left edge is the cell grid edge, because this layout paints a cell rule centred on that edge rather than inside the cell; an exact row keeps its established vertical clip (word-exact-row-vertical-clip-only) and gains the horizontal cell edges; rotated cells clip all their content to the cell (exact rows to the row height within the cell edges); paint widens the clip to whole device pixels so content flush with the cell edge is not faded by a second fractional edge; hit testing, comment and find highlights and the text layer honour the same clip; VML shapes, VML text boxes and picture bullets were not measured and follow the clip (only VML pictures escape).',
+  description: 'ECMA-376 §17.4 defines no clipping of cell content; an exact line (§17.3.1.33) or a run position (§17.3.2.24) can push an inline object past the cell. Windows Word 16.0.20625 controls (compatibility modes omitted, 12, 14 and 15; 40x30pt DrawingML pictures raised 5pt or lowered 10/15pt in exact 24pt lines; table borders none, 0.5pt and 3pt; cell margins 0 or 10pt top/bottom, table-level and tcMar; paragraph spacing 12pt before/after; atLeast 100pt rows with vAlign top/center/bottom; one, three and wrapped exact lines; a short cell beside a taller one; vertically merged, gridSpan and cell-spacing cells; exact 30/48pt rows; a row split across pages; a table in the header and in a text box; tbRl and bidiVisual cells) clip the paragraphs of each cell to one box: horizontally the cell from its left rule to its right edge (left and right margins included; a 300pt picture in a 144pt cell is cut at the cell edge, on the trailing side in a bidiVisual table too), vertically from below the top rule and top margin to above the bottom margin (paragraph spacing and vAlign slack included). The box is the cell, not the line: a picture overlapping a neighbouring line inside the cell is drawn whole, and one crossing the cell edge is cut there whichever line holds it. The same box clips text, DrawingML pictures (a 60pt picture in a 24pt line), WPS shapes, a merged cell over its whole span, a row fragment at its page top, and an exact row (to the row box). VML pictures are not clipped and overlap the table rules; floating wrapNone pictures (layoutInCell on or off) are not clipped; a nested table wider than its cell is painted whole, its own cells clipping their content. Library scope: the left edge is the cell grid edge, because this layout paints a cell rule centred on that edge rather than inside the cell; an exact row keeps its established clip (word-exact-row-vertical-clip-only: the exact row interval, bounded horizontally by the containing flow band widened to the cell, wordExactRowVerticalClipBounds), under which its nested tables and every other drawing still paint; its paragraphs gain the horizontal cell edges for text and inline content, and a layoutInCell member of a DrawingML wp:anchor group takes only the vertical interval of that clip (wordExactRowDrawingKeepsBlockIntervalOnly, wordExactRowLayoutInCellDrawingClipBounds, applied in the page paint plan, page-layers.ts, which paints every anchored drawing of a body, header, footer or note table and which the element index follows; the story anchors of its text boxes keep the whole clip; a table in a text box story is painted directly and holds no such drawing, its anchors being inline, word-story-anchor-inline, or page-positioned, word-story-vml-page-position; Windows and Mac Word 16 PDFs of the docx-048 specimen, section B: a page-wide behindDoc layoutInCell group in an exact row runs past the cell right edge to the page edge; the row interval was not tested, the band fills it exactly; a single DrawingML picture or shape anchor, VML shapes, whose allowincell defaults to true, and anchors without layoutInCell were not measured and keep the clip); rotated cells clip all their content to the cell (exact rows to the row height within the cell edges); paint widens the clip to whole device pixels so content flush with the cell edge is not faded by a second fractional edge; hit testing, comment and find highlights and the text layer honour the same clip; VML shapes, VML text boxes and picture bullets were not measured and follow the clip (only VML pictures escape).',
 });
 
 /** WORD_CELL_CONTENT_CLIP: the box clipping a cell's paragraphs. `cell` is the
@@ -409,6 +409,36 @@ export function wordCellContentClipBounds(input: Readonly<{
     heightPt: Math.max(0, cell.heightPt - input.topInsetPt - input.bottomInsetPt),
   });
 }
+
+/** WORD_CELL_CONTENT_CLIP: the clip of a layoutInCell floating drawing
+ * anchored in an exact-row cell (page-layers.ts): the block interval of the
+ * exact clip only, unbounded horizontally (Word draws a layoutInCell band past
+ * the cell edges). Inline content and other anchors keep the whole exact clip. */
+export function wordExactRowLayoutInCellDrawingClipBounds(exactClip: LayoutRect): LayoutRect {
+  void WORD_CELL_CONTENT_CLIP;
+  return Object.freeze({
+    xPt: -UNBOUNDED_CLIP_HALF_WIDTH_PT,
+    yPt: exactClip.yPt,
+    widthPt: 2 * UNBOUNDED_CLIP_HALF_WIDTH_PT,
+    heightPt: exactClip.heightPt,
+  });
+}
+
+/** WORD_CELL_CONTENT_CLIP: the one measured class that takes
+ * {@link wordExactRowLayoutInCellDrawingClipBounds}: a layoutInCell member of
+ * a DrawingML group anchored by wp:anchor (docx-048 B). A single DrawingML
+ * picture or shape and every VML shape (whose allowincell defaults to true)
+ * were not measured and keep the whole exact clip. */
+export function wordExactRowDrawingKeepsBlockIntervalOnly(input: Readonly<{
+  layoutInCell: boolean;
+  drawingMlGroupMember: boolean;
+}>): boolean {
+  void WORD_CELL_CONTENT_CLIP;
+  return input.layoutInCell && input.drawingMlGroupMember;
+}
+
+/** Half-width of a clip rectangle that bounds the block axis only. */
+const UNBOUNDED_CLIP_HALF_WIDTH_PT = 1e6;
 
 /** WORD_CELL_CONTENT_CLIP: a VML inline picture (an image run without
  * DrawingML provenance) is painted outside the cell clip. */

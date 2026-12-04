@@ -21,7 +21,7 @@ import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-polic
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import type { StoryPageFrames } from './story-page-frames.js';
-import { sliceParagraphLayout } from './paragraph.js';
+import { paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
 import {
   continuesMergeFromAbove,
   laidOutTableTracks,
@@ -132,6 +132,10 @@ export interface PageDependentTableBlockRequest {
   readonly page: TableFragmentPageContext;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
+  /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
+  readonly anchorCellContentHeightPt?: number | null;
+  /** The cell's TableCellLayoutInput.splitRowFragment. */
+  readonly splitRowFragment?: true;
   /** Anchor-local point-space exclusions used by final-frame nested floats. */
   readonly floatingTableExclusions?: readonly Readonly<{
     xPt: number;
@@ -143,7 +147,7 @@ export interface PageDependentTableBlockRequest {
    * (ParagraphAcquisitionOptions.hostFlowPageTranslationPt), stated by the
    * table's page placement for a cell paragraph whose text boxes hold
    * page-placed content. */
-  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   readonly paragraphAnchorReferenceDeltaPt?: number;
 }
 
@@ -613,6 +617,8 @@ function rowForOccurrence(
               page: context.page,
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
           }
         : block),
@@ -990,7 +996,10 @@ type CellPagePlacement = Readonly<{
   nested: readonly Readonly<{ blockIndex: number; origin: PagePoint; widthPt: number }>[];
   /** Paragraphs whose text boxes hold page-placed content: their page
    * translation. */
-  hostFlows: readonly Readonly<{ blockIndex: number; translation: PagePoint }>[];
+  hostFlows: readonly Readonly<{ blockIndex: number; translation: PagePoint & Readonly<{ cellContentTopPt: number }> }>[];
+  /** The laid-out occurrence is a fragment of the row split across pages
+   * (TableCellLayoutInput.splitRowFragment). */
+  splitRow?: true;
 }>;
 
 const UNPLACED_CELL: CellPagePlacement = Object.freeze({ nested: [], hostFlows: [] });
@@ -1015,8 +1024,9 @@ type PlacedWholeLayouts = Map<string, TableLayout>;
  */
 type RowPagePlacement = Readonly<{
   /** The placement where `laidOutRow`, the occurrence `laidOutInput` laid
-   * out (for a continued row, its remainder), puts the row's content. */
-  stateAt: (laidOutInput: TableRowLayoutInput, laidOutRow: TableRowLayout) => readonly CellPagePlacement[];
+   * out (for a continued row, its remainder), puts the row's content.
+   * `splitRow`: that occurrence is a fragment of the row split across pages. */
+  stateAt: (laidOutInput: TableRowLayoutInput, laidOutRow: TableRowLayout, splitRow?: boolean) => readonly CellPagePlacement[];
   rowFor: (state: readonly CellPagePlacement[]) => TableRowLayoutInput;
 }>;
 
@@ -1049,6 +1059,7 @@ function rowPagePlacement(
   const stateAt = (
     candidate: TableRowLayoutInput,
     laidOutRow: TableRowLayout,
+    splitRow = false,
   ): readonly CellPagePlacement[] => (
     candidate.cells.map((cell, cellIndex): CellPagePlacement => {
       const laidOutCell = laidOutRow.cells[cellIndex];
@@ -1060,7 +1071,7 @@ function rowPagePlacement(
       const cellTopPt = translation.yPt + laidOutCell.flowBounds.yPt;
       const contentXPt = translation.xPt + laidOutCell.contentBounds.xPt;
       const nested: { blockIndex: number; origin: PagePoint; widthPt: number }[] = [];
-      const hostFlows: { blockIndex: number; translation: PagePoint }[] = [];
+      const hostFlows: { blockIndex: number; translation: PagePoint & { cellContentTopPt: number } }[] = [];
       for (let blockIndex = start; blockIndex < cell.blocks.length; blockIndex += 1) {
         const block = cell.blocks[blockIndex]!;
         const placed = placedAt(blockIndex);
@@ -1078,17 +1089,20 @@ function rowPagePlacement(
         } else if (block.layout.kind === 'paragraph') {
           // Page point → this paragraph's acquired coordinates (the inverse
           // of table.ts child placement): the translation its host flow, and
-          // so its text boxes' stories, receive on the page.
+          // so its text boxes' stories, receive on the page. An overlay
+          // placed from the cell content top (page-layers.ts, cellTopVertical)
+          // receives that top's translation instead.
           hostFlows.push({
             blockIndex,
             translation: {
               xPt: contentXPt - block.layout.flowBounds.xPt,
               yPt: placedTopPt - block.layout.flowBounds.yPt,
+              cellContentTopPt: translation.yPt + laidOutCell.contentBounds.yPt - (laidOutCell.blockShiftPt ?? 0),
             },
           });
         }
       }
-      return { nested, hostFlows };
+      return { nested, hostFlows, ...(splitRow ? { splitRow: true as const } : {}) };
     })
   );
   const placedWhole = (
@@ -1140,6 +1154,10 @@ function rowPagePlacement(
               page: context.page,
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              // The logical row is re-acquired for the fragment that lays it
+              // out, so the overlay and its story take one placement.
+              ...(cell.splitRowFragment || cellState.splitRow ? { splitRowFragment: true as const } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1191,7 +1209,9 @@ function placeRowNestedContent(
       ? frame.final(probed)
       : probeFragmentRow(source, preceding, probed, context, tracks);
     frame?.used(laidOut);
-    return placement.stateAt(candidate, laidOut);
+    return placement.stateAt(
+      candidate, laidOut, continuing || probed.cells.some((cell) => cell.splitRowFragment === true),
+    );
   };
   try {
     return convergeExactState<Readonly<{ row: TableRowLayoutInput; state: string }>>({
@@ -1554,6 +1574,8 @@ function finalFrameRow(
             page: context.page,
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
           }),
         };
@@ -2143,9 +2165,18 @@ function partialRow(
     id: `${row.id}:fragment:${cursor.rowFragmentIndex}`,
     heightPt: null,
     heightRule: 'auto',
+    // `word-layout-in-cell-reference-box` states an overlay from the content
+    // top and authored height of a whole cell, which no fragment of a split
+    // row has: there the overlay keeps the frames it had before the rule.
     cells: selectedCells.map((cell, index) => recovered({
       ...cell.input,
       id: `${cell.input.id}:fragment:${cursor.rowFragmentIndex}:${index}`,
+      splitRowFragment: true as const,
+      blocks: cell.input.blocks.map((block) => {
+        if (block.layout.kind !== 'paragraph') return block;
+        const layout = paragraphInSplitRow(block.layout);
+        return layout === block.layout ? block : { ...block, layout };
+      }),
     })),
   };
   return {
@@ -2347,8 +2378,11 @@ function firstCellAnchorPastPageBand(
             || drawing.anchorLayer.cellContainment === true
             || drawing.anchorLayer.verticalOwnership !== 'host'
             || drawing.orientation === 'upright-physical') continue;
-          const bottomPt = cell.contentBounds.yPt + block.offsetPt
-            + drawing.flowBounds.yPt - paragraph.flowBounds.yPt
+          // An overlay placed from the cell content top is measured from
+          // there, as it is painted (page-layers.ts).
+          const bottomPt = (drawing.anchorLayer.cellTopVertical
+            ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
+            : cell.contentBounds.yPt + block.offsetPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
             + drawing.flowBounds.heightPt;
           if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
         }

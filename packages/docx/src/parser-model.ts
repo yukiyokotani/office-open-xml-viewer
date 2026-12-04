@@ -376,6 +376,8 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
       endnote?: InternalNoteNumberingWire;
       /** §17.11.21 w:pos of the section's own footnotePr (§17.11.11). */
       footnotePosition?: string;
+      /** The section's w15:footnoteColumns w:val ('' without one). */
+      footnoteColumns?: string;
     }>[];
     footnoteSeparator?: NoteSeparatorMark;
     endnoteSeparator?: NoteSeparatorMark;
@@ -462,6 +464,9 @@ interface InternalNoteNumberingWire {
 export interface DocumentNoteLayoutSettingsInput {
   readonly footnotePosition: string;
   readonly sectionFootnotePositions?: readonly string[];
+  /** Whether each body section's w15:footnoteColumns overrides the automatic
+   * note columns, in section order (footnoteColumnsOverride). */
+  readonly sectionFootnoteColumnsOverride?: readonly boolean[];
   readonly endnotePosition: string;
   readonly footnoteNumbering: NoteNumberingInput;
   readonly endnoteNumbering: NoteNumberingInput;
@@ -646,6 +651,14 @@ function mergedNoteNumberingWire(
   };
 }
 
+/** A w15:footnoteColumns value of 0 asks for automatic note columns, as an
+ * absent element does (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS cites the
+ * extension specification); any other value, also one that is missing or not
+ * a number, is kept as an override and keeps the section out of that rule. */
+function footnoteColumnsOverride(value: string | undefined): boolean {
+  return value !== undefined && !/^\s*[+-]?0+\s*$/.test(value);
+}
+
 function documentNoteLayoutSettingsInput(
   doc: DocxDocumentModel,
 ): DocumentNoteLayoutSettingsInput {
@@ -685,6 +698,10 @@ function documentNoteLayoutSettingsInput(
       .find((position) => position !== 'pageBottom') ?? 'pageBottom',
     ...(settings?.sectionNoteNumbering?.some((section) => section.footnotePosition !== undefined) ? {
       sectionFootnotePositions: settings.sectionNoteNumbering.map((section) => section.footnotePosition ?? 'pageBottom'),
+    } : {}),
+    ...(settings?.sectionNoteNumbering?.some((section) => footnoteColumnsOverride(section.footnoteColumns)) ? {
+      sectionFootnoteColumnsOverride: settings.sectionNoteNumbering.map((section) =>
+        footnoteColumnsOverride(section.footnoteColumns)),
     } : {}),
     endnotePosition: settings?.endnotePosition ?? 'docEnd',
     footnoteNumbering: noteNumberingInput('footnote', footnoteWire, word),
