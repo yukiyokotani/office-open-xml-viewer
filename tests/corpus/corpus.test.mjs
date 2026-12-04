@@ -116,13 +116,17 @@ s_glob = element s:glob { attribute w:val { w_ST_Kind } }`;
   const part = `include "library.rnc"
 namespace w = "urn:w"
 start = w_outer`;
-  const wrapper = `default namespace = ""
-start = element xml { element s:other { empty } }
+  const wrapper = `include "library.rnc"
+default namespace = ""
+namespace local = ""
+start = element xml { element s:other { empty }, element local:* { empty }* }
 namespace s = "urn:s"`;
   const vocabulary = schemaVocabulary([
     { label: 'library.rnc', src: library },
     { label: 'Part.rnc', src: part },
     { label: 'Wrapper.rnc', src: wrapper },
+    // A global element no part schema includes is out of every wildcard's reach.
+    { label: 'other.rnc', src: 'default namespace w = "urn:w"\nw_far = element far { attribute w:val { "a" } }' },
   ]);
   assert.deepEqual([...vocabulary.keys()].sort(), [
     '>xml',
@@ -144,6 +148,9 @@ namespace s = "urn:s"`;
     '{urn:w}payload@{urn:w}val=b',
   ]);
   assert.deepEqual([...vocabulary.get('{urn:w}outer>{urn:s}other')], ['Part.rnc']);
+  // Wrapper.rnc includes the payload, but its local:* wildcard admits only
+  // names in no namespace.
+  assert.deepEqual([...vocabulary.get('{urn:w}payload@{urn:w}val')], ['Part.rnc']);
 });
 
 // Grid discipline: every length that places text or an object comes from

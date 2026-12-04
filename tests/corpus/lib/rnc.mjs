@@ -68,7 +68,7 @@ function tokenize(src) {
   return toks;
 }
 
-/** Parse one .rnc source into { ns: Map prefix→uri, defaultNs, defs: [{name, body}] }.
+/** Parse one .rnc source into { ns: Map prefix→uri, defaultNs, defs: [{name, body}], includes: [file] }.
  * `start = …` is returned as a definition named `start`. */
 export function parseRnc(src, label = 'schema') {
   const toks = tokenize(src);
@@ -82,15 +82,17 @@ export function parseRnc(src, label = 'schema') {
   const ns = new Map([['xml', XML_NS]]);
   let defaultNs = '';
   const defs = [];
+  const includes = [];
 
-  // Names, whether a wildcard (`*`, `ns:*`) admits more, and the namespace
-  // prefixes its `- (p:* | …)` exception removes.
-  function nameClass(nc = { names: [], wild: false, except: [] }, excepting = false) {
+  // Names, whether a wildcard admits more (`*` any namespace, `ns:*` only the
+  // prefixes in `wildNs`), and the prefixes its `- (p:* | …)` exception removes.
+  function nameClass(nc = { names: [], wild: false, wildNs: null, except: [] }, excepting = false) {
     const one = () => {
       if (is('(')) { next(); nameClass(nc, excepting); expect(')'); return; }
       const t = next();
       if (excepting) { if (t.v.endsWith(':*')) nc.except.push(t.v.slice(0, -2)); }
-      else if (t.v === '*' || t.v.endsWith(':*')) nc.wild = true;
+      else if (t.v === '*') { nc.wild = true; nc.anyNs = true; }
+      else if (t.v.endsWith(':*')) { nc.wild = true; (nc.wildNs ??= []).push(t.v.slice(0, -2)); }
       else nc.names.push(t.v);
     };
     one();
@@ -108,9 +110,9 @@ export function parseRnc(src, label = 'schema') {
     const kw = !t.esc && KEYWORDS.has(t.v) ? t.v : null;
     if (kw === 'element' || kw === 'attribute') {
       next();
-      const { names, wild, except } = nameClass();
+      const { names, wild, anyNs, wildNs, except } = nameClass();
       expect('{'); const body = pattern(); expect('}');
-      return { t: kw === 'element' ? 'el' : 'attr', names, wild, except, body };
+      return { t: kw === 'element' ? 'el' : 'attr', names, wild, wildNs: anyNs ? null : wildNs, except, body };
     }
     if (kw === 'mixed') { next(); expect('{'); const body = pattern(); expect('}'); return body; }
     // A list type is a whitespace-separated token sequence, never one value
@@ -153,7 +155,8 @@ export function parseRnc(src, label = 'schema') {
     } else if (is('datatypes')) {
       next(); next(); expect('='); next();
     } else if (is('include')) {
-      next(); next();
+      next();
+      includes.push(next().v);
       if (is('{')) skipBraces();
     } else {
       const name = next().v;
@@ -162,7 +165,7 @@ export function parseRnc(src, label = 'schema') {
       defs.push({ name, body: pattern() });
     }
   }
-  return { ns, defaultNs, defs };
+  return { ns, defaultNs, defs, includes };
 }
 
 /**
@@ -172,6 +175,8 @@ export function parseRnc(src, label = 'schema') {
  */
 export function schemaVocabulary(sources) {
   const defines = new Map();
+  const definedIn = new Map(); // definition body → source label
+  const includesOf = new Map(); // source label → included file names
   const starts = [];
   for (const { label, src } of sources) {
     const parsed = parseRnc(src, label);
@@ -189,14 +194,17 @@ export function schemaVocabulary(sources) {
       if (n.t === 'el' || n.t === 'attr') {
         n.q = n.names.map((x) => qualify(x, n.t === 'attr')).filter(Boolean);
         n.exceptNs = n.except.map((prefix) => parsed.ns.get(prefix)).filter((uri) => uri !== undefined);
+        n.onlyNs = n.wildNs?.map((prefix) => parsed.ns.get(prefix)).filter((uri) => uri !== undefined) ?? null;
         visit(n.body);
       } else if (n.items) n.items.forEach(visit);
     };
+    includesOf.set(label, parsed.includes);
     for (const d of parsed.defs) {
       visit(d.body);
       if (d.name === 'start') { starts.push({ label, body: d.body }); continue; }
       if (!defines.has(d.name)) defines.set(d.name, []);
       defines.get(d.name).push(d.body);
+      definedIn.set(d.body, label);
     }
   }
   // Global elements, other than a part's root. The Ecma generator names a
@@ -206,8 +214,12 @@ export function schemaVocabulary(sources) {
   // element (sml_CT_Connections), so the name tells them apart. An element
   // wildcard (graphicData's content, extension lists) admits any global
   // element outside its excepted namespaces, as the XML Schema `xsd:any` it
-  // was generated from does.
-  const roots = new Set(starts.flatMap(({ body }) => contents(body, false).els));
+  // was generated from does. A wildcard reaches only global elements a part
+  // schema includes: the part schema's own grammar, not the whole directory,
+  // decides what its wildcards can hold. A part's root (w:document, p:sld,
+  // the document-property roots) is the start of its own part, never content
+  // embedded through a wildcard.
+  const roots = new Set(starts.flatMap(({ body }) => contents(body, null).els));
   const globals = [];
   for (const [name, bodies] of defines) {
     const [body] = bodies;
@@ -216,18 +228,29 @@ export function schemaVocabulary(sources) {
     if (name.endsWith(`_${local}`) && !/_(CT|EG|ST|AG)_/.test(name)) globals.push(body);
   }
   const nsOf = (q) => (q.startsWith('{') ? q.slice(1, q.indexOf('}')) : '');
-  const admitted = (wild) => globals.filter((g) => g.q.every((q) => !wild.exceptNs.includes(nsOf(q))));
+  const closures = new Map();
+  const closureOf = (label) => {
+    if (!closures.has(label)) {
+      const seen = new Set([label]);
+      const queue = [label];
+      while (queue.length) for (const f of includesOf.get(queue.pop()) ?? []) if (!seen.has(f)) { seen.add(f); queue.push(f); }
+      closures.set(label, seen);
+    }
+    return closures.get(label);
+  };
+  const admitted = (wild, part) => globals.filter((g) => closureOf(part).has(definedIn.get(g))
+    && g.q.every((q) => !wild.exceptNs.includes(nsOf(q)) && (wild.onlyNs === null || wild.onlyNs.includes(nsOf(q)))));
 
-  // Direct children and attributes of a pattern, through references. With
-  // `throughWildcards`, a wildcard yields the global elements it admits: used
+  // Direct children and attributes of a pattern, through references. Given a
+  // part schema, a wildcard yields the global elements it admits there: used
   // for reachability only, so a wildcard adds no nesting selectors.
-  function contents(body, throughWildcards) {
+  function contents(body, part) {
     const els = [];
     const attrs = [];
     const seen = new Set();
     const walk = (n) => {
       if (n.t === 'el') {
-        if (n.wild && throughWildcards) els.push(...admitted(n));
+        if (n.wild && part) els.push(...admitted(n, part));
         else if (!n.wild) els.push(n);
       }
       else if (n.t === 'attr') attrs.push(n);
@@ -262,7 +285,7 @@ export function schemaVocabulary(sources) {
   const partsOf = new Map(); // element node → Set of part labels
   const rootSelectors = [];
   for (const { label, body } of starts) {
-    const queue = contents(body, false).els;
+    const queue = contents(body, null).els;
     for (const root of queue) rootSelectors.push([root, label]);
     while (queue.length) {
       const node = queue.pop();
@@ -270,7 +293,7 @@ export function schemaVocabulary(sources) {
       const parts = partsOf.get(node);
       if (parts.has(label)) continue;
       parts.add(label);
-      queue.push(...contents(node.body, true).els);
+      queue.push(...contents(node.body, label).els);
     }
   }
   const vocabulary = new Map();
@@ -280,7 +303,7 @@ export function schemaVocabulary(sources) {
   };
   for (const [root, label] of rootSelectors) for (const q of root.q) add(`>${q}`, [label]);
   for (const [node, parts] of partsOf) {
-    const { els, attrs } = contents(node.body, false);
+    const { els, attrs } = contents(node.body, null);
     for (const parent of node.q) {
       for (const child of els) for (const q of child.q) add(`${parent}>${q}`, parts);
       for (const attr of attrs) {

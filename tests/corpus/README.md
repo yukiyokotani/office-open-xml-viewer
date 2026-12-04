@@ -77,8 +77,8 @@ which names private files, is written to the ignored
 `corpus:schema-gap` compares the public corpus with the specification
 instead of a private corpus: the vocabulary of the ECMA-376 Part 4
 Transitional RELAX NG schemas in the local `spec/` directory against what the
-built specimens contain. It lists the elements, attributes and literal values
-no specimen uses; see the script header for what it counts.
+built specimens contain. It lists the uncovered nestings, attributes and
+literal values, grouped by element; see the script header for what it counts.
 
 The test fails when a committed file differs by one byte from its rebuild,
 when a package is malformed, when a feature a case declares in `covers` is

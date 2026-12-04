@@ -12,18 +12,23 @@
 // attribute, and each value of an attribute whose type is a pure choice of
 // literals. Types that mix literals with a datatype (`255 | 0..180`) and list
 // types contribute the attribute name only. An element wildcard (the content
-// of a:graphicData and of extension lists) makes every global element it
-// admits reachable, which is how a:tbl, pic:pic or c:chart are reached, but
-// adds no nesting selector of its own.
+// of a:graphicData and of extension lists) makes reachable the global
+// elements it admits from the part schema's own includes, other than part
+// roots; that is how a:tbl, pic:pic or c:chart are reached. It adds no
+// nesting selector of its own.
 //
 // The corpus side is what the built specimens actually contain, read from
 // every XML part of every package (not only the features a case declares in
-// `covers`): each nesting, root element, attribute and attribute value.
+// `covers`): each nesting, root element, attribute and attribute value
+// (character references decoded, whitespace collapsed). Namespace
+// declarations are taken as written: the corpus builder writes none with a
+// character reference.
 //
 // The report gives, per namespace, how much of the schema the corpus uses,
-// then the uncovered vocabulary grouped by element (the child of a nesting,
-// the owner of an attribute): elements no specimen contains first (marked *),
-// then by the number of uncovered selectors.
+// then the uncovered selectors grouped by the element they are about (the
+// child of a nesting, the owner of an attribute; `lc:lockedCanvas>a:sp` is
+// under a:sp): elements no specimen contains first (marked *), then by the
+// number of uncovered selectors.
 //   --ns w,a        restrict the report to these element namespace prefixes
 //   --top N         list N groups (default 40)
 //   --element NAME  list one element's selectors with their coverage
@@ -100,7 +105,8 @@ for (const c of await loadCases()) {
         corpus.add(`${stack.length ? stack[stack.length - 1].name : ''}>${el.name}`);
         for (const [attr, value] of el.attrs) {
           corpus.add(`${el.name}@${attr}`);
-          corpus.add(`${el.name}@${attr}=${decodeXml(value)}`);
+          // Enumerations are token-derived: compare the whitespace-collapsed value.
+          corpus.add(`${el.name}@${attr}=${decodeXml(value).trim().replace(/\s+/g, ' ')}`);
         }
       },
       onEnd() {},
