@@ -19,10 +19,12 @@
 //
 // The corpus side is what the built specimens actually contain, read from
 // every XML part of every package (not only the features a case declares in
-// `covers`): each nesting, root element, attribute and attribute value
-// (character references decoded, whitespace collapsed). Namespace
-// declarations are taken as written: the corpus builder writes none with a
-// character reference.
+// `covers`): each nesting, root element, attribute and attribute value.
+// Values are compared with character references decoded; a literal of the
+// token datatype (a bare literal in the RELAX NG files) also matches a value
+// whose XML whitespace collapses to it, a `string "…"` literal only an exact
+// value. Namespace declarations are taken as written: the corpus builder
+// writes none with a character reference.
 //
 // The report gives, per namespace, how much of the schema the corpus uses,
 // then the uncovered selectors grouped by the element they are about (the
@@ -94,6 +96,7 @@ const decodeXml = (raw) => raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot
 
 // Corpus vocabulary: every nesting, attribute and value in every XML part.
 const corpus = new Set();
+const corpusTokens = new Set(); // value selectors with XML whitespace collapsed
 const corpusElements = new Set();
 for (const c of await loadCases()) {
   const zip = readZip(buildCase(c));
@@ -105,8 +108,9 @@ for (const c of await loadCases()) {
         corpus.add(`${stack.length ? stack[stack.length - 1].name : ''}>${el.name}`);
         for (const [attr, value] of el.attrs) {
           corpus.add(`${el.name}@${attr}`);
-          // Enumerations are token-derived: compare the whitespace-collapsed value.
-          corpus.add(`${el.name}@${attr}=${decodeXml(value).trim().replace(/\s+/g, ' ')}`);
+          const decoded = decodeXml(value);
+          corpus.add(`${el.name}@${attr}=${decoded}`);
+          corpusTokens.add(`${el.name}@${attr}=${decoded.replace(/[ \t\r\n]+/g, ' ').trim()}`);
         }
       },
       onEnd() {},
@@ -114,14 +118,14 @@ for (const c of await loadCases()) {
   }
 }
 
-const vocabulary = schemaVocabulary(readRncDirectory(RNC_DIR));
+const { selectors: vocabulary, tokenValues } = schemaVocabulary(readRncDirectory(RNC_DIR));
 const rows = [];
 for (const [selector, parts] of vocabulary) {
   if (!includeAll && [...parts].every((p) => SKIP_PARTS.test(p))) continue;
   const family = familyOf(selector);
   rows.push({
     selector: short(selector), family: short(family), ns: prefixOf(family), kind: kindOf(selector),
-    covered: corpus.has(selector), elementInCorpus: corpusElements.has(family), parts: [...parts].sort(),
+    covered: corpus.has(selector) || (tokenValues.has(selector) && corpusTokens.has(selector)), elementInCorpus: corpusElements.has(family), parts: [...parts].sort(),
   });
 }
 if (opt('--json')) writeFileSync(opt('--json'), `${JSON.stringify(rows, null, 1)}\n`);
