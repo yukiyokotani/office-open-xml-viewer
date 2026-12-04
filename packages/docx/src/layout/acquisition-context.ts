@@ -136,7 +136,7 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   /** A table cell paragraph re-acquired by its table's page placement (its
    * text boxes hold page-placed content): the page translation its host flow
    * receives there (ParagraphAcquisitionOptions.hostFlowPageTranslationPt). */
-  cellHostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  cellHostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   cellParagraphAnchorReferenceDeltaPt?: number;
   /** A text box story and its tables: the page frames its page-owned anchor
    * axes keep and the translation its flow receives to reach them
@@ -146,6 +146,12 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
    * first), in story coordinates: the text frame of the cell's
    * page-positioned story shapes (WORD_STORY_VML_PAGE_POSITION). */
   storyColumnFrame?: Readonly<{ xPt: number; widthPt: number }>;
+  /** The authored content height of the table cell this state lays out
+   * (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
+  anchorCellMinimumHeightPt?: number | null;
+  /** That cell is a fragment of a row split across pages
+   * (TableCellLayoutInput.splitRowFragment). */
+  anchorCellSplitRow?: boolean;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;

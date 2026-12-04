@@ -2183,6 +2183,92 @@ describe('page placement of positioned tables below table cells and in stories',
       expect(paintedAt('r1a1')).toEqual({ x: 70, y: 100 + 2 * TOP_RULE_INSET + pageOrigin('r1a1').baselinePt });
     });
 
+    it('keeps the page frame of a cell-aligned layoutInCell box story whatever the cell vAlign', async () => {
+      // `word-layout-in-cell-reference-box`: a margin-aligned layoutInCell
+      // overlay box in a 200pt at-least row is placed from the cell content
+      // top, wherever the cell's vAlign (§17.4.84) puts its anchor paragraph
+      // P. Its story's §17.4.57 page child therefore keeps the page frame
+      // (60, 100): the story is acquired, painted and indexed from that one
+      // origin.
+      const box = () => {
+        const host = anchoredParagraph(storyContent(), {}, {
+          relativeFrom: 'margin', choice: { kind: 'align', value: 'top' },
+        });
+        const shape = host.runs.at(-1) as unknown as { anchorAcquisitionInput: { behavior: Record<string, unknown> } };
+        shape.anchorAcquisitionInput = {
+          ...shape.anchorAcquisitionInput,
+          behavior: { ...shape.anchorAcquisitionInput.behavior, layoutInCell: true },
+        };
+        return host as CellElement;
+      };
+      const inCell = (vAlign: DocTableCell['vAlign']) => laidOut({
+        body: [table(
+          [row([cell([box()], { vAlign })], { rowHeight: 200, rowHeightRule: 'atLeast' })],
+          { colWidths: [320] } as Partial<DocTable>,
+        )],
+      });
+      const top = inCell('top');
+      expectAtPageFrame(top, 'top');
+      for (const vAlign of ['center', 'bottom'] as const) {
+        const result = inCell(vAlign);
+        // Precondition: the cell moved P, and the box stayed.
+        expect(at(painted(result), 'p').y, vAlign).toBeGreaterThan(at(painted(top), 'p').y);
+        expect(at(painted(result), 'tp'), vAlign).toEqual(at(painted(top), 'tp'));
+        expectAtPageFrame(result, vAlign);
+        // Paint draws each run where the index states it.
+        const recorder = recordingCanvas();
+        await paintLayoutPage(result, 0, recorder.canvas, { dpr: 1, scale: 1 }, { paint() {} });
+        for (const run of textRunGeometryForPage(result, 0)) {
+          const { pointToPage: { a, b, c, d, e, f }, placement: { text, origin } } = run;
+          const calls = recorder.texts.filter((call) => call.text === text);
+          expect(calls, `${vAlign} ${text}`).toHaveLength(1);
+          expect({ x: calls[0]!.x, y: calls[0]!.y }, `${vAlign} ${text}`)
+            .toEqual({ x: a * origin.xPt + c * origin.yPt + e, y: b * origin.xPt + d * origin.yPt + f });
+        }
+      }
+    });
+
+    it('keeps the page frame of a layoutInCell box story anchored in a later fragment of a split row', () => {
+      // Forty lines and the box's anchor paragraph P exceed the page, so the
+      // row is split and P is in its second fragment. There the overlay is
+      // outside `word-layout-in-cell-reference-box` and travels with P; its
+      // story is acquired from that same placement, so the §17.4.57 page
+      // child keeps the page frame, as for the same anchor outside the rule
+      // (a VML anchor).
+      const box = (vml: boolean) => {
+        const host = anchoredParagraph(storyContent(), {}, {
+          relativeFrom: 'margin', choice: { kind: 'align', value: 'top' },
+        });
+        const shape = host.runs.at(-1) as unknown as { anchorAcquisitionInput: Record<string, unknown> };
+        shape.anchorAcquisitionInput = {
+          ...shape.anchorAcquisitionInput,
+          behavior: { ...shape.anchorAcquisitionInput.behavior as object, layoutInCell: true },
+          ...(vml ? { vml: true } : {}),
+        };
+        return host as CellElement;
+      };
+      const boxes = (vml: boolean) => {
+        const result = laidOut({
+          body: [table(
+            [row([cell([...Array.from({ length: 40 }, () => paragraph('x') as CellElement), box(vml)])])],
+            { colWidths: [320] } as Partial<DocTable>,
+          )],
+        });
+        return result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex)
+          .filter((run) => run.placement.text !== 'x')
+          .map((run) => {
+            const { a, b, c, d, e, f } = run.pointToPage;
+            const { xPt, yPt } = run.placement.bounds;
+            return { pageIndex, text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f };
+          }));
+      };
+      const control = boxes(true);
+      // Preconditions: P is on page 2, and the page child at its page frame.
+      expect(control.find((run) => run.text === 'p')?.pageIndex).toBe(1);
+      expect(control.find((run) => run.text === 'r1a1')).toMatchObject({ pageIndex: 1, x: 70, y: 100 + 2 * TOP_RULE_INSET });
+      expect(boxes(false)).toEqual(control);
+    });
+
     it('acquires a text box in the continued part of a footnote on that part\'s page', () => {
       // A footnote of 40 one-line paragraphs and a final paragraph anchoring
       // a text box whose story holds PG and a PAGE field. It cannot fit

@@ -1841,6 +1841,7 @@ function materializeTableRow(
       ...(clipBounds ? { clipBounds } : {}),
       contentBounds,
       ...(contentClipBounds ? { contentClipBounds } : {}),
+      ...(inkOffsetPt !== margins.topPt ? { blockShiftPt: inkOffsetPt - margins.topPt } : {}),
       advancePt: cellHeightPt,
       verticalMerge: cell.verticalMerge,
       vAlign: cell.vAlign,

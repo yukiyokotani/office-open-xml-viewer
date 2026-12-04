@@ -545,6 +545,25 @@ describe('paragraph acquisition cache', () => {
     expect(second).not.toBe(first);
   });
 
+  it('keys the layoutInCell cell content height of an anchored paragraph', () => {
+    const services = scopedServices();
+    const input = paragraphAcquisitionInput({
+      ...textParagraph(),
+      runs: [{
+        type: 'image', imagePath: 'word/media/image.png', mimeType: 'image/png',
+        widthPt: 20, heightPt: 10, anchor: true, anchorXPt: 5, anchorYPt: 6,
+        anchorXRelativeFrom: 'page', anchorYRelativeFrom: 'page',
+      }],
+    } as DocParagraph, source);
+    const cell = { anchorCellBounds: { xPt: 0, yPt: 0, widthPt: 468, heightPt: 648 } };
+    const key = (anchorCellContentHeightPt: number) => paragraphAcquisitionCacheKey(
+      paragraphAcquisitionCacheOf(services)!, input,
+      options(services, { ...cell, anchorCellContentHeightPt }),
+    );
+    // `word-layout-in-cell-reference-box`: the cell box height places the anchor.
+    expect(key(32)).not.toBe(key(92));
+  });
+
   it('retains only the two most recent placements for one paragraph input', () => {
     const services = scopedServices();
     const input = paragraphAcquisitionInput(textParagraph(), source);
