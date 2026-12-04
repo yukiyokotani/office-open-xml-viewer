@@ -137,38 +137,29 @@ export class CopyController {
 }
 
 /**
- * Copies text through a temporary read-only textarea and the document's copy
- * command, for documents without the async Clipboard API. The command is
- * deprecated but still the only way to reach the clipboard from an insecure
- * context; it needs a user gesture. Focus and the document selection return
- * to where they were.
+ * Copies text through the document copy command, for documents without the
+ * async Clipboard API (an insecure context). The command fires a `copy` event;
+ * a one-shot capture listener puts the exact text on its clipboardData, so
+ * nothing is laid out, focus and the document selection stay where they are,
+ * and a modal dialog does not get in the way. The command works only inside a
+ * user gesture; success means the listener supplied the text.
  */
 export function legacyDocumentCopy(doc: Document | undefined, text: string): boolean {
-  if (!doc?.body || typeof doc.execCommand !== 'function') return false;
-  const active = doc.activeElement as HTMLElement | null;
-  const selection = doc.getSelection?.() ?? null;
-  const ranges: Range[] = [];
-  for (let i = 0; selection && i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i));
-  const area = doc.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.setAttribute('aria-hidden', 'true');
-  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-  doc.body.appendChild(area);
-  let copied = false;
+  if (!doc || typeof doc.execCommand !== 'function') return false;
+  let supplied = false;
+  const onCopy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    supplied = true;
+  };
+  doc.addEventListener('copy', onCopy as EventListener, true);
   try {
-    area.focus({ preventScroll: true });
-    area.select();
-    copied = doc.execCommand('copy');
+    return doc.execCommand('copy') && supplied;
   } catch {
-    copied = false;
+    return false;
   } finally {
-    area.remove();
-    if (selection) {
-      selection.removeAllRanges();
-      for (const range of ranges) selection.addRange(range);
-    }
-    active?.focus?.({ preventScroll: true });
+    doc.removeEventListener('copy', onCopy as EventListener, true);
   }
-  return copied;
 }
