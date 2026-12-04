@@ -6080,6 +6080,14 @@ function acquireAnchorOccurrence(
     }
   }
   const containsInCell = containsInCellAt(effectiveResult);
+  // Ownership says how the resolved drawing translates. Inside/outside
+  // position and size references can still read page parity in a cell.
+  const readsPageParity = layoutInCellFrame !== null && (
+    Object.values(effectiveResult.axes).some((axis) => axis.status === 'resolved'
+      && (axis.pageParity !== null || axis.relativeFrom === 'insideMargin' || axis.relativeFrom === 'outsideMargin'))
+    || Object.values(effectiveResult.geometry.size).some((size) => size.source === 'relative'
+      && (size.relativeFrom === 'insideMargin' || size.relativeFrom === 'outsideMargin'))
+  );
   const drawing: DrawingLayout = {
     kind: 'drawing',
     id: `${options.id}:anchor-drawing:${occurrenceId}`,
@@ -6100,6 +6108,7 @@ function acquireAnchorOccurrence(
       behindDoc: behavior.behindDoc,
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
+      ...(readsPageParity ? { pageDependent: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',

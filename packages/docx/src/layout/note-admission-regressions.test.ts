@@ -1020,9 +1020,9 @@ describe('reviewed note admission regressions', () => {
             // A fresh immutable occurrence forces a real predicate cache miss.
             return repeatScan(() => rowPredicate(source, { ...row }, charge));
           })
-        : vi.spyOn(tableAcquisition, predicate).mockImplementation((source, charge) => {
-            if (!charge) return reusePredicate(source);
-            return repeatScan(() => reusePredicate({ ...source }, charge));
+        : vi.spyOn(tableAcquisition, predicate).mockImplementation((source, charge, purpose) => {
+            if (!charge) return reusePredicate(source, undefined, purpose);
+            return repeatScan(() => reusePredicate({ ...source }, charge, purpose));
           });
       try {
         let failure: unknown;

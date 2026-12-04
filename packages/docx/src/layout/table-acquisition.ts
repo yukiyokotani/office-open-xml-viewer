@@ -115,6 +115,7 @@ const pagePlacedContentTables = new WeakMap<RetainedTableAcquisition, boolean>()
 const nestedPageOriginTables = new WeakMap<RetainedTableAcquisition, boolean>();
 const pageOriginRows = new WeakMap<RetainedTableAcquisition, WeakMap<TableRowLayoutInput, boolean>>();
 const pageReusableTables = new WeakMap<RetainedTableAcquisition, boolean>();
+const noteSplittableTables = new WeakMap<RetainedTableAcquisition, boolean>();
 
 /**
  * Whether this table, laid out whole at a known page origin, has anything to
@@ -202,12 +203,23 @@ export function rowNeedsPageOrigins(
 function retainedNodeIsReusableAcrossPages(
   node: PaintNode,
   visited: Set<PaintNode>,
+  allowCellAnchors: boolean,
   chargeWork?: (units: number) => void,
 ): boolean {
   chargeWork?.(1);
   if (visited.has(node)) return true;
   visited.add(node);
-  if (node.kind === 'drawing') return node.anchorLayer === undefined;
+  if (node.kind === 'drawing') {
+    const anchor = node.anchorLayer;
+    return anchor === undefined || (
+      allowCellAnchors
+      && anchor.layoutInCell === true
+      && anchor.horizontalOwnership === 'host'
+      && anchor.verticalOwnership === 'host'
+      && anchor.pageDependent !== true
+      && anchor.storyPagePosition !== true
+    );
+  }
   if (node.kind === 'paragraph') {
     chargeWork?.(node.drawings.length + node.textBoxes.length);
     return node.lines.every((line) => {
@@ -218,28 +230,28 @@ function retainedNodeIsReusableAcrossPages(
       });
     })
       && node.drawings.every((drawing) => (
-        retainedNodeIsReusableAcrossPages(drawing, visited, chargeWork)
+        retainedNodeIsReusableAcrossPages(drawing, visited, allowCellAnchors, chargeWork)
       ))
       && node.textBoxes.every((textBox) => (
-        retainedNodeIsReusableAcrossPages(textBox, visited, chargeWork)
+        retainedNodeIsReusableAcrossPages(textBox, visited, allowCellAnchors, chargeWork)
       ));
   }
   if (node.kind === 'textbox' || node.kind === 'note') {
-    return node.story.blocks.every((block) => (
-      retainedNodeIsReusableAcrossPages(block, visited, chargeWork)
+    return node.story.bandDependent !== true && node.story.blocks.every((block) => (
+      retainedNodeIsReusableAcrossPages(block, visited, allowCellAnchors, chargeWork)
     ));
   }
   return node.rows.every((row) => {
     chargeWork?.(1 + row.cells.length);
     return row.cells.every((cell) => cell.blocks.every((block) => (
-      retainedNodeIsReusableAcrossPages(block.layout, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(block.layout, visited, allowCellAnchors, chargeWork)
     )));
   })
     && (node.floatingTables ?? []).every((placement) => (
-      retainedNodeIsReusableAcrossPages(placement.child, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(placement.child, visited, allowCellAnchors, chargeWork)
     ))
     && (node.resolvedFloatingTables ?? []).every((placement) => (
-      retainedNodeIsReusableAcrossPages(placement.child, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(placement.child, visited, allowCellAnchors, chargeWork)
     ));
 }
 
@@ -252,8 +264,14 @@ function retainedNodeIsReusableAcrossPages(
  *   `pageDependent` and re-acquired per destination page during pagination
  *   (TableFragmentContext.reacquirePageDependentBlock), but only on paths that
  *   provide that hook, so a reusable acquisition must not contain them.
- * - Anchored drawings, whose reference frames (including page parity for
- *   inside/outside alignment) are resolved against the acquisition-time page.
+ * - Anchored drawings except when both axes resolve in the cell's local
+ *   frames without reading destination-page inputs, and text-box stories
+ *   with page-placed content. The public shape bridge does not supply this
+ *   cell-frame contract and can read page margins even on host-owned axes.
+ *
+ * Cell-owned wraps and collisions are acquired in the cell's own registry.
+ * Cell-top coordinates and split-row translations are also cell-relative:
+ * pagination supplies the cell or paragraph origin for each occurrence.
  *
  * The remaining folded inputs (note numbers, numbering markers, current date)
  * are constant within one body layout session. Plain retained geometry stays
@@ -263,6 +281,7 @@ function retainedNodeIsReusableAcrossPages(
 function retainedTableAcquisitionGraphIsReusableAcrossPages(
   acquisition: RetainedTableAcquisition,
   visited: Set<PaintNode>,
+  allowCellAnchors: boolean,
   chargeWork?: (units: number) => void,
 ): boolean {
   const rowsAreReusable = acquisition.input.rows.every((row) => {
@@ -270,14 +289,14 @@ function retainedTableAcquisitionGraphIsReusableAcrossPages(
     return row.cells.every((cell) => cell.blocks.every((block) => {
       chargeWork?.(1);
       return block.pageDependent !== true
-        && retainedNodeIsReusableAcrossPages(block.layout, visited, chargeWork);
+        && retainedNodeIsReusableAcrossPages(block.layout, visited, allowCellAnchors, chargeWork);
     }));
   });
   return rowsAreReusable
     && Object.values(acquisition.nestedById).every(
       (nested) => {
         chargeWork?.(1);
-        return retainedTableAcquisitionGraphIsReusableAcrossPages(nested, visited, chargeWork);
+        return retainedTableAcquisitionGraphIsReusableAcrossPages(nested, visited, allowCellAnchors, chargeWork);
       },
     );
 }
@@ -285,17 +304,20 @@ function retainedTableAcquisitionGraphIsReusableAcrossPages(
 export function retainedTableAcquisitionIsReusableAcrossPages(
   acquisition: RetainedTableAcquisition,
   chargeWork?: (units: number) => void,
+  purpose: 'reuse' | 'note-split' = 'reuse',
 ): boolean {
   // Registration can revisit an acquisition. Its immutable dependency graph
   // needs only one walk, with recovery charging that walk before each visit.
-  const known = pageReusableTables.get(acquisition);
+  const cache = purpose === 'note-split' ? noteSplittableTables : pageReusableTables;
+  const known = cache.get(acquisition);
   if (known !== undefined) return known;
   const result = retainedTableAcquisitionGraphIsReusableAcrossPages(
     acquisition,
     new Set<PaintNode>(),
+    purpose === 'reuse',
     chargeWork,
   );
-  pageReusableTables.set(acquisition, result);
+  cache.set(acquisition, result);
   return result;
 }
 
