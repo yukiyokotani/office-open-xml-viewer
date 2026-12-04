@@ -11,6 +11,7 @@ import test from 'node:test';
 import { FORMATS, buildCase, fileName, loadCases, outputDir, outputPath } from './lib/cases.mjs';
 import { canonicalFeature, packageFeatures } from './lib/features.mjs';
 import { checkPackage, parseXmlStrict } from './lib/package-check.mjs';
+import { schemaVocabulary } from './lib/rnc.mjs';
 import { VARIANTS, isReferencePdf, needsReference, pdfName, readManifest, sha256 } from './lib/references.mjs';
 import { readZip } from '../visual/corpus-features.mjs';
 
@@ -92,6 +93,32 @@ test('the package checker rejects malformed XML', () => {
     assert.throws(() => parseXmlStrict(bad), undefined, bad);
   }
   assert.doesNotThrow(() => parseXmlStrict('<?xml version="1.0"?><a xmlns:p="u"><p:b c="&amp;"/></a>'));
+});
+
+// corpus:schema-gap reads the ECMA RELAX NG compact schemas; the parser must
+// follow references, name every namespace, and take attribute values only
+// from types that are a pure choice of literals.
+test('the RELAX NG reader extracts nesting, attributes and literal values', () => {
+  const src = `default namespace w = "urn:w"
+namespace s = "urn:s"
+w_ST_Kind = string "a" | string "b"
+w_CT_Kind = attribute w:val { w_ST_Kind }, attribute w:size { xsd:integer { minInclusive = "0" } }?
+w_EG_Inner = element child { w_CT_Kind }* | element s:other { empty }
+## documentation comment
+w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, w_EG_Inner
+s_ST_Mixed = "on" | xsd:boolean
+w_outer = element outer { w_CT_Outer }
+start = w_outer`;
+  const vocabulary = [...schemaVocabulary([{ label: 'test.rnc', src }]).keys()].sort();
+  assert.deepEqual(vocabulary, [
+    '{urn:w}child@{urn:w}size',
+    '{urn:w}child@{urn:w}val',
+    '{urn:w}child@{urn:w}val=a',
+    '{urn:w}child@{urn:w}val=b',
+    '{urn:w}outer>{urn:s}other',
+    '{urn:w}outer>{urn:w}child',
+    '{urn:w}outer@plain',
+  ]);
 });
 
 // Grid discipline: every length that places text or an object comes from
