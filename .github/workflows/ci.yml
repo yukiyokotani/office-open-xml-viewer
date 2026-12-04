@@ -171,13 +171,34 @@ jobs:
             | tar -xz --strip-components=1 -C "$HOME/.local/bin" "wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # wasm-pack runs the `wasm-opt` found on PATH before downloading its own
+      # Binaryen, so install a pinned one first: the optimizer that shapes the
+      # output is then known, and its version is a key input.
+      - name: Install Binaryen (wasm-opt)
+        env:
+          BINARYEN_VERSION: version_130
+        run: |
+          base="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}"
+          archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -sSfLO "$base/$archive"
+          curl -sSfLO "$base/$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          tar -xzf "$archive" --strip-components=2 -C "$HOME/.local/bin" "binaryen-${BINARYEN_VERSION}/bin/wasm-opt"
+          rm "$archive" "$archive.sha256"
+          test "$(command -v wasm-opt)" = "$HOME/.local/bin/wasm-opt"
+          wasm-opt --version
+
       # Computed before dependencies are installed so hashFiles sees only
       # checked-in sources. Inputs: every Rust source, manifest and lockfile;
       # the full package manifests the build reads (root and per-package
       # scripts, and package.json#exports, which selects the OpenDocument
       # readers); the build scripts; any cargo or toolchain config in the
-      # tree; the effective toolchain (rustc -vV, cargo -V, wasm-pack) and
-      # build environment (RUSTFLAGS, CARGO_*, RUSTUP_*).
+      # tree; the effective toolchain (rustc -vV and cargo -V, probed from the
+      # repository root and from every parser directory that holds a build,
+      # since a per-directory rust-toolchain file or override can differ),
+      # wasm-pack, wasm-opt and the build environment (RUSTFLAGS, CARGO_*,
+      # RUSTUP_*). The build step adds no environment of its own, so this
+      # step sees the same variables.
       - name: Compute WASM cache key
         id: key
         run: |
@@ -185,7 +206,13 @@ jobs:
             rustc -vV
             cargo -V
             wasm-pack --version
-            env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTUP_TOOLCHAIN|CARGO_[A-Z_]*|WASM_[A-Z_]*)=' | grep -v '^CARGO_HOME=' | sort || true
+            wasm-opt --version
+            env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC[A-Z0-9_]*|RUSTUP_[A-Z0-9_]*|CARGO_[A-Z0-9_]*|WASM_[A-Z0-9_]*|BINARYEN[A-Z0-9_]*)=' | grep -v -E '^(CARGO_HOME|RUSTUP_HOME)=' | sort || true
+            node scripts/list-wasm-outputs.mjs | while read -r dir _; do
+              parser="$(dirname "$(dirname "$dir")")/parser"
+              echo "== $parser"
+              (cd "$parser" && rustc -vV && cargo -V)
+            done
             node scripts/list-wasm-outputs.mjs
           } > "$RUNNER_TEMP/toolchain.txt"
           cat "$RUNNER_TEMP/toolchain.txt"
@@ -249,6 +276,11 @@ jobs:
             echo "ok $dir"
           done
           test "$(find verify -name '*_bg.wasm' | wc -l)" = "$(node scripts/list-wasm-outputs.mjs | wc -l)"
+          # A truncated module is non-empty but does not compile.
+          find verify -name '*_bg.wasm' -print0 | xargs -0 -n1 node -e "
+            const f = process.argv[1];
+            new WebAssembly.Module(require('node:fs').readFileSync(f));
+            console.log('valid module ' + f);"
           rm -rf verify
 
       # The repository maximum is 90 days; 30 covers the rerun window of a
