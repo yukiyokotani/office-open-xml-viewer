@@ -32,7 +32,9 @@ export function registerFootnoteTable(
   const input = { ...acquisition.input, flowDomainId: layout.flowDomainId };
   sources.set(layout, { acquisition: { ...acquisition, input }, services, page,
     chargeSourceScan,
-    splittable: retainedTableAcquisitionIsReusableAcrossPages(acquisition, chargeSourceScan) });
+    // Note recovery acquires in an unbounded band. A split-row anchor can
+    // fall back to that band's frame, and notes have no row reacquisition hook.
+    splittable: retainedTableAcquisitionIsReusableAcrossPages(acquisition, chargeSourceScan, 'note-split') });
 }
 
 /** Library content-retention policy, not an Office row-cut observation.
