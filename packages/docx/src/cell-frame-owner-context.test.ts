@@ -343,6 +343,67 @@ const alignedHost = (yAlign: 'center' | 'bottom', childYPt: number) => table([
   pageChild(childYPt) + para('ANCH'),
 ], [GRID_PT / 2, GRID_PT / 2], CELL_TOP_PT, false);
 
+// word-header-footer-displayed-extent: Word cuts a tall header table between
+// rows; the library shows a straddling table's story whole. Page 400pt,
+// header distance 20: the page shows the lines ending within 160pt, so up to
+// page y 180.
+describe('a header table taller than the displayed extent', () => {
+  it('shows a table that straddles the cutoff whole, with the story unchanged', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => `R${index + 1}`);
+    const tbl = table([para(rows[0]!)], [GRID_PT], 0, false).replace('</w:tr></w:tbl>', '</w:tr>'
+      + rows.slice(1).map((text) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="${GRID_PT * TW}" w:type="dxa"/></w:tcPr>${para(text)}</w:tc></w:tr>`).join('')
+      + '</w:tbl>');
+    const { result } = layout({ body: para('BODY'), header: para('LEAD') + tbl + para('AFTER') });
+    const shown = (text: string) => result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+      .some((run) => run.placement.text === text);
+    // LEAD 20..44, row k 44 + 24(k - 1) .. 44 + 24k: R6 straddles 180. Word
+    // cuts between rows (measured); the library shows the story whole.
+    expect(rows.filter(shown)).toEqual(rows);
+    expect(shown('AFTER')).toBe(true);
+    expect(placedOnce(result, 'R8').y).toBe(212);
+    expect(placedOnce(result, 'BODY').y).toBe(260);
+  });
+});
+
+// word-header-footer-displayed-extent cuts only stories of plain paragraphs
+// and tables; a story with frames, owner hosts or positioned nested tables is
+// unmeasured and stays whole, with the band solved as before the rule.
+describe('tall header and footer stories outside the measured shape', () => {
+  const lines = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => para(`${prefix}${index + 1}`)).join('');
+  const shown = (result: DocumentLayout, text: string) => result.pages
+    .flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex))
+    .some((run) => run.placement.text === text);
+
+  it('renders a tall footer beside a page-anchored notBeside host near the footer', () => {
+    // Seven 24pt lines, 40pt after the last, host at page y 340-360.
+    const footer = lines('L', 6) + para('L7', '').replace(exact24,
+      `<w:spacing w:before="0" w:after="${40 * TW}" w:line="${24 * TW}" w:lineRule="exact"/>`)
+      + hostTable(1, { kind: 'page', yPt: 340 });
+    const { result } = layout({ body: para('BODY'), footer });
+    expect(shown(result, 'L1')).toBe(true);
+    expect(shown(result, 'L7')).toBe(true);
+  });
+
+  it('keeps a header with a positioned nested table whole, its child included', () => {
+    const tbl = table([lines('R', 4) + pageChild(300) + lines('S', 4)], [GRID_PT], 0, false);
+    const { result } = layout({ body: para('BODY'), header: tbl + para('AFTER') });
+    expect(shown(result, 'S4')).toBe(true);
+    expect(shown(result, 'AFTER')).toBe(true);
+    expect(placedOnce(result, 'CHILD')).toEqual({ x: 150, y: 300 });
+  });
+
+  it('keeps a header with a text-anchored frame whole', () => {
+    const { result } = layout({ body: para('BODY'), header: para('FR', framePr('around', 0)) + lines('L', 9) });
+    expect(shown(result, 'L9')).toBe(true);
+  });
+
+  it('keeps a header with a page-owned host whole', () => {
+    const { result } = layout({ body: para('BODY'), header: hostTable(1, { kind: 'page', yPt: 200 }) + lines('L', 9) });
+    expect(shown(result, 'L9')).toBe(true);
+  });
+});
+
 describe('a page-aligned header-root host whose extent depends on its page position', () => {
   // Six 24pt fillers from the 20pt header distance end at 164; FOLLOW, the
   // seventh line, is the first header line the host's exclusion can reach.
@@ -367,7 +428,8 @@ describe('a page-aligned header-root host whose extent depends on its page posit
     expect(placedOnce(result, 'ANCH')).toEqual({ x: 150, y: 200 });
     expect(placedOnce(result, 'F6')).toEqual({ x: 40, y: 140 });
     // notBeside: FOLLOW (164–188 meets 166–234) resumes on the first line
-    // clear of the host the page shows, at its bottom 234.
+    // clear of the host the page shows, at its bottom 234. A story holding a
+    // host is outside word-header-footer-displayed-extent, so it stays whole.
     expect(placedOnce(result, 'FOLLOW')).toEqual({ x: 40, y: 234 });
   });
 
@@ -430,54 +492,26 @@ describe('a page-aligned body-root host whose extent depends on its page positio
   });
 });
 
-describe('a page-aligned upright vertical-section host whose extent depends on its page position', () => {
-  // The same direct body-root host and child in a §17.6.20 tbRl section. The
-  // host is an upright physical table (library policy; vertical sections are
-  // outside the native cell-owner controls): its frame
-  // resolves on the physical page, which here is the same 400×400pt page
-  // with 40pt margins, and its child is placed on that physical page. So the
-  // operands of the horizontal body case decide it unchanged: laid out at
-  // the frame of its 44pt unplaced extent (top 178) ANCH (188) meets the
-  // child (176–200) and the host is no longer 44pt; the one consistent
-  // placement is centred with ANCH below the child, 166–234 (68pt).
-  // The host is atomic and takes no vertical flow, so pagination does not
-  // decide either. Coordinates below are physical page points.
-
-  it('centres the host by the extent it is painted with', () => {
-    const { model, result } = layout({ body: alignedHost('center', 176), textDirection: 'tbRl' });
-    // Preconditions: a vertical section whose host is an upright root.
-    expect(result.pages).toHaveLength(1);
-    expect(result.pages[0]!.section.textDirection).toBe('tbRl');
-    const tableRoots = result.pages[0]!.layers.roots.filter((root) => root.node.kind === 'table');
-    expect(tableRoots.length).toBeGreaterThan(0);
-    expect(new Set(tableRoots.map((root) => root.coordinateSpace))).toEqual(new Set(['upright-physical']));
-    expect(frameDeclarations(model)).toHaveLength(1);
-    expect(result.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([]);
-    // Each run placed once: the child at its authored physical position,
-    // ANCH displaced to the child's bottom, HOST in the consistent frame.
-    const child = placedOnce(result, 'CHILD');
-    const host = placedOnce(result, 'HOST');
-    const anchor = placedOnce(result, 'ANCH');
-    expect(child).toEqual({ x: 150, y: 176 });
-    expect(anchor).toEqual({ x: 150, y: 200 });
-    expect(host).toEqual({ x: FRAME_X, y: 166 + CELL_TOP_PT });
-    // The painted extent (HOST's top cell margin to ANCH's exact line and
-    // bottom cell margin) is the extent it is centred by on the 400pt page.
-    const topPt = host.y - CELL_TOP_PT;
-    const bottomPt = anchor.y + 24 + CELL_TOP_PT;
-    expect(bottomPt - topPt).toBe(68);
-    expect(topPt + bottomPt).toBe(400);
-  });
-
-  it('fails closed when no placement is consistent with its own extent', () => {
-    // The header case's bottom-aligned operands on the upright physical
-    // page: a 44pt host at 356 displaces ANCH and is 72pt, which bottom
-    // alignment moves to where ANCH misses the child. An atomic upright host
-    // has no other region to try, so layout must fail closed with the
-    // library's exact-solve error instead of painting off its frame.
-    expect(() => layout({ body: alignedHost('bottom', 370), textDirection: 'tbRl' }))
-      .toThrow(/NON_CONVERGENCE/);
-  });
+describe('a leading cell frame in an upright block table of a vertical section', () => {
+  // `word-vertical-section-cell-frame-stays-in-cell`: in a §17.6.20 tbRl
+  // section the row is not promoted. The frame paragraph is ordinary content
+  // of its cell and the table renders as the frame-free control does.
+  // Defect caught: projecting the table into owner segments and moving the
+  // framed row to the frame position, as in a horizontal body root.
+  for (const cellCount of CELL_COUNTS) {
+    it(`keeps a ${cellCount}-cell page-framed row in its table as plain content`, () => {
+      const stories = (framed: boolean) => ({
+        body: para('BEFORE') + hostTable(cellCount, framed ? { kind: 'page', yPt: 200 } : null) + para('AFTER'),
+        textDirection: 'tbRl' as const,
+      });
+      const { result } = layout(stories(true));
+      expect(result.pages[0]!.section.textDirection).toBe('tbRl');
+      const tableRoots = result.pages[0]!.layers.roots.filter((root) => root.node.kind === 'table');
+      expect(tableRoots).toHaveLength(1);
+      expect(tableRoots[0]!.coordinateSpace).toBe('upright-physical');
+      expectInert(stories(true), stories(false));
+    });
+  }
 });
 
 describe('cell-owner carriers that Word imports as inert', () => {

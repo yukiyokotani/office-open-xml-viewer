@@ -710,6 +710,14 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub footnote_column_bands: bool,
+    /// Private producer flag (never set by the DOCX parsers): header and
+    /// footer stories are shown whole, without Word's displayed extent
+    /// (word-header-footer-displayed-extent), as LibreOffice does.
+    #[serde(
+        rename = "__wholeHeaderFooterStories",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub whole_header_footer_stories: bool,
     /// Private producer flag (never set by the DOCX parsers): lines snapped
     /// to an active line grid count cells from each face's own line box,
     /// without Word's Far East 1.3 x usWin rule, as LibreOffice does
@@ -3146,6 +3154,11 @@ pub struct RunTypographyWire {
     pub caps: bool,
     pub small_caps: bool,
     pub color_auto: bool,
+    /// The run's displayed background is an auto-fill pattern composite
+    /// (the parser's `shading_over_auto_fill`), whose automatic text color
+    /// follows Word's docx-037 PDFs rather than the shared contrast picker.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub auto_fill_shading: bool,
     pub vertical_align: TypographyValueWire<String>,
     pub position_pt: TypographyValueWire<f64>,
     pub snap_to_grid: Option<bool>,

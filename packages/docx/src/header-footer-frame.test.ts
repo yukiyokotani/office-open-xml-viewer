@@ -288,9 +288,9 @@ describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
 // a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
 // same cases at A4 size.
 describe('headers and footers taller than the body area', () => {
-  function pagesWith(headerLines: number, footerLines: number) {
+  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0) {
     const lines = (prefix: string, count: number) =>
-      Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+      Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), spaceAfter }) as BodyElement);
     const story = (body: BodyElement[]) => body.length ? { body } : null;
     const model: DocxDocumentModel = {
       body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
@@ -314,22 +314,64 @@ describe('headers and footers taller than the body area', () => {
     }
   });
 
-  it('lays out a header taller than the page in full and puts the body at the page bottom', () => {
+  it('puts the body below a header taller than the page and shows only the lines within 40% of the page height', () => {
     const pages = pagesWith(20, 0);
     expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+    // 40% of 140pt is 56pt: five 10pt lines (50pt) fit, a sixth does not.
     const header = paragraphs(pages[0]!.layers.header);
-    expect(header).toHaveLength(20);
-    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(200);
+    expect(header.map(textOf)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(header.at(-1)!.flowBounds.yPt).toBeCloseTo(50);
+  });
+
+  it('shows the first lines of a tall footer within 40% of the page height, ending at the footer distance', () => {
+    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(80);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
+  });
+
+  // Word (word-header-footer-displayed-extent): a line is shown when its line
+  // box ends within the extent, whatever its space after; the footer is placed
+  // by its last shown paragraph with that space after.
+  it('judges a line without its space after and places the footer by the space after it keeps', () => {
+    // 10pt lines, 4pt after: line k ends at 14(k-1) + 10, so four fit 56pt.
+    const footer = paragraphs(pagesWith(0, 20, 4)[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4']);
+    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(130 - 4 - 10 - 42);
+    const header = paragraphs(pagesWith(4, 0, 30)[0]!.layers.header);
+    // 30pt after: lines end at 10, 50 and 90 from the story top, so two fit.
+    expect(header.map(textOf)).toEqual(['h1', 'h2']);
+  });
+
+  it('ends a cut footer at its last kept line when an earlier contextual space after is suppressed', () => {
+    // LEAD (10pt) has 60pt after, suppressed by contextualSpacing before the
+    // same-style LONG; LONG wraps to 10pt lines. The 56pt extent keeps LEAD
+    // and LONG's lines ending at 20..50, and the last kept line ends at 130.
+    const styled = (text: string, spaceAfter: number) => ({
+      ...paragraph(text), styleId: 'S', contextualSpacing: true, spaceAfter,
+    }) as BodyElement;
+    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)]).footer);
+    const last = footer.at(-1)!;
+    const lastLine = last.kind === 'paragraph' ? last.lines.at(-1)!.bounds : last.flowBounds;
+    expect(footer).toHaveLength(2);
+    expect(lastLine.yPt + lastLine.heightPt).toBeCloseTo(130);
+  });
+
+  it('keeps a footer whose only line is taller than the extent intact, with its space after', () => {
+    // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
+    // and the footer ends with its space after at the footer distance.
+    const tall = { ...paragraph(''), runs: [textRun('T', 80)], defaultFontSize: 80, spaceAfter: 10 } as BodyElement;
+    const footer = paragraphs(layout([tall]).footer);
+    expect(footer.map(textOf)).toEqual(['T']);
+    expect(footer[0]!.advancePt).toBeCloseTo(footer[0]!.flowBounds.heightPt + 10);
+    expect(footer[0]!.flowBounds.yPt + footer[0]!.advancePt).toBeCloseTo(130);
   });
 
   it('keeps the body at the top margin, one line per page, under a footer taller than the body area', () => {
     for (const lines of [13, 20]) {
       expect(bodyTops(pagesWith(0, lines))).toEqual([[['b1', 20]], [['b2', 20]], [['b3', 20]]]);
     }
-    // Bottom-anchored: the last footer line ends at the footer distance.
-    const footer = paragraphs(pagesWith(0, 20)[0]!.layers.footer);
-    expect(footer).toHaveLength(20);
-    expect(footer.at(-1)!.flowBounds.yPt).toBeCloseTo(120);
   });
 
   it('puts the body at the header bottom when the header and footer together cover the body area', () => {

@@ -144,15 +144,88 @@ export function hasVisibleParagraphBorder(
     .some((edge) => edge != null && edge.style !== 'none');
 }
 
-/** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency. */
+/** Half a twip: indents closer than this are one authored position (e.g.
+ * w:leftChars resolved through a font size vs the same w:left in twips). */
+const BORDER_BOX_EDGE_TOLERANCE_PT = 1 / 40;
+
+/** How far a hanging indent (negative w:ind/@firstLine or @hanging) carries
+ * the painted border box past the start indent, on the physical side it
+ * lies (the left for LTR, the right under w:bidi). Shared by the paint box
+ * (paragraphDecorationBox) and border grouping. */
+export function paragraphBorderHangingOutsetPt(
+  paragraph: Readonly<{ indentFirst?: number; bidi?: boolean }>,
+): Readonly<{ leftPt: number; rightPt: number }> {
+  const hanging = Math.max(0, -(paragraph.indentFirst ?? 0));
+  return paragraph.bidi ? { leftPt: 0, rightPt: hanging } : { leftPt: hanging, rightPt: 0 };
+}
+
+/** Whether the paragraph's painted border box (paragraphDecorationBox) is
+ * its w:ind insets less the hanging outset, give or take a term a neighbour
+ * shares. Two later adjustments can move that box, and grouping runs before
+ * either is known (it reserves the border extents line layout flows in):
+ * - a numbering marker or picture bullet widens the box to its own bounds,
+ *   which exist only after the lines are laid out;
+ * - the §17.3.1.1 character-grid adjustment moves the right edge by a
+ *   remainder of the section grid. It depends on the paragraph only through
+ *   w:adjustRightInd, so paragraphs of one flow with the same setting get
+ *   the same shift (see sameGridRightAdjustment). */
+function paintedBoxFollowsIndents(paragraph: ParagraphLayoutSource): boolean {
+  return paragraph.numbering == null;
+}
+
+function sameGridRightAdjustment(a: ParagraphLayoutSource, b: ParagraphLayoutSource): boolean {
+  return (a.adjustRightInd !== false) === (b.adjustRightInd !== false);
+}
+
+/** The painted box's physical left and right insets from the container for
+ * a paragraph paintedBoxFollowsIndents admits: w:ind start/end (swapped
+ * under w:bidi) less the hanging outset. */
+function paintedBoxInsets(paragraph: ParagraphLayoutSource): readonly [number, number] {
+  const start = paragraph.indentLeft ?? 0;
+  const end = paragraph.indentRight ?? 0;
+  const [left, right] = paragraph.bidi ? [end, start] : [start, end];
+  const outset = paragraphBorderHangingOutsetPt(paragraph);
+  return [left - outset.leftPt, right - outset.rightPt];
+}
+
+function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): boolean {
+  return !!effectiveEdge(borders?.top) && !!effectiveEdge(borders?.bottom)
+    && !!effectiveEdge(borders?.left) && !!effectiveEdge(borders?.right);
+}
+
+/** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a box with visible borders on all
+ * four sides splits where its painted left or right edge moves. The split
+ * is decided only where both painted boxes are known from the paragraph
+ * properties alone; any other pair keeps the §17.3.1.24 group, as does every
+ * group that is not a four-sided box or that has a visible between border. */
+function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
+  if (!visibleBorderOnAllSides(current.borders)) return false;
+  // An authored w:between rule is the group's own separator (§17.3.1.7);
+  // the split would replace it with a bottom and a top edge.
+  if (effectiveEdge(current.borders?.between)) return false;
+  if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
+  if (!sameGridRightAdjustment(previous, current)) return false;
+  const [pl, pr] = paintedBoxInsets(previous);
+  const [cl, cr] = paintedBoxInsets(current);
+  return Math.abs(pl - cl) > BORDER_BOX_EDGE_TOLERANCE_PT
+    || Math.abs(pr - cr) > BORDER_BOX_EDGE_TOLERANCE_PT;
+}
+
+/** Pure §17.3.1.7 matching predicate; callers supply actual flow adjacency.
+ * §17.3.1.24 groups paragraphs with identical border settings; a four-sided
+ * box also needs the same physical edges (see boxEdgesSplitGroup) where
+ * `splitChangedBox` (DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange)
+ * selects that policy. */
 export function paragraphsShareBorderBox(
   previous: ParagraphLayoutSource | null,
   current: ParagraphLayoutSource | null,
+  splitChangedBox = false,
 ): boolean {
   if (!previous || !current || previous.framePr || current.framePr) return false;
   return hasVisibleParagraphBorder(previous.borders)
     && hasVisibleParagraphBorder(current.borders)
-    && sameParagraphBorders(previous.borders, current.borders);
+    && sameParagraphBorders(previous.borders, current.borders)
+    && !(splitChangedBox && boxEdgesSplitGroup(previous, current));
 }
 
 /** Resolves edge ownership once for any retained paragraph flow container. */
@@ -161,6 +234,7 @@ export function resolveParagraphBorderEdges(
   current: ParagraphLayoutSource,
   next: ParagraphLayoutSource | null,
   groupedFrameFlow = false,
+  splitChangedBox = false,
 ): ParagraphBorderEdges {
   const shares = (left: ParagraphLayoutSource | null, right: ParagraphLayoutSource | null): boolean =>
     groupedFrameFlow
@@ -169,7 +243,7 @@ export function resolveParagraphBorderEdges(
         && hasVisibleParagraphBorder(left.borders)
         && hasVisibleParagraphBorder(right.borders)
         && sameParagraphBorders(left.borders, right.borders)
-      : paragraphsShareBorderBox(left, right);
+      : paragraphsShareBorderBox(left, right, splitChangedBox);
   const joinsPrevious = shares(previous, current);
   const joinsNext = shares(current, next);
   const between = current.borders?.between;

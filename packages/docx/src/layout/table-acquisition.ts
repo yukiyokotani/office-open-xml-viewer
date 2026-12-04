@@ -51,6 +51,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
     hostCellRuleInsetPt?: Readonly<{ leftPt: number; rightPt: number }>,
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
+  /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
+  splitsChangedBorderBox(state: State): boolean;
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
@@ -684,11 +686,12 @@ export function acquireRetainedTable<State>(
   // context (tableRowsElectCarriers, WORD_CELL_OWNER_ROW_CONTEXT: body,
   // header and footer roots) and only when the table's effective §17.4.57
   // positioning is null — lexical tblpPr presence does not decide
-  // (`word-effective-floating-table-positioning`). The paginated body, its
-  // vertical upright placement (body-table-measurement.ts) and header/footer
-  // story roots (production-body-layout.ts) consume the run projection.
-  // Nested tables (the default owner) and text box and note roots elect
-  // nothing: their framePr stays an ordinary cell-paragraph fact.
+  // (`word-effective-floating-table-positioning`). The paginated body and
+  // header/footer story roots (production-body-layout.ts) consume the run
+  // projection. Nested tables (the default owner), text box and note roots
+  // and the upright block tables of vertical sections
+  // (`word-vertical-section-cell-frame-stays-in-cell`) elect nothing: their
+  // framePr stays an ordinary cell-paragraph fact.
   const electsOwnerRuns = format.positioning === null && tableRowsElectCarriers(owner);
   const bidiVisual = table.bidiVisual === true;
   const tableIndentPt = member.tableIndentPt;
@@ -854,6 +857,7 @@ export function acquireRetainedTable<State>(
               return nested.layout;
             },
             advanceState: dependencies.advanceState,
+            splitsChangedBorderBox: dependencies.splitsChangedBorderBox,
           });
       let acquired: ReturnType<typeof acquireAt>;
       let verticalText: TableLayoutInput['rows'][number]['cells'][number]['verticalText'];

@@ -170,6 +170,7 @@ export type RenderWorkerRequest =
   // layout they are read from, placed against it: one answer from one
   // retained layout, so the two cannot come from different publications.
   | { type: 'collectRuns'; id: number; pageIndex: number; opts: WireRenderPageOptions; commentAnchors?: true }
+  | { type: 'collectElements'; id: number; pageIndex: number; opts: DocxElementContextOptions }
   | {
       type: 'hitTestElement';
       id: number;
@@ -229,6 +230,7 @@ export type RenderWorkerResponse =
       commentAnchorRanges?: CommentAnchorRange[];
       commentAnchorPlacements?: (CommentAnchorPlacement | null)[];
     }
+  | { type: 'elementsCollected'; id: number; contexts: DocxElementContext[] }
   // Progressive layout in worker mode: the worker publishes its provisional
   // prefixes as they are primed, then answers the original `parse` with the
   // authoritative `parsedMeta`. Keyed by `forId` rather than `id` ON PURPOSE —

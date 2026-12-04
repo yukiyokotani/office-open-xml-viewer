@@ -2,7 +2,11 @@ import { referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
-import { wordNumberingSpaceSuffixUsesArial, wordNumberingSuffixAcceptsCoincidentListTab } from './line-compatibility.js';
+import {
+  wordNumberingSpaceSuffixUsesArial,
+  wordNumberingSuffixAcceptsCoincidentListTab,
+  wordNumberingSuffixBodyFloorPt,
+} from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import { allowsReferenceFontMetric, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
@@ -332,11 +336,16 @@ export function resolveNumberingMarkerGeometry(
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;
     }
   }
-  // ECMA-376 §17.3.1.12 keeps paragraph content at the authored start indent.
-  // The §17.9.28 suffix advances that body only when the marker plus suffix
-  // crosses the start edge; a marker contained by its hanging region cannot
-  // pull the paragraph body backward into that region.
-  bodyOffsetPt = Math.max(0, bodyOffsetPt);
+  // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix
+  // body may start inside the hanging region (§17.9.28), never before the
+  // paragraph frame edge; right-to-left keeps the clamp at the start indent.
+  bodyOffsetPt = Math.max(
+    wordNumberingSuffixBodyFloorPt({
+      baseRtl: input.baseRtl === true,
+      physicalIndentLeftPt: input.physicalIndentLeftPt,
+    }),
+    bodyOffsetPt,
+  );
   return {
     bodyOffsetPt,
     markerText,
