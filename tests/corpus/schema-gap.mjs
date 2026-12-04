@@ -11,7 +11,10 @@
 // start, each parent>child nesting (and the part's root element), each
 // attribute, and each value of an attribute whose type is a pure choice of
 // literals. Types that mix literals with a datatype (`255 | 0..180`) and list
-// types contribute the attribute name only.
+// types contribute the attribute name only. An element wildcard (the content
+// of a:graphicData and of extension lists) makes every global element it
+// admits reachable, which is how a:tbl, pic:pic or c:chart are reached, but
+// adds no nesting selector of its own.
 //
 // The corpus side is what the built specimens actually contain, read from
 // every XML part of every package (not only the features a case declares in
@@ -34,8 +37,7 @@
 // properties, bibliography, custom XML, calculation chain, shared-workbook
 // revisions and user data, connections, query tables, pivot cache records,
 // volatile dependencies, metadata, mail merge, web, view and presentation
-// properties, comment authors, slide synchronization). Without spec/ it says
-// so and exits 0.
+// properties, slide synchronization). Without spec/ it says so and exits 0.
 
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,7 +60,7 @@ if (!existsSync(RNC_DIR)) {
 }
 
 // Part schemas (files with a `start`) whose parts no renderer reads.
-const SKIP_PARTS = /^(Shared_(Additional_Characteristics|Bibliography|Custom_File_Properties|Custom_XML_Data_Storage_Properties|Extended_File_Properties)|SpreadsheetML_(Calculation_Chain|Connections|Custom_XML_Mappings|Metadata|Pivot_Table_Cache_Records|Query_Table|Shared_Workbook_Revision_Headers|Shared_Workbook_Revision_Log|Shared_Workbook_User_Data|Volatile_Dependencies)|PresentationML_(Comment_Authors|Presentation_Properties|Slide_Synchronization_Data|View_Properties)|WordprocessingML_(Mail_Merge_Recipient_Data|Web_Settings))\.rnc$/;
+const SKIP_PARTS = /^(Shared_(Additional_Characteristics|Bibliography|Custom_File_Properties|Custom_XML_Data_Storage_Properties|Extended_File_Properties)|SpreadsheetML_(Calculation_Chain|Connections|Custom_XML_Mappings|Metadata|Pivot_Table_Cache_Records|Query_Table|Shared_Workbook_Revision_Headers|Shared_Workbook_Revision_Log|Shared_Workbook_User_Data|Volatile_Dependencies)|PresentationML_(Presentation_Properties|Slide_Synchronization_Data|View_Properties)|WordprocessingML_(Mail_Merge_Recipient_Data|Web_Settings))\.rnc$/;
 
 const PREFIX = new Map(Object.entries({
   ...NS,
@@ -80,6 +82,11 @@ const familyOf = (selector) => (selector.includes('@') ? selector.slice(0, selec
 /** Namespace prefix of a (qualified) element name; `(none)` for a name in no namespace. */
 const prefixOf = (name) => (name.startsWith('{') ? short(name.slice(0, name.indexOf('}') + 1)).replace(/:$/, '') : '(none)');
 
+/** Attribute value as the XML parser sees it (scanXml keeps it raw). */
+const decodeXml = (raw) => raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (_, hex, dec, name) => (
+  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec))
+    : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[name.toLowerCase()]));
+
 // Corpus vocabulary: every nesting, attribute and value in every XML part.
 const corpus = new Set();
 const corpusElements = new Set();
@@ -93,7 +100,7 @@ for (const c of await loadCases()) {
         corpus.add(`${stack.length ? stack[stack.length - 1].name : ''}>${el.name}`);
         for (const [attr, value] of el.attrs) {
           corpus.add(`${el.name}@${attr}`);
-          corpus.add(`${el.name}@${attr}=${value}`);
+          corpus.add(`${el.name}@${attr}=${decodeXml(value)}`);
         }
       },
       onEnd() {},

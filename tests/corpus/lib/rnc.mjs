@@ -83,16 +83,22 @@ export function parseRnc(src, label = 'schema') {
   let defaultNs = '';
   const defs = [];
 
-  function nameClass() {
-    const names = [];
+  // Names, whether a wildcard (`*`, `ns:*`) admits more, and the namespace
+  // prefixes its `- (p:* | …)` exception removes.
+  function nameClass(nc = { names: [], wild: false, except: [] }, excepting = false) {
     const one = () => {
-      if (is('(')) { next(); const inner = nameClass(); expect(')'); return inner; }
+      if (is('(')) { next(); nameClass(nc, excepting); expect(')'); return; }
       const t = next();
-      return t.v === '*' || t.v.endsWith(':*') ? [] : [t.v];
+      if (excepting) { if (t.v.endsWith(':*')) nc.except.push(t.v.slice(0, -2)); }
+      else if (t.v === '*' || t.v.endsWith(':*')) nc.wild = true;
+      else nc.names.push(t.v);
     };
-    names.push(...one());
-    while (is('|') || is('-')) { const op = next().v; const rest = one(); if (op === '|') names.push(...rest); }
-    return names;
+    one();
+    while (is('|') || is('-')) {
+      const op = next().v;
+      if (op === '-') { const saved = excepting; excepting = true; one(); excepting = saved; } else one();
+    }
+    return nc;
   }
   function primary() {
     const t = peek();
@@ -102,9 +108,9 @@ export function parseRnc(src, label = 'schema') {
     const kw = !t.esc && KEYWORDS.has(t.v) ? t.v : null;
     if (kw === 'element' || kw === 'attribute') {
       next();
-      const names = nameClass();
+      const { names, wild, except } = nameClass();
       expect('{'); const body = pattern(); expect('}');
-      return { t: kw === 'element' ? 'el' : 'attr', names, body };
+      return { t: kw === 'element' ? 'el' : 'attr', names, wild, except, body };
     }
     if (kw === 'mixed') { next(); expect('{'); const body = pattern(); expect('}'); return body; }
     // A list type is a whitespace-separated token sequence, never one value
@@ -182,6 +188,7 @@ export function schemaVocabulary(sources) {
     const visit = (n) => {
       if (n.t === 'el' || n.t === 'attr') {
         n.q = n.names.map((x) => qualify(x, n.t === 'attr')).filter(Boolean);
+        n.exceptNs = n.except.map((prefix) => parsed.ns.get(prefix)).filter((uri) => uri !== undefined);
         visit(n.body);
       } else if (n.items) n.items.forEach(visit);
     };
@@ -192,13 +199,37 @@ export function schemaVocabulary(sources) {
       defines.get(d.name).push(d.body);
     }
   }
-  // Direct children and attributes of a pattern, through references.
-  const contents = (body) => {
+  // Global elements, other than a part's root. The Ecma generator names a
+  // global element's definition `<schema prefix>_<element name>` (a_tbl,
+  // dpct_pic) and every type `<schema prefix>_CT_…`, `_EG_…`, `_ST_…`, `_AG_…`;
+  // a type whose content is one element has the same shape as a global
+  // element (sml_CT_Connections), so the name tells them apart. An element
+  // wildcard (graphicData's content, extension lists) admits any global
+  // element outside its excepted namespaces, as the XML Schema `xsd:any` it
+  // was generated from does.
+  const roots = new Set(starts.flatMap(({ body }) => contents(body, false).els));
+  const globals = [];
+  for (const [name, bodies] of defines) {
+    const [body] = bodies;
+    if (bodies.length !== 1 || body.t !== 'el' || body.names.length !== 1 || roots.has(body)) continue;
+    const local = body.names[0].slice(body.names[0].indexOf(':') + 1);
+    if (name.endsWith(`_${local}`) && !/_(CT|EG|ST|AG)_/.test(name)) globals.push(body);
+  }
+  const nsOf = (q) => (q.startsWith('{') ? q.slice(1, q.indexOf('}')) : '');
+  const admitted = (wild) => globals.filter((g) => g.q.every((q) => !wild.exceptNs.includes(nsOf(q))));
+
+  // Direct children and attributes of a pattern, through references. With
+  // `throughWildcards`, a wildcard yields the global elements it admits: used
+  // for reachability only, so a wildcard adds no nesting selectors.
+  function contents(body, throughWildcards) {
     const els = [];
     const attrs = [];
     const seen = new Set();
     const walk = (n) => {
-      if (n.t === 'el') els.push(n);
+      if (n.t === 'el') {
+        if (n.wild && throughWildcards) els.push(...admitted(n));
+        else if (!n.wild) els.push(n);
+      }
       else if (n.t === 'attr') attrs.push(n);
       else if (n.t === 'ref') {
         if (seen.has(n.name)) return;
@@ -208,7 +239,7 @@ export function schemaVocabulary(sources) {
     };
     walk(body);
     return { els, attrs };
-  };
+  }
   // Literal values of an attribute whose type is nothing but a choice of
   // literals; a type that mixes literals with a datatype, or a list, gives none.
   const enumValues = (body) => {
@@ -229,17 +260,17 @@ export function schemaVocabulary(sources) {
   };
   // Element patterns reachable from each part schema's start.
   const partsOf = new Map(); // element node → Set of part labels
-  const roots = [];
+  const rootSelectors = [];
   for (const { label, body } of starts) {
-    const queue = contents(body).els;
-    for (const root of queue) roots.push([root, label]);
+    const queue = contents(body, false).els;
+    for (const root of queue) rootSelectors.push([root, label]);
     while (queue.length) {
       const node = queue.pop();
       if (!partsOf.has(node)) partsOf.set(node, new Set());
       const parts = partsOf.get(node);
       if (parts.has(label)) continue;
       parts.add(label);
-      queue.push(...contents(node.body).els);
+      queue.push(...contents(node.body, true).els);
     }
   }
   const vocabulary = new Map();
@@ -247,9 +278,9 @@ export function schemaVocabulary(sources) {
     if (!vocabulary.has(selector)) vocabulary.set(selector, new Set());
     for (const p of parts) vocabulary.get(selector).add(p);
   };
-  for (const [root, label] of roots) for (const q of root.q) add(`>${q}`, [label]);
+  for (const [root, label] of rootSelectors) for (const q of root.q) add(`>${q}`, [label]);
   for (const [node, parts] of partsOf) {
-    const { els, attrs } = contents(node.body);
+    const { els, attrs } = contents(node.body, false);
     for (const parent of node.q) {
       for (const child of els) for (const q of child.q) add(`${parent}>${q}`, parts);
       for (const attr of attrs) {

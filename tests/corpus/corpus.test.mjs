@@ -98,7 +98,8 @@ test('the package checker rejects malformed XML', () => {
 // corpus:schema-gap reads the ECMA RELAX NG compact schemas. The reader must
 // follow references, name things the way corpus-features.mjs does (implicit
 // xml prefix, bare names in no namespace), keep only what a part's start
-// reaches, and take values only from types that are a pure choice of literals.
+// reaches (a wildcard reaching the global elements it admits, not types),
+// and take values only from types that are a pure choice of literals.
 test('the RELAX NG reader extracts nesting, attributes and literal values', () => {
   const library = `default namespace w = "urn:w"
 namespace s = "urn:s"
@@ -106,10 +107,12 @@ w_ST_Kind = string "a" | string "b"
 w_CT_Kind = attribute w:val { w_ST_Kind }, attribute w:size { xsd:integer { minInclusive = "0" } | "auto" }?
 w_EG_Inner = element child { w_CT_Kind }* | element s:other { empty }
 ## documentation comment
-w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, attribute xml:space { "default" | "preserve" }?, attribute axes { list { w_ST_Kind* } }?, w_EG_Inner
+w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, attribute xml:space { "default" | "preserve" }?, attribute axes { list { w_ST_Kind* } }?, w_EG_Inner, element * - s:* { empty }*
 s_ST_Mixed = "on" | xsd:boolean
 w_outer = element outer { w_CT_Outer }
-w_unused = element unused { attribute w:val { w_ST_Kind } }`;
+w_payload = element payload { attribute w:val { w_ST_Kind } }
+w_CT_One = element one { attribute w:val { w_ST_Kind } }
+s_glob = element s:glob { attribute w:val { w_ST_Kind } }`;
   const part = `include "library.rnc"
 namespace w = "urn:w"
 start = w_outer`;
@@ -136,6 +139,9 @@ namespace s = "urn:s"`;
     '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space',
     '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=default',
     '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve',
+    '{urn:w}payload@{urn:w}val',
+    '{urn:w}payload@{urn:w}val=a',
+    '{urn:w}payload@{urn:w}val=b',
   ]);
   assert.deepEqual([...vocabulary.get('{urn:w}outer>{urn:s}other')], ['Part.rnc']);
 });
