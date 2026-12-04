@@ -142,7 +142,8 @@ export class CopyController {
  * a one-shot capture listener puts the exact text on its clipboardData, so
  * nothing is laid out, focus and the document selection stay where they are,
  * and a modal dialog does not get in the way. The command works only inside a
- * user gesture; success means the listener supplied the text.
+ * user gesture; success means the listener supplied the text, whatever the
+ * command returns.
  */
 export function legacyDocumentCopy(doc: Document | undefined, text: string): boolean {
   if (!doc || typeof doc.execCommand !== 'function') return false;
@@ -156,9 +157,12 @@ export function legacyDocumentCopy(doc: Document | undefined, text: string): boo
   };
   doc.addEventListener('copy', onCopy as EventListener, true);
   try {
-    return doc.execCommand('copy') && supplied;
+    // WebKit returns false from a successful copy when nothing in the
+    // document is selected, so the event's own write decides.
+    doc.execCommand('copy');
+    return supplied;
   } catch {
-    return false;
+    return supplied;
   } finally {
     doc.removeEventListener('copy', onCopy as EventListener, true);
   }
