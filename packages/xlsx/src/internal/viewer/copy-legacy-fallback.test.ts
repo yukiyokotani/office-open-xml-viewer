@@ -50,6 +50,17 @@ describe('copy without the async Clipboard API (#2472)', () => {
     expect(listener).toBeNull();
   });
 
+  it('reports success when the event took the text but the command returns false (WebKit)', () => {
+    let listener: ((event: unknown) => void) | null = null;
+    const event = { clipboardData: { setData: vi.fn() }, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() };
+    const doc = {
+      addEventListener: (_: string, fn: (event: unknown) => void) => { listener = fn; },
+      removeEventListener: vi.fn(),
+      execCommand: vi.fn(() => { listener?.(event); return false; }),
+    } as unknown as Document;
+    expect(legacyDocumentCopy(doc, 'x')).toBe(true);
+  });
+
   it('reports failure when the command fires no copy event', () => {
     const doc = {
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
