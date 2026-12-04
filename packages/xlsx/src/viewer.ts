@@ -70,7 +70,7 @@ import { ZoomControl } from './internal/viewer/zoom-control.js';
 import { ValidationPanel } from './internal/viewer/validation-panel.js';
 import { HyperlinkDispatcher } from './internal/viewer/hyperlink-dispatcher.js';
 import { FindAdapter } from './internal/viewer/find-adapter.js';
-import { CopyController } from './internal/viewer/copy-controller.js';
+import { CopyController, legacyDocumentCopy } from './internal/viewer/copy-controller.js';
 import { SelectionInput, type ViewportGeometry } from './internal/viewer/selection-input.js';
 import { SelectionOverlay } from './internal/viewer/selection-overlay.js';
 import { SelectionNotifier } from './internal/viewer/selection-notifier.js';
@@ -619,6 +619,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     selection: () => this.selectionState,
     workbook: () => this.wb,
     clipboard: () => this.hostWindow.navigator.clipboard,
+    legacyCopy: (text) => legacyDocumentCopy(this.hostWindow.document, text),
   });
   /** Viewport pointer/wheel/focus/keyboard input: selection, auto-scroll,
    *  drag-to-resize and the activation gestures. */
@@ -2160,7 +2161,14 @@ class XlsxViewerEngine implements ZoomableViewer {
    */
   async copySelection(): Promise<XlsxCopyResult> {
     this.assertOpen();
-    if (this.previewCompletion) await this.previewCompletion;
+    if (this.previewCompletion) {
+      // Without the async Clipboard API the copy must run inside the key
+      // press's user activation, which a wait for the full sheet would
+      // outlast; the preview may also lack rows of the selection. Report it
+      // unavailable so the user can copy again once the sheet has loaded.
+      if (!this.hostWindow.navigator.clipboard) return { status: 'clipboard-unavailable' };
+      await this.previewCompletion;
+    }
     return this.copier.copy();
   }
 
