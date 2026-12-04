@@ -678,6 +678,9 @@ function acquireBodyParagraphAtLocation(
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
+      ...(environment.showTrackedChanges && paragraph.carriedAnchorRuns?.length
+        ? { carriedNoteMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
+        : {}),
       acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
       // Body paragraphs are acquired at their page position.
       hostFlowPageTranslationPt: BODY_HOST_FLOW_PAGE_TRANSLATION,
@@ -1949,6 +1952,9 @@ function measureBodyParagraphEntry(
   const collisionEntries = ownedParagraphAnchorCollisions(layout);
   return Object.freeze({
     layout,
+    ...(acquired.layoutWithCarriedNoteMarginBottom
+      ? { layoutWithCarriedNoteMarginBottom: acquired.layoutWithCarriedNoteMarginBottom }
+      : {}),
     blockExtentPt: layout.advancePt,
     fragmentation: measured.markOnly
       ? Object.freeze({ kind: 'indivisible' as const })
