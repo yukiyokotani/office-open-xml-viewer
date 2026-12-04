@@ -4381,6 +4381,17 @@ function* paginateBodyPassSteps(
         // against the pre-acceptance page state; plans of rejected later
         // reference lines are never committed.
         const plannedNotes = notePlans?.admissionThrough(selected.fragment.lines.length);
+        let fragment = selected.fragment;
+        // The final line carries any deleted note shapes. Its own admitted
+        // notes shorten their margin frame just like notes reserved earlier.
+        if (selected.nextCursor === null && selected.additionalReservePt > 0 && acquired.layoutWithCarriedNoteMarginBottom) {
+          const layout = acquired.layoutWithCarriedNoteMarginBottom(
+            location.availableBounds.yPt + location.availableBounds.heightPt - selected.additionalReservePt,
+          );
+          fragment = fragment.continuation
+            ? sliceParagraphLayout(layout, fragment.continuation, fragment.id)
+            : layout;
+        }
         if (pendingFrameRun && cursor.boundary === null) {
           const at = acquisitionLocation(state);
           frameAnchorObservations.push(Object.freeze({
@@ -4395,7 +4406,7 @@ function* paginateBodyPassSteps(
         cutSpaceAfterPt = selected.fragment.spacing.afterPt - retainedSpaceAfterPt;
         state = acceptPageNode(
           state,
-          selected.fragment,
+          fragment,
           block.source,
           chargePt,
           fragmentStartKey,
