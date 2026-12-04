@@ -148,7 +148,11 @@ export class FindPopupController {
 
   private handleKeyDown(event: KeyboardEvent): void {
     const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'f') {
+    // A non-Latin layout (Cyrillic, Greek, …) types its own letter on the F
+    // key; its physical position decides there, as the browser's shortcut does.
+    const findKey = key === 'f'
+      || (event.code === 'KeyF' && /^\p{L}$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key));
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && findKey) {
       event.preventDefault();
       event.stopPropagation();
       this.open();
