@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '@silurus/ooxml-core';
-import { hitTestDocxElementContext } from './element-context.js';
+import { collectDocxElementContexts, hitTestDocxElementContext } from './element-context.js';
 import { buildPageLayers } from './layout/page-layers.js';
 import { createPaintResourceRegistry } from './layout/paint-resources.js';
 import type {
@@ -76,6 +76,7 @@ function inlineImageParagraph(
   resourceBounds: LayoutRect,
   sourceRunIndex: number,
   clipBounds?: LayoutRect,
+  turn: { rotationDeg?: number; lineClip?: { topPt: number; bottomPt: number } } = {},
 ): ParagraphLayout {
   return {
     ...paragraph([]),
@@ -97,6 +98,7 @@ function inlineImageParagraph(
         resourceKind: 'image',
         bounds: resourceBounds,
         advancePt: resourceBounds.widthPt,
+        ...turn,
       }],
     }],
   };
@@ -163,6 +165,149 @@ const chart = {
 } as unknown as ChartModel;
 
 describe('DOCX element context', () => {
+  it('collects overlapping occurrences in paint order with detached, bounded context', () => {
+    const layout = layoutFor([
+      drawing('image', 0, 'image', 'image:1', 1),
+      drawing('chart', 1, 'chart', 'chart:1', 2),
+    ]);
+    const registry = createPaintResourceRegistry([
+      { kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+        mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 } },
+      { kind: 'chart', resourceKey: 'chart:1', intrinsicSize: { widthPt: 100, heightPt: 60 }, model: chart },
+    ]);
+    const contexts = collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: 5 });
+    expect(contexts.map(({ elementType, elementIndex }) => [elementType, elementIndex]))
+      .toEqual([['image', 0], ['chart', 1]]);
+    expect(contexts[0]).toMatchObject({ bounds, point: { xPt: 60, yPt: 50 } });
+    expect(contexts[1]).toMatchObject({ textCharacters: 5, truncated: true, maxTextCharacters: 5 });
+    expect(structuredClone(contexts)).toEqual(contexts);
+    Reflect.set(contexts[0].source.path, '0', 99);
+    expect(collectDocxElementContexts(layout, 0, registry)[0].source.path).toEqual([0, 0]);
+    expect(collectDocxElementContexts(layoutFor([]), 0, registry)).toEqual([]);
+    expect(() => collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: -1 }))
+      .toThrow(RangeError);
+  });
+
+  it.each([
+    { rotationDeg: 90, widthPt: 120, heightPt: 360 },
+    { rotationDeg: 45, widthPt: 160 * Math.SQRT2, heightPt: 260 * Math.SQRT2 },
+  ])('reports a $rotationDeg-degree inline picture by its turned outline inside a transformed text box', ({ rotationDeg, widthPt, heightPt }) => {
+    const inline = inlineImageParagraph('inline', source([0]), 'image:rotated', bounds, 3, undefined, { rotationDeg });
+    const box = textBox('box', inline, { a: 2, b: 1, c: 0, d: 3, e: 5, f: 7 });
+    const root = { ...paragraph([]), textBoxes: [box] };
+    const layout = layoutFor([]);
+    Object.assign(layout.pages[0], {
+      layers: buildPageLayers([{ layer: 'body', node: root }]),
+    });
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:rotated', partPath: 'word/media/rotated.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const [context] = collectDocxElementContexts(layout, 0, registry);
+    expect(context.bounds.xPt).toBeCloseTo(125 - widthPt / 2);
+    expect(context.bounds.yPt).toBeCloseTo(217 - heightPt / 2);
+    expect(context.bounds.widthPt).toBeCloseTo(widthPt);
+    expect(context.bounds.heightPt).toBeCloseTo(heightPt);
+    expect(context.point.xPt).toBeCloseTo(125);
+    expect(context.point.yPt).toBeCloseTo(217);
+    expect(hitTestDocxElementContext(layout, 0, context.point, registry)?.bounds).toEqual(context.bounds);
+  });
+
+  it('reports a line-clipped turned inline picture by its visible outline, as hit-testing does', () => {
+    // 100 x 60 turned 90 degrees paints over x 30..90, y 0..100; the line band
+    // keeps y 30..80 (relative 10..60 from bounds.yPt = 20).
+    const inline = inlineImageParagraph('inline', source([0]), 'image:clipped-turn', bounds, 0, undefined, {
+      rotationDeg: 90, lineClip: { topPt: 10, bottomPt: 60 },
+    });
+    const layout = layoutFor([]);
+    Object.assign(layout.pages[0], {
+      layers: buildPageLayers([{ layer: 'body', node: inline }]),
+      readingOrder: [inline.id],
+    });
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:clipped-turn', partPath: 'word/media/turn.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const [context] = collectDocxElementContexts(layout, 0, registry);
+    expect(context.bounds.xPt).toBeCloseTo(30);
+    expect(context.bounds.yPt).toBeCloseTo(30);
+    expect(context.bounds.widthPt).toBeCloseTo(60);
+    expect(context.bounds.heightPt).toBeCloseTo(50);
+    expect(context.point).toEqual({
+      xPt: context.bounds.xPt + context.bounds.widthPt / 2,
+      yPt: context.bounds.yPt + context.bounds.heightPt / 2,
+    });
+    expect(hitTestDocxElementContext(layout, 0, context.point, registry)?.bounds).toEqual(context.bounds);
+  });
+
+  it('skips a picture its line clips away entirely, as hit testing does, keeping elementIndex', () => {
+    // A picture raised above an exact line: the line band (relative 70..82
+    // from bounds.yPt) misses the whole 60 pt picture, so nothing paints.
+    const hidden = inlineImageParagraph('hidden', source([0]), 'image:1', bounds, 0, undefined, {
+      lineClip: { topPt: 70, bottomPt: 82 },
+    });
+    const visible = inlineImageParagraph('visible', source([1]), 'image:1',
+      { xPt: 10, yPt: 200, widthPt: 100, heightPt: 60 }, 0);
+    const layout = layoutFor([]);
+    Object.assign(layout.pages[0], {
+      layers: buildPageLayers([{ layer: 'body', node: hidden }, { layer: 'body', node: visible }]),
+      readingOrder: [hidden.id, visible.id],
+    });
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const contexts = collectDocxElementContexts(layout, 0, registry);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]).toMatchObject({ elementIndex: 1, source: { path: [1, 0] } });
+    expect(hitTestDocxElementContext(layout, 0, contexts[0].point, registry)).toEqual(contexts[0]);
+    expect(hitTestDocxElementContext(layout, 0, { xPt: 60, yPt: 50 }, registry)).toBeNull();
+  });
+
+  it('resolves picture MIME types by key, without scanning the registry', () => {
+    const layout = layoutFor([drawing('a', 0, 'image', 'image:1', 1), drawing('b', 1, 'image', 'image:1', 2)]);
+    const registry = createPaintResourceRegistry([{
+      kind: 'image', resourceKey: 'image:1', partPath: 'word/media/image1.png',
+      mimeType: 'image/png', intrinsicSize: { widthPt: 100, heightPt: 60 },
+    }]);
+    const keyedOnly = new Proxy(registry, {
+      get(target, property, receiver) {
+        if (property === 'descriptors') throw new Error('element context must not scan the registry');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    expect(collectDocxElementContexts(layout, 0, keyedOnly).map(({ mimeType }) => mimeType))
+      .toEqual(['image/png', 'image/png']);
+  });
+
+  it('stops reading text-box placements at the text budget and keeps line breaks', () => {
+    const shapeDrawing: DrawingLayout = {
+      ...drawing('shape', 0, 'image', 'image:1', 1),
+      commands: [{ kind: 'fill-rect', rect: bounds, fill: '#000' }],
+      textBoxIds: ['box'],
+    };
+    const text = (value: string) => ({ kind: 'text', range: { start: 0, end: 1 }, text: value });
+    const unread = {
+      kind: 'text', range: { start: 0, end: 1 },
+      get text(): string { throw new Error('read past the text budget'); },
+    };
+    const line = (placements: unknown[]) => ({
+      range: { start: 0, end: 1 }, bounds, baselinePt: 30, advancePt: 20, placements,
+    });
+    const story = { ...paragraph([]), id: 'story', lines: [
+      line([text('ab'), text('cd')]), line([text('ef'), unread]),
+    ] } as unknown as ParagraphLayout;
+    const layout = layoutFor([shapeDrawing]);
+    const root = layout.pages[0].layers.roots[0].node as ParagraphLayout;
+    Object.assign(root, { textBoxes: [textBox('box', story)] });
+    Object.assign(layout.pages[0], { layers: buildPageLayers([{ layer: 'body', node: root }]) });
+    const registry = createPaintResourceRegistry([]);
+    expect(collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: 6 })[0])
+      .toMatchObject({ elementType: 'shape', text: 'abcd\ne', truncated: true });
+    expect(collectDocxElementContexts(layout, 0, registry, { maxTextCharacters: 4 })[0])
+      .toMatchObject({ text: 'abcd', truncated: true });
+  });
+
   it('uses retained page paint order and returns bounded chart context', () => {
     const image = drawing('image', 0, 'image', 'image:1', 1);
     const topChart = drawing('chart', 1, 'chart', 'chart:1', 2);

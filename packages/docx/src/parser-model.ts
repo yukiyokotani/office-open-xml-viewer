@@ -323,6 +323,9 @@ export interface ProducerDocumentSettings {
   /** Every column of a multi-column section owns its footnote band, as
    *  LibreOffice lays out footnotes. */
   readonly __footnoteColumnBands?: boolean;
+  /** Header and footer stories are shown whole, without Word's displayed
+   *  extent (word-header-footer-displayed-extent), as LibreOffice does. */
+  readonly __wholeHeaderFooterStories?: boolean;
   /** Lines snapped to an active line grid count cells from each face's own
    *  line box, without Word's Far East 1.3 x usWin rule, as LibreOffice
    *  does, and take their whole cells at the page edge (no grid-leading

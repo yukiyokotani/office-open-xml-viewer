@@ -344,6 +344,25 @@ function colorScaleAt(num: number, stops: CfStop[], stopValues: number[]): strin
   return stops[stops.length - 1].color;
 }
 
+/** A conditional format's solid `<patternFill>` paints its `bgColor`, unlike a
+ *  cell fill, which paints `fgColor` (§18.8.32). A Windows Excel PDF of a
+ *  control workbook, one expression rule per row with a dxf solid fill, shows:
+ *  - the bgColor whatever the fgColor is: `indexed="64"`, `rgb="00000000"`,
+ *    `auto="1"`, or another real colour;
+ *  - black for a bgColor of `rgb="00000000"` or `indexed="64"`;
+ *  - no fill when the solid fill has no bgColor;
+ *  - the same bgColor when patternType is omitted.
+ *  A solid fill that carries a bgColor therefore paints it. One without a
+ *  bgColor keeps its fgColor as before: Excel shows no fill for that XLSX
+ *  form, but another model source emits the same model for a differential
+ *  pattern whose background is unspecified, which is unmeasured. Other patterns keep their
+ *  foreground and background colours. */
+function conditionalSolidFill(fill: CellFill): CellFill {
+  return fill.patternType === 'solid' && !fill.gradient && fill.bgColor && fill.bgColor !== fill.fgColor
+    ? { ...fill, fgColor: fill.bgColor }
+    : fill;
+}
+
 function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
   if (!dxf) return;
   // First-match-wins (higher priority) for each property. See compileCf.
@@ -355,7 +374,7 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
   // fgColor`) handles whether the result actually paints a color or leaves
   // the cell transparent, so this override stays spec-faithful without
   // second-guessing the fill's shape here.
-  if (dxf.fill && !result.fill) result.fill = dxf.fill;
+  if (dxf.fill && !result.fill) result.fill = conditionalSolidFill(dxf.fill);
   if (dxf.font?.color && result.fontColor == null) result.fontColor = dxf.font.color;
   // A font toggle is tri-state: an explicit off (`<b val="0"/>`) is a
   // property the rule sets, so it both claims the property against

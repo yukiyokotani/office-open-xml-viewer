@@ -6,6 +6,18 @@ import type { OpenTypeLineMetrics, ResolvedFontMetric } from '@silurus/ooxml-cor
 import type { LineSpacing, TabStop } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 
+export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
+  id: 'word-story-break-line-advance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-086-story-breaks',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 defines page and column breaks for the main document flow and does not say what one does inside a header or note, and [MS-OI29500] has no note on br. In a header or footnote paragraph Word adds no page or column for such a break but ends the line at it, as a textWrapping break does; the parser (StoryFlow::Fixed breaks_end_lines) turns the break into a textWrapping break there. Evidence: public corpus specimen docx-086 (issue #2274), Word for Windows and Word for Mac PDF exports, both pages: the header paragraph "Header text" + page break + column break, with exact 12pt lines and no text after the breaks, puts the next paragraph 36pt (three lines) below the first line, and the footnote "Note text" + page break + column break + "and after the breaks" puts its second text line 24pt (two lines) below the first. Unmeasured, and kept as ignored characters: footers (the docx-086 footer is missing from both PDFs), endnotes, framed paragraphs (§17.18.4 ignores page breaks in frames), table cells and text boxes. Also unmeasured: the height of the empty line with mixed font sizes or auto line spacing.',
+});
+
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({
   id: 'word-section-note-numbering',
   evidence: {
@@ -1357,7 +1369,7 @@ export const WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/fit-text.test.ts#distributes (val − Σnatural)/(n−1) as the inter-character gap, no trailing gap',
   },
-  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula.',
+  description: 'Expand a multi-character fitText region to its authored width by distributing the residual evenly across interior character gaps. Evidence (observed Office behaviour): Word PDF of a corpus document in PR #918; [MS-OI29500] §2.1.78(d) supports ignoring authored spacing, not the even-gap formula. A region whose natural width (with w:w) exceeds w:val is compressed instead, as ECMA-376 §17.3.2.14 decreases the size of each character: every glyph is scaled horizontally by w:val / natural on top of its w:w, with no gap and no padding. Evidence: public specimen docx-038 section A (12 full-width 9 pt glyphs in two runs sharing one id, w:val = 8 characters), Word PDFs for Windows and Mac: the glyphs are drawn narrowed rather than overlapped (Mac content stream: horizontal scale 0.649 with about 0.075 pt of per-glyph tracking, pitch 5.99 pt; Windows: pitch 5.93 pt; both regions are 72 pt wide). Scaling by target / natural with zero tracking (0.667, pitch 6 pt) is the library approximation of that geometry; it differs from both exports by under 0.1 pt per glyph.',
 });
 
 export const WORD_FIT_TEXT_OMITTED_ID_LINKING = defineCompatibilityRule({
@@ -1437,6 +1449,29 @@ export const WORD_NUMBERING_SPACE_SUFFIX_ARIAL = defineCompatibilityRule({
   },
   description: 'A numbering level with w:suff="space" separates marker and body by one U+0020 space in Arial at the marker font size, independently of marker, paragraph-mark, run, docDefaults and Normal-style fonts. All 48 rows of blk-0898-numsp-{nostyles,styles}-mode{none,14,15} identify the suffix PDF span as ArialMT at the marker size. Measured classes (PDF space advance in pt; nominal Arial comparison): level Courier New 12, mark absent or Verdana 16, run Courier New 12 or Georgia 18: 3.38 (Arial 12 = 3.33; Courier New 12 = 7.20, Verdana 16 = 5.63, Georgia 18 = 4.34); level Courier New without size, mark Verdana 16: marker Courier New 16, space 4.48 (Arial 16 = 4.44); level size 12 only, mark Verdana 16: marker Verdana 12, space 3.33 (Verdana 12 = 4.22); no level rPr, mark Verdana 16: marker Verdana 16, space 4.41 (Arial 16 = 4.44); level Verdana 16, mark Courier New 12: space 4.41 (Arial 16 = 4.44); docDefaults Tahoma 8 and Normal Trebuchet MS 10, no level/mark rPr: marker Trebuchet MS 10, space 2.72 (Arial 10 = 2.78; Trebuchet 10 = 3.01); no styles part or level/mark rPr: built-in host default YuMincho 10.5, space 2.90 (Arial 10.5 = 2.92). Identical in modes unset, 14 and 15, the only measured modes; unmeasured modes 11/12/13 and all other explicit modes keep the previous marker-font space. Scope: the measured classes only — left-to-right paragraphs, regular (not bold or italic, not complex-script) markers in ordinary Latin and East Asian faces, picture bullets excluded. Right-to-left paragraphs, bold or italic markers, complex-script markers, symbol-encoded markers (Private Use Area text or text the shared symbol-font table remaps) and modes 11/12/13 are unmeasured and keep the previous marker-face space. Advances come from TextLayoutService font data and its metric-compatible fallback, never these comparison numbers or a fitted em fraction. ECMA-376 §17.9.28 and §17.18.46 specify the space character, not this font choice.',
 });
+
+export const WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY = defineCompatibilityRule({
+  id: 'word-numbering-hanging-region-suffix-body',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-039-indent-resolution',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows and Mac (public corpus PDF exports)',
+  },
+  description: 'ECMA-376 §17.9.28 places the first-line body directly after the numbering marker for w:suff nothing, and after the marker and one space for w:suff space; only the tab suffix advances to a stop. Public specimen docx-039 section A (w:ind left equal to hanging, so the marker starts at the margin) shows Word on Windows and Mac starting that body inside the hanging region: "1." spans 70.8 to 78.4 pt, the suffix-space body starts at 80.9 pt and the suffix-nothing body follows the number directly, while the suffix-tab body and every continuation line start at the 191.3 pt left indent. Scope: left-to-right paragraphs only, and the body never precedes the paragraph frame edge (the start indent; a negative start indent keeps the clamp at it) so it stays inside a column, table cell, text box or frame. Right-to-left paragraphs are unmeasured and keep the clamp at the start indent.',
+});
+
+/** Lowest first-line body offset, from the start indent, that
+ * WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY admits: the paragraph frame edge
+ * for left-to-right paragraphs, the start indent itself otherwise. */
+export function wordNumberingSuffixBodyFloorPt(input: Readonly<{
+  baseRtl: boolean;
+  physicalIndentLeftPt: number;
+}>): number {
+  void WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY;
+  return input.baseRtl ? 0 : -Math.max(0, input.physicalIndentLeftPt);
+}
 
 /** WORD_NUMBERING_SPACE_SUFFIX_ARIAL admission: the measured classes only;
  * everything else keeps the space in the marker's own face. */
