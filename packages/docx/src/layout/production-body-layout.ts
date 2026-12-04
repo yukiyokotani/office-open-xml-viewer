@@ -4081,6 +4081,13 @@ function frameRunStartIndex(
 ): number {
   let start = index;
   while (start > 0) {
+    // The continuation of a shared frame split by a later member's
+    // pageBreakBefore starts a new run: the members before the break keep
+    // their own page (WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME). A break on
+    // a differing frame inside a run is unmeasured and keeps the run.
+    const current = elements[start];
+    const currentGroup = current?.type === 'paragraph' ? bodyFrameGroupFor(current) : undefined;
+    if (currentGroup?.continuesSplitFrame && currentGroup.owner === current) break;
     const previous = elements[start - 1];
     if (previous?.type !== 'paragraph' || !previous.framePr) break;
     start -= 1;
