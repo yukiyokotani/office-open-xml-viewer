@@ -89,8 +89,10 @@ const familyOf = (selector) => (selector.includes('@') ? selector.slice(0, selec
 /** Namespace prefix of a (qualified) element name; `(none)` for a name in no namespace. */
 const prefixOf = (name) => (name.startsWith('{') ? short(name.slice(0, name.indexOf('}') + 1)).replace(/:$/, '') : '(none)');
 
-/** Attribute value as the XML parser sees it (scanXml keeps it raw). */
-const decodeXml = (raw) => raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (_, hex, dec, name) => (
+/** Attribute value as an XML parser reports it (scanXml keeps it raw): literal
+ * line breaks and tabs normalized to spaces (XML 1.0 §3.3.3), then character
+ * and entity references decoded, so `&#x9;` stays a tab. */
+const decodeXml = (raw) => raw.replace(/\r\n|[\t\r\n]/g, ' ').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (_, hex, dec, name) => (
   hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec))
     : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[name.toLowerCase()]));
 
@@ -110,7 +112,7 @@ for (const c of await loadCases()) {
           corpus.add(`${el.name}@${attr}`);
           const decoded = decodeXml(value);
           corpus.add(`${el.name}@${attr}=${decoded}`);
-          corpusTokens.add(`${el.name}@${attr}=${decoded.replace(/[ \t\r\n]+/g, ' ').trim()}`);
+          corpusTokens.add(`${el.name}@${attr}=${decoded.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '')}`);
         }
       },
       onEnd() {},
