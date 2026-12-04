@@ -32,6 +32,7 @@ import {
 } from './floats.js';
 import { ExactConvergenceError, convergeExactState } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import type {
   BodyAcquisitionLocation,
   BodyLayoutSession,
@@ -1869,11 +1870,13 @@ function takeInFlowTableFragment(
   retained: RetainedTableAcquisition,
   cursor: ReturnType<typeof startTableFragmentCursor>,
 ): InFlowTableFragment {
+  if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const });
   const { dependencies, services, state, sessionState } = context;
   const pageHeightPt = state.pageH;
   const fragmentContext: TableFragmentContext = {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
     placement: {
       container: {
         id: request.location.flowDomainId,
@@ -2170,9 +2173,18 @@ function measureAdjacentGroupAt(
       },
     });
   }
+  if (startsFreshRegionInEmptyBodyBand(request)) {
+    return Object.freeze({
+      layout: combined.layout,
+      blockExtentPt: 0,
+      nextCursor: Object.freeze({ kind: 'adjacent-table-group' as const, cursor: groupCursor }),
+      requiresFreshFlowRegion: true,
+    });
+  }
   const result = takeTableFragment(combined, cursor, {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
@@ -2218,6 +2230,34 @@ function measureAdjacentGroupAt(
         }
       : {}),
   });
+}
+
+/** An ordinary in-flow body table in an empty body interval: a header or
+ * footer covering the body area leaves no extent on this page and none on a
+ * fresh one (#2443, TableFragmentContext.emptyBodyBand). */
+function inEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  freshPageBlockExtentPt: number;
+}>): boolean {
+  return atMostWithinLayoutPrecision(request.availableBlockExtentPt, 0)
+    && atMostWithinLayoutPrecision(request.freshPageBlockExtentPt, 0);
+}
+
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
+  return inEmptyBodyBand(request) ? { emptyBodyBand: true } : {};
+}
+
+/** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
+ * body interval holds one unit per page, as a paragraph line there does, so a
+ * table reached on a page that already holds content starts a fresh region.
+ * Relocation otherwise needs a fresh page with more extent, which an empty
+ * interval never has. */
+function startsFreshRegionInEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  freshPageBlockExtentPt: number;
+  pageHasContent?: boolean;
+}>): boolean {
+  return request.pageHasContent === true && inEmptyBodyBand(request);
 }
 
 function adjacentGroupCursorAt(

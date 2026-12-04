@@ -182,6 +182,13 @@ export interface TableFragmentContext {
   readonly finalPlacementTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
   /** Initial ordinary body fragment only; never inherited by nested tables. */
   readonly paragraphAnchorReferenceDeltaPt?: number;
+  /** An ordinary in-flow body table fragment in an empty body interval: a
+   * header or footer covering the body area leaves no extent on this page
+   * or a fresh one (reservedBodyInterval). Set by body-table-measurement.ts
+   * only, so it is never set outside an empty body interval; a nested table
+   * inherits it, as its band is a part of that empty one. Library policy
+   * (#2443): see LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
+  readonly emptyBodyBand?: true;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -2321,7 +2328,18 @@ function materializeFragment(
   );
   // Column measurement is acquisition-owned. A fragment may rebuild row and
   // border geometry, but must retain the one authoritative width vector.
-  const clipAtPageEnd = selected.some((row) => row.clipAtPageEnd === true);
+  const recovered = selected.some((row) => row.clipAtPageEnd === true);
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP, library policy with no Word
+  // control yet (#2443): a recovered fragment in an empty body interval
+  // (TableFragmentContext.emptyBodyBand) is not clipped. A clip there would
+  // paint nothing, and its hidden overflow (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY)
+  // could be charged to no page. The fragment's units, one per cell, are
+  // painted whole at the interval start with no flow extent, as a body
+  // paragraph line there is (body-paginator.ts charges a line no more than
+  // the band), and the table continues on the next page. A band with any
+  // extent is clipped as before.
+  const emptyBand = recovered && context.emptyBodyBand === true;
+  const clipAtPageEnd = recovered && !emptyBand;
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
@@ -2336,6 +2354,10 @@ function materializeFragment(
   return Object.freeze({
     ...laidOut,
     flowBounds,
+    ...(emptyBand ? {
+      flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: 0 }),
+      advancePt: 0,
+    } : {}),
     ...(clipAtPageEnd ? {
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
@@ -2621,7 +2643,12 @@ function takeTableFragmentPass(
   const headerCount = leadingHeaderCount(source.input);
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
   const freshSpacedAdmissionTracks = spacedAdmissionTracks ? tablePrefixTracks(source.input, context.services) : null;
-  if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0) {
+  // §17.4.49 repeats header rows on each page, but an empty body interval
+  // (emptyBodyBand) holds one unit per page: a repeated header would be that
+  // unit on every page and the table would never progress. There the header
+  // rows are not repeated (library policy, #2443; LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
+  if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0
+    && context.emptyBodyBand !== true) {
     for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
       const position = selected.length;
       const hint = hints.get(position);

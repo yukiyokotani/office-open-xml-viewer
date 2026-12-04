@@ -379,3 +379,131 @@ describe('headers and footers taller than the body area', () => {
     expect(bodyTops(pagesWith(7, 7))).toEqual([[['b1', 80]], [['b2', 80]], [['b3', 80]]]);
   });
 });
+
+// #2443: a body table under a header or footer that covers the body area (an
+// empty body interval). Library policy, not yet measured against Word: the
+// table is laid out the way a paragraph is (above), one row per page at the
+// interval start, and the following paragraph takes the next page.
+describe('body tables under headers and footers taller than the body area', () => {
+  const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  const cell = (text: string) => ({
+    content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+    background: null, vAlign: 'top', widthPt: 80,
+  });
+  const row = (text: string, cantSplit: boolean, isHeader: boolean) => ({
+    cells: [cell(text)], rowHeight: null, rowHeightRule: 'auto', isHeader,
+    ...(cantSplit ? { cantSplit: true } : {}),
+  });
+  const tableOf = (rows: readonly object[]) => ({
+    type: 'table', colWidths: [80], rows,
+    borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+  }) as unknown as BodyElement;
+  function pagesOf(body: BodyElement[], headerLines: number, footerLines: number) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+    const story = (content: BodyElement[]) => content.length ? { body: content } : null;
+    const model: DocxDocumentModel = {
+      body,
+      section,
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  const pagesWith = (headerLines: number, footerLines: number, cantSplit: boolean, tblHeader: boolean) => pagesOf([
+    tableOf(['r1', 'r2', 'r3'].map((text, index) => row(text, cantSplit, tblHeader && index === 0))),
+    paragraph('p'),
+  ], headerLines, footerLines);
+  // Each page's body paragraphs and table rows (by their cell text), at their
+  // flow tops.
+  const bodyTops = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => {
+    if (node.kind === 'paragraph') return [[textOf(node), node.flowBounds.yPt]];
+    if (node.kind !== 'table') return [];
+    return node.rows.map((placed) => [
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''),
+      placed.flowBounds.yPt,
+    ]);
+  }));
+
+  // [header lines, footer lines, body interval start]: a header ends at the
+  // smaller of 10 + 10N and the page bottom (140); under a footer alone the
+  // body starts at the top margin (20).
+  const bands = [[13, 0, 140], [25, 0, 140], [0, 25, 20], [8, 8, 90]] as const;
+  it.each(bands.flatMap((band) => [false, true].flatMap((cantSplit) =>
+    [false, true].map((tblHeader) => [...band, cantSplit, tblHeader] as const))))(
+    'places one row per page, then the paragraph (header %i lines, footer %i lines, top %i, cantSplit %s, tblHeader %s)',
+    (headerLines, footerLines, top, cantSplit, tblHeader) => {
+      const pages = pagesWith(headerLines, footerLines, cantSplit, tblHeader);
+      expect(bodyTops(pages)).toEqual([[['r1', top]], [['r2', top]], [['r3', top]], [['p', top]]]);
+      // Painted like the paragraph line: whole, with no flow extent and no
+      // clip (a page-end clip in an empty interval would paint nothing).
+      for (const node of pages.slice(0, 3).map((page) => page.layers.body[0]!)) {
+        expect(node.kind).toBe('table');
+        expect(node.flowBounds.heightPt).toBe(0);
+        expect(node.clipBounds).toBeUndefined();
+        expect(node.inkBounds.heightPt).toBeCloseTo(10);
+      }
+    },
+  );
+
+  // One unit per page holds wherever the table starts: after a paragraph, or
+  // as the second of two tables (8-line header and footer, interval at 90).
+  it.each([
+    ['after a paragraph', [paragraph('p0'), tableOf([row('a', false, false), row('b', false, false)]), paragraph('p')], [['p0'], ['a'], ['b'], ['p']]],
+    ['after another table', [tableOf([row('a', false, false)]), tableOf([row('b', false, false)]), paragraph('p')], [['a'], ['b'], ['p']]],
+  ] as const)('starts a table %s on a fresh page', (_name, body, expected) => {
+    expect(bodyTops(pagesOf([...body], 8, 8))).toEqual(expected.map((texts) => texts.map((text) => [text, 90])));
+  });
+
+  it('paints a nested table unclipped, one line per page', () => {
+    const nested = tableOf([row('n1', false, false), row('n2', false, false)]);
+    const outer = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [nested, paragraph('after')] }] }]);
+    const pages = pagesOf([outer, paragraph('p')], 8, 8);
+    const nestedTexts = pages.map((page) => page.layers.body.flatMap((node) => node.kind !== 'table' ? [] : node.rows
+      .flatMap((placed) => placed.cells.flatMap((placedCell) => placedCell.blocks.flatMap(({ layout }) => {
+        if (layout.kind !== 'table') return [`${textOf(layout as PaintNode)}`];
+        expect(layout.clipBounds).toBeUndefined();
+        return layout.rows.flatMap((inner) => inner.cells.flatMap((innerCell) =>
+          innerCell.blocks.map((block) => textOf(block.layout as PaintNode))));
+      })))));
+    expect(nestedTexts).toEqual([['n1'], ['n2'], ['after'], []]);
+    expect(bodyTops(pages).at(-1)).toEqual([['p', 90]]);
+  });
+
+  // The first page keeps a body band (titlePage, a one-line first header);
+  // later pages are covered by a 13-line header. A row unit taller than the
+  // first page's band is clipped there, and its hidden overflow
+  // (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) cannot occupy an empty interval.
+  it.each([
+    ['a 150pt line', [{ ...paragraph(''), runs: [textRun('T', 150)], defaultFontSize: 150 } as BodyElement], false],
+    ['a cantSplit row of 15 lines', Array.from({ length: 15 }, (_, index) => paragraph(`c${index}`)), true],
+  ] as const)('stops charging hidden overflow of %s at a page whose body interval is empty', (_name, content, cantSplit) => {
+    const table = {
+      type: 'table', colWidths: [80],
+      rows: [{ ...row('', cantSplit, false), cells: [{ ...cell(''), content }] }],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const model: DocxDocumentModel = {
+      body: [table, paragraph('p')],
+      section: { ...section, titlePage: true },
+      headers: {
+        default: { body: Array.from({ length: 13 }, (_, index) => paragraph(`h${index + 1}`)) },
+        first: { body: [paragraph('first')] },
+        even: null,
+      },
+      footers: { default: null, first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
+      .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
+  });
+});

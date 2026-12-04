@@ -5011,9 +5011,15 @@ function* paginateBodyPassSteps(
           currentEntryResume = () => cursor ? tableResume() : { kind: 'entry', entryIndex: entryIndex + 1 };
           while (hiddenOverflowPt > 0) {
             const pageExtentPt = freshPageExtent(state);
-            if (!Number.isFinite(pageExtentPt) || pageExtentPt <= 0) {
-              throw new Error('Table overflow requires a finite positive page extent');
+            if (!Number.isFinite(pageExtentPt) || pageExtentPt < 0) {
+              throw new Error('Table overflow requires a finite page extent');
             }
+            // Library policy (#2443; no Word control covers it yet): an empty
+            // body interval (a header or footer covering the body area) can
+            // hold none of the hidden overflow, so charging stops at the last
+            // page that has a band, and the content after the table continues
+            // from the flow position there.
+            if (atMostWithinLayoutPrecision(pageExtentPt, 0)) break;
             const hasMoreHiddenPages = hiddenOverflowPt > pageExtentPt;
             yield* commitTransition(
               advanceToPage(state.flow, state.flow.section, 'overflow'),
@@ -5692,10 +5698,12 @@ function measurePageHeaderFooterReserve(
         // whole extent is the body reserve (§17.6.11), so a story taller than
         // the body area leaves an empty body interval (reservedBodyInterval).
         // Pagination then places one paragraph line per page at that
-        // interval's start; a table there still throws (#2443). Public
-        // specimen docx-095 and its Windows and Mac references show this:
-        // the body below the header, or at the top margin under a tall
-        // footer, one line per page.
+        // interval's start. Public specimen docx-095 and its Windows and Mac
+        // references show this: the body below the header, or at the top
+        // margin under a tall footer, one line per page. A body table there
+        // is placed the same way, one unit per page. That is library policy
+        // (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP); no Word control
+        // covers a table here yet.
         capacity: 'unbounded',
         bounds: {
           xPt: Math.abs(section.geometry.marginLeft),
