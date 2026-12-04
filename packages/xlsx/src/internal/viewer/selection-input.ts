@@ -35,7 +35,7 @@ export function isCopyShortcutKey(
   if (e.key === 'c') return true;
   // Shift-modified forms stay the browser's (Ctrl+Shift+C inspects).
   if (e.shiftKey) return false;
-  if (e.key === 'C') return true;
+  if (e.key === 'C') return !e.altKey;
   return !e.altKey && e.code === 'KeyC' && /^\p{L}$/u.test(e.key) && !/\p{Script=Latin}/u.test(e.key);
 }
 
