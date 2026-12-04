@@ -233,12 +233,35 @@ describe('retainedTableAcquisitionIsReusableAcrossPages', () => {
     )).toBe(false);
   });
 
-  it('rejects an acquisition carrying anchored drawings', () => {
+  it('rejects an acquisition carrying a drawing with one page-owned axis', () => {
     const anchored = paragraphBlock({
-      drawings: [{ kind: 'drawing', anchorLayer: { occurrenceId: 'a' } }],
+      drawings: [{
+        kind: 'drawing',
+        anchorLayer: { occurrenceId: 'a', horizontalOwnership: 'page', verticalOwnership: 'host' },
+      }],
     });
     expect(retainedTableAcquisitionIsReusableAcrossPages(
       fakeAcquisition(anchored),
+    )).toBe(false);
+  });
+
+  it('keeps an anchored table whole when recovering a note in an unbounded band', () => {
+    const acquisition = fakeAcquisition(paragraphBlock({
+      drawings: [{
+        kind: 'drawing',
+        anchorLayer: { occurrenceId: 'a', horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true },
+      }],
+    }));
+    expect(retainedTableAcquisitionIsReusableAcrossPages(acquisition)).toBe(true);
+    expect(retainedTableAcquisitionIsReusableAcrossPages(acquisition, undefined, 'note-split')).toBe(false);
+  });
+
+  it('rejects a text box with page-placed story content even before its page origin is known', () => {
+    const awaitingPlacement = paragraphBlock({
+      textBoxes: [{ kind: 'textbox', story: { bandDependent: true, blocks: [] } }],
+    });
+    expect(retainedTableAcquisitionIsReusableAcrossPages(
+      fakeAcquisition(awaitingPlacement),
     )).toBe(false);
   });
 

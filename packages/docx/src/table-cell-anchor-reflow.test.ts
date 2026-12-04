@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as paragraphMeasurement from './paragraph-measure.js';
 import type { AnchorAcquisitionInput, AnchorEdgesInput } from './layout/anchor-input.js';
+import * as tableAcquisition from './layout/table-acquisition.js';
 import type { ParagraphLayout } from './layout/types.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
@@ -107,6 +108,7 @@ function anchoredImageRuns(options: Readonly<{
   widthPt?: number;
   heightPt?: number;
   allowOverlap?: boolean;
+  layoutInCell?: boolean;
   wrapKind?: 'none' | 'square' | 'tight' | 'through' | 'topAndBottom';
   wrapTopPt?: number;
 }> = {}): DocParagraph['runs'] {
@@ -118,6 +120,7 @@ function anchoredImageRuns(options: Readonly<{
   const widthPt = options.widthPt ?? 80;
   const heightPt = options.heightPt ?? 40;
   const allowOverlap = options.allowOverlap ?? true;
+  const layoutInCell = options.layoutInCell ?? true;
   const wrapKind = options.wrapKind ?? 'square';
   const acquisition: AnchorAcquisitionInput = {
     occurrenceId,
@@ -165,7 +168,7 @@ function anchoredImageRuns(options: Readonly<{
       relativeHeight: 1, relativeHeightStatus: 'valid',
       locked: false, lockedStatus: 'valid',
       allowOverlap, allowOverlapStatus: 'valid',
-      layoutInCell: true, layoutInCellStatus: 'valid',
+      layoutInCell, layoutInCellStatus: 'valid',
     },
     group: null,
   };
@@ -189,7 +192,7 @@ function anchoredImageRuns(options: Readonly<{
       anchorYFromPara: true,
       wrapMode: wrapKind,
       wrapSide: 'bothSides',
-      layoutInCell: true,
+      layoutInCell,
       __anchorAcquisition: acquisition,
     } as unknown as DocParagraph['runs'][number],
   ];
@@ -288,6 +291,107 @@ function bodyParagraphs(paragraphs: DocParagraph[], compatibilityMode?: number):
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) =>
     node.kind === 'paragraph' ? [node] : []));
 }
+
+describe('retained table acquisition with cell anchors', () => {
+  function layoutAnchoredRows(layoutInCell: boolean, parityAligned = false) {
+    const document = model();
+    const table = document.body[0] as BodyElement & DocTable;
+    const [row] = table.rows;
+    const [cell] = row!.cells;
+    table.rows = Array.from({ length: 8 }, (_, index) => {
+      const cellTopOverlay = layoutInCell && (index === 0 || index === 2);
+      const [host, image] = anchoredImageRuns({
+        occurrenceId: `row-anchor-${index}`,
+        horizontalRelativeFrom: layoutInCell ? 'column' : 'margin',
+        verticalRelativeFrom: cellTopOverlay ? 'margin' : layoutInCell ? 'paragraph' : 'page',
+        layoutInCell, wrapKind: layoutInCell && index === 6 ? 'square' : 'none',
+        horizontalOffsetPt: 0, widthPt: 40, heightPt: 25,
+      });
+      const { __anchorAcquisition: anchor } = image as unknown as { __anchorAcquisition: AnchorAcquisitionInput };
+      const textbox = index === 3;
+      const shape = {
+        ...image,
+        __anchorAcquisition: {
+          ...anchor,
+          ...(parityAligned ? {
+            horizontal: { ...anchor.horizontal, choice: { kind: 'align', value: 'inside' } },
+          } : {}),
+          ...(cellTopOverlay ? {
+            vertical: { ...anchor.vertical, choice: { kind: 'align', value: 'center' } },
+          } : {}),
+        },
+        type: 'shape', inline: false, presetGeometry: textbox ? 'rect' : 'straightConnector1',
+        adjValues: [], subpaths: [], fill: null, stroke: '000000', strokeWidth: 0.75,
+        tailEnd: textbox ? null : { type: 'triangle', w: 'med', len: 'med' },
+        rotation: 0, flipH: false, flipV: false, textBlocks: [],
+        textBoxContent: textbox ? [paragraph([textRun('Box')])] : [],
+      } as unknown as DocParagraph['runs'][number];
+      return {
+        ...row!,
+        cells: [{
+          ...cell!,
+          // The row's lines straddle a page boundary in the fixture.
+          content: [paragraph([host!, shape, textRun('A'.repeat(16 * 3))])],
+        }],
+      };
+    });
+    return layoutDocument(
+      document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 },
+    ).pages;
+  }
+
+  it.each([true, false])('reuses the table only with two host-owned axes (layoutInCell=%s)', (layoutInCell) => {
+    const acquire = vi.spyOn(tableAcquisition, 'acquireRetainedTable');
+    try {
+      const pages = layoutAnchoredRows(layoutInCell);
+      expect(pages.length).toBeGreaterThan(2);
+      const anchors = pages.flatMap((page) => page.layers.paintOrder.filter((entry) => entry.kind === 'drawing'));
+      expect(anchors).toHaveLength(8);
+      for (const { node: drawing } of anchors) {
+        const ownership = layoutInCell ? 'host' : 'page';
+        expect(drawing.anchorLayer).toMatchObject({
+          horizontalOwnership: ownership, verticalOwnership: ownership,
+        });
+      }
+      if (layoutInCell) expect(acquire).toHaveBeenCalledTimes(1);
+      else expect(acquire.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      acquire.mockRestore();
+    }
+  });
+
+  it('re-acquires host-owned drawings whose alignment reads page parity', () => {
+    const acquire = vi.spyOn(tableAcquisition, 'acquireRetainedTable');
+    try {
+      const pages = layoutAnchoredRows(true, true);
+      expect(pages.length).toBeGreaterThan(2);
+      expect(acquire.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      acquire.mockRestore();
+    }
+  });
+
+  it('preserves all page layers with host-owned arrows and an anchored text box', () => {
+    const reused = layoutAnchoredRows(true);
+    const acquire = vi.spyOn(tableAcquisition, 'acquireRetainedTable');
+    const reusable = vi.spyOn(tableAcquisition, 'retainedTableAcquisitionIsReusableAcrossPages')
+      .mockReturnValue(false);
+    try {
+      const reacquired = layoutAnchoredRows(true);
+      expect(acquire.mock.calls.length).toBeGreaterThan(1);
+      const drawings = reused.flatMap((page) => page.layers.paintOrder.filter((entry) => entry.kind === 'drawing'));
+      expect(drawings.some((entry) => entry.textBoxes.length === 1)).toBe(true);
+      const overlay = (rowIndex: number) => drawings.find((entry) => entry.node.source.path[1] === rowIndex);
+      expect(overlay(0)?.node.anchorLayer?.cellTopVertical).toBe(true);
+      expect(overlay(2)?.node.anchorLayer).toBeDefined();
+      expect(overlay(2)?.node.anchorLayer?.cellTopVertical).toBeUndefined();
+      expect(reused.map((page) => page.layers)).toEqual(reacquired.map((page) => page.layers));
+    } finally {
+      reusable.mockRestore();
+      acquire.mockRestore();
+    }
+  });
+});
 
 describe('table-cell parser-owned anchor reflow', () => {
   it('translates a public VML text-relative rectangle with its owning cell', () => {
