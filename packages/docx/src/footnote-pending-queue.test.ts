@@ -7,6 +7,10 @@ import { normalizeInternalDocumentModel, type InternalDocxDocumentModel } from '
 import { createLayoutServices } from './layout-runtime.js';
 import { footnoteIdsInRetainedSlice } from './layout/note-reference-ownership.js';
 import { layoutDocument } from './document-layout.js';
+import { layoutDocumentInput } from './layout/document.js';
+import { layoutSourceStoreOf } from './layout/runtime-state.js';
+import { layoutSourceStore } from './layout-source-model-adapter.js';
+import type { LayoutOptions } from './layout/options.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
 
@@ -117,28 +121,33 @@ it('prints a waiting footnote tail once when its note is referenced again (#2384
 
 // Each page refers to several notes whose short heads fit on it and whose
 // tall tails wait for later pages, one tail a page, so the queue grows by a
-// few notes a page. With `twoColumns`, a two-column mode 15 section follows
-// on a new page and its page-wide note area takes the waiting queue.
-function growingQueue(count: number, twoColumns: boolean) {
+// few notes a page. With `twoColumns`, the section has two mode 15 columns
+// and its page-wide note area takes the waiting queue.
+// With `nextSection`, a nextPage section of the same layout follows and its
+// first page takes the waiting queue (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS
+// leaves a same-layout section on the earlier behaviour).
+function growingQueue(count: number, twoColumns: boolean, nextSection = false) {
+  const cols = twoColumns ? '<w:cols w:num="2"/>' : '';
   const body = Array.from({ length: count }, (_, i) => exactLine(run(`B${i + 2}`) + ref(i + 2))
     + Array.from({ length: 3 }, () => exactLine(run('x'))).join('')).join('')
-    + (twoColumns
-      ? `<w:p><w:pPr><w:sectPr>${a4Geometry}</w:sectPr></w:pPr></w:p>` + exactLine(run('Next'))
-        + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`
-      : `<w:sectPr>${a4Geometry}</w:sectPr>`);
+    + (nextSection
+      ? `<w:p><w:pPr><w:sectPr>${a4Geometry}${cols}</w:sectPr></w:pPr></w:p>` + exactLine(run('Next'))
+        + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}${cols}</w:sectPr>`
+      : `<w:sectPr>${a4Geometry}${cols}</w:sectPr>`);
   const notes = Array.from({ length: count }, (_, i) => noteXml(i + 2,
     exactLine(run(`H${i + 2}`), 10) + exactLine(run(`T${i + 2}`), 390) + exactLine(run(`U${i + 2}`), 390))).join('');
   return parse(body, notes, twoColumns ? mode15 : undefined);
 }
 
 it.each([
-  { name: 'a one-column band', twoColumns: false },
-  { name: 'a page-wide mode 15 note area', twoColumns: true },
-])('works the waiting note queue from its front in $name (#2377)', ({ twoColumns }) => {
+  { name: 'a one-column band', twoColumns: false, nextSection: false },
+  { name: 'a page-wide mode 15 note area', twoColumns: true, nextSection: false },
+  { name: 'a same-layout mode 15 nextPage section', twoColumns: true, nextSection: true },
+])('works the waiting note queue from its front in $name (#2377)', ({ twoColumns, nextSection }) => {
   const reads: number[] = [];
   for (const count of [20, 40, 80]) {
     const at = vi.spyOn(PendingNoteQueue.prototype, 'at');
-    const layout = render(growingQueue(count, twoColumns));
+    const layout = render(growingQueue(count, twoColumns, nextSection));
     reads.push(at.mock.calls.length);
     at.mockRestore();
     // Every note prints whole, once.
@@ -147,6 +156,11 @@ it.each([
         .map(note => note.story.blocks.map(text).join(''))).join('')).toBe(`H${id}T${id}U${id}`);
     }
     if (twoColumns) expect(layout.pages.filter(page => page.section.columns.length === 2).length).toBeGreaterThan(count / 4);
+    if (nextSection) {
+      const next = layout.pages.findIndex(page => page.layers.body.map(text).includes('Next'));
+      // The incoming section's page takes waiting tails beside its body.
+      expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+    }
   }
   // Queue reads grow with the notes (twice), not with notes × pages (four
   // times).
@@ -167,3 +181,168 @@ it('keeps a table whose own long footnote fits on its page with that note (#2384
     .toBe(Array.from({ length: 60 }, (_, i) => `N${i + 1}`).join(''));
   expect(first.layers.body.some(block => block.kind === 'table')).toBe(true);
 });
+
+// docx-077 (Windows and Mac Word PDFs, mode 15): a one-column nextPage
+// section follows a two-column page whose note continues. The tail takes the
+// following page in the outgoing section, in both of its note columns, with
+// no body text; the new section starts after it.
+const longNote = (count: number) => Array.from({ length: count }, (_, i) => exactLine(run(`N${i + 1}`), 18)).join('');
+const longNoteText = (count: number) => Array.from({ length: count }, (_, i) => `N${i + 1}`).join('');
+const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
+function sectionAfterTail(
+  incoming: string, incomingStart: string | null = 'nextPage', outgoing = '',
+  settings: string | undefined = mode15, nextRuns = run('Next'),
+  { after = '' }: { after?: string } = {},
+) {
+  const body = exactLine(run('A') + ref(1))
+    + `<w:p><w:pPr><w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(nextRuns)
+    + after
+    + `<w:sectPr xmlns:w15="${W15}">${incomingStart === null ? '' : `<w:type w:val="${incomingStart}"/>`}`
+    + `${a4Geometry}${incoming}</w:sectPr>`;
+  return parse(body, noteXml(1, longNote(120)) + noteXml(2, exactLine(run('M'))), settings);
+}
+
+/** The earlier behaviour: the incoming section's first page takes the tail. */
+function expectIncomingPageTakesTail(layout: DocumentLayout) {
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(0);
+  expect(bodies.slice(1, next).every(lines => lines.every(line => line === ''))).toBe(true);
+  expect(next).toBe(bodies.findIndex((_, i) => i > 0 && layout.pages[i]!.layers.body.length > 0));
+  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+}
+
+// §17.6.22: an omitted w:type is a nextPage break, as Word itself writes
+// one, so the rule does not ask whether the type was authored.
+it.each([
+  { name: 'an authored nextPage type', start: 'nextPage' },
+  { name: 'an omitted type', start: null },
+])('starts a nextPage section with another note layout after the outgoing note tail ends ($name)', ({ start }) => {
+  const layout = render(sectionAfterTail('', start));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(1);
+  for (let page = 1; page < next; page += 1) {
+    expect(bodies[page]!.filter(line => line !== '')).toEqual([]);
+    const page2 = layout.pages[page]!;
+    expect(page2.section.columns.length).toBe(2);
+    // The tail fills both note columns of the outgoing section.
+    const xs = new Set(notesOnPage(page2).map(note => Math.round(note.flowBounds.xPt)));
+    expect([...xs].sort((a, b) => a - b)).toEqual(page2.section.columns.map(column => Math.round(column.xPt)));
+  }
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout)[next]).toEqual([]);
+});
+
+it.each([
+  { name: 'a nextPage section with the same column count', outgoing: '', incoming: '<w:cols w:num="2"/>', start: 'nextPage' },
+  { name: 'an outgoing section that authors w15:footnoteColumns', outgoing: '<w15:footnoteColumns w:val="1"/>', incoming: '', start: 'nextPage' },
+  { name: 'an incoming section that authors w15:footnoteColumns', outgoing: '', incoming: '<w15:footnoteColumns w:val="2"/>', start: 'nextPage' },
+  { name: 'a footnotePr position change alone', outgoing: '', incoming: '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr><w:cols w:num="2"/>', start: 'nextPage' },
+  { name: 'an evenPage section', outgoing: '', incoming: '', start: 'evenPage' },
+  // docx-074: Word's PDFs show no tail page between vertical sections.
+  { name: 'vertical (tbRl) sections', outgoing: '<w:textDirection w:val="tbRl"/>', incoming: '<w:textDirection w:val="tbRl"/>', start: 'nextPage' },
+])('keeps the waiting tail on the incoming page for $name', ({ outgoing, incoming, start }) => {
+  expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
+});
+
+// [MS-DOCX] §2.5.1.8: a w15:footnoteColumns value of 0 asks for automatic
+// note columns, as when the element is absent, so it is no override.
+it.each([
+  { name: 'the outgoing', outgoing: '<w15:footnoteColumns w:val="0"/>', incoming: '' },
+  { name: 'the incoming', outgoing: '', incoming: '<w15:footnoteColumns w:val="0"/>' },
+])('drains the outgoing note tail when $name section authors w15:footnoteColumns 0', ({ outgoing, incoming }) => {
+  const layout = render(sectionAfterTail(incoming, 'nextPage', outgoing));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout)[next]).toEqual([]);
+});
+
+// A continuous section between the two-column section and the nextPage
+// section shares the two-column section's page and refers to the long note;
+// it is the outgoing section and did not begin on a page of its own, so the
+// earlier behaviour stays: the incoming page takes the waiting tail.
+it('keeps the waiting tail on the incoming page after an intervening continuous section of three columns', () => {
+  const body = exactLine(run('A'))
+    + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Mid') + ref(1))
+    + `<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>${a4Geometry}<w:cols w:num="3"/></w:sectPr></w:pPr></w:p>`
+    + exactLine(run('Next'))
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}<w:cols w:num="2"/></w:sectPr>`;
+  const layout = render(parse(body, noteXml(1, longNote(120)), mode15));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(bodies.findIndex(lines => lines.some(line => line.startsWith('Mid')))).toBe(0);
+  expect(next).toBe(1);
+  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+}, 30_000);
+
+// Without a compatibility mode the notes of both sections use one page-wide
+// band, so the column change does not change the note layout.
+it('keeps the waiting tail on the incoming page when no compatibility mode is authored', () => {
+  expectIncomingPageTakesTail(render(sectionAfterTail('', 'nextPage', '', '')));
+});
+
+// The second case admits a new note beside the repeated reference, so the
+// incoming page is laid out again from its checkpoint.
+it.each([
+  { name: 'alone', refs: ref(1), own: [] },
+  { name: 'beside a new note', refs: ref(1) + ref(2), own: ['M'] },
+])('prints a drained note once when the incoming section refers to it again $name', ({ refs, own }) => {
+  const layout = render(sectionAfterTail('', 'nextPage', '', mode15, run('Next') + refs));
+  const next = bodyByPage(layout).findIndex(lines => lines.some(line => line.startsWith('Next')));
+  expect(next).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout).slice(next)).toEqual([own]);
+});
+
+// A later page of the incoming section refers to the drained note again: the
+// note was printed whole before the section, so it is not started again.
+it('prints a drained note once when a later page of the incoming section refers to it again', () => {
+  const after = Array.from({ length: 60 }, (_, i) => exactLine(run(`F${i}`))).join('') + exactLine(run('Again') + ref(1));
+  const layout = render(sectionAfterTail('', 'nextPage', '', mode15, run('Next'), { after }));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  const again = bodies.findIndex(lines => lines.some(line => line.startsWith('Again')));
+  expect(again).toBeGreaterThan(next);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout).slice(next).flat()).toEqual([]);
+});
+
+// The drained tail pages do not scan the incoming body for page anchors, so
+// the scan count does not grow with the number of tail pages.
+function incomingAnchorScans(tailLines: number): { reads: number; tailPages: number } {
+  const incoming = Array.from({ length: 300 }, (_, i) => exactLine(run(`P${i}`))).join('');
+  const model = parse(exactLine(run('A') + ref(1))
+    + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+    + incoming
+    + `<w:sectPr><w:type w:val="nextPage"/>${a4Geometry}</w:sectPr>`,
+  noteXml(1, longNote(tailLines)), mode15);
+  let reads = 0;
+  const services = createLayoutServices(model, { measureContext: context, allowFootnoteContinuation: true });
+  const input = (layoutSourceStoreOf(services) ?? layoutSourceStore(model)).bodyLayoutInput;
+  const counted = {
+    ...input,
+    sequence: input.sequence.map(entry => entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+      ? { ...entry, block: Object.defineProperty({ ...entry.block }, 'pageOwnedAnchorOccurrenceIds', {
+        get: () => { reads += 1; return undefined; }, enumerable: true,
+      }) }
+      : entry),
+  } as typeof input;
+  const layout = layoutDocumentInput(counted, services, { currentDateMs: 0 } as LayoutOptions);
+  const tailPages = bodyByPage(layout).findIndex(lines => lines.includes('P0')) - 1;
+  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(tailLines));
+  return { reads, tailPages };
+}
+
+it('does not scan the incoming body for anchors on each drained tail page', () => {
+  const short = incomingAnchorScans(300);
+  const long = incomingAnchorScans(900);
+  expect(long.tailPages).toBeGreaterThan(short.tailPages + 3);
+  expect(long.reads).toBe(short.reads);
+}, 60_000);

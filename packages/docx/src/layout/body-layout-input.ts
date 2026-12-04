@@ -291,6 +291,9 @@ export interface BodyLayoutInput {
     /** §17.11.21 footnote position of each body section, in section order
      * (WORD_FOOTNOTE_BENEATH_TEXT). */
     sectionFootnotePositions?: readonly string[];
+    /** Whether each body section's w15:footnoteColumns overrides the
+     * automatic note columns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS). */
+    sectionFootnoteColumnsOverride?: readonly boolean[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
@@ -349,6 +352,9 @@ export interface BodyLayoutAcquisitionInput {
   readonly noteLayoutSettings: Readonly<{
     footnotePosition: string;
     sectionFootnotePositions?: readonly string[];
+    /** Whether each body section's w15:footnoteColumns overrides the
+     * automatic note columns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS). */
+    sectionFootnoteColumnsOverride?: readonly boolean[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
