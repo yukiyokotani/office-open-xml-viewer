@@ -32,6 +32,11 @@ export interface CopyControllerHost {
   workbook(): XlsxWorkbook | null;
   /** Resolved only once a bounded TSV is ready to write. */
   clipboard(): Clipboard | undefined;
+  /** Writes through the document's copy command when the async Clipboard API
+   *  is absent (an insecure context, such as plain HTTP on a LAN host). It
+   *  succeeds only inside a user gesture, so it serves the keyboard shortcut;
+   *  returns whether the browser reported the copy. */
+  legacyCopy?(text: string): boolean;
 }
 
 /**
@@ -116,12 +121,49 @@ export class CopyController {
       lines.push(cols.join('\t'));
     }
     const clipboard = this.host.clipboard();
-    if (!clipboard) return { status: 'clipboard-unavailable' };
+    if (!clipboard) {
+      // Nothing above awaits, so a key press's user activation still holds.
+      return this.host.legacyCopy?.(lines.join('\n'))
+        ? { status: 'copied', cellCount, utf16CodeUnits }
+        : { status: 'clipboard-unavailable' };
+    }
     try {
       await clipboard.writeText(lines.join('\n'));
       return { status: 'copied', cellCount, utf16CodeUnits };
     } catch {
       return { status: 'clipboard-denied' };
     }
+  }
+}
+
+/**
+ * Copies text through the document copy command, for documents without the
+ * async Clipboard API (an insecure context). The command fires a `copy` event;
+ * a one-shot capture listener puts the exact text on its clipboardData, so
+ * nothing is laid out, focus and the document selection stay where they are,
+ * and a modal dialog does not get in the way. The command works only inside a
+ * user gesture; success means the listener supplied the text, whatever the
+ * command returns.
+ */
+export function legacyDocumentCopy(doc: Document | undefined, text: string): boolean {
+  if (!doc || typeof doc.execCommand !== 'function') return false;
+  let supplied = false;
+  const onCopy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    supplied = true;
+  };
+  doc.addEventListener('copy', onCopy as EventListener, true);
+  try {
+    // WebKit returns false from a successful copy when nothing in the
+    // document is selected, so the event's own write decides.
+    doc.execCommand('copy');
+    return supplied;
+  } catch {
+    return supplied;
+  } finally {
+    doc.removeEventListener('copy', onCopy as EventListener, true);
   }
 }
