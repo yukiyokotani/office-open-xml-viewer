@@ -5,30 +5,42 @@
 //        [--json FILE] [--all]
 //
 // The schema side is read from the Transitional RELAX NG schemas of ECMA-376
-// Part 4 in the local, ignored spec/ directory (lib/rnc.mjs): every
-// parent>child nesting, every attribute and every value of a literal-choice
-// attribute type. The corpus side is the `covers` vocabulary of every built
-// case (lib/features.mjs) with the part kind dropped, since the schema does not
-// say which package part an element lives in. The report lists, per namespace,
-// how much of the schema the corpus uses, then the uncovered vocabulary grouped
-// by element (the child of a nesting, the owner of an attribute): elements the
-// corpus never uses first, then by the number of uncovered selectors.
+// Part 4 in the local, ignored spec/ directory
+// (spec/ecma-376/part4/OfficeOpenXML-RELAXNG-Transitional/, as Ecma publishes
+// them) by lib/rnc.mjs: for every element reachable from a part schema's
+// start, each parent>child nesting (and the part's root element), each
+// attribute, and each value of an attribute whose type is a pure choice of
+// literals. Types that mix literals with a datatype (`255 | 0..180`) and list
+// types contribute the attribute name only.
 //
-// Unlike gap.mjs this needs no private corpus, and it reports vocabulary no
-// sample uses at all. It does not say which vocabulary changes what a viewer
-// draws: read the element's section of Part 1 before writing a specimen.
-// --json writes every schema selector with its coverage, for tooling that
-// ranks the groups.
+// The corpus side is what the built specimens actually contain, read from
+// every XML part of every package (not only the features a case declares in
+// `covers`): each nesting, root element, attribute and attribute value.
 //
-// Schema files for parts no renderer reads (document properties, bibliography,
-// custom XML, calculation chain, shared-workbook revisions, connections, query
-// tables, pivot cache records, mail merge, web and view settings) are excluded
-// unless --all is given. Without spec/ the script says so and exits 0.
+// The report gives, per namespace, how much of the schema the corpus uses,
+// then the uncovered vocabulary grouped by element (the child of a nesting,
+// the owner of an attribute): elements no specimen contains first (marked *),
+// then by the number of uncovered selectors.
+//   --ns w,a        restrict the report to these element namespace prefixes
+//   --top N         list N groups (default 40)
+//   --element NAME  list one element's selectors with their coverage
+//   --json FILE     write every selector with its coverage and part schemas
+//   --all           include part schemas no renderer reads
+//
+// Unlike gap.mjs this needs no private corpus and finds vocabulary no sample
+// uses. It does not say which vocabulary changes what a viewer draws: read the
+// element's section of Part 1 before writing a specimen. By default it leaves
+// out vocabulary reachable only from part schemas no renderer reads (document
+// properties, bibliography, custom XML, calculation chain, shared-workbook
+// revisions and user data, connections, query tables, pivot cache records,
+// volatile dependencies, metadata, mail merge, web, view and presentation
+// properties, comment authors, slide synchronization). Without spec/ it says
+// so and exits 0.
 
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readZip, scanXml } from '../visual/corpus-features.mjs';
 import { REPO_ROOT, buildCase, loadCases } from './lib/cases.mjs';
-import { packageFeatures } from './lib/features.mjs';
 import { readRncDirectory, schemaVocabulary } from './lib/rnc.mjs';
 import { NS } from './lib/xml.mjs';
 
@@ -45,7 +57,8 @@ if (!existsSync(RNC_DIR)) {
   process.exit(0);
 }
 
-const SKIP_SCHEMAS = /bibliography|docPropsVTypes|documentProperties|Custom_File_Properties|Extended_File_Properties|Additional_?Characteristics|Calculation_Chain|Revision|Custom_XML|customXml|User_Data|Mail_Merge|Web_Settings|Connections|Query_Table|Pivot_Table_Cache_Records|Volatile|Metadata|Comment_Authors|View_Properties|Synchronization|Presentation_Properties/i;
+// Part schemas (files with a `start`) whose parts no renderer reads.
+const SKIP_PARTS = /^(Shared_(Additional_Characteristics|Bibliography|Custom_File_Properties|Custom_XML_Data_Storage_Properties|Extended_File_Properties)|SpreadsheetML_(Calculation_Chain|Connections|Custom_XML_Mappings|Metadata|Pivot_Table_Cache_Records|Query_Table|Shared_Workbook_Revision_Headers|Shared_Workbook_Revision_Log|Shared_Workbook_User_Data|Volatile_Dependencies)|PresentationML_(Comment_Authors|Presentation_Properties|Slide_Synchronization_Data|View_Properties)|WordprocessingML_(Mail_Merge_Recipient_Data|Web_Settings))\.rnc$/;
 
 const PREFIX = new Map(Object.entries({
   ...NS,
@@ -57,30 +70,52 @@ const PREFIX = new Map(Object.entries({
   cdr: 'http://schemas.openxmlformats.org/drawingml/2006/chartDrawing',
   lc: 'http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas',
   ac: 'http://schemas.openxmlformats.org/officeDocument/2006/characteristics',
+  sl: 'http://schemas.openxmlformats.org/schemaLibrary/2006/main',
+  xml: 'http://www.w3.org/XML/1998/namespace',
 }).map(([prefix, uri]) => [uri, prefix]));
-// An element in no namespace (VML's <xml> wrapper) shows as `(none):xml`.
-const short = (text) => text.replace(/\{([^}]*)\}/g, (_, uri) => `${uri === '' ? '(none)' : PREFIX.get(uri) ?? uri}:`);
-const prefixOf = (selector) => short(/^\{[^}]*\}/.exec(selector)?.[0] ?? '').replace(/:$/, '');
+const short = (text) => text.replace(/\{([^}]*)\}/g, (_, uri) => `${PREFIX.get(uri) ?? uri}:`);
 const kindOf = (selector) => (selector.includes('@') ? (selector.includes('=') ? 'value' : 'attr') : 'child');
 /** The element a selector is about: the child of a nesting, the owner of an attribute. */
 const familyOf = (selector) => (selector.includes('@') ? selector.slice(0, selector.indexOf('@')) : selector.slice(selector.indexOf('>') + 1));
+/** Namespace prefix of a (qualified) element name; `(none)` for a name in no namespace. */
+const prefixOf = (name) => (name.startsWith('{') ? short(name.slice(0, name.indexOf('}') + 1)).replace(/:$/, '') : '(none)');
 
-const vocabulary = schemaVocabulary(readRncDirectory(RNC_DIR));
+// Corpus vocabulary: every nesting, attribute and value in every XML part.
 const corpus = new Set();
+const corpusElements = new Set();
 for (const c of await loadCases()) {
-  for (const f of packageFeatures(c.format, buildCase(c))) corpus.add(f.slice(f.indexOf('|') + 1));
+  const zip = readZip(buildCase(c));
+  for (const name of zip.names) {
+    if (!/\.(xml|rels|vml)$/.test(name)) continue;
+    scanXml(zip.read(name).toString('utf8'), {
+      onStart(el, stack) {
+        corpusElements.add(el.name);
+        corpus.add(`${stack.length ? stack[stack.length - 1].name : ''}>${el.name}`);
+        for (const [attr, value] of el.attrs) {
+          corpus.add(`${el.name}@${attr}`);
+          corpus.add(`${el.name}@${attr}=${value}`);
+        }
+      },
+      onEnd() {},
+    });
+  }
 }
 
+const vocabulary = schemaVocabulary(readRncDirectory(RNC_DIR));
 const rows = [];
-for (const [selector, schemas] of vocabulary) {
-  if (!includeAll && [...schemas].every((s) => SKIP_SCHEMAS.test(s))) continue;
-  rows.push({ selector: short(selector), family: short(familyOf(selector)), ns: prefixOf(selector), kind: kindOf(selector), covered: corpus.has(selector), schemas: [...schemas] });
+for (const [selector, parts] of vocabulary) {
+  if (!includeAll && [...parts].every((p) => SKIP_PARTS.test(p))) continue;
+  const family = familyOf(selector);
+  rows.push({
+    selector: short(selector), family: short(family), ns: prefixOf(family), kind: kindOf(selector),
+    covered: corpus.has(selector), elementInCorpus: corpusElements.has(family), parts: [...parts].sort(),
+  });
 }
 if (opt('--json')) writeFileSync(opt('--json'), `${JSON.stringify(rows, null, 1)}\n`);
 
 if (element) {
   const list = rows.filter((r) => r.family === element);
-  console.log(`${element}: ${list.filter((r) => r.covered).length} / ${list.length} selectors covered`);
+  console.log(`${element}: ${list.filter((r) => r.covered).length} / ${list.length} selectors covered${list.length && !list[0].elementInCorpus ? '; no specimen contains the element' : ''}`);
   for (const r of list.sort((a, b) => Number(a.covered) - Number(b.covered) || (a.selector < b.selector ? -1 : 1))) {
     console.log(`  ${r.covered ? '✓' : ' '} ${r.selector}`);
   }
@@ -95,24 +130,23 @@ for (const r of shown) {
   if (r.covered) t[r.kind][0] += 1;
   table.set(r.ns, t);
 }
-const pct = ([a, b]) => (b ? `${a}/${b} ${(100 * a / b).toFixed(1)}%`.padEnd(20) : '-'.padEnd(20));
-console.log(`schema selectors ${shown.length}${includeAll ? '' : ' (non-rendering schema parts excluded; --all to include)'}, covered by the corpus ${shown.filter((r) => r.covered).length}`);
+const pct = ([a, b]) => (b ? `${a}/${b} ${(100 * a / b).toFixed(1)}%` : '-').padEnd(20);
+console.log(`schema selectors ${shown.length}${includeAll ? '' : ' (part schemas no renderer reads left out; --all to include)'}, covered by the corpus ${shown.filter((r) => r.covered).length}`);
 console.log(`${'ns'.padEnd(8)}${'nesting'.padEnd(20)}${'attributes'.padEnd(20)}values`);
 for (const [ns, t] of [...table].sort((a, b) => b[1].child[1] - a[1].child[1])) {
   console.log(`${ns.padEnd(8)}${pct(t.child)}${pct(t.attr)}${pct(t.value)}`);
 }
 
-const usedElements = new Set(shown.filter((r) => r.covered && r.kind === 'child').map((r) => r.family));
 const groups = new Map();
 for (const r of shown) {
   if (r.covered) continue;
-  if (!groups.has(r.family)) groups.set(r.family, []);
-  groups.get(r.family).push(r.selector);
+  if (!groups.has(r.family)) groups.set(r.family, { inCorpus: r.elementInCorpus, list: [] });
+  groups.get(r.family).list.push(r.selector);
 }
-const ranked = [...groups].sort((a, b) => Number(usedElements.has(a[0])) - Number(usedElements.has(b[0]))
-  || b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
-console.log(`\nuncovered groups ${ranked.length} (elements the corpus never uses: ${ranked.filter(([f]) => !usedElements.has(f)).length})`);
-for (const [family, list] of ranked.slice(0, top)) {
-  console.log(`  ${usedElements.has(family) ? ' ' : '*'} ${family}  (${list.length})  ${list.slice(0, 3).join('  ')}`);
+const ranked = [...groups].sort((a, b) => Number(a[1].inCorpus) - Number(b[1].inCorpus)
+  || b[1].list.length - a[1].list.length || (a[0] < b[0] ? -1 : 1));
+console.log(`\nuncovered groups ${ranked.length} (elements no specimen contains: ${ranked.filter(([, g]) => !g.inCorpus).length})`);
+for (const [family, { inCorpus, list }] of ranked.slice(0, top)) {
+  console.log(`  ${inCorpus ? ' ' : '*'} ${family}  (${list.length})  ${list.slice(0, 3).join('  ')}`);
 }
 if (ranked.length > top) console.log(`  … ${ranked.length - top} more (--top N, --ns PREFIXES, --element NAME)`);

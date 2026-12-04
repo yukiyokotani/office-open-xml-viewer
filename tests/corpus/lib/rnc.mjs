@@ -3,21 +3,32 @@
 // Reads the generated .rnc files (the Transitional set in Part 4, which is what
 // real documents use) and reduces them to the selector vocabulary of
 // lib/features.mjs without the part kind:
-//   {ns}parent>{ns}child
+//   {ns}parent>{ns}child            (`>{ns}root` for a part's root element)
 //   {ns}element@{ns}attr
 //   {ns}element@{ns}attr=value    (attributes whose type is a choice of literals)
 // so `corpus:schema-gap` can compare the specification with the corpus.
 //
 // The parser covers the subset of RELAX NG compact syntax the ECMA generator
-// emits: namespace/datatypes declarations, include, named definitions with
-// =, |= and &=, element/attribute patterns with name classes, groups, choices,
-// interleaves, occurrence markers, datatypes with parameters and exceptions,
-// literals, mixed and list. Annotations and comments are skipped. Name-class
-// wildcards (anyName, ns:*) contribute nothing: they name no vocabulary.
+// emits: namespace/datatypes declarations (with the implicit `xml` prefix),
+// include, named definitions with =, |= and &=, element/attribute patterns
+// with name classes, groups, choices, interleaves, occurrence markers,
+// datatypes with parameters and exceptions, literals, mixed and list.
+// Annotations and comments are skipped. Name-class wildcards (anyName, ns:*)
+// contribute nothing: they name no vocabulary.
+//
+// Names are written as tests/visual/corpus-features.mjs writes them, so the
+// two sets compare directly: `{uri}local` in a namespace, bare `local` in
+// none (VML's <xml> wrapper, unprefixed attributes).
+//
+// Definitions are global across the files, as the ECMA files include each
+// other with unique, prefixed definition names. Each file with a `start` is a
+// part schema; vocabulary is kept only for elements reachable from a part's
+// start, and every selector records the parts that reach it.
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const KEYWORDS = new Set(['element', 'attribute', 'mixed', 'list', 'empty', 'text', 'notAllowed', 'parent', 'external', 'string', 'token']);
 
 function tokenize(src) {
@@ -57,7 +68,8 @@ function tokenize(src) {
   return toks;
 }
 
-/** Parse one .rnc source into { ns: Map prefix→uri, defaultNs, defs: [{name, body}] }. */
+/** Parse one .rnc source into { ns: Map prefix→uri, defaultNs, defs: [{name, body}] }.
+ * `start = …` is returned as a definition named `start`. */
 export function parseRnc(src, label = 'schema') {
   const toks = tokenize(src);
   let p = 0;
@@ -67,7 +79,7 @@ export function parseRnc(src, label = 'schema') {
   const fail = (what) => { throw new Error(`${label}: expected ${what}, got ${JSON.stringify(toks[p]?.v)} (token ${p})`); };
   const expect = (v) => { if (!is(v)) fail(v); p++; };
   const skipBraces = () => { let d = 0; do { const t = next(); if (!t) fail('}'); if (t.v === '{') d++; else if (t.v === '}') d--; } while (d > 0); };
-  const ns = new Map();
+  const ns = new Map([['xml', XML_NS]]);
   let defaultNs = '';
   const defs = [];
 
@@ -94,7 +106,10 @@ export function parseRnc(src, label = 'schema') {
       expect('{'); const body = pattern(); expect('}');
       return { t: kw === 'element' ? 'el' : 'attr', names, body };
     }
-    if (kw === 'mixed' || kw === 'list') { next(); expect('{'); const body = pattern(); expect('}'); return body; }
+    if (kw === 'mixed') { next(); expect('{'); const body = pattern(); expect('}'); return body; }
+    // A list type is a whitespace-separated token sequence, never one value
+    // from a finite set: kept as its own node so no value is taken from it.
+    if (kw === 'list') { next(); expect('{'); pattern(); expect('}'); return { t: 'list' }; }
     if (kw === 'empty' || kw === 'text' || kw === 'notAllowed') { next(); return { t: 'none' }; }
     if (kw === 'parent' || kw === 'external') { next(); next(); return { t: 'none' }; }
     if (t.v.includes(':') || kw === 'string' || kw === 'token') { // datatype
@@ -145,41 +160,45 @@ export function parseRnc(src, label = 'schema') {
 }
 
 /**
- * Vocabulary of a set of .rnc sources: Map selector → Set of source labels.
- * `sources` is [{ label, src }]. Definitions are global across the set, as the
- * ECMA files include each other and use unique, prefixed definition names.
+ * Vocabulary of a set of .rnc sources: Map selector → Set of part schemas (the
+ * labels of the sources with a `start`) whose start reaches it.
+ * `sources` is [{ label, src }].
  */
 export function schemaVocabulary(sources) {
   const defines = new Map();
-  const elements = [];
+  const starts = [];
   for (const { label, src } of sources) {
     const parsed = parseRnc(src, label);
     const qualify = (name, isAttribute) => {
       const colon = name.indexOf(':');
-      if (colon < 0) return isAttribute ? name : `{${parsed.defaultNs}}${name}`;
+      if (colon < 0) {
+        if (isAttribute || parsed.defaultNs === '') return name;
+        return `{${parsed.defaultNs}}${name}`;
+      }
       const uri = parsed.ns.get(name.slice(0, colon));
-      return uri === undefined ? null : `{${uri}}${name.slice(colon + 1)}`;
+      if (uri === undefined) return null;
+      return uri === '' ? name.slice(colon + 1) : `{${uri}}${name.slice(colon + 1)}`;
     };
     const visit = (n) => {
       if (n.t === 'el' || n.t === 'attr') {
         n.q = n.names.map((x) => qualify(x, n.t === 'attr')).filter(Boolean);
-        if (n.t === 'el') elements.push({ node: n, label });
         visit(n.body);
       } else if (n.items) n.items.forEach(visit);
     };
     for (const d of parsed.defs) {
+      visit(d.body);
+      if (d.name === 'start') { starts.push({ label, body: d.body }); continue; }
       if (!defines.has(d.name)) defines.set(d.name, []);
       defines.get(d.name).push(d.body);
-      visit(d.body);
     }
   }
-  // Direct children and attributes of an element body, through references.
+  // Direct children and attributes of a pattern, through references.
   const contents = (body) => {
-    const els = new Set();
+    const els = [];
     const attrs = [];
     const seen = new Set();
     const walk = (n) => {
-      if (n.t === 'el') n.q.forEach((q) => els.add(q));
+      if (n.t === 'el') els.push(n);
       else if (n.t === 'attr') attrs.push(n);
       else if (n.t === 'ref') {
         if (seen.has(n.name)) return;
@@ -190,7 +209,8 @@ export function schemaVocabulary(sources) {
     walk(body);
     return { els, attrs };
   };
-  // Literal values of an attribute whose type is nothing but a choice of literals.
+  // Literal values of an attribute whose type is nothing but a choice of
+  // literals; a type that mixes literals with a datatype, or a list, gives none.
   const enumValues = (body) => {
     const values = new Set();
     let pure = true;
@@ -207,20 +227,36 @@ export function schemaVocabulary(sources) {
     walk(body);
     return pure ? [...values] : [];
   };
+  // Element patterns reachable from each part schema's start.
+  const partsOf = new Map(); // element node → Set of part labels
+  const roots = [];
+  for (const { label, body } of starts) {
+    const queue = contents(body).els;
+    for (const root of queue) roots.push([root, label]);
+    while (queue.length) {
+      const node = queue.pop();
+      if (!partsOf.has(node)) partsOf.set(node, new Set());
+      const parts = partsOf.get(node);
+      if (parts.has(label)) continue;
+      parts.add(label);
+      queue.push(...contents(node.body).els);
+    }
+  }
   const vocabulary = new Map();
-  const add = (selector, label) => {
+  const add = (selector, parts) => {
     if (!vocabulary.has(selector)) vocabulary.set(selector, new Set());
-    vocabulary.get(selector).add(label);
+    for (const p of parts) vocabulary.get(selector).add(p);
   };
-  for (const { node, label } of elements) {
+  for (const [root, label] of roots) for (const q of root.q) add(`>${q}`, [label]);
+  for (const [node, parts] of partsOf) {
     const { els, attrs } = contents(node.body);
     for (const parent of node.q) {
-      for (const child of els) add(`${parent}>${child}`, label);
+      for (const child of els) for (const q of child.q) add(`${parent}>${q}`, parts);
       for (const attr of attrs) {
         const values = enumValues(attr.body);
         for (const name of attr.q) {
-          add(`${parent}@${name}`, label);
-          for (const v of values) add(`${parent}@${name}=${v}`, label);
+          add(`${parent}@${name}`, parts);
+          for (const v of values) add(`${parent}@${name}=${v}`, parts);
         }
       }
     }

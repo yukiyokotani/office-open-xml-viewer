@@ -75,18 +75,10 @@ which names private files, is written to the ignored
 `packages/<fmt>/public/private/coverage-gap.json`.
 
 `corpus:schema-gap` compares the public corpus with the specification
-instead of a private corpus. It reads the Transitional RELAX NG schemas of
-ECMA-376 Part 4 from the local `spec/` directory
-(`spec/ecma-376/part4/OfficeOpenXML-RELAXNG-Transitional/`, as published by
-Ecma), reduces them to every nesting, attribute and literal attribute value,
-and prints per namespace how much of that the corpus uses, then the uncovered
-vocabulary grouped by element, elements the corpus never uses first.
-`--element` lists one element's selectors with their coverage; `--json`
-writes every selector for tooling that ranks the groups. Schema parts no
-renderer reads (document properties, custom XML, revisions, connections and
-similar) are left out unless `--all` is given. The schema does not say what a
-viewer draws: read the element's section of Part 1 before choosing a specimen.
-Without `spec/` it says so and exits 0.
+instead of a private corpus: the vocabulary of the ECMA-376 Part 4
+Transitional RELAX NG schemas in the local `spec/` directory against what the
+built specimens contain. It lists the elements, attributes and literal values
+no specimen uses; see the script header for what it counts.
 
 The test fails when a committed file differs by one byte from its rebuild,
 when a package is malformed, when a feature a case declares in `covers` is

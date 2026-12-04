@@ -95,30 +95,49 @@ test('the package checker rejects malformed XML', () => {
   assert.doesNotThrow(() => parseXmlStrict('<?xml version="1.0"?><a xmlns:p="u"><p:b c="&amp;"/></a>'));
 });
 
-// corpus:schema-gap reads the ECMA RELAX NG compact schemas; the parser must
-// follow references, name every namespace, and take attribute values only
-// from types that are a pure choice of literals.
+// corpus:schema-gap reads the ECMA RELAX NG compact schemas. The reader must
+// follow references, name things the way corpus-features.mjs does (implicit
+// xml prefix, bare names in no namespace), keep only what a part's start
+// reaches, and take values only from types that are a pure choice of literals.
 test('the RELAX NG reader extracts nesting, attributes and literal values', () => {
-  const src = `default namespace w = "urn:w"
+  const library = `default namespace w = "urn:w"
 namespace s = "urn:s"
 w_ST_Kind = string "a" | string "b"
-w_CT_Kind = attribute w:val { w_ST_Kind }, attribute w:size { xsd:integer { minInclusive = "0" } }?
+w_CT_Kind = attribute w:val { w_ST_Kind }, attribute w:size { xsd:integer { minInclusive = "0" } | "auto" }?
 w_EG_Inner = element child { w_CT_Kind }* | element s:other { empty }
 ## documentation comment
-w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, w_EG_Inner
+w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, attribute xml:space { "default" | "preserve" }?, attribute axes { list { w_ST_Kind* } }?, w_EG_Inner
 s_ST_Mixed = "on" | xsd:boolean
 w_outer = element outer { w_CT_Outer }
+w_unused = element unused { attribute w:val { w_ST_Kind } }`;
+  const part = `include "library.rnc"
+namespace w = "urn:w"
 start = w_outer`;
-  const vocabulary = [...schemaVocabulary([{ label: 'test.rnc', src }]).keys()].sort();
-  assert.deepEqual(vocabulary, [
+  const wrapper = `default namespace = ""
+start = element xml { element s:other { empty } }
+namespace s = "urn:s"`;
+  const vocabulary = schemaVocabulary([
+    { label: 'library.rnc', src: library },
+    { label: 'Part.rnc', src: part },
+    { label: 'Wrapper.rnc', src: wrapper },
+  ]);
+  assert.deepEqual([...vocabulary.keys()].sort(), [
+    '>xml',
+    '>{urn:w}outer',
+    'xml>{urn:s}other',
     '{urn:w}child@{urn:w}size',
     '{urn:w}child@{urn:w}val',
     '{urn:w}child@{urn:w}val=a',
     '{urn:w}child@{urn:w}val=b',
     '{urn:w}outer>{urn:s}other',
     '{urn:w}outer>{urn:w}child',
+    '{urn:w}outer@axes',
     '{urn:w}outer@plain',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=default',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve',
   ]);
+  assert.deepEqual([...vocabulary.get('{urn:w}outer>{urn:s}other')], ['Part.rnc']);
 });
 
 // Grid discipline: every length that places text or an object comes from
