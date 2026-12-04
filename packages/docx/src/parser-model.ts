@@ -1462,10 +1462,12 @@ function bodyLayoutSequenceInput(
     bodyIndex += 1;
     if (element.type === 'paragraph') {
       if (!isSwallowedHiddenBodyParagraph(element)) {
-        // Only the first laid-out member can start the shared frame on a new page.
+        // Only the first laid-out member can start a shared frame on a new
+        // page; a later member's break splits the frame there and so owns
+        // its own group (WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME).
         const group = element.framePr && element.pageBreakBefore
           ? (frameGroups ??= collectBodyFrameGroups<DocParagraph>(
-              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph),
+              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph), true,
             )).get(element)
           : undefined;
         return Object.freeze({

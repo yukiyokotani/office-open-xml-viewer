@@ -199,7 +199,7 @@ import { isNoteSeparatorMarkerRun } from './selected-note-separators.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import { retainedTableFromPassMemo, retainedTablePassKey, retainTableInPassMemo } from './retained-table-pass-cache.js';
-import { collectBodyFrameGroups, prepareBodyFrameMetadata } from './frame.js';
+import { collectBodyFrameGroups, prepareBodyFrameMetadata, startsFrameContinuationPage } from './frame.js';
 import {
   createSectionRegionCoordinateSpace,
   physicalToLogicalMatrix,
@@ -4548,6 +4548,11 @@ function frameRunStartIndex(
 ): number {
   let start = index;
   while (start > 0) {
+    // A frame opened on a new page by pageBreakBefore starts a new run: the
+    // frames before the break keep their own page and anchor
+    // (WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME).
+    const current = elements[start];
+    if (current?.type === 'paragraph' && startsFrameContinuationPage(current)) break;
     const previous = elements[start - 1];
     if (previous?.type !== 'paragraph' || !previous.framePr) break;
     start -= 1;

@@ -76,10 +76,22 @@ type FrameGroupBlock<Paragraph extends ParagraphLayoutSource> =
   | Exclude<BodyElement | LayoutStoryBlock, { type: 'paragraph' }>
   | (Paragraph & Readonly<{ type: 'paragraph' }>);
 
+/**
+ * Gate of WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME
+ * (body-pagination-compatibility.ts): a laid-out member after the first that
+ * carries pageBreakBefore (§17.3.1.23) starts a new frame group, and a new
+ * frame run, on the next page. Only body flow paginates, so story groups
+ * (cells, headers, notes) are never split.
+ */
+export function startsFrameContinuationPage(paragraph: ParagraphLayoutSource): boolean {
+  return paragraph.pageBreakBefore === true && !isSwallowedHiddenParagraph(paragraph);
+}
+
 /** Build the body-local adjacency groups once, before pagination mutates pages. */
 export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
   body: readonly FrameGroupBlock<Paragraph>[],
   laysOut: (paragraph: Paragraph) => boolean = (paragraph) => !isSwallowedHiddenParagraph(paragraph),
+  splitsAtPageBreak = false,
 ): WeakMap<ParagraphLayoutSource, BodyFrameGroup> {
   const result = new WeakMap<ParagraphLayoutSource, BodyFrameGroup>();
   for (let index = 0; index < body.length;) {
@@ -102,6 +114,7 @@ export function collectBodyFrameGroups<Paragraph extends ParagraphLayoutSource>(
         || (next !== index && effectiveFrameIdentity(candidate.framePr) !== identity)
       ) break;
       if (!laysOut(candidate)) continue;
+      if (splitsAtPageBreak && members.length > 0 && startsFrameContinuationPage(candidate)) break;
       members.push(candidate);
       sourceIndices.push(next);
     }
@@ -129,7 +142,7 @@ export function prepareBodyFrameMetadata(
   body: readonly (BodyElement | LayoutStoryBlock)[],
   splitChangedBorderBox: boolean,
 ): void {
-  const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body);
+  const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body, undefined, true);
   for (let index = 0; index < body.length; index += 1) {
     const element = body[index]!;
     if (element.type !== 'paragraph') continue;

@@ -191,7 +191,7 @@ describe('shared frames beginning with an empty vanished paragraph mark', () => 
     const pages = topsByText([
       para('a'), para('b'), para('c'), para('d'),
       para('', { ...member, runs: [], markVanish: true }),
-      para('F1', member), para('F2', { ...member, pageBreakBefore: true }),
+      para('F1', member), para('F2', member),
       para('A'),
     ], 140);
     expect(pages).toEqual([

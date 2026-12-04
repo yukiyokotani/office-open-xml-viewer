@@ -962,3 +962,15 @@ export function wordNextPageSectionDrainsFootnoteTails(
     && !outgoing.footnoteColumnsOverride && !incoming.footnoteColumnsOverride
     && outgoing.bodyColumnCount !== incoming.bodyColumnCount;
 }
+
+export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({
+  id: 'word-frame-member-page-break-splits-frame',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'frame-member-page-break-controls',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 section17.3.1.11 makes adjacent paragraphs with identical framePr one text frame, and section17.3.1.23 starts a paragraph with pageBreakBefore on a new page, without saying which wins when a later member of the frame has the break. Three Windows Word controls (a 300pt square page with 20pt margins, Arial 10pt, framePr w=2400 wrap=around vAnchor=text hAnchor=margin xAlign=right): three two-line body paragraphs, then two members whose second has pageBreakBefore, then body text; the same frame after eighteen one-line body paragraphs, so its first member takes the last line of the page; and three members whose second has the break. In all three Word splits the frame at the breaking member. The members before it stay on the earlier page where the frame was placed: the first member at the bottom of the preceding text (y=89pt mid-page, 227pt on the full page), at the right of the margin. The breaking member and the members after it form a frame at the top of the next page (y=20pt, then 32pt for a third member). The body text after the frame starts at the same top (y=20pt) and wraps beside it at the left, the next paragraph following below once the wrapped lines pass it. So a laid-out member after the first with pageBreakBefore starts a new frame group in the body, and that frame begins a new frame run: the earlier frames are not moved to the page of the anchor paragraph after the break (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH). Only body flow paginates; frames in table cells, headers, footers and notes, where pageBreakBefore starts no page, are not split. Not measured: a break on a member of a page- or margin-anchored frame, on a drop cap, and in a multi-column section; they follow the same grouping.',
+});
