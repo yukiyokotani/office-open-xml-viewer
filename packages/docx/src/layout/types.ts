@@ -249,10 +249,11 @@ export interface DrawingLayout extends LayoutNodeBase {
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
-    /** @internal `word-layout-in-cell-reference-box`: the vertical position
-     * of this overlay is stated from the cell content top, not from the
-     * paragraph a centered or bottom cell vAlign moves
-     * (TableCellLayout.verticalAlignShiftPt). */
+    /** @internal `word-layout-in-cell-reference-box`: the block coordinate
+     * of this overlay is stated from the cell content top
+     * (TableCellLayout.blockShiftPt), not from its paragraph, which the
+     * cell's vAlign and the paragraph spacing move. Its text box story, its
+     * paint and its index entry all take that origin. */
     cellTopVertical?: true;
     /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
      * only the block interval of the cell clip
@@ -961,9 +962,11 @@ export interface TableCellLayout extends LayoutNodeBase {
    * Absent for rotated cells, which clip all their blocks to the cell, and for
    * suppressed merge continuations. */
   readonly contentClipBounds?: LayoutRect;
-  /** How far a centered or bottom vAlign (§17.4.84) moved the cell's blocks
-   * down from their top-aligned place. Absent when 0 and for rotated cells. */
-  readonly verticalAlignShiftPt?: number;
+  /** How far `contentBounds.yPt`, where the cell's blocks start, lies below
+   * the cell content top (below the top rule and margin): a centered or
+   * bottom vAlign (§17.4.84) or ink above the first block moved the blocks
+   * down. Absent when 0 and for rotated cells. */
+  readonly blockShiftPt?: number;
   /** Present for rotated cell text: blocks are in the local frame. */
   readonly verticalText?: TableCellVerticalTextLayout;
 }

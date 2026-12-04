@@ -803,10 +803,10 @@ interface BodyStoryAcquisitionContext {
  */
 function textBoxStoryHostOptions(
   state: Pick<BodyAcquisitionState, 'textBoxStoryHostFrames'>,
-  inStoryPt: Readonly<{ xPt: number; yPt: number }> | undefined,
+  inStoryPt: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }> | undefined,
 ): Readonly<{
   hostPageFrames?: StoryPageFrames | null;
-  hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
 }> {
   const chain = state.textBoxStoryHostFrames;
   if (chain === undefined) return {};
@@ -816,6 +816,9 @@ function textBoxStoryHostOptions(
     hostFlowPageTranslationPt: Object.freeze({
       xPt: inStoryPt.xPt + chain.flowPt.xPt,
       yPt: inStoryPt.yPt + chain.flowPt.yPt,
+      ...(inStoryPt.cellContentTopPt === undefined ? {} : {
+        cellContentTopPt: inStoryPt.cellContentTopPt + chain.flowPt.yPt,
+      }),
     }),
   };
 }

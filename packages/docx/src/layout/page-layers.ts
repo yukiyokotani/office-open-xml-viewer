@@ -236,8 +236,11 @@ function visitTableAnchoredDrawings(
       }
       // Two retained anchor facts change a cell paragraph's drawing here.
       // `word-layout-in-cell-reference-box` (cellTopVertical): an overlay
-      // aligned in the cell box is placed from the cell content top, so the
-      // cell's vAlign shift of its paragraph is taken back.
+      // aligned in the cell box is placed from the cell content top, the
+      // block origin of the cell coordinates its paragraph was acquired in,
+      // and not through its paragraph, which the cell's vAlign and the
+      // paragraph spacing move (table-pagination.ts rowPagePlacement gives
+      // its text box story the same origin).
       // WORD_CELL_CONTENT_CLIP (exactRowBlockClip): the drawing takes only
       // the block interval of the exact-row clip; the story anchors of its
       // text boxes (painted outside the box, WORD_STORY_VML_PAGE_POSITION)
@@ -247,7 +250,7 @@ function visitTableAnchoredDrawings(
       // a text box story) holds neither, because its anchors are inline
       // (word-story-anchor-inline) or page-positioned
       // (WORD_STORY_VML_PAGE_POSITION).
-      const shiftPt = cell.verticalAlignShiftPt ?? 0;
+      const cellContentTopPt = cell.contentBounds.yPt - (cell.blockShiftPt ?? 0);
       let blockClipFrames: readonly PagePaintFrame[] | undefined;
       for (const block of cell.blocks) {
         const firstCandidate = candidates.length;
@@ -258,16 +261,16 @@ function visitTableAnchoredDrawings(
             + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
         };
         visitPlacedTableChild(block.layout, placement, root, cellFrames, layoutTranslationPt, candidates);
-        if (block.layout.kind !== 'paragraph' || (!cell.clipBounds && shiftPt === 0)) continue;
+        if (block.layout.kind !== 'paragraph') continue;
         const dxPt = placement.xPt - block.layout.flowBounds.xPt;
+        const paragraphDyPt = placement.yPt - block.layout.flowBounds.yPt;
         for (let index = firstCandidate; index < candidates.length; index += 1) {
           const candidate = candidates[index]!;
           const layer = candidate.drawing.anchorLayer;
-          const unshiftPt = layer?.cellTopVertical ? shiftPt : 0;
+          const dyPt = layer?.cellTopVertical ? cellContentTopPt : paragraphDyPt;
           const blockClip = cell.clipBounds && layer?.exactRowBlockClip ? cell.clipBounds : undefined;
           // A page-positioned story shape carries no frames.
-          if (candidate.frames.length === 0 || (unshiftPt === 0 && !blockClip)) continue;
-          const dyPt = placement.yPt - block.layout.flowBounds.yPt - unshiftPt;
+          if (candidate.frames.length === 0 || (dyPt === paragraphDyPt && !blockClip)) continue;
           if (blockClip) {
             blockClipFrames ??= Object.freeze([
               ...tableFrames, clipFrame(wordExactRowLayoutInCellDrawingClipBounds(blockClip)),
@@ -278,7 +281,7 @@ function visitTableAnchoredDrawings(
             frames: Object.freeze([...(blockClip ? blockClipFrames! : cellFrames), transformFrame(dxPt, dyPt)]),
             layoutTranslationPt: Object.freeze({
               xPt: candidate.layoutTranslationPt.xPt,
-              yPt: candidate.layoutTranslationPt.yPt - unshiftPt,
+              yPt: candidate.layoutTranslationPt.yPt + dyPt - paragraphDyPt,
             }),
             ...(blockClip ? {
               storyAnchorClip: Object.freeze({ ...blockClip, xPt: blockClip.xPt - dxPt, yPt: blockClip.yPt - dyPt }),

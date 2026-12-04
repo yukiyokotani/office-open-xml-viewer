@@ -708,6 +708,7 @@ export function acquireRetainedTable<State>(
   // all its rows.
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
+  const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
     const rowFormat = format.rows[rowIndex];
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
@@ -771,7 +772,7 @@ export function acquireRetainedTable<State>(
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
       const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
-        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined);
+        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
       const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -1048,14 +1049,18 @@ export function acquireRetainedTable<State>(
  * margin frames: an exact row, whose content height also leaves out the
  * collapsed rules resolved only once the rows are laid out together
  * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), a vertically merged cell,
- * whose height spans rows, and a rotated cell. */
+ * whose height spans rows, a rotated cell, and a cell of a table with cell
+ * spacing (§17.4.43-§17.4.45), whose content height also leaves out the
+ * spacing insets that row layout resolves from the rows of each laid-out
+ * fragment (table.ts rowSpacingInsets). */
 function layoutInCellAnchorCellHeightPt(
   height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
   margins: Readonly<{ top: number; bottom: number }>,
   vMerge: boolean | null | undefined,
   rotated: boolean,
+  tableHasCellSpacing: boolean,
 ): number | null {
-  if (vMerge === true || vMerge === false || rotated || height?.rule === 'exact') return null;
+  if (vMerge === true || vMerge === false || rotated || tableHasCellSpacing || height?.rule === 'exact') return null;
   if (!height || height.rule === 'auto' || height.valuePt === null) return 0;
   return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }

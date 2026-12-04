@@ -145,7 +145,7 @@ export interface PageDependentTableBlockRequest {
    * (ParagraphAcquisitionOptions.hostFlowPageTranslationPt), stated by the
    * table's page placement for a cell paragraph whose text boxes hold
    * page-placed content. */
-  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   readonly paragraphAnchorReferenceDeltaPt?: number;
 }
 
@@ -993,7 +993,7 @@ type CellPagePlacement = Readonly<{
   nested: readonly Readonly<{ blockIndex: number; origin: PagePoint; widthPt: number }>[];
   /** Paragraphs whose text boxes hold page-placed content: their page
    * translation. */
-  hostFlows: readonly Readonly<{ blockIndex: number; translation: PagePoint }>[];
+  hostFlows: readonly Readonly<{ blockIndex: number; translation: PagePoint & Readonly<{ cellContentTopPt: number }> }>[];
 }>;
 
 const UNPLACED_CELL: CellPagePlacement = Object.freeze({ nested: [], hostFlows: [] });
@@ -1063,7 +1063,7 @@ function rowPagePlacement(
       const cellTopPt = translation.yPt + laidOutCell.flowBounds.yPt;
       const contentXPt = translation.xPt + laidOutCell.contentBounds.xPt;
       const nested: { blockIndex: number; origin: PagePoint; widthPt: number }[] = [];
-      const hostFlows: { blockIndex: number; translation: PagePoint }[] = [];
+      const hostFlows: { blockIndex: number; translation: PagePoint & { cellContentTopPt: number } }[] = [];
       for (let blockIndex = start; blockIndex < cell.blocks.length; blockIndex += 1) {
         const block = cell.blocks[blockIndex]!;
         const placed = placedAt(blockIndex);
@@ -1081,12 +1081,15 @@ function rowPagePlacement(
         } else if (block.layout.kind === 'paragraph') {
           // Page point → this paragraph's acquired coordinates (the inverse
           // of table.ts child placement): the translation its host flow, and
-          // so its text boxes' stories, receive on the page.
+          // so its text boxes' stories, receive on the page. An overlay
+          // placed from the cell content top (page-layers.ts, cellTopVertical)
+          // receives that top's translation instead.
           hostFlows.push({
             blockIndex,
             translation: {
               xPt: contentXPt - block.layout.flowBounds.xPt,
               yPt: placedTopPt - block.layout.flowBounds.yPt,
+              cellContentTopPt: translation.yPt + laidOutCell.contentBounds.yPt - (laidOutCell.blockShiftPt ?? 0),
             },
           });
         }

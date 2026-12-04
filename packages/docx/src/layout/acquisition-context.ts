@@ -145,7 +145,7 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   /** A table cell paragraph re-acquired by its table's page placement (its
    * text boxes hold page-placed content): the page translation its host flow
    * receives there (ParagraphAcquisitionOptions.hostFlowPageTranslationPt). */
-  cellHostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  cellHostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   cellParagraphAnchorReferenceDeltaPt?: number;
   /** A text box story and its tables: the page frames its page-owned anchor
    * axes keep and the translation its flow receives to reach them

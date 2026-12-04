@@ -2703,8 +2703,11 @@ export interface ParagraphAcquisitionOptions {
    * header, footer or note story given one. Absent (a table cell, whose page
    * position only pagination knows) the page frames of its drawings' text box
    * stories are unknown. Page-owned drawing axes never receive it.
+   * `cellContentTopPt` is the block translation of a table cell's content
+   * top, which an overlay placed from it receives instead of `yPt`
+   * (DrawingLayout.anchorLayer.cellTopVertical).
    */
-  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -5699,7 +5702,10 @@ function acquireAnchorOccurrence(
   // (sizeFrames), so a size relative to the page or margin is not resolved
   // again against a box it has itself grown. The page band insets of `inside`
   // and `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
+  // A VML shape (allowincell) is not the measured DrawingML layoutInCell
+  // and keeps the frames it had before the rule.
   const objectSize = layoutInCellFrame && !coordinateSpace && options.anchorCellContentHeightPt !== null
+    && outer.run.anchorAcquisitionInput.vml !== true
     ? resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames) : null;
   let cellFrames: AnchorReferenceFramesInput | null = null;
   if (layoutInCellFrame && objectSize) {
@@ -5768,6 +5774,17 @@ function acquireAnchorOccurrence(
   }
   const allowOverlap = behavior.allowOverlap;
   const layoutInCell = behavior.layoutInCell;
+  type ResolvedAnchor = Extract<AnchorFrameResult, { status: 'resolved' }>;
+  const containsInCellAt = (placed: ResolvedAnchor): boolean => layoutInCell
+    && options.anchorCellBounds !== undefined
+    && wordLayoutInCellOwnsRowContainment(allowOverlap, placed.geometry.wrap.kind);
+  // `word-layout-in-cell-reference-box`: an overlay aligned in the cell box
+  // states its block coordinate from the cell content top. A drawing the row
+  // contains, or one that wraps text, stays with its paragraph.
+  const cellBoxVertical = cellFrames !== null
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && ['page', 'margin', 'topMargin', 'bottomMargin'].includes(acquiredResult.axes.vertical.referenceFrame);
+  const cellTopVerticalAt = (placed: ResolvedAnchor): boolean => cellBoxVertical && !containsInCellAt(placed);
   // The outer drawing's final placement. With `storyPageFrames` its text box
   // story's page-placed content (positioned tables of its tables) resolves
   // against those page frames (stated in the box's frame), so the placement
@@ -5931,10 +5948,15 @@ function acquireAnchorOccurrence(
       vertical: anchorAxisOwnership(placed.effectiveResult, 'vertical', inCell) === 'host',
     };
     if ((follows.horizontal || follows.vertical) && !hostFlow) return null;
+    // An overlay placed from the cell content top is painted and indexed
+    // from there (page-layers.ts), so its story's page frames come back
+    // through that origin, not through the paragraph's.
+    const fromCellTop = cellTopVerticalAt(placed.effectiveResult);
+    if (follows.vertical && fromCellTop && hostFlow!.cellContentTopPt === undefined) return null;
     const toPage = composeAffine(
       translationAffine(
         follows.horizontal ? hostFlow!.xPt : 0,
-        follows.vertical ? hostFlow!.yPt : 0,
+        follows.vertical ? fromCellTop ? hostFlow!.cellContentTopPt! : hostFlow!.yPt : 0,
       ),
       composeAffine(
         placed.uprightTransform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
@@ -6022,8 +6044,7 @@ function acquireAnchorOccurrence(
       }
     }
   }
-  const containsInCell = behavior.layoutInCell && options.anchorCellBounds !== undefined
-    && wordLayoutInCellOwnsRowContainment(behavior.allowOverlap, effectiveResult.geometry.wrap.kind);
+  const containsInCell = containsInCellAt(effectiveResult);
   const drawing: DrawingLayout = {
     kind: 'drawing',
     id: `${options.id}:anchor-drawing:${occurrenceId}`,
@@ -6058,13 +6079,7 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
-      // `word-layout-in-cell-reference-box`: an overlay aligned in the cell
-      // box. A drawing the row contains, or one that wraps text, stays with
-      // its paragraph.
-      ...(cellFrames && !containsInCell
-        && acquiredResult.axes.vertical.status === 'resolved'
-        && ['page', 'margin', 'topMargin', 'bottomMargin'].includes(acquiredResult.axes.vertical.referenceFrame)
-        ? { cellTopVertical: true as const } : {}),
+      ...(cellTopVerticalAt(effectiveResult) ? { cellTopVertical: true as const } : {}),
       ...(options.anchorCellBounds && wordExactRowDrawingKeepsBlockIntervalOnly({
         layoutInCell: behavior.layoutInCell,
         drawingMlGroupMember: outer.run.anchorAcquisitionInput.group !== null,
@@ -7516,7 +7531,8 @@ function paragraphAcquisitionKey(
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
       ? null
-      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt],
+      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
+        options.hostFlowPageTranslationPt.cellContentTopPt ?? null],
     lineOnly || !hasCompleteTextBox || options.hostPageFrames === undefined
       ? null
       : JSON.stringify(options.hostPageFrames),

@@ -2107,6 +2107,51 @@ describe('page placement of positioned tables below table cells and in stories',
       expect(paintedAt('r1a1')).toEqual({ x: 70, y: 100 + 2 * TOP_RULE_INSET + pageOrigin('r1a1').baselinePt });
     });
 
+    it('keeps the page frame of a cell-aligned layoutInCell box story whatever the cell vAlign', async () => {
+      // `word-layout-in-cell-reference-box`: a margin-aligned layoutInCell
+      // overlay box in a 200pt at-least row is placed from the cell content
+      // top, wherever the cell's vAlign (§17.4.84) puts its anchor paragraph
+      // P. Its story's §17.4.57 page child therefore keeps the page frame
+      // (60, 100): the story is acquired, painted and indexed from that one
+      // origin.
+      const box = () => {
+        const host = anchoredParagraph(storyContent(), {}, {
+          relativeFrom: 'margin', choice: { kind: 'align', value: 'top' },
+        });
+        const shape = host.runs.at(-1) as unknown as { anchorAcquisitionInput: { behavior: Record<string, unknown> } };
+        shape.anchorAcquisitionInput = {
+          ...shape.anchorAcquisitionInput,
+          behavior: { ...shape.anchorAcquisitionInput.behavior, layoutInCell: true },
+        };
+        return host as CellElement;
+      };
+      const inCell = (vAlign: DocTableCell['vAlign']) => laidOut({
+        body: [table(
+          [row([cell([box()], { vAlign })], { rowHeight: 200, rowHeightRule: 'atLeast' })],
+          { colWidths: [320] } as Partial<DocTable>,
+        )],
+      });
+      const top = inCell('top');
+      expectAtPageFrame(top, 'top');
+      for (const vAlign of ['center', 'bottom'] as const) {
+        const result = inCell(vAlign);
+        // Precondition: the cell moved P, and the box stayed.
+        expect(at(painted(result), 'p').y, vAlign).toBeGreaterThan(at(painted(top), 'p').y);
+        expect(at(painted(result), 'tp'), vAlign).toEqual(at(painted(top), 'tp'));
+        expectAtPageFrame(result, vAlign);
+        // Paint draws each run where the index states it.
+        const recorder = recordingCanvas();
+        await paintLayoutPage(result, 0, recorder.canvas, { dpr: 1, scale: 1 }, { paint() {} });
+        for (const run of textRunGeometryForPage(result, 0)) {
+          const { pointToPage: { a, b, c, d, e, f }, placement: { text, origin } } = run;
+          const calls = recorder.texts.filter((call) => call.text === text);
+          expect(calls, `${vAlign} ${text}`).toHaveLength(1);
+          expect({ x: calls[0]!.x, y: calls[0]!.y }, `${vAlign} ${text}`)
+            .toEqual({ x: a * origin.xPt + c * origin.yPt + e, y: b * origin.xPt + d * origin.yPt + f });
+        }
+      }
+    });
+
     it('acquires a text box in the continued part of a footnote on that part\'s page', () => {
       // A footnote of 40 one-line paragraphs and a final paragraph anchoring
       // a text box whose story holds PG and a PAGE field. It cannot fit

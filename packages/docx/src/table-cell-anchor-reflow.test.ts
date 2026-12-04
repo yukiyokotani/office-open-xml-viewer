@@ -1374,6 +1374,63 @@ describe('word-layout-in-cell-reference-box against the retained cell geometry',
     expect(ruled.topPt).toBeCloseTo(6 + 80, 3);
   });
 
+  it('places the overlay from the cell content top whatever its paragraph spacing or place in the cell', () => {
+    // §20.4.2.3: the object is positioned in the cell, not below the
+    // paragraph spacing (§17.3.1.33) or the paragraphs before its anchor.
+    const spaced = overlay('atLeast', (table) => {
+      (table.rows[0]!.cells[0]!.content[0] as DocParagraph).spaceBefore = 12;
+    });
+    expect(spaced.layer.cellTopVertical).toBe(true);
+    expect(spaced.topPt).toBeCloseTo(80, 3);
+    const later = overlay('atLeast', (table) => {
+      const cell = table.rows[0]!.cells[0]!;
+      const lead = paragraph([textRun('A')]);
+      lead.spaceAfter = 6;
+      (cell.content[0] as DocParagraph).spaceBefore = 12;
+      (cell as { content: unknown[] }).content = [lead, ...cell.content];
+    });
+    expect(later.topPt).toBeCloseTo(80, 3);
+    for (const vAlign of ['center', 'bottom']) {
+      expect(overlay('atLeast', (table) => {
+        (table.rows[0]!.cells[0]!.content[0] as DocParagraph).spaceBefore = 12;
+        set('vAlign', vAlign)(table);
+      }).topPt).toBeCloseTo(80, 3);
+    }
+  });
+
+  it('gives no cell box to a cell of a table with cell spacing', () => {
+    // The content height of a spaced cell leaves out the spacing insets row
+    // layout resolves per laid-out fragment, so it is not known here.
+    const spacing = (value: string | null) => (table: DocTable) => {
+      (table as unknown as Record<string, unknown>).__tableLayout = {
+        effectiveStyleId: null, ordinaryFlow: true,
+        grid: { authored: false, columns: [], requiredColumnCount: 0 },
+        preferredWidth: null, layout: { kind: 'fixed' },
+        cellSpacing: value === null ? null : { kind: 'dxa', value },
+      };
+    };
+    // Precondition: the same table without spacing has the cell box.
+    expect(overlay('atLeast', spacing(null)).layer.cellTopVertical).toBe(true);
+    const spaced = overlay('atLeast', spacing('200'));
+    // 10pt spacing leaves less than the authored 100pt to the content.
+    expect(spaced.contentHeightPt).toBeLessThan(100);
+    expect(spaced.layer.cellTopVertical).toBeUndefined();
+    // The frame is the cell with the page band height, as before the rule.
+    expect(spaced.topPt).toBeCloseTo(overlay('exact', spacing('200')).topPt, 3);
+  });
+
+  it('gives no cell box to a VML anchor', () => {
+    // allowincell (VML) is not the measured DrawingML layoutInCell.
+    const vml = (rule: 'exact' | 'atLeast') => overlay(rule, (table) => {
+      const image = (table.rows[0]!.cells[0]!.content[0] as DocParagraph).runs[1] as unknown as {
+        __anchorAcquisition: AnchorAcquisitionInput;
+      };
+      image.__anchorAcquisition = { ...image.__anchorAcquisition, vml: true };
+    });
+    expect(vml('atLeast').layer.cellTopVertical).toBeUndefined();
+    expect(vml('atLeast').topPt).toBeCloseTo(180, 3);
+  });
+
   it('gives no cell box to an exact row, a vertically merged cell or a rotated cell', () => {
     const merge = (table: DocTable) => {
       const row = table.rows[0]!;
