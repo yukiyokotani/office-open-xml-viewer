@@ -136,9 +136,181 @@ jobs:
       - name: pnpm audit (prod)
         run: pnpm audit --prod --audit-level high
 
-  typecheck:
+  # Builds every WASM parser once per run and publishes the outputs as the
+  # `wasm-outputs` artifact for the jobs below. The outputs are also cached,
+  # keyed on everything that can change them (Rust sources, manifests and
+  # lockfiles, the full package manifests and wasm build scripts, the pinned
+  # wasm-pack and the effective Rust toolchain), so a run
+  # whose Rust did not change restores them and skips `pnpm build:wasm`.
+  #
+  # The tarball holds exactly what `pnpm build:wasm` writes. The directories
+  # are listed by scripts/list-wasm-outputs.mjs from the same manifests the
+  # build reads (the three OOXML parsers, the legacy Office readers, and one
+  # OpenDocument reader per package export). The verify step fails on any
+  # directory missing a generated file, whether the tarball was just built or
+  # restored.
+  wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # Pinned tool versions and archive digests. Bump them deliberately; the
+    # WASM cache key changes with them.
+    env:
+      WASM_PACK_VERSION: 0.15.1
+      WASM_PACK_SHA256: 410101009739b9d01c7d5affaaad6e9c9a24b4cba6791a4805db8e89b9bf7af2
+      BINARYEN_VERSION: version_130
+      BINARYEN_SHA256: 0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # Pinned, and installed before the key is computed so its version is a
+      # key input. Bump the pin deliberately; the key then changes.
+      - name: Install wasm-pack
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          archive="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfLO "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/$archive"
+          echo "${WASM_PACK_SHA256}  $archive" | sha256sum -c -
+          tar -xzf "$archive" --strip-components=1 -C "$HOME/.local/bin" "wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack"
+          rm "$archive"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # wasm-pack runs the `wasm-opt` found on PATH before downloading its own
+      # Binaryen, so install a pinned one first: the optimizer that shapes the
+      # output is then known, and its version is a key input.
+      - name: Install Binaryen (wasm-opt)
+        run: |
+          base="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}"
+          archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -sSfLO "$base/$archive"
+          echo "${BINARYEN_SHA256}  $archive" | sha256sum -c -
+          tar -xzf "$archive" --strip-components=2 -C "$HOME/.local/bin" "binaryen-${BINARYEN_VERSION}/bin/wasm-opt"
+          rm "$archive"
+          test "$(command -v wasm-opt)" = "$HOME/.local/bin/wasm-opt"
+          wasm-opt --version
+
+      # Computed before dependencies are installed so hashFiles sees only
+      # checked-in sources. Inputs: every Rust source, manifest and lockfile;
+      # the full package manifests the build reads (root and per-package
+      # scripts, and package.json#exports, which selects the OpenDocument
+      # readers); the build scripts; any cargo or toolchain config in the
+      # tree; the effective toolchain (rustc -vV and cargo -V, probed from the
+      # repository root and from every parser directory that holds a build,
+      # since a per-directory rust-toolchain file or override can differ),
+      # wasm-pack, wasm-opt and the build environment (RUSTFLAGS, CARGO_*,
+      # RUSTUP_*). The build step adds no environment of its own, so this
+      # step sees the same variables.
+      - name: Compute WASM cache key
+        id: key
+        run: |
+          {
+            rustc -vV
+            cargo -V
+            wasm-pack --version
+            wasm-opt --version
+            env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC[A-Z0-9_]*|RUSTUP_[A-Z0-9_]*|CARGO_[A-Z0-9_]*|WASM_[A-Z0-9_]*|BINARYEN[A-Z0-9_]*)=' | grep -v -E '^(CARGO_HOME|RUSTUP_HOME)=' | sort || true
+            node scripts/list-wasm-outputs.mjs | while read -r dir _; do
+              parser="$(dirname "$(dirname "$dir")")/parser"
+              echo "== $parser"
+              (cd "$parser" && rustc -vV && cargo -V)
+            done
+            node scripts/list-wasm-outputs.mjs
+            # Paths as well as contents: hashFiles below hashes contents only,
+            # so renaming a cargo config (which Cargo then stops applying)
+            # would otherwise keep the key.
+            git ls-files -z -- '*.rs' '*Cargo.toml' '*Cargo.lock' '*rust-toolchain*' '*.cargo/config*' \
+              | sort -z | xargs -0 sha256sum
+            # The pinned tool archives, by digest.
+            echo "wasm-pack-archive ${WASM_PACK_SHA256} binaryen-archive ${BINARYEN_SHA256}"
+          } > "$RUNNER_TEMP/toolchain.txt"
+          cat "$RUNNER_TEMP/toolchain.txt"
+          sha=$( { cat "$RUNNER_TEMP/toolchain.txt"; cat package.json packages/*/package.json scripts/append-wasm-reinit.mjs scripts/build-opendocument-wasm.mjs scripts/list-wasm-outputs.mjs; } | sha256sum | cut -c1-24)
+          echo "inputs=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached WASM parser outputs
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: wasm-outputs.tgz
+          key: wasm-${{ runner.os }}-${{ steps.key.outputs.inputs }}-${{ hashFiles('**/*.rs', '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain*', '**/.cargo/config*') }}
+
+      - name: Cache cargo build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            packages/pptx/parser
+            packages/xlsx/parser
+            packages/docx/parser
+            packages/legacy-office/parser
+            packages/opendocument/parser
+
+      - uses: pnpm/action-setup@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+
+      - uses: actions/setup-node@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile
+
+      # wasm-pack passes no --locked to cargo, so enforce the lockfile here:
+      # fail if Cargo.lock would need an update, and again after the build.
+      - name: Build WASM
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          pnpm build:wasm
+          git diff --exit-code -- Cargo.lock
+          mapfile -t dirs < <(node scripts/list-wasm-outputs.mjs | cut -d' ' -f1)
+          tar -czf wasm-outputs.tgz "${dirs[@]}"
+
+      # Fail on an incomplete set whether it was just built or restored. The
+      # expected readers come from the manifests, like the build.
+      - name: Verify WASM outputs are complete
+        run: |
+          mkdir verify && tar -xzf wasm-outputs.tgz -C verify
+          node scripts/list-wasm-outputs.mjs | while read -r dir name; do
+            for f in "$name.js" "$name.d.ts" "${name}_bg.wasm" "${name}_bg.wasm.d.ts" package.json; do
+              test -s "verify/$dir/$f" || { echo "missing or empty: $dir/$f"; exit 1; }
+            done
+            # append-wasm-reinit.mjs deletes wasm-pack's nested ignore file;
+            # a leftover would hide the glue from packaging.
+            test ! -e "verify/$dir/.gitignore" || { echo "unexpected $dir/.gitignore"; exit 1; }
+            echo "ok $dir"
+          done
+          test "$(find verify -name '*_bg.wasm' | wc -l)" = "$(node scripts/list-wasm-outputs.mjs | wc -l)"
+          # A truncated module is non-empty but does not compile.
+          find verify -name '*_bg.wasm' -print0 | xargs -0 -n1 node -e "
+            const f = process.argv[1];
+            new WebAssembly.Module(require('node:fs').readFileSync(f));
+            console.log('valid module ' + f);"
+          rm -rf verify
+
+      # The repository maximum is 90 days; 30 covers the rerun window of a
+      # failed consumer job.
+      - name: Upload WASM outputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-outputs
+          path: wasm-outputs.tgz
+          retention-days: 30
+          if-no-files-found: error
+
+  # Checks that need neither the WASM outputs nor a build, so they start at
+  # once. The Rust toolchain is for the model wire drift and boundary checks,
+  # which call cargo.
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -153,20 +325,9 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
 
-      - name: Cache Rust build artifacts
+      - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            packages/pptx/parser
-            packages/xlsx/parser
-            packages/docx/parser
-            packages/legacy-office/parser
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -211,30 +372,131 @@ jobs:
           node --test scripts/check-model-source-ooxml-path.test.mjs
           pnpm check:model-source-ooxml-path
 
-      # The WASM parsers are git-ignored build output; the TypeScript packages
-      # import their generated .d.ts/.js, so typecheck requires building them first.
-      - name: Build WASM
-        run: pnpm build:wasm
+  # Unit tests. Most cover pure-logic modules, but the packages/node canvas
+  # probes dynamically import the WASM parsers and skia-canvas, so they need
+  # the `wasm-outputs` artifact. This also includes the redistributable DOCX
+  # synthetic conformance corpus. OOXML_REQUIRE_SKIA=1 turns a missing binding
+  # from a silent skip into a hard failure, guaranteeing the probes execute.
+  unit:
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      # Unit tests. Most cover pure-logic modules, but the packages/node canvas
-      # probes dynamically import the WASM parsers (built above) and skia-canvas,
-      # so they run AFTER Build WASM. This also includes the redistributable DOCX
-      # synthetic conformance corpus. OOXML_REQUIRE_SKIA=1 turns a missing binding
-      # from a silent skip into a hard failure, guaranteeing the probes execute.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download WASM parser outputs
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-outputs
+
+      - name: Restore WASM parser outputs
+        run: tar -xzf wasm-outputs.tgz && rm wasm-outputs.tgz
+
       - name: Unit tests
         run: pnpm test
         env:
           OOXML_REQUIRE_SKIA: '1'
 
-      # Python regression for the font reference-metrics generator. uv supplies
-      # its pinned dependency.
+  # Python regression for the font reference-metrics generator. uv supplies
+  # its pinned dependency.
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - uses: astral-sh/setup-uv@v6
 
       - name: Python tool tests
         run: pnpm test:python
 
+  # The TypeScript packages import the generated WASM .d.ts/.js, so tsc needs
+  # the `wasm-outputs` artifact.
+  tsc:
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download WASM parser outputs
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-outputs
+
+      - name: Restore WASM parser outputs
+        run: tar -xzf wasm-outputs.tgz && rm wasm-outputs.tgz
+
       - name: Typecheck
         run: pnpm typecheck
+
+  # Package builds and the checks on the built output.
+  build:
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download WASM parser outputs
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-outputs
+
+      - name: Restore WASM parser outputs
+        run: tar -xzf wasm-outputs.tgz && rm wasm-outputs.tgz
 
       - name: Build packages
         run: pnpm build:packages:ci
@@ -278,10 +540,27 @@ jobs:
       - name: Verify both packed packages in Node and Vite
         run: pnpm test:packed-packages
 
+  # Aggregator that keeps the historical required-check name `typecheck`: it
+  # passes only when every job that used to be a step of it passed. A skipped
+  # or cancelled dependency fails it.
+  typecheck:
+    if: ${{ always() }}
+    needs: [wasm, static, unit, python, tsc, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every typecheck job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+
   # Rendering smoke: boots Storybook, drives the Layouts stories in a real
   # Chrome, and asserts every canvas receives ink. The only CI job that
   # exercises the full parse -> render pipeline in a browser.
   smoke:
+    needs: wasm
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -291,24 +570,15 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            packages/pptx/parser
-            packages/xlsx/parser
-            packages/docx/parser
-            packages/legacy-office/parser
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build WASM
-        run: pnpm build:wasm
+      - name: Download WASM parser outputs
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-outputs
+
+      - name: Restore WASM parser outputs
+        run: tar -xzf wasm-outputs.tgz && rm wasm-outputs.tgz
       # ubuntu-latest ships Google Chrome (the `channel: 'chrome'` browser the
       # smoke config uses), so install only when it is genuinely absent. The
       # unconditional `playwright install chrome --with-deps` stalled >30min
