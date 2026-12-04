@@ -3757,6 +3757,10 @@ function* paginateBodyPassSteps(
             availableBlockExtentPt,
             freshPageBlockExtentPt: freshPageExtent(state),
             pageHasContent: state.flow.pageHasContent,
+            // The page's own interval, not the fresh page's: a later page's
+            // reserve may not be measured yet in this reserve pass.
+            ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+              ? { emptyBodyInterval: true as const } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             ...(cursor ? { cursor } : {}),
           });
@@ -3779,9 +3783,13 @@ function* paginateBodyPassSteps(
         // cannot help here; do not wait through empty pages for that observation.
         const recoveredFreshExtentPt = Math.min(freshPageExtent(state),
           state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt);
-        const references = footnoteIdsInRetainedSlice(acquired.layout);
-        const ownsRecoveredReserve = authorizedReserve
-          && reservedNotes.every(note => references.includes(note.source.storyInstance));
+        // Read the fragment's references only when a reserve is authorised: a
+        // fresh-region answer carries the whole retained table, whose scan
+        // would otherwise be repeated for every region it is offered.
+        const ownsRecoveredReserve = authorizedReserve && (() => {
+          const references = footnoteIdsInRetainedSlice(acquired.layout);
+          return reservedNotes.every(note => references.includes(note.source.storyInstance));
+        })();
         if (acquired.retryAtBlockStartPt !== undefined) {
           if (!Number.isFinite(acquired.retryAtBlockStartPt)
             || acquired.retryAtBlockStartPt <= state.flow.cursorBlockPt) {
@@ -4006,9 +4014,15 @@ function* paginateBodyPassSteps(
           currentEntryResume = () => cursor ? tableResume() : { kind: 'entry', entryIndex: entryIndex + 1 };
           while (hiddenOverflowPt > 0) {
             const pageExtentPt = freshPageExtent(state);
-            if (!Number.isFinite(pageExtentPt) || pageExtentPt <= 0) {
-              throw new Error('Table overflow requires a finite positive page extent');
+            if (!Number.isFinite(pageExtentPt) || pageExtentPt < 0) {
+              throw new Error('Table overflow requires a finite page extent');
             }
+            // Library policy (#2443; no Word control covers it yet): an empty
+            // body interval (a header or footer covering the body area) can
+            // hold none of the hidden overflow, so charging stops at the last
+            // page that has a band, and the content after the table continues
+            // from the flow position there.
+            if (pageExtentPt === 0) break;
             const hasMoreHiddenPages = hiddenOverflowPt > pageExtentPt;
             yield* commitTransition(
               advanceToPage(state.flow, state.flow.section, 'overflow'),
@@ -4021,8 +4035,14 @@ function* paginateBodyPassSteps(
           cursor = enteringFreshRegion(cursor);
           currentEntryResume = tableResume;
         } else if (cursor && cursor.ownerSegmentEntry !== 'same-region') {
+          // An empty body interval holds one row per page (#2443,
+          // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): every column of the page
+          // shares that empty interval, so the table continues on the next
+          // page, not in the next column.
           yield* commitTransition(
-            advanceColumnOrPage(state.flow, 'overflow'),
+            state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+              ? advanceToPage(state.flow, state.flow.section, 'overflow')
+              : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
           );
         }
@@ -4645,10 +4665,12 @@ function measurePageHeaderFooterReserve(
         // whole extent is the body reserve (§17.6.11), so a story taller than
         // the body area leaves an empty body interval (reservedBodyInterval).
         // Pagination then places one paragraph line per page at that
-        // interval's start; a table there still throws (#2443). Public
-        // specimen docx-095 and its Windows and Mac references show this:
-        // the body below the header, or at the top margin under a tall
-        // footer, one line per page.
+        // interval's start. Public specimen docx-095 and its Windows and Mac
+        // references show this: the body below the header, or at the top
+        // margin under a tall footer, one line per page. A body table there
+        // is placed one whole row per page. That is library policy
+        // (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP); no Word control
+        // covers a table here yet.
         capacity: 'unbounded',
         bounds: {
           xPt: Math.abs(section.geometry.marginLeft),
