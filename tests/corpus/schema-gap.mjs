@@ -44,8 +44,9 @@
 // out vocabulary reachable only from part schemas no renderer reads (document
 // properties, bibliography, custom XML, calculation chain, shared-workbook
 // revisions and user data, connections, query tables, pivot cache records,
-// volatile dependencies, metadata, mail merge, web, view and presentation
-// properties, slide synchronization). Without spec/ it says so and exits 0.
+// single-cell XML maps, volatile dependencies, metadata, mail merge, web,
+// view and presentation properties, slide synchronization, user-defined
+// tags). Without spec/ it says so and exits 0.
 
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,7 +69,7 @@ if (!existsSync(RNC_DIR)) {
 }
 
 // Part schemas (files with a `start`) whose parts no renderer reads.
-const SKIP_PARTS = /^(Shared_(Additional_Characteristics|Bibliography|Custom_File_Properties|Custom_XML_Data_Storage_Properties|Extended_File_Properties)|SpreadsheetML_(Calculation_Chain|Connections|Custom_XML_Mappings|Metadata|Pivot_Table_Cache_Records|Query_Table|Shared_Workbook_Revision_Headers|Shared_Workbook_Revision_Log|Shared_Workbook_User_Data|Volatile_Dependencies)|PresentationML_(Presentation_Properties|Slide_Synchronization_Data|View_Properties)|WordprocessingML_(Mail_Merge_Recipient_Data|Web_Settings))\.rnc$/;
+const SKIP_PARTS = /^(Shared_(Additional_Characteristics|Bibliography|Custom_File_Properties|Custom_XML_Data_Storage_Properties|Extended_File_Properties)|SpreadsheetML_(Calculation_Chain|Connections|Custom_XML_Mappings|Metadata|Pivot_Table_Cache_Records|Query_Table|Shared_Workbook_Revision_Headers|Shared_Workbook_Revision_Log|Shared_Workbook_User_Data|Single_Cell_Table_Definitions|Volatile_Dependencies)|PresentationML_(Presentation_Properties|Slide_Synchronization_Data|User-Defined_Tags|View_Properties)|WordprocessingML_(Mail_Merge_Recipient_Data|Web_Settings))\.rnc$/;
 
 const PREFIX = new Map(Object.entries({
   ...NS,
