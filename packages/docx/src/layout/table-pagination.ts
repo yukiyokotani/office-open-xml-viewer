@@ -997,6 +997,9 @@ type CellPagePlacement = Readonly<{
   /** Paragraphs whose text boxes hold page-placed content: their page
    * translation. */
   hostFlows: readonly Readonly<{ blockIndex: number; translation: PagePoint & Readonly<{ cellContentTopPt: number }> }>[];
+  /** The laid-out occurrence is a fragment of the row split across pages
+   * (TableCellLayoutInput.splitRowFragment). */
+  splitRow?: true;
 }>;
 
 const UNPLACED_CELL: CellPagePlacement = Object.freeze({ nested: [], hostFlows: [] });
@@ -1021,8 +1024,9 @@ type PlacedWholeLayouts = Map<string, TableLayout>;
  */
 type RowPagePlacement = Readonly<{
   /** The placement where `laidOutRow`, the occurrence `laidOutInput` laid
-   * out (for a continued row, its remainder), puts the row's content. */
-  stateAt: (laidOutInput: TableRowLayoutInput, laidOutRow: TableRowLayout) => readonly CellPagePlacement[];
+   * out (for a continued row, its remainder), puts the row's content.
+   * `splitRow`: that occurrence is a fragment of the row split across pages. */
+  stateAt: (laidOutInput: TableRowLayoutInput, laidOutRow: TableRowLayout, splitRow?: boolean) => readonly CellPagePlacement[];
   rowFor: (state: readonly CellPagePlacement[]) => TableRowLayoutInput;
 }>;
 
@@ -1055,6 +1059,7 @@ function rowPagePlacement(
   const stateAt = (
     candidate: TableRowLayoutInput,
     laidOutRow: TableRowLayout,
+    splitRow = false,
   ): readonly CellPagePlacement[] => (
     candidate.cells.map((cell, cellIndex): CellPagePlacement => {
       const laidOutCell = laidOutRow.cells[cellIndex];
@@ -1097,7 +1102,7 @@ function rowPagePlacement(
           });
         }
       }
-      return { nested, hostFlows };
+      return { nested, hostFlows, ...(splitRow ? { splitRow: true as const } : {}) };
     })
   );
   const placedWhole = (
@@ -1150,7 +1155,9 @@ function rowPagePlacement(
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
-              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
+              // The logical row is re-acquired for the fragment that lays it
+              // out, so the overlay and its story take one placement.
+              ...(cell.splitRowFragment || cellState.splitRow ? { splitRowFragment: true as const } : {}),
               hostFlowPageTranslationPt: hostFlow,
               ...(keepsInsertionReference(logicalCellIndex, blockIndex) ? {
                 paragraphAnchorReferenceDeltaPt: context.paragraphAnchorReferenceDeltaPt,
@@ -1202,7 +1209,9 @@ function placeRowNestedContent(
       ? frame.final(probed)
       : probeFragmentRow(source, preceding, probed, context, tracks);
     frame?.used(laidOut);
-    return placement.stateAt(candidate, laidOut);
+    return placement.stateAt(
+      candidate, laidOut, continuing || probed.cells.some((cell) => cell.splitRowFragment === true),
+    );
   };
   try {
     return convergeExactState<Readonly<{ row: TableRowLayoutInput; state: string }>>({

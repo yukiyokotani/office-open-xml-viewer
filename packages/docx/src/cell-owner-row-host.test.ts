@@ -2152,6 +2152,47 @@ describe('page placement of positioned tables below table cells and in stories',
       }
     });
 
+    it('keeps the page frame of a layoutInCell box story anchored in a later fragment of a split row', () => {
+      // Forty lines and the box's anchor paragraph P exceed the page, so the
+      // row is split and P is in its second fragment. There the overlay is
+      // outside `word-layout-in-cell-reference-box` and travels with P; its
+      // story is acquired from that same placement, so the §17.4.57 page
+      // child keeps the page frame, as for the same anchor outside the rule
+      // (a VML anchor).
+      const box = (vml: boolean) => {
+        const host = anchoredParagraph(storyContent(), {}, {
+          relativeFrom: 'margin', choice: { kind: 'align', value: 'top' },
+        });
+        const shape = host.runs.at(-1) as unknown as { anchorAcquisitionInput: Record<string, unknown> };
+        shape.anchorAcquisitionInput = {
+          ...shape.anchorAcquisitionInput,
+          behavior: { ...shape.anchorAcquisitionInput.behavior as object, layoutInCell: true },
+          ...(vml ? { vml: true } : {}),
+        };
+        return host as CellElement;
+      };
+      const boxes = (vml: boolean) => {
+        const result = laidOut({
+          body: [table(
+            [row([cell([...Array.from({ length: 40 }, () => paragraph('x') as CellElement), box(vml)])])],
+            { colWidths: [320] } as Partial<DocTable>,
+          )],
+        });
+        return result.pages.flatMap((_, pageIndex) => textRunGeometryForPage(result, pageIndex)
+          .filter((run) => run.placement.text !== 'x')
+          .map((run) => {
+            const { a, b, c, d, e, f } = run.pointToPage;
+            const { xPt, yPt } = run.placement.bounds;
+            return { pageIndex, text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f };
+          }));
+      };
+      const control = boxes(true);
+      // Preconditions: P is on page 2, and the page child at its page frame.
+      expect(control.find((run) => run.text === 'p')?.pageIndex).toBe(1);
+      expect(control.find((run) => run.text === 'r1a1')).toMatchObject({ pageIndex: 1, x: 70, y: 100 + 2 * TOP_RULE_INSET });
+      expect(boxes(false)).toEqual(control);
+    });
+
     it('acquires a text box in the continued part of a footnote on that part\'s page', () => {
       // A footnote of 40 one-line paragraphs and a final paragraph anchoring
       // a text box whose story holds PG and a PAGE field. It cannot fit
