@@ -152,6 +152,13 @@ jobs:
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # Pinned tool versions and archive digests. Bump them deliberately; the
+    # WASM cache key changes with them.
+    env:
+      WASM_PACK_VERSION: 0.15.1
+      WASM_PACK_SHA256: 410101009739b9d01c7d5affaaad6e9c9a24b4cba6791a4805db8e89b9bf7af2
+      BINARYEN_VERSION: version_130
+      BINARYEN_SHA256: 0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc
     steps:
       - uses: actions/checkout@v5
 
@@ -163,28 +170,26 @@ jobs:
       # Pinned, and installed before the key is computed so its version is a
       # key input. Bump the pin deliberately; the key then changes.
       - name: Install wasm-pack
-        env:
-          WASM_PACK_VERSION: 0.15.1
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-            | tar -xz --strip-components=1 -C "$HOME/.local/bin" "wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack"
+          archive="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfLO "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/$archive"
+          echo "${WASM_PACK_SHA256}  $archive" | sha256sum -c -
+          tar -xzf "$archive" --strip-components=1 -C "$HOME/.local/bin" "wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack"
+          rm "$archive"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # wasm-pack runs the `wasm-opt` found on PATH before downloading its own
       # Binaryen, so install a pinned one first: the optimizer that shapes the
       # output is then known, and its version is a key input.
       - name: Install Binaryen (wasm-opt)
-        env:
-          BINARYEN_VERSION: version_130
         run: |
           base="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}"
           archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
           curl -sSfLO "$base/$archive"
-          curl -sSfLO "$base/$archive.sha256"
-          sha256sum -c "$archive.sha256"
+          echo "${BINARYEN_SHA256}  $archive" | sha256sum -c -
           tar -xzf "$archive" --strip-components=2 -C "$HOME/.local/bin" "binaryen-${BINARYEN_VERSION}/bin/wasm-opt"
-          rm "$archive" "$archive.sha256"
+          rm "$archive"
           test "$(command -v wasm-opt)" = "$HOME/.local/bin/wasm-opt"
           wasm-opt --version
 
@@ -214,6 +219,13 @@ jobs:
               (cd "$parser" && rustc -vV && cargo -V)
             done
             node scripts/list-wasm-outputs.mjs
+            # Paths as well as contents: hashFiles below hashes contents only,
+            # so renaming a cargo config (which Cargo then stops applying)
+            # would otherwise keep the key.
+            git ls-files -z -- '*.rs' '*Cargo.toml' '*Cargo.lock' '*rust-toolchain*' '*.cargo/config*' \
+              | sort -z | xargs -0 sha256sum
+            # The pinned tool archives, by digest.
+            echo "wasm-pack-archive ${WASM_PACK_SHA256} binaryen-archive ${BINARYEN_SHA256}"
           } > "$RUNNER_TEMP/toolchain.txt"
           cat "$RUNNER_TEMP/toolchain.txt"
           sha=$( { cat "$RUNNER_TEMP/toolchain.txt"; cat package.json packages/*/package.json scripts/append-wasm-reinit.mjs scripts/build-opendocument-wasm.mjs scripts/list-wasm-outputs.mjs; } | sha256sum | cut -c1-24)
