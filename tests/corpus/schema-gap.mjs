@@ -176,9 +176,10 @@ for (const r of shown) {
 }
 const pct = ([a, b]) => (b ? `${a}/${b} ${(100 * a / b).toFixed(1)}%` : '-').padEnd(20);
 console.log(`schema selectors ${shown.length}${includeAll ? '' : ' (part schemas no renderer reads left out; --all to include)'}, covered by the corpus ${shown.filter((r) => r.covered).length}`);
-console.log(`${'ns'.padEnd(8)}${'nesting'.padEnd(20)}${'attributes'.padEnd(20)}values`);
+const nsWidth = Math.max(8, ...[...table.keys()].map((ns) => ns.length + 2));
+console.log(`${'ns'.padEnd(nsWidth)}${'nesting'.padEnd(20)}${'attributes'.padEnd(20)}values`);
 for (const [ns, t] of [...table].sort((a, b) => b[1].child[1] - a[1].child[1])) {
-  console.log(`${ns.padEnd(8)}${pct(t.child)}${pct(t.attr)}${pct(t.value)}`);
+  console.log(`${ns.padEnd(nsWidth)}${pct(t.child)}${pct(t.attr)}${pct(t.value)}`);
 }
 
 const groups = new Map();
