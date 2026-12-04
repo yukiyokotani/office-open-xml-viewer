@@ -26,6 +26,7 @@ import {
   continuesMergeFromAbove,
   laidOutTableTracks,
   layoutTable,
+  leadingHeaderCount,
   measureTableCellBlockFlowHeightPt,
   mergeEndRow,
   projectedMergeRole,
@@ -372,12 +373,6 @@ function mergeOpeners(source: RetainedTableAcquisition): ReadonlyMap<string, Mer
   });
   mergeOpenersBySource.set(source, openers);
   return openers;
-}
-
-function leadingHeaderCount(input: TableLayoutInput): number {
-  let count = 0;
-  while (input.rows[count]?.repeatedHeader === true) count += 1;
-  return count;
 }
 
 function paginationRowHeight(source: RetainedTableAcquisition, rowIndex: number): number {
@@ -2616,6 +2611,15 @@ function retainedRemainderFitsWithin(source: RetainedTableAcquisition, rowIndex:
   return heightPt <= limitPt;
 }
 
+// The leading header run of a retained table input, walked once per input
+// rather than once per fragment.
+const leadingHeaderCounts = new WeakMap<TableLayoutInput, number>();
+function leadingHeaderCountOf(input: TableLayoutInput): number {
+  let count = leadingHeaderCounts.get(input);
+  if (count === undefined) leadingHeaderCounts.set(input, count = leadingHeaderCount(input));
+  return count;
+}
+
 function takeTableFragmentPass(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -2674,15 +2678,19 @@ function takeTableFragmentPass(
   let floatParagraphId = registrySnapshot?.nextParagraphId ?? 0;
   let availablePt = Math.max(0, context.availableHeightPt);
   const pageOriginTracks = startFragmentRowTracks(source, context);
-  const headerCount = leadingHeaderCount(source.input);
-  const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
-  const freshSpacedAdmissionTracks = spacedAdmissionTracks ? tablePrefixTracks(source.input, context.services) : null;
   // §17.4.49 repeats header rows on each page, but an empty body interval
   // (emptyBodyBand) holds one row per page: a repeated header would be that
   // unit on every page and the table would never progress. There the header
-  // rows are not repeated (library policy, #2443; LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
-  if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0
-    && context.emptyBodyBand !== true) {
+  // rows are not repeated (library policy, #2443;
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), and neither the header rows nor
+  // the fresh-band prefix tracks are read: one row per fragment must not cost
+  // a walk of a table whose rows are all headers.
+  const emptyBand = context.emptyBodyBand === true;
+  const headerCount = emptyBand ? 0 : leadingHeaderCountOf(source.input);
+  const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
+  const freshSpacedAdmissionTracks = spacedAdmissionTracks && !emptyBand
+    ? tablePrefixTracks(source.input, context.services) : null;
+  if (cursor.rowIndex >= headerCount && cursor.rowIndex > 0 && headerCount > 0) {
     for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
       const position = selected.length;
       const hint = hints.get(position);

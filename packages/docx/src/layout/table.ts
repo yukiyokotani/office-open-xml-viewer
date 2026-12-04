@@ -2057,6 +2057,13 @@ function rowCoverage(
   return { covered, regular };
 }
 
+/** The table's leading run of §17.4.49 repeated header rows. */
+export function leadingHeaderCount(input: TableLayoutInput): number {
+  let count = 0;
+  while (input.rows[count]?.repeatedHeader === true) count += 1;
+  return count;
+}
+
 export function tablePrefixTracks(input: TableLayoutInput, services?: LayoutServices): TablePrefixTracks {
   const policy = services && noteOverflowPolicyOf(services);
   const workSource = (services && noteRecoveryOwnerOf(services)) ?? input.source;

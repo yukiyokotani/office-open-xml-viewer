@@ -322,6 +322,7 @@ export function measureBodyTableEntry(
       blockExtentPt: 0,
       nextCursor: Object.freeze({ kind: 'table' as const, cursor }),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;
@@ -1853,7 +1854,7 @@ function takeUprightFlowFragment(
 
 type InFlowTableFragment =
   | Readonly<{ kind: 'retry'; retryAtBlockStartPt: number }>
-  | Readonly<{ kind: 'fresh-flow-region' }>
+  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true }>
   | Readonly<{
       kind: 'fragment';
       result: ReturnType<typeof takeTableFragment>;
@@ -1869,7 +1870,7 @@ function takeInFlowTableFragment(
   retained: RetainedTableAcquisition,
   cursor: ReturnType<typeof startTableFragmentCursor>,
 ): InFlowTableFragment {
-  if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const });
+  if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const, freshPage: true as const });
   const { dependencies, services, state, sessionState } = context;
   const pageHeightPt = state.pageH;
   const fragmentContext: TableFragmentContext = {
@@ -2178,6 +2179,7 @@ function measureAdjacentGroupAt(
       blockExtentPt: 0,
       nextCursor: Object.freeze({ kind: 'adjacent-table-group' as const, cursor: groupCursor }),
       requiresFreshFlowRegion: true,
+      requiresFreshPage: true,
     });
   }
   const result = takeTableFragment(combined, cursor, {
@@ -2250,7 +2252,8 @@ function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyB
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
  * body interval holds one row per page, as it holds one paragraph line, so a
- * table reached on a page that already holds content starts a fresh region.
+ * table reached on a page that already holds content starts the next page
+ * (every column of the page shares the empty interval).
  * Relocation otherwise needs a fresh page with more extent, which an empty
  * interval never has. */
 function startsFreshRegionInEmptyBodyBand(request: Readonly<{
@@ -2774,6 +2777,7 @@ function measureOwnerSegmentedTable(
       blockExtentPt: 0,
       nextCursor: owner.continuation(cursor, movedEntry),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;

@@ -4713,9 +4713,13 @@ function* paginateBodyPassSteps(
         // cannot help here; do not wait through empty pages for that observation.
         const recoveredFreshExtentPt = Math.min(freshPageExtent(state),
           state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt);
-        const references = footnoteIdsInRetainedSlice(acquired.layout, acquired.uprightBlockEndPt !== undefined);
-        const ownsRecoveredReserve = authorizedReserve
-          && reservedNotes.every(note => references.includes(note.source.storyInstance));
+        // Read the fragment's references only when a reserve is authorised: a
+        // fresh-region answer carries the whole retained table, whose scan
+        // would otherwise be repeated for every region it is offered.
+        const ownsRecoveredReserve = authorizedReserve && (() => {
+          const references = footnoteIdsInRetainedSlice(acquired.layout, acquired.uprightBlockEndPt !== undefined);
+          return reservedNotes.every(note => references.includes(note.source.storyInstance));
+        })();
         if (acquired.retryAtBlockStartPt !== undefined) {
           if (!Number.isFinite(acquired.retryAtBlockStartPt)
             || acquired.retryAtBlockStartPt <= state.flow.cursorBlockPt) {
@@ -5036,8 +5040,14 @@ function* paginateBodyPassSteps(
           cursor = enteringFreshRegion(cursor);
           currentEntryResume = tableResume;
         } else if (cursor && cursor.ownerSegmentEntry !== 'same-region') {
+          // An empty body interval holds one row per page (#2443,
+          // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): every column of the page
+          // shares that empty interval, so the table continues on the next
+          // page, not in the next column.
           yield* commitTransition(
-            advanceColumnOrPage(state.flow, 'overflow'),
+            state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+              ? advanceToPage(state.flow, state.flow.section, 'overflow')
+              : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
           );
         }
