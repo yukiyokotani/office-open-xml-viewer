@@ -105,8 +105,9 @@ export function parseRnc(src, label = 'schema') {
   function primary() {
     const t = peek();
     if (!t) fail('pattern');
-    // A bare literal has the token datatype, `string "…"` the string datatype.
-    if (t.k === 'str') { next(); return { t: 'lit', v: t.v, token: true }; }
+    // A bare literal has the token datatype, `string "…"` the string datatype,
+    // `xsd:byte "00"` its named datatype.
+    if (t.k === 'str') { next(); return { t: 'lit', v: t.v, dt: 'token' }; }
     if (t.v === '(') { next(); const r = pattern(); expect(')'); return r; }
     const kw = !t.esc && KEYWORDS.has(t.v) ? t.v : null;
     if (kw === 'element' || kw === 'attribute') {
@@ -123,7 +124,7 @@ export function parseRnc(src, label = 'schema') {
     if (kw === 'parent' || kw === 'external') { next(); next(); return { t: 'none' }; }
     if (t.v.includes(':') || kw === 'string' || kw === 'token') { // datatype
       next();
-      if (peek()?.k === 'str') return { t: 'lit', v: next().v, token: kw === 'token' || /:token$/.test(t.v) };
+      if (peek()?.k === 'str') return { t: 'lit', v: next().v, dt: t.v.slice(t.v.indexOf(':') + 1) };
       if (is('{')) skipBraces();
       if (is('-')) { next(); primary(); }
       return { t: 'data' };
@@ -172,9 +173,9 @@ export function parseRnc(src, label = 'schema') {
 /**
  * Vocabulary of a set of .rnc sources. `selectors`: Map selector → Set of part
  * schemas (the labels of the sources with a `start`) whose start reaches it.
- * `tokenValues`: the value selectors whose literal has the token datatype,
- * whose whitespace collapses before comparison; a string literal compares
- * exactly. `sources` is [{ label, src }].
+ * `valueTypes`: value selector → datatype of its literal (`token`, `string`,
+ * or the XML Schema type such as `byte`), which says how a document value
+ * compares with it. `sources` is [{ label, src }].
  */
 export function schemaVocabulary(sources) {
   const defines = new Map();
@@ -269,11 +270,11 @@ export function schemaVocabulary(sources) {
   // Literal values of an attribute whose type is nothing but a choice of
   // literals; a type that mixes literals with a datatype, or a list, gives none.
   const enumValues = (body) => {
-    const values = new Map(); // literal → token datatype
+    const values = new Map(); // literal → datatype
     let pure = true;
     const seen = new Set();
     const walk = (n) => {
-      if (n.t === 'lit') values.set(n.v, n.token);
+      if (n.t === 'lit') values.set(n.v, n.dt);
       else if (n.t === 'ref') {
         if (seen.has(n.name)) return;
         seen.add(n.name);
@@ -300,7 +301,7 @@ export function schemaVocabulary(sources) {
     }
   }
   const vocabulary = new Map();
-  const tokenValues = new Set();
+  const valueTypes = new Map();
   const add = (selector, parts) => {
     if (!vocabulary.has(selector)) vocabulary.set(selector, new Set());
     for (const p of parts) vocabulary.get(selector).add(p);
@@ -314,15 +315,15 @@ export function schemaVocabulary(sources) {
         const values = enumValues(attr.body);
         for (const name of attr.q) {
           add(`${parent}@${name}`, parts);
-          for (const [v, token] of values) {
+          for (const [v, dt] of values) {
             add(`${parent}@${name}=${v}`, parts);
-            if (token) tokenValues.add(`${parent}@${name}=${v}`);
+            valueTypes.set(`${parent}@${name}=${v}`, dt);
           }
         }
       }
     }
   }
-  return { selectors: vocabulary, tokenValues };
+  return { selectors: vocabulary, valueTypes };
 }
 
 /** Every .rnc file of a directory, as schemaVocabulary sources. */

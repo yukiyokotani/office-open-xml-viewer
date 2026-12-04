@@ -20,10 +20,11 @@
 // The corpus side is what the built specimens actually contain, read from
 // every XML part of every package (not only the features a case declares in
 // `covers`): each nesting, root element, attribute and attribute value.
-// Values are compared with character references decoded; a literal of the
-// token datatype (a bare literal in the RELAX NG files) also matches a value
-// whose XML whitespace collapses to it, a `string "…"` literal only an exact
-// value. Namespace declarations are taken as written: the corpus builder
+// Values are compared as XML parses them (line breaks and tabs normalized,
+// character references decoded) and by the literal's datatype: a `string "…"`
+// literal matches only the exact value; a token literal (a bare literal in
+// the RELAX NG files) also a value whose XML whitespace collapses to it; an
+// integer-typed literal (`xsd:byte "00"`) any value of the same integer. Namespace declarations are taken as written: the corpus builder
 // writes none with a character reference.
 //
 // The report gives, per namespace, how much of the schema the corpus uses,
@@ -97,6 +98,12 @@ const decodeXml = (raw) => raw.replace(/\r\n|[\t\r\n]/g, ' ').replace(/&(?:#x([0
     : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[name.toLowerCase()]));
 
 // Corpus vocabulary: every nesting, attribute and value in every XML part.
+/** XML Schema whitespace `collapse`: runs of XML space to one, ends trimmed. */
+const collapse = (value) => value.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '');
+/** Canonical integer, or null when the value is not one. */
+const integer = (value) => (/^[+-]?\d+$/.test(value) ? BigInt(value).toString() : null);
+const INTEGER_TYPES = new Set(['byte', 'short', 'int', 'long', 'integer', 'nonNegativeInteger', 'positiveInteger', 'unsignedByte', 'unsignedShort', 'unsignedInt', 'unsignedLong']);
+
 const corpus = new Set();
 const corpusTokens = new Set(); // value selectors with XML whitespace collapsed
 const corpusElements = new Set();
@@ -112,7 +119,7 @@ for (const c of await loadCases()) {
           corpus.add(`${el.name}@${attr}`);
           const decoded = decodeXml(value);
           corpus.add(`${el.name}@${attr}=${decoded}`);
-          corpusTokens.add(`${el.name}@${attr}=${decoded.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '')}`);
+          corpusTokens.add(`${el.name}@${attr}=${collapse(decoded)}`);
         }
       },
       onEnd() {},
@@ -120,14 +127,32 @@ for (const c of await loadCases()) {
   }
 }
 
-const { selectors: vocabulary, tokenValues } = schemaVocabulary(readRncDirectory(RNC_DIR));
+const { selectors: vocabulary, valueTypes } = schemaVocabulary(readRncDirectory(RNC_DIR));
+// Integer values of the corpus by attribute, canonical form.
+const corpusIntegers = new Set();
+for (const key of corpusTokens) {
+  const eq = key.indexOf('=', key.indexOf('@'));
+  const n = integer(key.slice(eq + 1));
+  if (n !== null) corpusIntegers.add(`${key.slice(0, eq)}=${n}`);
+}
+/** Whether the corpus has a value the schema literal of `selector` accepts. */
+function valueCovered(selector) {
+  if (corpus.has(selector)) return true;
+  const dt = valueTypes.get(selector);
+  if (dt === undefined || dt === 'string') return false;
+  if (corpusTokens.has(selector)) return true;
+  if (!INTEGER_TYPES.has(dt)) return false;
+  const eq = selector.indexOf('=', selector.indexOf('@'));
+  const n = integer(selector.slice(eq + 1));
+  return n !== null && corpusIntegers.has(`${selector.slice(0, eq)}=${n}`);
+}
 const rows = [];
 for (const [selector, parts] of vocabulary) {
   if (!includeAll && [...parts].every((p) => SKIP_PARTS.test(p))) continue;
   const family = familyOf(selector);
   rows.push({
     selector: short(selector), family: short(family), ns: prefixOf(family), kind: kindOf(selector),
-    covered: corpus.has(selector) || (tokenValues.has(selector) && corpusTokens.has(selector)), elementInCorpus: corpusElements.has(family), parts: [...parts].sort(),
+    covered: valueCovered(selector), elementInCorpus: corpusElements.has(family), parts: [...parts].sort(),
   });
 }
 if (opt('--json')) writeFileSync(opt('--json'), `${JSON.stringify(rows, null, 1)}\n`);

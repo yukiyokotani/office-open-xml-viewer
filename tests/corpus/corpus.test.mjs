@@ -121,7 +121,7 @@ default namespace = ""
 namespace local = ""
 start = element xml { element s:other { empty }, element local:* { empty }* }
 namespace s = "urn:s"`;
-  const { selectors: vocabulary, tokenValues } = schemaVocabulary([
+  const { selectors: vocabulary, valueTypes } = schemaVocabulary([
     { label: 'library.rnc', src: library },
     { label: 'Part.rnc', src: part },
     { label: 'Wrapper.rnc', src: wrapper },
@@ -149,10 +149,8 @@ namespace s = "urn:s"`;
   ]);
   assert.deepEqual([...vocabulary.get('{urn:w}outer>{urn:s}other')], ['Part.rnc']);
   // Bare literals are tokens; `string "…"` literals are not.
-  assert.deepEqual([...tokenValues].sort(), [
-    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=default',
-    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve',
-  ]);
+  assert.equal(valueTypes.get('{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve'), 'token');
+  assert.equal(valueTypes.get('{urn:w}child@{urn:w}val=a'), 'string');
   // Wrapper.rnc includes the payload, but its local:* wildcard admits only
   // names in no namespace.
   assert.deepEqual([...vocabulary.get('{urn:w}payload@{urn:w}val')], ['Part.rnc']);
