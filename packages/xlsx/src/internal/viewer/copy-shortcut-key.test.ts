@@ -24,5 +24,6 @@ describe('isCopyShortcutKey', () => {
   it('leaves a non-Latin letter with Alt (Windows AltGr) to type', () => {
     expect(isCopyShortcutKey({ key: 'с', code: 'KeyC', altKey: true })).toBe(false);
     expect(isCopyShortcutKey({ key: 'c', code: 'KeyC', altKey: true })).toBe(true); // as before
+    expect(isCopyShortcutKey({ key: 'C', code: 'KeyC', altKey: true })).toBe(false); // as before
   });
 });
