@@ -248,6 +248,20 @@ it.each([
   expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
 });
 
+// [MS-DOCX] §2.5.1.8: a w15:footnoteColumns value of 0 asks for automatic
+// note columns, as when the element is absent, so it is no override.
+it.each([
+  { name: 'the outgoing', outgoing: '<w15:footnoteColumns w:val="0"/>', incoming: '' },
+  { name: 'the incoming', outgoing: '', incoming: '<w15:footnoteColumns w:val="0"/>' },
+])('drains the outgoing note tail when $name section authors w15:footnoteColumns 0', ({ outgoing, incoming }) => {
+  const layout = render(sectionAfterTail(incoming, 'nextPage', outgoing));
+  const bodies = bodyByPage(layout);
+  const next = bodies.findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
+  expect(notesByPage(layout)[next]).toEqual([]);
+});
+
 // A continuous section between the two-column section and the nextPage
 // section shares the two-column section's page and refers to the long note;
 // it is the outgoing section and did not begin on a page of its own, so the

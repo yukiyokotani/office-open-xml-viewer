@@ -1605,20 +1605,21 @@ function* paginateBodyPassSteps(
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
   // Note layout facts of each section (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS):
-  // the sections that author w15:footnoteColumns, and those that began on a
+  // the sections whose w15:footnoteColumns overrides the automatic note
+  // columns, and those that began on a
   // page of their own (the first section, or a nextPage start).
-  const footnoteColumnsAuthoredBySection = new Set<string>();
+  const footnoteColumnsOverrideBySection = new Set<string>();
   const sectionsOnOwnPages = new Set<string>([input.initialSection.sectionOccurrenceId]);
   {
-    const authored = input.noteLayoutSettings?.sectionFootnoteColumnsAuthored;
+    const overrides = input.noteLayoutSettings?.sectionFootnoteColumnsOverride;
     [input.initialSection, ...input.sequence.flatMap((entry) =>
       entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
-      if (authored?.[index]) footnoteColumnsAuthoredBySection.add(section.sectionOccurrenceId);
+      if (overrides?.[index]) footnoteColumnsOverrideBySection.add(section.sectionOccurrenceId);
       if (index > 0 && section.startType === 'nextPage') sectionsOnOwnPages.add(section.sectionOccurrenceId);
     });
   }
   const footnoteColumnsOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
-    footnoteColumnsAuthored: footnoteColumnsAuthoredBySection.has(sectionOccurrenceId),
+    footnoteColumnsOverride: footnoteColumnsOverrideBySection.has(sectionOccurrenceId),
     bodyColumnCount: section.columns.length,
     beganOnOwnPage: sectionsOnOwnPages.has(sectionOccurrenceId),
   });
@@ -1892,11 +1893,34 @@ function* paginateBodyPassSteps(
     readonly ids: ReadonlySet<string>; pageIndex: number;
   };
   const drainedFootnotesBySection = new Map<number, DrainedFootnotes>();
+  // The same records indexed by note id, so admission reads only the records
+  // of the notes it is asked about.
+  const drainedSectionsByNote = new Map<string, Set<number>>();
+  const forgetDrainedFootnotes = (entryIndex: number): void => {
+    const drained = drainedFootnotesBySection.get(entryIndex);
+    if (drained === undefined) return;
+    drainedFootnotesBySection.delete(entryIndex);
+    for (const id of drained.ids) {
+      const sections = drainedSectionsByNote.get(id);
+      sections?.delete(entryIndex);
+      if (sections?.size === 0) drainedSectionsByNote.delete(id);
+    }
+  };
+  const recordDrainedFootnotes = (entryIndex: number, drained: DrainedFootnotes): void => {
+    forgetDrainedFootnotes(entryIndex);
+    drainedFootnotesBySection.set(entryIndex, drained);
+    for (const id of drained.ids) {
+      let sections = drainedSectionsByNote.get(id);
+      if (sections === undefined) drainedSectionsByNote.set(id, sections = new Set());
+      sections.add(entryIndex);
+    }
+  };
   /** A drained note was printed whole before its section: no reference from
    * that section's first page on starts it again. */
   const drainedFootnoteAt = (id: string, pageIndex: number): boolean => {
-    for (const drained of drainedFootnotesBySection.values()) {
-      if (drained.pageIndex >= 0 && pageIndex >= drained.pageIndex && drained.ids.has(id)) return true;
+    for (const entryIndex of drainedSectionsByNote.get(id) ?? []) {
+      const drained = drainedFootnotesBySection.get(entryIndex)!;
+      if (drained.pageIndex >= 0 && pageIndex >= drained.pageIndex) return true;
     }
     return false;
   };
@@ -3677,7 +3701,7 @@ function* paginateBodyPassSteps(
         const recorded = drainedFootnotesBySection.get(entryIndex);
         const earlier = recorded !== undefined && recorded.fromPageIndex < state.flow.pageIndex
           ? recorded : null;
-        drainedFootnotesBySection.set(entryIndex, {
+        recordDrainedFootnotes(entryIndex, {
           fromPageIndex: earlier?.fromPageIndex ?? state.flow.pageIndex,
           ids: new Set([...(earlier?.ids ?? []), ...pendingFootnotes.entries().map(note => note.id)]),
           pageIndex: -1,
@@ -3685,7 +3709,7 @@ function* paginateBodyPassSteps(
         yield* drainPendingFootnotes(entryIndex);
       } else {
         // An earlier page was laid out again and left no tail waiting here.
-        drainedFootnotesBySection.delete(entryIndex);
+        forgetDrainedFootnotes(entryIndex);
       }
       const incomingInterval = pageBodyInterval(
         entry.section,
