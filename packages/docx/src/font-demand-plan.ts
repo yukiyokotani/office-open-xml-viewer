@@ -1,5 +1,5 @@
 import { fontTableFact } from './line-breaker/font-routes.js';
-import { ScriptPreloadAccumulator, cjkPaintFaceNames } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { ScriptPreloadAccumulator, cjkPaintFaceNames, containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
   cjkLangFromCharset,
@@ -168,6 +168,14 @@ export function docxFontDemandCandidates(
       }
     }
     const region = cjkLangFromLanguage(usage.eastAsiaLanguage);
+    // Text without Han takes no document CJK fallback and no language list
+    // (layout/text.ts resolve): its stack leads with the Japanese chain
+    // (font-routes.ts sansTail/serifTail), whatever its Kana or Hangul, so
+    // preload that chain's head too. The script demand below still fetches
+    // the face that holds its glyphs (Hangul → Korean).
+    if (!routed && !containsHanScript(usage.text)) {
+      for (const face of cjkPaintFaceNames('jp', usage.text)) languageNames.add(face);
+    }
     if (routed) {
       // The route paints the CJK text; the rest takes the generic demand.
       scripts.addText([usage.text.replace(CJK_SCRIPT_RE, '')]);

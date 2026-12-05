@@ -849,15 +849,11 @@ describe('production layout service integration', () => {
       expect(before(list, 'Noto Serif JP')).toBe(false);
       expect(before(list, 'Noto Sans Arabic')).toBe(false);
     }
-    for (const [text, region] of [['A一', 'JP'], ['Aあ', 'JP'], ['A한', 'KR']] as const) {
+    for (const text of ['A一', 'Aあ', 'A한']) {
       const routed = spans(text);
       expect(routed.map(([part]) => part), text).toEqual(['A', text.slice(1)]);
       expect(before(routed[0]![1], 'Noto Serif JP'), text).toBe(false);
       expect(before(routed[1]![1], 'Noto Serif JP'), text).toBe(true);
-      // Kana and Hangul fix their region (Hangul paints with the Korean face
-      // the script preload requests), whatever the document's CJK fallback.
-      expect(routed[1]![1].indexOf(`"Noto Serif ${region}"`), text)
-        .toBe(Math.min(...['JP', 'SC', 'TC', 'KR'].map((r) => routed[1]![1].indexOf(`"Noto Serif ${r}"`))));
       for (const [, list] of routed) expect(before(list, 'Noto Sans Arabic'), text).toBe(false);
     }
     // A Japanese-tagged Han span names its regional chain before the generic,
@@ -867,6 +863,26 @@ describe('production layout service integration', () => {
     expect(before(arabic, 'Noto Sans Arabic'), arabic).toBe(true);
     expect(before(arabic, 'Noto Serif Hebrew')).toBe(false);
     expect(before(arabic, 'Noto Serif JP')).toBe(false);
+  });
+
+  // The CJK region of a stack is chosen once per run (its languages and face
+  // charsets), never from the Kana or Hangul of the text a fragment paints:
+  // the `한` of a wrapped `あ한` run measures with the stack its run paints,
+  // and a Hangul run whose w:lang@val alone changes keeps that stack.
+  it('keeps the run region for Kana and Hangul fragments and Latin language changes', () => {
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: measureContext(), cjkFallback: 'jp' });
+    const route = (text: string, extra: object = {}) => services.text.shape({
+      text, fontSizePt: 10, fonts: { eastAsia: 'Latin Face' }, ...extra,
+    }).spans.map((span) => span.font.route.familyList);
+    const [run] = route('あ한');
+    expect(route('한', { substituteContext: { text: 'あ한', offset: 1 } })).toEqual([run]);
+    expect(run!.indexOf('"Noto Serif JP"'), run).toBeGreaterThan(0);
+    expect(run!.indexOf('"Noto Serif JP"'), run).toBeLessThan(run!.indexOf('"Noto Serif KR"'));
+    const english = route('한', { language: 'en-US' });
+    expect(route('한', { language: 'fr-FR' })).toEqual(english);
+    expect(english[0]).toBe(route('あ', { language: 'en-US' })[0]);
   });
 
   // A line that wraps inside a run holding Latin and Han keeps the Latin box:

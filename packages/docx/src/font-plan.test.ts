@@ -224,6 +224,17 @@ it('preloads the configured fallback only for ambiguous Han', () => {
 });
 
 
+it('preloads the Japanese chain head that paints Hangul without Han, beside the Korean face', () => {
+  // Text without Han takes no regional choice from its script: its stack
+  // leads with the Japanese chain (font-routes.ts), so that head is fetched
+  // with the Korean face that holds the Hangul glyphs.
+  for (const fallback of [undefined, 'sc', 'kr'] as const) {
+    const names = docxFontPreloadNames(docWith('한국어'), fallback);
+    expect(names).toContain('Noto Sans JP');
+    expect(names).toContain('Noto Sans KR');
+  }
+});
+
 it('preloads an explicitly authored East Asian run language ahead of host preference', () => {
   const doc = docWith('漢字');
   Object.assign((doc.body[0] as { runs: object[] }).runs[0], { langEastAsia: 'ja-JP' });

@@ -1313,12 +1313,6 @@ const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['c
 const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
   fallbackScriptsOf(text).filter((script) => script !== 'cjk');
 
-/** The CJK region a language-exclusive script fixes: Kana → Japanese, else
- * Hangul → Korean, as the script preload resolves them. */
-const exclusiveCjkRegion = (text: string): CjkLang | undefined =>
-  /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 'jp'
-    : /\p{Script=Hangul}/u.test(text) ? 'kr' : undefined;
-
 /** What a face resolution reads from the text it paints: its Han presence
  * (the CJK fallback and the language-selected regional list) and its complex
  * scripts (the library faces a complex script route promotes). */
@@ -1665,10 +1659,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       requestedFamily: authoredFamily,
       ...(substituteScript ? { script: substituteScript } : {}),
       ...(fallbackScripts.length > 0 ? { fallbackScripts } : {}),
-      // Han takes the document's CJK fallback; Kana and Hangul are
-      // language-exclusive, so their text takes Japanese and Korean, the
-      // regions the script preload requests for them (core scripts.ts).
-      cjkFallback: hasHan ? input.cjkFallback : exclusiveCjkRegion(request.text ?? ''),
+      cjkFallback: hasHan ? input.cjkFallback : undefined,
       language: request.slot === 'eastAsia' && hasHan
         ? request.eastAsiaLanguage
         : undefined,
