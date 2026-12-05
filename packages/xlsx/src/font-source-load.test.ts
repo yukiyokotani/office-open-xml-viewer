@@ -30,12 +30,12 @@ const sheet = (rows: Row[], extra: Partial<Worksheet> = {}) =>
 const scalarsOf = (text: string) => [...text].map((ch) => ch.codePointAt(0) as number);
 
 describe('XLSX font-source demand', () => {
-  it('demands every style and rich-run font, the base of a regular full name, and Calibri for an unnamed font', () => {
+  it('demands every style and rich-run font, the base of a regular full name, and no face for an unnamed font', () => {
     const demand = new XlsxFontDemand(workbook({
       fonts: [font('Lato Regular'), font(null, { bold: true }), font('Cambria', { italic: true })],
       sharedStrings: [{ text: 'ab', runs: [{ text: 'ab', font: { name: 'Roboto', bold: true, italic: false } }] }] as never,
     }), 'jp', OFFICE_FONT_SUBSTITUTIONS).take();
-    expect(demand?.families).toEqual(['Lato Regular', 'Lato', 'Calibri', 'Cambria', 'Roboto']);
+    expect(demand?.families).toEqual(['Lato Regular', 'Lato', 'Cambria', 'Roboto']);
     expect(demand?.fallbackFamilies).toEqual([]);
   });
 

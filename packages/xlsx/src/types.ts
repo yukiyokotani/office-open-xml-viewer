@@ -1208,6 +1208,9 @@ export interface CellFont {
   scheme?: 'major' | 'minor';
   /** Authored SpreadsheetML charset metadata; it does not select a face alone. */
   charset?: number;
+  /** ECMA-376 §18.8.18 `<family val>` (ST_FontFamily §18.18.94): 1 Roman,
+   *  2 Swiss, 3 Modern, 4 Script, 5 Decorative. The renderer's generic class. */
+  family?: number;
   /** ECMA-376 §18.4.13 ST_UnderlineValues — see RunFont.underlineStyle. */
   underlineStyle?: string;
   /** ECMA-376 §18.4.6 ST_VerticalAlignRun on a cell-level <font>. */

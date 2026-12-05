@@ -221,6 +221,11 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
                                 .attribute("val")
                                 .and_then(|value| value.parse::<u8>().ok());
                         }
+                        "family" => {
+                            f.family = fc
+                                .attribute("val")
+                                .and_then(|value| value.parse::<u8>().ok());
+                        }
                         "color" => {
                             f.color = parse_color(&fc, theme_colors);
                             if matches!(fc.attribute("auto"), Some("1" | "true")) {
@@ -388,6 +393,11 @@ pub(crate) fn parse_fonts(doc: &roxmltree::Document, theme_colors: &[String]) ->
                         }
                         "charset" => {
                             f.charset = child
+                                .attribute("val")
+                                .and_then(|value| value.parse::<u8>().ok());
+                        }
+                        "family" => {
+                            f.family = child
                                 .attribute("val")
                                 .and_then(|value| value.parse::<u8>().ok());
                         }
@@ -789,7 +799,7 @@ mod strict_namespace_tests {
     fn cell_font_retains_theme_scheme_and_charset_without_overriding_name() {
         let xml = format!(
             r#"<styleSheet xmlns="{X_NS_STRICT}"><fonts count="2">
-          <font><name val="Calibri"/><scheme val="minor"/><charset val="128"/></font>
+          <font><name val="Calibri"/><family val="2"/><scheme val="minor"/><charset val="128"/></font>
           <font><name val="Arial"/></font>
         </fonts></styleSheet>"#
         );
@@ -798,6 +808,7 @@ mod strict_namespace_tests {
         assert_eq!(fonts[0].name.as_deref(), Some("Calibri"));
         assert_eq!(fonts[0].scheme.as_deref(), Some("minor"));
         assert_eq!(fonts[0].charset, Some(128));
+        assert_eq!(fonts[0].family, Some(2));
         assert_eq!(fonts[1].name.as_deref(), Some("Arial"));
         assert_eq!(fonts[1].scheme, None);
         assert_eq!(fonts[1].charset, None);
