@@ -2292,10 +2292,10 @@ function inEmptyBodyBand(request: Readonly<{
  * adjacent-table-group paths pass it on; every other table path keeps the
  * ordinary pagination. */
 function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
-  storyNarrowedPageStart?: true;
-}>): { emptyBodyBand?: true; narrowedBodyBand?: true } {
+  storyNarrowedPageStart?: 'whole-row' | 'clipped';
+}>): { emptyBodyBand?: true; narrowedBodyBand?: 'whole-row' | 'clipped' } {
   if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
-  return request.storyNarrowedPageStart ? { narrowedBodyBand: true } : {};
+  return request.storyNarrowedPageStart ? { narrowedBodyBand: request.storyNarrowedPageStart } : {};
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty

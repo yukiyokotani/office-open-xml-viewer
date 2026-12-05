@@ -194,8 +194,10 @@ export interface TableFragmentContext {
    * whose positive body interval the page's header or footer narrows. Set by
    * body-table-measurement.ts only; never inherited by nested tables. A row
    * whose first unit that band does not hold is placed whole
-   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, takeTableFragment). */
-  readonly narrowedBodyBand?: true;
+   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, takeTableFragment); `clipped`
+   * keeps the ordinary page-end clip for it (a fragment with footnotes) and
+   * only leaves out repeated header rows the band never holds. */
+  readonly narrowedBodyBand?: 'whole-row' | 'clipped';
   /** Set by takeTableFragment only, with emptyBodyBand: the flow extent the
    * whole-row fragment charges (the story-narrowed band,
    * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). Absent: none. */
@@ -303,6 +305,9 @@ interface SelectedRow {
   readonly ownership: TableFragmentOwnership;
   readonly ranges: readonly (readonly BlockContinuationRange[])[];
   readonly clipAtPageEnd?: boolean;
+  /** With clipAtPageEnd: the row is complete and what the clip cuts is the
+   * rest of its authored track, so no hidden continuation is retained. */
+  readonly clipsEmptyTrack?: true;
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
 }
 
@@ -2171,7 +2176,11 @@ function partialRow(
   // holds but whose own track does not (an authored exact or atLeast height
   // above the band) is over the page the same way. It has no line to split
   // at, so it starts a fresh band while one can give it more room, and is
-  // clipped at the band end there with its overflow retained.
+  // clipped at the band end there. The row is complete in this fragment and
+  // what the clip cuts is the rest of its track (with the end of a unit
+  // recovered above, where the band does not hold even that), so the
+  // fragment charges the band and retains no hidden continuation: a track
+  // of any height would otherwise be counted out in pages of the band.
   const overBandTrack = authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
@@ -2198,6 +2207,7 @@ function partialRow(
           recoversBlockedUnits || overBandTrack,
         ),
         wholeSource,
+        ...(overBandTrack ? { clipsEmptyTrack: true as const } : {}),
       },
       next: Object.freeze({
         rowIndex: cursor.rowIndex + 1,
@@ -2405,7 +2415,8 @@ function materializeFragment(
       advancePt: wholeRowChargePt,
     } : {}),
     ...(clipAtPageEnd ? {
-      unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
+      unpaintedOverflowPt: selected.some((row) => row.clipAtPageEnd === true && row.clipsEmptyTrack !== true)
+        ? Math.max(0, laidOut.advancePt - clippedHeightPt) : 0,
       inkBounds: flowBounds,
       clipBounds: flowBounds,
       borderClipBounds: pageEndClipBounds(laidOut.inkBounds, flowBounds),
@@ -2534,8 +2545,8 @@ export function takeTableFragment(
   context: TableFragmentContext,
 ): TableFragmentResult {
   if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
-  if (context.narrowedBodyBand !== true) return takeTableFragmentPasses(source, cursor, context);
-  const { narrowedBodyBand: _pageStart, ...ordinaryContext } = context;
+  if (context.narrowedBodyBand === undefined) return takeTableFragmentPasses(source, cursor, context);
+  const { narrowedBodyBand: pageStart, ...ordinaryContext } = context;
   const ordinary = takeTableFragmentPasses(source, cursor, ordinaryContext);
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, the whole rule. The ordinary
   // pagination stands wherever it places something the band holds: rows
@@ -2543,7 +2554,7 @@ export function takeTableFragment(
   // rows. A following page with a taller band also keeps it (the table moves
   // there). Otherwise the band does not hold the first unit below the
   // repeated header rows: the ordinary answer is a fragment clipped at the
-  // band with hidden overflow (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP,
+  // band end (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP,
   // word-over-page-cant-split-clip) or, when not even the header rows fit,
   // a request for a fresh page that every page would repeat. The header
   // rows are then not repeated (Word control), and the same question is
@@ -2555,15 +2566,22 @@ export function takeTableFragment(
   const bandPt = context.availableHeightPt;
   if (bandPt + EPSILON_PT < context.freshPageHeightPt) return ordinary;
   const held = (result: TableFragmentResult) => result.fragment !== null && !result.requiresFreshPage
-    && (result.fragment.unpaintedOverflowPt ?? 0) <= EPSILON_PT
+    && result.fragment.clipBounds === undefined
     && result.fragment.advancePt <= bandPt + EPSILON_PT;
   if (held(ordinary)) return ordinary;
-  if (leadingHeaderCountOf(source.input) > 0) {
-    const withoutHeaders = takeTableFragmentPasses(source, cursor, Object.freeze({
+  const withoutHeaders = leadingHeaderCountOf(source.input) > 0
+    ? takeTableFragmentPasses(source, cursor, Object.freeze({
       ...ordinaryContext, omitsRepeatedHeaders: true as const,
-    }));
-    if (held(withoutHeaders)) return withoutHeaders;
+    }))
+    : null;
+  // A fragment that keeps the page-end clip (its footnotes lie below the
+  // band) is the ordinary one. Only where that selects nothing, because the
+  // band does not hold the repeated header rows and no page will, the header
+  // rows stay left out, as in the whole-row answer this one replaces.
+  if (pageStart === 'clipped') {
+    return ordinary.fragment === null && withoutHeaders ? withoutHeaders : ordinary;
   }
+  if (withoutHeaders && held(withoutHeaders)) return withoutHeaders;
   const whole = takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, Object.freeze({
     ...ordinaryContext,
     emptyBodyBand: true as const,

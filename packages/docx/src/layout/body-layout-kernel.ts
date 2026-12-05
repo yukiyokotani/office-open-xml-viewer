@@ -126,8 +126,9 @@ export interface BodyTableAcquisitionInput {
   /** The fragment starts a page, in its first column, whose reserved body
    * interval is positive but narrower than the margins give, because a
    * header or footer story extends past its margin
-   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
-  readonly storyNarrowedPageStart?: true;
+   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). `clipped`: the fragment keeps
+   * the ordinary page-end clip there (its footnotes lie below the band). */
+  readonly storyNarrowedPageStart?: 'whole-row' | 'clipped';
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;

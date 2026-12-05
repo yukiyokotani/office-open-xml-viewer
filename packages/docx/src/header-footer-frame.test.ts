@@ -1109,4 +1109,63 @@ describe('headers and footers taller than the body area before compatibility mod
     });
     expect(bodyTops(pages)).toEqual([[], [['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
   });
+
+  // The page a whole row ends is ended for the document-end notes too: a
+  // final table (a 70pt line with an endnote reference in a 150pt table on
+  // a 60pt band of two 70pt columns) is placed whole in the first column,
+  // and its endnote starts page 2, not the second column beside the row.
+  it('starts the document-end notes on the page after a final whole row', () => {
+    const reference = { ...textRun('1'), noteRef: { kind: 'endnote', id: 'e1' }, vertAlign: 'super' };
+    const wide = {
+      ...(tableOf([{ ...row(''), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 70), reference] }] }] }]) as object),
+      colWidths: [150],
+    };
+    const story = { body: Array.from({ length: 5 }, (_, index) => paragraph(`f${index + 1}`)) };
+    const model = {
+      body: [wide], section: { ...section, columns: twoColumns }, settings: { compatibilityMode: 14 },
+      headers: { default: null, first: null, even: null }, footers: { default: story, first: null, even: null },
+      footnotes: [], endnotes: [{ id: 'e1', content: [paragraph('note')] }], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(pages.map((page) => page.layers.body.length)).toEqual([1, 0]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+    expect(pages.map((page) => page.layers.notes.map((note) => [note.flowBounds.xPt, note.flowBounds.yPt]))).toEqual([[], [[20, 20]]]);
+  });
+
+  // Rows with footnotes keep the page-end clip (above). The repeated header
+  // row the band does not hold stays left out there as well, or the row
+  // would ask for a fresh page on every page: a 10pt header row, then a row
+  // with a footnote reference, on the 4pt band.
+  const footnoted = (fontSize?: number) => ({ ...cell(''), content: [{
+    ...paragraph(''), runs: [textRun('r', fontSize), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+  }] });
+  const oneFootnote = [{ id: 'f1', content: [paragraph('note')] }];
+  it('keeps the header row left out above a clipped row with a footnote', () => {
+    const pages = narrowPages({
+      body: [tableOf([row('hd', false, true), { ...row(''), cells: [footnoted()] }, row('r3')]), paragraph('p')],
+      footnotes: oneFootnote,
+    });
+    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [], [['r3', 76]], [['p', 76]]]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 4, undefined]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0, 0]);
+  });
+
+  // library-over-page-table-cell-unit-clip: an exact row taller than the
+  // band, complete in its fragment, is clipped at the band end and retains
+  // no hidden continuation, with a footnote too. On the 4pt band the row
+  // keeps the clip because of the note; on an ordinary page (band 20..120)
+  // it is clipped at the band its note leaves (84pt).
+  it.each([
+    ['a story-narrowed band', {}, [[['r1', 76]], [['r2', 76]], [['p', 76]]], 4],
+    ['an ordinary page band', { ...noStories, section }, [[['r1', 20]], [['r2', 20], ['p', 30]]], 84],
+  ] as const)('clips a 250pt exact row with a footnote once, on %s', (_name, over, tops, clipPt) => {
+    const exact = { ...row(''), cells: [footnoted()], rowHeight: 250, rowHeightRule: 'exact' };
+    for (const settings of [undefined, { compatibilityMode: 15 }]) {
+      const pages = narrowPages({ ...over, body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote }, settings);
+      expect(bodyTops(pages).filter((page) => page.length > 0)[0]).toEqual(tops[0]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(clipPt);
+      expect(pages[0]!.layers.notes).toHaveLength(1);
+      if (settings === undefined) expect(bodyTops(pages)).toEqual(tops);
+    }
+  });
 });
