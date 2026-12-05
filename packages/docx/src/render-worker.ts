@@ -78,6 +78,7 @@ import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext }
 import { documentRenderCapabilities } from './vertical-render-capability.js';
 import {
   renderWorkerLayoutMeta,
+  renderWorkerOutline,
   renderWorkerCommentAnchors,
   projectRenderWorkerLayoutMeta,
   type RenderWorkerReviewIndexInput,
@@ -710,6 +711,11 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           commentAnchorPlacements: anchors.commentAnchorPlacements,
         } : {}),
       });
+      return;
+    }
+    if (req.type === 'outline') {
+      if (!doc) throw new Error('Document not loaded');
+      post({ type: 'outlineBuilt', id, entries: renderWorkerOutline(doc, req.opts) });
       return;
     }
     if (req.type === 'hitTestElement') {
