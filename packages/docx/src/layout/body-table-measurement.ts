@@ -37,7 +37,12 @@ import type {
   OwnerSegmentEntry,
 } from './body-layout-kernel.js';
 import { retainedTableRecord } from './acquisition-state.js';
-import { type RetainedTableAcquisition, shareRotatedCellReacquisition } from './table-acquisition.js';
+import {
+  type RetainedTableAcquisition,
+  hasPagePlacedContent,
+  retainedTableAcquisitionIsReusableAcrossPages,
+  shareRotatedCellReacquisition,
+} from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
 import { layoutTable as layoutRetainedTableInput } from './table.js';
 import {
@@ -671,17 +676,10 @@ function measureAdjacentTableGroup(
   request: AdjacentBodyTableRequest,
   operations: BodyTableMeasurementOperations,
 ): TableMeasureResult {
-  const { dependencies, state } = context;
-
   if (request.cursor && request.cursor.kind !== 'adjacent-table-group') {
     throw new Error('Adjacent table group acquisition received an ordinary table cursor');
   }
-  const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
-    const table = operations.sourceElement(dependencies.source, tableInput.source);
-    if (table.type !== 'table') throw new Error('Table source kind mismatch');
-    return { table, sourceIndex: tableInput.source.path[0]! };
-  }), request.availableInlineExtentPt);
-  const combined = combinedAdjacentGroupAcquisition(context, request, operations, records);
+  const combined = acquireAdjacentTableGroup(context, request, operations);
   const groupCursor: import('./body-layout-kernel.js').AdjacentTableGroupCursor =
     request.cursor?.cursor ??
     Object.freeze({
@@ -690,6 +688,32 @@ function measureAdjacentTableGroup(
     });
   const rowsBefore = adjacentGroupRowOffsets(request.input.tables)[groupCursor.tableIndex] ?? 0;
   return measureAdjacentGroupAt(context, request, operations, combined, groupCursor, rowsBefore);
+}
+
+function acquireAdjacentTableGroup(
+  context: BodyTableMeasurementContext,
+  request: AdjacentBodyTableRequest,
+  operations: BodyTableMeasurementOperations,
+): RetainedTableAcquisition {
+  const { dependencies, state } = context;
+  const cached = adjacentGroupAcquisitions.get(state)?.get(request.input);
+  // During ordinary body pagination the immutable group owns these member
+  // records. Keep-next probes acquire in a copy of the retained table map.
+  // Like those records, the combined acquisition is local to the table.
+  // Only its width and fresh band affect its frame. Page-dependent members
+  // still go through acquisition on each request.
+  if (request.cursor && !state.verticalPhys
+    && cached?.reusableAcrossPages
+    && cached.widthPt === request.availableInlineExtentPt
+    && cached.heightPt === request.freshPageBlockExtentPt) {
+    return cached.combined;
+  }
+  const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
+    const table = operations.sourceElement(dependencies.source, tableInput.source);
+    if (table.type !== 'table') throw new Error('Table source kind mismatch');
+    return { table, sourceIndex: tableInput.source.path[0]! };
+  }), request.availableInlineExtentPt);
+  return combinedAdjacentGroupAcquisition(context, request, operations, records);
 }
 
 const adjacentGroupRowOffsetCache = new WeakMap<
@@ -730,12 +754,18 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
   };
 }
 
-const adjacentGroupAcquisitions = new WeakMap<object, Readonly<{
+type AdjacentGroupAcquisition = Readonly<{
   records: readonly RetainedTableAcquisition[];
+  reusableAcrossPages: boolean;
   widthPt: number;
   heightPt: number;
   combined: RetainedTableAcquisition;
-}>>();
+}>;
+
+const adjacentGroupAcquisitions = new WeakMap<
+  BodyAcquisitionState,
+  WeakMap<AdjacentBodyTableRequest['input'], AdjacentGroupAcquisition>
+>();
 
 /** The §17.4.37 group's combined acquisition. Reused while every member
  * acquisition and the frame are unchanged, so a group paged one owner segment
@@ -746,8 +776,13 @@ function combinedAdjacentGroupAcquisition(
   operations: BodyTableMeasurementOperations,
   records: readonly RetainedTableAcquisition[],
 ): RetainedTableAcquisition {
-  const { services } = context;
-  const cached = adjacentGroupAcquisitions.get(request.input);
+  const { services, state } = context;
+  let cache = adjacentGroupAcquisitions.get(state);
+  if (!cache) {
+    cache = new WeakMap();
+    adjacentGroupAcquisitions.set(state, cache);
+  }
+  const cached = cache.get(request.input);
   if (cached
     && cached.widthPt === request.availableInlineExtentPt
     && cached.heightPt === request.freshPageBlockExtentPt
@@ -781,8 +816,10 @@ function combinedAdjacentGroupAcquisition(
     nestedById: Object.freeze(nestedById),
     floatingTables: Object.freeze(records.flatMap((record) => record.floatingTables)),
   });
-  adjacentGroupAcquisitions.set(request.input, Object.freeze({
+  cache.set(request.input, Object.freeze({
     records: Object.freeze([...records]),
+    reusableAcrossPages: request.input.tables.every(({ source }) =>
+      retainedTableRecord(state, source.path[0]!).reusableAcrossPages),
     widthPt: request.availableInlineExtentPt,
     heightPt: request.freshPageBlockExtentPt,
     combined,
@@ -1330,6 +1367,37 @@ const ownerSegmentAcquisitions = new WeakMap<
   Map<string, RetainedTableAcquisition>
 >();
 
+const ownerSegmentHeaderPrefixes = new WeakMap<TableOwnerSegment, readonly TableRowLayoutInput[]>();
+
+function cachedOwnerSegmentHeaderPrefix(
+  input: TableLayoutInput,
+  segment: TableOwnerSegment,
+): readonly TableRowLayoutInput[] {
+  let prefix = ownerSegmentHeaderPrefixes.get(segment);
+  if (!prefix) {
+    prefix = ownerSegmentHeaderPrefix(input, segment);
+    ownerSegmentHeaderPrefixes.set(segment, prefix);
+  }
+  return prefix;
+}
+
+/** An unpainted prefix can still affect the tracks or the available
+ * synthetic band used for row selection. Preserve that geometry when a
+ * merge can cross the segment edge or the row needs a page-local probe. */
+function ownerSegmentNeedsHeaderGeometry(owner: OwnerSegmentedTable, segment: TableOwnerSegment): boolean {
+  const { retained, cursor } = owner;
+  const rows = retained.input.rows;
+  if (segment.rowStart === 0 || !rows[0]?.repeatedHeader) return false;
+  const first = rows[segment.rowStart]!;
+  return (rows[segment.rowStart - 1]?.repeatedHeader === true
+      && first.cells.some((cell) => cell.verticalMerge === 'continue'))
+    || rows[0].spacingGeometry !== first.spacingGeometry
+    || rows[cursor.rowIndex]?.cutsInPlace === true
+    || cursor.rowFragmentIndex > 0
+    || hasPagePlacedContent(retained)
+    || !retainedTableAcquisitionIsReusableAcrossPages(retained);
+}
+
 /** A segment as a retained acquisition of its own, cached per source
  * acquisition. Rows keep their cell ids, so the source table's nested
  * acquisitions and nested floating-table occurrences are shared unchanged. */
@@ -1390,7 +1458,12 @@ function measureOwnerSegmentedTable(
   // inside the header block; they are never placed or registered separately.
   // A segment that starts where the previous one ended is not a continuation.
   const continuesSource = !atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region';
-  const leadingRows = continuesSource ? ownerSegmentHeaderPrefix(retained.input, segment) : [];
+  // An ordinary empty-band fragment takes only its source row. Omit the
+  // prefix where it cannot affect geometry, and base cursor translation on
+  // the input that actually goes to pagination.
+  const usesHeaderPrefix = continuesSource && (segment.kind === 'host' || !inEmptyBodyBand(request)
+    || context.sessionState.floatRegistry.entries.length > 0 || ownerSegmentNeedsHeaderGeometry(owner, segment));
+  const leadingRows = usesHeaderPrefix ? cachedOwnerSegmentHeaderPrefix(retained.input, segment) : [];
   const shift = segment.rowStart - leadingRows.length;
   const toLocal = (source: TableCursor): TableCursor =>
     Object.freeze({ ...source, rowIndex: source.rowIndex - shift });

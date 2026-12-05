@@ -368,6 +368,8 @@ describe('canonical producer with a real document model', () => {
       footers: { default: null, first: null, even: null },
       footnotes: [{ id: '7', content: [ordinaryParagraph('note')] }],
       endnotes: [], fontFamilyClasses: {},
+      // Compatibility mode 15 reserves the whole tall header.
+      settings: { compatibilityMode: 15 },
     } as unknown as DocxDocumentModel;
     const render = () => layoutDocument(model, createLayoutServices(model, {
       measureContext: measureContext(), allowFootnoteContinuation: continuation,
@@ -631,6 +633,9 @@ describe('canonical producer with a real document model', () => {
     const model = columnStoryDocument(Array.from({ length: 5 }, () => ordinaryParagraph('before')),
       [{ id: '7', content: [ordinaryParagraph('note')] }], 8);
     model.section.columns = null;
+    // Compatibility mode 15 reserves the whole 8-line header, so the opened
+    // page has an empty body interval (word-header-footer-displayed-extent).
+    (model as { settings?: object }).settings = { compatibilityMode: 15 };
     model.body.push(table);
     const layout = layoutDocument(model, createLayoutServices(model, {
       measureContext: measureContext(), allowFootnoteContinuation: continuation,
@@ -672,6 +677,8 @@ describe('canonical producer with a real document model', () => {
   it('observes independent empty openings across more than sixteen section boundaries', () => {
     const model = columnStoryDocument([], [{ id: '7', content: [ordinaryParagraph('note')] }], 8);
     model.section.columns = null;
+    // Compatibility mode 15 reserves the whole 8-line header (empty openings).
+    (model as { settings?: object }).settings = { compatibilityMode: 15 };
     for (let section = 0; section < 17; section++) {
       if (section > 0) model.body.push({
         type: 'sectionBreak', kind: 'nextPage', columns: null,
