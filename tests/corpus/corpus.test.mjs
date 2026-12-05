@@ -11,6 +11,7 @@ import test from 'node:test';
 import { FORMATS, buildCase, fileName, loadCases, outputDir, outputPath } from './lib/cases.mjs';
 import { canonicalFeature, packageFeatures } from './lib/features.mjs';
 import { checkPackage, parseXmlStrict } from './lib/package-check.mjs';
+import { schemaVocabulary } from './lib/rnc.mjs';
 import { VARIANTS, isReferencePdf, needsReference, pdfName, readManifest, sha256 } from './lib/references.mjs';
 import { readZip } from '../visual/corpus-features.mjs';
 
@@ -92,6 +93,67 @@ test('the package checker rejects malformed XML', () => {
     assert.throws(() => parseXmlStrict(bad), undefined, bad);
   }
   assert.doesNotThrow(() => parseXmlStrict('<?xml version="1.0"?><a xmlns:p="u"><p:b c="&amp;"/></a>'));
+});
+
+// corpus:schema-gap reads the ECMA RELAX NG compact schemas. The reader must
+// follow references, name things the way corpus-features.mjs does (implicit
+// xml prefix, bare names in no namespace), keep only what a part's start
+// reaches (a wildcard reaching the global elements it admits, not types),
+// and take values only from types that are a pure choice of literals.
+test('the RELAX NG reader extracts nesting, attributes and literal values', () => {
+  const library = `default namespace w = "urn:w"
+namespace s = "urn:s"
+w_ST_Kind = string "a" | string "b"
+w_CT_Kind = attribute w:val { w_ST_Kind }, attribute w:size { xsd:integer { minInclusive = "0" } | "auto" }?
+w_EG_Inner = element child { w_CT_Kind }* | element s:other { empty }
+## documentation comment
+w_CT_Outer = [ a:defaultValue = "x" ] attribute plain { s_ST_Mixed }?, attribute xml:space { "default" | "preserve" }?, attribute axes { list { w_ST_Kind* } }?, w_EG_Inner, element * - s:* { empty }*
+s_ST_Mixed = "on" | xsd:boolean
+w_outer = element outer { w_CT_Outer }
+w_payload = element payload { attribute w:val { w_ST_Kind } }
+w_CT_One = element one { attribute w:val { w_ST_Kind } }
+s_glob = element s:glob { attribute w:val { w_ST_Kind } }`;
+  const part = `include "library.rnc"
+namespace w = "urn:w"
+start = w_outer`;
+  const wrapper = `include "library.rnc"
+default namespace = ""
+namespace local = ""
+start = element xml { element s:other { empty }, element local:* { empty }* }
+namespace s = "urn:s"`;
+  const { selectors: vocabulary, valueTypes } = schemaVocabulary([
+    { label: 'library.rnc', src: library },
+    { label: 'Part.rnc', src: part },
+    { label: 'Wrapper.rnc', src: wrapper },
+    // A global element no part schema includes is out of every wildcard's reach.
+    { label: 'other.rnc', src: 'default namespace w = "urn:w"\nw_far = element far { attribute w:val { "a" } }' },
+  ]);
+  assert.deepEqual([...vocabulary.keys()].sort(), [
+    '>xml',
+    '>{urn:w}outer',
+    'xml>{urn:s}other',
+    '{urn:w}child@{urn:w}size',
+    '{urn:w}child@{urn:w}val',
+    '{urn:w}child@{urn:w}val=a',
+    '{urn:w}child@{urn:w}val=b',
+    '{urn:w}outer>{urn:s}other',
+    '{urn:w}outer>{urn:w}child',
+    '{urn:w}outer@axes',
+    '{urn:w}outer@plain',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=default',
+    '{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve',
+    '{urn:w}payload@{urn:w}val',
+    '{urn:w}payload@{urn:w}val=a',
+    '{urn:w}payload@{urn:w}val=b',
+  ]);
+  assert.deepEqual([...vocabulary.get('{urn:w}outer>{urn:s}other')], ['Part.rnc']);
+  // Bare literals are tokens; `string "…"` literals are not.
+  assert.equal(valueTypes.get('{urn:w}outer@{http://www.w3.org/XML/1998/namespace}space=preserve'), 'token');
+  assert.equal(valueTypes.get('{urn:w}child@{urn:w}val=a'), 'string');
+  // Wrapper.rnc includes the payload, but its local:* wildcard admits only
+  // names in no namespace.
+  assert.deepEqual([...vocabulary.get('{urn:w}payload@{urn:w}val')], ['Part.rnc']);
 });
 
 // Grid discipline: every length that places text or an object comes from

@@ -15,6 +15,7 @@ is derived from them.
 tests/corpus/
   build.mjs            rebuild every case into packages/<fmt>/public/corpus/
   gap.mjs              coverage gap against a local private corpus (stdout only)
+  schema-gap.mjs       coverage gap against the ECMA-376 schema vocabulary
   corpus.test.mjs      node:test suite (part of `pnpm test`)
   cases/<fmt>-NNN-<slug>.mjs   one module per specimen
   lib/grid.mjs         the grid: every length used by any case
@@ -25,6 +26,7 @@ tests/corpus/
   lib/chartex.mjs      chart extension (cx) parts and their drawing anchor
   lib/features.mjs     `covers` vocabulary (extraction shared with tests/visual/corpus-features.mjs)
   lib/package-check.mjs  content types, relationships, XML well-formedness
+  lib/rnc.mjs          RELAX NG compact reader behind schema-gap.mjs
   render.mjs           render specimens to PNG and contact sheets for review
   references.mjs       status and recording of the Office reference PDFs
   references.json      source and PDF hashes of every reference PDF
@@ -42,6 +44,7 @@ node tests/corpus/build.mjs --check       # exit 1 if a committed file is stale
 node --test tests/corpus/corpus.test.mjs  # rebuild in memory and verify
 pnpm corpus:gap [--format docx] [--part 'word/document'] [--top N]
 pnpm corpus:coverage --format docx [--dir SUBDIR|.] [--top N]
+pnpm corpus:schema-gap [--ns w,a] [--top N] [--element w:pgBorders] [--json FILE]
 node tests/corpus/render.mjs --format docx [--cases docx-024,docx-031] --out DIR
 ```
 
@@ -70,6 +73,13 @@ balanced page against several) look the same, so pair it with reading the
 private files. Stdout shows source lines and counts only; the full report,
 which names private files, is written to the ignored
 `packages/<fmt>/public/private/coverage-gap.json`.
+
+`corpus:schema-gap` compares the public corpus with the specification
+instead of a private corpus: the vocabulary of the ECMA-376 Part 4
+Transitional RELAX NG schemas in the local `spec/` directory against what the
+built specimens contain. It prints coverage per namespace and a preview of
+the uncovered nestings, attributes and literal values grouped by element;
+`--element` lists one element in full. The script header says what it counts.
 
 The test fails when a committed file differs by one byte from its rebuild,
 when a package is malformed, when a feature a case declares in `covers` is

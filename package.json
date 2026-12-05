@@ -130,6 +130,7 @@
     "corpus:build": "node tests/corpus/build.mjs",
     "corpus:gap": "node tests/corpus/gap.mjs",
     "corpus:coverage": "node tests/corpus/coverage-gap.mjs",
+    "corpus:schema-gap": "node tests/corpus/schema-gap.mjs",
     "test:python": "uv run --no-project --with fonttools==4.67.0 python scripts/run-python-tests.py",
     "bench:layout": "vitest bench --run packages/docx/src/layout/layout.bench.ts",
     "bench:progressive": "OOXML_DOCX_PROGRESSIVE_BENCH=1 vitest run --disableConsoleIntercept packages/docx/src/layout/progressive-timing.test.ts",
