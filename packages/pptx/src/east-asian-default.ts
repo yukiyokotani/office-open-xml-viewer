@@ -1,4 +1,4 @@
-import { classifyCjkFont, findReferenceFontMetrics } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, cjkLangFromLanguage, findReferenceFontMetrics } from '@silurus/ooxml-core';
 import {
   EAST_ASIAN_SLOT_RANGES,
   MICROSOFT_JHENGHEI_RANGES,
@@ -17,7 +17,14 @@ import {
 //   Yu Gothic, SimSun, Batang, PMingLiU, MS Mincho) draws the East Asian text.
 //   Characters it lacks fell back to Microsoft JhengHei / Malgun Gothic after
 //   a Japanese face (Yu Gothic, MS Mincho) and to PMingLiU / Batang after a
-//   Chinese or Korean face (SimSun, Batang, PMingLiU).
+//   Chinese or Korean face (SimSun, Batang, PMingLiU). The catalogue records
+//   only the Far-East code-page class, not which East Asian language a face
+//   serves, and the face's name is not evidence; the Japanese order is chosen
+//   from the run's own data instead: Kana in its text, a Japanese `lang`, or
+//   the Latin face's recorded SHIFTJIS charset (`a:latin charset`).
+// The tier faces, their coverage tables and the complex-script faces below are
+// PowerPoint's own application defaults: the same faces whatever the authored
+// face, so no authored face is singled out.
 // * Otherwise the Latin face's installed PANOSE serif style picks the tier:
 //   serif (2-10: Perpetua, Garamond, Georgia) MS Mincho > PMingLiU > Batang,
 //   sans (Corbel, Arial, Tahoma, Gill Sans MT, and any face not installed)
@@ -40,6 +47,7 @@ export const COMPLEX_SCRIPT_DEFAULT_FACES: readonly string[] = Object.freeze([
 ]);
 
 const THAI_RE = /\p{Script=Thai}/u;
+const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const DEVANAGARI_RE = /\p{Script=Devanagari}/u;
 const TAMIL_RE = /\p{Script=Tamil}/u;
 
@@ -126,9 +134,15 @@ export function isSerifLatinFace(face: string): boolean {
  * slot. `latinFace` is the run's resolved Latin face; `text` the run's East
  * Asian-slot characters.
  */
-export function eastAsianDefaultFaces(latinFace: string | null, text: string): readonly string[] {
+export function eastAsianDefaultFaces(
+  latinFace: string | null,
+  text: string,
+  lang?: string | null,
+  latinCharset?: string | null,
+): readonly string[] {
   if (latinFace && isEastAsianFace(latinFace)) {
-    return classifyCjkFont(latinFace) === 'jp'
+    const charsetByte = latinCharset != null && /^\s*-?\d+\s*$/u.test(latinCharset) ? Number(latinCharset) : null;
+    return KANA_RE.test(text) || cjkLangFromLanguage(lang) === 'jp' || cjkLangFromCharset(charsetByte) === 'jp'
       ? [latinFace, 'Microsoft JhengHei', 'Malgun Gothic']
       : [latinFace, 'PMingLiU', 'Batang'];
   }

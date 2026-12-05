@@ -1,6 +1,5 @@
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
   cjkFallbackForText,
   scriptPreloadNamesForText,
   substituteEntryCoversText,
@@ -142,7 +141,10 @@ export class PptxFontPreloadAccumulator {
     /** Collect {@link PptxFontDemandFacts} (font sources configured). */
     demand: boolean | DemandFactState = false,
   ) {
-    const cjkLang = classifyCjkFont(majorFont) ?? classifyCjkFont(minorFont) ?? fallback ?? null;
+    // Shared Han follows the text's scripts and the caller's fallback; a theme
+    // face name is not evidence of a language (the theme's a:latin carries
+    // no charset for it).
+    const cjkLang = fallback ?? null;
     this.scripts = scripts ?? new ScriptPreloadAccumulator(cjkLang);
     this.families = families ?? new Set();
     this.demand = demand === false ? null : demand === true ? { scripts: new Map() } : demand;
@@ -163,9 +165,7 @@ export class PptxFontPreloadAccumulator {
     this.scripts.addText(pptxSlideTextRuns(slide));
     // Keep the union of per-slide choices: later kana must not remove a Han-only
     // slide's SC preload after that slide has already been published.
-    for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide),
-      classifyCjkFont(slide.theme ? slide.theme.majorFont : this.majorFont)
-        ?? classifyCjkFont(slide.theme ? slide.theme.minorFont : this.minorFont) ?? this.fallback ?? null)) {
+    for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide), this.fallback ?? null)) {
       this.scriptNames.add(name);
     }
     const body = (textBody: TextBody | null | undefined) => {
@@ -426,7 +426,6 @@ export function pptxSlideOfficeFontRequests(
 }
 
 
-export function pptxSlideCjkFallback(slide: Slide, major: string | null, minor: string | null, fallback: CjkLang): CjkLang {
-  return cjkFallbackForText(pptxSlideTextRuns(slide),
-    classifyCjkFont(major) ?? classifyCjkFont(minor) ?? fallback);
+export function pptxSlideCjkFallback(slide: Slide, _major: string | null, _minor: string | null, fallback: CjkLang): CjkLang {
+  return cjkFallbackForText(pptxSlideTextRuns(slide), fallback);
 }

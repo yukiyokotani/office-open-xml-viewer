@@ -46,6 +46,16 @@ describe('PowerPoint application default faces', () => {
     expect(eastAsianDefaultFaces('SimSun', '한국어')).toEqual(['SimSun', 'PMingLiU', 'Batang']);
   });
 
+  it('chooses the Japanese order from run data, never from the face name', () => {
+    const japanese = ['Yu Gothic', 'Microsoft JhengHei', 'Malgun Gothic'];
+    // Han-only text and no data: the name "Yu Gothic" is not evidence.
+    expect(eastAsianDefaultFaces('Yu Gothic', '日本語')).toEqual(['Yu Gothic', 'PMingLiU', 'Batang']);
+    expect(eastAsianDefaultFaces('Yu Gothic', '日本語', 'ja-JP')).toEqual(japanese);
+    // a:latin charset="-128" (SHIFTJIS_CHARSET as a signed xsd:byte).
+    expect(eastAsianDefaultFaces('Yu Gothic', '日本語', null, '-128')).toEqual(japanese);
+    expect(eastAsianDefaultFaces('Yu Gothic', '日本語', null, '-122')).toEqual(['Yu Gothic', 'PMingLiU', 'Batang']);
+  });
+
   it('picks the complex-script default per character script', () => {
     expect(complexScriptDefaultFace('ע')).toBe('Arial');
     expect(complexScriptDefaultFace('ع')).toBe('Arial');

@@ -1,20 +1,8 @@
-import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-
-/**
- * Faces PowerPoint substitutes for names only macOS /System/Library/Fonts
- * provides (see `powerPointAscentShare` in powerpoint-line-metrics.ts for the
- * controls behind them). Keyed by the trimmed en-US lower-case name.
- */
-export const OBSERVED_SUBSTITUTES: Readonly<Record<string, string>> = {
-  palatino: 'Palatino Linotype',
-  helvetica: 'Arial',
-  'helvetica neue': 'Arial',
-};
-
-/** The face name PowerPoint lays a run out with: an observed substitute, or the trimmed name. */
+/** The face name a run is laid out with: the authored name, trimmed. No
+ * face is mapped to another by name; a face absent from the viewing host lays
+ * out with the metrics of the face that actually paints (core beliefs, Fonts). */
 export function officeLayoutFaceName(family: string): string {
-  const trimmed = family.trim();
-  return ownValue(OBSERVED_SUBSTITUTES, trimmed.toLocaleLowerCase('en-US')) ?? trimmed;
+  return family.trim();
 }
 
 /** The catalogued face weight a run selects (`officeFaceWeight`,
