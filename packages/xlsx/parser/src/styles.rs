@@ -911,7 +911,13 @@ mod strict_namespace_tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         assert_eq!(
             parse_default_font(&doc),
-            (Some("Arial".into()), Some(20.0), true, true, DefaultFontData::default())
+            (
+                Some("Arial".into()),
+                Some(20.0),
+                true,
+                true,
+                DefaultFontData::default()
+            )
         );
     }
 
@@ -925,7 +931,10 @@ mod strict_namespace_tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         assert_eq!(
             parse_default_font(&doc).4,
-            DefaultFontData { family: Some(3), charset: Some(134) }
+            DefaultFontData {
+                family: Some(3),
+                charset: Some(134)
+            }
         );
     }
 

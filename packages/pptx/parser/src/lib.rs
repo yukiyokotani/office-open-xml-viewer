@@ -5836,7 +5836,10 @@ mod tests {
         assert_eq!(ea.get("typeface").map(String::as_str), Some("Child SC"));
         assert!(!ea.contains_key("charset") && !ea.contains_key("pitchFamily"));
         let latin = &run.character_child_attributes["latin"];
-        assert_eq!(latin.get("typeface").map(String::as_str), Some("Parent Latin"));
+        assert_eq!(
+            latin.get("typeface").map(String::as_str),
+            Some("Parent Latin")
+        );
         assert_eq!(latin.get("pitchFamily").map(String::as_str), Some("18"));
         assert_eq!(latin.get("charset").map(String::as_str), Some("1"));
     }

@@ -196,7 +196,13 @@ mod tests {
 
     #[test]
     fn keeps_no_family_for_an_unspecified_bfamily() {
-        assert_eq!(ResolvedFont::decode(&font(b"A")).unwrap().model(None).family, None);
+        assert_eq!(
+            ResolvedFont::decode(&font(b"A"))
+                .unwrap()
+                .model(None)
+                .family,
+            None
+        );
     }
 
     #[test]

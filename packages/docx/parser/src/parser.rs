@@ -5373,9 +5373,7 @@ fn parse_font_table(
                 )
             });
         let charset_element = font.children().find(|n| {
-            n.is_element()
-                && n.tag_name().name() == "charset"
-                && is_w_ns(n.tag_name().namespace())
+            n.is_element() && n.tag_name().name() == "charset" && is_w_ns(n.tag_name().namespace())
         });
         let charset = charset_element.and_then(|n| {
             attr_ns(
