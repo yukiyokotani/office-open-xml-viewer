@@ -385,7 +385,7 @@
       ["scale",1,0.66]
     ],
     "fonts": [
-      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\""
+      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\""
     ],
     "fills": [
       ["甲",0,6,0,"0px","normal",263.711904375,12,1,0.66],
@@ -436,7 +436,7 @@
       ["scale",0.66,1]
     ],
     "fonts": [
-      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\""
+      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\""
     ],
     "fills": [
       ["بببــــــــــــب",0,0,0,"0.9741950757575757px","normal",4.31421875,19.2607421875,0.66,1],

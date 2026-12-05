@@ -1,10 +1,6 @@
 import type { CjkLang } from '@silurus/ooxml-core';
 import { quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
-import {
-  ARABIC_SUBSTITUTE_FACES,
-  NASKH_ARABIC_SUBSTITUTE_FACES,
-  quoteCssFontFamilies,
-} from '@silurus/ooxml-core/internal/font-stack';
+import { quoteCssFontFamilies } from '@silurus/ooxml-core/internal/font-stack';
 import type { DocxTextRun, FieldRun } from '../types';
 import type { CanvasFontRoute } from '@silurus/ooxml-core';
 import { cjkFallbackChain, cjkLangFromCharset, genericClassFromFontData, isArabicCharset, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, normalizeFontMetricFamily, canvasFontRouteFaces, canvasFontString } from '@silurus/ooxml-core';
@@ -67,6 +63,10 @@ export function serifTail(cjk: CjkLang | null, fallback?: CjkLang): string {
  * script fallback a host happens to provide (an Arabic, Hebrew or CJK face)
  * must never draw or size the lines of a face whose script it is not. With
  * every family before the generic absent, the generic draws and sizes the run.
+ * These are the lists for Latin text: the font resolver moves the fallbacks of
+ * each script the resolved text holds ahead of the generic (core
+ * promoteScriptFallbacks), so CJK or Arabic text still reaches the library
+ * face before a browser's generic family can paint it.
  */
 function tailList(lead: readonly string[], generic: string, after: readonly string[]): string {
   const head = lead.length ? `${quoteAll(lead)}, ${generic}` : generic;
@@ -221,11 +221,9 @@ export function normalizeFontFamilyUncached(
   if (!family || family === 'sans-serif') return sansTail(null, cjkFallback);
   if (family === 'serif') return serifTail(null, cjkFallback);
   const monoTail = (cjk: CjkLang | null) => {
-    // A CJK face's own chain may draw and size it; the document fallback
-    // chain of a non-CJK face only follows the generic (tailList).
-    const lang = cjk ?? cjkFallback;
-    if (!lang) return 'monospace';
-    const chain = cjkFallbackChain(lang, 'sans');
+    // A CJK face's own chain may draw and size it; the CJK chain of a non-CJK
+    // face follows the generic (tailList) until CJK text promotes it.
+    const chain = cjkFallbackChain(cjk ?? cjkFallback ?? 'jp', 'sans');
     return cjk ? tailList(chain, 'monospace', []) : tailList([], 'monospace', chain);
   };
   if (family === 'monospace') return monoTail(null);
@@ -247,13 +245,10 @@ export function normalizeFontFamilyUncached(
 
   // An Arabic face keeps Arabic and Latin/digits in one script-compatible
   // fallback: the Arabic Notos lead (Naskh first for a serif face), then the
-  // class's ordinary tail. A face is Arabic by its §17.8.3.2 charset (0xB2) or,
-  // when the font table gives no class, by the default Office substitution
-  // table (core OFFICE_FONT_SUBSTITUTIONS), whose Naskh entries are serif.
-  const lower = family.trim().toLowerCase();
-  const substituteArabic = generic === null && ARABIC_SUBSTITUTE_FACES.has(lower);
-  const serif = generic === 'serif' || (substituteArabic && NASKH_ARABIC_SUBSTITUTE_FACES.has(lower));
-  if (isArabicCharset(charset) || substituteArabic) {
+  // class's ordinary tail. A face is Arabic by its §17.8.3.2 charset (0xB2)
+  // alone, never by its name.
+  const serif = generic === 'serif';
+  if (isArabicCharset(charset)) {
     const arabic = serif
       ? ['Noto Naskh Arabic', 'Noto Sans Arabic']
       : ['Noto Sans Arabic', 'Noto Naskh Arabic'];

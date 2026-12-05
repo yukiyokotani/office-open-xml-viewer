@@ -21,7 +21,8 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
       { MonoFace: 'fixed' },
     );
 
-    expect(chain).toBe('"MonoFace", monospace');
+    expect(chain).toMatch(/^"MonoFace", monospace(,|$)/u);
+    expect(chain).not.toContain('Courier');
   });
 
   it('uses fixed pitch when its fontTable spelling differs from the run and class', () => {
@@ -30,7 +31,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
       { FixedFace: 'modern' },
       { FIXEDFACE: 'fixed' },
     );
-    expect(chain).toBe('"fixedface", monospace');
+    expect(chain).toMatch(/^"fixedface", monospace(,|$)/u);
   });
 
   it('keeps the charset CJK chain ahead of monospace for fixed East Asian faces', () => {
@@ -49,7 +50,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
   });
 
   it('reads an omitted pitch as default, so modern stays monospace (§17.18.30)', () => {
-    expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' })).toBe('"Face A", monospace');
+    expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' })).toMatch(/^"Face A", monospace(,|$)/u);
     // Only an explicit variable pitch overrides the modern family.
     expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' }, { 'Face A': 'variable' }))
       .not.toContain('monospace');
@@ -61,7 +62,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
     expect(serif).toMatch(/, serif(,|$)/);
     const mono = normalizeFontFamilyUncached('Face M', {}, {}, undefined, {},
       { 'Face M': '02070309020205020404' });
-    expect(mono).toBe('"Face M", monospace');
+    expect(mono).toMatch(/^"Face M", monospace(,|$)/u);
   });
 });
 
@@ -82,17 +83,14 @@ describe('normalizeFontFamily — Arabic charset faces (§17.8.3.2 0xB2)', () =>
     expect(auto.indexOf('Noto Sans Arabic')).toBeLessThan(auto.indexOf('Noto Sans JP'));
   });
 
-  it('applies the default Office substitution table only when the font table gives no class', () => {
-    // OFFICE_FONT_SUBSTITUTIONS maps Traditional Arabic to Noto Naskh Arabic.
-    const unclassified = normalizeFontFamilyUncached('Traditional Arabic', {});
-    expect(unclassified.startsWith('"Traditional Arabic", "Noto Naskh Arabic", "Noto Sans Arabic"')).toBe(true);
-    expect(unclassified).toMatch(/, serif(,|$)/);
-    // An explicit class wins over the table.
-    expect(normalizeFontFamilyUncached('Traditional Arabic', { 'Traditional Arabic': 'swiss' }))
-      .toBe(normalizeFontFamilyUncached('Any Face', { 'Any Face': 'swiss' }).replace('"Any Face"', '"Traditional Arabic"'));
-    // A face outside the table without an Arabic charset is ordinary.
-    expect(normalizeFontFamilyUncached('Arabic Looking Name', {}))
-      .toBe(normalizeFontFamilyUncached('Any Face', {}).replace('"Any Face"', '"Arabic Looking Name"'));
+  it('routes a face by its font data alone, never by an Arabic-looking name', () => {
+    // Identical absent metadata routes identically, whatever the name.
+    for (const name of ['Traditional Arabic', 'Sakkal Majalla', 'Arabic Looking Name']) {
+      expect(normalizeFontFamilyUncached(name, {}))
+        .toBe(normalizeFontFamilyUncached('Any Face', {}).replace('"Any Face"', `"${name}"`));
+      expect(normalizeFontFamilyUncached(name, { [name]: 'roman' }))
+        .toBe(normalizeFontFamilyUncached('Any Face', { 'Any Face': 'roman' }).replace('"Any Face"', `"${name}"`));
+    }
   });
 
   it('uses the explicit fontTable class when its family casing differs from the run', () => {

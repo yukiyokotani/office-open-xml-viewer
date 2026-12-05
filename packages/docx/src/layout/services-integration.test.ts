@@ -829,6 +829,40 @@ describe('production layout service integration', () => {
     });
   });
 
+  // docx-034 regression and its counterpart: a Latin-only text keeps every
+  // script fallback after the generic (no host script face draws or sizes
+  // it), while a text holding Han, Kana, Hangul or Arabic reaches that
+  // script's library faces before the generic, which a browser may map to a
+  // host face of the same script.
+  it('orders script fallbacks by the scripts of the text the route paints', () => {
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: measureContext(), cjkFallback: 'jp' });
+    const lists = (text: string, eastAsiaLanguage?: string) => services.text.shape({
+      text, fontSizePt: 10, ...(eastAsiaLanguage ? { eastAsiaLanguage } : {}),
+      fonts: { ascii: 'Latin Face', highAnsi: 'Latin Face', eastAsia: 'Latin Face', complexScript: 'Latin Face' },
+    }).spans.map((span) => span.font.route.familyList);
+    const before = (list: string, family: string) => list.indexOf(`"${family}"`) < list.indexOf(', serif');
+    for (const list of lists('Ab')) {
+      expect(list.startsWith('"Latin Face", "Noto Serif", serif, ')).toBe(true);
+      expect(before(list, 'Noto Serif JP')).toBe(false);
+      expect(before(list, 'Noto Sans Arabic')).toBe(false);
+    }
+    for (const text of ['A一', 'Aあ', 'A한']) {
+      for (const list of lists(text)) {
+        expect(before(list, 'Noto Serif JP'), text).toBe(true);
+        expect(before(list, 'Noto Sans Arabic'), text).toBe(false);
+      }
+    }
+    // A Japanese-tagged Han span names its regional chain before the generic,
+    // so the named-family coverage proof sees the face that paints it.
+    for (const list of lists('一', 'ja-JP')) expect(before(list, 'Noto Serif JP')).toBe(true);
+    for (const list of lists('Aب')) {
+      expect(before(list, 'Noto Sans Arabic')).toBe(true);
+      expect(before(list, 'Noto Serif JP')).toBe(false);
+    }
+  });
+
   it('uses bounded consumer defaults only when no rFonts slot resolves', () => {
     const services = createLayoutServices(model(), { measureContext: measureContext() });
 

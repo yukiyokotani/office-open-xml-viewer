@@ -46,6 +46,10 @@ export function docxNativeRoutePrimaryAdmitted(primaryFamily: string): boolean {
 }
 
 const ENUMERATION_HAN_PROBE = '漢';
+/** One text per route variant a resolution can select: Latin, Han (regional
+ * list), and each fallback script whose library faces a route moves ahead of
+ * its generic (core promoteScriptFallbacks); Kana stands for non-Han CJK. */
+const ENUMERATION_PROBES = ['', ENUMERATION_HAN_PROBE, 'あ', 'ب', 'א', 'ก', 'क'] as const;
 
 /** Every native route family list (with its tuple) that layout can request
  * for this document. A list missing here is only ever declined (Canvas box),
@@ -69,10 +73,11 @@ export function docxNativeRouteRequests(
     visited.add(key);
     const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
     // Regional lists apply only to Han spans (language only in the eastAsia
-    // slot). Every usage is also resolved as Han: generated field results
-    // (number formats, dates) can produce Han that the cached text lacks.
+    // slot). Every usage is also resolved as Han and as each fallback script:
+    // generated field results (number formats, dates) can produce text that
+    // the cached text lacks.
     for (const slot of ['ascii', 'eastAsia', 'complexScript'] as const) {
-      for (const probe of ['', ENUMERATION_HAN_PROBE]) {
+      for (const probe of ENUMERATION_PROBES) {
         const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
         if (resolved.source !== 'native' || resolved.installedFamily) continue;
         const request = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };

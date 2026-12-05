@@ -33,6 +33,8 @@
  * handled by the existing bidi line logic in each package.
  */
 
+import { parseFamilyList } from '../internal/css-font-family.js';
+
 export type CjkLang = 'kr' | 'sc' | 'tc' | 'hk' | 'jp';
 export type FontVariant = 'sans' | 'serif';
 
@@ -133,6 +135,68 @@ export function containsHanScript(text: string): boolean {
  * or Hangul (the scripts {@link ScriptPreloadAccumulator} routes to CJK). */
 export function containsCjkScript(text: string): boolean {
   return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+}
+
+/** A script whose library fallback families (the CJK chains, the Arabic,
+ * Hebrew, Thai and Devanagari Notos) a font stack names. */
+export type FallbackScript = 'cjk' | 'arabic' | 'hebrew' | 'thai' | 'devanagari';
+
+/** Code points of each fallback script by their Unicode Script property
+ * (UAX #24). Combining marks shared across scripts (Script=Inherited, such as
+ * the Arabic harakat) belong to their base, so they select nothing here. */
+const FALLBACK_SCRIPT_TEXT: ReadonlyArray<readonly [FallbackScript, RegExp]> = [
+  ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u],
+  ['arabic', /\p{Script=Arabic}/u],
+  ['hebrew', /\p{Script=Hebrew}/u],
+  ['thai', /\p{Script=Thai}/u],
+  ['devanagari', /\p{Script=Devanagari}/u],
+];
+
+/** The fallback scripts present in `text`, in a fixed order. */
+export function fallbackScriptsOf(text: string): FallbackScript[] {
+  if (!text) return [];
+  return FALLBACK_SCRIPT_TEXT.filter(([, pattern]) => pattern.test(text)).map(([script]) => script);
+}
+
+/** Lower-cased library fallback family → the script it is named for. Built
+ * from the library's own fallback lists, never from an authored face. */
+const LIBRARY_FALLBACK_SCRIPT: ReadonlyMap<string, FallbackScript> = new Map<string, FallbackScript>([
+  ...(['jp', 'sc', 'tc', 'hk', 'kr'] as const).flatMap((lang) => (['sans', 'serif'] as const)
+    .flatMap((variant) => cjkFallbackChain(lang, variant))
+    .map((family) => [family.toLowerCase(), 'cjk'] as const)),
+  ['noto naskh arabic', 'arabic'], ['noto sans arabic', 'arabic'],
+  ['noto sans hebrew', 'hebrew'], ['noto serif hebrew', 'hebrew'],
+  ['noto sans thai', 'thai'], ['noto sans devanagari', 'devanagari'],
+]);
+
+/**
+ * Order a font stack for the text it paints. A stack keeps every script
+ * fallback after its generic keyword, so for Latin text no fallback a host
+ * happens to provide becomes the first available face, which draws the Latin
+ * text and sets the line box. Text that holds a fallback script needs that
+ * script's library faces before the generic instead: a browser's generic
+ * family can carry the script itself (a host CJK face for Han, say), and it
+ * would then paint those glyphs in place of the library face. This moves the
+ * library fallbacks of each script in `scripts` from after the first generic
+ * keyword to just before it, keeping their order. Families before the generic
+ * and every other entry keep their places.
+ */
+export function promoteScriptFallbacks(familyList: string, scripts: readonly FallbackScript[]): string {
+  if (scripts.length === 0) return familyList;
+  const entries = parseFamilyList(familyList);
+  if (!entries) return familyList;
+  const generic = entries.findIndex((entry) => entry.generic);
+  if (generic < 0) return familyList;
+  const wanted = new Set(scripts);
+  const moves = (entry: (typeof entries)[number], index: number) => index > generic && !entry.generic
+    && wanted.has(LIBRARY_FALLBACK_SCRIPT.get(entry.name.toLowerCase())!);
+  const moved = entries.filter(moves);
+  if (moved.length === 0) return familyList;
+  return [
+    ...entries.slice(0, generic),
+    ...moved,
+    ...entries.filter((entry, index) => index >= generic && !moves(entry, index)),
+  ].map((entry) => entry.text).join(', ');
 }
 
 /**

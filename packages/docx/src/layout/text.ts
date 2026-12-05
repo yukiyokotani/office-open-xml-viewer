@@ -40,7 +40,7 @@ import type {
   SourceRef,
   VmlTextPathAcquisitionInput,
 } from './types.js';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
@@ -1283,9 +1283,17 @@ const SCOPE_NEUTRAL_SCALAR = /^[\s\p{Cf}\p{M}]$/u;
 const SCOPE_CACHE_LIMIT = 64;
 const SCOPE_CONFIGURATIONS_PER_RUN = 8;
 const SCOPE_SLOTS = ['ascii', 'highAnsi', 'eastAsia', 'complexScript'] as const;
-/** Tagged piece texts whose Han presence a text service retains (see
- * pieceHasHan). */
+/** Tagged piece texts whose face facts a text service retains (see
+ * pieceFaceFacts). */
 const PIECE_HAN_FACTS_LIMIT = 64;
+
+/** What a face resolution reads from the text it paints: its Han presence
+ * (the CJK fallback and the language-selected regional list) and its fallback
+ * scripts (which library fallbacks precede the generic family). */
+type FaceFacts = Readonly<{ han: boolean; scripts: readonly FallbackScript[] }>;
+const faceFactsOf = (text: string): FaceFacts =>
+  ({ han: containsHanScript(text), scripts: fallbackScriptsOf(text) });
+
 
 /** Two resolutions select the same registered face: the same resource,
  * weight, style and source. Native and generic routes name no resource, so
@@ -1562,9 +1570,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true } : {}),
   });
   /**
-   * Han presence of a tagged piece's whole text (TextShapeRequest.faceText),
-   * the only fact of that text a fragment's face resolution reads: Han
-   * admits the CJK fallback and the language-selected regional list. A
+   * Face facts of a tagged piece's whole text (TextShapeRequest.faceText),
+   * the only facts of that text a fragment's face resolution reads: Han
+   * admits the CJK fallback and the language-selected regional list, and its
+   * fallback scripts order the route's script fallbacks. A
    * scoped visual substitute's coverage is never read from it, because the
    * shaper carries the shared per-cluster scope (`substituteScope`) for every
    * slot that has one. All fragments of a piece share the fact, so the piece
@@ -1573,21 +1582,27 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    * and keyed by the text: a lookup hashes a string object once. Requests
    * without faceText (untagged text, independent probes) never consult it.
    */
-  const pieceHanFacts = new Map<string, boolean>();
-  const pieceHasHan = (text: string): boolean => {
+  const pieceHanFacts = new Map<string, FaceFacts>();
+  const pieceFaceFacts = (text: string): FaceFacts => {
     // A pure fact of the text, so a hit is one lookup (no recency update).
-    let hasHan = pieceHanFacts.get(text);
-    if (hasHan !== undefined) return hasHan;
-    hasHan = containsHanScript(text);
+    let facts = pieceHanFacts.get(text);
+    if (facts !== undefined) return facts;
+    facts = faceFactsOf(text);
     if (pieceHanFacts.size >= PIECE_HAN_FACTS_LIMIT) pieceHanFacts.delete(pieceHanFacts.keys().next().value!);
-    pieceHanFacts.set(text, hasHan);
-    return hasHan;
+    pieceHanFacts.set(text, facts);
+    return facts;
   };
   // `knownHan`: the Han presence a caller already holds (a tagged piece's
   // whole text); otherwise that of the request's own text, as before
-  // languages.
-  const resolve = (request: Readonly<TextFontResolveRequest>, knownHan?: boolean): FontResolution => {
+  // languages. `knownScripts`: the fallback scripts of the text sequence the
+  // request belongs to (see shape); otherwise those of its own text.
+  const resolve = (
+    request: Readonly<TextFontResolveRequest>,
+    knownHan?: boolean,
+    knownScripts?: readonly FallbackScript[],
+  ): FontResolution => {
     const hasHan = knownHan ?? containsHanScript(request.text ?? '');
+    const fallbackScripts = knownScripts ?? fallbackScriptsOf(request.text ?? '');
     const authoredFamily = requestedFamily(request, request.slot);
     const genericFamily = authoredFamily
       ? ownValue(genericFamilies, authoredFamily.trim().toLowerCase())
@@ -1613,6 +1628,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     return input.fonts.resolve({
       requestedFamily: authoredFamily,
       ...(substituteScript ? { script: substituteScript } : {}),
+      ...(fallbackScripts.length > 0 ? { fallbackScripts } : {}),
       cjkFallback: hasHan ? input.cjkFallback : undefined,
       language: request.slot === 'eastAsia' && hasHan
         ? request.eastAsiaLanguage
@@ -2173,12 +2189,24 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       shapeParts.push('verticalForms');
     }
     // A fragment resolves its faces for the piece's whole text. The key
-    // names what a resolution reads from that text (its Han presence; see
-    // pieceHasHan), never the text: its content would repeat in the key of
+    // names what a resolution reads from that text (its face facts; see
+    // pieceFaceFacts), never the text: its content would repeat in the key of
     // every fragment, quadratic in the piece's length.
     if (request.faceText !== undefined && request.faceText !== request.text) {
-      shapeParts.push(['faceText', pieceHasHan(request.faceText) ? 'H' : 'h']);
+      shapeParts.push(['faceText', pieceFaceFacts(request.faceText).han ? 'H' : 'h']);
     }
+    // Every fragment of one text sequence (substituteContext) orders its
+    // route's script fallbacks by the scripts of the whole sequence, so a
+    // run's fragments, words and native units share one route, exactly as
+    // they share it when the sequence holds no fallback script. Only a text
+    // sequence that holds none keeps them after the generic (font-routes.ts
+    // tailList), which is what keeps Latin text off a host's script face.
+    // A sequence (a run's context or a tagged piece) is scanned once for all
+    // its fragments; an untagged request scans its own text, keeping no table.
+    const sequenceText = request.substituteContext?.text ?? request.faceText;
+    const routeScripts = sequenceText !== undefined && sequenceText !== request.text
+      ? pieceFaceFacts(sequenceText).scripts : fallbackScriptsOf(request.text);
+    if (routeScripts.length > 0) shapeParts.push(['scripts', routeScripts.join(',')]);
     const shapeKey = JSON.stringify(shapeParts);
     const retainedShape = cached(shapeCache, shapeKey);
     if (retainedShape) return retainedShape;
@@ -2231,9 +2259,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // text an untagged run resolves as one group, so a w:val or w:bidi seam
     // never changes a face (its Han fact, for instance). Only then do the
     // ranges' Canvas languages apply.
-    // The Han fact is the only fact of that text a resolution reads (see
-    // pieceHasHan); it is taken once per contiguous text. Other text (all
-    // text of a document without languages) allocates no table.
+    // The Han fact is the only fact of that text a resolution reads besides
+    // the sequence's scripts (routeScripts); it is taken once per contiguous
+    // text. Other text (all text of a document without languages) allocates
+    // no table.
     const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined ? [] : undefined;
     if (crossing && faceHanOf) {
       faceHanTables += 1;
@@ -2268,13 +2297,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       };
       return {
         ...group,
-        // A tagged piece's fragments share its whole-text Han fact; any other
-        // request resolves its own text directly.
+        // A tagged piece's fragments share its whole-text face facts; any
+        // other request resolves its own text directly.
         font: request.faceText !== undefined
-          ? resolve(resolveRequest, pieceHasHan(request.faceText))
+          ? resolve(resolveRequest, pieceFaceFacts(request.faceText).han, routeScripts)
           : faceHanOf?.[index] !== undefined
-            ? resolve(resolveRequest, faceHanOf[index]!)
-            : resolve(resolveRequest),
+            ? resolve(resolveRequest, faceHanOf[index]!, routeScripts)
+            : resolve(resolveRequest, undefined, routeScripts),
       };
     });
     // Whether any §17.3.2.20 language can reach this text. Text without one

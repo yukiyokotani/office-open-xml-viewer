@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  fallbackScriptsOf,
+  promoteScriptFallbacks,
   isComplexScriptCodePoint,
   cjkFallbackChain,
   cjkPaintFaceNames,
@@ -271,5 +273,35 @@ describe('cjkPaintFaceNames', () => {
     expect(cjkPaintFaceNames('hk', '漢')).toEqual(['Noto Sans HK']);
     expect(cjkPaintFaceNames('kr', 'abc')).toEqual([]);
     expect(cjkPaintFaceNames(null, '漢')).toEqual([]);
+  });
+});
+
+describe('promoteScriptFallbacks — order a stack by the text it paints', () => {
+  const list = '"Face", "Noto Serif", serif, "Noto Serif Hebrew", "Noto Serif JP", "Noto Serif KR", "Noto Naskh Arabic", "Noto Sans Arabic"';
+
+  it('reads fallback scripts by Script property, ignoring inherited marks', () => {
+    expect(fallbackScriptsOf('Latin text')).toEqual([]);
+    expect(fallbackScriptsOf('A一')).toEqual(['cjk']);
+    expect(fallbackScriptsOf('あ한')).toEqual(['cjk']);
+    expect(fallbackScriptsOf('مرحبا שלום')).toEqual(['arabic', 'hebrew']);
+    expect(fallbackScriptsOf('ไทย हिन्दी')).toEqual(['thai', 'devanagari']);
+    // U+064E FATHA is Script=Inherited: it belongs to its base.
+    expect(fallbackScriptsOf('e\u064e')).toEqual([]);
+  });
+
+  it('keeps a Latin text list unchanged', () => {
+    expect(promoteScriptFallbacks(list, [])).toBe(list);
+  });
+
+  it('moves only the present scripts\' library faces ahead of the generic', () => {
+    expect(promoteScriptFallbacks(list, ['cjk'])).toBe(
+      '"Face", "Noto Serif", "Noto Serif JP", "Noto Serif KR", serif, "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic"');
+    expect(promoteScriptFallbacks(list, ['arabic', 'hebrew'])).toBe(
+      '"Face", "Noto Serif", "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic", serif, "Noto Serif JP", "Noto Serif KR"');
+  });
+
+  it('never moves an authored face, even one named like a library face', () => {
+    expect(promoteScriptFallbacks('"Noto Sans JP", sans-serif, "Other"', ['cjk'])).toBe('"Noto Sans JP", sans-serif, "Other"');
+    expect(promoteScriptFallbacks('"Face", "Noto Sans JP"', ['cjk'])).toBe('"Face", "Noto Sans JP"');
   });
 });

@@ -51,23 +51,3 @@ const OFFICE_FACE_WEB_ALIASES: Readonly<Record<string, string>> = Object.freeze(
 export function officeFaceWebAlias(family: string): string | undefined {
   return ownValue(OFFICE_FACE_WEB_ALIASES, family.toLowerCase());
 }
-
-const ARABIC_SUBSTITUTE_FAMILIES = ['Noto Naskh Arabic', 'Noto Sans Arabic'];
-
-/** Lower-cased names of the Arabic-script faces the substitution policy maps
- *  to a Noto Arabic substitute, including the Noto Arabic faces themselves. */
-export const ARABIC_SUBSTITUTE_FACES: ReadonlySet<string> = new Set([
-  ...OFFICE_FONT_SUBSTITUTIONS
-    .filter((entry) => ARABIC_SUBSTITUTE_FAMILIES.includes(entry.use))
-    .map((entry) => entry.for.toLowerCase()),
-  ...ARABIC_SUBSTITUTE_FAMILIES.map((family) => family.toLowerCase()),
-]);
-
-/** The subset of {@link ARABIC_SUBSTITUTE_FACES} substituted by the
- *  Naskh-style (serif-like) Noto Naskh Arabic. */
-export const NASKH_ARABIC_SUBSTITUTE_FACES: ReadonlySet<string> = new Set([
-  ...OFFICE_FONT_SUBSTITUTIONS
-    .filter((entry) => entry.use === 'Noto Naskh Arabic')
-    .map((entry) => entry.for.toLowerCase()),
-  'noto naskh arabic',
-]);
