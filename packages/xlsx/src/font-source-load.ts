@@ -78,6 +78,7 @@ const VERTICAL_FORM_SHAPE_TEXT: ReadonlySet<string> = new Set(['eaVert', 'wordAr
  * included), and none is script evidence: collecting such a text again in a
  * style font, or in no named face, adds nothing. */
 const SENTINEL_COVERED_TEXT = /^[\x20-\x7e]*$/;
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 /** Stacked text (`textRotation="255"`, §18.8.1) substitutes vertical forms
  * (vertical-text.ts). RTL reading order (`readingOrder="2"`) mirrors neutral
@@ -153,7 +154,8 @@ export class XlsxFontDemand {
       for (const run of shared.runs ?? []) {
         if (run.font?.name) this.addFamily(run.font.name);
         this.addText(run.text, run.font?.name,
-          /[\uF020-\uF0FF]/u.test(run.text) ? this.symbolStyleFamilies : undefined);
+          /[\uF020-\uF0FF]/u.test(run.text) ? this.symbolStyleFamilies : undefined,
+          false, run.font?.name?.trim() ? run.font : undefined);
       }
       for (const phonetic of shared.phoneticRuns ?? []) {
         this.addText(phonetic.text, this.phoneticFamily(shared.phoneticPr), [], false, this.phoneticFont(shared.phoneticPr));
@@ -221,11 +223,12 @@ export class XlsxFontDemand {
     const covered = (styleFont || !family) && symbolFamilies.length === 0 && SENTINEL_COVERED_TEXT.test(text);
     if (!covered) {
       this.collector.addSymbolText(text, [family, ...symbolFamilies]);
-      this.scripts.addText([text]);
-      // `font`: the style font that paints the text with its own records.
-      if (family && font) {
-        for (const face of cjkPaintFaceNames(cjkLangFromCharset(font.charset), text)) this.paintFaces.add(face);
-      }
+      // `font`: the font whose records describe the painting face. Its CJK
+      // route (charset) is resolved first and paints the text's CJK; only
+      // text without a route takes the generic script demand.
+      const routed = family && font ? cjkPaintFaceNames(cjkLangFromCharset(font.charset), text) : [];
+      for (const face of routed) this.paintFaces.add(face);
+      this.scripts.addText([routed.length ? text.replace(CJK_SCRIPT_RE, '') : text]);
     }
     if (family) this.prove(family, text);
   }
@@ -315,9 +318,10 @@ export class XlsxFontDemand {
       if (value.runs?.length) {
         for (const run of value.runs) {
           if (run.font?.name) this.addFamily(run.font.name);
-          // A run without `<rPr>` paints in the cell font itself
-          // (renderer applyRunFont); an authored run font records no charset.
-          this.addText(run.text, run.font?.name?.trim() || family, [], false, run.font ? undefined : ownRecords);
+          // A run naming its own face paints with that face's records; one
+          // without `<rFont>` keeps the cell face (renderer applyRunFont).
+          const named = run.font?.name?.trim();
+          this.addText(run.text, named || family, [], false, named ? run.font : ownRecords);
         }
       } else {
         this.addText(value.text, family, [], true, ownRecords);
@@ -419,7 +423,8 @@ export class XlsxFontDemand {
     const becameAll = scalars === 'all' && !this.all;
     const newScalars = scalars === 'all' ? [] : scalars;
     // Script fallback families follow the text seen so far (cumulative).
-    const fallbackFamilies = [...new Set([...this.scripts.names(), ...this.paintFaces])]
+    // Routed faces precede the generic script demand.
+    const fallbackFamilies = [...new Set([...this.paintFaces, ...this.scripts.names()])]
       .filter((family) => !this.fallbacks.has(family));
     const families = [...this.freshFamilies.values()];
     if (!becameAll && newScalars.length === 0 && families.length === 0 && fallbackFamilies.length === 0) return null;

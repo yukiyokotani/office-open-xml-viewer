@@ -60,12 +60,16 @@ function* fontElements(elements: readonly SlideElement[]): Generator<SlideElemen
   }
 }
 
-/** Yield every painted text string in a text body (paragraph runs). */
-function* textBodyRuns(body: TextBody | null | undefined): Generator<string> {
+/** Yield every painted text string in a text body (paragraph runs);
+ * `runText` maps a text run to the part of its text to yield. */
+function* textBodyRuns(
+  body: TextBody | null | undefined,
+  runText: (run: TextRunData) => string = (run) => run.text,
+): Generator<string> {
   for (const p of body?.paragraphs ?? []) {
     for (const fallback of p.mathFallbacks ?? []) yield fallback.text;
     for (const r of p.runs) {
-      if (r.type === 'text') yield r.text;
+      if (r.type === 'text') yield runText(r);
       if (r.type === 'math' && r.fallbackText) yield r.fallbackText;
     }
   }
@@ -78,29 +82,47 @@ function* textBodyTextRuns(body: TextBody | null | undefined): Generator<TextRun
   }
 }
 
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
 /**
- * The library CJK faces a slide's runs paint with beyond the presentation
- * fallback, in each run's paint-stack order: a slot's recorded charset
- * (run-font-data.ts) leads its stack's CJK chain for any CJK text, and an
- * empty East Asian slot's lang/Kana language (east-asian-default.ts) joins
- * only Han, as in the renderer's stacks — so preload and paint agree
- * (core cjkPaintFaceNames).
+ * The CJK languages whose chains a run's paint stacks lead its CJK text
+ * with, or none when the run's CJK text is left to the generic script
+ * demand: a slot's recorded charset (run-font-data.ts) leads its stack's CJK
+ * chain for any CJK text, and an empty East Asian slot's lang/Kana language
+ * (east-asian-default.ts) leads the run's chain when it holds Han, as in the
+ * renderer's stacks.
  */
-function* slideRunCjkFaces(slide: Slide, fallback: CjkLang | null): Generator<string> {
-  const bodies = function* (): Generator<TextBody | null | undefined> {
-    for (const el of fontElements(slide.elements)) {
-      if (el.type === 'shape') yield el.textBody;
-      else if (el.type === 'table') for (const row of el.rows) for (const cell of row.cells) yield cell.textBody;
-    }
-  };
-  for (const body of bodies()) {
-    for (const run of textBodyTextRuns(body)) {
-      for (const lang of runAuthoredCjkLangs(run)) yield* cjkPaintFaceNames(lang, run.text);
-      if (!run.fontFamilyEa && containsHanScript(run.text)) {
-        yield* cjkPaintFaceNames(emptyEastAsianSlotCjkLang(run.text, run.lang, fallback), run.text);
-      }
+function runCjkRoute(run: TextRunData, fallback: CjkLang | null): CjkLang[] {
+  const authored = runAuthoredCjkLangs(run);
+  if (authored.length) return authored;
+  if (!run.fontFamilyEa && containsHanScript(run.text)) {
+    const lang = emptyEastAsianSlotCjkLang(run.text, run.lang, fallback);
+    if (lang) return [lang];
+  }
+  return [];
+}
+
+/**
+ * A slide's CJK demand resolved run by run, so preload and paint agree:
+ * `faces` are the library CJK faces each routed run's stack paints its CJK
+ * text with (core cjkPaintFaceNames), and `texts` the slide's painted text
+ * left for the generic script demand — a routed run contributes only its
+ * non-CJK text, so no other region's faces are requested for it.
+ */
+function slideTextDemand(slide: Slide, fallback: CjkLang | null): { faces: string[]; texts: string[] } {
+  const faces: string[] = [];
+  const routed = new Set<TextRunData>();
+  for (const el of fontElements(slide.elements)) {
+    const bodies = el.type === 'shape' ? [el.textBody]
+      : el.type === 'table' ? el.rows.flatMap((row) => row.cells.map((cell) => cell.textBody)) : [];
+    for (const body of bodies) for (const run of textBodyTextRuns(body)) {
+      const route = runCjkRoute(run, fallback);
+      for (const lang of route) faces.push(...cjkPaintFaceNames(lang, run.text));
+      if (route.length) routed.add(run);
     }
   }
+  const texts = [...slideTexts(slide, (run) => (routed.has(run) ? run.text.replace(CJK_SCRIPT_RE, '') : run.text))];
+  return { faces, texts };
 }
 
 /** Yield every explicitly resolved family carried by one rendered text body. */
@@ -124,12 +146,16 @@ function* textBodyFontFamilies(body: TextBody | null | undefined): Generator<str
  *  cell text and chart labels across all slides. Speaker notes and comments are
  *  not painted on the slide, so they are excluded (the renderer ignores them). */
 export function* pptxSlideTextRuns(slide: Slide): Generator<string> {
+  yield* slideTexts(slide);
+}
+
+function* slideTexts(slide: Slide, runText?: (run: TextRunData) => string): Generator<string> {
   for (const el of fontElements(slide.elements)) {
     if (el.type === 'shape') {
-      yield* textBodyRuns(el.textBody);
+      yield* textBodyRuns(el.textBody, runText);
     } else if (el.type === 'table') {
       for (const row of el.rows) {
-        for (const cell of row.cells) yield* textBodyRuns(cell.textBody);
+        for (const cell of row.cells) yield* textBodyRuns(cell.textBody, runText);
       }
     } else if (el.type === 'chart') {
       if (el.chart.title) yield el.chart.title;
@@ -200,15 +226,17 @@ export class PptxFontPreloadAccumulator {
   addSlide(slide: Slide): void {
     if (slide.theme?.majorFont) this.addThemeFamily(slide.theme.majorFont);
     if (slide.theme?.minorFont) this.addThemeFamily(slide.theme.minorFont);
-    this.scripts.addText(pptxSlideTextRuns(slide));
+    // Each run's effective CJK route first: a routed run's CJK text paints
+    // with its route's chain and demands those faces only. The remaining
+    // text takes the generic script demand.
+    const { faces, texts } = slideTextDemand(slide, this.fallback ?? null);
+    for (const name of faces) this.scriptNames.add(name);
+    this.scripts.addText(texts);
     // Keep the union of per-slide choices: later kana must not remove a Han-only
     // slide's SC preload after that slide has already been published.
-    for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide), this.fallback ?? null)) {
+    for (const name of scriptPreloadNamesForText(texts, this.fallback ?? null)) {
       this.scriptNames.add(name);
     }
-    // A run whose slot records its own CJK language paints its CJK text with
-    // that language's chain; preload the faces that chain leads with.
-    for (const name of slideRunCjkFaces(slide, this.fallback ?? null)) this.scriptNames.add(name);
     const body = (textBody: TextBody | null | undefined) => {
       for (const family of textBodyFontFamilies(textBody)) this.families.add(family);
       if (this.demand) this.proveSubstituteScripts(textBody);
@@ -293,7 +321,9 @@ export class PptxFontPreloadAccumulator {
   }
 
   names(): (string | null)[] {
-    return [...new Set([...this.families, ...this.scripts.names(), ...this.scriptNames])];
+    // Routed faces (scriptNames, in slide order) precede the cumulative
+    // generic script demand.
+    return [...new Set([...this.families, ...this.scriptNames, ...this.scripts.names()])];
   }
 
   /** {@link PptxFontDemandFacts} for {@link names}, or undefined when this

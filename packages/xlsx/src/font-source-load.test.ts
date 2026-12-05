@@ -229,9 +229,8 @@ describe('XLSX font-source demand', () => {
     }), 'jp', []);
     demand.take();
     demand.rows([textRow('漢', 1)]);
-    const fallback = demand.take()?.fallbackFamilies ?? [];
-    expect(fallback).toContain('Noto Sans SC');
-    expect(fallback).toContain('Noto Serif SC');
+    // The style font's route alone, with no generic JP demand ahead of it.
+    expect(demand.take()?.fallbackFamilies).toEqual(['Noto Sans SC', 'Noto Serif SC']);
   });
 
   it('feeds number-format output into script evidence as well as scalars', () => {

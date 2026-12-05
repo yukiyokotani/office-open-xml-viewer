@@ -74,9 +74,8 @@ describe('docxFontPreloadNames — script-aware preload', () => {
     // GB2312_CHARSET (0x86) on a face the theme does not name: its stack's
     // CJK chain leads with SC (font-routes.ts), so preload must fetch SC.
     withCharsets(doc, { 'Example GBK': '86' });
-    const names = docxFontPreloadNames(doc, 'jp');
-    expect(names).toContain('Noto Sans SC');
-    expect(names).toContain('Noto Serif SC');
+    // The face's route alone, with no generic JP demand ahead of it.
+    expect(docxFontPreloadNames(doc, 'jp')).toEqual(['Calibri', 'Example GBK', 'Noto Sans SC', 'Noto Serif SC']);
   });
 
   it('is deterministic — same model yields the same set (main == worker)', () => {

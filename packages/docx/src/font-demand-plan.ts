@@ -95,6 +95,8 @@ export interface DocxFontDemandCandidates {
  * Eagerly fetching multi-MB CJK families for a document with no CJK glyphs
  * would block first paint for nothing, so script fallbacks follow the text.
  */
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
 export function docxFontDemandCandidates(
   doc: DocxDocumentModel,
   substitutions: readonly FontSubstitution[],
@@ -143,6 +145,11 @@ export function docxFontDemandCandidates(
     for (const script of scopedScripts.get(fontFamilyKey(name)) ?? []) prove(fontFamilyKey(name), script);
   }
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
+    // The usage's effective CJK route is resolved first, in the paint
+    // stack's precedence (line-breaker/font-routes.ts): a face's fontTable
+    // charset (§17.8.3.2), else the run's East Asian language, and only
+    // then the generic script demand with the document hint.
+    let routed = false;
     for (const family of usage.fontFamilies) {
       const name = family?.trim();
       if (!name) continue;
@@ -151,14 +158,20 @@ export function docxFontDemandCandidates(
       // leads its stack's CJK chain with that language for every text
       // (line-breaker/font-routes.ts sansTail/serifTail): preload the faces
       // that chain paints this text with (core cjkPaintFaceNames).
-      for (const face of cjkPaintFaceNames(charsetLang(name), usage.text)) languageNames.add(face);
+      for (const face of cjkPaintFaceNames(charsetLang(name), usage.text)) {
+        languageNames.add(face);
+        routed = true;
+      }
       const key = familyKey(name);
       for (const script of scopedScripts.get(key) ?? []) {
         if (!proven.get(key)?.has(script) && substituteEntryCoversText({ script }, usage.text, 'any')) prove(key, script);
       }
     }
     const region = cjkLangFromLanguage(usage.eastAsiaLanguage);
-    if (region) {
+    if (routed) {
+      // The route paints the CJK text; the rest takes the generic demand.
+      scripts.addText([usage.text.replace(CJK_SCRIPT_RE, '')]);
+    } else if (region) {
       for (const name of scriptPreloadNamesForText([usage.text], region, true)) languageNames.add(name);
     } else {
       scripts.addText([usage.text]);
@@ -170,7 +183,8 @@ export function docxFontDemandCandidates(
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
   return {
     authored: [...authored.values()],
-    fallback: [...new Set([...scripts.names(), ...languageNames])],
+    // Routed faces precede the generic script demand.
+    fallback: [...new Set([...languageNames, ...scripts.names()])],
     substituteScripts: Object.freeze(Object.fromEntries([...authored.keys()].map((key) =>
       [key, Object.freeze([...(proven.get(key) ?? [])].sort())]))),
   };
