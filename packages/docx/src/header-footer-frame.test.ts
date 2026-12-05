@@ -794,9 +794,9 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pages[0]!.layers.body[0]!.inkBounds.heightPt).toBeCloseTo(4);
   });
 
-  // Only a fragment that starts its page takes the rule. Later columns are
-  // unmeasured and keep the clipped pagination, however the table got there:
-  // a leading column break, ...
+  // The Word evidence is single-column only: a page that holds a section of
+  // more than one column keeps the clipped pagination in every column,
+  // however the table got there: a leading column break, ...
   it('keeps clipped rows for a table that starts the second column after a column break', () => {
     const columnBreak = { ...paragraph(''), runs: [{ type: 'break', breakType: 'column' }] } as unknown as BodyElement;
     const pages = pagesOf({
@@ -828,16 +828,40 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(firstTable.clipBounds).toBeDefined();
   });
 
-  // ... or the flow itself: the first row starts the page whole, the second
-  // continues in the second column clipped, its hidden overflow taking the
-  // next page, and the third starts a page whole again.
-  it('keeps the clip for a row that continues in the second column of the page', () => {
-    const pages = pagesOf({
-      ...narrow, body: [table(), paragraph('p')],
+  // ... or as the first block of the page, in its first column: every row
+  // is clipped, as in mode 15.
+  it('keeps clipped rows for a table that starts a two-column page', () => {
+    const twoColumnPages = (settings?: DocxDocumentModel['settings']) => pagesOf({
+      ...narrow, body: [table(), paragraph('p')], ...(settings ? { settings } : {}),
       sectionOver: { headerDistance: 26, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
     });
-    expect(bodyTops(pages)).toEqual([[['r1', 76], ['r2', 76]], [], [['r3', 76]], [['p', 76]]]);
-    expect(bodyTables(pages).flat().map((node) => node.clipBounds !== undefined)).toEqual([false, true, false]);
+    const pages = twoColumnPages();
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds !== undefined)).toEqual([true, true, true]);
+    expect(bodyTops(pages)).toEqual(bodyTops(twoColumnPages({ compatibilityMode: 15 })));
+  });
+
+  // A row wider than its column and taller than the band (a 70pt line in a
+  // 150pt table on a 60pt band of two 70pt columns), then a paragraph with a
+  // footnote that lands in the second column: the row stays clipped, so the
+  // note area below the band is free of it and the layout completes.
+  it('keeps the clip on a two-column page whose second column holds a footnote', () => {
+    const wide = {
+      ...(tableOf([sized('X', 70)]) as object), colWidths: [150],
+    };
+    const noted = { ...paragraph(''), runs: [textRun('n'), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }] };
+    const story = { body: Array.from({ length: 5 }, (_, index) => paragraph(`f${index + 1}`)) };
+    const model = {
+      body: [wide, noted],
+      section: { ...section, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
+      settings: { compatibilityMode: 14 },
+      headers: { default: null, first: null, even: null }, footers: { default: story, first: null, even: null },
+      footnotes: [{ id: 'f1', content: [paragraph('note')] }], endnotes: [], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    const first = pages[0]!.layers.body[0]!;
+    expect(first.kind).toBe('table');
+    expect(first.clipBounds?.heightPt).toBeCloseTo(60);
+    expect(pages.findIndex((page) => page.layers.notes.length > 0)).toBe(1);
   });
 
   // Header rows (§17.4.49) are repeated wherever the ordinary pagination
@@ -920,9 +944,9 @@ describe('headers and footers taller than the body area before compatibility mod
     expect([second.clipBounds, second.inkBounds.heightPt]).toEqual([undefined, 10]);
   });
 
-  // The page start is a fact of the physical page: a one-column section
-  // that a leading nextColumn break starts where the outgoing section's
-  // second column was (x 110) is not in the page's first column.
+  // The single-column limit is a fact of the physical page: a one-column
+  // section that a leading nextColumn break starts where the outgoing
+  // section's second column was (x 110) is on a page that holds two columns.
   it('keeps the clip in a one-column section that starts in the second column of the page', () => {
     const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
     const sectionBreak = {
@@ -965,8 +989,8 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
   });
 
-  // The page start and the narrowing are facts of the physical page
-  // (body-paginator.ts storyNarrowedPageStart), whatever sections start on
+  // The single column, the page start and the narrowing are facts of the
+  // physical page (body-paginator.ts storyNarrowedPageStart), whatever sections start on
   // it. Each case: the clip of the table fragments in page order, and the
   // header and footer lines page 1 shows.
   const geom = { ...section, headerDistance: 26 };
@@ -975,7 +999,7 @@ describe('headers and footers taller than the body area before compatibility mod
   it.each([
     // A nextColumn start puts a one-column section where the second column
     // was (x 110), and a continuous start follows at once at the same
-    // place: still the second column of page 1.
+    // place: page 1 still holds the two-column section.
     ['a nextColumn then a continuous section start in the second column', () => ({
       body: [
         { type: 'sectionBreak', kind: 'continuous', geom, columns: twoColumns, ...narrowStories(), titlePage: false },
@@ -983,6 +1007,18 @@ describe('headers and footers taller than the body area before compatibility mod
         table(), paragraph('p'),
       ],
       section: { ...geom, marginLeft: 110, sectionStart: 'continuous' },
+    }), [true, false, false], 110, [5, 5]],
+    // The one-column section that owns page 1 sits at x 110; a continuous
+    // start brings two columns at x 20 and x 110, and a nextColumn start a
+    // one-column section at x 110 again, the inline origin the page began
+    // at: page 1 holds the two-column section all the same.
+    ['a later column at the inline origin of the page owner', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom: { ...geom, marginLeft: 110 }, ...narrowStories(), titlePage: false },
+        { type: 'sectionBreak', kind: 'continuous', geom, columns: twoColumns, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, marginLeft: 110, sectionStart: 'nextColumn' },
     }), [true, false, false], 110, [5, 5]],
     // The section that owns page 1 has 76pt and 60pt margins and no
     // stories: the 4pt band is its margins', not a story's. The section

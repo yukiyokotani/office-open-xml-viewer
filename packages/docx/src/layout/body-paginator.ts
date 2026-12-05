@@ -544,19 +544,22 @@ function openDraft(
 
 /**
  * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: whether the flow is at the start
- * of its physical page and that page's own header or footer narrows the body
- * band; then the extent the page's margins alone would give the band.
+ * of a single-column physical page whose own header or footer narrows the
+ * body band; then the extent the page's margins alone would give the band.
  *
- * Both answers are read from the physical page, never from the section the
+ * Every answer is read from the physical page, never from the section the
  * flow is in, which can change within a page (a continuous or nextColumn
  * section start, also one after another, or one whose paragraph mark is
- * hidden) without changing either:
- * - the page start: nothing is placed on the page, and the cursor is at the
- *   start of the page's body band in the column the page is populated from
- *   (the first column of the section that owns the page, its last when that
- *   section is bidi). A column break or a nextColumn section start leaves
- *   the page empty but moves the cursor to another inline origin, whatever
- *   column index the incoming section gives that place;
+ * hidden):
+ * - single column: the Word evidence is single-column only, so the section
+ *   that owns the page and every section reached on it so far have exactly
+ *   one column. The page's section regions are that record: each section
+ *   start on the page appends one, and a new page starts the list again.
+ *   On such a page no column advance can have happened (a column break or a
+ *   nextColumn start from a one-column section opens the next page), so the
+ *   flow is in the page's only column and no inline position is compared;
+ * - the page start: nothing is placed on the page and the cursor is at the
+ *   start of its body band;
  * - the narrowing: the page's body band (PageFlowState.pageContent*, set
  *   when the page opens from the reserve of the header and footer the page
  *   shows, titlePg and even/odd selection included, and kept by every
@@ -564,20 +567,17 @@ function openDraft(
  *   that owns the page, whose geometry that band was reserved in. A section
  *   that starts on the page with other margins or stories changes neither.
  */
-function storyNarrowedPageStart(
-  state: BodyPaginationState,
-  location: BodyAcquisitionLocation,
-): Readonly<{ marginExtentPt: number }> | undefined {
+function storyNarrowedPageStart(state: BodyPaginationState): Readonly<{ marginExtentPt: number }> | undefined {
   const page = state.pages.at(-1);
   if (!page || page.kind !== 'content' || state.flow.pageHasContent) return undefined;
   const owner = page.accumulator.section;
-  const startColumn = owner.sectionBidi === true ? owner.columns.at(-1) : owner.columns[0];
+  if (owner.columns.length !== 1
+    || page.accumulator.sectionRegions.some((region) => region.section.columns.length !== 1)) return undefined;
   const marginStartPt = sectionBodyInsetPt(owner.geometry.marginTop);
   const marginEndPt = owner.geometry.pageHeight - sectionBodyInsetPt(owner.geometry.marginBottom);
   const { pageContentStartBlockPt: bandStartPt, pageContentEndBlockPt: bandEndPt, cursorBlockPt } = state.flow;
   const epsilonPt = 1e-6;
-  if (!startColumn || bandEndPt <= bandStartPt
-    || Math.abs(location.availableBounds.xPt - startColumn.xPt) > epsilonPt
+  if (bandEndPt <= bandStartPt
     || Math.abs(cursorBlockPt - bandStartPt) > epsilonPt
     || !(bandStartPt > marginStartPt + epsilonPt || bandEndPt < marginEndPt - epsilonPt)) return undefined;
   return Object.freeze({ marginExtentPt: marginEndPt - marginStartPt });
@@ -4704,7 +4704,7 @@ function* paginateBodyPassSteps(
         const storyNarrowedBodyInterval = compat.storyNarrowedBandRowFirstUnit
           && state.footnoteReservePt <= 0
           && notesKeepClipAt !== narrowedBandKey
-          ? storyNarrowedPageStart(state, location) : undefined;
+          ? storyNarrowedPageStart(state) : undefined;
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
           || unwrappedLocation.pageIndex !== location.pageIndex
           || unwrappedLocation.columnIndex !== location.columnIndex) {
