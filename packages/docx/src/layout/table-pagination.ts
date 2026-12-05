@@ -305,9 +305,6 @@ interface SelectedRow {
   readonly ownership: TableFragmentOwnership;
   readonly ranges: readonly (readonly BlockContinuationRange[])[];
   readonly clipAtPageEnd?: boolean;
-  /** With clipAtPageEnd: the row is complete and what the clip cuts is the
-   * rest of its authored track, so no hidden continuation is retained. */
-  readonly clipsEmptyTrack?: true;
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
 }
 
@@ -2176,11 +2173,7 @@ function partialRow(
   // holds but whose own track does not (an authored exact or atLeast height
   // above the band) is over the page the same way. It has no line to split
   // at, so it starts a fresh band while one can give it more room, and is
-  // clipped at the band end there. The row is complete in this fragment and
-  // what the clip cuts is the rest of its track (with the end of a unit
-  // recovered above, where the band does not hold even that), so the
-  // fragment charges the band and retains no hidden continuation: a track
-  // of any height would otherwise be counted out in pages of the band.
+  // clipped at the band end there with its overflow retained.
   const overBandTrack = authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
@@ -2207,7 +2200,6 @@ function partialRow(
           recoversBlockedUnits || overBandTrack,
         ),
         wholeSource,
-        ...(overBandTrack ? { clipsEmptyTrack: true as const } : {}),
       },
       next: Object.freeze({
         rowIndex: cursor.rowIndex + 1,
@@ -2415,8 +2407,7 @@ function materializeFragment(
       advancePt: wholeRowChargePt,
     } : {}),
     ...(clipAtPageEnd ? {
-      unpaintedOverflowPt: selected.some((row) => row.clipAtPageEnd === true && row.clipsEmptyTrack !== true)
-        ? Math.max(0, laidOut.advancePt - clippedHeightPt) : 0,
+      unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
       clipBounds: flowBounds,
       borderClipBounds: pageEndClipBounds(laidOut.inkBounds, flowBounds),
@@ -2546,6 +2537,22 @@ export function takeTableFragment(
 ): TableFragmentResult {
   if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
   if (context.narrowedBodyBand === undefined) return takeTableFragmentPasses(source, cursor, context);
+  const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
+  // At such a page start the overflow of a row past the band takes no
+  // further page (Word controls, measured for whole rows). The fragment
+  // that keeps the page-end clip for its footnotes charges none either: on
+  // a band of a few points the hidden extent of one row would otherwise be
+  // counted out in dozens of pages.
+  return context.narrowedBodyBand === 'clipped' && taken.fragment?.unpaintedOverflowPt
+    ? Object.freeze({ ...taken, fragment: Object.freeze({ ...taken.fragment, unpaintedOverflowPt: 0 }) })
+    : taken;
+}
+
+function takeStoryNarrowedPageStartFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
   const { narrowedBodyBand: pageStart, ...ordinaryContext } = context;
   const ordinary = takeTableFragmentPasses(source, cursor, ordinaryContext);
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, the whole rule. The ordinary
@@ -2575,11 +2582,17 @@ export function takeTableFragment(
     }))
     : null;
   // A fragment that keeps the page-end clip (its footnotes lie below the
-  // band) is the ordinary one. Only where that selects nothing, because the
-  // band does not hold the repeated header rows and no page will, the header
-  // rows stay left out, as in the whole-row answer this one replaces.
+  // band) is the ordinary one. The repeated header rows stay left out, as
+  // in the whole-row answer this one replaces, where no page can show the
+  // row below them: the ordinary pass selects nothing (the band does not
+  // hold the header rows), or its first source row starts at or below the
+  // clip, consumed without being painted while its footnotes are shown.
   if (pageStart === 'clipped') {
-    return ordinary.fragment === null && withoutHeaders ? withoutHeaders : ordinary;
+    const clip = ordinary.fragment?.clipBounds;
+    const firstSourceRow = ordinary.fragment?.rows.find((row) => row.ownership === 'source');
+    const sourceRowUnpainted = clip !== undefined && firstSourceRow !== undefined
+      && firstSourceRow.flowBounds.yPt + EPSILON_PT >= clip.yPt + clip.heightPt;
+    return withoutHeaders && (ordinary.fragment === null || sourceRowUnpainted) ? withoutHeaders : ordinary;
   }
   if (withoutHeaders && held(withoutHeaders)) return withoutHeaders;
   const whole = takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, Object.freeze({

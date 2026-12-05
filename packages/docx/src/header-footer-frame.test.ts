@@ -1145,27 +1145,58 @@ describe('headers and footers taller than the body area before compatibility mod
       body: [tableOf([row('hd', false, true), { ...row(''), cells: [footnoted()] }, row('r3')]), paragraph('p')],
       footnotes: oneFootnote,
     });
-    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [], [['r3', 76]], [['p', 76]]]);
+    // The clipped row charges no hidden continuation page at this page start.
+    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [['r3', 76]], [['p', 76]]]);
     expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 4, undefined]);
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0, 0]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
   });
 
-  // library-over-page-table-cell-unit-clip: an exact row taller than the
-  // band, complete in its fragment, is clipped at the band end and retains
-  // no hidden continuation, with a footnote too. On the 4pt band the row
-  // keeps the clip because of the note; on an ordinary page (band 20..120)
-  // it is clipped at the band its note leaves (84pt).
-  it.each([
-    ['a story-narrowed band', {}, [[['r1', 76]], [['r2', 76]], [['p', 76]]], 4],
-    ['an ordinary page band', { ...noStories, section }, [[['r1', 20]], [['r2', 20], ['p', 30]]], 84],
-  ] as const)('clips a 250pt exact row with a footnote once, on %s', (_name, over, tops, clipPt) => {
+  // A 4pt exact header row fills the 4pt band: repeated above the footnoted
+  // row it would leave the row no room inside the clip, and the row would be
+  // consumed unpainted while its footnote is shown. It stays left out.
+  it('leaves out a repeated header row that fills the clip above a row with a footnote', () => {
+    const header = { ...row('hd', false, true), rowHeight: 4, rowHeightRule: 'exact' };
+    const pages = narrowPages({
+      body: [tableOf([header, { ...row(''), cells: [footnoted()] }, row('r3')]), paragraph('p')],
+      footnotes: oneFootnote,
+    });
+    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [['r3', 76]], [['p', 76]]]);
+    const noted = pages[1]!.layers.body[0]!;
+    expect([noted.clipBounds?.yPt, noted.clipBounds?.heightPt]).toEqual([76, 4]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+  });
+
+  // The story-narrowed page start before mode 15: a 250pt exact row keeps
+  // the clip because of its footnote and, like the whole row, charges no
+  // hidden continuation page.
+  it('clips a 250pt exact row with a footnote once at a story-narrowed page start', () => {
     const exact = { ...row(''), cells: [footnoted()], rowHeight: 250, rowHeightRule: 'exact' };
+    const pages = narrowPages({ body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['p', 76]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(4);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0, 0]);
+  });
+
+  // An ordinary page band (20..120) in every mode keeps the accounting of
+  // library-over-page-table-cell-unit-clip and
+  // word-over-page-cell-break-occupancy: the overflow of a clipped 250pt
+  // exact row is retained (150pt past the band: one hidden page, the next
+  // row on page 3), whether the band holds its content (a 10pt line), not
+  // (a 110pt line), or the row has a footnote (clipped at the 84pt band its
+  // note leaves).
+  it.each([
+    ['a line the band holds', () => cell('x'), 'x', 100, 0],
+    ['a line taller than the band', () => ({ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110)] }] }), 'X', 100, 0],
+    ['a footnote', () => footnoted(), 'r1', 84, 1],
+  ] as const)('retains the overflow of a 250pt exact row on an ordinary page: %s', (_name, content, text, clipPt, notes) => {
+    const exact = { ...row(''), cells: [content()], rowHeight: 250, rowHeightRule: 'exact' };
     for (const settings of [undefined, { compatibilityMode: 15 }]) {
-      const pages = narrowPages({ ...over, body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote }, settings);
-      expect(bodyTops(pages).filter((page) => page.length > 0)[0]).toEqual(tops[0]);
+      const pages = narrowPages({
+        ...noStories, section, body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote,
+      }, settings);
+      expect(bodyTops(pages)).toEqual([[[text, 20]], [], [['r2', 20], ['p', 30]]]);
       expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(clipPt);
-      expect(pages[0]!.layers.notes).toHaveLength(1);
-      if (settings === undefined) expect(bodyTops(pages)).toEqual(tops);
+      expect(pages[0]!.layers.notes).toHaveLength(notes);
     }
   });
 });
