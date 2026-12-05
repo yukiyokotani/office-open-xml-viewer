@@ -10,20 +10,20 @@ import { fontFamilyKey } from '../../fonts/substitutions.js';
 // labels / legend, ECMA-376 §20.1.4.2), else the built-in `sans-serif`. When
 // neither a per-element face nor a theme face is present the result is exactly
 // `sans-serif`, so charts that specify no faces render byte-identically to
-// before. A resolved face is quoted and given the same Calibri/Arial fallback
-// chain as the chart title, so a font the platform lacks still degrades to a
-// sans-serif rather than a serif default.
+// before. A resolved face is quoted and followed by the generic `sans-serif`,
+// so a font the platform lacks degrades to a sans-serif rather than a serif
+// default; no named family is inserted for any face.
 export type ChartFontRole = 'major' | 'minor';
 
-/** Fallback families appended after a resolved chart face.
+/** Fallback appended after a resolved chart face.
  *
  *  Library policy, not a spec rule: ECMA-376 names the face (element
  *  `<a:latin>` or the theme font scheme, §20.1.4.1.16/§20.1.4.2) but leaves
- *  the substitute for an unavailable face to the consumer. Calibri is the body
- *  face of the Office 2007–2019 default theme and Arial a widely installed
- *  metric-neutral sans-serif, so a missing face degrades to a sans-serif rather
- *  than the platform's serif default. No Office measurement backs the order. */
-export const CHART_FALLBACK_FONT_STACK = 'Calibri, Arial, sans-serif';
+ *  the substitute for an unavailable face to the consumer. The chart model
+ *  records no class for the face, so the library's default generic applies to
+ *  every face alike; a family a caller's font source loaded for the face is
+ *  inserted by {@link chartFaceList}. */
+export const CHART_FALLBACK_FONT_STACK = 'sans-serif';
 
 type ChartFontSubstitutions = Pick<ChartModel, 'fontSubstitutions'>;
 
@@ -47,15 +47,10 @@ export function chartFaceList(face: string, chart?: ChartFontSubstitutions): str
   return substitute ? `"${face}", "${substitute.replace(/["\\]/g, '')}"` : `"${face}"`;
 }
 
-/** {@link CHART_FALLBACK_FONT_STACK} with, after each of its named families,
- *  the family a font source loaded for it. */
-export function chartFallbackFontStack(chart?: ChartFontSubstitutions): string {
-  if (!chart?.fontSubstitutions) return CHART_FALLBACK_FONT_STACK;
-  const named = (family: string) => {
-    const substitute = chartFontSubstitute(chart, family);
-    return substitute ? `${family}, "${substitute.replace(/["\\]/g, '')}"` : family;
-  };
-  return `${named('Calibri')}, ${named('Arial')}, sans-serif`;
+/** {@link CHART_FALLBACK_FONT_STACK}. It names no family, so no loaded
+ *  substitute applies to it. */
+export function chartFallbackFontStack(_chart?: ChartFontSubstitutions): string {
+  return CHART_FALLBACK_FONT_STACK;
 }
 
 /** CSS family list for a resolved chart face plus {@link CHART_FALLBACK_FONT_STACK}. */

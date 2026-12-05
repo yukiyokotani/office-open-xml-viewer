@@ -164,13 +164,17 @@ describe('WMF text: Font object and DC state records', () => {
       const run = play(picture(font({ pitchAndFamily, weight: 700, italic: true }), extText(0, 50, ascii('A'))));
       expect(run.texts()[0].font).toBe(`italic 700 20px "Test Face", ${generic}`);
     }
-    // Office faces with a different-family web substitute keep it as the next entry.
+    // No built-in substitute is inserted for any face: the authored face and
+    // its recorded class are the whole stack.
     const calibri = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))));
-    expect(calibri.texts()[0].font).toBe('400 20px "Calibri", "Carlito", sans-serif');
-    // The document's served faces paint through its private families.
+    expect(calibri.texts()[0].font).toBe('400 20px "Calibri", sans-serif');
+    // An FF_DONTCARE face takes the default generic whatever its name.
+    const unclassified = play(picture(font({ face: 'Times New Roman', pitchAndFamily: 0 }), extText(0, 50, ascii('A'))));
+    expect(unclassified.texts()[0].font).toBe('400 20px "Times New Roman", sans-serif');
+    // The document's served faces paint through their private families.
     const served = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))),
-      [], new Map([['carlito', 'ooxml-font-source-1-0']]));
-    expect(served.texts()[0].font).toBe('400 20px "Calibri", "ooxml-font-source-1-0", "Carlito", sans-serif');
+      [], new Map([['calibri', 'ooxml-font-source-1-0']]));
+    expect(served.texts()[0].font).toBe('400 20px "ooxml-font-source-1-0", "Calibri", sans-serif');
   });
 
   it('uses catalogued usWinAscent/usWinDescent for the authored face', () => {

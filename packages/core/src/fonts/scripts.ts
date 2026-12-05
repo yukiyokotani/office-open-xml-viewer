@@ -17,9 +17,9 @@
  * Canvas text falls back PER GLYPH down the font-family chain, so whichever
  * Noto CJK comes first in the chain decides the shape of every shared Han
  * glyph. We therefore cannot just append all four — we must put the Noto CJK
- * matching the document's CJK language FIRST. {@link classifyCjkFont} derives
- * that language from the requested Office font name (and CJK-only Unicode
- * markers in the name). The other available CJK Notos still follow, so a stray
+ * matching the document's CJK language FIRST. That language comes from the
+ * document's own data (font charset, language tags) and the text's scripts —
+ * never from a family name (font-class.ts). The other available CJK Notos still follow, so a stray
  * codepoint missing from the primary face (rare) resolves to a sibling rather
  * than tofu.
  *
@@ -36,126 +36,9 @@
 export type CjkLang = 'kr' | 'sc' | 'tc' | 'hk' | 'jp';
 export type FontVariant = 'sans' | 'serif';
 
-/**
- * Classify a requested Office font name into a CJK language, or `null` when it
- * is not a known CJK face. Based on the well-known default East-Asian fonts
- * Office ships per locale (names verified against the Windows/Office font set):
- *
- * - Korean  : Malgun Gothic (맑은 고딕), Batang/Batangche, Gulim/Gulimche,
- *             Dotum/Dotumche (돋움), Gungsuh, New Gulim. Plus the Hangul
- *             Jamo/Syllables marker in the name.
- * - Simplified Chinese : SimSun (宋体), NSimSun, SimHei (黑体), Microsoft YaHei
- *             (微软雅黑), DengXian (等线), FangSong (仿宋), KaiTi (楷体), STSong,
- *             STKaiti, STFangsong, STHeiti, STXihei, LiSu, YouYuan.
- * - Traditional Chinese : PMingLiU/MingLiU (細明體/新細明體), Microsoft JhengHei
- *             (微軟正黑體), DFKai-SB (標楷體), MingLiU_HKSCS, Kaiti TC.
- * - Hong Kong : Noto Sans/Serif CJK HK. Classification is a locale hint; the
- *             library fallback chain has no HK serif family (see
- *             {@link cjkFallbackChain}).
- * - Japanese : Yu Gothic/Mincho (游ゴシック/游明朝), Meiryo (メイリオ),
- *             MS Gothic/Mincho (ＭＳ ゴシック/明朝), Hiragino (ヒラギノ),
- *             plus the Hiragana/Katakana marker in the name.
- *
- * Detection is name + Unicode-marker based (no per-sample tuning). Where Latin
- * transliterations collide we disambiguate on the more specific token (e.g.
- * "Microsoft JhengHei" → TC vs "Microsoft YaHei" → SC; "MingLiU" → TC).
- */
-export function classifyCjkFont(family: string | null | undefined): CjkLang | null {
-  if (!family) return null;
-  const normalized = family.trim();
-  const l = normalized.toLowerCase();
-
-  const noto = l.match(/^noto\s+(?:sans|serif)\s+(?:cjk\s+)?(sc|tc|hk|jp|kr)$/);
-  if (noto) return noto[1] as CjkLang;
-
-  // --- Unicode-script markers in the name (script-exclusive ranges) ---
-  // Hangul (Jamo U+1100–11FF, Compatibility Jamo U+3130–318F, Syllables
-  // U+AC00–D7AF) → Korean. 돋움 / 맑은 고딕 etc.
-  if (/[ᄀ-ᇿ㄰-㆏가-힯]/.test(normalized)) return 'kr';
-  // Hiragana (U+3040–309F) / Katakana (U+30A0–30FF) → Japanese. メイリオ etc.
-  if (/[぀-ヿ]/.test(normalized)) return 'jp';
-
-  // --- Latin transliterations + Han names. Order matters: TC tokens that
-  //     contain an SC-looking substring are matched first. ---
-
-  // Traditional Chinese (check before SC: "jhenghei" must not be caught as a
-  // generic "hei", and MingLiU family before any "ming" heuristics).
-  if (
-    /jhenghei|微軟正黑|新細明|細明|pmingliu|mingliu|dfkai|標楷|華康|cns11643|kaiti tc|ming\s*liu/.test(l) ||
-    /新細明體|細明體|標楷體|微軟正黑體|華康/.test(normalized)
-  ) {
-    return 'tc';
-  }
-
-  // Simplified Chinese
-  if (
-    /simsun|nsimsun|simhei|simkai|simfang|yahei|dengxian|fangsong|kaiti|youyuan|lisu|stsong|stkaiti|stfangsong|stheiti|stxihei|stzhongsong|songti sc|heiti sc|微软雅黑/.test(l) ||
-    /宋体|黑体|楷体|仿宋|等线|微软雅黑|隶书|幼圆/.test(normalized)
-  ) {
-    return 'sc';
-  }
-
-  // Korean (Latin transliterations)
-  if (/malgun|batang|gulim|dotum|gungsuh|nanum|new gulim|hancom|hy(gothic|graphic|namu)?/.test(l)) {
-    return 'kr';
-  }
-
-  // Japanese (Latin transliterations). Yu/MS Gothic+Mincho, Meiryo, Hiragino.
-  if (
-    /\bmeiryo\b|\byu\s*(gothic|mincho)\b|yugothic|yumincho|hiragino|\bms\s*(gothic|mincho|pgothic|pmincho|ui\s*gothic)\b|\bms[pg]?(gothic|mincho)\b|ipa(ex)?(gothic|mincho)|noto\s+(sans|serif)\s+jp|游ゴシック|游明朝|ＭＳ|メイリオ|ヒラギノ/.test(l) ||
-    /游ゴシック|游明朝|ＭＳ ゴシック|ＭＳ 明朝|ＭＳ Ｐゴシック|メイリオ|ヒラギノ/.test(normalized)
-  ) {
-    return 'jp';
-  }
-
-  return null;
-}
-
-/** CSS generic class of a font face, inferred from its name. */
+/** CSS generic class of a font face, from the font data a document records
+ * (font-class.ts). */
 export type FontGenericClass = 'serif' | 'sans' | 'mono';
-
-/**
- * Classify a font *name* into a CSS generic class (serif / sans / monospace).
- * The shared serif/sans name heuristic for the pptx, xlsx, and docx renderers.
- * DOCX layers word/fontTable.xml `<w:family>` priority and its format-specific
- * fallback-chain construction on top; only the final name-pattern decision is
- * shared here.
- *
- * This is the NAME-pattern fallback only. A caller that has authoritative class
- * data — Word's word/fontTable.xml `<w:family>` §17.8.3.10 (roman/swiss/modern)
- * — MUST consult that first and use this only for faces absent from the table or
- * marked "auto". The token set is the union of all three renderers' prior
- * regexes; no package-specific name guessing is introduced.
- *
- * - mono : mono / courier / consolas / 等幅 …
- * - serif: Latin serifs (Times, Cambria/Caladea, Georgia, Garamond, Century,
- *          Palatino, Antiqua (Book Antiqua & other Palatino clones — "Antiqua"
- *          is the typographic term for a Roman/serif face), Didot, Bodoni,
- *          Playfair, "… Serif", roman) AND CJK
- *          song/ming/kai/fangsong faces (SimSun 宋 / Batang / PMingLiU 細明 /
- *          KaiTi 楷 / FangSong 仿宋 / *Mincho 明朝) — so the per-language Noto CJK
- *          fallback picks its serif variant.
- * - sans : everything else (gothic, hei, kaku, round, grotesk, …).
- */
-export function classifyFontGeneric(family: string | null | undefined): FontGenericClass {
-  if (!family) return 'sans';
-  const l = family.toLowerCase();
-  if (/mono|courier|consolas|等幅|gothic_m/.test(l)) return 'mono';
-  // `century(?!\s*gothic)` keeps the serif Century family (Century, Century
-  // Schoolbook, …) but excludes the geometric SANS "Century Gothic" — the one
-  // union token where a serif name collides with a real sans face. (The
-  // authoritative split is the §17.8.3.10 <w:family> class the caller checks
-  // first; this only refines the name-pattern fallback.)
-  if (
-    /roman|times|cambria|caladea|georgia|garamond|century(?!\s*gothic)|palatino|antiqua|didot|bodoni|playfair|source serif|noto serif|min\s*cho|明朝体|明朝|song|sung|simsun|nsimsun|batang|gungsuh|ming\s*liu|mingliu|pmingliu|fang\s*song|fangsong|kai\s*ti|kaiti|simkai|simfang|stsong|stkaiti|stfangsong|stzhongsong|新細明|細明|宋体|楷体|楷體|仿宋|標楷|游明朝|ＭＳ 明朝|ms mincho|yu mincho|hiragino mincho|ヒラギノ明朝/.test(
-      l,
-    ) ||
-    /新細明體|細明體|宋体|明朝|楷体|楷體|仿宋|標楷體|游明朝|ＭＳ 明朝/.test(family)
-  ) {
-    return 'serif';
-  }
-  return 'sans';
-}
 
 /**
  * True when a code point belongs to a complex-script (RTL/`cs`) Unicode block —
@@ -278,8 +161,8 @@ export function containsHanScript(text: string): boolean {
  *
  * CJK language resolution: a Hangul codepoint forces 'kr' and a Kana codepoint
  * forces 'jp' (those scripts are language-exclusive); shared Han codepoints adopt
- * the document's `cjkLang` hint (derived by the caller from the theme font via
- * {@link classifyCjkFont}), defaulting to 'jp' when no hint and no Hangul/Kana is
+ * the document's `cjkLang` hint (derived by the caller from the document's
+ * font charsets and language tags), defaulting to 'jp' when no hint and no Hangul/Kana is
  * present. For each detected CJK language BOTH the Sans and Serif face are
  * emitted (the renderer may pick either depending on the run's serif-ness). When
  * multiple CJK languages appear (e.g. Hangul + Kana), each contributes its pair.

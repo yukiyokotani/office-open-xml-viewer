@@ -44,8 +44,7 @@ import {
   metafileSymbolCodeToUnicode,
   SYMBOL_CHARSET_SUBSTITUTE_FACE,
 } from '../fonts/metafile-symbol-encoding.js';
-import { officeFaceWebAlias } from '../fonts/font-stack.js';
-import { classifyFontGeneric, cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
+import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '../internal/css-font-family.js';
 // Direct bidi modules, not the bidi index: importing the index from this
 // eagerly loaded player made Rolldown treat single-entry IIFE builds of the
@@ -303,7 +302,8 @@ export function parseWmfFont(params: Uint8Array): WmfFont {
 
 /** CSS generic family from PitchAndFamily (MS-WMF 2.2.2.14: family in bits
  *  4–7, FamilyFont 2.1.1.8; pitch in bits 0–1, PitchFont 2.1.1.24). An
- *  FF_DONTCARE face falls back to the shared name classifier. */
+ *  FF_DONTCARE face with no fixed pitch records no class: the library's
+ *  default generic (sans-serif), whatever its name. */
 function genericFamily(font: WmfFont): string {
   switch (font.pitchAndFamily & 0xf0) {
     case 0x10: return 'serif'; // FF_ROMAN
@@ -314,14 +314,11 @@ function genericFamily(font: WmfFont): string {
     default: break;
   }
   if ((font.pitchAndFamily & 0x3) === 1) return 'monospace'; // FIXED_PITCH
-  const generic = classifyFontGeneric(font.face);
-  return generic === 'mono' ? 'monospace' : generic === 'serif' ? 'serif' : 'sans-serif';
+  return 'sans-serif';
 }
 
 function authoredStack(font: WmfFont, generic: string): string {
   const names = [font.face];
-  const alias = officeFaceWebAlias(font.face);
-  if (alias) names.push(alias);
   const cjk = DOUBLE_BYTE_CODE_PAGES[font.charset]?.cjk;
   if (cjk) names.push(...cjkFallbackChain(cjk, generic === 'serif' ? 'serif' : 'sans'));
   return `${names.map(quoteCssFontFamily).join(', ')}, ${generic}`;
