@@ -1,5 +1,9 @@
 import type { DocSettings } from '../types.js';
 
+/** How a page shows and reserves a header or footer story
+ * (`word-header-footer-displayed-extent`). */
+export type HeaderFooterDisplayedExtentMode = 'whole-story' | 'mode15' | 'pre-mode15';
+
 /**
  * Document-level compatibility profile.
  *
@@ -41,11 +45,15 @@ export interface DocxCompatProfile {
    * @compatRule word-per-column-footnote-bands
    */
   readonly perColumnFootnoteBands: boolean;
-  /** word-header-footer-displayed-extent: a page shows only the header and
-   * footer lines within 40% of its height. Word only: a producer setting
-   * (`__wholeHeaderFooterStories`, the OpenDocument reader) shows them whole.
+  /** word-header-footer-displayed-extent: a page shows only the leading
+   * header and footer lines within a share of its height. Compatibility mode
+   * 15 (and any later mode) shows 40% and reserves the whole story for the
+   * body (`mode15`); an earlier or omitted mode shows 50% and reserves only
+   * the shown lines (`pre-mode15`). Word only: a producer setting
+   * (`__wholeHeaderFooterStories`, the OpenDocument reader) shows and
+   * reserves every story whole (`whole-story`).
    * @compatRule word-header-footer-displayed-extent */
-  readonly headerFooterDisplayedExtent: boolean;
+  readonly headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode;
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -340,7 +348,8 @@ export function buildDocxCompatProfile(
     pageWideFootnoteArea: mode15,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
-    headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories !== true,
+    headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
+      : preMode15 ? 'pre-mode15' : 'mode15',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

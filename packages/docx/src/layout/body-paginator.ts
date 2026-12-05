@@ -6,7 +6,7 @@ import {
 } from './note-overflow-policy.js';
 import { NoteRecoveryProgress, noteSourceAdvanced } from './note-recovery-progress.js';
 import { bodyLayoutPageLimit } from './resource-budgets.js';
-import { DEFAULT_DOCX_COMPAT_PROFILE } from './compat-profile.js';
+import { DEFAULT_DOCX_COMPAT_PROFILE, type HeaderFooterDisplayedExtentMode } from './compat-profile.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type {
   BodyLayoutInput,
@@ -162,6 +162,7 @@ import {
   wordContinuousSectionRestartDisplayNumber,
   wordTrailingEmptyMarkAdmissionAllowancePt,
   headerFooterDisplayedExtentPt,
+  headerFooterReservesDisplayedPart,
 } from './section-compatibility.js';
 import {
   bodyOccurrenceKey,
@@ -1303,7 +1304,7 @@ function* paginateBodyPassSteps(
     if (matching) return observed!;
     if (!reserveSession) throw new Error('Unobserved page reserve requires an open story session');
     const reserve = Object.freeze({
-      ...measurePageHeaderFooterReserve(reserveSession, context),
+      ...measurePageHeaderFooterReserve(reserveSession, context, compat.headerFooterDisplayedExtent),
       observedPage: { owner: owner.sectionOccurrenceId, firstPageOfSection, parityBlank, pageNumber,
         ...(context.firstContentPageIndex === undefined ? {}
           : { firstContentPageIndex: context.firstContentPageIndex }) },
@@ -1406,7 +1407,7 @@ function* paginateBodyPassSteps(
         context.firstPageOfSection, context.firstContentPageIndex, context.pageNumber]);
       reserve = recoveredFreshReserves.get(key);
       if (!reserve) {
-        reserve = measurePageHeaderFooterReserve(session, context);
+        reserve = measurePageHeaderFooterReserve(session, context, compat.headerFooterDisplayedExtent);
         recoveredFreshReserves.set(key, reserve);
       }
     }
@@ -5669,6 +5670,7 @@ function footnoteBandPlan(
 function measurePageHeaderFooterReserve(
   session: BodyLayoutSession,
   context: PageStoryContext,
+  displayedExtentMode: HeaderFooterDisplayedExtentMode,
 ): HeaderFooterReserve {
   const { owner, pageIndex, firstPageOfSection, pageNumber } = context;
   // Vertical stories paint in physical page space; their overflow must not
@@ -5697,8 +5699,14 @@ function measurePageHeaderFooterReserve(
     if (!layoutStory) {
       throw new Error('Header/footer story layout requires a story-capable layout session');
     }
-    // The reserve measures the story exactly as composition lays it out.
-    const { story, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => layoutStory({
+    // The reserve measures the story exactly as composition lays it out. An
+    // earlier or omitted compatibility mode reserves only the part the page
+    // shows (word-header-footer-displayed-extent), cut exactly as
+    // composePageStories cuts it; mode 15 reserves the whole story.
+    const displayedExtentPt = headerFooterReservesDisplayedPart(displayedExtentMode)
+      ? headerFooterDisplayedExtentPt(section.geometry.pageHeight, displayedExtentMode)
+      : Number.POSITIVE_INFINITY;
+    const { story, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -5708,9 +5716,11 @@ function measurePageHeaderFooterReserve(
         id: `story:${kind}:page:${pageIndex}`,
         kind,
         // ECMA-376 §17.10 sets no limit on a header or footer's extent. The
-        // story keeps all of its content even past the page edge, and its
-        // whole extent is the body reserve (§17.6.11), so a story taller than
-        // the body area leaves an empty body interval (reservedBodyInterval).
+        // story keeps all of its content even past the page edge. In
+        // compatibility mode 15 its whole extent is the body reserve
+        // (§17.6.11; an earlier mode reserves only the shown lines, above),
+        // so a story taller than the body area leaves an empty body interval
+        // (reservedBodyInterval).
         // Pagination then places one paragraph line per page at that
         // interval's start. Public specimen docx-095 and its Windows and Mac
         // references show this: the body below the header, or at the top
@@ -5728,7 +5738,7 @@ function measurePageHeaderFooterReserve(
       },
       ...(band ? { bandTranslationPt: band } : {}),
       ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
-    }), kind, section.geometry);
+    }), displayedExtentPt), kind, section.geometry);
     return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt;
   };
   return Object.freeze({
@@ -5747,6 +5757,7 @@ function measurePageHeaderFooterReserve(
 
 function headerFooterReserves(
   pass: BodyPaginationPassResult,
+  displayedExtentMode: HeaderFooterDisplayedExtentMode,
 ): readonly HeaderFooterReserve[] {
   return Object.freeze(pass.layout.pages.map((page, pageIndex) => {
     if (page.parityBlank) return Object.freeze({ top: 0, bottom: 0 });
@@ -5762,7 +5773,7 @@ function headerFooterReserves(
     );
     const context = pass.pageStoryContexts[pageIndex]!;
     return Object.freeze({
-      ...measurePageHeaderFooterReserve(pass.session, context),
+      ...measurePageHeaderFooterReserve(pass.session, context, displayedExtentMode),
       ...(footnoteTopsPt ? { footnoteTopsPt } : {}),
       observedPage: { owner: context.owner.sectionOccurrenceId,
         firstPageOfSection: context.firstPageOfSection,
@@ -5781,7 +5792,7 @@ function composePageStories(
   endnotesByPage: ReadonlyMap<number, readonly NoteLayout[]>,
   pageObjects: BodyLayoutInput['pageObjects'] = undefined,
   backgroundStory: SourceRef | null = null,
-  headerFooterDisplayedExtent = true,
+  headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode = DEFAULT_DOCX_COMPAT_PROFILE.headerFooterDisplayedExtent,
 ): DocumentLayout {
   const storyDiagnostics: LayoutDiagnostic[] = [];
   const pageObjectSources = new Map<number, SourceRef[]>();
@@ -5854,9 +5865,9 @@ function composePageStories(
       if (source === null) return null;
       // As measurePageHeaderFooterReserve, the story is laid out unbounded
       // (§17.10), but the page shows only its lines within the displayed
-      // extent; a footer is placed by those lines.
-      const displayedExtentPt = headerFooterDisplayedExtent
-        ? headerFooterDisplayedExtentPt(geometry.pageHeight) : Number.POSITIVE_INFINITY;
+      // extent of the document's compatibility mode; a footer is placed by
+      // those lines.
+      const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
       const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
@@ -7837,7 +7848,7 @@ export function* paginateBodySteps(
       number,
       ReserveRepaginationCarry
     >(seed, {
-      measure: (pass) => headerFooterReserves(pass),
+      measure: (pass) => headerFooterReserves(pass, (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent),
       // A repagination reads only these facts of the pass before it (besides
       // the measured reserves). Carrying them, rather than the pass, lets that
       // pass's whole layout and pagination session be collected while the next
