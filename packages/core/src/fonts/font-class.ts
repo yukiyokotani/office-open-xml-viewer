@@ -110,13 +110,23 @@ export function cssGenericFamily(generic: FontGenericClass | null | undefined): 
   return generic === 'serif' ? 'serif' : generic === 'mono' ? 'monospace' : 'sans-serif';
 }
 
+/** A charset as its unsigned byte. A string is the transitional WordprocessingML
+ * hex form (`w:charset w:val="80"`); a number is the decimal attribute of
+ * DrawingML (`xsd:byte`, signed: `-128` is 0x80) or SpreadsheetML (unsigned). */
+function charsetByte(charset: number | string | null | undefined): number | null {
+  if (typeof charset === 'string') {
+    const trimmed = charset.trim();
+    return /^[0-9a-fA-F]{1,2}$/.test(trimmed) ? parseInt(trimmed, 16) : null;
+  }
+  if (typeof charset !== 'number' || !Number.isInteger(charset) || charset < -128 || charset > 255) return null;
+  return charset & 0xff;
+}
+
 /** Charset byte values (ECMA-376 §19.2.1.13 / §21.1.2.3.x text font charset,
  * the transitional `w:charset w:val` and SpreadsheetML `charset`):
  * 0x80 JIS, 0x81 Hangul, 0x82 Johab, 0x86 GB-2312, 0x88 Big5. */
 export function cjkLangFromCharset(charset: number | string | null | undefined): CjkLang | null {
-  const value = typeof charset === 'string'
-    ? (/^[0-9a-fA-F]{1,2}$/.test(charset.trim()) ? parseInt(charset.trim(), 16) : NaN)
-    : charset;
+  const value = charsetByte(charset);
   switch (value) {
     case 0x80: return 'jp';
     case 0x81:
@@ -129,8 +139,6 @@ export function cjkLangFromCharset(charset: number | string | null | undefined):
 
 /** True for the Arabic charset (0xB2, IANA windows-1256). */
 export function isArabicCharset(charset: number | string | null | undefined): boolean {
-  const value = typeof charset === 'string'
-    ? (/^[0-9a-fA-F]{1,2}$/.test(charset.trim()) ? parseInt(charset.trim(), 16) : NaN)
-    : charset;
+  const value = charsetByte(charset);
   return value === 0xb2;
 }

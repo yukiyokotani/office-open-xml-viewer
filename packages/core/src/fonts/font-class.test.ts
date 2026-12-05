@@ -76,4 +76,14 @@ describe('font classification from document font data', () => {
     expect(isArabicCharset('B2')).toBe(true);
     expect(isArabicCharset(177)).toBe(false);
   });
+
+  it('reads the signed DrawingML xsd:byte charset as its unsigned byte', () => {
+    expect(cjkLangFromCharset(-128)).toBe('jp');
+    expect(cjkLangFromCharset(-127)).toBe('kr');
+    expect(cjkLangFromCharset(-122)).toBe('sc');
+    expect(cjkLangFromCharset(-120)).toBe('tc');
+    expect(isArabicCharset(-78)).toBe(true);
+    expect(cjkLangFromCharset(256)).toBe(null);
+    expect(cjkLangFromCharset(1.5)).toBe(null);
+  });
 });
