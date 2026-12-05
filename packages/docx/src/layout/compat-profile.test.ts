@@ -22,7 +22,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
-    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories !== true,
+    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
+      : mode === undefined || mode < 15 ? 'pre-mode15' : 'mode15',
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
