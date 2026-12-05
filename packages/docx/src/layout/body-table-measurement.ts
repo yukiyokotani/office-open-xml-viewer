@@ -2800,10 +2800,14 @@ function ownerSegmentAcquisition(
  */
 function measureOwnerSegmentedTable(
   context: BodyTableMeasurementContext,
-  request: BodyTableRequest,
+  incoming: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
   owner: OwnerSegmentedTable,
 ): TableMeasureResult {
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured for a table split
+  // into owner segments, which keeps the ordinary pagination: the page-start
+  // fact does not reach its segments.
+  const { storyNarrowedBodyInterval: _pageStartOnly, ...request } = incoming;
   const { retained, segments, cursor } = owner;
   const segment = ownerSegmentAt(segments, cursor.rowIndex);
   const atSegmentStart = cursor.rowIndex === segment.rowStart

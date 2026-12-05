@@ -885,4 +885,83 @@ describe('headers and footers taller than the body area before compatibility mod
       [['hd', 30], ['l9l10', 40], ['p', 60]],
     ]);
   });
+
+  // A custom model on the 4pt band (five header and five footer lines).
+  const narrowStories = () => {
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    return { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+  };
+  const narrowPages = (over: object, settings?: DocxDocumentModel['settings']) => {
+    const model = {
+      section: { ...section, headerDistance: 26 }, ...narrowStories(),
+      footnotes: [], endnotes: [], fontFamilyClasses: {}, ...(settings ? { settings } : {}), ...over,
+    } as unknown as DocxDocumentModel;
+    return layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+  };
+  const placements = (pages: ReturnType<typeof pagesOf>) => [bodyTops(pages), pages.map((page) => page.layers.body.map((node) =>
+    [node.clipBounds?.heightPt, node.flowBounds.xPt, node.flowBounds.yPt, node.flowBounds.heightPt, node.inkBounds.heightPt]))];
+
+  // Unmeasured beside footnotes, whose area starts at the band end (80pt):
+  // a row that refers to a note keeps the clip there; the next row, on a
+  // page without notes, is placed whole.
+  it('keeps the clip for a row whose footnote is placed below the band', () => {
+    const noted = { ...row(''), cells: [{ ...cell(''), content: [{
+      ...paragraph(''), runs: [textRun('r1'), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+    }] }] };
+    const pages = narrowPages({
+      body: [tableOf([noted, row('r2')]), paragraph('p')],
+      footnotes: [{ id: 'f1', content: [paragraph('note')] }],
+    });
+    expect(pages[0]!.layers.notes).toHaveLength(1);
+    const first = pages[0]!.layers.body[0]!;
+    expect(first.clipBounds?.heightPt).toBeCloseTo(4);
+    expect(first.inkBounds.yPt + first.inkBounds.heightPt).toBeLessThanOrEqual(80 + 1e-6);
+    const second = bodyTables(pages).flat()[1]!;
+    expect([second.clipBounds, second.inkBounds.heightPt]).toEqual([undefined, 10]);
+  });
+
+  // The page start is a fact of the physical page: a one-column section
+  // that a leading nextColumn break starts where the outgoing section's
+  // second column was (x 110) is not in the page's first column.
+  it('keeps the clip in a one-column section that starts in the second column of the page', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const sectionBreak = {
+      type: 'sectionBreak', kind: 'continuous', geom: { ...section, headerDistance: 26 }, columns, ...narrowStories(), titlePage: false,
+    };
+    const pages = narrowPages({
+      body: [sectionBreak, table(), paragraph('p')],
+      section: { ...section, headerDistance: 26, marginLeft: 110, sectionStart: 'nextColumn' },
+    });
+    const tables = bodyTables(pages).flat();
+    expect(tables[0]!.flowBounds.xPt).toBeCloseTo(110);
+    // The first row starts the second column; the rows after it start pages.
+    expect(tables.map((node) => node.clipBounds !== undefined)).toEqual([true, false, false]);
+  });
+
+  // Unmeasured table paths keep the ordinary pagination, here the one mode
+  // 15 has on the same band: a table split into owner segments (a row whose
+  // first cell starts with a page-anchored frame), a floating table and an
+  // upright table of a vertical section.
+  it.each([
+    ['an owner-segmented table', () => {
+      const framed = { ...row(''), cells: [{ ...cell(''), content: [paragraph('fr', frame({ vAnchor: 'page', hAnchor: 'page', y: 30 })), paragraph('x')] }] };
+      return { body: [tableOf([row('r1'), framed]), paragraph('p')] };
+    }],
+    ['a floating table', () => ({
+      body: [{
+        ...(table() as object),
+        tblpPr: {
+          leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
+          horzAnchor: 'text', horzSpecified: true, vertAnchor: 'text', tblpX: 0, tblpY: 0,
+        },
+      }, paragraph('p')],
+    })],
+    ['an upright table of a vertical section', () => ({
+      body: [table(), paragraph('p')], section: { ...section, headerDistance: 26, textDirection: 'tbRl' },
+    })],
+  ] as const)('keeps the ordinary pagination of %s on a story-narrowed band', (_name, over) => {
+    const pages = narrowPages(over());
+    expect(bodyTables(pages).flat().length).toBeGreaterThan(0);
+    expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
+  });
 });

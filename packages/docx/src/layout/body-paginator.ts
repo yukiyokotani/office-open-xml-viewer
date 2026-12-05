@@ -4652,9 +4652,32 @@ function* paginateBodyPassSteps(
         && previousEntry.block.keepNext === true;
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
+      // The page and fragment whose notes keep the page-end clip (below).
+      let notesKeepClipAt: string | undefined;
       while (!complete) {
         const fragmentStartKey = tableFragmentStartKey(cursor);
         const location = acquisitionLocation(state);
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode 15
+        // only): only a fragment that starts a page. Nothing is placed on
+        // the page, the flow is still in the column the page starts in (a
+        // column break or a leading nextColumn section break leaves the page
+        // empty but starts a later column), and the cursor is at the start
+        // of the body interval, which a story narrows. Not on a page that
+        // holds footnotes or for a fragment that admits some (below).
+        const narrowedBandKey = `${state.flow.pageIndex}:${fragmentStartKey}`;
+        const storyNarrowedBodyInterval = compat.storyNarrowedBandRowFirstUnit
+          && state.flow.pageContentEndBlockPt > state.flow.pageContentStartBlockPt
+          && state.footnoteReservePt <= 0
+          && notesKeepClipAt !== narrowedBandKey
+          && !state.flow.pageHasContent
+          && inFirstColumnOfPage(state.flow)
+          && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
+          && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
+            || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)
+          ? Object.freeze({
+              marginExtentPt: sectionContentEndBlockPt(state.flow.section)
+                - sectionContentStartBlockPt(state.flow.section),
+            }) : undefined;
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
           || unwrappedLocation.pageIndex !== location.pageIndex
           || unwrappedLocation.columnIndex !== location.columnIndex) {
@@ -4673,22 +4696,7 @@ function* paginateBodyPassSteps(
             // reserve may not be measured yet in this reserve pass.
             ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
               ? { emptyBodyInterval: true as const }
-              // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode
-              // 15 only): only a fragment that starts a page. Nothing is
-              // placed on the page, the flow is in the page's first column
-              // (a column break or a leading nextColumn section break leaves
-              // the page empty but starts a later column), and the cursor is
-              // at the start of the body interval, which a story narrows.
-              : compat.storyNarrowedBandRowFirstUnit
-                && !state.flow.pageHasContent
-                && inFirstColumnOfPage(state.flow)
-                && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
-                && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
-                || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)
-                ? { storyNarrowedBodyInterval: Object.freeze({
-                    marginExtentPt: sectionContentEndBlockPt(state.flow.section)
-                      - sectionContentStartBlockPt(state.flow.section),
-                  }) } : {}),
+              : storyNarrowedBodyInterval ? { storyNarrowedBodyInterval } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(cursor ? { cursor } : {}),
@@ -4779,6 +4787,15 @@ function* paginateBodyPassSteps(
                 location.availableBounds.widthPt,
                 uprightReferenceIds(acquired),
               );
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
+        // footnotes, whose area starts at the band end: a row painted past
+        // the band would lie over them. A fragment that admits notes is
+        // taken again as the ordinary, clipped one (the same selection, so
+        // the same references).
+        if (storyNarrowedBodyInterval && (notes.ids.length > 0 || notes.reservePt > 0)) {
+          notesKeepClipAt = narrowedBandKey;
+          continue;
+        }
         // `word-vertical-section-upright-block-table`: the box this fragment
         // places counts as page content for the notes admitted below
         // (committedFootnoteContentEndPt), and the tables placed with it
