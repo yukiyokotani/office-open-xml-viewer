@@ -722,4 +722,50 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r1', 76], ['r2', 86]], [['r1', 76], ['r3', 86]], [['p', 76]]]);
     expect(pages.slice(0, 3).map((page) => page.layers.body[0]!.clipBounds)).toEqual([undefined, undefined, undefined]);
   });
+
+  // The rule is measured before mode 15 only: mode 15 and a producer that
+  // shows stories whole keep the clipped pagination of origin/main (each
+  // 10pt row clipped at the 4pt band, its hidden overflow taking a page).
+  it.each([
+    ['compatibilityMode 15', { compatibilityMode: 15 }],
+    ['whole stories (ODT)', { __wholeHeaderFooterStories: true }],
+  ] as const)('keeps clipped rows at a story-narrowed band with %s', (_name, settings) => {
+    const pages = pagesOf({
+      headerLines: 5, footerLines: 5, body: [table(), paragraph('p')], sectionOver: { headerDistance: 26 },
+      settings: settings as DocxDocumentModel['settings'],
+    });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [], [['r2', 76]], [], [['r3', 76]], [], [['p', 76]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeDefined();
+  });
+
+  // Only a fragment that starts its page takes the rule: a table after a
+  // leading column break starts the second column, not the page.
+  it('keeps clipped rows for a table that starts the second column after a column break', () => {
+    const columnBreak = { ...paragraph(''), runs: [{ type: 'break', breakType: 'column' }] } as unknown as BodyElement;
+    const pages = pagesOf({
+      headerLines: 5, footerLines: 5, body: [columnBreak, table(), paragraph('p')],
+      sectionOver: { headerDistance: 26, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
+    });
+    const firstTable = pages.flatMap((page) => page.layers.body).find((node) => node.kind === 'table')!;
+    expect(firstTable.clipBounds).toBeDefined();
+  });
+
+  // The repeated header rows count toward the margin band: a 95pt exact
+  // header row repeated above a 10pt row would exceed the 100pt margin band
+  // (and the 90pt band would never hold it), so the row is placed without
+  // the repeated header, on the page.
+  it('counts repeated header rows toward the margin band', () => {
+    const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
+    const tall = {
+      type: 'table', colWidths: [80], rows: [header, row('a'), row('b')],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const pages = pagesOf({ headerLines: 2, body: [tall, paragraph('p')] });
+    const rows = pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'table' ? node.rows : []));
+    expect(rows.every((placed) => placed.flowBounds.yPt < 140)).toBe(true);
+    // The 95pt header row is placed whole on page 1; the rows after it
+    // follow on page 2 without the repeated header.
+    expect(bodyTops(pages)).toEqual([[['hd', 30]], [['a', 30], ['b', 40], ['p', 50]]]);
+  });
 });

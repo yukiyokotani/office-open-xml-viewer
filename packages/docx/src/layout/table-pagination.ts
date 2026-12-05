@@ -198,7 +198,12 @@ export interface TableFragmentContext {
    * unit taller than the band is placed whole and unclipped, and the fragment
    * charges the flow no more than the band, as a body paragraph line there
    * does (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, takeTableFragment). */
-  readonly narrowedBodyBand?: Readonly<{ marginExtentPt: number }>;
+  readonly narrowedBodyBand?: Readonly<{
+    marginExtentPt: number;
+    /** The row fits the margin band only without its repeated header rows,
+     * so they are not repeated above it (takeTableFragment). */
+    omitsRepeatedHeaders?: true;
+  }>;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -2513,15 +2518,46 @@ export function takeTableFragment(
   if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
   if (context.narrowedBodyBand !== undefined) {
     // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: only a row the page would
-    // hold without the story narrowing takes the policy; a taller row keeps
-    // the ordinary recovery (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
+    // hold without the story narrowing, with the header rows §17.4.49
+    // repeats above it, takes the policy. Any other row keeps the ordinary
+    // pagination and its recovery (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP),
+    // which still progresses.
+    // A row that fits only without its repeated header rows is placed
+    // without them (library choice, as an empty interval places its rows,
+    // #2443): repeating them would put the row past the margin band, and a
+    // band they exhaust would never progress.
     const { narrowedBodyBand, ...ordinary } = context;
-    return takeTableFragmentPasses(source, cursor,
-      paginationRowHeight(source, cursor.rowIndex) <= narrowedBodyBand.marginExtentPt + EPSILON_PT
-        ? Object.freeze({ ...context, oversizedCellPolicy: 'overflow-first-unit' as const })
-        : Object.freeze(ordinary));
+    const fit = narrowedBandRowFit(source, cursor, narrowedBodyBand.marginExtentPt);
+    return takeTableFragmentPasses(source, cursor, fit === 'none'
+      ? Object.freeze(ordinary)
+      : Object.freeze({
+          ...context,
+          oversizedCellPolicy: 'overflow-first-unit' as const,
+          ...(fit === 'row-only' ? { narrowedBodyBand: Object.freeze({ ...narrowedBodyBand, omitsRepeatedHeaders: true as const }) } : {}),
+        }));
   }
   return takeTableFragmentPasses(source, cursor, context);
+}
+
+/** WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT eligibility: whether the cursor
+ * row fits the margin band with the header rows repeated above it (as
+ * takeTableFragmentPass repeats them), alone, or not at all. The header walk
+ * stops once the band is exceeded, so it reads at most the rows that fit. */
+function narrowedBandRowFit(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  marginExtentPt: number,
+): 'with-headers' | 'row-only' | 'none' {
+  const rowHeightPt = paginationRowHeight(source, cursor.rowIndex);
+  if (rowHeightPt > marginExtentPt + EPSILON_PT) return 'none';
+  const headerCount = cursor.rowIndex > 0 ? leadingHeaderCountOf(source.input) : 0;
+  if (cursor.rowIndex < headerCount) return 'with-headers';
+  let heightPt = rowHeightPt;
+  for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
+    heightPt += paginationRowHeight(source, rowIndex);
+    if (heightPt > marginExtentPt + EPSILON_PT) return 'row-only';
+  }
+  return 'with-headers';
 }
 
 /**
@@ -2728,7 +2764,8 @@ function takeTableFragmentPass(
   // the fresh-band prefix tracks are read: one row per fragment must not cost
   // a walk of a table whose rows are all headers.
   const emptyBand = context.emptyBodyBand === true;
-  const headerCount = emptyBand ? 0 : leadingHeaderCountOf(source.input);
+  const headerCount = emptyBand || context.narrowedBodyBand?.omitsRepeatedHeaders === true
+    ? 0 : leadingHeaderCountOf(source.input);
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
   const freshSpacedAdmissionTracks = spacedAdmissionTracks && !emptyBand
     ? tablePrefixTracks(source.input, context.services) : null;

@@ -78,6 +78,7 @@ import {
   beginSection,
   createPageFlowState,
   followingColumnIndex,
+  inFirstColumnOfRegion,
   placeFlowNode,
   type PageFlowState,
   UnsupportedPageFlowTransitionError,
@@ -4672,9 +4673,14 @@ function* paginateBodyPassSteps(
             // reserve may not be measured yet in this reserve pass.
             ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
               ? { emptyBodyInterval: true as const }
-              // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: only a fragment that
-              // starts a page (its band is the whole narrowed interval).
-              : !state.flow.pageHasContent
+              // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode
+              // 15 only): only a fragment that starts a page, in its first
+              // column at the page's body start (its band is the whole
+              // narrowed interval).
+              : compat.storyNarrowedBandRowFirstUnit
+                && !state.flow.pageHasContent
+                && inFirstColumnOfRegion(state.flow)
+                && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
                 && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
                 || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)
                 ? { storyNarrowedBodyInterval: Object.freeze({

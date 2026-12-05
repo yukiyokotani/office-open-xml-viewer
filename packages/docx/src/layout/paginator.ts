@@ -127,6 +127,12 @@ function columnPopulationOrder(
   return section.sectionBidi ? [...columnSubset].reverse() : [...columnSubset];
 }
 
+/** Whether the flow is in the first column of its page region in population
+ * order (the last authored column of a bidi section). */
+export function inFirstColumnOfRegion(state: PageFlowState): boolean {
+  return columnPopulationOrder(state.section, state.columnSubset)[0] === state.columnIndex;
+}
+
 export function followingColumnIndex(state: PageFlowState): number | undefined {
   const populationOrder = columnPopulationOrder(state.section, state.columnSubset);
   const currentOrdinal = populationOrder.indexOf(state.columnIndex);
