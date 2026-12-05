@@ -123,6 +123,12 @@ export interface BodyTableAcquisitionInput {
   /** The current page's reserved body interval has zero extent: a header or
    * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly emptyBodyInterval?: true;
+  /** The fragment starts a page, in its first column, whose reserved body
+   * interval is positive but narrower than the margins give, because a
+   * header or footer story extends past its margin
+   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). `clipped`: the fragment keeps
+   * the ordinary page-end clip there (its footnotes lie below the band). */
+  readonly storyNarrowedPageStart?: 'whole-row' | 'clipped';
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
@@ -196,6 +202,9 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
+  /** The fragment is a whole row placed past a story-narrowed band: the
+   * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  readonly endsPhysicalPage?: true;
   readonly nextCursor?: BodyTableContinuationCursor | null;
   readonly flowRegistryDelta?: BodyFlowRegistryDeltaPt;
   /** Host-flow extent below the cursor occupied by a zero-advance owner,
