@@ -201,7 +201,7 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     // The whole title is one CJK segment → drawn with the eastAsia family.
     expect(headFamily(title!.font)).toBe('ＭＳ ゴシック');
     // …and that family resolves to a SANS tail (fontTable 'swiss').
-    expect(title!.font.endsWith('sans-serif')).toBe(true);
+    expect(title!.font).toContain(', sans-serif');
   });
 
   it('draws the auto-number "1" with the ascii (Times / serif) face, not sans', async () => {
@@ -211,8 +211,8 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     // The marker is a Latin digit → ascii axis → Times (serif), NOT the old
     // hardcoded "sans-serif".
     expect(headFamily(marker!.font)).toBe('Times New Roman');
-    expect(marker!.font.endsWith('serif')).toBe(true); // serif tail
-    expect(marker!.font.endsWith('sans-serif')).toBe(false); // NOT the old sans hardcode
+    expect(marker!.font).toMatch(/, serif(,|$)/); // serif tail
+    expect(marker!.font).not.toContain('sans-serif'); // NOT the old sans hardcode
   });
 
   it('keeps the title and marker on DIFFERENT faces (the bug was the inverse)', async () => {

@@ -604,6 +604,7 @@ function buildLayoutSourceModelAdapter(
   const fonts = {
     familyClasses: { ...(privateDocument.fontFamilyClasses ?? {}) },
     familyPitches: { ...(privateDocument.fontFamilyPitches ?? {}) },
+    familyPanoses: { ...((privateDocument as { fontFamilyPanoses?: Record<string, string> }).fontFamilyPanoses ?? {}) },
     majorFamily: privateDocument.majorFont ?? null,
     minorFamily: privateDocument.minorFont ?? null,
     embeddedFonts: [...(privateDocument.embeddedFonts ?? [])],

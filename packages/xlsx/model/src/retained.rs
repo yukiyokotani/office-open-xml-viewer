@@ -219,6 +219,7 @@ retained_struct!(Font {
     name,
     scheme,
     charset,
+    family,
     underline_style,
     vert_align
 });

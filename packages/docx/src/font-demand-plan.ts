@@ -1,7 +1,8 @@
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { fontTableFact } from './line-breaker/font-routes.js';
+import { ScriptPreloadAccumulator, cjkPaintFaceNames, containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
+  cjkLangFromCharset,
   cjkLangFromLanguage,
   scriptPreloadNamesForText,
   substituteEntryCoversText,
@@ -94,13 +95,28 @@ export interface DocxFontDemandCandidates {
  * Eagerly fetching multi-MB CJK families for a document with no CJK glyphs
  * would block first paint for nothing, so script fallbacks follow the text.
  */
+/** The CJK text a routed chain head paints: the Japanese, Chinese and
+ * Korean heads all hold Han and Kana, but only the Korean face holds Hangul,
+ * so Hangul keeps its script demand (the Korean face, later in every chain). */
+const ROUTED_CJK_HEAD_TEXT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+
 export function docxFontDemandCandidates(
   doc: DocxDocumentModel,
   substitutions: readonly FontSubstitution[],
   fallback?: CjkLang,
 ): DocxFontDemandCandidates {
-  const cjkLang =
-    classifyCjkFont(doc.majorFont) ?? classifyCjkFont(doc.minorFont) ?? fallback ?? null;
+  // The theme faces' fontTable charsets (§17.8.3.2), else the caller's
+  // fallback; never a face name.
+  const charsets = (doc as { fontFamilyCharsets?: Record<string, string> }).fontFamilyCharsets ?? {};
+  // One fontTable lookup per family spelling.
+  const charsetLangs = new Map<string, CjkLang | null>();
+  const charsetLang = (family: string | undefined) => {
+    if (!family) return null;
+    let lang = charsetLangs.get(family);
+    if (lang === undefined) charsetLangs.set(family, lang = cjkLangFromCharset(fontTableFact(charsets, family)));
+    return lang;
+  };
+  const cjkLang = charsetLang(doc.majorFont) ?? charsetLang(doc.minorFont) ?? fallback ?? null;
   const scripts = new ScriptPreloadAccumulator(cjkLang);
   const languageNames = new Set<string>();
   const authored = new Map<string, string>();
@@ -132,17 +148,42 @@ export function docxFontDemandCandidates(
     for (const script of scopedScripts.get(fontFamilyKey(name)) ?? []) prove(fontFamilyKey(name), script);
   }
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
+    // The usage's effective CJK route is resolved first, in the paint
+    // stack's precedence (line-breaker/font-routes.ts): a face's fontTable
+    // charset (§17.8.3.2), else the run's East Asian language, and only
+    // then the generic script demand with the document hint.
+    let routed = false;
     for (const family of usage.fontFamilies) {
       const name = family?.trim();
       if (!name) continue;
       addAuthored(name);
+      // A face whose fontTable charset (§17.8.3.2) names a CJK language
+      // leads its stack's CJK chain with that language for every text
+      // (line-breaker/font-routes.ts sansTail/serifTail): preload the faces
+      // that chain paints this text with (core cjkPaintFaceNames).
+      for (const face of cjkPaintFaceNames(charsetLang(name), usage.text)) {
+        languageNames.add(face);
+        routed = true;
+      }
       const key = familyKey(name);
       for (const script of scopedScripts.get(key) ?? []) {
         if (!proven.get(key)?.has(script) && substituteEntryCoversText({ script }, usage.text, 'any')) prove(key, script);
       }
     }
     const region = cjkLangFromLanguage(usage.eastAsiaLanguage);
-    if (region) {
+    // Text without Han takes no document CJK fallback and no language list
+    // (layout/text.ts resolve): its stack leads with the Japanese chain
+    // (font-routes.ts sansTail/serifTail), whatever its Kana or Hangul, so
+    // preload that chain's head too. The script demand below still fetches
+    // the face that holds its glyphs (Hangul → Korean).
+    if (!routed && !containsHanScript(usage.text)) {
+      for (const face of cjkPaintFaceNames('jp', usage.text)) languageNames.add(face);
+    }
+    if (routed) {
+      // The route's chain head paints the Han and Kana; the rest, Hangul
+      // included, takes the generic demand.
+      scripts.addText([usage.text.replace(ROUTED_CJK_HEAD_TEXT_RE, '')]);
+    } else if (region) {
       for (const name of scriptPreloadNamesForText([usage.text], region, true)) languageNames.add(name);
     } else {
       scripts.addText([usage.text]);
@@ -154,7 +195,8 @@ export function docxFontDemandCandidates(
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
   return {
     authored: [...authored.values()],
-    fallback: [...new Set([...scripts.names(), ...languageNames])],
+    // Routed faces precede the generic script demand.
+    fallback: [...new Set([...languageNames, ...scripts.names()])],
     substituteScripts: Object.freeze(Object.fromEntries([...authored.keys()].map((key) =>
       [key, Object.freeze([...(proven.get(key) ?? [])].sort())]))),
   };

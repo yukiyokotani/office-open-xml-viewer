@@ -18,5 +18,8 @@ export function measureHostLayoutFont(
     font.bold ? 700 : 400,
     font.italic ? 'italic' : 'normal',
     context,
+    undefined,
+    undefined,
+    { family: font.fontFamily, charset: font.charset },
   );
 }

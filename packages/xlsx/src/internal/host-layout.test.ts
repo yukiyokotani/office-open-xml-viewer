@@ -15,6 +15,9 @@ describe('decodeHostLayoutRequest', () => {
   it('admits null and an exact font tuple', () => {
     expect(decodeHostLayoutRequest(encode(null))).toBeNull();
     expect(decodeHostLayoutRequest(encode(font))).toEqual(font);
+    // The face's ST_FontFamily and charset travel with it when recorded.
+    expect(decodeHostLayoutRequest(encode({ ...font, fontFamily: 3, charset: 134 })))
+      .toEqual({ ...font, fontFamily: 3, charset: 134 });
   });
 
   it('enforces the 4 KiB request budget at its boundary', () => {
@@ -36,6 +39,8 @@ describe('decodeHostLayoutRequest', () => {
     expect(() => decodeHostLayoutRequest(encode({ ...font, extra: 1 }))).toThrow(TypeError);
     expect(() => decodeHostLayoutRequest(encode({ ...font, sizePt: 0 }))).toThrow(TypeError);
     expect(() => decodeHostLayoutRequest(encode({ ...font, family: '' }))).toThrow(TypeError);
+    expect(() => decodeHostLayoutRequest(encode({ ...font, fontFamily: 256 }))).toThrow(TypeError);
+    expect(() => decodeHostLayoutRequest(encode({ ...font, charset: -1 }))).toThrow(TypeError);
   });
 });
 

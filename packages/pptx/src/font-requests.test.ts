@@ -294,6 +294,19 @@ describe('PptxFontPreloadAccumulator', () => {
 });
 
 
+it('preloads the CJK face a slot charset leads the paint stack with, for Kana too', () => {
+  // ea charset -122 (0x86, GB2312) puts the SC chain first in the run's
+  // stack, so SC paints this Kana-only run and must be fetched.
+  const slide = { elements: [{ type: 'shape', textBody: { paragraphs: [{ runs: [{
+    type: 'text', text: 'かな', fontFamilyEa: 'Example EA',
+    characterChildAttributes: { ea: { typeface: 'Example EA', charset: '-122' } },
+  }] }] } }] } as unknown as Slide;
+  const fonts = new PptxFontPreloadAccumulator('Calibri', 'Calibri', undefined, undefined, 'jp');
+  fonts.addSlide(slide);
+  // The run's route alone: no generic Kana demand for JP ahead of it.
+  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC']);
+});
+
 it('keeps the union of stable per-slide preferences during progressive preflight', () => {
   const slideWith = (text: string) => ({ elements: [{ type: 'shape', textBody: {
     paragraphs: [{ runs: [{ type: 'text', text }] }],

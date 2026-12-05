@@ -159,7 +159,12 @@ describe('WMF text: Font object and DC state records', () => {
   });
 
   it('takes the generic family from PitchAndFamily and keeps the authored face first', () => {
-    const cases: Array<[number, string]> = [[0x10, 'serif'], [0x20, 'sans-serif'], [0x30, 'monospace'], [0x40, 'cursive'], [0x50, 'fantasy'], [0x01, 'monospace']];
+    const cases: Array<[number, string]> = [
+      [0x10, 'serif'], [0x20, 'sans-serif'], [0x30, 'monospace'], [0x01, 'monospace'],
+      // Variable-pitch modern says nothing about serifs; script and decorative
+      // take the default generic, as in every format (core font-class.ts).
+      [0x32, 'sans-serif'], [0x40, 'sans-serif'], [0x50, 'sans-serif'], [0x41, 'monospace'],
+    ];
     for (const [pitchAndFamily, generic] of cases) {
       const run = play(picture(font({ pitchAndFamily, weight: 700, italic: true }), extText(0, 50, ascii('A'))));
       expect(run.texts()[0].font).toBe(`italic 700 20px "Test Face", ${generic}`);
@@ -167,7 +172,10 @@ describe('WMF text: Font object and DC state records', () => {
     // Office faces with a different-family web substitute keep it as the next entry.
     const calibri = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))));
     expect(calibri.texts()[0].font).toBe('400 20px "Calibri", "Carlito", sans-serif');
-    // The document's served faces paint through its private families.
+    // An FF_DONTCARE face takes the default generic whatever its name.
+    const unclassified = play(picture(font({ face: 'Times New Roman', pitchAndFamily: 0 }), extText(0, 50, ascii('A'))));
+    expect(unclassified.texts()[0].font).toBe('400 20px "Times New Roman", sans-serif');
+    // The document's served faces paint through their private families.
     const served = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))),
       [], new Map([['carlito', 'ooxml-font-source-1-0']]));
     expect(served.texts()[0].font).toBe('400 20px "Calibri", "ooxml-font-source-1-0", "Carlito", sans-serif');

@@ -62,7 +62,8 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     expect(paintedFonts('MacIntel', 'en-US')).toEqual(windows);
     expect(windows.get('cell0')).toMatch(/^700 15px "Calibri", /);
     expect(windows.get('cell1')).toMatch(/^italic 15px "Arial", /);
-    expect(windows.get('cell3')).toMatch(/^15px "Calibri", /);
+    // A font naming no face takes the generic chain, not a library-chosen face.
+    expect(windows.get('cell3')).toMatch(/^15px "Noto Sans", /);
   });
 
   it('keeps authored families when the theme has no Jpan entry', () => {

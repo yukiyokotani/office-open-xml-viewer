@@ -5,8 +5,8 @@
  * `font-source-load.ts`.
  */
 import {
-  classifyCjkFont,
   cjkFallbackForText,
+  cjkLangFromCharset,
   findReferenceFontMetrics,
   type CjkLang,
   type OfficeFontFallbackRequest,
@@ -30,43 +30,52 @@ export function* xlsxTextRuns(wb: ParsedWorkbook | undefined): Generator<string>
   }
 }
 
-/** The same workbook hint is used for font demand and ambiguous cell fallback. */
+/** The same workbook hint is used for font demand and ambiguous cell fallback:
+ * the first style font whose recorded `<charset>` is a CJK one (never its
+ * name), else the caller's fallback, refined by the text's scripts. */
 export function xlsxCjkFallback(wb: ParsedWorkbook | undefined, fallback: CjkLang): CjkLang {
   for (const font of wb?.styles?.fonts ?? []) {
-    const region = classifyCjkFont(font.name);
+    const region = cjkLangFromCharset(font.charset);
     if (region) return cjkFallbackForText(xlsxTextRuns(wb), region);
   }
   return cjkFallbackForText(xlsxTextRuns(wb), fallback);
 }
 
-/** Exact Calibri style slots in the workbook style and shared-string tables.
- * An omitted font name uses the workbook default Calibri chain; unrelated
- * authored families never borrow Carlito merely through a CSS fallback tail.
- * Styles are prepared before a sheet is pulled so Normal-font MDW and viewer
- * geometry cannot be captured against a different fallback resource. This can
- * prepare an unused style slot, bounded by the four supported tuples. */
+/** The exact face tuples of the workbook style and shared-string tables: every
+ * named face the reference catalogue describes in that style, by the same rule
+ * as shape runs and the default font (no face is singled out). A style font
+ * naming no face requests the workbook default font in its style. Styles are prepared
+ * before a sheet is pulled so Normal-font MDW and viewer geometry cannot be
+ * captured against a different fallback resource. This can prepare an unused
+ * style slot; the loader bounds the number of probed sources. */
 export function xlsxOfficeFontRequests(wb: ParsedWorkbook | undefined): OfficeFontFallbackRequest[] {
   const found = new Map<string, OfficeFontFallbackRequest>();
+  // A style font naming no face paints with the workbook default font,
+  // `<fonts>[0]` (renderer cachedThemeCellFont).
+  const defaultFamily = wb?.styles?.fonts?.[0]?.name?.trim() || undefined;
   const add = (name: string | null | undefined, bold: boolean, italic: boolean) => {
-    if ((name?.trim().toLowerCase() || 'calibri') !== 'calibri') return;
+    const family = name?.trim() || defaultFamily;
+    if (!family) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' : 'normal';
-    found.set(`${weight}:${style}`, { family: 'Calibri', weight, style });
+    if (findReferenceFontMetrics(family, { weight, style }).length === 0) return;
+    const request = { family, weight, style } as const;
+    found.set(officeRequestKey(request), request);
   };
   for (const font of wb?.styles?.fonts ?? []) add(font.name, font.bold, font.italic);
   for (const shared of wb?.sharedStrings ?? []) {
     for (const run of shared.runs ?? []) {
-      if (run.font) add(run.font.name, run.font.bold, run.font.italic);
+      // A run font naming no face keeps its cell's face, charged above.
+      if (run.font?.name?.trim()) add(run.font.name, run.font.bold, run.font.italic);
     }
   }
   return [...found.values()];
 }
 
 /** Inline strings and DrawingML shapes are worksheet-local and absent from the
- * bootstrap shared-string table. Shape preflight covers every shape text run
- * whose single named face has a catalogued exact style, because each run's
- * face contributes to Excel's shape line box; cell requests remain
- * Calibri-only. The loader bounds the number of probed sources. */
+ * bootstrap shared-string table. Every cell run and shape text run whose named
+ * face has a catalogued exact style is preflighted, because each run's face
+ * contributes to the line box. The loader bounds the number of probed sources. */
 export function xlsxWorksheetOfficeFontRequests(ws: Worksheet): OfficeFontFallbackRequest[] {
   const found = new Map<string, OfficeFontFallbackRequest>();
   // Column MDW uses the workbook default font, `<fonts>[0]`. Preflight that
@@ -83,10 +92,12 @@ export function xlsxWorksheetOfficeFontRequests(ws: Worksheet): OfficeFontFallba
     if (cell.value.type !== 'text') continue;
     for (const run of cell.value.runs ?? []) {
       const font = run.font;
-      if (!font || (font.name?.trim().toLowerCase() || 'calibri') !== 'calibri') continue;
+      const family = font?.name?.trim();
+      if (!font || !family) continue;
       const weight = font.bold ? 700 : 400;
       const style = font.italic ? 'italic' : 'normal';
-      const request = { family: 'Calibri', weight, style } as const;
+      if (findReferenceFontMetrics(family, { weight, style }).length === 0) continue;
+      const request = { family, weight, style } as const;
       found.set(officeRequestKey(request), request);
     }
   }

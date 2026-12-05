@@ -256,6 +256,14 @@ pub struct Worksheet {
     pub default_font_bold: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_font_italic: Option<bool>,
+    /// `<fonts>[0]` `<family val>` (ST_FontFamily, §18.18.94) and
+    /// `<charset val>`. The host measures MDW with the same generic class and
+    /// script fallback that cells painted in this font use, so an unavailable
+    /// face sizes its columns with the face that actually paints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_font_family_class: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_font_charset: Option<u8>,
     /// Point size of the Normal cell style's font (`builtinId="0"`, else
     /// `<cellStyleXfs>[0]`): the automatic row-height baseline. A cell font
     /// whose line box exceeds it may grow a row without `row@ht`.
@@ -330,6 +338,8 @@ impl Worksheet {
             default_font_size: None,
             default_font_bold: None,
             default_font_italic: None,
+            default_font_family_class: None,
+            default_font_charset: None,
             normal_font_size: None,
             theme_japanese_major_font: None,
             theme_japanese_minor_font: None,
@@ -1956,6 +1966,13 @@ pub struct RunFont {
     /// ECMA-376 §18.4.13 ST_UnderlineValues — see Font.underline_style.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underline_style: Option<String>,
+    /// `<rPr><charset val>` (§18.4.1) and `<family val>` (§18.8.18,
+    /// ST_FontFamily §18.18.94): the records of the run's face, as on a
+    /// style font.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charset: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<u8>,
     /// ECMA-376 §18.4.6 ST_VerticalAlignRun — "superscript" | "subscript" |
     /// "baseline". Absent leaves the run on the baseline.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2107,6 +2124,11 @@ pub struct Font {
     /// not by itself authorize a script substitution.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charset: Option<u8>,
+    /// ECMA-376 §18.8.18 `<family val>` (ST_FontFamily §18.18.94: 1 Roman,
+    /// 2 Swiss, 3 Modern, 4 Script, 5 Decorative), the font's recorded
+    /// generic class. The renderer reads it instead of the face name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<u8>,
     /// ECMA-376 §18.4.13 ST_UnderlineValues. Only emitted when not the default
     /// "single" — values: "double", "singleAccounting", "doubleAccounting".
     /// "none" sets `underline = false` and leaves this field absent.

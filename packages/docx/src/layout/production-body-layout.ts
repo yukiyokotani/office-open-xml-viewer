@@ -227,6 +227,8 @@ export function createProductionBodyLayoutRuntime(
   const documentFontFamilyClasses = fontClassesWithPitches(
     source.fonts.familyClasses,
     source.fonts.familyPitches,
+    source.fontFamilyCharsets,
+    source.fonts.familyPanoses,
   );
   const concreteBodyKernelContext = Object.freeze({
     source, measureContext, resolvedLocalFonts, documentFontFamilyClasses,

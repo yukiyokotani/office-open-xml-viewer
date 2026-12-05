@@ -47,7 +47,7 @@ import {
 } from './layout.js';
 import { elideToWidth } from './text-elide.js';
 import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
-import { chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
+import { chartFallbackFontStack, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
 import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content.js';
@@ -686,12 +686,13 @@ function meshMaterialFactor(
 }
 
 // Library policy: when neither the element nor the theme supplies a face, the
-// 3-D renderer falls back to Arial. ECMA-376 defines no last-resort face; it is
-// left to the consumer. An unresolved theme reference (`+mn-*` / `+mj-*` with no
-// theme threaded into the chart) takes the same fallback.
+// 3-D renderer draws with the chart fallback stack (shared/fonts.ts). ECMA-376
+// defines no last-resort face; it is left to the consumer. An unresolved theme
+// reference (`+mn-*` / `+mj-*` with no theme threaded into the chart) takes the
+// same fallback, which a named face keeps after it.
 const fontFamily = (face: string | null | undefined, chart?: ChartModel): string => {
-  const safe = face && !face.startsWith('+') ? face.replace(/["\\]/g, '') : 'Arial';
-  return chartFaceList(safe, chart);
+  if (!face || face.startsWith('+')) return chartFallbackFontStack(chart);
+  return `${chartFaceList(face.replace(/["\\]/g, ''), chart)}, ${chartFallbackFontStack(chart)}`;
 };
 
 /** Resolve an element face, including a DrawingML theme font reference

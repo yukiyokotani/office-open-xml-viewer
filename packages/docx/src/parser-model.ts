@@ -350,6 +350,8 @@ export function producerDocumentSettings(doc: DocxDocumentModel): ProducerDocume
 
 export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyCharsets?: Record<string, string>;
+  /** §17.8.3.13 `<w:panose1>` per font-table name (20 hex digits). */
+  fontFamilyPanoses?: Record<string, string>;
   __pageObjects?: PageObjectStoryWire[];
   readonly diagnostics?: readonly ParseDiagnosticWire[];
   readonly __pageLayoutSettings?: Readonly<{

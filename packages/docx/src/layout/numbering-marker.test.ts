@@ -63,8 +63,9 @@ function textService(advancePt: number): TextLayoutService {
 }
 
 describe('resolveNumberingMarkerGeometry', () => {
-  // Deliberately synthetic advances: the service's Arial substitute has a
-  // 0.3125em space, distinct from both Courier and any fitted Arial fraction.
+  // Deliberately synthetic advances: a resolvable Arial route has a 0.3125em
+  // space, so any suffix measured in a face other than the marker's own
+  // (0.625em) would show.
   const suffixService = createTextLayoutService({
     fonts: createFontResolver([
       { requestedFamily: 'Arial', resolvedFamily: 'Suffix Sans', source: 'substitute' },
@@ -228,25 +229,22 @@ describe('resolveNumberingMarkerGeometry', () => {
     expect(converted.requests).toEqual([{ text: '•', ascii: 'Symbol', cs: 'Times New Roman' }]);
   });
 
-  it.each([
-    [undefined, 3.75], [14, 3.75], [15, 3.75],
-    [11, 7.5], [12, 7.5], [13, 7.5],
-  ])('uses the suffix font advance at marker size in mode %s', (compatibilityMode, suffixPt) => {
-    const input = { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0,
-      tabStops: [], defaultTabPt: 36, compat: compatProfile({ compatibilityMode }), baseRtl: false };
-    const geometry = resolveNumberingMarkerGeometry(
-      { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'space', indentLeft: 0, tab: 36 },
-      { fontSizePt: 12, fonts: { ascii: 'Courier New', eastAsia: 'Courier New', complexScript: 'Courier New' },
-        weight: 400, style: 'normal', complexScript: false },
-      input, suffixService,
-    );
-    expect(geometry.markerWidthPt).toBe(15);
-    expect(geometry.bodyOffsetPt - geometry.markerWidthPt).toBe(suffixPt);
-  });
+  it.each([undefined, 11, 12, 13, 14, 15])(
+    'measures the space suffix in the marker\'s own font in mode %s', (compatibilityMode) => {
+      // §17.9.28: one U+0020 in the marker's resolved font at the marker
+      // size; no compatibility mode substitutes another face.
+      const input = { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0,
+        tabStops: [], defaultTabPt: 36, compat: compatProfile({ compatibilityMode }), baseRtl: false };
+      const geometry = resolveNumberingMarkerGeometry(
+        { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'space', indentLeft: 0, tab: 36 },
+        { fontSizePt: 12, fonts: { ascii: 'Courier New', eastAsia: 'Courier New', complexScript: 'Courier New' },
+          weight: 400, style: 'normal', complexScript: false },
+        input, suffixService,
+      );
+      expect(geometry.markerWidthPt).toBe(15);
+      expect(geometry.bodyOffsetPt - geometry.markerWidthPt).toBe(7.5);
+    });
 
-  // WORD_NUMBERING_SPACE_SUFFIX_ARIAL is measured for regular Latin / East
-  // Asian markers in left-to-right paragraphs only: every other class keeps
-  // the previous space in the marker's own face (7.5pt here) byte-identically.
   it.each([
     ['a right-to-left paragraph', { baseRtl: true }, {}, {}],
     ['an unknown paragraph direction', { baseRtl: undefined }, {}, {}],
@@ -255,7 +253,7 @@ describe('resolveNumberingMarkerGeometry', () => {
     ['a complex-script marker', {}, { complexScript: true }, {}],
     ['a Private Use Area symbol marker', {}, {}, { text: '\uF0B7', fontFamily: 'Symbol' }],
     ['a remapped symbol-font marker', {}, {}, { text: '\u00B7', fontFamily: 'Symbol' }],
-  ])('keeps the marker-face space for %s (unmeasured)', (_label, inputPatch, markerPatch, numberingPatch) => {
+  ])('keeps the marker-face space for %s', (_label, inputPatch, markerPatch, numberingPatch) => {
     const geometry = resolveNumberingMarkerGeometry(
       { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'space', indentLeft: 0, tab: 36, ...numberingPatch },
       { fontSizePt: 12, fonts: { ascii: 'Courier New', eastAsia: 'Courier New', complexScript: 'Courier New' },
@@ -268,8 +266,8 @@ describe('resolveNumberingMarkerGeometry', () => {
   });
 
   it.each([
-    [15, false, 18, 3.75],
-    [15, false, 24, 3.75],
+    [15, false, 18, 7.5],
+    [15, false, 24, 7.5],
     [12, false, 18, 7.5],
     [15, true, 18, 7.5],
     [12, true, 18, 7.5],
@@ -279,8 +277,7 @@ describe('resolveNumberingMarkerGeometry', () => {
       const ctx = canvas.getContext('2d')!;
       const measure = ctx.measureText.bind(ctx);
       ctx.measureText = (text) => ({ ...measure(text), width: [...text].length
-        * parseFloat(/([\d.]+)px/.exec(ctx.font)![1]!)
-        * (ctx.font.includes('"Arial"') ? 0.3125 : 0.625) });
+        * parseFloat(/([\d.]+)px/.exec(ctx.font)![1]!) * 0.625 });
       const model = {
         section: { pageWidth: 400, pageHeight: 400, marginTop: 0, marginRight: 0,
           marginBottom: 0, marginLeft: 0, headerDistance: 0, footerDistance: 0 },

@@ -4,7 +4,6 @@ import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core
 import {
   arabicFallbackFamilies,
   containsArabicFallbackText,
-  officeFaceWebAlias,
   quoteCssFontFamilies as quoteAll,
 } from '@silurus/ooxml-core/internal/font-stack';
 import { FONT_TRACKING_SENTINEL, FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
@@ -26,7 +25,7 @@ import {
 } from '@silurus/ooxml-core/internal/part-failures';
 import type { PptxPartFailure } from './part-failures.js';
 import { normalizeLocalFontMetricFamily } from '@silurus/ooxml-core';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type {
   Slide,
   SlideElement,
@@ -110,9 +109,11 @@ import {
   clampCanvasSize,
   MAX_CANVAS_DIMENSION,
   MAX_CANVAS_AREA,
-  classifyCjkFont,
-  classifyFontGeneric,
   cjkFallbackChain,
+  cjkLangFromCharset,
+  cssGenericFamily,
+  genericClassFromFontData,
+  isArabicCharset,
   NON_CJK_SANS_FALLBACKS,
   NON_CJK_SERIF_FALLBACKS,
   isCjkBreakChar,
@@ -220,9 +221,12 @@ import {
 import { drawEaVertRun } from './vertical-text.js';
 import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
-  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, eastAsianDefaultFaces,
+  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, emptyEastAsianSlotCjkLang,
   isEastAsianSlotSymbol,
 } from './east-asian-default.js';
+import {
+  parseFontDataByte, runTextFontData, type PptxFontSlot, type PptxTextFontData,
+} from './run-font-data.js';
 import {
   breakDrawingMlText,
   measureDrawingMlAdvance,
@@ -1264,30 +1268,13 @@ const CSS_GENERIC_FAMILIES = new Set([
   'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
 ]);
 
-/** Infer a CSS generic fallback from a named font so missing fonts degrade
- *  consistently. Delegates the serif/sans/mono decision to the shared core
- *  classifier (single source of truth); maps it to the CSS generic keyword. */
-function genericFallback(family: string): string {
-  const g = classifyFontGeneric(family);
-  return g === 'mono' ? 'monospace' : g === 'serif' ? 'serif' : 'sans-serif';
-}
+export { runTextFontData, type PptxTextFontData } from './run-font-data.js';
 
-/**
- * True when `family` names an Arabic-script face. Its Arabic runs place the
- * script fallbacks before CJK and other script tails.
- *
- * These fallback faces (esp. Noto Naskh Arabic) also carry serif-style *Latin*
- * glyphs, so appending them to every font stack made Latin text in an
- * uninstalled Latin/CJK face fall
- * into the serif Naskh face instead of degrading to the sans-serif generic.
- * Gating on actual Arabic text lets Latin/CJK runs degrade to their generic.
- */
-function isArabicScriptFace(family: string): boolean {
-  // Faces we explicitly substitute to a Noto Arabic web font are Arabic-script.
-  if (officeFaceWebAlias(family)?.includes('Arabic')) return true;
-  const l = family.toLowerCase();
-  // Common Arabic-script family-name markers (Latin transliterations + Arabic).
-  return /arabic|naskh|kufi|nastaliq|amiri|scheherazade|lateef|aldhabi|urdu|farsi|العرب|[؀-ۿ]/.test(l);
+/** CSS generic for a face from its recorded data (core font-class.ts). */
+function genericFallback(data: PptxTextFontData | undefined): string {
+  return cssGenericFamily(genericClassFromFontData(data
+    ? { pitchFamily: parseFontDataByte(data.pitchFamily), panose: data.panose }
+    : undefined));
 }
 
 /** Lower-cased authored family → the family a font source served for it
@@ -1333,8 +1320,9 @@ export function cssFontStack(
   fallback?: CjkLang,
   text = '',
   substitutions?: LoadedFontSubstitutions,
+  fontData?: PptxTextFontData,
 ): string {
-  const generic = genericFallback(authoredFamily);
+  const generic = genericFallback(fontData);
   const arabicText = containsArabicFallbackText(text);
   // A family a font source served for the authored family (Calibri → Carlito,
   // a native Noto CJK name → its distribution name, …) enters the stack only
@@ -1344,26 +1332,34 @@ export function cssFontStack(
   // substitute-script.ts) join only a run that contains their script: a CSS
   // stack cannot split a run.
   const sub = loadedSubstitute(authoredFamily, text, substitutions);
-  const subPart = sub ? `${quoteCssFontFamily(sub)}, ` : '';
-  // Arabic faces lead with script fallbacks only for Arabic runs.
-  const arabicFamilies = arabicFallbackFamilies(generic === 'serif');
-  const arabicPart = arabicText ? `${quoteAll(arabicFamilies)}, ` : '';
-  if (isArabicScriptFace(authoredFamily) && arabicText) {
-    const cjk = fallback ? cjkFallbackChain(fallback, 'sans') : [];
-    return `${quoteCssFontFamily(normalized)}, ${subPart}${arabicPart}${cjk.length ? `${quoteAll(cjk)}, ` : ''}${generic}`;
-  }
+  // Arabic fallbacks join only runs that contain Arabic text. A face whose
+  // recorded charset is Arabic (0xB2), and only such a face, leads with them,
+  // so the run's Latin/digits stay with the Arabic fallback.
+  const arabicFamilies = arabicText ? arabicFallbackFamilies(generic === 'serif') : [];
   const variant: 'sans' | 'serif' = generic === 'serif' ? 'serif' : 'sans';
-  const authoredCjk = classifyCjkFont(authoredFamily);
-  const cjk = authoredCjk ?? fallback;
-  const cjkFamilies = cjk
-    ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub)
-    : [];
-  const cjkPart = cjkFamilies.length > 0 ? `${quoteAll(cjkFamilies)}, ` : '';
+  const authoredCjk = cjkLangFromCharset(parseFontDataByte(fontData?.charset));
   const nonCjk = variant === 'serif' ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
-  const nonCjkPart = `${quoteAll(nonCjk)}, `;
-  return authoredCjk
-    ? `${quoteCssFontFamily(normalized)}, ${subPart}${cjkPart}${nonCjkPart}${arabicPart}${generic}`
-    : `${quoteCssFontFamily(normalized)}, ${subPart}${nonCjkPart}${cjkPart}${arabicPart}${generic}`;
+  const [latin, ...otherScripts] = nonCjk;
+  // Only the families that may draw the face's own text precede the generic:
+  // its substitute, then the Arabic Notos of an Arabic face, the CJK chain of
+  // a CJK face, or the Latin Noto. Every other script's fallback follows the
+  // generic, and promoteScriptFallbacks moves those of the scripts this run
+  // holds ahead of it again, so a host's script face never draws or sizes a
+  // Latin run while a script run still reaches the library face first.
+  let lead: string[];
+  let rest: string[];
+  if (arabicText && isArabicCharset(parseFontDataByte(fontData?.charset))) {
+    lead = [...arabicFamilies];
+    rest = fallback ? cjkFallbackChain(fallback, 'sans') : [];
+  } else {
+    const cjk = authoredCjk ?? fallback;
+    const cjkFamilies = cjk ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub) : [];
+    lead = authoredCjk ? cjkFamilies : [latin];
+    rest = authoredCjk ? [...nonCjk, ...arabicFamilies] : [...otherScripts, ...cjkFamilies, ...arabicFamilies];
+  }
+  const head = [normalized, ...(sub ? [sub] : []), ...lead];
+  const list = `${quoteAll(head)}, ${generic}${rest.length ? `, ${quoteAll(rest)}` : ''}`;
+  return promoteScriptFallbacks(list, fallbackScriptsOf(text));
 }
 
 
@@ -1530,6 +1526,7 @@ export function buildFont(
   text = '',
   hasNamedFamily = true,
   extraFamilies: readonly string[] = [],
+  fontData?: PptxTextFontData,
 ): string {
   const style  = italic ? 'italic ' : '';
   const normalized = normalizeFontFamily(family, rc);
@@ -1541,20 +1538,30 @@ export function buildFont(
   // policy, not evidence that an exact resource was selected. Preserve that
   // established fallback until a run or inherited style names a face.
   const officeRoute = hasNamedFamily ? selectedRoute : undefined;
-  const fallback = containsHanScript(text)
-    ? rc.cjkFallback ?? classifyCjkFont(rc.themeMajorFont) ?? classifyCjkFont(rc.themeMinorFont) ?? undefined
-    : undefined;
+  // Shared Han takes the presentation's CJK fallback (resolved from its text
+  // scripts and the viewer language), never a language read from a face name.
+  const fallback = containsCjkScript(text) ? rc.cjkFallback ?? undefined : undefined;
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
     const families = fallback ? cjkFallbackChain(fallback, normalized === 'serif' ? 'serif' : 'sans') : [];
-    const latin = normalized === 'monospace' ? ['Courier New', 'Liberation Mono']
-      : normalized === 'serif' ? [...NON_CJK_SERIF_FALLBACKS, 'Times New Roman', 'Liberation Serif']
-      : [...NON_CJK_SANS_FALLBACKS, 'Arial', 'Helvetica', 'Liberation Sans'];
-    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(
-      `${families.length ? `${quoteAll([...latin, ...families])}, ` : ''}${normalized}`, rc.fontSources?.families)}`;
+    // Library fallback families only; no named platform face. Only the Latin
+    // Noto precedes the generic; the other scripts' Notos and the CJK chain
+    // follow it, so none of them becomes the first available face that draws
+    // the Latin text and sizes the line box.
+    const nonCjk = normalized === 'monospace' ? []
+      : normalized === 'serif' ? [...NON_CJK_SERIF_FALLBACKS]
+      : [...NON_CJK_SANS_FALLBACKS];
+    const [latin, ...otherScripts] = nonCjk;
+    const after = [...otherScripts, ...families];
+    const list = families.length
+      ? promoteScriptFallbacks(
+        `${latin ? `${quoteAll([latin])}, ` : ''}${normalized}${after.length ? `, ${quoteAll(after)}` : ''}`,
+        fallbackScriptsOf(text))
+      : normalized;
+    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
   const stack = cssFontStack(
     officeRoute?.family ?? normalized, authoredFamily, fallback, text,
-    rc.fontSources?.substitutions,
+    rc.fontSources?.substitutions, fontData,
   );
   // Application-default faces follow the primary face in their fallback
   // order (issue #1627), ahead of the generic web fallbacks.
@@ -2048,11 +2055,15 @@ export function paragraphInputRuns(
     // empty slot takes PowerPoint's application default, never the Latin
     // face (issue #1627). The default tier is chosen from the run's whole
     // East Asian text, before any leading cluster joins the previous seam.
-    const eaDefaults = run.fontFamilyEa ? [] : eastAsianDefaultFaces(
-      run.fontFamily ?? para.defFontFamily ?? rc.themeMinorFont ?? null,
+    // An empty East Asian slot names no face: its text paints with the Latin
+    // stack, whose CJK chain follows the run's lang, its Kana, or the
+    // presentation fallback (east-asian-default.ts; the preload resolves the
+    // same language).
+    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : family;
+    const emptyEaLang = run.fontFamilyEa ? null : emptyEastAsianSlotCjkLang(
       [...rawText].filter((ch) => isCjkBreakChar(ch.codePointAt(0) ?? 0)).join(''),
+      run.lang, rc.cjkFallback,
     );
-    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : eaDefaults[0];
     const familyCs = run.fontFamilyCs ? normalizeFontFamily(run.fontFamilyCs, rc) : null;
     // Offset of rawText's first code unit in the joined paragraph text.
     let runOffset = runStarts[sourceRunId];
@@ -2065,8 +2076,16 @@ export function paragraphInputRuns(
         runOffset = firstEnd;
       }
     }
-    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, rc, rawText, true,
-      eaDefaults.slice(1));
+    // Each slot reads only its own element's data (a:latin / a:ea / a:cs):
+    // one face named by two slots still takes each slot's own charset.
+    const childAttributes = run.characterChildAttributes;
+    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined =>
+      runTextFontData(childAttributes, slot, face);
+    const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
+    const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
+    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText,
+      run.fontFamilyEa ? true : hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
+      [], fontDataFor(eaSlot, familyEa));
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -2076,21 +2095,23 @@ export function paragraphInputRuns(
     // caching by the resulting stack preserves clusters without inventing a
     // second text segmentation policy.
     const stackFonts = new Map<string, string>();
-    const stackFontFor = (face: string, text: string, named: boolean, extras: readonly string[] = []) => {
+    const stackFontFor = (
+      slot: PptxFontSlot, face: string, text: string, named: boolean, extras: readonly string[] = [],
+    ) => {
       // `buildFont` depends on text only through these script predicates. Keep
       // cache cardinality bounded by face/script class, not grapheme count.
-      const key = `${face}\0${named ? 1 : 0}\0${containsHanScript(text) ? 1 : 0}`
+      const key = `${slot}\0${face}\0${named ? 1 : 0}\0${fallbackScriptsOf(text).join(',')}`
         + `\0${containsArabicFallbackText(text) ? 1 : 0}\0${extras.join('\0')}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras);
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras, fontDataFor(slot, face));
       stackFonts.set(key, built);
       return built;
     };
     // An empty cs slot draws each complex-script character in its script's
     // application default; the defaults also follow an authored cs face.
     const csFontFor = (face: string, text: string) =>
-      stackFontFor(face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
+      stackFontFor('cs', face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
     const letterSpacingPx = (run.letterSpacing ?? 0) * PT_TO_EMU * scale;
     // [MS-ODRAWXML] a14:hlinkClr val="tx": the hyperlink keeps the text colour
     // its run inherits instead of the theme hlink colour.
@@ -2168,9 +2189,9 @@ export function paragraphInputRuns(
       const eaGlyph = eaSymbol || isCjkBreakChar(cp);
       const csGlyph = isComplexScriptCodePoint(cp) || INDIC_CS_GLYPH_RE.test(ch);
       const csFace = csGlyph ? familyCs ?? complexScriptDefaultFace(ch) : family;
-      let font = eaSymbol ? stackFontFor(familyEa, cluster, true)
+      let font = eaSymbol ? stackFontFor('ea', familyEa, cluster, true)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor(
-          family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
+          'latin', family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
         );
       let face = eaGlyph ? familyEa : csFace;
       let share = lineMetricFor(face, bold, italic, rc);

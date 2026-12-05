@@ -125,11 +125,6 @@ export interface DocxCompatProfile {
 
   // Numbering.
   /**
-   * Compatibility mode omitted, 14 or 15.
-   * @compatRule word-numbering-space-suffix-arial
-   */
-  readonly numberingSpaceSuffixArialMode: boolean;
-  /**
    * Compatibility mode omitted, 12, 14 or 15.
    * @compatRule word-numbering-marker-first-line-union
    */
@@ -366,7 +361,6 @@ export function buildDocxCompatProfile(
     tableMode15Geometry: mode15,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
-    numberingSpaceSuffixArialMode: omitted || mode14 || mode15,
     textMarkerKeepsBodyDescent: omitted || mode === 12 || mode14 || mode15,
     textMarkerFirstLineUnionMode15: mode15,
     numberedWindowFrame: (omitted || mode === 12 || mode14) && !doNotSuppressIndentation

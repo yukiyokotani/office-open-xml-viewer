@@ -11,7 +11,9 @@ const mainStreams = JSON.parse(readFileSync(
 // these are previous-renderer results, never Office fidelity references.
 // The fixture now declares Arial present (absent faces size lines from their
 // painting fallback), so only the recorded font strings gained the local
-// route's resolved family; every geometry value is unchanged.
+// route's resolved family; every geometry value is unchanged. The font
+// strings were edited again when the generic moved ahead of the script
+// fallbacks (font-routes.ts tailList); geometry is unchanged.
 // 'review-justified' was re-recorded when WORD_LINE_END_SPACE_HANGS took the
 // line-end space out of justification slack: only its gap offsets changed.
 // 'kashida' (highKashida) was re-recorded for WORD_KASHIDA_LINE_FIT: its
@@ -20,6 +22,9 @@ const mainStreams = JSON.parse(readFileSync(
 // 'vertical' and 'vertical-upright' were re-recorded for
 // WORD_VERTICAL_LINE_CENTRED_BOX: only the cross-line translate of each glyph
 // moved to the centred line axis; advances and fills are unchanged.
+// 'vertical-upright' was re-recorded when CJK fallbacks moved ahead of the
+// generic only for East Asian slot text: its Latin fills gained the Latin
+// route's font string; every advance, transform and position is unchanged.
 // All numeric fields are unrounded doubles, including retained cluster advances
 // and offsets, every transform argument, and every fill's complete paint state.
 describe('unexcluded text keeps main spacing arithmetic bit for bit', () => {

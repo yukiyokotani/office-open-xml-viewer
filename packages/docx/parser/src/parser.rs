@@ -2426,7 +2426,7 @@ fn finish_document_in_final_section(
     let font_table_path = find_rel_part(&environment.rels_xml, "fontTable")
         .unwrap_or_else(|| Some("word/fontTable.xml".to_string()));
     let font_table_xml = read_part_string(zip, font_table_path.as_deref()).unwrap_or_default();
-    let (font_family_classes, font_family_pitches, font_family_charsets) =
+    let (font_family_classes, font_family_pitches, font_family_charsets, font_family_panoses) =
         parse_font_table(&font_table_xml);
     // ECMA-376 §17.8.3.3-.6 — embedded fonts. The `<w:embed*>` r:ids resolve
     // through the fontTable part's OWN relationships (Part 2 §6.5.2.3).
@@ -2606,6 +2606,7 @@ fn finish_document_in_final_section(
         font_family_classes,
         font_family_pitches,
         font_family_charsets,
+        font_family_panoses,
         embedded_fonts,
         revisions,
         comments,
@@ -5287,9 +5288,8 @@ fn find_internal_rel_target_by_types(
 /// ECMA-376 §17.8.3.10 defines `<w:font w:name="…"><w:family w:val="…"/></w:font>`
 /// where val is one of: `roman` (serif), `swiss` (sans-serif), `modern`
 /// (monospace), `script`, `decorative`, `auto` (no info). The renderer uses
-/// this map as the primary source of serif/sans-serif classification, falling
-/// back to name-pattern matching only when the font is absent or classified
-/// as `auto`.
+/// this map as the source of serif/sans-serif classification; a font absent
+/// from the table or classified `auto` takes the default generic.
 ///
 /// ECMA-376 §17.8.3.14 defines `<w:pitch w:val="…"/>`, whose ST_Pitch value
 /// (§17.18.66) is `fixed` (Fixed Width), `variable` (Proportional Width), or
@@ -5302,9 +5302,22 @@ fn find_internal_rel_target_by_types(
 /// Explicit `<w:font w:name>` entries are inserted first and win over an alias
 /// collision, so document-authored metadata is never replaced by another font's
 /// alternate name.
+///
+/// ECMA-376 §17.8.3.2 `<w:charset>` records the character set either as the
+/// transitional hexadecimal `w:val` byte or as the IANA name in
+/// `w:characterSet` (Strict). Both are kept as the hexadecimal byte; an IANA
+/// name with no Windows charset byte is dropped. An absent element means
+/// ISO-8859-1 (§17.8.3.2), which is no East Asian evidence, so nothing is
+/// recorded for it.
+///
+/// ECMA-376 §17.8.3.13 `<w:panose1 w:val>` (ST_Panose, §22.9.2.8) is the
+/// font's own PANOSE-1 classification; it is kept so the generic class can
+/// come from it when `<w:family>` is absent or `auto`.
+#[allow(clippy::type_complexity)]
 fn parse_font_table(
     xml: &str,
 ) -> (
+    BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
@@ -5312,8 +5325,9 @@ fn parse_font_table(
     let mut classes = BTreeMap::new();
     let mut pitches = BTreeMap::new();
     let mut charsets = BTreeMap::new();
+    let mut panoses = BTreeMap::new();
     let Ok(doc) = parse_guarded(xml) else {
-        return (classes, pitches, charsets);
+        return (classes, pitches, charsets, panoses);
     };
     let fonts = doc.root_element().descendants().filter(|n| {
         n.is_element() && n.tag_name().name() == "font" && is_w_ns(n.tag_name().namespace())
@@ -5358,11 +5372,33 @@ fn parse_font_table(
                     "val",
                 )
             });
-        let charset = font
+        let charset_element = font.children().find(|n| {
+            n.is_element() && n.tag_name().name() == "charset" && is_w_ns(n.tag_name().namespace())
+        });
+        let charset = charset_element.and_then(|n| {
+            attr_ns(
+                &n,
+                wordprocessingml::TRANSITIONAL,
+                wordprocessingml::STRICT,
+                "val",
+            )
+            .map(|value| value.to_uppercase())
+            .or_else(|| {
+                attr_ns(
+                    &n,
+                    wordprocessingml::TRANSITIONAL,
+                    wordprocessingml::STRICT,
+                    "characterSet",
+                )
+                .and_then(windows_charset_for_iana_name)
+                .map(str::to_string)
+            })
+        });
+        let panose = font
             .children()
             .find(|n| {
                 n.is_element()
-                    && n.tag_name().name() == "charset"
+                    && n.tag_name().name() == "panose1"
                     && is_w_ns(n.tag_name().namespace())
             })
             .and_then(|n| {
@@ -5372,7 +5408,9 @@ fn parse_font_table(
                     wordprocessingml::STRICT,
                     "val",
                 )
-            });
+            })
+            .filter(|value| value.len() == 20 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_uppercase);
         let alternate_names = font
             .children()
             .find(|n| {
@@ -5401,15 +5439,16 @@ fn parse_font_table(
             name.to_string(),
             family.map(str::to_string),
             pitch.map(str::to_string),
-            charset.map(|value| value.to_uppercase()),
+            charset,
+            panose,
             alternate_names,
         ));
     }
     let primary_names = records
         .iter()
-        .map(|(name, _, _, _, _)| name.as_str())
+        .map(|(name, _, _, _, _, _)| name.as_str())
         .collect::<HashSet<_>>();
-    for (name, family, pitch, charset, _) in &records {
+    for (name, family, pitch, charset, panose, _) in &records {
         if let Some(value) = family {
             classes.insert(name.clone(), value.clone());
         }
@@ -5419,8 +5458,11 @@ fn parse_font_table(
         if let Some(value) = charset {
             charsets.insert(name.clone(), value.clone());
         }
+        if let Some(value) = panose {
+            panoses.insert(name.clone(), value.clone());
+        }
     }
-    for (_, family, pitch, charset, alternate_names) in &records {
+    for (_, family, pitch, charset, panose, alternate_names) in &records {
         for alternate_name in alternate_names {
             // A primary font declaration owns its name as a whole. Protect it
             // even when it omits an individual metadata field; otherwise an
@@ -5443,9 +5485,41 @@ fn parse_font_table(
                     .entry(alternate_name.clone())
                     .or_insert_with(|| value.clone());
             }
+            if let Some(value) = panose {
+                panoses
+                    .entry(alternate_name.clone())
+                    .or_insert_with(|| value.clone());
+            }
         }
     }
-    (classes, pitches, charsets)
+    (classes, pitches, charsets, panoses)
+}
+
+/// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
+/// IANA character-set name or alias (§17.8.3.2 `w:characterSet`). Only the
+/// sets with a Windows charset byte are listed; the names are the IANA
+/// registry's, compared case-insensitively.
+fn windows_charset_for_iana_name(name: &str) -> Option<&'static str> {
+    let name = name.trim().to_ascii_lowercase();
+    Some(match name.as_str() {
+        "iso-8859-1" | "iso_8859-1" | "latin1" | "l1" | "cp819" | "ibm819" | "csisolatin1"
+        | "windows-1252" => "00",
+        "shift_jis" | "ms_kanji" | "csshiftjis" | "windows-31j" | "cswindows31j" => "80",
+        "ks_c_5601-1987" | "ks_c_5601-1989" | "ksc_5601" | "korean" | "iso-ir-149"
+        | "csksc56011987" | "euc-kr" | "cseuckr" => "81",
+        "gbk" | "cp936" | "ms936" | "windows-936" | "csgbk" | "gb2312" | "csgb2312" => "86",
+        "big5" | "csbig5" => "88",
+        "windows-1253" => "A1",
+        "windows-1254" => "A2",
+        "windows-1258" => "A3",
+        "windows-1255" => "B1",
+        "windows-1256" => "B2",
+        "windows-1257" => "BA",
+        "windows-1251" => "CC",
+        "tis-620" | "cstis620" | "iso-8859-11" => "DE",
+        "windows-1250" => "EE",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -5468,7 +5542,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("Meiryo UI").map(String::as_str), Some("modern"));
         assert_eq!(
@@ -5497,7 +5571,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("MS Mincho").map(String::as_str), Some("roman"));
         assert_eq!(pitches.get("MS Mincho").map(String::as_str), Some("fixed"));
@@ -5532,7 +5606,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _) = parse_font_table(&xml);
 
         assert!(!classes.contains_key("Explicit Partial"));
         assert_eq!(
@@ -5540,6 +5614,42 @@ mod font_table_tests {
             Some("variable")
         );
         assert!(!charsets.contains_key("Explicit Partial"));
+    }
+
+    #[test]
+    fn keeps_strict_iana_charsets_and_panose() {
+        let xml = format!(
+            r#"<w:fonts xmlns:w="{W_NS}">
+                 <w:font w:name="Strict GBK">
+                   <w:charset w:characterSet="GBK"/>
+                   <w:panose1 w:val="02010600030101010101"/>
+                 </w:font>
+                 <w:font w:name="Strict JIS">
+                   <w:charset w:characterSet="Shift_JIS"/>
+                 </w:font>
+                 <w:font w:name="Both">
+                   <w:charset w:val="88" w:characterSet="Shift_JIS"/>
+                 </w:font>
+                 <w:font w:name="Unknown Set">
+                   <w:charset w:characterSet="x-unregistered"/>
+                   <w:panose1 w:val="not-hex"/>
+                 </w:font>
+                 <w:font w:name="No Charset"/>
+               </w:fonts>"#,
+        );
+
+        let (_, _, charsets, panoses) = parse_font_table(&xml);
+
+        assert_eq!(charsets.get("Strict GBK").map(String::as_str), Some("86"));
+        assert_eq!(charsets.get("Strict JIS").map(String::as_str), Some("80"));
+        assert_eq!(charsets.get("Both").map(String::as_str), Some("88"));
+        assert!(!charsets.contains_key("Unknown Set"));
+        assert!(!charsets.contains_key("No Charset"));
+        assert_eq!(
+            panoses.get("Strict GBK").map(String::as_str),
+            Some("02010600030101010101")
+        );
+        assert!(!panoses.contains_key("Unknown Set"));
     }
 }
 

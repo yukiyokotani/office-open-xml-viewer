@@ -8,10 +8,20 @@ import { GOOGLE_NOTO_CJK_NAMING, OFFICE_FONT_SUBSTITUTIONS, fontFamilyKey } from
 const LOADED_OFFICE_SUBSTITUTIONS = new Map(OFFICE_FONT_SUBSTITUTIONS.map((entry) =>
   [fontFamilyKey(entry.for), { family: entry.use, ...(entry.script ? { script: entry.script } : {}) }]));
 
+/** DrawingML `a:latin`/`a:ea`/`a:cs` data as the parser keeps it: `charset` is
+ * the signed decimal xsd:byte, `pitchFamily` the WMF PitchAndFamily byte. */
+const ARABIC = { charset: '-78' } as const;
+const JIS = { charset: '-128' } as const;
+const HANGUL = { charset: '-127' } as const;
+const GB2312 = { charset: '-122' } as const;
+const BIG5 = { charset: '-120' } as const;
+/** FF_ROMAN | VARIABLE_PITCH (0x12): a serif face. */
+const ROMAN = { pitchFamily: '18' } as const;
+
 
 describe('cssFontStack — Arabic faces keep the Arabic chain (regression)', () => {
-  it('uses Arabic fallbacks only for Arabic text and keeps the default class', () => {
-    const stack = cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية');
+  it('uses Arabic fallbacks only for Arabic text in an Arabic-charset face', () => {
+    const stack = cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية', undefined, ARABIC);
     expect(stack.startsWith('"Sakkal Majalla", "Noto Sans Arabic"')).toBe(true);
     expect(stack).not.toContain('"Noto Naskh Arabic"');
     expect(stack).toContain('"Noto Sans Arabic"');
@@ -23,73 +33,77 @@ describe('cssFontStack — Arabic faces keep the Arabic chain (regression)', () 
       .not.toContain('Noto Naskh Arabic');
     expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية', LOADED_OFFICE_SUBSTITUTIONS))
       .toContain('"Noto Naskh Arabic"');
+    // Without a charset the name decides nothing: identical absent data
+    // routes identically. Arabic text still reaches the Arabic Notos before
+    // the generic; Latin text keeps them after it.
+    for (const text of ['العربية', 'Latin']) {
+      expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, text))
+        .toBe(cssFontStack('Other Face', 'Other Face', undefined, text).replace('"Other Face"', '"Sakkal Majalla"'));
+    }
+    const arabicText = cssFontStack('Other Face', 'Other Face', undefined, 'العربية');
+    expect(arabicText.startsWith('"Other Face", "Noto Sans Arabic"')).toBe(false);
+    expect(arabicText.indexOf('"Noto Sans Arabic"')).toBeLessThan(arabicText.indexOf(', sans-serif'));
+    // docx-034 regression: Latin text keeps every script fallback after the
+    // generic, so none of them draws or sizes it; Han, Kana and Hangul text
+    // reaches the CJK chain before the generic.
+    const latin = cssFontStack('Cambria', 'Cambria', 'jp', 'Latin', undefined, ROMAN);
+    expect(latin.startsWith('"Cambria", "Noto Serif", serif, ')).toBe(true);
+    for (const text of ['A一', 'Aあ', 'A한']) {
+      const cjk = cssFontStack('Cambria', 'Cambria', 'jp', text, undefined, ROMAN);
+      expect(cjk.indexOf('"Noto Serif JP"'), text).toBeLessThan(cjk.indexOf(', serif'));
+    }
   });
 });
 
 describe('cssFontStack — CJK language-specific Noto ordering', () => {
-  it('places a loaded native-to-distribution Noto CJK substitute where the chain already lists it', () => {
-    // Without a source the CJK chain already follows a native Noto CJK name
-    // with its distribution family, so the vendor alias the renderer used to
-    // insert unconditionally changes nothing; a loaded naming substitution
-    // occupies the same position, once.
+  it('places a loaded native-to-distribution Noto CJK substitute right after the authored face', () => {
     for (const { for: authored, use } of GOOGLE_NOTO_CJK_NAMING) {
-      const offline = cssFontStack(authored);
-      expect(offline.startsWith(`"${authored}", "${use}", `), authored).toBe(true);
-      expect(cssFontStack(authored, authored, undefined, '', new Map([[fontFamilyKey(authored), { family: use }]])))
-        .toBe(offline);
+      const loaded = cssFontStack(authored, authored, undefined, '', new Map([[fontFamilyKey(authored), { family: use }]]));
+      expect(loaded.startsWith(`"${authored}", "${use}", `), authored).toBe(true);
+      expect(loaded.split(`"${use}"`)).toHaveLength(2);
     }
   });
 
-  it('routes a native Noto CJK name through the distribution family', () => {
-    const sans = cssFontStack('Noto Sans CJK SC');
+  it('orders the CJK chain from the recorded charset, not the face name', () => {
+    const sans = cssFontStack('Noto Sans CJK SC', 'Noto Sans CJK SC', undefined, '', undefined, GB2312);
     expect(sans.startsWith('"Noto Sans CJK SC", "Noto Sans SC", ')).toBe(true);
-    expect(sans.match(/"Noto Sans SC"/g)).toHaveLength(1);
-
-    const serif = cssFontStack('Noto Serif CJK TC');
+    const serif = cssFontStack('Noto Serif CJK TC', 'Noto Serif CJK TC', undefined, '', undefined, { ...BIG5, ...ROMAN });
     expect(serif.startsWith('"Noto Serif CJK TC", "Noto Serif TC", ')).toBe(true);
-    expect(serif.endsWith('serif')).toBe(true);
-  });
-
-  it('routes HK sans through Google Fonts without inventing an HK serif alias', () => {
-    expect(cssFontStack('Noto Sans CJK HK').startsWith(
-      '"Noto Sans CJK HK", "Noto Sans HK", ',
-    )).toBe(true);
-
-    const serif = cssFontStack('Noto Serif CJK HK');
-    expect(serif).not.toContain('"Noto Serif HK"');
-    expect(serif).not.toContain('"Noto Serif TC"');
-    expect(serif).not.toMatch(/,\s*,/);
+    expect(serif).toMatch(/, (sans-)?serif(,|$)/u);
+    // No data and no presentation fallback: the name chooses no CJK chain.
+    expect(cssFontStack('Noto Sans CJK SC')).not.toContain('"Noto Sans SC"');
   });
 
   it('Korean sans (Malgun Gothic) → Noto Sans KR leads the CJK tail', () => {
-    const stack = cssFontStack('Malgun Gothic');
+    const stack = cssFontStack('Malgun Gothic', 'Malgun Gothic', undefined, '', undefined, HANGUL);
     expect(stack).toContain('"Noto Sans KR"');
     expect(stack.indexOf('Noto Sans KR')).toBeLessThan(stack.indexOf('Noto Sans JP'));
-    expect(stack.endsWith('sans-serif')).toBe(true);
+    expect(stack).toMatch(/, sans-serif(,|$)/u);
   });
 
   it('Simplified Chinese serif (SimSun) → Noto Serif SC leads', () => {
-    const stack = cssFontStack('SimSun');
+    const stack = cssFontStack('SimSun', 'SimSun', undefined, '', undefined, { ...GB2312, ...ROMAN });
     expect(stack).toContain('"Noto Serif SC"');
     expect(stack.indexOf('Noto Serif SC')).toBeLessThan(stack.indexOf('Noto Serif JP'));
-    expect(stack.endsWith('serif')).toBe(true);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
   });
 
   it('Simplified Chinese sans (Microsoft YaHei) → Noto Sans SC leads', () => {
-    const stack = cssFontStack('Microsoft YaHei');
+    const stack = cssFontStack('Microsoft YaHei', 'Microsoft YaHei', undefined, '', undefined, GB2312);
     expect(stack).toContain('"Noto Sans SC"');
     expect(stack.indexOf('Noto Sans SC')).toBeLessThan(stack.indexOf('Noto Sans JP'));
   });
 
   it('Traditional Chinese (Microsoft JhengHei) → Noto Sans TC leads', () => {
-    const stack = cssFontStack('Microsoft JhengHei');
+    const stack = cssFontStack('Microsoft JhengHei', 'Microsoft JhengHei', undefined, '', undefined, BIG5);
     expect(stack).toContain('"Noto Sans TC"');
     expect(stack.indexOf('Noto Sans TC')).toBeLessThan(stack.indexOf('Noto Sans SC'));
   });
 
   it('Japanese faces stay on Noto JP (regression — Yu Gothic, Meiryo)', () => {
-    expect(cssFontStack('Yu Gothic')).toContain('"Noto Sans JP"');
-    expect(cssFontStack('Meiryo')).toContain('"Noto Sans JP"');
+    expect(cssFontStack('Yu Gothic', 'Yu Gothic', 'sc', '', undefined, JIS).indexOf('"Noto Sans JP"'))
+      .toBeLessThan(cssFontStack('Yu Gothic', 'Yu Gothic', 'sc', '', undefined, JIS).indexOf('"Noto Sans SC"'));
+    expect(cssFontStack('Meiryo', 'Meiryo', undefined, '', undefined, JIS)).toContain('"Noto Sans JP"');
   });
 });
 
@@ -100,22 +114,25 @@ describe('cssFontStack — non-CJK scripts appended to Latin faces', () => {
     expect(stack).toContain('"Noto Sans Thai"');
     expect(stack).toContain('"Noto Sans Devanagari"');
     expect(stack).toContain('"Noto Sans"'); // Cyrillic coverage
-    expect(stack.endsWith('sans-serif')).toBe(true);
+    expect(stack).toMatch(/, sans-serif(,|$)/u);
   });
 
   it('adds Hebrew serif Noto to a serif face', () => {
-    const stack = cssFontStack('Times New Roman');
+    const stack = cssFontStack('Times New Roman', 'Times New Roman', undefined, '', undefined, ROMAN);
     expect(stack).toContain('"Noto Serif Hebrew"');
     expect(stack).toContain('"Noto Serif"');
-    expect(stack.endsWith('serif')).toBe(true);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
   });
 });
 
 describe('cssFontStack — serif/sans generic classification (core classifier)', () => {
-  it('Cambria degrades to a serif (latent pptx fix — was sans-serif)', () => {
-    const stack = cssFontStack('Cambria');
-    expect(stack.endsWith('serif')).toBe(true);
-    expect(stack.endsWith('sans-serif')).toBe(false);
+  it('a roman pitchFamily degrades to serif; the name alone stays on the default', () => {
+    const stack = cssFontStack('Cambria', 'Cambria', undefined, '', undefined, ROMAN);
+    expect(cssFontStack('Cambria')).toMatch(/, sans-serif(,|$)/u);
+    expect(cssFontStack('Cambria', 'Cambria', undefined, '', undefined, { panose: '02040503050406030204' })
+      ).not.toMatch(/, sans-serif(,|$)/u);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
+    expect(stack).not.toMatch(/, sans-serif(,|$)/u);
     expect(stack).not.toContain('"Caladea"');
     expect(cssFontStack('Cambria', 'Cambria', undefined, '', LOADED_OFFICE_SUBSTITUTIONS)).toContain('"Caladea"');
   });
@@ -125,11 +142,11 @@ describe('cssFontStack — serif/sans generic classification (core classifier)',
     expect(cssFontStack('Cambria Math')).not.toContain('"Caladea"');
   });
 
-  it('regression: Calibri stays sans, Times New Roman stays serif', () => {
-    expect(cssFontStack('Calibri').endsWith('sans-serif')).toBe(true);
+  it('regression: a swiss face stays sans, a roman face stays serif', () => {
+    expect(cssFontStack('Calibri')).toMatch(/, sans-serif(,|$)/u);
     expect(cssFontStack('Calibri')).not.toContain('"Carlito"');
     expect(cssFontStack('Calibri', 'Calibri', undefined, '', LOADED_OFFICE_SUBSTITUTIONS)).toContain('"Carlito"');
-    expect(cssFontStack('Times New Roman').endsWith('serif')).toBe(true);
+    expect(cssFontStack('Times New Roman', 'Times New Roman', undefined, '', undefined, ROMAN)).not.toMatch(/, sans-serif(,|$)/u);
   });
 });
 
@@ -187,7 +204,7 @@ describe('buildFont — style encoded in a face name', () => {
       themeMajorFont: null,
       themeMinorFont: null,
       dpr: 1,
-    });
+    }, '', true, [], GB2312);
     expect(font).toMatch(/^24px "Noto Sans CJK SC", "Noto Sans SC", /);
   });
 
@@ -242,6 +259,7 @@ describe('buildFont — style encoded in a face name', () => {
           underline: false, strikethrough: false, fontSize: 20,
           color: '000000', fontFamily: 'Noto Sans CJK SC',
           fontFamilyEa: 'Noto Sans CJK SC',
+          characterChildAttributes: { ea: { typeface: 'Noto Sans CJK SC', charset: '-122' } },
         }],
       }],
       defaultFontSize: 20, defaultBold: null, defaultItalic: null,
@@ -290,7 +308,7 @@ describe('buildFont — style encoded in a face name', () => {
     });
     expect(font).toContain('"__ooxml_pptx_3_1"');
     expect(font).not.toContain('"Caladea"');
-    expect(font.endsWith('serif')).toBe(true);
+    expect(font).toMatch(/, (sans-)?serif(,|$)/u);
   });
 
   it('preserves a family-named Medium weight when the browser falls back', () => {
@@ -350,19 +368,21 @@ it('uses per-presentation fallback for neutral fonts while preserving named regi
   expect(sc.indexOf('"Noto Sans SC"')).toBeLessThan(sc.indexOf('"Noto Sans JP"'));
   const tc = cssFontStack('Calibri', 'Calibri', 'tc');
   expect(tc.indexOf('"Noto Sans TC"')).toBeLessThan(tc.indexOf('"Noto Sans SC"'));
-  const jp = cssFontStack('Meiryo', 'Meiryo', 'sc');
+  // A JIS-charset face leads with JP even when the deck fallback is SC.
+  const jp = cssFontStack('Meiryo', 'Meiryo', 'sc', '', undefined, JIS);
   expect(jp.indexOf('"Noto Sans JP"')).toBeLessThan(jp.indexOf('"Noto Sans SC"'));
   expect(buildFont(false, false, 12, 'Arial', {
-    themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1,
+    themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1, cjkFallback: 'jp',
   }, '漢')).toContain('"Noto Sans JP", "Noto Sans SC"');
   expect(buildFont(false, false, 12, 'Arial', {
-    themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1,
+    themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1, cjkFallback: 'jp',
   }, '→')).not.toContain('Noto Sans JP');
 });
 
 
 it('keeps Arabic substitutes ahead of the configured CJK fallback', () => {
-  const stack = cssFontStack('Amiri', 'Amiri', 'sc', 'العربية');
+  const stack = cssFontStack('Amiri', 'Amiri', 'sc', 'العربية', undefined, { ...ARABIC, ...ROMAN });
+  expect(stack).toContain('Noto Naskh Arabic');
   expect(stack.indexOf('Noto Naskh Arabic')).toBeLessThan(stack.indexOf('Noto Sans SC'));
   expect(stack).toContain('"Noto Sans SC", "Noto Sans TC"');
 });

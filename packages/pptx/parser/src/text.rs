@@ -1346,7 +1346,22 @@ impl RunProperties {
                         }
                     }
                     let previous = merged.get(name).cloned().unwrap_or_default();
-                    merged.insert(name.clone(), merge_attributes(attrs, &previous));
+                    // CT_TextFont (§21.1.2.3.1/.3/.7/.10) describes one face:
+                    // `panose`, `pitchFamily` and `charset` are facts about
+                    // the `typeface` beside them. A nearer level naming
+                    // another face replaces the slot whole, so the new face
+                    // never inherits the old face's metadata.
+                    const FONT_SLOTS: &[&str] = &["latin", "ea", "cs", "sym"];
+                    let replaces_face = FONT_SLOTS.contains(&name.as_str())
+                        && attrs
+                            .get("typeface")
+                            .is_some_and(|face| previous.get("typeface") != Some(face));
+                    let value = if replaces_face {
+                        attrs.clone()
+                    } else {
+                        merge_attributes(attrs, &previous)
+                    };
+                    merged.insert(name.clone(), value);
                 }
                 Arc::new(merged)
             },

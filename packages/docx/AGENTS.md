@@ -70,6 +70,6 @@ you to add heuristics. Observe the following:
 
 - **Anchor position**: the meaning of `relativeFrom` and `posOffset` / `align` / `pctPos` in `positionH/V` is fully defined in ECMA-376 §20.4.3.x. Constants or special branches "to match sample-N" are forbidden.
 - **wgp group transform**: `lIns/tIns/rIns/bIns` are page-space EMU (measured in the dimensions after the group transform). `anchorXPt/anchorYPt` are made page-relative by multiplying the child-coordinate-space offset by sx/sy. `widthPt/heightPt` are likewise cx/cy × sx/sy. Unless all of these receive consistent scaling, position errors accumulate.
-- **Font classification**: use `<w:family w:val=…/>` in `word/fontTable.xml` (§17.8.3.10), not name pattern matching. Keep pattern matching only as a fallback for fonts missing from the font table.
+- **Font classification**: use the `word/fontTable.xml` records (`<w:family>` §17.8.3.10, `<w:pitch>` §17.8.3.14, `<w:charset>` §17.8.3.2, `<w:panose1>` §17.8.3.13), never the font name. A face the table does not classify takes the default generic (sans-serif) and the document's CJK fallback.
 - **Page-break hints**: `<w:lastRenderedPageBreak/>` (§17.3.1.20) is Word's layout cache. "Trusting it only on the particular paths where our own computation is broken" is forbidden. Either fix our own computation or always ignore the hint. Do not mix the two.
 - **Specification default values**: `unwrap_or(0.0)` for an omitted attribute is usually wrong. When ECMA-376 defines a default value, such as lIns=91440 EMU in §21.1.2.1.1, always use that value.
