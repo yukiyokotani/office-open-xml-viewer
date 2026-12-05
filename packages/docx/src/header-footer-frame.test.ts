@@ -77,11 +77,12 @@ function frame(over: Partial<FramePr> = {}): FramePr {
   };
 }
 
-function layout(footer: BodyElement[], header: BodyElement[] = []) {
+function layout(footer: BodyElement[], header: BodyElement[] = [], settings?: DocxDocumentModel['settings']) {
   const story = (body: BodyElement[]) => body.length ? { body } : null;
   const model: DocxDocumentModel = {
     body: [paragraph('body')],
     section,
+    ...(settings ? { settings } : {}),
     headers: { default: story(header), first: null, even: null },
     footers: { default: story(footer), first: null, even: null },
     footnotes: [],
@@ -286,15 +287,18 @@ describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
 // ECMA-376 §17.10 sets no limit on a header or footer's extent (#2436). Page
 // 140pt, margins 20, distances 10, 10pt lines: the body area is 20..120 and
 // a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
-// same cases at A4 size.
+// same cases at A4 size in compatibility mode 15, which these cases set
+// (word-header-footer-displayed-extent: 40% shown, the whole story reserved).
+const mode15: DocxDocumentModel['settings'] = { compatibilityMode: 15 };
 describe('headers and footers taller than the body area', () => {
-  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0) {
+  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0, settings: DocxDocumentModel['settings'] = mode15) {
     const lines = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), spaceAfter }) as BodyElement);
     const story = (body: BodyElement[]) => body.length ? { body } : null;
     const model: DocxDocumentModel = {
       body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
       section,
+      ...(settings ? { settings } : {}),
       headers: { default: story(lines('h', headerLines)), first: null, even: null },
       footers: { default: story(lines('f', footerLines)), first: null, even: null },
       footnotes: [],
@@ -351,7 +355,7 @@ describe('headers and footers taller than the body area', () => {
     const styled = (text: string, spaceAfter: number) => ({
       ...paragraph(text), styleId: 'S', contextualSpacing: true, spaceAfter,
     }) as BodyElement;
-    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)]).footer);
+    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)], [], mode15).footer);
     const last = footer.at(-1)!;
     const lastLine = last.kind === 'paragraph' ? last.lines.at(-1)!.bounds : last.flowBounds;
     expect(footer).toHaveLength(2);
@@ -362,7 +366,7 @@ describe('headers and footers taller than the body area', () => {
     // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
     // and the footer ends with its space after at the footer distance.
     const tall = { ...paragraph(''), runs: [textRun('T', 80)], defaultFontSize: 80, spaceAfter: 10 } as BodyElement;
-    const footer = paragraphs(layout([tall]).footer);
+    const footer = paragraphs(layout([tall], [], mode15).footer);
     expect(footer.map(textOf)).toEqual(['T']);
     expect(footer[0]!.advancePt).toBeCloseTo(footer[0]!.flowBounds.heightPt + 10);
     expect(footer[0]!.flowBounds.yPt + footer[0]!.advancePt).toBeCloseTo(130);
@@ -402,13 +406,14 @@ describe('body tables under headers and footers taller than the body area', () =
     borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
     jc: 'left', layout: 'fixed',
   }) as unknown as BodyElement;
-  function pagesOf(body: BodyElement[], headerLines: number, footerLines: number) {
+  function pagesOf(body: BodyElement[], headerLines: number, footerLines: number, settings: DocxDocumentModel['settings'] = mode15) {
     const lines = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
     const story = (content: BodyElement[]) => content.length ? { body: content } : null;
     const model: DocxDocumentModel = {
       body,
       section,
+      ...(settings ? { settings } : {}),
       headers: { default: story(lines('h', headerLines)), first: null, even: null },
       footers: { default: story(lines('f', footerLines)), first: null, even: null },
       footnotes: [],
@@ -507,6 +512,7 @@ describe('body tables under headers and footers taller than the body area', () =
     const model: DocxDocumentModel = {
       body: [tableOf([long, row('a', false, false), row('b', false, false)]), paragraph('p')],
       section: { ...section, titlePage: true },
+      settings: mode15,
       headers: { default: null, first: null, even: null },
       footers: {
         default: { body: Array.from({ length: 25 }, (_, index) => paragraph(`f${index + 1}`)) },
@@ -558,6 +564,7 @@ describe('body tables under headers and footers taller than the body area', () =
     const model: DocxDocumentModel = {
       body: [table, paragraph('p')],
       section: { ...section, titlePage: true },
+      settings: mode15,
       headers: {
         default: { body: Array.from({ length: 13 }, (_, index) => paragraph(`h${index + 1}`)) },
         first: { body: [paragraph('first')] },
@@ -571,5 +578,148 @@ describe('body tables under headers and footers taller than the body area', () =
     const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
     expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
       .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
+  });
+});
+
+// word-header-footer-displayed-extent before compatibility mode 15 (an
+// earlier authored mode, or none at all): the page shows the leading lines
+// that end within 50% of the page height from the story top, and the body is
+// reserved only that shown part, so it flows directly below a tall header or
+// above a tall footer. Page 140pt, margins 20, distances 10, 10pt lines: the
+// extent is 70pt, so seven lines show (the seventh ends at 70, an eighth
+// would end at 80). Windows Word controls (#2483): a 140x200pt page shows 8
+// Arial 10pt lines (the eighth ends 92pt below the story top, the ninth
+// would end at 103.5pt), A4 shows 36, an exact-12pt variant 8, and every
+// body item fits on page 1.
+describe('headers and footers taller than the body area before compatibility mode 15', () => {
+  const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  const cell = (text: string) => ({
+    content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+    background: null, vAlign: 'top', widthPt: 80,
+  });
+  const row = (text: string, cantSplit = false, isHeader = false) => ({
+    cells: [cell(text)], rowHeight: null, rowHeightRule: 'auto', isHeader,
+    ...(cantSplit ? { cantSplit: true } : {}),
+  });
+  const table = (cantSplit = false, tblHeader = false) => ({
+    type: 'table', colWidths: [80],
+    rows: ['r1', 'r2', 'r3'].map((text, index) => row(text, cantSplit, tblHeader && index === 0)),
+    borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+  }) as unknown as BodyElement;
+  type Options = Readonly<{
+    headerLines?: number; footerLines?: number; body?: BodyElement[];
+    settings?: DocxDocumentModel['settings']; sectionOver?: Partial<SectionProps>;
+    lineOver?: Partial<DocParagraph>;
+  }>;
+  function pagesOf({ headerLines = 0, footerLines = 0, body, settings, sectionOver, lineOver }: Options) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), ...lineOver }) as BodyElement);
+    const story = (content: BodyElement[]) => content.length ? { body: content } : null;
+    const model: DocxDocumentModel = {
+      body: body ?? [paragraph('b1'), paragraph('b2'), paragraph('b3')],
+      section: { ...section, ...sectionOver },
+      ...(settings ? { settings } : {}),
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  // Each page's body paragraphs and table rows (by cell text), at flow tops.
+  const bodyTops = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => {
+    if (node.kind === 'paragraph') return [[textOf(node), node.flowBounds.yPt]];
+    if (node.kind !== 'table') return [];
+    return node.rows.map((placed) => [
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''),
+      placed.flowBounds.yPt,
+    ]);
+  }));
+  const shown = (nodes: readonly PaintNode[]) => paragraphs(nodes).map(textOf);
+  const header7 = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'];
+
+  it.each([
+    ['no compatibilityMode', undefined],
+    ['compatibilityMode 14', { compatibilityMode: 14 }],
+    ['compatibilityMode 12', { compatibilityMode: 12 }],
+  ] as const)('shows the header lines within half the page height and flows the body below them (%s)', (_name, settings) => {
+    const pages = pagesOf({ headerLines: 25, ...(settings ? { settings } : {}) });
+    expect(shown(pages[0]!.layers.header)).toEqual(header7);
+    expect(bodyTops(pages)).toEqual([[['b1', 80], ['b2', 90], ['b3', 100]]]);
+  });
+
+  it('keeps compatibility mode 15 at 40% with the whole story reserved', () => {
+    const pages = pagesOf({ headerLines: 25, settings: { compatibilityMode: 15 } });
+    expect(shown(pages[0]!.layers.header)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+  });
+
+  it('measures the extent from the page height (a taller page shows more lines)', () => {
+    // A 200pt page: 100pt shows ten lines, and the body starts at 110.
+    const pages = pagesOf({ headerLines: 40, sectionOver: { pageHeight: 200 } });
+    expect(shown(pages[0]!.layers.header)).toHaveLength(10);
+    expect(bodyTops(pages)).toEqual([[['b1', 110], ['b2', 120], ['b3', 130]]]);
+  });
+
+  it('judges exact lines by their line box', () => {
+    // Exact 12pt lines end at 12k: five end within 70pt, a sixth at 72.
+    const pages = pagesOf({ headerLines: 25, lineOver: { lineSpacing: { value: 12, rule: 'exact', explicit: true } } });
+    expect(shown(pages[0]!.layers.header)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(bodyTops(pages)).toEqual([[['b1', 70], ['b2', 80], ['b3', 90]]]);
+  });
+
+  it('keeps the body at the top margin above the shown footer lines', () => {
+    const pages = pagesOf({ footerLines: 25 });
+    const footer = paragraphs(pages[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(60);
+    expect(bodyTops(pages)).toEqual([[['b1', 20], ['b2', 30], ['b3', 40]]]);
+  });
+
+  it.each([[false, false], [true, false], [false, true]])(
+    'flows a body table below the shown header lines on one page (cantSplit %s, tblHeader %s)',
+    (cantSplit, tblHeader) => {
+      const pages = pagesOf({ headerLines: 25, body: [table(cantSplit, tblHeader), paragraph('p')] });
+      expect(bodyTops(pages)).toEqual([[['r1', 80], ['r2', 90], ['r3', 100], ['p', 110]]]);
+    },
+  );
+
+  it('flows a body table above the shown footer lines on one page', () => {
+    const pages = pagesOf({ footerLines: 25, body: [table(), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
+  });
+
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT. Windows Word control: an 8-line
+  // header and an 8-line footer on the 140x200pt page leave a band of about
+  // 6pt; each one-line bordered row is placed whole at the band start, one
+  // per page, and the paragraph after the table on page 4. Here a 26pt
+  // header distance puts five header lines at 26..76 and five footer lines at
+  // 80..130 (both shown whole in either mode), leaving a 4pt band for 10pt
+  // rows: a row is taller than the band, and its overflow than the band.
+  it.each([[false, false], [true, false]])('places one whole row per page at a story-narrowed band start (cantSplit %s, tblHeader %s)', (cantSplit, tblHeader) => {
+    const pages = pagesOf({
+      headerLines: 5, footerLines: 5, body: [table(cantSplit, tblHeader), paragraph('p')], sectionOver: { headerDistance: 26 },
+    });
+    expect(shown(pages[0]!.layers.header)).toHaveLength(5);
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    for (const node of pages.slice(0, 3).map((page) => page.layers.body[0]!)) {
+      expect(node.kind).toBe('table');
+      expect(node.clipBounds).toBeUndefined();
+      expect(node.inkBounds.heightPt).toBeCloseTo(10);
+      expect(node.flowBounds.heightPt).toBeCloseTo(4);
+    }
+  });
+
+  // Unmeasured, library reading of §17.4.49: the header row repeats above
+  // each continued row, both whole past the band.
+  it('repeats a header row above each row at a story-narrowed band start', () => {
+    const pages = pagesOf({
+      headerLines: 5, footerLines: 5, body: [table(false, true), paragraph('p')], sectionOver: { headerDistance: 26 },
+    });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r1', 76], ['r2', 86]], [['r1', 76], ['r3', 86]], [['p', 76]]]);
+    expect(pages.slice(0, 3).map((page) => page.layers.body[0]!.clipBounds)).toEqual([undefined, undefined, undefined]);
   });
 });

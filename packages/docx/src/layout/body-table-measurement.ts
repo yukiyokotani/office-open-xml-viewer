@@ -2283,8 +2283,20 @@ function inEmptyBodyBand(request: Readonly<{
   return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
 }
 
-function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
-  return inEmptyBodyBand(request) ? { emptyBodyBand: true } : {};
+/** The body-interval policy of an ordinary in-flow body table fragment: an
+ * empty interval (above), or WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: on a
+ * page whose positive interval a header or footer story narrows, a row whose
+ * first cell unit is taller than the fresh band places that unit whole,
+ * unclipped and with no hidden continuation, as a body paragraph line there
+ * is. The policy acts only where the row could not otherwise progress on a
+ * fresh band (table-pagination.ts selectCell); everything else keeps the
+ * ordinary pagination. */
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
+  storyNarrowedBodyInterval?: Readonly<{ marginExtentPt: number }>;
+}>): { emptyBodyBand?: true; narrowedBodyBand?: Readonly<{ marginExtentPt: number }> } {
+  if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
+  return request.storyNarrowedBodyInterval
+    ? { narrowedBodyBand: request.storyNarrowedBodyInterval } : {};
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
