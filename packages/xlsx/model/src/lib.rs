@@ -1966,6 +1966,13 @@ pub struct RunFont {
     /// ECMA-376 §18.4.13 ST_UnderlineValues — see Font.underline_style.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underline_style: Option<String>,
+    /// `<rPr><charset val>` (§18.4.1) and `<family val>` (§18.8.18,
+    /// ST_FontFamily §18.18.94): the records of the run's face, as on a
+    /// style font.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charset: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<u8>,
     /// ECMA-376 §18.4.6 ST_VerticalAlignRun — "superscript" | "subscript" |
     /// "baseline". Absent leaves the run on the baseline.
     #[serde(skip_serializing_if = "Option::is_none")]

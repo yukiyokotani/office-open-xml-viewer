@@ -1562,6 +1562,15 @@ fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> SharedStrin
                                     "rFont" | "name" => {
                                         f.name = rp.attribute("val").map(|s| s.to_string());
                                     }
+                                    // Parsed as on a style font (styles.rs).
+                                    "charset" => {
+                                        f.charset =
+                                            rp.attribute("val").and_then(|v| v.parse::<u8>().ok());
+                                    }
+                                    "family" => {
+                                        f.family =
+                                            rp.attribute("val").and_then(|v| v.parse::<u8>().ok());
+                                    }
                                     _ => {}
                                 }
                             }
@@ -7520,6 +7529,20 @@ mod phonetic_tests {
             .unwrap()
             .iter()
             .all(|run| run.font.as_ref().is_none_or(|f| !f.normal_color)));
+    }
+
+    /// A run's `<rPr>` records its face's `<family>` and `<charset>` like a
+    /// style font, for shared and inline strings alike (one parser).
+    #[test]
+    fn parse_si_node_keeps_run_font_family_and_charset() {
+        let xml = format!(
+            r#"<si xmlns="{ns}"><r><rPr><rFont val="Courier New"/><family val="3"/><charset val="134"/></rPr><t>x</t></r></si>"#,
+            ns = NS,
+        );
+        let doc = roxmltree::Document::parse(&xml).expect("parse");
+        let ss = parse_si_node(&doc.root_element(), &[]);
+        let font = ss.runs.unwrap()[0].font.clone().unwrap();
+        assert_eq!((font.family, font.charset), (Some(3), Some(134)));
     }
 
     /// ECMA-376 §18.4.6 / §18.4.3: a `<si>` with `<rPh>` runs and a

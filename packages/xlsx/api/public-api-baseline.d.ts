@@ -2047,6 +2047,8 @@ export interface RunFont {
     size?: number;
     color?: string | null;
     name?: string | null;
+    charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
     normalColor?: boolean;
@@ -2521,6 +2523,8 @@ export interface Worksheet {
     defaultFontSize?: number;
     defaultFontBold?: boolean;
     defaultFontItalic?: boolean;
+    defaultFontFamilyClass?: number;
+    defaultFontCharset?: number;
     normalFontSize?: number;
     themeJapaneseMajorFont?: string;
     themeJapaneseMinorFont?: string;

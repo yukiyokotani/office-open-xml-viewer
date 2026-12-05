@@ -1588,6 +1588,11 @@ function authoredRunFont(base: CellFont, run: Run): CellFont {
     size: rf.size ?? base.size,
     color: rf.color ?? null,
     name: rf.name ?? base.name,
+    // A run naming its own face carries that face's records; one without
+    // `<rFont>` keeps the cell face and its records.
+    ...(rf.name
+      ? { family: rf.family, charset: rf.charset }
+      : { family: base.family, charset: base.charset }),
     vertAlign: rf.vertAlign,
   };
 }

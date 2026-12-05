@@ -70,3 +70,21 @@ describe('a cell font naming no face', () => {
     expect(xlsxOfficeFontRequests(workbook)).toContainEqual({ family: 'Calibri', weight: 700, style: 'normal' });
   });
 });
+
+describe('a rich-text run font', () => {
+  it('paints with the generic class its own <family> records', () => {
+    const run = (text: string, extra: object) => ({ text, font: {
+      bold: false, italic: false, underline: false, strike: false, ...extra,
+    } });
+    const ws = sheet({ defaultFontFamily: 'Calibri', defaultFontSize: 11 });
+    ws.rows = [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value: {
+      type: 'text', text: 'monoplain',
+      runs: [run('mono', { name: 'Courier New', family: 3 }), run('plain', {})],
+    } }] }] as Worksheet['rows'];
+    const st = styles([font('Calibri', { family: 2 })]);
+    // `<rFont val="Courier New"/><family val="3"/>`: the run's face is modern.
+    expect(drawnFont(ws, st, 'mono')).toMatch(/px "Courier New", monospace$/u);
+    // A run without `<rFont>` keeps the cell face and its records.
+    expect(drawnFont(ws, st, 'plain')).toMatch(/px "Calibri", .*sans-serif$/u);
+  });
+});

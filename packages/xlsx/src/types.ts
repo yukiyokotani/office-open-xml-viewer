@@ -1120,6 +1120,9 @@ export interface RunFont {
   size?: number;
   color?: string | null;
   name?: string | null;
+  /** `<rPr><charset>` / `<family>` of the run's face (as on {@link CellFont}). */
+  charset?: number;
+  family?: number;
   /**
    * Underline style when not the default single line. ECMA-376 §18.4.13
    * (`ST_UnderlineValues`): "double" | "singleAccounting" | "doubleAccounting".

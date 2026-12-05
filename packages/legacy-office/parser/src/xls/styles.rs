@@ -432,6 +432,9 @@ impl ResolvedStyleSheet {
             normal_color: false,
             authored_color: None,
             name: Some(value.font.name.clone()),
+            // The run's FONT record describes its face as for a cell font.
+            charset: Some(value.font.charset),
+            family: (value.font.family != 0).then_some(value.font.family),
             underline_style: underline_style.map(str::to_owned),
             vert_align: vert_align.map(str::to_owned),
         })
