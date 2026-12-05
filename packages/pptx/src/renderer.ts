@@ -1541,12 +1541,19 @@ export function buildFont(
   const fallback = containsHanScript(text) ? rc.cjkFallback ?? undefined : undefined;
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
     const families = fallback ? cjkFallbackChain(fallback, normalized === 'serif' ? 'serif' : 'sans') : [];
-    // Library fallback families only; no named platform face.
-    const latin = normalized === 'monospace' ? []
+    // Library fallback families only; no named platform face. Only the Latin
+    // Noto precedes the generic; the other scripts' Notos and the CJK chain
+    // follow it, so none of them becomes the first available face that draws
+    // the Latin text and sizes the line box.
+    const nonCjk = normalized === 'monospace' ? []
       : normalized === 'serif' ? [...NON_CJK_SERIF_FALLBACKS]
       : [...NON_CJK_SANS_FALLBACKS];
-    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(
-      `${families.length ? `${quoteAll([...latin, ...families])}, ` : ''}${normalized}`, rc.fontSources?.families)}`;
+    const [latin, ...otherScripts] = nonCjk;
+    const after = [...otherScripts, ...families];
+    const list = families.length
+      ? `${latin ? `${quoteAll([latin])}, ` : ''}${normalized}${after.length ? `, ${quoteAll(after)}` : ''}`
+      : normalized;
+    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
   const stack = cssFontStack(
     officeRoute?.family ?? normalized, authoredFamily, fallback, text,

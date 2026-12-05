@@ -224,13 +224,16 @@ export function imagePixelTransform(image: {
 // appended here — shared Han glyphs differ in shape per language, so the
 // correct Noto CJK is chosen per cell from the cell's font name; see
 // fontStackFor() / cssTailFor().
-const NON_CJK_SANS_TAIL = NON_CJK_SANS_FALLBACKS.map((n) => `"${n}"`).join(', ');
+// Only the Latin Noto precedes the keyword; the other scripts' Notos follow it
+// so none of them becomes the first available face (see cssTailFor).
+const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", sans-serif, ${
+  NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
 // The authored face is prepended by fontStackFor. Only the authored face's own
 // loaded substitute precedes the generic chain for its font class; the chain
 // names library fallback families only, never a platform face, so every
 // authored face degrades the same way. This is font-resource routing policy,
 // not a claim that the substitutes reproduce every Excel line break.
-const NAMED_SANS_TAIL = `${NON_CJK_SANS_TAIL}, sans-serif`;
+const NAMED_SANS_TAIL = NON_CJK_SANS_TAIL;
 /** A cell font that names no face (and the grid headers, which are viewer
  * chrome): the generic sans chain. */
 const DEFAULT_FONT_FAMILY = NAMED_SANS_TAIL;
@@ -487,9 +490,7 @@ export function cssTailFor(
   const authored = name?.trim() || null;
   const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
   const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
-  // The stack is assembled from tokens, never by splicing a joined string, so
-  // a tail that is a bare generic keyword (`monospace`) still takes the
-  // script fallbacks before it.
+  // The stack is assembled from tokens, never by splicing a joined string.
   // The authored face's loaded substitute (design §3.6: data from loaded
   // faces, no vendor table). A cell font naming no face has none.
   const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
@@ -514,9 +515,20 @@ export function cssTailFor(
     : serif ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
   const arabic = containsArabicFallbackText(text) ? arabicFallbackFamilies(serif) : [];
   const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
-  const ordered = [...families, ...classFamilies, ...regional, ...arabic];
+  // The keyword follows the families that may draw the face's own text (its
+  // substitute, its CJK chain, or the Latin Noto of a non-CJK face); every
+  // other script's fallback follows the keyword. Per-glyph fallback still
+  // reaches them (CSS Fonts 4 §5.1), but none can become the first available
+  // face, which draws the Latin text and sizes the line box: an Arabic or CJK
+  // Noto a host provides must not draw a Latin face's text.
+  const [latin, ...otherScripts] = classFamilies;
+  const lead = cjk || !latin ? families : [...families, latin];
+  const rest = cjk || !latin ? [...classFamilies, ...regional, ...arabic] : [...otherScripts, ...regional, ...arabic];
+  const ordered = [...lead, ...rest];
   const unique = ordered.filter((family, index) => ordered.indexOf(family) === index);
-  return [...unique.map((family) => quoteCssFontFamily(family)), keyword].join(', ');
+  const quoted = unique.map((family) => quoteCssFontFamily(family));
+  quoted.splice(new Set(lead).size, 0, keyword);
+  return quoted.join(', ');
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The

@@ -62,7 +62,7 @@ describe('a cell font naming no face', () => {
   it('keeps the generic chain when the workbook names no default face', () => {
     const painted = drawnFont(sheet({}), styles([font(null), font(null)]), 'unnamed');
     expect(painted).toMatch(/px "Noto Sans", /u);
-    expect(painted).toMatch(/sans-serif$/u);
+    expect(painted).toMatch(/, sans-serif(,|$)/u);
   });
 
   it('requests the default face in the unnamed font\'s style', () => {
@@ -85,6 +85,6 @@ describe('a rich-text run font', () => {
     // `<rFont val="Courier New"/><family val="3"/>`: the run's face is modern.
     expect(drawnFont(ws, st, 'mono')).toMatch(/px "Courier New", monospace$/u);
     // A run without `<rFont>` keeps the cell face and its records.
-    expect(drawnFont(ws, st, 'plain')).toMatch(/px "Calibri", .*sans-serif$/u);
+    expect(drawnFont(ws, st, 'plain')).toMatch(/px "Calibri", .*sans-serif(,|$)/u);
   });
 });
