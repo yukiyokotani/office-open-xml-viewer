@@ -805,7 +805,9 @@ describe('production layout service integration', () => {
     expect(generic('Swiss Face')).toBe('sans-serif');
     expect(generic('Fixed Modern')).toBe('monospace');
     expect(generic('Variable Modern')).toBe('sans-serif');
-    expect(generic('Garamond')).toBe('serif');
+    // Faces the font table does not describe take the default generic; the
+    // family name is never classified.
+    expect(generic('Garamond')).toBe('sans-serif');
     expect(generic('Arial')).toBe('sans-serif');
     expect(services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: 'Roman Face' },
@@ -1087,7 +1089,10 @@ it('retains CJK routes in registered and generic fonts with different service fi
 
 
 it('uses preserved DOCX language on Han-only runs and keeps authored fonts authoritative', () => {
-  const services = createLayoutServices(model({ majorFont: 'Calibri', fontFamilyClasses: { SimSun: 'roman' } }), {
+  const document = model({ majorFont: 'Calibri', fontFamilyClasses: { SimSun: 'roman' } });
+  // GB2312_CHARSET (0x86) in word/fontTable.xml marks the face as Simplified Chinese.
+  (document as unknown as { fontFamilyCharsets: Record<string, string> }).fontFamilyCharsets = { SimSun: '86' };
+  const services = createLayoutServices(document, {
     measureContext: measureContext(), cjkFallback: 'sc',
   });
   const japanese = services.text.resolve({

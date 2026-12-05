@@ -447,8 +447,7 @@ describe('character spacing preserves main kerning and joining paint', () => {
   function call(text: string, x: number, letterSpacing: number,
     fontKerning: CanvasFontKerning = 'none', style = '') {
     const family = ['"NotInMetrics"', '"Noto Sans"', '"Noto Sans Hebrew"',
-      '"Noto Sans Thai"', '"Noto Sans Devanagari"', '"Arial"', '"Helvetica"',
-      '"Liberation Sans"', '"Noto Sans JP"', '"Hiragino Sans"', '"Meiryo"',
+      '"Noto Sans Thai"', '"Noto Sans Devanagari"', '"Noto Sans JP"',
       '"Noto Sans SC"', '"Noto Sans TC"', '"Noto Sans KR"', '"Noto Naskh Arabic"',
       '"Noto Sans Arabic"', 'sans-serif'].join(', ');
     const face = style === 'bold ' ? 'normal 700' : style === 'italic ' ? 'italic 400' : 'normal 400';

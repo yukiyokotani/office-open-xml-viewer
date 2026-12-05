@@ -5287,9 +5287,8 @@ fn find_internal_rel_target_by_types(
 /// ECMA-376 §17.8.3.10 defines `<w:font w:name="…"><w:family w:val="…"/></w:font>`
 /// where val is one of: `roman` (serif), `swiss` (sans-serif), `modern`
 /// (monospace), `script`, `decorative`, `auto` (no info). The renderer uses
-/// this map as the primary source of serif/sans-serif classification, falling
-/// back to name-pattern matching only when the font is absent or classified
-/// as `auto`.
+/// this map as the source of serif/sans-serif classification; a font absent
+/// from the table or classified `auto` takes the default generic.
 ///
 /// ECMA-376 §17.8.3.14 defines `<w:pitch w:val="…"/>`, whose ST_Pitch value
 /// (§17.18.66) is `fixed` (Fixed Width), `variable` (Proportional Width), or

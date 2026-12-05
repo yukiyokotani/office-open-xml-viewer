@@ -4,7 +4,8 @@ import { wordArabicTextKerned } from './line-compatibility.js';
 import { canvasLanguageTag } from './language-tag.js';
 import type { LayoutDiagnostic } from './types.js';
 import {
-  classifyFontGeneric,
+  cssGenericFamily,
+  genericClassFromFamilyClass,
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
@@ -1119,9 +1120,9 @@ export interface TextLayoutServiceInput {
   readonly libreOfficeNoExternalLeading?: boolean;
 }
 
-/** Generic tail for an authored DOCX face. fontTable family/pitch metadata is
- * authoritative; absent or `auto` entries use the shared, bounded face-name
- * classifier that also drives the native fallback list. */
+/** Generic tail for an authored DOCX face from its fontTable family/pitch
+ * records (§17.8.3.10/§17.8.3.14, core genericClassFromFamilyClass). A face
+ * the table does not classify takes sans-serif whatever its name. */
 export function classifyDocxFontGeneric(
   family: string | null | undefined,
   fontFamilyClasses: Readonly<Record<string, string>> = {},
@@ -1129,12 +1130,10 @@ export function classifyDocxFontGeneric(
 ): 'serif' | 'sans-serif' | 'monospace' {
   if (!family) return 'sans-serif';
   // fontTable maps are keyed by document face names: read own entries only.
-  const tableClass = ownValue(fontFamilyClasses, family);
-  if (tableClass === 'roman') return 'serif';
-  if (tableClass === 'swiss') return 'sans-serif';
-  if (tableClass === 'modern' && ownValue(fontFamilyPitches, family) === 'fixed') return 'monospace';
-  const inferred = classifyFontGeneric(family);
-  return inferred === 'mono' ? 'monospace' : inferred === 'serif' ? 'serif' : 'sans-serif';
+  return cssGenericFamily(genericClassFromFamilyClass(
+    ownValue(fontFamilyClasses, family),
+    ownValue(fontFamilyPitches, family),
+  ));
 }
 
 /** Consumer choice at the §17.3.2.26 boundary where no font slot resolves.

@@ -1,5 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { classifyCjkFont, type CjkLang, type NativeRouteLineRequest, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
 import {
   activeFontSet,
   createReferenceAdvanceContext,
@@ -9,6 +9,7 @@ import {
   withVertFeatureCanvasScope,
   type ReferenceFontState,
 } from '@silurus/ooxml-core';
+import { fontTableFact as fontTableCharset } from './line-breaker/font-routes.js';
 import type { DocxDocumentModel } from './types.js';
 import type { FontSubstitution } from '@silurus/ooxml-core/internal/font-sources';
 import type { LoadedEmbeddedFontRoute } from './embedded-fonts.js';
@@ -69,8 +70,12 @@ function createConcreteBodyLayoutKernel(
 }
 
 function layoutCjkFallback(source: LayoutSourceStore, requested: CjkLang | undefined): CjkLang | undefined {
+  // Text script evidence, then the theme faces' fontTable charsets
+  // (§17.8.3.2), then the caller's fallback; never a face name.
+  const charset = (family: string | null | undefined) => family
+    ? cjkLangFromCharset(fontTableCharset(source.fontFamilyCharsets, family)) : null;
   return source.fonts.scriptCjkLanguage
-    ?? classifyCjkFont(source.fonts.majorFamily) ?? classifyCjkFont(source.fonts.minorFamily) ?? requested;
+    ?? charset(source.fonts.majorFamily) ?? charset(source.fonts.minorFamily) ?? requested;
 }
 
 /** Every native route family list that {@link createLayoutServices} can

@@ -282,7 +282,10 @@ describe('script-scoped Arabic visual substitutes', () => {
     const neutral = measurements.filter(({ text }) => text === 'x' || /^ +$/u.test(text));
     expect(neutral.length).toBeGreaterThan(0);
     expect(neutral.every(({ face }) => !face.includes('Arabic'))).toBe(true);
-    const withoutGoogle = createLayoutServices(model, options);
+    // Without a font source no web face is loaded: measure on a canvas whose
+    // only available face is the installed one.
+    const withoutGoogle = createLayoutServices(model, { ...options,
+      measureContext: recordingCanvas(new Set(['Sakkal Majalla'])).canvas.getContext('2d') as CanvasRenderingContext2D });
     // §17.3.1.29 marks are independent shape inputs. A paragraph/body Arabic
     // substitute must not change the empty mark's line box or borrow its proof.
     for (const paragraph of model.body) {
@@ -367,10 +370,10 @@ describe('script-scoped Arabic visual substitutes', () => {
     // The Arabic-script guide is pair-kerned, so it paints as one contextual
     // span (WORD_ARABIC_PAIR_KERNING).
     expect(calls.filter((entry) => /[١٢]/u.test(entry.text)).map((entry) => [entry.text, entry.face]))
-      .toEqual([['١٢', 'serif']]);
+      .toEqual([['١٢', 'sans-serif']]);
     const guideMeasurements = measurements.filter((entry) => /[١٢]/u.test(entry.text));
     expect(guideMeasurements.length).toBeGreaterThan(0);
-    expect(guideMeasurements.every((entry) => entry.face === 'serif')).toBe(true);
+    expect(guideMeasurements.every((entry) => entry.face === 'sans-serif')).toBe(true);
   });
 
   it('rejects a substring measurement that bypasses context projection', () => {
@@ -454,15 +457,17 @@ describe('script-scoped Arabic visual substitutes', () => {
     const painted = calls.filter(({ text }) => text.includes('\u064e'));
     expect(measured.length).toBeGreaterThan(0);
     expect(painted.length).toBeGreaterThan(0);
-    expect(painted.every(({ face }) => face === 'serif')).toBe(true);
-    expect(measured.every(({ face }) => face === 'serif')).toBe(true);
+    expect(painted.every(({ face }) => face === 'sans-serif')).toBe(true);
+    // Probes measure in the context's own generic; no measurement may take
+    // the Arabic substitute.
+    expect(measured.every(({ face }) => !/Arabic/u.test(face))).toBe(true);
     // At the authored 10pt size, intrinsic and final shaping must agree on
     // the emulated serif advance. A same-run merge still shapes the suffix
     // together; a different-run seam must retain each run's context.
-    expect(measured).toContainEqual({ text: '\u064e ', face: 'serif', width: 10 });
+    expect(measured).toContainEqual({ text: '\u064e ', face: 'sans-serif', width: 10 });
     if (!splitLeader) {
-      expect(measured).toContainEqual({ text: '\u064e Leader', face: 'serif', width: 40 });
-      expect(measurements).toContainEqual({ text: 'Leader', face: 'serif', width: 30 });
+      expect(measured).toContainEqual({ text: '\u064e Leader', face: 'sans-serif', width: 40 });
+      expect(measurements).toContainEqual({ text: 'Leader', face: 'sans-serif', width: 30 });
     }
     expect(calls.some(({ text, face }) => text.includes('مرحبا')
       && face === 'Noto Naskh Arabic')).toBe(true);
@@ -536,9 +541,9 @@ describe('script-scoped Arabic visual substitutes', () => {
       } });
       await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 612, layoutServices: view });
       expect(seen.some((text) => text.includes('\u064e'))).toBe(true);
-      expect(calls.filter((call) => call.text.includes('\u064e')).map((call) => call.face)).toEqual(['serif']);
+      expect(calls.filter((call) => call.text.includes('\u064e')).map((call) => call.face)).toEqual(['sans-serif']);
       expect(measurements.filter((entry) => entry.text.includes('\u064e'))
-        .every((entry) => entry.face === 'serif')).toBe(true);
+        .every((entry) => !/Arabic/u.test(entry.face))).toBe(true);
     },
   );
 
@@ -572,7 +577,7 @@ describe('script-scoped Arabic visual substitutes', () => {
     expect(calls.some((call) => call.text.includes(family === 'Wingdings' ? '\u2756' : 'É'))).toBe(true);
     if (family === 'Sakkal Majalla') {
       expect(calls.filter((call) => call.text.includes('١٢') || call.text.includes('\u064e'))
-        .every((call) => call.face === 'serif')).toBe(true);
+        .every((call) => call.face === 'sans-serif')).toBe(true);
     }
   });
 
@@ -581,7 +586,7 @@ describe('script-scoped Arabic visual substitutes', () => {
       + ' w:hAnsi="Sakkal Majalla"/><w:vanish/></w:rPr><w:t>ما</w:t></w:r>'
       + '<w:r><w:rPr><w:rFonts w:ascii="Sakkal Majalla" w:hAnsi="Sakkal Majalla"/>'
       + '</w:rPr><w:t>١٢</w:t></w:r></w:p>'));
-    expect(await paintedFamilies(model, ['١٢'])).toEqual(['serif']);
+    expect(await paintedFamilies(model, ['١٢'])).toEqual(['sans-serif']);
   });
 
   it('shares scoped word shapes across 4,000 offsets and different run contexts', async () => {
@@ -663,7 +668,7 @@ describe('script-scoped Arabic visual substitutes', () => {
     expect(arabicSubstituteAdmitted(model)).toBe(false);
     // Naskh is loaded (another run's Arabic text would load it too), but the
     // missing authored face must fall back past it for Latin.
-    expect(await paintedFamily(model, 'Leader')).toBe('serif');
+    expect(await paintedFamily(model, 'Leader')).toBe('sans-serif');
     const { canvas } = recordingCanvas(new Set(WEB_FACES));
     const services = createLayoutServices(model, {
       ...sourceFontLayoutOptions(model, WEB_FACES.map(loaded)),
@@ -684,14 +689,14 @@ describe('script-scoped Arabic visual substitutes', () => {
     const model = parse(docx(sakkal('مرحبا Leader')));
     expect(arabicSubstituteAdmitted(model)).toBe(true);
     expect(await paintedFamilies(model, ['مرحبا', 'Leader']))
-      .toEqual(['Noto Naskh Arabic', 'serif']);
+      .toEqual(['Noto Naskh Arabic', 'sans-serif']);
   });
 
   it('uses the shared scope rule for Latin punctuation in complex-script spans', async () => {
     // ASCII punctuation is other in the shared rule, even in the cs slot.
     const model = parse(docx(sakkal('مرحبا! بكم', true)));
     const [family] = await paintedFamilies(model, ['!']);
-    expect(family).toBe('serif');
+    expect(family).toBe('sans-serif');
   });
 
   it('draws vocalised Arabic once with the substitute, never splitting marks from letters', async () => {
@@ -739,7 +744,7 @@ describe('script-scoped Arabic visual substitutes', () => {
     for (const [base, mark] of [['\u00E9', '\u064E'], ['\u2019', '\u064E'], ['e', '\u0301']]) {
       const draws = await drawn(`${arabic}${base}${mark}`);
       expect(draws).toContainEqual([arabic, 'Noto Naskh Arabic']);
-      expect(facesByScalar(draws)).toMatchObject({ [base!]: 'serif', [mark!]: 'serif' });
+      expect(facesByScalar(draws)).toMatchObject({ [base!]: 'sans-serif', [mark!]: 'sans-serif' });
     }
     // Joiner contexts are shaped and painted as one string.
     for (const joiner of ['\u200D', '\u200C']) {
@@ -751,7 +756,7 @@ describe('script-scoped Arabic visual substitutes', () => {
   it('splits mixed Latin and vocalised Arabic only at the script boundary', async () => {
     const vocalised = '\u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627';
     const model = parse(docx(sakkal(`${vocalised}Leader`)));
-    expect(await paintedFamilies(model, [vocalised, 'Leader'])).toEqual(['Noto Naskh Arabic', 'serif']);
+    expect(await paintedFamilies(model, [vocalised, 'Leader'])).toEqual(['Noto Naskh Arabic', 'sans-serif']);
     const { canvas } = recordingCanvas(new Set(WEB_FACES));
     const services = createLayoutServices(model, {
       ...sourceFontLayoutOptions(model, WEB_FACES.map(loaded)),
@@ -767,7 +772,7 @@ describe('script-scoped Arabic visual substitutes', () => {
   it('never lets an invisible control enable the substitute for a complex-script span', async () => {
     const model = parse(docx(sakkal('Leader\uFEFF', true)));
     expect(arabicSubstituteAdmitted(model)).toBe(false);
-    expect(await paintedFamily(model, 'Leader')).toBe('serif');
+    expect(await paintedFamily(model, 'Leader')).toBe('sans-serif');
   });
 
   it('never routes an installed authored family to its substitute', async () => {

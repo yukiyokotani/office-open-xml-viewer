@@ -35,6 +35,11 @@ function docWith(text: string, major = 'Calibri', minor = 'Calibri'): DocxDocume
   } as DocxDocumentModel;
 }
 
+/** The parser's internal fontTable charset map (`w:charset w:val`). */
+function withCharsets(doc: DocxDocumentModel, charsets: Record<string, string>): void {
+  (doc as unknown as { fontFamilyCharsets: Record<string, string> }).fontFamilyCharsets = charsets;
+}
+
 describe('docxFontPreloadNames — script-aware preload', () => {
   it('pure-Latin doc preloads ONLY the theme fonts (no CJK / script faces)', () => {
     const names = docxFontPreloadNames(docWith('Hello, world.'));
@@ -52,8 +57,11 @@ describe('docxFontPreloadNames — script-aware preload', () => {
     expect(names).not.toContain('Noto Sans KR');
   });
 
-  it('Han with a Korean theme font uses the kr lang hint', () => {
-    const names = docxFontPreloadNames(docWith('漢字', 'Malgun Gothic', 'Malgun Gothic'));
+  it('Han with a Hangul-charset theme font uses the kr lang hint', () => {
+    const doc = docWith('漢字', 'Malgun Gothic', 'Malgun Gothic');
+    // HANGUL_CHARSET (0x81) in word/fontTable.xml, never the face name.
+    withCharsets(doc, { 'Malgun Gothic': '81' });
+    const names = docxFontPreloadNames(doc);
     expect(names).toContain('Noto Sans KR');
     expect(names).not.toContain('Noto Sans JP');
   });
@@ -195,7 +203,11 @@ it('preloads the configured fallback only for ambiguous Han', () => {
   expect(docxFontPreloadNames(docWith('漢字'), 'sc')).toContain('Noto Sans SC');
   expect(docxFontPreloadNames(docWith('漢字'), 'sc')).not.toContain('Noto Sans JP');
   expect(docxFontPreloadNames(docWith('Hello'), 'sc')).toEqual(['Calibri']);
-  expect(docxFontPreloadNames(docWith('漢字', 'Meiryo'), 'sc')).toContain('Noto Sans JP');
+  const shiftJisTheme = docWith('漢字', 'Meiryo');
+  withCharsets(shiftJisTheme, { Meiryo: '80' });
+  expect(docxFontPreloadNames(shiftJisTheme, 'sc')).toContain('Noto Sans JP');
+  // Without font-table data the face name alone does not choose a language.
+  expect(docxFontPreloadNames(docWith('漢字', 'Meiryo'), 'sc')).not.toContain('Noto Sans JP');
   expect(docxFontPreloadNames(docWith('漢字かな'), 'sc')).toContain('Noto Sans JP');
 });
 

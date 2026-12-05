@@ -466,6 +466,7 @@ export function createProductionTextLayoutService(
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyUncached(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
+            source.fontFamilyCharsets,
           )])),
       ])),
       scriptScopedFamilies: options.fontSubstitutes?.length
@@ -479,6 +480,8 @@ export function createProductionTextLayoutService(
           family,
           source.fonts.familyClasses,
           source.fonts.familyPitches,
+          undefined,
+          source.fontFamilyCharsets,
         ),
       ])),
     }),

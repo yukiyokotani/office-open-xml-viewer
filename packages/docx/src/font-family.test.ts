@@ -1,26 +1,27 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeFontFamily, normalizeFontFamilyUncached } from './line-layout.js';
+import { fontClassesWithPitches, normalizeFontFamily, normalizeFontFamilyUncached } from './line-layout.js';
 
 describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)', () => {
-  it('keeps a variable-pitch modern face on the Meiryo/CJK-sans path', () => {
+  it('keeps a variable-pitch modern face off monospace', () => {
     const chain = normalizeFontFamilyUncached(
-      'Meiryo UI',
-      { 'Meiryo UI': 'modern' },
-      { 'Meiryo UI': 'variable' },
+      'Face A',
+      { 'Face A': 'modern' },
+      { 'Face A': 'variable' },
     );
 
     expect(chain).not.toContain('monospace');
-    expect(chain).toContain('"Meiryo UI"');
+    expect(chain.startsWith('"Face A", ')).toBe(true);
+    expect(chain.endsWith('sans-serif')).toBe(true);
   });
 
-  it('maps a fixed-pitch modern face to monospace', () => {
+  it('maps a fixed-pitch face to the monospace generic, naming no platform face', () => {
     const chain = normalizeFontFamilyUncached(
       'MonoFace',
       { MonoFace: 'modern' },
       { MonoFace: 'fixed' },
     );
 
-    expect(chain).toContain('"Courier New", monospace');
+    expect(chain).toBe('"MonoFace", monospace');
   });
 
   it('uses fixed pitch when its fontTable spelling differs from the run and class', () => {
@@ -29,201 +30,111 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
       { FixedFace: 'modern' },
       { FIXEDFACE: 'fixed' },
     );
-    expect(chain).toContain('"Courier New", monospace');
+    expect(chain).toBe('"fixedface", monospace');
   });
 
-  it('keeps a CJK fallback ahead of Latin monospace for fixed East Asian faces', () => {
+  it('keeps the charset CJK chain ahead of monospace for fixed East Asian faces', () => {
     const chain = normalizeFontFamilyUncached(
-      'ＭＳ ゴシック',
-      { 'ＭＳ ゴシック': 'modern' },
-      { 'ＭＳ ゴシック': 'fixed' },
+      'Fixed CJK Face',
+      { 'Fixed CJK Face': 'modern' },
+      { 'Fixed CJK Face': 'fixed' },
+      undefined,
+      { 'Fixed CJK Face': '80' },
     );
 
-    // East-Asia-hinted ambiguous glyphs such as U+25A1 must retain the
-    // full-width glyph of the authored CJK face when that face is unavailable;
-    // Courier's narrow square must not capture them first.
-    expect(chain).toContain('"Yu Gothic"');
-    expect(chain.indexOf('"Yu Gothic"')).toBeLessThan(chain.indexOf('"Courier New"'));
-    expect(chain).toContain('monospace');
+    // East-Asia-hinted ambiguous glyphs such as U+25A1 must retain a
+    // full-width CJK glyph when the authored face is unavailable.
+    expect(chain.startsWith('"Fixed CJK Face", "Noto Sans JP"')).toBe(true);
+    expect(chain.endsWith('monospace')).toBe(true);
   });
 
   it('does not assume an omitted pitch is fixed', () => {
-    const chain = normalizeFontFamilyUncached('Meiryo UI', { 'Meiryo UI': 'modern' });
+    const chain = normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' });
 
     expect(chain).not.toContain('monospace');
-    expect(chain).toContain('"Meiryo UI"');
+    expect(chain).toContain('"Face A"');
   });
 });
 
-describe('normalizeFontFamily — Arabic substitute fonts', () => {
-  it('respects an explicit fontTable family before an optional name-based substitute', () => {
-    const swiss = normalizeFontFamilyUncached('Sakkal Majalla', {
-      'Sakkal Majalla': 'swiss',
-    });
-    const roman = normalizeFontFamilyUncached('Univers Next Arabic', {
-      'Univers Next Arabic': 'roman',
-    });
-    expect(swiss.indexOf('"Noto Naskh Arabic"'))
-      .toBeGreaterThan(swiss.indexOf('"Arial"'));
+describe('normalizeFontFamily — Arabic charset faces (§17.8.3.2 0xB2)', () => {
+  it('leads with the Arabic fallbacks, Naskh first only for a roman face', () => {
+    const swiss = normalizeFontFamilyUncached('Arabic Face', { 'Arabic Face': 'swiss' }, {}, undefined,
+      { 'Arabic Face': 'B2' });
+    const roman = normalizeFontFamilyUncached('Arabic Face', { 'Arabic Face': 'roman' }, {}, undefined,
+      { 'Arabic Face': 'B2' });
+    const auto = normalizeFontFamilyUncached('Arabic Face', { 'Arabic Face': 'auto' }, {}, undefined,
+      { 'Arabic Face': 'B2' });
+    expect(swiss.startsWith('"Arabic Face", "Noto Sans Arabic", "Noto Naskh Arabic"')).toBe(true);
     expect(swiss.endsWith('sans-serif')).toBe(true);
-    expect(roman.indexOf('"Noto Sans Arabic"'))
-      .toBeGreaterThan(roman.indexOf('"Times New Roman"'));
-    expect(roman.endsWith('serif')).toBe(true);
+    expect(roman.startsWith('"Arabic Face", "Noto Naskh Arabic", "Noto Sans Arabic"')).toBe(true);
+    expect(roman.endsWith(', serif')).toBe(true);
+    expect(auto.startsWith('"Arabic Face", "Noto Sans Arabic"')).toBe(true);
+    // The Arabic fallbacks precede any CJK face so Latin/digits stay with them.
+    expect(auto.indexOf('Noto Sans Arabic')).toBeLessThan(auto.indexOf('Noto Sans JP'));
+  });
+
+  it('treats a face without an Arabic charset like any other face, whatever its name', () => {
+    expect(normalizeFontFamilyUncached('Traditional Arabic', {}))
+      .toBe(normalizeFontFamilyUncached('Any Face', {}).replace('"Any Face"', '"Traditional Arabic"'));
   });
 
   it('uses the explicit fontTable class when its family casing differs from the run', () => {
-    const swiss = normalizeFontFamilyUncached('sakkal majalla', {
-      'Sakkal Majalla': 'swiss',
-    });
-    const roman = normalizeFontFamilyUncached('univers next arabic', {
-      'Univers Next Arabic': 'roman',
-    });
-    expect(swiss).toBe(normalizeFontFamilyUncached('sakkal majalla', {
-      'sakkal majalla': 'swiss',
-    }));
-    expect(roman).toBe(normalizeFontFamilyUncached('univers next arabic', {
-      'univers next arabic': 'roman',
-    }));
+    expect(normalizeFontFamilyUncached('face b', { 'Face B': 'roman' }))
+      .toBe(normalizeFontFamilyUncached('face b', { 'face b': 'roman' }));
   });
 
   it('declines conflicting case variants instead of choosing a document-order class', () => {
-    const ambiguous = normalizeFontFamilyUncached('sakkal majalla', {
-      'Sakkal Majalla': 'roman',
-      'SAKKAL MAJALLA': 'swiss',
+    const ambiguous = normalizeFontFamilyUncached('face b', {
+      'Face B': 'roman',
+      'FACE B': 'swiss',
     });
-    expect(ambiguous).toBe(normalizeFontFamilyUncached('sakkal majalla', {}));
-  });
-
-  it('puts the Arabic substitute first so Latin/digits resolve from the same family as Arabic', () => {
-    // Sakkal Majalla is family="auto" in fontTable; the run carries both
-    // Arabic glyphs and Latin/digits. The Arabic substitute must lead the chain
-    // (before any CJK sans face) so Latin/digits don't leak to Noto Sans JP.
-    const chain = normalizeFontFamily('Sakkal Majalla');
-    expect(chain.startsWith('"Sakkal Majalla", "Noto Naskh Arabic"')).toBe(true);
-    // No CJK sans face before the Arabic substitute.
-    const naskhIdx = chain.indexOf('Noto Naskh Arabic');
-    const cjkIdx = chain.indexOf('Noto Sans JP');
-    expect(naskhIdx).toBeGreaterThan(0);
-    expect(naskhIdx).toBeLessThan(cjkIdx);
-  });
-
-  it('routes traditional Naskh faces to a serif Latin companion', () => {
-    // A traditional Naskh substitute keeps a serif Latin companion before
-    // generic sans faces when fontTable offers no explicit family class.
-    const chain = normalizeFontFamily('Traditional Arabic');
-    expect(chain).toContain('"Noto Serif"');
-    expect(chain.endsWith('serif')).toBe(true);
-    expect(chain.indexOf('Noto Serif')).toBeLessThan(chain.indexOf('Noto Sans JP'));
-  });
-
-  it('keys off the family, not a hardcoded string — case-insensitive', () => {
-    expect(normalizeFontFamily('sakkal majalla').startsWith('"sakkal majalla", "Noto Naskh Arabic"')).toBe(true);
-  });
-
-  it('routes geometric Arabic faces (Univers Next Arabic) to a sans chain', () => {
-    const chain = normalizeFontFamily('Univers Next Arabic');
-    expect(chain.startsWith('"Univers Next Arabic", "Noto Sans Arabic"')).toBe(true);
-    expect(chain.endsWith('sans-serif')).toBe(true);
+    expect(ambiguous).toBe(normalizeFontFamilyUncached('face b', {}));
   });
 });
 
-describe('normalizeFontFamily — Latin fonts lead with Latin faces, JP companion follows', () => {
-  it('leads a Latin sans font with Latin sans faces; JP companion follows for stray CJK', () => {
-    const chain = normalizeFontFamily('Arial');
-    expect(chain.startsWith('"Arial"')).toBe(true);
-    // Latin letters/digits must resolve to a Latin sans, NOT a Japanese Gothic's
-    // wider Latin glyphs — so the Latin companions precede the JP companion.
-    expect(chain.indexOf('"Helvetica"')).toBeLessThan(chain.indexOf('"Noto Sans JP"'));
-    // …but the JP companion (and non-CJK script Notos) are still present so a
-    // stray CJK / non-Latin glyph degrades to a real web font.
-    expect(chain).toContain('"Noto Sans JP"');
+describe('normalizeFontFamily — one rule for every face', () => {
+  it('gives every unclassified face the same tail: Latin Notos before the CJK chain', () => {
+    const tail = normalizeFontFamily('Face C').slice('"Face C"'.length);
+    for (const face of ['Arial', 'Meiryo', 'Yu Gothic', 'Segoe UI', 'IPAexGothic', 'MS Mincho', 'SimSun']) {
+      expect(normalizeFontFamily(face), face).toBe(`"${face}"${tail}`);
+    }
+    const chain = normalizeFontFamily('Face C');
+    expect(chain.indexOf('"Noto Sans"')).toBeLessThan(chain.indexOf('"Noto Sans JP"'));
     expect(chain).toContain('"Noto Naskh Arabic"');
     expect(chain).toContain('"Noto Sans Hebrew"');
     expect(chain).toContain('"Noto Sans Thai"');
     expect(chain).toContain('"Noto Sans Devanagari"');
     expect(chain.endsWith('sans-serif')).toBe(true);
-  });
-
-  it('leads a Latin serif font with Latin serif faces; mincho companion follows for stray CJK', () => {
-    const chain = normalizeFontFamily('Times New Roman');
-    expect(chain.startsWith('"Times New Roman"')).toBe(true);
-    // Latin glyphs resolve to a Latin serif before the (wider-Latin) JP mincho.
-    expect(chain.indexOf('"Cambria"')).toBeLessThan(chain.indexOf('"Yu Mincho"'));
-    expect(chain).toContain('"Yu Mincho"');
-    expect(chain).toContain('"Noto Serif JP"');
-    expect(chain).toContain('"Noto Serif Hebrew"');
-    expect(chain.endsWith('serif')).toBe(true);
-  });
-});
-
-describe('normalizeFontFamily — CJK language-specific Noto ordering', () => {
-  it('routes native Noto CJK names through the loaded Google family', () => {
-    const sans = normalizeFontFamily('Noto Sans CJK SC');
-    expect(sans.startsWith('"Noto Sans CJK SC", "Noto Sans SC", ')).toBe(true);
-
-    const serif = normalizeFontFamily('Noto Serif CJK TC');
-    expect(serif.startsWith('"Noto Serif CJK TC", "Noto Serif TC", ')).toBe(true);
-    expect(serif.endsWith('serif')).toBe(true);
-  });
-
-  it('routes HK sans through Google Fonts without inventing an HK serif alias', () => {
-    expect(normalizeFontFamily('Noto Sans CJK HK').startsWith(
-      '"Noto Sans CJK HK", "Noto Sans HK", ',
-    )).toBe(true);
-
-    const serif = normalizeFontFamily('Noto Serif CJK HK');
-    expect(serif).not.toContain('"Noto Serif HK"');
-    expect(serif).not.toContain('"Noto Serif TC"');
-  });
-
-  it('puts Noto Sans KR first for Korean sans faces (Malgun Gothic, Gulim, Dotum, 돋움)', () => {
-    for (const f of ['Malgun Gothic', 'Gulim', 'Dotum', '돋움']) {
-      const chain = normalizeFontFamily(f);
-      expect(chain, `${f}`).toContain('"Noto Sans KR"');
-      // KR must precede JP so shared Han renders with Korean shapes.
-      expect(chain.indexOf('Noto Sans KR')).toBeLessThan(
-        chain.indexOf('Noto Sans JP') === -1 ? Infinity : chain.indexOf('Noto Sans JP'),
-      );
+    for (const platform of ['Arial"', 'Helvetica', 'Liberation', 'Hiragino', '"Meiryo', 'Yu Mincho', 'Times New Roman', 'Courier']) {
+      expect(chain).not.toContain(platform);
     }
   });
 
-  it('routes Korean serif faces (Batang) to Noto Serif KR', () => {
-    const chain = normalizeFontFamily('Batang');
-    expect(chain).toContain('"Noto Serif KR"');
-    expect(chain.endsWith('serif')).toBe(true);
-    expect(chain.indexOf('Noto Serif KR')).toBeLessThan(chain.indexOf('Noto Serif JP'));
+  it('leads a roman face with Latin serif Notos; the serif CJK chain follows', () => {
+    const chain = normalizeFontFamily('Face D', { 'Face D': 'roman' });
+    expect(chain.startsWith('"Face D", "Noto Serif"')).toBe(true);
+    expect(chain.indexOf('"Noto Serif"')).toBeLessThan(chain.indexOf('"Noto Serif JP"'));
+    expect(chain).toContain('"Noto Serif Hebrew"');
+    expect(chain.endsWith(', serif')).toBe(true);
+  });
+});
+
+describe('normalizeFontFamily — CJK language from the fontTable charset', () => {
+  const charsetChain = (charset: string, cls: string) => {
+    const classes = { 'CJK Face': cls };
+    return normalizeFontFamily('CJK Face', fontClassesWithPitches(classes, undefined, { 'CJK Face': charset }));
+  };
+
+  it('puts the charset language first: Hangul → KR, GB2312 → SC, Big5 → TC, JIS → JP', () => {
+    expect(charsetChain('81', 'swiss').startsWith('"CJK Face", "Noto Sans KR"')).toBe(true);
+    expect(charsetChain('86', 'roman').startsWith('"CJK Face", "Noto Serif SC"')).toBe(true);
+    expect(charsetChain('88', 'swiss').startsWith('"CJK Face", "Noto Sans TC"')).toBe(true);
+    expect(charsetChain('80', 'roman').startsWith('"CJK Face", "Noto Serif JP"')).toBe(true);
   });
 
-  it('puts Noto Sans SC first for Simplified Chinese faces (SimSun→serif, YaHei→sans)', () => {
-    // SimSun is a song (serif) face → Noto Serif SC.
-    const simsun = normalizeFontFamily('SimSun');
-    expect(simsun).toContain('"Noto Serif SC"');
-    expect(simsun.indexOf('Noto Serif SC')).toBeLessThan(
-      simsun.indexOf('Noto Serif JP') === -1 ? Infinity : simsun.indexOf('Noto Serif JP'),
-    );
-    // Microsoft YaHei is a sans face → Noto Sans SC.
-    const yahei = normalizeFontFamily('Microsoft YaHei');
-    expect(yahei).toContain('"Noto Sans SC"');
-    expect(yahei.indexOf('Noto Sans SC')).toBeLessThan(
-      yahei.indexOf('Noto Sans JP') === -1 ? Infinity : yahei.indexOf('Noto Sans JP'),
-    );
-  });
-
-  it('puts Noto Sans TC first for Traditional Chinese faces (PMingLiU→serif, JhengHei→sans)', () => {
-    const pming = normalizeFontFamily('PMingLiU');
-    expect(pming).toContain('"Noto Serif TC"');
-    const jheng = normalizeFontFamily('Microsoft JhengHei');
-    expect(jheng).toContain('"Noto Sans TC"');
-    expect(jheng.indexOf('Noto Sans TC')).toBeLessThan(
-      jheng.indexOf('Noto Sans SC') === -1 ? Infinity : jheng.indexOf('Noto Sans SC'),
-    );
-  });
-
-  it('keeps Japanese faces on Noto JP (regression — Yu Gothic, Meiryo, MS Mincho)', () => {
-    expect(normalizeFontFamily('Yu Gothic')).toContain('"Noto Sans JP"');
-    expect(normalizeFontFamily('Meiryo')).toContain('"Noto Sans JP"');
-    // MS Mincho is serif → Noto Serif JP.
-    expect(normalizeFontFamily('MS Mincho')).toContain('"Noto Serif JP"');
+  it('does not let a charset-less face borrow a CJK language from its name', () => {
+    expect(normalizeFontFamilyUncached('Malgun Gothic', {}, {}, 'jp').indexOf('Noto Sans JP'))
+      .toBeLessThan(normalizeFontFamilyUncached('Malgun Gothic', {}, {}, 'jp').indexOf('Noto Sans KR'));
   });
 });
 
@@ -244,25 +155,19 @@ describe('normalizeFontFamily — per-document memoization is transparent', () =
   });
 
   it('does not mix results across different fontFamilyClasses objects', () => {
-    // Same family, two different fontTable classifications: `swiss` (sans) vs
-    // `roman` (serif). The memo must not serve one doc's result to the other.
     const asSwiss = normalizeFontFamily('Calibri', { Calibri: 'swiss' });
     const asRoman = normalizeFontFamily('Calibri', { Calibri: 'roman' });
     expect(asSwiss).not.toBe(asRoman);
     expect(asSwiss.endsWith('serif')).toBe(true); // sans tail ends "…, sans-serif"
     expect(asSwiss).not.toContain('Noto Serif');
     expect(asRoman).toContain('Noto Serif');
-    // Re-querying the first object still yields the swiss (sans) chain, proving
-    // the second object's entry did not overwrite it.
     expect(normalizeFontFamily('Calibri', { Calibri: 'swiss' })).not.toBe(asRoman);
   });
 
   it('handles a null family through the cache without colliding with a real "null" family', () => {
     const classes = {};
     const nullChain = normalizeFontFamily(null, classes);
-    // Stable across calls.
     expect(normalizeFontFamily(null, classes)).toBe(nullChain);
-    // A real face literally named "null" must not be served the null-family result.
     const namedNull = normalizeFontFamily('null', classes);
     expect(namedNull).toContain('"null"');
     expect(namedNull).not.toBe(nullChain);
@@ -271,11 +176,12 @@ describe('normalizeFontFamily — per-document memoization is transparent', () =
 
 
 describe('document-scoped ambiguous CJK fallback', () => {
-  it('keeps Latin substitutes ahead of SC and preserves authored JP fonts', () => {
+  it('keeps Latin Notos ahead of the fallback language chain', () => {
     const sc = normalizeFontFamilyUncached('Arial', {}, {}, 'sc');
     expect(sc.indexOf('"Arial"')).toBeLessThan(sc.indexOf('"Noto Sans SC"'));
     expect(sc.indexOf('"Noto Sans SC"')).toBeLessThan(sc.indexOf('"Noto Sans JP"'));
-    const jp = normalizeFontFamilyUncached('Meiryo', {}, {}, 'sc');
+    // An authored JIS-charset face keeps JP ahead of the SC fallback.
+    const jp = normalizeFontFamilyUncached('JP Face', {}, {}, 'sc', { 'JP Face': '80' });
     expect(jp.indexOf('"Noto Sans JP"')).toBeLessThan(jp.indexOf('"Noto Sans SC"'));
   });
 

@@ -1,7 +1,8 @@
+import { fontTableFact } from './line-breaker/font-routes.js';
 import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
+  cjkLangFromCharset,
   cjkLangFromLanguage,
   scriptPreloadNamesForText,
   substituteEntryCoversText,
@@ -99,8 +100,12 @@ export function docxFontDemandCandidates(
   substitutions: readonly FontSubstitution[],
   fallback?: CjkLang,
 ): DocxFontDemandCandidates {
-  const cjkLang =
-    classifyCjkFont(doc.majorFont) ?? classifyCjkFont(doc.minorFont) ?? fallback ?? null;
+  // The theme faces' fontTable charsets (§17.8.3.2), else the caller's
+  // fallback; never a face name.
+  const charsets = (doc as { fontFamilyCharsets?: Record<string, string> }).fontFamilyCharsets ?? {};
+  const charsetLang = (family: string | undefined) => family
+    ? cjkLangFromCharset(fontTableFact(charsets, family)) : null;
+  const cjkLang = charsetLang(doc.majorFont) ?? charsetLang(doc.minorFont) ?? fallback ?? null;
   const scripts = new ScriptPreloadAccumulator(cjkLang);
   const languageNames = new Set<string>();
   const authored = new Map<string, string>();
