@@ -4,6 +4,8 @@ import { docxPackage, header, run } from '../lib/docx.mjs';
 const at = DOCX.rowLine;
 // One property per line: the element name in column 1, the sample from column 2.
 const TAB = [['left', DOCX.colStart(2)]];
+const SUPER_STYLE = '<w:rStyle w:val="Raised"/>';
+const BASELINE = '<w:vertAlign w:val="baseline"/>';
 const PROPS = [
   ['w:b', '<w:b/>', 'Bold: the second weight of the family.'],
   ['w:i', '<w:i/>', 'Italic: a slanted form, synthesised where the font has none.'],
@@ -35,6 +37,8 @@ export default {
     'word/document.xml|w:rPr>w:vertAlign',
     'word/document.xml|w:vertAlign@w:val=superscript',
     'word/document.xml|w:vertAlign@w:val=subscript',
+    'word/document.xml|w:vertAlign@w:val=baseline',
+    'word/styles.xml|w:vertAlign@w:val=superscript',
     'word/document.xml|w:rPr>w:rFonts',
   ],
   parts: () => docxPackage([
@@ -42,8 +46,8 @@ export default {
       id: 'docx-013',
       title: 'Run properties',
       verify: [
-        'Verify: each sample shows only the property named beside it;',
-        'nothing appears between the brackets of the hidden line.',
+        'Verify: each line shows its named property.',
+        'The second 3 is full size; the hidden brackets are empty.',
       ],
     }),
     { kind: 'p', at: at(2), style: 'caption', bold: true, lines: ['Element\tSample'], tabs: TAB },
@@ -60,5 +64,13 @@ export default {
       runs: [run('w:vertAlign\tSuperscript: 10'), run('3', '<w:vertAlign w:val="superscript"/>'),
         run(' mm is one metre. Subscript: log'), run('10', '<w:vertAlign w:val="subscript"/>'), run(' 1000 = 3.')],
     },
-  ]),
+    {
+      kind: 'p', tabs: TAB, height: 1,
+      runs: [run('baseline\t10'), run('3', SUPER_STYLE),
+        run(' means 10 × 10 × 10; the exponent is '), run('3', SUPER_STYLE + BASELINE), run('.')],
+    },
+  ], {
+    styles: '<w:style w:type="character" w:styleId="Raised"><w:name w:val="Raised"/>'
+      + '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>',
+  }),
 };
