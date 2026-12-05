@@ -2555,7 +2555,10 @@ function narrowedBandRowFit(
   let heightPt = rowHeightPt;
   for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
     heightPt += paginationRowHeight(source, rowIndex);
-    if (heightPt > marginExtentPt + EPSILON_PT) return 'row-only';
+    // A row continued from an earlier page keeps the ordinary pagination,
+    // which repeats the header above its remaining part: the whole row's
+    // height overstates that part, so its header is never dropped here.
+    if (heightPt > marginExtentPt + EPSILON_PT) return cursor.rowFragmentIndex > 0 ? 'none' : 'row-only';
   }
   return 'with-headers';
 }

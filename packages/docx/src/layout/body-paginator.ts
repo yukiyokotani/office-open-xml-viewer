@@ -78,7 +78,7 @@ import {
   beginSection,
   createPageFlowState,
   followingColumnIndex,
-  inFirstColumnOfRegion,
+  inFirstColumnOfPage,
   placeFlowNode,
   type PageFlowState,
   UnsupportedPageFlowTransitionError,
@@ -4679,7 +4679,7 @@ function* paginateBodyPassSteps(
               // narrowed interval).
               : compat.storyNarrowedBandRowFirstUnit
                 && !state.flow.pageHasContent
-                && inFirstColumnOfRegion(state.flow)
+                && inFirstColumnOfPage(state.flow)
                 && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
                 && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
                 || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)

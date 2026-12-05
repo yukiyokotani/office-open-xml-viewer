@@ -768,4 +768,43 @@ describe('headers and footers taller than the body area before compatibility mod
     // follow on page 2 without the repeated header.
     expect(bodyTops(pages)).toEqual([[['hd', 30]], [['a', 30], ['b', 40], ['p', 50]]]);
   });
+
+  // A leading nextColumn section break starts the table in the second
+  // column of the page: not the page start, so the clipped path stays.
+  it('keeps clipped rows for a table that a leading nextColumn section break puts in the second column', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    const stories = { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+    const sectionBreak = { type: 'sectionBreak', kind: 'continuous', columns, ...stories, titlePage: false } as unknown as BodyElement;
+    const model: DocxDocumentModel = {
+      body: [sectionBreak, table(), paragraph('p')],
+      section: { ...section, headerDistance: 26, columns, sectionStart: 'nextColumn' } as SectionProps,
+      ...stories,
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    const firstTable = pages.flatMap((page) => page.layers.body).find((node) => node.kind === 'table')!;
+    expect(firstTable.flowBounds.xPt).toBeGreaterThan(100);
+    expect(firstTable.clipBounds).toBeDefined();
+  });
+
+  // A row split across pages keeps its repeated header above the rest: the
+  // remaining part fits the margin band with the header, though the whole
+  // row would not. Band 30..120 (90pt), margin band 100pt, a 10pt header
+  // row and a row of ten 10pt lines: eight lines fit on page 1.
+  it('repeats the header above the rest of a row continued from a story-narrowed page', () => {
+    const lines = { ...row('', false, false), cells: [{ ...cell(''), content: Array.from({ length: 10 }, (_, index) => paragraph(`l${index + 1}`)) }] };
+    const split = {
+      type: 'table', colWidths: [80], rows: [row('hd', false, true), lines],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const pages = pagesOf({ headerLines: 2, body: [split, paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([
+      [['hd', 30], ['l1l2l3l4l5l6l7l8', 40]],
+      [['hd', 30], ['l9l10', 40], ['p', 60]],
+    ]);
+  });
 });
