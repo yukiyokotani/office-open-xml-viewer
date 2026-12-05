@@ -790,12 +790,19 @@ describe('production layout service integration', () => {
         'Swiss Face': 'swiss',
         'Fixed Modern': 'modern',
         'Variable Modern': 'modern',
+        'Default Modern': 'modern',
+        'Auto Panose': 'auto',
       },
       fontFamilyPitches: {
         'Fixed Modern': 'fixed',
         'Variable Modern': 'variable',
       },
     });
+    // §17.8.3.13 <w:panose1>: serif style 2 (Cove) fills an `auto` family.
+    (doc as unknown as { fontFamilyPanoses: Record<string, string> }).fontFamilyPanoses = {
+      'Auto Panose': '02020603050405020304',
+      'Swiss Face': '02020603050405020304',
+    };
     const services = createLayoutServices(doc, { measureContext: measureContext() });
     const generic = (family: string) => services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: family },
@@ -805,6 +812,11 @@ describe('production layout service integration', () => {
     expect(generic('Swiss Face')).toBe('sans-serif');
     expect(generic('Fixed Modern')).toBe('monospace');
     expect(generic('Variable Modern')).toBe('sans-serif');
+    // An omitted pitch is `default`: §17.18.30 modern is monospace.
+    expect(generic('Default Modern')).toBe('monospace');
+    expect(generic('Auto Panose')).toBe('serif');
+    // The recorded family wins over PANOSE.
+    expect(generic('Swiss Face')).toBe('sans-serif');
     // Faces the font table does not describe take the default generic; the
     // family name is never classified.
     expect(generic('Garamond')).toBe('sans-serif');

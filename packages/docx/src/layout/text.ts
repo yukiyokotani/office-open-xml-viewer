@@ -5,7 +5,7 @@ import { canvasLanguageTag } from './language-tag.js';
 import type { LayoutDiagnostic } from './types.js';
 import {
   cssGenericFamily,
-  genericClassFromFamilyClass,
+  genericClassFromFontData,
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
@@ -1121,19 +1121,22 @@ export interface TextLayoutServiceInput {
 }
 
 /** Generic tail for an authored DOCX face from its fontTable family/pitch
- * records (§17.8.3.10/§17.8.3.14, core genericClassFromFamilyClass). A face
+ * records (§17.8.3.10/§17.8.3.13/§17.8.3.14, core genericClassFromFontData). A face
  * the table does not classify takes sans-serif whatever its name. */
 export function classifyDocxFontGeneric(
   family: string | null | undefined,
   fontFamilyClasses: Readonly<Record<string, string>> = {},
   fontFamilyPitches: Readonly<Record<string, string>> = {},
+  fontFamilyPanoses: Readonly<Record<string, string>> = {},
 ): 'serif' | 'sans-serif' | 'monospace' {
   if (!family) return 'sans-serif';
   // fontTable maps are keyed by document face names: read own entries only.
-  return cssGenericFamily(genericClassFromFamilyClass(
-    ownValue(fontFamilyClasses, family),
-    ownValue(fontFamilyPitches, family),
-  ));
+  // §17.8.3.10/14 family and pitch first; §17.8.3.13 PANOSE fills the gap.
+  return cssGenericFamily(genericClassFromFontData({
+    familyClass: ownValue(fontFamilyClasses, family),
+    pitch: ownValue(fontFamilyPitches, family),
+    panose: ownValue(fontFamilyPanoses, family),
+  }));
 }
 
 /** Consumer choice at the §17.3.2.26 boundary where no font slot resolves.

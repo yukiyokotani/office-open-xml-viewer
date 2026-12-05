@@ -466,7 +466,7 @@ export function createProductionTextLayoutService(
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyUncached(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
-            source.fontFamilyCharsets,
+            source.fontFamilyCharsets, source.fonts.familyPanoses,
           )])),
       ])),
       scriptScopedFamilies: options.fontSubstitutes?.length
@@ -482,6 +482,7 @@ export function createProductionTextLayoutService(
           source.fonts.familyPitches,
           undefined,
           source.fontFamilyCharsets,
+          source.fonts.familyPanoses,
         ),
       ])),
     }),
@@ -516,7 +517,9 @@ export function createProductionTextLayoutService(
     })(),
     genericFamilies: Object.fromEntries(routedFontFamilies.map((family) => [
       family,
-      classifyDocxFontGeneric(family, source.fonts.familyClasses, source.fonts.familyPitches),
+      classifyDocxFontGeneric(
+        family, source.fonts.familyClasses, source.fonts.familyPitches, source.fonts.familyPanoses,
+      ),
     ])),
     measurer: {
       // Vertical OpenType capability is consulted only by vertical acquisition.

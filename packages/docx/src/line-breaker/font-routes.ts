@@ -1,9 +1,13 @@
 import type { CjkLang } from '@silurus/ooxml-core';
 import { quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
-import { quoteCssFontFamilies } from '@silurus/ooxml-core/internal/font-stack';
+import {
+  ARABIC_SUBSTITUTE_FACES,
+  NASKH_ARABIC_SUBSTITUTE_FACES,
+  quoteCssFontFamilies,
+} from '@silurus/ooxml-core/internal/font-stack';
 import type { DocxTextRun, FieldRun } from '../types';
 import type { CanvasFontRoute } from '@silurus/ooxml-core';
-import { cjkFallbackChain, cjkLangFromCharset, genericClassFromFamilyClass, isArabicCharset, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, normalizeFontMetricFamily, canvasFontRouteFaces, canvasFontString } from '@silurus/ooxml-core';
+import { cjkFallbackChain, cjkLangFromCharset, genericClassFromFontData, isArabicCharset, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, normalizeFontMetricFamily, canvasFontRouteFaces, canvasFontString } from '@silurus/ooxml-core';
 import type { ParagraphLayoutSource } from '../layout/text.js';
 import { type LayoutTextSeg } from './model.js';
 
@@ -104,6 +108,13 @@ export const fontFamilyCharsetsByClasses = new WeakMap<
   Record<string, string>
 >();
 
+/** Companion for the §17.8.3.13 `<w:panose1>` map (font name -> 20 hex
+ *  digits), bound by {@link fontClassesWithPitches}. */
+export const fontFamilyPanosesByClasses = new WeakMap<
+  Record<string, string>,
+  Readonly<Record<string, string>>
+>();
+
 
 // fontTable names and run names refer to the same family regardless of casing.
 // Normalize each immutable per-document facts map once rather than scanning it
@@ -136,8 +147,12 @@ export function fontClassesWithPitches(
   classes: Record<string, string> | undefined,
   pitches: Record<string, string> | undefined,
   charsets?: Record<string, string>,
+  panoses?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const c = classes ?? {};
+  if (panoses && Object.keys(panoses).length > 0) {
+    fontFamilyPanosesByClasses.set(c, panoses);
+  }
   if (pitches && Object.keys(pitches).length > 0) {
     fontFamilyPitchesByClasses.set(c, pitches);
   }
@@ -172,6 +187,7 @@ export function normalizeFontFamily(
     fontFamilyPitchesByClasses.get(fontFamilyClasses),
     undefined,
     fontFamilyCharsetsByClasses.get(fontFamilyClasses),
+    fontFamilyPanosesByClasses.get(fontFamilyClasses),
   );
   perDoc.set(key, result);
   return result;
@@ -184,6 +200,7 @@ export function normalizeFontFamilyUncached(
   fontFamilyPitches: Record<string, string> = {},
   cjkFallback?: CjkLang,
   fontFamilyCharsets: Record<string, string> = {},
+  fontFamilyPanoses: Readonly<Record<string, string>> = {},
 ): string {
   if (!family || family === 'sans-serif') return sansTail(null, cjkFallback);
   if (family === 'serif') return serifTail(null, cjkFallback);
@@ -196,24 +213,31 @@ export function normalizeFontFamilyUncached(
   const head = quoteCssFontFamily(family);
   const charset = fontTableFact(fontFamilyCharsets, family);
   const cjk = cjkLangFromCharset(charset);
-  // §17.8.3.10 `modern` classifies the DESIGN, not the pitch; §17.8.3.14
-  // `<w:pitch>` states the pitch, so only `fixed` (§17.18.66 Fixed Width) is
-  // monospace. A proportional modern face (`pitch="variable"`, e.g. a
-  // condensed CJK sans) must not measure as monospace (issue #855).
-  const generic = genericClassFromFamilyClass(
-    fontTableFact(fontFamilyClasses, family),
-    fontTableFact(fontFamilyPitches, family),
-  );
+  // §17.18.30 `modern` is a monospace family and §17.18.66 `fixed` a fixed
+  // pitch; an explicit `variable` pitch overrides `modern`, so a proportional
+  // modern face (e.g. a condensed CJK sans) never measures as monospace
+  // (issue #855). One rule for every face: core font-class.ts.
+  // §17.8.3.13 PANOSE fills the class when the family is absent or `auto`.
+  const generic = genericClassFromFontData({
+    familyClass: fontTableFact(fontFamilyClasses, family),
+    pitch: fontTableFact(fontFamilyPitches, family),
+    panose: fontTableFact(fontFamilyPanoses as Record<string, string>, family),
+  });
   if (generic === 'mono') return `${head}, ${monoTail(cjk)}`;
 
-  // An Arabic-charset face keeps Arabic and Latin/digits in one
-  // script-compatible fallback: the Arabic Notos lead (Naskh first for a
-  // serif face), then the class's ordinary tail.
-  if (isArabicCharset(charset)) {
-    const arabic = generic === 'serif'
+  // An Arabic face keeps Arabic and Latin/digits in one script-compatible
+  // fallback: the Arabic Notos lead (Naskh first for a serif face), then the
+  // class's ordinary tail. A face is Arabic by its §17.8.3.2 charset (0xB2) or,
+  // when the font table gives no class, by the default Office substitution
+  // table (core OFFICE_FONT_SUBSTITUTIONS), whose Naskh entries are serif.
+  const lower = family.trim().toLowerCase();
+  const substituteArabic = generic === null && ARABIC_SUBSTITUTE_FACES.has(lower);
+  const serif = generic === 'serif' || (substituteArabic && NASKH_ARABIC_SUBSTITUTE_FACES.has(lower));
+  if (isArabicCharset(charset) || substituteArabic) {
+    const arabic = serif
       ? ['Noto Naskh Arabic', 'Noto Sans Arabic']
       : ['Noto Sans Arabic', 'Noto Naskh Arabic'];
-    const tail = generic === 'serif' ? serifTail(null, cjkFallback) : sansTail(null, cjkFallback);
+    const tail = serif ? serifTail(null, cjkFallback) : sansTail(null, cjkFallback);
     return `${head}, ${quoteAll(arabic)}, ${tail}`;
   }
   return generic === 'serif'
