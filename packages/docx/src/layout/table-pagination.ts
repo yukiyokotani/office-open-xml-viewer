@@ -322,13 +322,25 @@ export function startTableFragmentCursor(): TableFragmentCursor {
 /**
  * Input position of the acquired row a selected occurrence stands for. Rows
  * keep their source logical index; a projected input (a body or story-root
- * cell-owner segment, possibly led by repeated source headers) does not store logical row i at
- * position i, so pagination never treats one as the other.
+ * cell-owner segment, possibly led by repeated source headers) does not store
+ * logical row i at position i. Index the projected rows once for all of its
+ * fragments.
  */
 function inputRowIndexOf(source: RetainedTableAcquisition, logicalRowIndex: number): number {
-  if (source.input.rows[logicalRowIndex]?.logicalRowIndex === logicalRowIndex) return logicalRowIndex;
-  return source.input.rows.findIndex((row) => row.logicalRowIndex === logicalRowIndex);
+  const { input } = source;
+  if (input.rows[logicalRowIndex]?.logicalRowIndex === logicalRowIndex) return logicalRowIndex;
+  let indices = inputRowIndices.get(input);
+  if (!indices) {
+    const byLogicalIndex = new Map<number, number>();
+    input.rows.forEach((row, index) => {
+      if (!byLogicalIndex.has(row.logicalRowIndex)) byLogicalIndex.set(row.logicalRowIndex, index);
+    });
+    inputRowIndices.set(input, indices = byLogicalIndex);
+  }
+  return indices.get(logicalRowIndex) ?? -1;
 }
+
+const inputRowIndices = new WeakMap<TableLayoutInput, ReadonlyMap<number, number>>();
 
 function sourceRowFor(
   source: RetainedTableAcquisition,
