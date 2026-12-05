@@ -235,6 +235,15 @@ it('preloads the Japanese chain head that paints Hangul without Han, beside the 
   }
 });
 
+it('keeps the Korean face for Hangul in a face whose charset routes another region', () => {
+  const doc = docWith('한', 'Calibri');
+  Object.assign((doc.body[0] as { runs: object[] }).runs[0], { fontFamily: 'GB Face' });
+  withCharsets(doc, { 'GB Face': '86' });
+  const names = docxFontPreloadNames(doc);
+  expect(names).toContain('Noto Sans SC');
+  expect(names).toContain('Noto Sans KR');
+});
+
 it('preloads an explicitly authored East Asian run language ahead of host preference', () => {
   const doc = docWith('漢字');
   Object.assign((doc.body[0] as { runs: object[] }).runs[0], { langEastAsia: 'ja-JP' });

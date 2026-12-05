@@ -95,7 +95,10 @@ export interface DocxFontDemandCandidates {
  * Eagerly fetching multi-MB CJK families for a document with no CJK glyphs
  * would block first paint for nothing, so script fallbacks follow the text.
  */
-const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+/** The CJK text a routed chain head paints: the Japanese, Chinese and
+ * Korean heads all hold Han and Kana, but only the Korean face holds Hangul,
+ * so Hangul keeps its script demand (the Korean face, later in every chain). */
+const ROUTED_CJK_HEAD_TEXT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 export function docxFontDemandCandidates(
   doc: DocxDocumentModel,
@@ -177,8 +180,9 @@ export function docxFontDemandCandidates(
       for (const face of cjkPaintFaceNames('jp', usage.text)) languageNames.add(face);
     }
     if (routed) {
-      // The route paints the CJK text; the rest takes the generic demand.
-      scripts.addText([usage.text.replace(CJK_SCRIPT_RE, '')]);
+      // The route's chain head paints the Han and Kana; the rest, Hangul
+      // included, takes the generic demand.
+      scripts.addText([usage.text.replace(ROUTED_CJK_HEAD_TEXT_RE, '')]);
     } else if (region) {
       for (const name of scriptPreloadNamesForText([usage.text], region, true)) languageNames.add(name);
     } else {
