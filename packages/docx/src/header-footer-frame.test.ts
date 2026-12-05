@@ -727,7 +727,7 @@ describe('headers and footers taller than the body area before compatibility mod
   // the 4pt band, its hidden overflow taking a page).
   it.each([
     ['compatibilityMode 15', { compatibilityMode: 15 }],
-    ['whole stories (ODT)', { __wholeHeaderFooterStories: true }],
+    ['whole stories', { __wholeHeaderFooterStories: true }],
   ] as const)('keeps clipped rows at a story-narrowed band with %s', (_name, settings) => {
     const pages = pagesOf({ ...narrow, body: [table(), paragraph('p')], settings: settings as DocxDocumentModel['settings'] });
     expect(bodyTops(pages)).toEqual([[['r1', 76]], [], [['r2', 76]], [], [['r3', 76]], [], [['p', 76]]]);
