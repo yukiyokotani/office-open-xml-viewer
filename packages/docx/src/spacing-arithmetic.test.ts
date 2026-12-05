@@ -11,7 +11,9 @@ const mainStreams = JSON.parse(readFileSync(
 // these are previous-renderer results, never Office fidelity references.
 // The fixture now declares Arial present (absent faces size lines from their
 // painting fallback), so only the recorded font strings gained the local
-// route's resolved family; every geometry value is unchanged.
+// route's resolved family; every geometry value is unchanged. The font
+// strings were edited again when the generic moved ahead of the script
+// fallbacks (font-routes.ts tailList); geometry is unchanged.
 // 'review-justified' was re-recorded when WORD_LINE_END_SPACE_HANGS took the
 // line-end space out of justification slack: only its gap offsets changed.
 // 'kashida' (highKashida) was re-recorded for WORD_KASHIDA_LINE_FIT: its

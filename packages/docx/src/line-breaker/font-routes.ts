@@ -35,26 +35,42 @@ export const ARABIC_TAIL_SANS = ['Noto Naskh Arabic', 'Noto Sans Arabic'] as con
  *   Only library fallback families appear: no named platform face is chosen
  *   for any authored face.
  *
- * Order: a non-CJK face leads with the Latin/Cyrillic Notos so its letters do
- * not borrow a CJK face's wider Latin, then the CJK chain and Arabic; a CJK
- * face leads with its CJK chain. Then `sans-serif`.
+ * Order: a non-CJK face is followed by the Latin/Cyrillic/Greek Noto, a CJK
+ * face by its CJK chain; then `sans-serif`; then the remaining script
+ * fallbacks (see {@link tailList}).
  */
 export function sansTail(cjk: CjkLang | null, fallback?: CjkLang): string {
   const cjkPart = cjkFallbackChain(cjk ?? fallback ?? 'jp', 'sans');
-  if (cjk == null) {
-    return `${quoteAll([...NON_CJK_SANS_FALLBACKS, ...cjkPart, ...ARABIC_TAIL_SANS])}, sans-serif`;
-  }
-  return `${quoteAll([...cjkPart, ...ARABIC_TAIL_SANS, ...NON_CJK_SANS_FALLBACKS])}, sans-serif`;
+  const [latin, ...scripts] = NON_CJK_SANS_FALLBACKS;
+  if (cjk == null) return tailList([latin], 'sans-serif', [...scripts, ...cjkPart, ...ARABIC_TAIL_SANS]);
+  return tailList(cjkPart, 'sans-serif', [...ARABIC_TAIL_SANS, ...NON_CJK_SANS_FALLBACKS]);
 }
 
 
 /** Serif counterpart of {@link sansTail}. */
 export function serifTail(cjk: CjkLang | null, fallback?: CjkLang): string {
   const cjkPart = cjkFallbackChain(cjk ?? fallback ?? 'jp', 'serif');
-  if (cjk == null) {
-    return `${quoteAll([...NON_CJK_SERIF_FALLBACKS, ...cjkPart, ...ARABIC_TAIL_SANS])}, serif`;
-  }
-  return `${quoteAll([...cjkPart, ...ARABIC_TAIL_SANS, ...NON_CJK_SERIF_FALLBACKS])}, serif`;
+  const [latin, ...scripts] = NON_CJK_SERIF_FALLBACKS;
+  if (cjk == null) return tailList([latin], 'serif', [...scripts, ...cjkPart, ...ARABIC_TAIL_SANS]);
+  return tailList(cjkPart, 'serif', [...ARABIC_TAIL_SANS, ...NON_CJK_SERIF_FALLBACKS]);
+}
+
+
+/**
+ * Join a fallback tail so that the generic keyword sits right after the
+ * families that may draw the face's own text, and every script-specific
+ * fallback follows it. CSS per-glyph fallback continues past a generic family
+ * (CSS Fonts 4 §5.1), so those faces still draw the glyphs of their script
+ * that earlier faces lack, but none of them can become the list's first
+ * available face. The first available face draws the run's Latin text and
+ * sets its line box (the Canvas font box, the strut of a native route), so a
+ * script fallback a host happens to provide (an Arabic, Hebrew or CJK face)
+ * must never draw or size the lines of a face whose script it is not. With
+ * every family before the generic absent, the generic draws and sizes the run.
+ */
+function tailList(lead: readonly string[], generic: string, after: readonly string[]): string {
+  const head = lead.length ? `${quoteAll(lead)}, ${generic}` : generic;
+  return after.length ? `${head}, ${quoteAll(after)}` : head;
 }
 
 
@@ -205,8 +221,12 @@ export function normalizeFontFamilyUncached(
   if (!family || family === 'sans-serif') return sansTail(null, cjkFallback);
   if (family === 'serif') return serifTail(null, cjkFallback);
   const monoTail = (cjk: CjkLang | null) => {
+    // A CJK face's own chain may draw and size it; the document fallback
+    // chain of a non-CJK face only follows the generic (tailList).
     const lang = cjk ?? cjkFallback;
-    return lang ? `${quoteAll(cjkFallbackChain(lang, 'sans'))}, monospace` : 'monospace';
+    if (!lang) return 'monospace';
+    const chain = cjkFallbackChain(lang, 'sans');
+    return cjk ? tailList(chain, 'monospace', []) : tailList([], 'monospace', chain);
   };
   if (family === 'monospace') return monoTail(null);
 

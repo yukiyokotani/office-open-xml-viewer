@@ -824,7 +824,7 @@ describe('production layout service integration', () => {
     expect(services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: 'Roman Face' },
     }).spans[0]?.font.route).toMatchObject({
-      familyList: expect.stringMatching(/^"Roman Face", .*"Noto Serif".*serif$/),
+      familyList: expect.stringMatching(/^"Roman Face", "Noto Serif", serif(, |$)/),
       scope: 'native',
     });
   });

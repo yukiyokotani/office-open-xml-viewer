@@ -11,7 +11,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
 
     expect(chain).not.toContain('monospace');
     expect(chain.startsWith('"Face A", ')).toBe(true);
-    expect(chain.endsWith('sans-serif')).toBe(true);
+    expect(chain).toContain(', sans-serif');
   });
 
   it('maps a fixed-pitch face to the monospace generic, naming no platform face', () => {
@@ -58,7 +58,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
   it('classifies from §17.8.3.13 PANOSE when the family is auto', () => {
     const serif = normalizeFontFamilyUncached('Face P', { 'Face P': 'auto' }, {}, undefined, {},
       { 'Face P': '02020603050405020304' });
-    expect(serif.endsWith(', serif')).toBe(true);
+    expect(serif).toMatch(/, serif(,|$)/);
     const mono = normalizeFontFamilyUncached('Face M', {}, {}, undefined, {},
       { 'Face M': '02070309020205020404' });
     expect(mono).toBe('"Face M", monospace');
@@ -74,9 +74,9 @@ describe('normalizeFontFamily — Arabic charset faces (§17.8.3.2 0xB2)', () =>
     const auto = normalizeFontFamilyUncached('Arabic Face', { 'Arabic Face': 'auto' }, {}, undefined,
       { 'Arabic Face': 'B2' });
     expect(swiss.startsWith('"Arabic Face", "Noto Sans Arabic", "Noto Naskh Arabic"')).toBe(true);
-    expect(swiss.endsWith('sans-serif')).toBe(true);
+    expect(swiss).toContain(', sans-serif');
     expect(roman.startsWith('"Arabic Face", "Noto Naskh Arabic", "Noto Sans Arabic"')).toBe(true);
-    expect(roman.endsWith(', serif')).toBe(true);
+    expect(roman).toMatch(/, serif(,|$)/);
     expect(auto.startsWith('"Arabic Face", "Noto Sans Arabic"')).toBe(true);
     // The Arabic fallbacks precede any CJK face so Latin/digits stay with them.
     expect(auto.indexOf('Noto Sans Arabic')).toBeLessThan(auto.indexOf('Noto Sans JP'));
@@ -86,7 +86,7 @@ describe('normalizeFontFamily — Arabic charset faces (§17.8.3.2 0xB2)', () =>
     // OFFICE_FONT_SUBSTITUTIONS maps Traditional Arabic to Noto Naskh Arabic.
     const unclassified = normalizeFontFamilyUncached('Traditional Arabic', {});
     expect(unclassified.startsWith('"Traditional Arabic", "Noto Naskh Arabic", "Noto Sans Arabic"')).toBe(true);
-    expect(unclassified.endsWith(', serif')).toBe(true);
+    expect(unclassified).toMatch(/, serif(,|$)/);
     // An explicit class wins over the table.
     expect(normalizeFontFamilyUncached('Traditional Arabic', { 'Traditional Arabic': 'swiss' }))
       .toBe(normalizeFontFamilyUncached('Any Face', { 'Any Face': 'swiss' }).replace('"Any Face"', '"Traditional Arabic"'));
@@ -121,7 +121,7 @@ describe('normalizeFontFamily — one rule for every face', () => {
     expect(chain).toContain('"Noto Sans Hebrew"');
     expect(chain).toContain('"Noto Sans Thai"');
     expect(chain).toContain('"Noto Sans Devanagari"');
-    expect(chain.endsWith('sans-serif')).toBe(true);
+    expect(chain).toContain(', sans-serif');
     for (const platform of ['Arial"', 'Helvetica', 'Liberation', 'Hiragino', '"Meiryo', 'Yu Mincho', 'Times New Roman', 'Courier']) {
       expect(chain).not.toContain(platform);
     }
@@ -132,7 +132,40 @@ describe('normalizeFontFamily — one rule for every face', () => {
     expect(chain.startsWith('"Face D", "Noto Serif"')).toBe(true);
     expect(chain.indexOf('"Noto Serif"')).toBeLessThan(chain.indexOf('"Noto Serif JP"'));
     expect(chain).toContain('"Noto Serif Hebrew"');
-    expect(chain.endsWith(', serif')).toBe(true);
+    expect(chain).toMatch(/, serif(,|$)/);
+  });
+
+  // docx-034 regression: with the authored face and the Latin Noto absent, the
+  // first available family draws the run's Latin text and sizes its line box.
+  // A script fallback the host happens to have (here an Arabic, Hebrew or CJK
+  // Noto) placed before the generic became that family, so Cambria/Century
+  // rows were drawn and line-spaced by Noto Sans Arabic. Script fallbacks must
+  // follow the generic unless the face is of that script.
+  it('never puts another script\'s fallback before the generic', () => {
+    const leading = (chain: string) => {
+      const parts = chain.split(', ');
+      const at = parts.findIndex(part => /^(sans-serif|serif|monospace)$/.test(part));
+      expect(at, chain).toBeGreaterThan(0);
+      return parts.slice(1, at).map(part => part.replace(/^"|"$/g, ''));
+    };
+    const cases: [string, Record<string, string>, Record<string, string>, Record<string, string>, string[]][] = [
+      ['swiss', { F: 'swiss' }, {}, {}, ['Noto Sans']],
+      ['roman', { F: 'roman' }, {}, {}, ['Noto Serif']],
+      ['unclassified', {}, {}, {}, ['Noto Sans']],
+      ['fixed', { F: 'modern' }, { F: 'fixed' }, {}, []],
+      ['JIS roman', { F: 'roman' }, {}, { F: '80' }, ['Noto Serif JP', 'Noto Serif SC', 'Noto Serif TC', 'Noto Serif KR']],
+      ['Hangul swiss', { F: 'swiss' }, {}, { F: '81' }, ['Noto Sans KR', 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC']],
+      ['JIS fixed', { F: 'modern' }, { F: 'fixed' }, { F: '80' }, ['Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC', 'Noto Sans KR']],
+    ];
+    for (const [label, classes, pitches, charsets, expected] of cases) {
+      for (const fallback of [undefined, 'jp', 'sc'] as const) {
+        const chain = normalizeFontFamilyUncached('F', classes, pitches, fallback, charsets);
+        expect(leading(chain), `${label} / ${fallback}`).toEqual(expected);
+      }
+    }
+    // An Arabic face is of the Arabic script: its Arabic Notos lead.
+    const arabic = normalizeFontFamilyUncached('F', { F: 'roman' }, {}, undefined, { F: 'B2' });
+    expect(leading(arabic)).toEqual(['Noto Naskh Arabic', 'Noto Sans Arabic', 'Noto Serif']);
   });
 });
 
@@ -175,7 +208,7 @@ describe('normalizeFontFamily — per-document memoization is transparent', () =
     const asSwiss = normalizeFontFamily('Calibri', { Calibri: 'swiss' });
     const asRoman = normalizeFontFamily('Calibri', { Calibri: 'roman' });
     expect(asSwiss).not.toBe(asRoman);
-    expect(asSwiss.endsWith('serif')).toBe(true); // sans tail ends "…, sans-serif"
+    expect(asSwiss).toContain(', sans-serif');
     expect(asSwiss).not.toContain('Noto Serif');
     expect(asRoman).toContain('Noto Serif');
     expect(normalizeFontFamily('Calibri', { Calibri: 'swiss' })).not.toBe(asRoman);
