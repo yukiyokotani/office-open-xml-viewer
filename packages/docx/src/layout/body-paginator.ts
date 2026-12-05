@@ -78,6 +78,7 @@ import {
   beginSection,
   createPageFlowState,
   followingColumnIndex,
+  inFirstColumnOfPage,
   placeFlowNode,
   type PageFlowState,
   UnsupportedPageFlowTransitionError,
@@ -88,6 +89,8 @@ import {
   effectiveHeaderFooterInlineMargins,
   physicalSectionGeometry,
   resolveSectionContextForPage,
+  sectionContentEndBlockPt,
+  sectionContentStartBlockPt,
 } from './context.js';
 import {
   sectionWritingMode,
@@ -4669,7 +4672,23 @@ function* paginateBodyPassSteps(
             // The page's own interval, not the fresh page's: a later page's
             // reserve may not be measured yet in this reserve pass.
             ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
-              ? { emptyBodyInterval: true as const } : {}),
+              ? { emptyBodyInterval: true as const }
+              // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode
+              // 15 only): only a fragment that starts a page. Nothing is
+              // placed on the page, the flow is in the page's first column
+              // (a column break or a leading nextColumn section break leaves
+              // the page empty but starts a later column), and the cursor is
+              // at the start of the body interval, which a story narrows.
+              : compat.storyNarrowedBandRowFirstUnit
+                && !state.flow.pageHasContent
+                && inFirstColumnOfPage(state.flow)
+                && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
+                && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
+                || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)
+                ? { storyNarrowedBodyInterval: Object.freeze({
+                    marginExtentPt: sectionContentEndBlockPt(state.flow.section)
+                      - sectionContentStartBlockPt(state.flow.section),
+                  }) } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(cursor ? { cursor } : {}),

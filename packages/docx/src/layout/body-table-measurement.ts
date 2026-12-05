@@ -2283,8 +2283,18 @@ function inEmptyBodyBand(request: Readonly<{
   return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
 }
 
-function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
-  return inEmptyBodyBand(request) ? { emptyBodyBand: true } : {};
+/** The body-interval policy of an ordinary in-flow body table fragment: an
+ * empty interval (above), or the page-start fragment of a positive interval
+ * that a header or footer story narrows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT,
+ * table-pagination.ts materializeFragment). Only the in-flow and
+ * adjacent-table-group paths pass it on; every other table path keeps the
+ * ordinary pagination. */
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
+  storyNarrowedBodyInterval?: Readonly<{ marginExtentPt: number }>;
+}>): { emptyBodyBand?: true; narrowedBodyBand?: Readonly<{ marginExtentPt: number }> } {
+  if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
+  return request.storyNarrowedBodyInterval
+    ? { narrowedBodyBand: request.storyNarrowedBodyInterval } : {};
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
