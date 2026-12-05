@@ -22,6 +22,9 @@ const mainStreams = JSON.parse(readFileSync(
 // 'vertical' and 'vertical-upright' were re-recorded for
 // WORD_VERTICAL_LINE_CENTRED_BOX: only the cross-line translate of each glyph
 // moved to the centred line axis; advances and fills are unchanged.
+// 'vertical-upright' was re-recorded when CJK fallbacks moved ahead of the
+// generic only for East Asian slot text: its Latin fills gained the Latin
+// route's font string; every advance, transform and position is unchanged.
 // All numeric fields are unrounded doubles, including retained cluster advances
 // and offsets, every transform argument, and every fill's complete paint state.
 describe('unexcluded text keeps main spacing arithmetic bit for bit', () => {

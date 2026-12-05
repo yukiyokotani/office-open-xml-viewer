@@ -829,38 +829,84 @@ describe('production layout service integration', () => {
     });
   });
 
-  // docx-034 regression and its counterpart: a Latin-only text keeps every
-  // script fallback after the generic (no host script face draws or sizes
-  // it), while a text holding Han, Kana, Hangul or Arabic reaches that
-  // script's library faces before the generic, which a browser may map to a
-  // host face of the same script.
+  // docx-034 regression and its counterpart: Latin text keeps every script
+  // fallback after the generic (no host script face draws or sizes it), while
+  // East Asian text (Han, Kana, Hangul) and Arabic text reach their library
+  // faces before the generic, which a browser may map to a host face of the
+  // same script. The decision follows the text each span paints, so a Latin
+  // span of a run that also holds CJK keeps the Latin route.
   it('orders script fallbacks by the scripts of the text the route paints', () => {
     const services = createLayoutServices(model({
       fontFamilyClasses: { 'Latin Face': 'roman' },
     }), { measureContext: measureContext(), cjkFallback: 'jp' });
-    const lists = (text: string, eastAsiaLanguage?: string) => services.text.shape({
+    const spans = (text: string, eastAsiaLanguage?: string) => services.text.shape({
       text, fontSizePt: 10, ...(eastAsiaLanguage ? { eastAsiaLanguage } : {}),
       fonts: { ascii: 'Latin Face', highAnsi: 'Latin Face', eastAsia: 'Latin Face', complexScript: 'Latin Face' },
-    }).spans.map((span) => span.font.route.familyList);
+    }).spans.map((span) => [span.text, span.font.route.familyList] as const);
     const before = (list: string, family: string) => list.indexOf(`"${family}"`) < list.indexOf(', serif');
-    for (const list of lists('Ab')) {
+    for (const [, list] of spans('Ab')) {
       expect(list.startsWith('"Latin Face", "Noto Serif", serif, ')).toBe(true);
       expect(before(list, 'Noto Serif JP')).toBe(false);
       expect(before(list, 'Noto Sans Arabic')).toBe(false);
     }
-    for (const text of ['A一', 'Aあ', 'A한']) {
-      for (const list of lists(text)) {
-        expect(before(list, 'Noto Serif JP'), text).toBe(true);
-        expect(before(list, 'Noto Sans Arabic'), text).toBe(false);
-      }
+    for (const [text, region] of [['A一', 'JP'], ['Aあ', 'JP'], ['A한', 'KR']] as const) {
+      const routed = spans(text);
+      expect(routed.map(([part]) => part), text).toEqual(['A', text.slice(1)]);
+      expect(before(routed[0]![1], 'Noto Serif JP'), text).toBe(false);
+      expect(before(routed[1]![1], 'Noto Serif JP'), text).toBe(true);
+      // Kana and Hangul fix their region (Hangul paints with the Korean face
+      // the script preload requests), whatever the document's CJK fallback.
+      expect(routed[1]![1].indexOf(`"Noto Serif ${region}"`), text)
+        .toBe(Math.min(...['JP', 'SC', 'TC', 'KR'].map((r) => routed[1]![1].indexOf(`"Noto Serif ${r}"`))));
+      for (const [, list] of routed) expect(before(list, 'Noto Sans Arabic'), text).toBe(false);
     }
     // A Japanese-tagged Han span names its regional chain before the generic,
     // so the named-family coverage proof sees the face that paints it.
-    for (const list of lists('一', 'ja-JP')) expect(before(list, 'Noto Serif JP')).toBe(true);
-    for (const list of lists('Aب')) {
-      expect(before(list, 'Noto Sans Arabic')).toBe(true);
-      expect(before(list, 'Noto Serif JP')).toBe(false);
-    }
+    for (const [, list] of spans('一', 'ja-JP')) expect(before(list, 'Noto Serif JP')).toBe(true);
+    const [[, arabic]] = spans('ب') as [readonly [string, string]];
+    expect(before(arabic, 'Noto Sans Arabic'), arabic).toBe(true);
+    expect(before(arabic, 'Noto Serif Hebrew')).toBe(false);
+    expect(before(arabic, 'Noto Serif JP')).toBe(false);
+  });
+
+  // A line that wraps inside a run holding Latin and Han keeps the Latin box:
+  // the `A` of `A一` alone on its line shapes, measures and paints with the
+  // route of a Latin-only text, never with the CJK face's taller box.
+  it('sizes a Latin-only wrapped fragment of a mixed run like Latin-only text', () => {
+    const cjkFirst = (font: string) => /"Noto Serif JP"[^]*, serif/.test(font);
+    const context = {
+      font: '',
+      letterSpacing: '0px',
+      fontKerning: 'auto',
+      measureText(this: { font: string }, text: string) {
+        const [ascent, descent] = cjkFirst(this.font) ? [11, 4] : [8, 2];
+        return {
+          width: [...text].length * 8,
+          actualBoundingBoxAscent: ascent,
+          actualBoundingBoxDescent: descent,
+          fontBoundingBoxAscent: ascent,
+          fontBoundingBoxDescent: descent,
+        };
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: context, cjkFallback: 'jp' });
+    const fonts = { ascii: 'Latin Face', highAnsi: 'Latin Face', eastAsia: 'Latin Face' };
+    const box = (span: { ascentPt: number; descentPt: number; font: { route: { familyList: string } } }) =>
+      [span.ascentPt, span.descentPt, span.font.route.familyList];
+    const latinOnly = services.text.shape({ text: 'A', fontSizePt: 10, fonts }).spans[0]!;
+    const wrapped = services.text.shape({
+      text: 'A', fontSizePt: 10, fonts, substituteContext: { text: 'A一', offset: 0 },
+    });
+    expect(wrapped.spans.map(box)).toEqual([box(latinOnly)]);
+    expect([wrapped.ascentPt, wrapped.descentPt]).toEqual([latinOnly.ascentPt, latinOnly.descentPt]);
+    // The Han line of the same run takes the CJK route and its box.
+    const han = services.text.shape({
+      text: '一', fontSizePt: 10, fonts, substituteContext: { text: 'A一', offset: 1 },
+    }).spans[0]!;
+    expect(cjkFirst(`x ${han.font.route.familyList}`)).toBe(true);
+    expect(han.ascentPt).toBeGreaterThan(latinOnly.ascentPt);
   });
 
   it('uses bounded consumer defaults only when no rFonts slot resolves', () => {

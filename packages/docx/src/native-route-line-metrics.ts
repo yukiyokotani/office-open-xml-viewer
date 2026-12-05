@@ -48,8 +48,9 @@ export function docxNativeRoutePrimaryAdmitted(primaryFamily: string): boolean {
 const ENUMERATION_HAN_PROBE = '漢';
 /** One text per route variant a resolution can select: Latin, Han (regional
  * list), and each fallback script whose library faces a route moves ahead of
- * its generic (core promoteScriptFallbacks); Kana stands for non-Han CJK. */
-const ENUMERATION_PROBES = ['', ENUMERATION_HAN_PROBE, 'あ', 'ب', 'א', 'ก', 'क'] as const;
+ * its generic (core promoteScriptFallbacks); Kana and Hangul take their own
+ * regions. */
+const ENUMERATION_PROBES = ['', ENUMERATION_HAN_PROBE, 'あ', '한', 'ب', 'א', 'ก', 'क'] as const;
 
 /** Every native route family list (with its tuple) that layout can request
  * for this document. A list missing here is only ever declined (Canvas box),

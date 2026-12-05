@@ -385,13 +385,14 @@
       ["scale",1,0.66]
     ],
     "fonts": [
-      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\""
+      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\"",
+      "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", sans-serif, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\""
     ],
     "fills": [
       ["甲",0,6,0,"0px","normal",263.711904375,12,1,0.66],
       ["乙",0,6,0,"0px","normal",271.135713125,12,1,0.66],
       ["︵",0,6,0,"0px","normal",278.559521875,12,1,0.66],
-      ["AVATAR",0,0,0,"0.9741950757575757px","normal",282.27142625,18,0.66,1],
+      ["AVATAR",0,0,1,"0.9741950757575757px","normal",282.27142625,18,0.66,1],
       ["︶",0,6,0,"0px","normal",327.886183125,12,1,0.66],
       ["😀",0,6,0,"0px","normal",335.30999187500004,12,1,0.66],
       ["甲",0,6,0,"0px","normal",342.733800625,12,1,0.66],
@@ -399,7 +400,7 @@
       ["甲",0,6,0,"0px","normal",357.581418125,12,1,0.66],
       ["乙",0,6,0,"0px","normal",365.005226875,12,1,0.66],
       ["︵",0,6,0,"0px","normal",372.429035625,12,1,0.66],
-      ["AVATAR",0,0,0,"0.9741950757575757px","normal",376.14094,18,0.66,1],
+      ["AVATAR",0,0,1,"0.9741950757575757px","normal",376.14094,18,0.66,1],
       ["︶",0,6,0,"0px","normal",421.755696875,12,1,0.66],
       ["😀",0,6,0,"0px","normal",429.17950562500005,12,1,0.66],
       ["甲",0,6,0,"0px","normal",436.6033143750001,12,1,0.66],
@@ -407,7 +408,7 @@
       ["甲",0,6,0,"0px","normal",451.45093187500004,12,1,0.66],
       ["乙",0,6,0,"0px","normal",458.8747406250001,12,1,0.66],
       ["︵",0,6,0,"0px","normal",466.29854937500005,12,1,0.66],
-      ["AVATAR",0,0,0,"0.9741950757575757px","normal",470.01045375000007,18,0.66,1],
+      ["AVATAR",0,0,1,"0.9741950757575757px","normal",470.01045375000007,18,0.66,1],
       ["︶",0,6,0,"0px","normal",515.625210625,12,1,0.66],
       ["😀",0,6,0,"0px","normal",523.0490193750001,12,1,0.66],
       ["甲",0,6,0,"0px","normal",530.4728281250001,12,1,0.66],

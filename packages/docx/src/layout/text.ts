@@ -1287,12 +1287,44 @@ const SCOPE_SLOTS = ['ascii', 'highAnsi', 'eastAsia', 'complexScript'] as const;
  * pieceFaceFacts). */
 const PIECE_HAN_FACTS_LIMIT = 64;
 
+/**
+ * The script fallbacks a route moves ahead of its generic family (core
+ * promoteScriptFallbacks). The CJK faces follow the §17.3.2.26 font slot of
+ * the text a route paints, the script segment DOCX already routes by: East
+ * Asian text (Han, Kana, Hangul and their punctuation) reaches the library
+ * CJK faces before a browser's generic family can paint it with a host face,
+ * while Latin text (ascii, hAnsi) of the same run keeps them after the
+ * generic, so a host's CJK face never draws or sizes it (docx-034). A slot is
+ * a fact of each scalar, so every fragment, wrapped line and native unit of a
+ * text selects the same route for the same scalars.
+ * The faces of the other scripts (Arabic, Hebrew, Thai, Devanagari) follow
+ * the scripts of the whole text sequence (complexScripts in shape): §17.3.2.26
+ * routes Arabic and Hebrew text to the ascii slot unless the run is complex
+ * script, so the slot cannot separate them from Latin text, and every
+ * fragment of the sequence must share the route its native units take.
+ */
+const slotFallbackScripts = (
+  slot: FontScriptSlot,
+  complexScripts: readonly FallbackScript[],
+): readonly FallbackScript[] =>
+  slot === 'eastAsia' ? EAST_ASIAN_FALLBACK_SCRIPTS : complexScripts;
+const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['cjk']);
+/** The complex script fallbacks of a text: its scripts other than CJK. */
+const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
+  fallbackScriptsOf(text).filter((script) => script !== 'cjk');
+
+/** The CJK region a language-exclusive script fixes: Kana → Japanese, else
+ * Hangul → Korean, as the script preload resolves them. */
+const exclusiveCjkRegion = (text: string): CjkLang | undefined =>
+  /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 'jp'
+    : /\p{Script=Hangul}/u.test(text) ? 'kr' : undefined;
+
 /** What a face resolution reads from the text it paints: its Han presence
- * (the CJK fallback and the language-selected regional list) and its fallback
- * scripts (which library fallbacks precede the generic family). */
-type FaceFacts = Readonly<{ han: boolean; scripts: readonly FallbackScript[] }>;
+ * (the CJK fallback and the language-selected regional list) and its complex
+ * scripts (the library faces a complex script route promotes). */
+type FaceFacts = Readonly<{ han: boolean; complexScripts: readonly FallbackScript[] }>;
 const faceFactsOf = (text: string): FaceFacts =>
-  ({ han: containsHanScript(text), scripts: fallbackScriptsOf(text) });
+  ({ han: containsHanScript(text), complexScripts: complexFallbackScriptsOf(text) });
 
 
 /** Two resolutions select the same registered face: the same resource,
@@ -1594,15 +1626,19 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   };
   // `knownHan`: the Han presence a caller already holds (a tagged piece's
   // whole text); otherwise that of the request's own text, as before
-  // languages. `knownScripts`: the fallback scripts of the text sequence the
-  // request belongs to (see shape); otherwise those of its own text.
+  // languages. The fallback scripts a route promotes are those of the font
+  // slot it paints (slotFallbackScripts); `knownComplexScripts` are those of
+  // the text sequence a request belongs to, otherwise of its own text.
   const resolve = (
     request: Readonly<TextFontResolveRequest>,
     knownHan?: boolean,
-    knownScripts?: readonly FallbackScript[],
+    knownComplexScripts?: readonly FallbackScript[],
   ): FontResolution => {
     const hasHan = knownHan ?? containsHanScript(request.text ?? '');
-    const fallbackScripts = knownScripts ?? fallbackScriptsOf(request.text ?? '');
+    const fallbackScripts = slotFallbackScripts(
+      request.slot,
+      knownComplexScripts ?? complexFallbackScriptsOf(request.text ?? ''),
+    );
     const authoredFamily = requestedFamily(request, request.slot);
     const genericFamily = authoredFamily
       ? ownValue(genericFamilies, authoredFamily.trim().toLowerCase())
@@ -1629,7 +1665,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       requestedFamily: authoredFamily,
       ...(substituteScript ? { script: substituteScript } : {}),
       ...(fallbackScripts.length > 0 ? { fallbackScripts } : {}),
-      cjkFallback: hasHan ? input.cjkFallback : undefined,
+      // Han takes the document's CJK fallback; Kana and Hangul are
+      // language-exclusive, so their text takes Japanese and Korean, the
+      // regions the script preload requests for them (core scripts.ts).
+      cjkFallback: hasHan ? input.cjkFallback : exclusiveCjkRegion(request.text ?? ''),
       language: request.slot === 'eastAsia' && hasHan
         ? request.eastAsiaLanguage
         : undefined,
@@ -2195,18 +2234,14 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     if (request.faceText !== undefined && request.faceText !== request.text) {
       shapeParts.push(['faceText', pieceFaceFacts(request.faceText).han ? 'H' : 'h']);
     }
-    // Every fragment of one text sequence (substituteContext) orders its
-    // route's script fallbacks by the scripts of the whole sequence, so a
-    // run's fragments, words and native units share one route, exactly as
-    // they share it when the sequence holds no fallback script. Only a text
-    // sequence that holds none keeps them after the generic (font-routes.ts
-    // tailList), which is what keeps Latin text off a host's script face.
-    // A sequence (a run's context or a tagged piece) is scanned once for all
-    // its fragments; an untagged request scans its own text, keeping no table.
+    // The text of one sequence (a run's context or a tagged piece) shares the
+    // non-CJK scripts of the whole sequence, so its fragments, words and
+    // native units share one route (slotFallbackScripts). A sequence is
+    // scanned once for all its fragments (pieceFaceFacts).
     const sequenceText = request.substituteContext?.text ?? request.faceText;
-    const routeScripts = sequenceText !== undefined && sequenceText !== request.text
-      ? pieceFaceFacts(sequenceText).scripts : fallbackScriptsOf(request.text);
-    if (routeScripts.length > 0) shapeParts.push(['scripts', routeScripts.join(',')]);
+    const complexScripts = sequenceText !== undefined && sequenceText !== request.text
+      ? pieceFaceFacts(sequenceText).complexScripts : complexFallbackScriptsOf(request.text);
+    if (complexScripts.length > 0) shapeParts.push(['complexScripts', complexScripts.join(',')]);
     const shapeKey = JSON.stringify(shapeParts);
     const retainedShape = cached(shapeCache, shapeKey);
     if (retainedShape) return retainedShape;
@@ -2260,9 +2295,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // never changes a face (its Han fact, for instance). Only then do the
     // ranges' Canvas languages apply.
     // The Han fact is the only fact of that text a resolution reads besides
-    // the sequence's scripts (routeScripts); it is taken once per contiguous
-    // text. Other text (all text of a document without languages) allocates
-    // no table.
+    // its slot and complex scripts; it is taken once per contiguous text. Other text
+    // (all text of a document without languages) allocates no table.
     const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined ? [] : undefined;
     if (crossing && faceHanOf) {
       faceHanTables += 1;
@@ -2300,10 +2334,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // A tagged piece's fragments share its whole-text face facts; any
         // other request resolves its own text directly.
         font: request.faceText !== undefined
-          ? resolve(resolveRequest, pieceFaceFacts(request.faceText).han, routeScripts)
+          ? resolve(resolveRequest, pieceFaceFacts(request.faceText).han, complexScripts)
           : faceHanOf?.[index] !== undefined
-            ? resolve(resolveRequest, faceHanOf[index]!, routeScripts)
-            : resolve(resolveRequest, undefined, routeScripts),
+            ? resolve(resolveRequest, faceHanOf[index]!, complexScripts)
+            : resolve(resolveRequest, undefined, complexScripts),
       };
     });
     // Whether any §17.3.2.20 language can reach this text. Text without one
