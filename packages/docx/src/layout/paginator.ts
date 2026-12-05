@@ -84,13 +84,6 @@ export interface PageFlowState {
   readonly deepestColumnBlockPt: number;
   /** Outgoing leading-break line edges in this region, for continuous boundaries. */
   readonly leadingBreakColumnEdgePt?: number | undefined;
-  /** The flow has moved on, on this physical page, from the column the page
-   * starts in: a column advance or a same-page nextColumn section start. A
-   * new page and a section that starts as a block below the page's content
-   * clear it. A page fact, kept across section transitions; a section's own
-   * column index cannot state it (an incoming one-column section can sit
-   * where the outgoing section's later column was). */
-  readonly leftPageStartColumn?: true;
   readonly section: PageFlowSectionContext;
 }
 
@@ -132,12 +125,6 @@ function columnPopulationOrder(
   columnSubset: readonly number[],
 ): readonly number[] {
   return section.sectionBidi ? [...columnSubset].reverse() : [...columnSubset];
-}
-
-/** Whether the flow is still in the column its physical page starts in
- * (PageFlowState.leftPageStartColumn). */
-export function inFirstColumnOfPage(state: PageFlowState): boolean {
-  return state.leftPageStartColumn !== true;
 }
 
 export function followingColumnIndex(state: PageFlowState): number | undefined {
@@ -265,7 +252,6 @@ export function advanceColumnOrPage(
     return transition(Object.freeze({
       ...state,
       columnIndex: nextColumnIndex,
-      leftPageStartColumn: true as const,
       cursorBlockPt: state.regionStartBlockPt,
       deepestColumnBlockPt,
     }), [{ type: 'next-column' }]);
@@ -555,7 +541,6 @@ export function beginSection(
     return transition(Object.freeze({
       ...state,
       columnIndex: destination.targetColumnIndex,
-      leftPageStartColumn: true as const,
       leadingBreakColumnEdgePt: undefined,
       columnSubset: destination.columnSubset,
       cursorBlockPt: state.regionStartBlockPt,

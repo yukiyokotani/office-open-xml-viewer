@@ -964,4 +964,64 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(bodyTables(pages).flat().length).toBeGreaterThan(0);
     expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
   });
+
+  // The page start and the narrowing are facts of the physical page
+  // (body-paginator.ts storyNarrowedPageStart), whatever sections start on
+  // it. Each case: the clip of the table fragments in page order, and the
+  // header and footer lines page 1 shows.
+  const geom = { ...section, headerDistance: 26 };
+  const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+  const noStories = { headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } };
+  it.each([
+    // A nextColumn start puts a one-column section where the second column
+    // was (x 110), and a continuous start follows at once at the same
+    // place: still the second column of page 1.
+    ['a nextColumn then a continuous section start in the second column', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom, columns: twoColumns, ...narrowStories(), titlePage: false },
+        { type: 'sectionBreak', kind: 'nextColumn', geom: { ...geom, marginLeft: 110 }, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, marginLeft: 110, sectionStart: 'continuous' },
+    }), [true, false, false], 110, [5, 5]],
+    // The section that owns page 1 has 76pt and 60pt margins and no
+    // stories: the 4pt band is its margins', not a story's. The section
+    // that starts on it has the stories, shown from page 2.
+    ['a band that only the margins of the page narrow', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom: { ...section, marginTop: 76, marginBottom: 60 }, ...noStories, titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, sectionStart: 'continuous' },
+    }), [true, false, false], 20, [0, 0]],
+    // A continuous section start at the very start of the page leaves the
+    // flow at the page start of the same story-narrowed band.
+    ['a continuous section start at the page start', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, sectionStart: 'continuous' },
+    }), [false, false, false], 20, [5, 5]],
+  ] as const)('decides the page start and the narrowing from the physical page: %s', (_name, over, clipped, xPt, stories) => {
+    const pages = narrowPages(over());
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds !== undefined)).toEqual(clipped);
+    expect(tables[0]!.flowBounds.xPt).toBeCloseTo(xPt);
+    expect([pages[0]!.layers.header.length, pages[0]!.layers.footer.length]).toEqual(stories);
+    // Mode 15 clips every row in each case.
+    expect(bodyTables(narrowPages(over(), { compatibilityMode: 15 })).flat().every((node) => node.clipBounds !== undefined)).toBe(true);
+  });
+
+  // The band is the one of the stories each page shows: with stories on odd
+  // pages only, page 2 offers a taller band, so the table moves there.
+  it('moves the table to an even page that shows no stories', () => {
+    const stories = narrowStories();
+    const pages = narrowPages({
+      body: [table(), paragraph('p')],
+      section: { ...geom, evenAndOddHeaders: true },
+      headers: { ...stories.headers, even: null }, footers: { ...stories.footers, even: null },
+    });
+    expect(bodyTops(pages)).toEqual([[], [['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
+  });
 });

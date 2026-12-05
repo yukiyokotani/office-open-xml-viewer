@@ -78,7 +78,6 @@ import {
   beginSection,
   createPageFlowState,
   followingColumnIndex,
-  inFirstColumnOfPage,
   placeFlowNode,
   type PageFlowState,
   UnsupportedPageFlowTransitionError,
@@ -89,8 +88,7 @@ import {
   effectiveHeaderFooterInlineMargins,
   physicalSectionGeometry,
   resolveSectionContextForPage,
-  sectionContentEndBlockPt,
-  sectionContentStartBlockPt,
+  sectionBodyInsetPt,
 } from './context.js';
 import {
   sectionWritingMode,
@@ -542,6 +540,47 @@ function openDraft(
     section: context,
     region: pageRegion(owner, pageIndex, interval),
   });
+}
+
+/**
+ * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: whether the flow is at the start
+ * of its physical page and that page's own header or footer narrows the body
+ * band; then the extent the page's margins alone would give the band.
+ *
+ * Both answers are read from the physical page, never from the section the
+ * flow is in, which can change within a page (a continuous or nextColumn
+ * section start, also one after another, or one whose paragraph mark is
+ * hidden) without changing either:
+ * - the page start: nothing is placed on the page, and the cursor is at the
+ *   start of the page's body band in the column the page is populated from
+ *   (the first column of the section that owns the page, its last when that
+ *   section is bidi). A column break or a nextColumn section start leaves
+ *   the page empty but moves the cursor to another inline origin, whatever
+ *   column index the incoming section gives that place;
+ * - the narrowing: the page's body band (PageFlowState.pageContent*, set
+ *   when the page opens from the reserve of the header and footer the page
+ *   shows, titlePg and even/odd selection included, and kept by every
+ *   same-page section start) is compared with the margins of the section
+ *   that owns the page, whose geometry that band was reserved in. A section
+ *   that starts on the page with other margins or stories changes neither.
+ */
+function storyNarrowedPageStart(
+  state: BodyPaginationState,
+  location: BodyAcquisitionLocation,
+): Readonly<{ marginExtentPt: number }> | undefined {
+  const page = state.pages.at(-1);
+  if (!page || page.kind !== 'content' || state.flow.pageHasContent) return undefined;
+  const owner = page.accumulator.section;
+  const startColumn = owner.sectionBidi === true ? owner.columns.at(-1) : owner.columns[0];
+  const marginStartPt = sectionBodyInsetPt(owner.geometry.marginTop);
+  const marginEndPt = owner.geometry.pageHeight - sectionBodyInsetPt(owner.geometry.marginBottom);
+  const { pageContentStartBlockPt: bandStartPt, pageContentEndBlockPt: bandEndPt, cursorBlockPt } = state.flow;
+  const epsilonPt = 1e-6;
+  if (!startColumn || bandEndPt <= bandStartPt
+    || Math.abs(location.availableBounds.xPt - startColumn.xPt) > epsilonPt
+    || Math.abs(cursorBlockPt - bandStartPt) > epsilonPt
+    || !(bandStartPt > marginStartPt + epsilonPt || bandEndPt < marginEndPt - epsilonPt)) return undefined;
+  return Object.freeze({ marginExtentPt: marginEndPt - marginStartPt });
 }
 
 function activeRegion(state: BodyPaginationState): PageSectionRegionInput {
@@ -4658,26 +4697,14 @@ function* paginateBodyPassSteps(
         const fragmentStartKey = tableFragmentStartKey(cursor);
         const location = acquisitionLocation(state);
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode 15
-        // only): only a fragment that starts a page. Nothing is placed on
-        // the page, the flow is still in the column the page starts in (a
-        // column break or a leading nextColumn section break leaves the page
-        // empty but starts a later column), and the cursor is at the start
-        // of the body interval, which a story narrows. Not on a page that
-        // holds footnotes or for a fragment that admits some (below).
+        // only): only a fragment that starts a physical page whose own
+        // stories narrow its band (storyNarrowedPageStart). Not on a page
+        // that holds footnotes or for a fragment that admits some (below).
         const narrowedBandKey = `${state.flow.pageIndex}:${fragmentStartKey}`;
         const storyNarrowedBodyInterval = compat.storyNarrowedBandRowFirstUnit
-          && state.flow.pageContentEndBlockPt > state.flow.pageContentStartBlockPt
           && state.footnoteReservePt <= 0
           && notesKeepClipAt !== narrowedBandKey
-          && !state.flow.pageHasContent
-          && inFirstColumnOfPage(state.flow)
-          && Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6
-          && (state.flow.pageContentStartBlockPt > sectionContentStartBlockPt(state.flow.section) + 1e-6
-            || state.flow.pageContentEndBlockPt < sectionContentEndBlockPt(state.flow.section) - 1e-6)
-          ? Object.freeze({
-              marginExtentPt: sectionContentEndBlockPt(state.flow.section)
-                - sectionContentStartBlockPt(state.flow.section),
-            }) : undefined;
+          ? storyNarrowedPageStart(state, location) : undefined;
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
           || unwrappedLocation.pageIndex !== location.pageIndex
           || unwrappedLocation.columnIndex !== location.columnIndex) {
