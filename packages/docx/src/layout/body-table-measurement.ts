@@ -1988,6 +1988,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),
@@ -2254,6 +2255,7 @@ function measureAdjacentGroupAt(
   return Object.freeze({
     layout: result.fragment,
     blockExtentPt: result.fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),
@@ -2286,15 +2288,14 @@ function inEmptyBodyBand(request: Readonly<{
 /** The body-interval policy of an ordinary in-flow body table fragment: an
  * empty interval (above), or the page-start fragment of a positive interval
  * that a header or footer story narrows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT,
- * table-pagination.ts materializeFragment). Only the in-flow and
+ * table-pagination.ts takeTableFragment). Only the in-flow and
  * adjacent-table-group paths pass it on; every other table path keeps the
  * ordinary pagination. */
 function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
-  storyNarrowedBodyInterval?: Readonly<{ marginExtentPt: number }>;
-}>): { emptyBodyBand?: true; narrowedBodyBand?: Readonly<{ marginExtentPt: number }> } {
+  storyNarrowedPageStart?: true;
+}>): { emptyBodyBand?: true; narrowedBodyBand?: true } {
   if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
-  return request.storyNarrowedBodyInterval
-    ? { narrowedBodyBand: request.storyNarrowedBodyInterval } : {};
+  return request.storyNarrowedPageStart ? { narrowedBodyBand: true } : {};
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
@@ -2807,7 +2808,7 @@ function measureOwnerSegmentedTable(
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured for a table split
   // into owner segments, which keeps the ordinary pagination: the page-start
   // fact does not reach its segments.
-  const { storyNarrowedBodyInterval: _pageStartOnly, ...request } = incoming;
+  const { storyNarrowedPageStart: _pageStartOnly, ...request } = incoming;
   const { retained, segments, cursor } = owner;
   const segment = ownerSegmentAt(segments, cursor.rowIndex);
   const atSegmentStart = cursor.rowIndex === segment.rowStart

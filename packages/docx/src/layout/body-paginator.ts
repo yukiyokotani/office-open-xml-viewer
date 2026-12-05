@@ -544,22 +544,21 @@ function openDraft(
 
 /**
  * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: whether the flow is at the start
- * of a single-column physical page whose own header or footer narrows the
- * body band; then the extent the page's margins alone would give the band.
+ * of a physical page whose own header or footer narrows the body band.
  *
  * Every answer is read from the physical page, never from the section the
  * flow is in, which can change within a page (a continuous or nextColumn
  * section start, also one after another, or one whose paragraph mark is
  * hidden):
- * - single column: the Word evidence is single-column only, so the section
- *   that owns the page and every section reached on it so far have exactly
- *   one column. The page's section regions are that record: each section
- *   start on the page appends one, and a new page starts the list again.
- *   On such a page no column advance can have happened (a column break or a
- *   nextColumn start from a one-column section opens the next page), so the
- *   flow is in the page's only column and no inline position is compared;
- * - the page start: nothing is placed on the page and the cursor is at the
- *   start of its body band;
+ * - the page start: nothing is placed on the page, the cursor is at the
+ *   start of its body band, and the flow is in the first column the page
+ *   populates. The page's section regions are the record of the columns:
+ *   each section start on the page appends one, and a new page starts the
+ *   list again. Every region owns all the columns of its section (a
+ *   nextColumn start owns only the later ones), and the flow is in the
+ *   first populated column of the active one, so no column break and no
+ *   nextColumn start has left an earlier column empty. No inline position
+ *   is compared;
  * - the narrowing: the page's body band (PageFlowState.pageContent*, set
  *   when the page opens from the reserve of the header and footer the page
  *   shows, titlePg and even/odd selection included, and kept by every
@@ -567,20 +566,24 @@ function openDraft(
  *   that owns the page, whose geometry that band was reserved in. A section
  *   that starts on the page with other margins or stories changes neither.
  */
-function storyNarrowedPageStart(state: BodyPaginationState): Readonly<{ marginExtentPt: number }> | undefined {
+function storyNarrowedPageStart(state: BodyPaginationState): boolean {
   const page = state.pages.at(-1);
-  if (!page || page.kind !== 'content' || state.flow.pageHasContent) return undefined;
+  if (!page || page.kind !== 'content' || state.flow.pageHasContent) return false;
+  const regions = page.accumulator.sectionRegions;
+  const active = regions.at(-1);
+  if (!active || regions.some((region) => region.columnIndexes !== undefined
+    && region.columnIndexes.length !== region.section.columns.length)) return false;
+  const activeColumns = active.columnIndexes ?? active.section.columns.map((_, index) => index);
+  if ((active.columnFlowDirection === 'rtl' ? activeColumns.at(-1) : activeColumns[0])
+    !== state.flow.columnIndex) return false;
   const owner = page.accumulator.section;
-  if (owner.columns.length !== 1
-    || page.accumulator.sectionRegions.some((region) => region.section.columns.length !== 1)) return undefined;
   const marginStartPt = sectionBodyInsetPt(owner.geometry.marginTop);
   const marginEndPt = owner.geometry.pageHeight - sectionBodyInsetPt(owner.geometry.marginBottom);
   const { pageContentStartBlockPt: bandStartPt, pageContentEndBlockPt: bandEndPt, cursorBlockPt } = state.flow;
   const epsilonPt = 1e-6;
-  if (bandEndPt <= bandStartPt
-    || Math.abs(cursorBlockPt - bandStartPt) > epsilonPt
-    || !(bandStartPt > marginStartPt + epsilonPt || bandEndPt < marginEndPt - epsilonPt)) return undefined;
-  return Object.freeze({ marginExtentPt: marginEndPt - marginStartPt });
+  return bandEndPt > bandStartPt
+    && Math.abs(cursorBlockPt - bandStartPt) <= epsilonPt
+    && (bandStartPt > marginStartPt + epsilonPt || bandEndPt < marginEndPt - epsilonPt);
 }
 
 function activeRegion(state: BodyPaginationState): PageSectionRegionInput {
@@ -4693,18 +4696,22 @@ function* paginateBodyPassSteps(
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
       // The page and fragment whose notes keep the page-end clip (below).
       let notesKeepClipAt: string | undefined;
+      // The last accepted fragment is a whole row placed past a
+      // story-narrowed band (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
+      let rowEndsPhysicalPage = false;
       while (!complete) {
         const fragmentStartKey = tableFragmentStartKey(cursor);
         const location = acquisitionLocation(state);
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode 15
-        // only): only a fragment that starts a physical page whose own
-        // stories narrow its band (storyNarrowedPageStart). Not on a page
-        // that holds footnotes or for a fragment that admits some (below).
+        // only): only a fragment that starts a physical page, in its first
+        // column, whose own stories narrow its band (storyNarrowedPageStart).
+        // Not on a page that holds footnotes or for a fragment that admits
+        // some (below).
         const narrowedBandKey = `${state.flow.pageIndex}:${fragmentStartKey}`;
         const storyNarrowedBodyInterval = compat.storyNarrowedBandRowFirstUnit
           && state.footnoteReservePt <= 0
           && notesKeepClipAt !== narrowedBandKey
-          ? storyNarrowedPageStart(state) : undefined;
+          && storyNarrowedPageStart(state);
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
           || unwrappedLocation.pageIndex !== location.pageIndex
           || unwrappedLocation.columnIndex !== location.columnIndex) {
@@ -4723,7 +4730,7 @@ function* paginateBodyPassSteps(
             // reserve may not be measured yet in this reserve pass.
             ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
               ? { emptyBodyInterval: true as const }
-              : storyNarrowedBodyInterval ? { storyNarrowedBodyInterval } : {}),
+              : storyNarrowedBodyInterval ? { storyNarrowedPageStart: true as const } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(cursor ? { cursor } : {}),
@@ -5060,6 +5067,7 @@ function* paginateBodyPassSteps(
         // bracketed a 648pt body band; use retained overflow height rather
         // than a fixed extra-page allowance.
         let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
+        rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
           // A body's usable extent may differ on first/even/odd pages because
@@ -5107,13 +5115,33 @@ function* paginateBodyPassSteps(
           // An empty body interval holds one row per page (#2443,
           // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): every column of the page
           // shares that empty interval, so the table continues on the next
-          // page, not in the next column.
+          // page, not in the next column. A whole row placed past a
+          // story-narrowed band ends its page the same way
+          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
           yield* commitTransition(
-            state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+            rowEndsPhysicalPage
+              || state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
               : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
           );
+        }
+      }
+      if (rowEndsPhysicalPage) {
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: the last row of the table
+        // was placed whole past the band, so the page ends with it, its
+        // remaining columns included. What follows starts the next page, as
+        // after a float kept at a region start (above); nothing follows the
+        // last block of the document, so no page is added there.
+        let nextIndex = entryIndex + 1;
+        while (input.sequence[nextIndex]?.kind === 'consume-source') nextIndex += 1;
+        const next = input.sequence[nextIndex];
+        if ((next?.kind === 'begin-section'
+          && (next.section.startType === 'continuous' || next.section.startType === 'nextColumn'))
+          || (next?.kind === 'authored-break' && next.break === 'column')) {
+          keptHostFloatEndsPage = true;
+        } else if (next?.kind === 'body-block' || next?.kind === 'adjacent-table-group') {
+          yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex + 1);
         }
       }
     }

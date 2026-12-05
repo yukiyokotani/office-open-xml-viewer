@@ -692,14 +692,14 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(bodyTops(pages)).toEqual([[['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
   });
 
-  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (#2491). Windows Word control: an
-  // 8-line header and an 8-line footer on the 140x200pt page leave a band of
-  // about 6pt; each one-line bordered row is placed whole at the band start,
-  // one per page, and the paragraph after the table on page 4. Here a 26pt
-  // header distance puts five header lines at 26..76 and five footer lines at
-  // 80..130 (both shown whole in either mode), leaving a 4pt band for 10pt
-  // rows: a row is taller than the band, and its overflow than the band.
-  // The cantSplit row is unmeasured and placed whole the same way.
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (#2491). Windows Word controls:
+  // an 8-line header and an 8-line footer on the 140x200pt page leave a band
+  // of about 6pt; each row is placed whole at the band start, one per page,
+  // and the paragraph after the table on the page after the last row. Here a
+  // 26pt header distance puts five header lines at 26..76 and five footer
+  // lines at 80..130 (both shown whole in either mode), leaving a 4pt band
+  // for 10pt rows: a row is taller than the band, and its overflow than the
+  // band. The cantSplit row is unmeasured and placed whole the same way.
   const narrow = { headerLines: 5, footerLines: 5, sectionOver: { headerDistance: 26 } } as const;
   const tableOf = (rows: readonly object[]) => ({
     type: 'table', colWidths: [80], rows,
@@ -734,17 +734,53 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pages[0]!.layers.body[0]!.clipBounds).toBeDefined();
   });
 
-  // Unmeasured, the ordinary selection without its clip: a row of several
-  // lines places one line of each cell per page.
-  it('places one line of each cell per page for a row of several lines', () => {
-    const lines = { ...row(''), cells: [cell('a1'), { ...cell(''), content: [paragraph('b1'), paragraph('b2')] }] };
-    const pages = pagesOf({ ...narrow, body: [tableOf([lines, row('z')]), paragraph('p')] });
-    expect(bodyTops(pages)).toEqual([[['a1b1', 76]], [['b2', 76]], [['z', 76]], [['p', 76]]]);
-    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+  // Word control (a row whose cell holds three paragraphs): the whole row is
+  // on page 1, its three lines at the band start and below, past the band.
+  it('places a row of several lines whole at a story-narrowed band start', () => {
+    const lines = { ...row(''), cells: [cell('a1'), { ...cell(''), content: [paragraph('b1'), paragraph('b2'), paragraph('b3')] }] };
+    const pages = pagesOf({ ...narrow, body: [tableOf([lines, row('r2'), row('r3')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['a1b1b2b3', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(tables.map((node) => [node.flowBounds.heightPt, node.inkBounds.heightPt])).toEqual([[4, 30], [4, 10], [4, 10]]);
   });
 
-  // Unmeasured: an exact row taller than the band, within the margin band
-  // (band 30..120, margin band 100pt), is placed whole and charges the band.
+  // Word control (exact rows of 150pt and of 250pt, the second taller than
+  // the page): each is placed whole at the band start, one per page.
+  it('places exact rows taller than the band and than the page whole, one per page', () => {
+    const exact = (text: string, heightPt: number) => ({ ...row(text), rowHeight: heightPt, rowHeightRule: 'exact' });
+    const pages = pagesOf({ ...narrow, body: [tableOf([exact('r1', 150), exact('r2', 250), row('r3')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(tables.map((node) => [node.flowBounds.heightPt, node.inkBounds.heightPt])).toEqual([[4, 150], [4, 250], [4, 10]]);
+  });
+
+  // The same content taller than the band the margins give (a 110pt line,
+  // margin band 100pt) is placed whole too.
+  it('places a row taller than the margin band whole', () => {
+    const pages = pagesOf({ ...narrow, body: [tableOf([sized('X', 110), row('z')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['X', 76]], [['z', 76]], [['p', 76]]]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined]);
+  });
+
+  // library-over-page-table-cell-unit-clip, on a page no story narrows: an
+  // exact row taller than the page band holds its content but not its own
+  // track. It starts a fresh page and is clipped at the band end there, its
+  // overflow retained (band 20..120).
+  it.each([
+    ['no compatibilityMode', undefined],
+    ['compatibilityMode 15', { compatibilityMode: 15 }],
+  ] as const)('clips an exact row taller than an ordinary page band at the band end (%s)', (_name, settings) => {
+    const exact = { ...row('x'), rowHeight: 150, rowHeightRule: 'exact' };
+    const pages = pagesOf({ body: [paragraph('q'), tableOf([exact, row('a')]), paragraph('p')], ...(settings ? { settings } : {}) });
+    expect(bodyTops(pages)).toEqual([[['q', 20]], [['x', 20]], [['a', 20], ['p', 30]]]);
+    expect(pages[1]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+  });
+
+  // A band that holds other rows (30..120): the row before the exact row
+  // keeps the ordinary pagination, and the exact row the band does not hold
+  // is placed whole at the next page start and charges the band.
   it('places an exact row taller than the story-narrowed band whole', () => {
     const exact = { ...row('x'), rowHeight: 95, rowHeightRule: 'exact' };
     const pages = pagesOf({ headerLines: 2, body: [tableOf([row('q'), exact, row('a')]), paragraph('p')] });
@@ -758,14 +794,6 @@ describe('headers and footers taller than the body area before compatibility mod
   it('places the rows of a table that follows a paragraph from the next page start', () => {
     const pages = pagesOf({ ...narrow, body: [paragraph('q'), table(), paragraph('p')] });
     expect(bodyTops(pages)).toEqual([[['q', 76]], [['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
-  });
-
-  // Ordinary pagination, unchanged: a unit that the margin band (100pt)
-  // would not hold either is clipped at the band, its overflow hidden.
-  it('keeps the clip for a row taller than the margin band', () => {
-    const pages = pagesOf({ ...narrow, body: [tableOf([sized('X', 110), row('z')]), paragraph('p')] });
-    expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(4);
-    expect(bodyTops(pages).at(-2)).toEqual([['z', 76]]);
   });
 
   // Ordinary pagination, unchanged: the next page offers a taller band (only
@@ -794,9 +822,9 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pages[0]!.layers.body[0]!.inkBounds.heightPt).toBeCloseTo(4);
   });
 
-  // The Word evidence is single-column only: a page that holds a section of
-  // more than one column keeps the clipped pagination in every column,
-  // however the table got there: a leading column break, ...
+  // The page start is in the first column the page populates. A table that
+  // starts a later column keeps the ordinary pagination (unmeasured),
+  // however it got there: a leading column break, ...
   it('keeps clipped rows for a table that starts the second column after a column break', () => {
     const columnBreak = { ...paragraph(''), runs: [{ type: 'break', breakType: 'column' }] } as unknown as BodyElement;
     const pages = pagesOf({
@@ -828,23 +856,45 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(firstTable.clipBounds).toBeDefined();
   });
 
-  // ... or as the first block of the page, in its first column: every row
-  // is clipped, as in mode 15.
-  it('keeps clipped rows for a table that starts a two-column page', () => {
+  // Word control (two columns, a table one column wide, then a paragraph of
+  // two lines): every row is in the first column, one per page; the second
+  // column is never used, and the paragraph lines follow one per page too.
+  // Mode 15 keeps the clipped rows.
+  it('places each row in the first column of a two-column page and skips the other columns', () => {
     const twoColumnPages = (settings?: DocxDocumentModel['settings']) => pagesOf({
-      ...narrow, body: [table(), paragraph('p')], ...(settings ? { settings } : {}),
+      ...narrow, body: [table(), paragraph('aaaa bbbb')], ...(settings ? { settings } : {}),
       sectionOver: { headerDistance: 26, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
     });
     const pages = twoColumnPages();
-    expect(bodyTables(pages).flat().map((node) => node.clipBounds !== undefined)).toEqual([true, true, true]);
-    expect(bodyTops(pages)).toEqual(bodyTops(twoColumnPages({ compatibilityMode: 15 })));
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['aaaa ', 76]], [['bbbb', 76]]]);
+    expect(pages.flatMap((page) => page.layers.body.map((node) => node.flowBounds.xPt))).toEqual([20, 20, 20, 20, 20]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(bodyTables(twoColumnPages({ compatibilityMode: 15 })).flat().map((node) => node.clipBounds !== undefined)).toEqual([true, true, true]);
+  });
+
+  // The page ends with the row whatever follows it: a continuous section
+  // start after the table opens the next page.
+  it('starts a continuous section that follows the table on the next page', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    const stories = { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+    const geometry = { ...section, headerDistance: 26 };
+    const model = {
+      body: [table(), { type: 'sectionBreak', kind: 'continuous', geom: geometry, columns, ...stories, titlePage: false }, paragraph('p'), paragraph('q')],
+      section: { ...geometry, columns, sectionStart: 'continuous' }, ...stories,
+      footnotes: [], endnotes: [], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]], [['q', 76]]]);
+    expect(pages.flatMap((page) => page.layers.body.map((node) => node.flowBounds.xPt))).toEqual([20, 20, 20, 20, 20]);
   });
 
   // A row wider than its column and taller than the band (a 70pt line in a
   // 150pt table on a 60pt band of two 70pt columns), then a paragraph with a
-  // footnote that lands in the second column: the row stays clipped, so the
-  // note area below the band is free of it and the layout completes.
-  it('keeps the clip on a two-column page whose second column holds a footnote', () => {
+  // footnote: the row is placed whole in the first column and ends the
+  // page, so the paragraph and its note are on page 2, not in the second
+  // column beside the row, and the layout completes.
+  it('puts a footnoted paragraph after the row on the next page of a two-column page', () => {
     const wide = {
       ...(tableOf([sized('X', 70)]) as object), colWidths: [150],
     };
@@ -858,40 +908,39 @@ describe('headers and footers taller than the body area before compatibility mod
       footnotes: [{ id: 'f1', content: [paragraph('note')] }], endnotes: [], fontFamilyClasses: {},
     } as unknown as DocxDocumentModel;
     const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(bodyTops(pages)).toEqual([[['X', 20]], [['n1', 20]]]);
     const first = pages[0]!.layers.body[0]!;
-    expect(first.kind).toBe('table');
-    expect(first.clipBounds?.heightPt).toBeCloseTo(60);
-    expect(pages.findIndex((page) => page.layers.notes.length > 0)).toBe(1);
+    expect([first.clipBounds, first.flowBounds.heightPt, first.inkBounds.heightPt]).toEqual([undefined, 60, 70]);
+    expect(pages[1]!.layers.body[0]!.flowBounds.xPt).toBeCloseTo(20);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
   });
 
-  // Header rows (§17.4.49) are repeated wherever the ordinary pagination
-  // repeats them, so they count toward the margin band with the row below.
-  // Band 30..120 (90pt), margin band 100pt, a 10pt header row: an 85pt line
-  // is placed whole below it (95pt), a 95pt line (105pt) keeps the clip.
-  it.each([[85, false], [95, true]])('repeats a header row the band holds above a %spt row (clipped %s)', (fontSize, clipped) => {
-    const pages = pagesOf({
-      headerLines: 2,
-      body: [tableOf([row('hd', false, true), row('a'), sized('X', fontSize), row('b')]), paragraph('p')],
-    });
-    expect(bodyTops(pages)).toEqual([[['hd', 30], ['a', 40]], [['hd', 30], ['X', 40]], [['hd', 30], ['b', 40], ['p', 50]]]);
-    const placed = pages[1]!.layers.body[0]!;
-    expect(placed.clipBounds !== undefined).toBe(clipped);
-    expect(placed.flowBounds.heightPt).toBeCloseTo(90);
-    expect(placed.inkBounds.heightPt).toBeCloseTo(clipped ? 90 : 95);
-  });
-
-  // A band that does not hold the repeated header rows would never let the
-  // ordinary selection advance; the page-start fragment is then selected
-  // without them (library choice, unmeasured). A 10pt header row on the 4pt
-  // band:
-  it('does not repeat a header row taller than the story-narrowed band', () => {
+  // Word control (the first row is a header row, §17.4.49, on the band that
+  // holds no row): the header row is placed once, as the first row, and is
+  // not repeated on the pages of the rows after it.
+  it('does not repeat a header row at a story-narrowed band that holds no row', () => {
     const pages = pagesOf({ ...narrow, body: [table(false, true), paragraph('p')] });
     expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
     expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
   });
 
-  // ... and a 95pt exact header row on the 90pt band: placed whole as the
-  // first row, then not repeated above the rows that follow on page 2.
+  // Unmeasured, the same rule on a band that holds the header rows (30..120,
+  // a 10pt header row): they are repeated wherever the band also holds the
+  // first unit below them. Above a row it does not, they are left out: an
+  // 85pt line then fits the band, a 95pt line is placed whole past it.
+  it.each([[85, 85], [95, 90]])('leaves the repeated header row out above a %spt row the band does not hold below it', (fontSize, flowHeightPt) => {
+    const pages = pagesOf({
+      headerLines: 2,
+      body: [tableOf([row('hd', false, true), row('a'), sized('X', fontSize), row('b')]), paragraph('p')],
+    });
+    expect(bodyTops(pages)).toEqual([[['hd', 30], ['a', 40]], [['X', 30]], [['hd', 30], ['b', 40], ['p', 50]]]);
+    const placed = pages[1]!.layers.body[0]!;
+    expect([placed.clipBounds, placed.flowBounds.heightPt, placed.inkBounds.heightPt]).toEqual([undefined, flowHeightPt, fontSize]);
+  });
+
+  // Unmeasured: a 95pt exact header row on the 90pt band is placed whole as
+  // the first row; the band never holds it again, so the rows after it are
+  // paginated without it (on main the pagination did not end).
   it('does not repeat a header row taller than the band above the rows after it', () => {
     const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
     const pages = pagesOf({ headerLines: 2, body: [tableOf([header, row('a'), row('b')]), paragraph('p')] });
@@ -944,9 +993,9 @@ describe('headers and footers taller than the body area before compatibility mod
     expect([second.clipBounds, second.inkBounds.heightPt]).toEqual([undefined, 10]);
   });
 
-  // The single-column limit is a fact of the physical page: a one-column
-  // section that a leading nextColumn break starts where the outgoing
-  // section's second column was (x 110) is on a page that holds two columns.
+  // The first column is a fact of the physical page: a one-column section
+  // that a leading nextColumn break starts where the outgoing section's
+  // second column was (x 110) is in a later column of the page.
   it('keeps the clip in a one-column section that starts in the second column of the page', () => {
     const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
     const sectionBreak = {
@@ -989,10 +1038,10 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
   });
 
-  // The single column, the page start and the narrowing are facts of the
-  // physical page (body-paginator.ts storyNarrowedPageStart), whatever sections start on
-  // it. Each case: the clip of the table fragments in page order, and the
-  // header and footer lines page 1 shows.
+  // The first column, the page start and the narrowing are facts of the
+  // physical page (body-paginator.ts storyNarrowedPageStart), whatever
+  // sections start on it. Each case: the clip of the table fragments in page
+  // order, and the header and footer lines page 1 shows.
   const geom = { ...section, headerDistance: 26 };
   const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
   const noStories = { headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } };
