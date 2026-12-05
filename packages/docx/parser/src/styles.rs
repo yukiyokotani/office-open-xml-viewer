@@ -13,6 +13,31 @@ pub struct FitTextSpec {
     pub id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RunVerticalAlign {
+    Baseline,
+    Superscript,
+    Subscript,
+}
+
+impl RunVerticalAlign {
+    fn script(self) -> Option<&'static str> {
+        match self {
+            Self::Baseline => None,
+            Self::Superscript => Some("super"),
+            Self::Subscript => Some("sub"),
+        }
+    }
+}
+
+impl RunFmt {
+    pub(crate) fn script_alignment(&self) -> Option<String> {
+        self.vert_align
+            .and_then(RunVerticalAlign::script)
+            .map(str::to_owned)
+    }
+}
+
 /// Resolved run (character) formatting.
 #[derive(Debug, Clone, Default)]
 pub struct RunFmt {
@@ -65,8 +90,9 @@ pub struct RunFmt {
     /// True only for runs of a body-story paragraph with no shading beneath
     /// them, the one context where `background_surface` is painted.
     pub auto_fill_shading_surface: bool,
-    /// "super" | "sub" — mapped from w:vertAlign val="superscript|subscript"
-    pub vert_align: Option<String>,
+    /// ECMA-376 §17.3.2.42: an omitted value inherits, while baseline clears
+    /// any inherited script alignment.
+    pub(crate) vert_align: Option<RunVerticalAlign>,
     /// All caps (w:caps)
     pub all_caps: Option<bool>,
     /// Small capitals (w:smallCaps)
@@ -1654,7 +1680,7 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.background = src.background.clone();
     }
     if src.vert_align.is_some() {
-        dst.vert_align = src.vert_align.clone();
+        dst.vert_align = src.vert_align;
     }
     if src.vertical_align_typography.is_some() {
         dst.vertical_align_typography = src.vertical_align_typography.clone();
@@ -2631,16 +2657,21 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
         fmt.background_surface = SurfaceShading::from_shd(shd, fmt.background.as_deref());
     }
 
-    // Vertical alignment (superscript / subscript)
+    // §17.3.2.42 / §22.9.2.17: baseline is a valid explicit reset.
     if let Some(va) = child_w(rpr, "vertAlign") {
         let raw = attr_w(va, "val");
-        let value = raw.as_deref().and_then(|value| match value {
-            "superscript" => Some("super".to_string()),
-            "subscript" => Some("sub".to_string()),
+        fmt.vert_align = raw.as_deref().and_then(|value| match value {
+            "baseline" => Some(RunVerticalAlign::Baseline),
+            "superscript" => Some(RunVerticalAlign::Superscript),
+            "subscript" => Some(RunVerticalAlign::Subscript),
             _ => None,
         });
-        fmt.vert_align = value.clone();
-        fmt.vertical_align_typography = Some(typography_value(raw, value));
+        let mut typography = typography_value(raw, fmt.script_alignment());
+        if matches!(fmt.vert_align, Some(RunVerticalAlign::Baseline)) {
+            // The layout wire carries only script alignment as its value.
+            typography.status = crate::types::TypographyValueStatusWire::Valid;
+        }
+        fmt.vertical_align_typography = Some(typography);
     }
 
     // All caps / small caps
