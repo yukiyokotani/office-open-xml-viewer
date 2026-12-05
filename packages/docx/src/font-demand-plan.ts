@@ -1,5 +1,5 @@
 import { fontTableFact } from './line-breaker/font-routes.js';
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { ScriptPreloadAccumulator, cjkPaintFaceNames } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
   cjkLangFromCharset,
@@ -103,8 +103,14 @@ export function docxFontDemandCandidates(
   // The theme faces' fontTable charsets (§17.8.3.2), else the caller's
   // fallback; never a face name.
   const charsets = (doc as { fontFamilyCharsets?: Record<string, string> }).fontFamilyCharsets ?? {};
-  const charsetLang = (family: string | undefined) => family
-    ? cjkLangFromCharset(fontTableFact(charsets, family)) : null;
+  // One fontTable lookup per family spelling.
+  const charsetLangs = new Map<string, CjkLang | null>();
+  const charsetLang = (family: string | undefined) => {
+    if (!family) return null;
+    let lang = charsetLangs.get(family);
+    if (lang === undefined) charsetLangs.set(family, lang = cjkLangFromCharset(fontTableFact(charsets, family)));
+    return lang;
+  };
   const cjkLang = charsetLang(doc.majorFont) ?? charsetLang(doc.minorFont) ?? fallback ?? null;
   const scripts = new ScriptPreloadAccumulator(cjkLang);
   const languageNames = new Set<string>();
@@ -141,6 +147,11 @@ export function docxFontDemandCandidates(
       const name = family?.trim();
       if (!name) continue;
       addAuthored(name);
+      // A face whose fontTable charset (§17.8.3.2) names a CJK language
+      // leads its stack's CJK chain with that language for every text
+      // (line-breaker/font-routes.ts sansTail/serifTail): preload the faces
+      // that chain paints this text with (core cjkPaintFaceNames).
+      for (const face of cjkPaintFaceNames(charsetLang(name), usage.text)) languageNames.add(face);
       const key = familyKey(name);
       for (const script of scopedScripts.get(key) ?? []) {
         if (!proven.get(key)?.has(script) && substituteEntryCoversText({ script }, usage.text, 'any')) prove(key, script);

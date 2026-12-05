@@ -220,6 +220,20 @@ describe('XLSX font-source demand', () => {
     expect(demand.take()?.families).toEqual(['Latin Face', 'EA Face']);
   });
 
+  it('preloads the CJK faces a later style font\'s own charset paints with', () => {
+    // Font 0 records SHIFTJIS (128), so the workbook Han hint is JP; font 1
+    // records GB2312 (134), whose stack leads with the SC chain for its text.
+    const demand = new XlsxFontDemand(workbook({
+      fonts: [font('Example JP', { charset: 128 }), font('Example SC', { charset: 134 })],
+      cellXfs: [{ numFmtId: 0, fontId: 0 }, { numFmtId: 0, fontId: 1 }],
+    }), 'jp', []);
+    demand.take();
+    demand.rows([textRow('漢', 1)]);
+    const fallback = demand.take()?.fallbackFamilies ?? [];
+    expect(fallback).toContain('Noto Sans SC');
+    expect(fallback).toContain('Noto Serif SC');
+  });
+
   it('feeds number-format output into script evidence as well as scalars', () => {
     // Built-in 31 paints yyyy"年"m"月"d"日" in a numeric-only workbook.
     const demand = new XlsxFontDemand(workbook({ cellXfs: [{ numFmtId: 31, fontId: 0 }] }), 'jp', []).take();

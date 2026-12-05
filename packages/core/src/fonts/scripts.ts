@@ -129,6 +129,30 @@ export function containsHanScript(text: string): boolean {
   return /\p{Script=Han}/u.test(text);
 }
 
+/** True when `text` holds a code point the Noto CJK faces paint: Han, Kana
+ * or Hangul (the scripts {@link ScriptPreloadAccumulator} routes to CJK). */
+export function containsCjkScript(text: string): boolean {
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+}
+
+/**
+ * The library CJK faces that paint `text` in a stack whose CJK chain is
+ * `lang`'s ({@link cjkFallbackChain}): each variant's chain head, which takes
+ * every Han, Kana and Hangul glyph it reaches. Each format passes the language
+ * its own paint stack uses for the face and text (the face's recorded
+ * charset, its language tag, the document fallback), so preload fetches the
+ * face paint selects rather than one inferred from the text's script alone
+ * (Kana in a face recorded as GB2312 paints with the SC face, not JP).
+ * Both variants are named, as the script preload does: the stack's generic
+ * class decides which one paints.
+ */
+export function cjkPaintFaceNames(lang: CjkLang | null | undefined, text: string): string[] {
+  if (!lang || !containsCjkScript(text)) return [];
+  return (['sans', 'serif'] as const)
+    .map((variant) => cjkFallbackChain(lang, variant)[0])
+    .filter((name): name is string => name !== undefined);
+}
+
 /**
  * Decide WHICH of the script Noto families above actually need force-loading for
  * a document, by scanning its rendered text for the Unicode scripts that require

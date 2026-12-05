@@ -7,7 +7,11 @@ import {
   type OfficeFontFallbackRequest,
 } from '@silurus/ooxml-core';
 import { formatAutoNum } from './autonum-label.js';
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import {
+  ScriptPreloadAccumulator,
+  cjkPaintFaceNames,
+  containsHanScript,
+} from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import {
   FONT_SUBSTITUTE_SCRIPTS,
   fontFamilyKey,
@@ -74,15 +78,15 @@ function* textBodyTextRuns(body: TextBody | null | undefined): Generator<TextRun
   }
 }
 
-const HAN_TEXT_RE = /\p{Script=Han}/u;
-
 /**
- * The CJK languages a slide's runs paint Han with beyond the presentation
- * fallback: each slot's recorded charset (run-font-data.ts) and, for an empty
- * East Asian slot, its lang/Kana (east-asian-default.ts) — the resolutions
- * the renderer's stacks use, so preload and paint agree.
+ * The library CJK faces a slide's runs paint with beyond the presentation
+ * fallback, in each run's paint-stack order: a slot's recorded charset
+ * (run-font-data.ts) leads its stack's CJK chain for any CJK text, and an
+ * empty East Asian slot's lang/Kana language (east-asian-default.ts) joins
+ * only Han, as in the renderer's stacks — so preload and paint agree
+ * (core cjkPaintFaceNames).
  */
-function* slideRunCjkLangs(slide: Slide, fallback: CjkLang | null): Generator<[CjkLang, string]> {
+function* slideRunCjkFaces(slide: Slide, fallback: CjkLang | null): Generator<string> {
   const bodies = function* (): Generator<TextBody | null | undefined> {
     for (const el of fontElements(slide.elements)) {
       if (el.type === 'shape') yield el.textBody;
@@ -91,11 +95,9 @@ function* slideRunCjkLangs(slide: Slide, fallback: CjkLang | null): Generator<[C
   };
   for (const body of bodies()) {
     for (const run of textBodyTextRuns(body)) {
-      if (!HAN_TEXT_RE.test(run.text)) continue;
-      for (const lang of runAuthoredCjkLangs(run)) yield [lang, run.text];
-      if (!run.fontFamilyEa) {
-        const lang = emptyEastAsianSlotCjkLang(run.text, run.lang, fallback);
-        if (lang) yield [lang, run.text];
+      for (const lang of runAuthoredCjkLangs(run)) yield* cjkPaintFaceNames(lang, run.text);
+      if (!run.fontFamilyEa && containsHanScript(run.text)) {
+        yield* cjkPaintFaceNames(emptyEastAsianSlotCjkLang(run.text, run.lang, fallback), run.text);
       }
     }
   }
@@ -204,11 +206,9 @@ export class PptxFontPreloadAccumulator {
     for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide), this.fallback ?? null)) {
       this.scriptNames.add(name);
     }
-    // A run whose slot records its own CJK language paints Han with that
-    // language's chain; preload it too.
-    for (const [lang, text] of slideRunCjkLangs(slide, this.fallback ?? null)) {
-      for (const name of scriptPreloadNamesForText([text], lang, true)) this.scriptNames.add(name);
-    }
+    // A run whose slot records its own CJK language paints its CJK text with
+    // that language's chain; preload the faces that chain leads with.
+    for (const name of slideRunCjkFaces(slide, this.fallback ?? null)) this.scriptNames.add(name);
     const body = (textBody: TextBody | null | undefined) => {
       for (const family of textBodyFontFamilies(textBody)) this.families.add(family);
       if (this.demand) this.proveSubstituteScripts(textBody);

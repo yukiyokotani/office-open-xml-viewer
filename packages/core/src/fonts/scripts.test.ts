@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   isComplexScriptCodePoint,
   cjkFallbackChain,
+  cjkPaintFaceNames,
   NON_CJK_SANS_FALLBACKS,
   NON_CJK_SERIF_FALLBACKS,
   ScriptPreloadAccumulator,
@@ -261,5 +262,14 @@ describe('isComplexScriptCodePoint — §17.3.2.26 cs-axis blocks', () => {
     expect(isComplexScriptCodePoint(cp('あ'))).toBe(false); // Hiragana
     expect(isComplexScriptCodePoint(cp('漢'))).toBe(false); // Han
     expect(isComplexScriptCodePoint(cp('가'))).toBe(false); // Hangul
+  });
+});
+
+describe('cjkPaintFaceNames', () => {
+  it('names the chain heads the paint stack selects for CJK text', () => {
+    expect(cjkPaintFaceNames('sc', 'かな')).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+    expect(cjkPaintFaceNames('hk', '漢')).toEqual(['Noto Sans HK']);
+    expect(cjkPaintFaceNames('kr', 'abc')).toEqual([]);
+    expect(cjkPaintFaceNames(null, '漢')).toEqual([]);
   });
 });
