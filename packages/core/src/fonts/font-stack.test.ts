@@ -1,17 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import * as fontStack from './font-stack';
+import {
+  ARABIC_SUBSTITUTE_FACES,
+  NASKH_ARABIC_SUBSTITUTE_FACES,
+  officeFaceWebAlias,
+} from './font-stack';
 
-describe('font-stack primitives', () => {
-  it('has no built-in Office-face alias table: substitutes come only from caller font sources', () => {
-    expect(Object.keys(fontStack).sort()).toEqual([
-      'arabicFallbackFamilies', 'containsArabicFallbackText', 'quoteCssFontFamilies',
-    ]);
+describe('font-stack substitution policy views', () => {
+  it('aliases only Office faces whose substitute is another family', () => {
+    expect(officeFaceWebAlias('Calibri')).toBe('Carlito');
+    expect(officeFaceWebAlias('CAMBRIA')).toBe('Caladea');
+    expect(officeFaceWebAlias('Franklin Gothic Medium')).toBe('Libre Franklin');
+    expect(officeFaceWebAlias('Univers Next Arabic')).toBe('Noto Sans Arabic');
+    // Families served under their own name and the Noto faces are not aliases.
+    expect(officeFaceWebAlias('Roboto')).toBeUndefined();
+    expect(officeFaceWebAlias('Noto Naskh Arabic')).toBeUndefined();
+    expect(officeFaceWebAlias('constructor')).toBeUndefined();
   });
 
-  it('chooses Arabic fallbacks by the run class and the text, never by the authored name', () => {
-    expect(fontStack.containsArabicFallbackText('abc')).toBe(false);
-    expect(fontStack.containsArabicFallbackText('مرحبا')).toBe(true);
-    expect(fontStack.arabicFallbackFamilies(true)).toEqual(['Noto Naskh Arabic', 'Noto Sans Arabic']);
-    expect(fontStack.arabicFallbackFamilies(false)).toEqual(['Noto Sans Arabic']);
+  it('derives the Arabic substitute face sets from the substitution policy', () => {
+    expect([...ARABIC_SUBSTITUTE_FACES].sort()).toEqual([
+      'arabic typesetting', 'noto naskh arabic', 'noto sans arabic', 'sakkal majalla',
+      'simplified arabic', 'traditional arabic', 'univers next arabic',
+    ]);
+    expect([...NASKH_ARABIC_SUBSTITUTE_FACES].sort()).toEqual([
+      'arabic typesetting', 'noto naskh arabic', 'sakkal majalla',
+      'simplified arabic', 'traditional arabic',
+    ]);
   });
 });

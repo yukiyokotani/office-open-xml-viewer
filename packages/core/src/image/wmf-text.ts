@@ -44,6 +44,8 @@ import {
   metafileSymbolCodeToUnicode,
   SYMBOL_CHARSET_SUBSTITUTE_FACE,
 } from '../fonts/metafile-symbol-encoding.js';
+import { officeFaceWebAlias } from '../fonts/font-stack.js';
+import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '../internal/css-font-family.js';
 // Direct bidi modules, not the bidi index: importing the index from this
@@ -301,24 +303,19 @@ export function parseWmfFont(params: Uint8Array): WmfFont {
 }
 
 /** CSS generic family from PitchAndFamily (MS-WMF 2.2.2.14: family in bits
- *  4–7, FamilyFont 2.1.1.8; pitch in bits 0–1, PitchFont 2.1.1.24). An
- *  FF_DONTCARE face with no fixed pitch records no class: the library's
- *  default generic (sans-serif), whatever its name. */
+ *  4–7, FamilyFont 2.1.1.8; pitch in bits 0–3, PitchFont 2.1.1.24), by the
+ *  one rule every format uses (core font-class.ts): a face whose byte records
+ *  no class takes the default generic (sans-serif), whatever its name. */
 function genericFamily(font: WmfFont): string {
-  switch (font.pitchAndFamily & 0xf0) {
-    case 0x10: return 'serif'; // FF_ROMAN
-    case 0x20: return 'sans-serif'; // FF_SWISS
-    case 0x30: return 'monospace'; // FF_MODERN
-    case 0x40: return 'cursive'; // FF_SCRIPT
-    case 0x50: return 'fantasy'; // FF_DECORATIVE
-    default: break;
-  }
-  if ((font.pitchAndFamily & 0x3) === 1) return 'monospace'; // FIXED_PITCH
-  return 'sans-serif';
+  return cssGenericFamily(genericClassFromPitchFamily(font.pitchAndFamily));
 }
 
 function authoredStack(font: WmfFont, generic: string): string {
   const names = [font.face];
+  // The default Office substitution table (substitutions.ts) applies here:
+  // metafile text has no font-source session.
+  const alias = officeFaceWebAlias(font.face);
+  if (alias) names.push(alias);
   const cjk = DOUBLE_BYTE_CODE_PAGES[font.charset]?.cjk;
   if (cjk) names.push(...cjkFallbackChain(cjk, generic === 'serif' ? 'serif' : 'sans'));
   return `${names.map(quoteCssFontFamily).join(', ')}, ${generic}`;

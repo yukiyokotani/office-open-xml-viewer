@@ -54,43 +54,61 @@ export function genericClassFromPanose(panose: FontClassData['panose']): FontGen
   return null;
 }
 
-/** ST_PitchFamily (§20.1.10.41) / GDI PitchAndFamily: FIXED pitch (low bits
- * 1) is monospace; otherwise ROMAN (0x10) is serif, SWISS (0x20) sans and
- * MODERN (0x30) monospace. Script, decorative and unknown families say
- * nothing about serifs. */
+/*
+ * One policy for every font's family class, whichever part records it:
+ * - roman → serif, swiss → sans;
+ * - modern → monospace: §17.18.30 defines it as "a monospace font with or
+ *   without serifs". An explicit variable pitch contradicts that and wins, and
+ *   such a face then says nothing about serifs;
+ * - fixed pitch → monospace in any family;
+ * - script and decorative (and unknown) → no class: CSS `cursive` / `fantasy`
+ *   resolve to arbitrary host faces, so these take the library default
+ *   generic (`sans-serif`) like a face with no data.
+ */
+
+/** ST_PitchFamily (§20.1.10.41) / GDI PitchAndFamily (MS-WMF 2.2.2.14): the
+ * family in the high nibble (1 roman, 2 swiss, 3 modern, 4 script,
+ * 5 decorative), the pitch in the low nibble (0 default, 1 fixed,
+ * 2 variable). 0x32 is a variable-pitch modern face, not a monospace one. */
 export function genericClassFromPitchFamily(pitchFamily: number | null | undefined): FontGenericClass | null {
-  if (pitchFamily == null || !Number.isFinite(pitchFamily)) return null;
-  if ((pitchFamily & 0x3) === 1) return 'mono';
-  switch (pitchFamily & 0xf0) {
-    case 0x10: return 'serif';
-    case 0x20: return 'sans';
-    case 0x30: return 'mono';
+  if (pitchFamily == null || !Number.isInteger(pitchFamily)) return null;
+  const byte = pitchFamily & 0xff;
+  const pitch = byte & 0x0f;
+  const family = byte >> 4;
+  return familyPitchClass(family, pitch === 1 ? 'fixed' : pitch === 2 ? 'variable' : 'default');
+}
+
+function familyPitchClass(family: number, pitch: 'fixed' | 'variable' | 'default'): FontGenericClass | null {
+  if (pitch === 'fixed') return 'mono';
+  switch (family) {
+    case 1: return 'serif';
+    case 2: return 'sans';
+    case 3: return pitch === 'variable' ? null : 'mono';
     default: return null;
   }
 }
 
-/** WordprocessingML ST_FontFamily (§17.18.30) with ST_Pitch (§17.18.66):
- * `roman` is serif and `swiss` sans. `modern` classifies the design only;
- * the face is monospace when its pitch is `fixed`, which any family's
- * `fixed` pitch also proves. */
+const WORD_FAMILY_CODES: Readonly<Record<string, number>> = Object.freeze({
+  roman: 1, swiss: 2, modern: 3, script: 4, decorative: 5,
+});
+
+/** WordprocessingML ST_FontFamily (§17.18.30) with ST_Pitch (§17.18.66). An
+ * omitted pitch is `default` (§17.8.3.14), so a `modern` face without a pitch
+ * is monospace. */
 export function genericClassFromFamilyClass(
   familyClass: string | null | undefined,
   pitch?: string | null,
 ): FontGenericClass | null {
-  if (pitch === 'fixed') return 'mono';
-  if (familyClass === 'roman') return 'serif';
-  if (familyClass === 'swiss') return 'sans';
-  return null;
+  const code = familyClass && Object.hasOwn(WORD_FAMILY_CODES, familyClass) ? WORD_FAMILY_CODES[familyClass] : 0;
+  return familyPitchClass(code, pitch === 'fixed' ? 'fixed' : pitch === 'variable' ? 'variable' : 'default');
 }
 
-/** SpreadsheetML ST_FontFamily (§18.18.94): 1 Roman, 2 Swiss, 3 Modern. */
+/** SpreadsheetML ST_FontFamily (§18.18.94), which records no pitch: 0 not
+ * applicable, 1 Roman → serif, 2 Swiss → sans, 3 Modern → monospace, 4 Script
+ * and 5 Decorative → no class (the policy above). */
 export function genericClassFromSpreadsheetFamily(family: number | null | undefined): FontGenericClass | null {
-  switch (family) {
-    case 1: return 'serif';
-    case 2: return 'sans';
-    case 3: return 'mono';
-    default: return null;
-  }
+  if (family == null || !Number.isInteger(family)) return null;
+  return familyPitchClass(family, 'default');
 }
 
 /** The generic class the document's font data proves, or null. The specific

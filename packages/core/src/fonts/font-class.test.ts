@@ -35,6 +35,11 @@ describe('font classification from document font data', () => {
     expect(genericClassFromPitchFamily(0x30)).toBe('mono');
     expect(genericClassFromPitchFamily(0x21)).toBe('mono');
     expect(genericClassFromPitchFamily(0x42)).toBe(null);
+    // High nibble family, low nibble pitch: variable-pitch modern is not mono.
+    expect(genericClassFromPitchFamily(0x32)).toBe(null);
+    expect(genericClassFromPitchFamily(0x41)).toBe('mono');
+    expect(genericClassFromPitchFamily(0x50)).toBe(null);
+    expect(genericClassFromPitchFamily(0x13)).toBe('serif');
     expect(genericClassFromPitchFamily(0)).toBe(null);
     expect(genericClassFromPitchFamily(undefined)).toBe(null);
   });
@@ -45,6 +50,14 @@ describe('font classification from document font data', () => {
     expect(genericClassFromFamilyClass('modern', 'variable')).toBe(null);
     expect(genericClassFromFamilyClass('modern', 'fixed')).toBe('mono');
     expect(genericClassFromFamilyClass('auto')).toBe(null);
+    // An omitted pitch is `default`: §17.18.30 modern is monospace.
+    expect(genericClassFromFamilyClass('modern')).toBe('mono');
+    expect(genericClassFromFamilyClass('modern', 'default')).toBe('mono');
+    expect(genericClassFromFamilyClass('script')).toBe(null);
+    expect(genericClassFromFamilyClass('decorative', 'fixed')).toBe('mono');
+    expect(genericClassFromFamilyClass('toString')).toBe(null);
+    expect(genericClassFromSpreadsheetFamily(4)).toBe(null);
+    expect(genericClassFromSpreadsheetFamily(5)).toBe(null);
     expect(genericClassFromSpreadsheetFamily(1)).toBe('serif');
     expect(genericClassFromSpreadsheetFamily(2)).toBe('sans');
     expect(genericClassFromSpreadsheetFamily(3)).toBe('mono');
