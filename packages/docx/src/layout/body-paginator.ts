@@ -77,6 +77,7 @@ import {
   effectiveHeaderFooterInlineMargins,
   physicalSectionGeometry,
   resolveSectionContextForPage,
+  sectionBodyInsetPt,
 } from './context.js';
 import {
   sectionWritingMode,
@@ -517,6 +518,62 @@ function openDraft(
     section: context,
     region: pageRegion(owner, pageIndex, interval),
   });
+}
+
+/**
+ * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: whether the flow is at the start
+ * of a physical page whose own header or footer narrows the body band.
+ *
+ * Every answer is read from the physical page, never from the section the
+ * flow is in, which can change within a page (a continuous or nextColumn
+ * section start, also one after another, or one whose paragraph mark is
+ * hidden):
+ * - the page start: nothing is placed on the page, the cursor is at the
+ *   start of its body band, and the flow is in the first column the page
+ *   populates. The page's section regions are the record of the columns:
+ *   each section start on the page appends one, and a new page starts the
+ *   list again. Every region owns all the columns of its section (a
+ *   nextColumn start owns only the later ones), and the flow is in the
+ *   first populated column of the active one, so no column break and no
+ *   nextColumn start has left an earlier column empty. No inline position
+ *   is compared;
+ * - the narrowing: the page's body band (PageFlowState.pageContent*, set
+ *   when the page opens from the reserve of the header and footer the page
+ *   shows, titlePg and even/odd selection included, and kept by every
+ *   same-page section start) is compared with the margins of the section
+ *   that owns the page, whose geometry that band was reserved in. A section
+ *   that starts on the page with other margins or stories changes neither.
+ */
+function storyNarrowedPageStart(state: BodyPaginationState): boolean {
+  const page = state.pages.at(-1);
+  if (!page || page.kind !== 'content' || !pageStartInFirstColumn(state)) return false;
+  return storyNarrowsBodyInterval(
+    page.accumulator.section, state.flow.pageContentStartBlockPt, state.flow.pageContentEndBlockPt,
+  );
+}
+
+/** The page-start part of storyNarrowedPageStart. */
+function pageStartInFirstColumn(state: BodyPaginationState): boolean {
+  const page = state.pages.at(-1);
+  if (!page || page.kind !== 'content' || state.flow.pageHasContent) return false;
+  const regions = page.accumulator.sectionRegions;
+  const active = regions.at(-1);
+  if (!active || regions.some((region) => region.columnIndexes !== undefined
+    && region.columnIndexes.length !== region.section.columns.length)) return false;
+  const activeColumns = active.columnIndexes ?? active.section.columns.map((_, index) => index);
+  if ((active.columnFlowDirection === 'rtl' ? activeColumns.at(-1) : activeColumns[0])
+    !== state.flow.columnIndex) return false;
+  return Math.abs(state.flow.cursorBlockPt - state.flow.pageContentStartBlockPt) <= 1e-6;
+}
+
+/** The narrowing part of storyNarrowedPageStart: a positive body interval
+ * narrower than the margins of the section that owns the page. */
+function storyNarrowsBodyInterval(owner: SectionLayoutContext, bandStartPt: number, bandEndPt: number): boolean {
+  const marginStartPt = sectionBodyInsetPt(owner.geometry.marginTop);
+  const marginEndPt = owner.geometry.pageHeight - sectionBodyInsetPt(owner.geometry.marginBottom);
+  const epsilonPt = 1e-6;
+  return bandEndPt > bandStartPt
+    && (bandStartPt > marginStartPt + epsilonPt || bandEndPt < marginEndPt - epsilonPt);
 }
 
 function activeRegion(state: BodyPaginationState): PageSectionRegionInput {
@@ -1316,6 +1373,28 @@ function* paginateBodyPassSteps(
     initialLocation: acquisitionLocation(state),
   }, services, options);
   const notePolicy = noteOverflowPolicyOf(services);
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT in the reserve-free first pass:
+  // whether the stories of the page the flow is on (the last one opened,
+  // previousPageContext) narrow its body interval, measured as an opening
+  // of a later pass measures them. Asked only for a fragment that pass
+  // could not place (the table loop), once per page.
+  const measuredStoryNarrowing = new Map<number, boolean>();
+  const storyNarrowedWhenMeasured = (): boolean => {
+    const pageIndex = state.flow.pageIndex;
+    const known = measuredStoryNarrowing.get(pageIndex);
+    if (known !== undefined) return known;
+    const page = state.pages.at(-1);
+    const owner = page?.kind === 'content' ? owners.get(page.accumulator.sectionOccurrenceId) : undefined;
+    let narrowed = false;
+    if (owner && previousPageContext && !previousPageContext.parityBlank) {
+      const interval = pageBodyInterval(owner, pageIndex, measurePageHeaderFooterReserve(
+        session, previousPageContext, compat.headerFooterDisplayedExtent,
+      ));
+      narrowed = storyNarrowsBodyInterval(sectionContextForPage(owner, pageIndex), interval.blockStartPt, interval.blockEndPt);
+    }
+    measuredStoryNarrowing.set(pageIndex, narrowed);
+    return narrowed;
+  };
   const noteProgress = new NoteRecoveryProgress({
     allows: source => (source.story === 'footnote' || source.story === 'endnote')
       && notePolicy?.allows(source.story, [source.storyInstance]) === true,
@@ -2870,8 +2949,13 @@ function* paginateBodyPassSteps(
   yield* prescanPageAnchors(state, 0);
 
   let replayIncomingNotes = false;
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: the last block of the body is a
+  // row placed whole past a story-narrowed band, which ends its page; the
+  // document-end notes start the next one.
+  let wholeRowEndsLastBodyPage = false;
   for (;;) {
     try {
+      wholeRowEndsLastBodyPage = false;
       let keptHostFloatEndsPage = false;
       if (replayIncomingNotes) {
         replayIncomingNotes = false;
@@ -3741,32 +3825,65 @@ function* paginateBodyPassSteps(
         && previousEntry.block.keepNext === true;
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
+      // The page and fragment whose notes keep the page-end clip (below).
+      let notesKeepClipAt: string | undefined;
+      // The last accepted fragment is a whole row placed past a
+      // story-narrowed band (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
+      let rowEndsPhysicalPage = false;
       while (!complete) {
         const fragmentStartKey = tableFragmentStartKey(cursor);
         const location = acquisitionLocation(state);
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode 15
+        // only): only a fragment that starts a physical page, in its first
+        // column, whose own stories narrow its band (storyNarrowedPageStart).
+        // On a page that holds footnotes, or for a fragment that admits some
+        // (below), the row keeps the ordinary page-end clip.
+        const narrowedBandKey = `${state.flow.pageIndex}:${fragmentStartKey}`;
+        let atStoryNarrowedPageStart = compat.storyNarrowedBandRowFirstUnit && storyNarrowedPageStart(state);
+        const storyNarrowedBodyInterval = (): boolean => atStoryNarrowedPageStart
+          && state.footnoteReservePt <= 0
+          && notesKeepClipAt !== narrowedBandKey;
         if (!unwrappedLocation || unwrappedLocation.flowDomainId !== location.flowDomainId
           || unwrappedLocation.pageIndex !== location.pageIndex
           || unwrappedLocation.columnIndex !== location.columnIndex) {
           unwrappedLocation = location;
         }
         const initialLocation = unwrappedLocation;
-        const requestAt = (availableBlockExtentPt: number) => session.measureTable({
+        const requestAt = (
+          availableBlockExtentPt: number,
+          freshPageBlockExtentPt = freshPageExtent(state),
+        ) => session.measureTable({
             input: block,
             location,
             unwrappedLocation: initialLocation,
             availableInlineExtentPt: location.availableBounds.widthPt,
             availableBlockExtentPt,
-            freshPageBlockExtentPt: freshPageExtent(state),
+            freshPageBlockExtentPt,
             pageHasContent: state.flow.pageHasContent,
             // The page's own interval, not the fresh page's: a later page's
             // reserve may not be measured yet in this reserve pass.
             ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
-              ? { emptyBodyInterval: true as const } : {}),
+              ? { emptyBodyInterval: true as const }
+              : atStoryNarrowedPageStart
+                ? { storyNarrowedPageStart: storyNarrowedBodyInterval() ? 'whole-row' as const : 'clipped' as const }
+                : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;
         let acquired = requestAt(availableBlockExtentPt);
+        // The reserve-free first pass opens every page with the band of its
+        // margins. A page whose stories will narrow it is recognised there
+        // only where that band cannot place the fragment either (a row whose
+        // track exceeds it, which no pass could admit): the page's stories
+        // are then measured, and the rule applies as it will on the page.
+        if (!atStoryNarrowedPageStart && compat.storyNarrowedBandRowFirstUnit && reserves.length === 0
+          && !acquired.requiresFreshFlowRegion && acquired.layout.clipBounds === undefined
+          && acquired.blockExtentPt > availableBlockExtentPt + 1e-6
+          && pageStartInFirstColumn(state) && storyNarrowedWhenMeasured()) {
+          atStoryNarrowedPageStart = true;
+          acquired = requestAt(availableBlockExtentPt);
+        }
         const reservedNotes = footnoteLayoutsByPage.get(state.flow.pageIndex) ?? [];
         const authorizedReserve = state.footnoteReservePt > 0 && reservedNotes.length > 0
           && reservedNotes.every(note => recoveryAllowed('footnote', [note.source.storyInstance]));
@@ -3817,6 +3934,15 @@ function* paginateBodyPassSteps(
               acquired.layout,
               location.availableBounds.widthPt,
             );
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
+        // footnotes, whose area starts at the band end: a row painted past
+        // the band would lie over them. A fragment that admits notes is
+        // taken again as the ordinary, clipped one (the same selection, so
+        // the same references).
+        if (storyNarrowedBodyInterval() && (notes.ids.length > 0 || notes.reservePt > 0)) {
+          notesKeepClipAt = narrowedBandKey;
+          continue;
+        }
         // A zero-advance cell-owner host still occupies the host flow below the
         // cursor; its footnotes are admitted against that extent, as for a
         // placed paragraph frame. Other tables charge their block advance.
@@ -3898,7 +4024,18 @@ function* paginateBodyPassSteps(
             location.availableBounds.heightPt - notes.reservePt,
           );
           const previousAcquisition = acquired;
-          acquired = requestAt(availableBlockExtentPt);
+          // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, at a story-narrowed page
+          // start only: a fragment clipped at
+          // the band end of a page it starts is over every page, and its
+          // notes are placed with it wherever it goes, so no fresh page
+          // offers it more than the band its notes leave here. It is clipped
+          // at that band instead of asking for a page that cannot hold it
+          // with its notes. Notes that leave no band keep the path below.
+          acquired = atStoryNarrowedPageStart
+            && !state.flow.pageHasContent && acquired.layout.clipBounds !== undefined
+            && availableBlockExtentPt > 0
+            ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
+            : requestAt(availableBlockExtentPt);
           if ((recoveryAllowed('footnote', notes.ids) || ownsRecoveredReserve) && acquired.requiresFreshFlowRegion && !state.flow.pageHasContent
             && ((state.footnoteReservePt === 0 && lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > recoveredFreshExtentPt)
@@ -3992,6 +4129,7 @@ function* paginateBodyPassSteps(
         // bracketed a 648pt body band; use retained overflow height rather
         // than a fixed extra-page allowance.
         let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
+        rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
           // A body's usable extent may differ on first/even/odd pages because
@@ -4039,13 +4177,35 @@ function* paginateBodyPassSteps(
           // An empty body interval holds one row per page (#2443,
           // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): every column of the page
           // shares that empty interval, so the table continues on the next
-          // page, not in the next column.
+          // page, not in the next column. A whole row placed past a
+          // story-narrowed band ends its page the same way
+          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
           yield* commitTransition(
-            state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+            rowEndsPhysicalPage
+              || state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
               : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
           );
+        }
+      }
+      if (rowEndsPhysicalPage) {
+        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: the last row of the table
+        // was placed whole past the band, so the page ends with it, its
+        // remaining columns included. What follows starts the next page, as
+        // after a float kept at a region start (above); nothing follows the
+        // last block of the document, so no page is added there.
+        let nextIndex = entryIndex + 1;
+        while (input.sequence[nextIndex]?.kind === 'consume-source') nextIndex += 1;
+        const next = input.sequence[nextIndex];
+        if ((next?.kind === 'begin-section'
+          && (next.section.startType === 'continuous' || next.section.startType === 'nextColumn'))
+          || (next?.kind === 'authored-break' && next.break === 'column')) {
+          keptHostFloatEndsPage = true;
+        } else if (next?.kind === 'body-block' || next?.kind === 'adjacent-table-group') {
+          yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex + 1);
+        } else if (next === undefined) {
+          wholeRowEndsLastBodyPage = true;
         }
       }
     }
@@ -4088,6 +4248,9 @@ function* paginateBodyPassSteps(
   // Continuation belongs to the endnote area, not just an individual note:
   // §17.11.4 applies also when the next band starts with a new note.
   let endnoteFlowStarted = false;
+  if (wholeRowEndsLastBodyPage && endnoteIds.length > 0) {
+    yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), input.sequence.length);
+  }
   if (endnoteIds.length > 0) endnoteFlowStartPage = state.flow.pageIndex;
   const modernEndnotes = compat.pageWideEndnoteArea && activeRegion(state).columns.length > 1;
   if (modernEndnotes) {

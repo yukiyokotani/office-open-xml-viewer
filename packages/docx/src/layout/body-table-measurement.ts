@@ -639,6 +639,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),
@@ -905,6 +906,7 @@ function measureAdjacentGroupAt(
   return Object.freeze({
     layout: result.fragment,
     blockExtentPt: result.fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),
@@ -934,8 +936,17 @@ function inEmptyBodyBand(request: Readonly<{
   return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
 }
 
-function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0]): { emptyBodyBand?: true } {
-  return inEmptyBodyBand(request) ? { emptyBodyBand: true } : {};
+/** The body-interval policy of an ordinary in-flow body table fragment: an
+ * empty interval (above), or the page-start fragment of a positive interval
+ * that a header or footer story narrows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT,
+ * table-pagination.ts takeTableFragment). Only the in-flow and
+ * adjacent-table-group paths pass it on; every other table path keeps the
+ * ordinary pagination. */
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
+  storyNarrowedPageStart?: 'whole-row' | 'clipped';
+}>): { emptyBodyBand?: true; narrowedBodyBand?: 'whole-row' | 'clipped' } {
+  if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
+  return request.storyNarrowedPageStart ? { narrowedBodyBand: request.storyNarrowedPageStart } : {};
 }
 
 /** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
@@ -1441,10 +1452,14 @@ function ownerSegmentAcquisition(
  */
 function measureOwnerSegmentedTable(
   context: BodyTableMeasurementContext,
-  request: BodyTableRequest,
+  incoming: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
   owner: OwnerSegmentedTable,
 ): TableMeasureResult {
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured for a table split
+  // into owner segments, which keeps the ordinary pagination: the page-start
+  // fact does not reach its segments.
+  const { storyNarrowedPageStart: _pageStartOnly, ...request } = incoming;
   const { retained, segments, cursor } = owner;
   const segment = ownerSegmentAt(segments, cursor.rowIndex);
   const atSegmentStart = cursor.rowIndex === segment.rowStart
