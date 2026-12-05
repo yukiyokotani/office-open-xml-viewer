@@ -190,20 +190,6 @@ export interface TableFragmentContext {
    * the row (takeTableFragment). Library policy (#2443): see
    * LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. */
   readonly emptyBodyBand?: true;
-  /** An ordinary in-flow body table fragment on a page whose positive body
-   * interval a header or footer story narrows. Set by
-   * body-table-measurement.ts only, with the extent the margins alone would
-   * give the page; never inherited by nested tables. A row that extent holds
-   * takes the overflow-first-unit cell policy on a fresh band: a first cell
-   * unit taller than the band is placed whole and unclipped, and the fragment
-   * charges the flow no more than the band, as a body paragraph line there
-   * does (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, takeTableFragment). */
-  readonly narrowedBodyBand?: Readonly<{
-    marginExtentPt: number;
-    /** The row fits the margin band only without its repeated header rows,
-     * so they are not repeated above it (takeTableFragment). */
-    omitsRepeatedHeaders?: true;
-  }>;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -474,7 +460,7 @@ function nestedTableFragmentContext(
   });
   // The parent's page translation is not this table's: the nested block's own
   // page origin, stated by the parent's page placement, replaces it.
-  const { pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly, narrowedBodyBand: _narrowedBodyOnly, ...inherited } = context;
+  const { pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly, ...inherited } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
     ...inherited,
@@ -785,7 +771,6 @@ function nestedWholeContext(
     ...context,
     paragraphAnchorReferenceDeltaPt: undefined,
     emptyBodyBand: undefined,
-    narrowedBodyBand: undefined,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2358,12 +2343,6 @@ function materializeFragment(
   // line there is (body-paginator.ts charges a line no more than the band).
   const emptyBand = context.emptyBodyBand === true;
   const clipAtPageEnd = !emptyBand && selected.some((row) => row.clipAtPageEnd === true);
-  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: a row whose first unit was
-  // retained whole past a story-narrowed band is painted whole and charges
-  // the flow only the band.
-  const bandChargePt = Math.max(0, context.availableHeightPt);
-  const chargesBandOnly = context.narrowedBodyBand !== undefined && !clipAtPageEnd
-    && laidOut.advancePt > bandChargePt;
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
@@ -2381,10 +2360,6 @@ function materializeFragment(
     ...(emptyBand ? {
       flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: 0 }),
       advancePt: 0,
-    } : {}),
-    ...(chargesBandOnly ? {
-      flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: Math.min(laidOut.flowBounds.heightPt, bandChargePt) }),
-      advancePt: bandChargePt,
     } : {}),
     ...(clipAtPageEnd ? {
       unpaintedOverflowPt: Math.max(0, laidOut.advancePt - clippedHeightPt),
@@ -2516,51 +2491,7 @@ export function takeTableFragment(
   context: TableFragmentContext,
 ): TableFragmentResult {
   if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
-  if (context.narrowedBodyBand !== undefined) {
-    // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: only a row the page would
-    // hold without the story narrowing, with the header rows §17.4.49
-    // repeats above it, takes the policy. Any other row keeps the ordinary
-    // pagination and its recovery (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP),
-    // which still progresses.
-    // A row that fits only without its repeated header rows is placed
-    // without them (library choice, as an empty interval places its rows,
-    // #2443): repeating them would put the row past the margin band, and a
-    // band they exhaust would never progress.
-    const { narrowedBodyBand, ...ordinary } = context;
-    const fit = narrowedBandRowFit(source, cursor, narrowedBodyBand.marginExtentPt);
-    return takeTableFragmentPasses(source, cursor, fit === 'none'
-      ? Object.freeze(ordinary)
-      : Object.freeze({
-          ...context,
-          oversizedCellPolicy: 'overflow-first-unit' as const,
-          ...(fit === 'row-only' ? { narrowedBodyBand: Object.freeze({ ...narrowedBodyBand, omitsRepeatedHeaders: true as const }) } : {}),
-        }));
-  }
   return takeTableFragmentPasses(source, cursor, context);
-}
-
-/** WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT eligibility: whether the cursor
- * row fits the margin band with the header rows repeated above it (as
- * takeTableFragmentPass repeats them), alone, or not at all. The header walk
- * stops once the band is exceeded, so it reads at most the rows that fit. */
-function narrowedBandRowFit(
-  source: RetainedTableAcquisition,
-  cursor: TableFragmentCursor,
-  marginExtentPt: number,
-): 'with-headers' | 'row-only' | 'none' {
-  const rowHeightPt = paginationRowHeight(source, cursor.rowIndex);
-  if (rowHeightPt > marginExtentPt + EPSILON_PT) return 'none';
-  const headerCount = cursor.rowIndex > 0 ? leadingHeaderCountOf(source.input) : 0;
-  if (cursor.rowIndex < headerCount) return 'with-headers';
-  let heightPt = rowHeightPt;
-  for (let rowIndex = 0; rowIndex < headerCount; rowIndex += 1) {
-    heightPt += paginationRowHeight(source, rowIndex);
-    // A row continued from an earlier page keeps the ordinary pagination,
-    // which repeats the header above its remaining part: the whole row's
-    // height overstates that part, so its header is never dropped here.
-    if (heightPt > marginExtentPt + EPSILON_PT) return cursor.rowFragmentIndex > 0 ? 'none' : 'row-only';
-  }
-  return 'with-headers';
 }
 
 /**
@@ -2767,8 +2698,7 @@ function takeTableFragmentPass(
   // the fresh-band prefix tracks are read: one row per fragment must not cost
   // a walk of a table whose rows are all headers.
   const emptyBand = context.emptyBodyBand === true;
-  const headerCount = emptyBand || context.narrowedBodyBand?.omitsRepeatedHeaders === true
-    ? 0 : leadingHeaderCountOf(source.input);
+  const headerCount = emptyBand ? 0 : leadingHeaderCountOf(source.input);
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
   const freshSpacedAdmissionTracks = spacedAdmissionTracks && !emptyBand
     ? tablePrefixTracks(source.input, context.services) : null;
@@ -2949,10 +2879,7 @@ function takeTableFragmentPass(
         freshPageHeightPt: context.freshPageHeightPt,
         epsilonPt: EPSILON_PT,
       })) {
-        // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: a row that only a header
-        // or footer narrowing makes over-page is placed whole and unclipped,
-        // charging the band (materializeFragment).
-        selected.push(selectedWholeRow(row, 'source', 0, context.narrowedBodyBand === undefined, preparedRow.resolved));
+        selected.push(selectedWholeRow(row, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;
         nextCursor = rowIndex + 1 < source.input.rows.length

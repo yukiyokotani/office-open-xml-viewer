@@ -54,11 +54,6 @@ export interface DocxCompatProfile {
    * reserves every story whole (`whole-story`).
    * @compatRule word-header-footer-displayed-extent */
   readonly headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode;
-  /** An earlier or omitted compatibility mode of a Word source (not a
-   * producer that shows stories whole) places a body table row that starts a
-   * page whose interval a header or footer narrows whole past the band.
-   * @compatRule word-story-narrowed-band-row-first-unit */
-  readonly storyNarrowedBandRowFirstUnit: boolean;
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -355,7 +350,6 @@ export function buildDocxCompatProfile(
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
-    storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,
