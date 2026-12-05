@@ -225,14 +225,12 @@ export function imagePixelTransform(image: {
 // correct Noto CJK is chosen per cell from the cell's font name; see
 // fontStackFor() / cssTailFor().
 const NON_CJK_SANS_TAIL = NON_CJK_SANS_FALLBACKS.map((n) => `"${n}"`).join(', ');
-const NON_CJK_SERIF_TAIL = NON_CJK_SERIF_FALLBACKS.map((n) => `"${n}"`).join(', ');
 // The authored face is prepended by fontStackFor. Only the authored face's own
 // loaded substitute precedes the generic chain for its font class; the chain
 // names library fallback families only, never a platform face, so every
 // authored face degrades the same way. This is font-resource routing policy,
 // not a claim that the substitutes reproduce every Excel line break.
 const NAMED_SANS_TAIL = `${NON_CJK_SANS_TAIL}, sans-serif`;
-const NAMED_SERIF_TAIL = `${NON_CJK_SERIF_TAIL}, serif`;
 /** A cell font that names no face (and the grid headers, which are viewer
  * chrome): the generic sans chain. */
 const DEFAULT_FONT_FAMILY = NAMED_SANS_TAIL;
@@ -438,9 +436,6 @@ export function pinXlsxGridGeometry(worksheet: Worksheet, mdw?: number): void {
   }
   GridGeometry.forWorksheet(worksheet, mdw);
 }
-// Monospace counterpart: a monospaced cell font the host lacks degrades to a
-// monospace generic rather than the proportional sans default.
-const DEFAULT_MONO_FONT_FAMILY = 'monospace';
 
 /** The font data a SpreadsheetML `<font>` records for its face: `<family>`
  * (§18.8.18, ST_FontFamily §18.18.94) and `<charset>`. The stack is chosen
@@ -479,45 +474,36 @@ export function cssTailFor(
   const authored = name?.trim() || null;
   const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
   const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
-  const appendScriptFallbacks = (base: string, includeRegional = true): string => {
-    const families = [
-      ...(includeRegional && fallback
-        ? cjkFallbackChain(fallback, generic === 'serif' ? 'serif' : 'sans') : []),
-      ...(containsArabicFallbackText(text) ? arabicFallbackFamilies(generic === 'serif') : []),
-    ];
-    if (families.length === 0) return base;
-    const split = base.lastIndexOf(',');
-    return `${base.slice(0, split)}, ${families.map((family) => `"${family}"`).join(', ')}${base.slice(split)}`;
-  };
+  // The stack is assembled from tokens, never by splicing a joined string, so
+  // a tail that is a bare generic keyword (`monospace`) still takes the
+  // script fallbacks before it.
   // The authored face's loaded substitute (design §3.6: data from loaded
   // faces, no vendor table). A cell font naming no face has none.
   const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
   const substitute = loaded && substituteEntryCoversText(loaded, text, 'any') ? loaded.family : undefined;
-  if (!cjk) {
-    const classTail = generic === 'serif' ? NAMED_SERIF_TAIL
-      : generic === 'mono' ? DEFAULT_MONO_FONT_FAMILY : NAMED_SANS_TAIL;
-    const base = !authored
-      ? DEFAULT_FONT_FAMILY
-      : substitute ? `${quoteCssFontFamily(substitute)}, ${classTail}` : classTail;
-    return appendScriptFallbacks(base);
-  }
   const serif = generic === 'serif';
-  // A native Noto CJK name a source serves under another family (its
-  // distribution name) leads the regional chain; the chain itself already
-  // starts with the authored region's family.
-  const cjkFamilies = [
-    ...(substitute ? [substitute] : []),
-    ...cjkFallbackChain(cjk, serif ? 'serif' : 'sans')
-      .filter((family) => family !== substitute),
-  ];
-  const cjkPart = cjkFamilies
-    .map((n) => `"${n}"`)
-    .join(', ');
-  const cjkPrefix = cjkPart ? `${cjkPart}, ` : '';
-  // CJK Noto leads for the authored region; if that face lacks a Latin glyph,
-  // use the matching generic Latin class without selecting an unrelated Office
-  // substitute. The named CJK face still leads the complete stack.
-  return appendScriptFallbacks(`${cjkPrefix}${serif ? NAMED_SERIF_TAIL : NAMED_SANS_TAIL}`, false);
+  const families: string[] = [];
+  if (cjk) {
+    // CJK Noto leads for the authored region (a native Noto CJK name a source
+    // serves under its distribution name leads it); Latin glyphs a CJK face
+    // lacks fall back by the matching generic class, never to an unrelated
+    // Office substitute.
+    if (substitute) families.push(substitute);
+    families.push(...cjkFallbackChain(cjk, serif ? 'serif' : 'sans').filter((family) => family !== substitute));
+  } else {
+    if (substitute) families.push(substitute);
+  }
+  // A CJK face's own region chain already precedes; the workbook's Han
+  // fallback joins only a non-CJK face.
+  const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
+  const classFamilies = generic === 'mono' && !cjk
+    ? []
+    : serif ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
+  const arabic = containsArabicFallbackText(text) ? arabicFallbackFamilies(serif) : [];
+  const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
+  const ordered = [...families, ...classFamilies, ...regional, ...arabic];
+  const unique = ordered.filter((family, index) => ordered.indexOf(family) === index);
+  return [...unique.map((family) => quoteCssFontFamily(family)), keyword].join(', ');
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The

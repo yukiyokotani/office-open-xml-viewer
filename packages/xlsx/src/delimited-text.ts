@@ -87,7 +87,10 @@ const DEFAULT_STYLES: Styles = Object.freeze({
     strike: false,
     size: 11,
     color: null,
-    name: 'Calibri',
+    // Delimited text names no face: cells paint with the generic sans-serif
+    // stack, like any SpreadsheetML font without a name, and column widths
+    // use the default Max Digit Width rather than a library-chosen face.
+    name: null,
   })],
   fills: [Object.freeze({ patternType: 'none', fgColor: null, bgColor: null })],
   borders: [Object.freeze({ left: null, right: null, top: null, bottom: null })],
@@ -321,7 +324,6 @@ export function parseDelimitedWorksheet(
     conditionalFormats: [],
     images: [],
     charts: [],
-    defaultFontFamily: 'Calibri',
     defaultFontSize: 11,
   };
   const measured = measureWorksheet(worksheet, policy);

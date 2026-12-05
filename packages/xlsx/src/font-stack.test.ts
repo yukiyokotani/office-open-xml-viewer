@@ -219,6 +219,17 @@ describe('cssTailFor / fontStackFor — Latin serif & mono (bug fix)', () => {
     expect(cssTailFor('Consolas').endsWith('sans-serif')).toBe(true);
   });
 
+  it('adds script fallbacks before a bare monospace keyword without malformed lists', () => {
+    const stack = fontStackFor('Consolas', 'sc', '漢', undefined, undefined, undefined, undefined, MODERN);
+    expect(stack).toBe('"Consolas", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", monospace');
+    const arabic = fontStackFor('Consolas', undefined, 'مرحبا', undefined, undefined, undefined, undefined, MODERN);
+    expect(arabic).toMatch(/^"Consolas", "Noto Sans Arabic".*, monospace$/u);
+    for (const value of [stack, arabic]) {
+      expect(value).not.toMatch(/,\s*,|^,|,$/u);
+      expect(value.split(', ').filter((token) => !token.startsWith('"'))).toEqual(['monospace']);
+    }
+  });
+
   it('regression: a Latin sans face / unnamed cell still ends in sans-serif', () => {
     expect(cssTailFor('Arial').endsWith('sans-serif')).toBe(true);
     expect(fontStackFor(null).endsWith('sans-serif')).toBe(true);

@@ -185,6 +185,7 @@ export interface CellFont {
     name: string | null;
     scheme?: 'major' | 'minor';
     charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
 }
