@@ -2,7 +2,6 @@ import { clipCanvasHorizontally } from '@silurus/ooxml-core/internal/canvas-clip
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import {
-  ARABIC_SUBSTITUTE_FACES,
   arabicFallbackFamilies,
   containsArabicFallbackText,
   quoteCssFontFamilies as quoteAll,
@@ -26,7 +25,7 @@ import {
 } from '@silurus/ooxml-core/internal/part-failures';
 import type { PptxPartFailure } from './part-failures.js';
 import { normalizeLocalFontMetricFamily } from '@silurus/ooxml-core';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type {
   Slide,
   SlideElement,
@@ -1323,9 +1322,6 @@ export function cssFontStack(
   substitutions?: LoadedFontSubstitutions,
   fontData?: PptxTextFontData,
 ): string {
-  // A face is Arabic by its recorded charset (0xB2) or by the default Office
-  // substitution table (core OFFICE_FONT_SUBSTITUTIONS, as on main).
-  const substituteArabic = ARABIC_SUBSTITUTE_FACES.has(authoredFamily.trim().toLowerCase());
   const generic = genericFallback(fontData);
   const arabicText = containsArabicFallbackText(text);
   // A family a font source served for the authored family (Calibri → Carlito,
@@ -1336,28 +1332,34 @@ export function cssFontStack(
   // substitute-script.ts) join only a run that contains their script: a CSS
   // stack cannot split a run.
   const sub = loadedSubstitute(authoredFamily, text, substitutions);
-  const subPart = sub ? `${quoteCssFontFamily(sub)}, ` : '';
   // Arabic fallbacks join only runs that contain Arabic text. A face whose
-  // recorded charset is Arabic (0xB2) leads them before the CJK and other
-  // script tails, so the run's Latin/digits stay with the Arabic fallback.
-  const arabicFamilies = arabicFallbackFamilies(generic === 'serif');
-  const arabicPart = arabicText ? `${quoteAll(arabicFamilies)}, ` : '';
-  if (arabicText && (substituteArabic || isArabicCharset(parseFontDataByte(fontData?.charset)))) {
-    const cjk = fallback ? cjkFallbackChain(fallback, 'sans') : [];
-    return `${quoteCssFontFamily(normalized)}, ${subPart}${arabicPart}${cjk.length ? `${quoteAll(cjk)}, ` : ''}${generic}`;
-  }
+  // recorded charset is Arabic (0xB2), and only such a face, leads with them,
+  // so the run's Latin/digits stay with the Arabic fallback.
+  const arabicFamilies = arabicText ? arabicFallbackFamilies(generic === 'serif') : [];
   const variant: 'sans' | 'serif' = generic === 'serif' ? 'serif' : 'sans';
   const authoredCjk = cjkLangFromCharset(parseFontDataByte(fontData?.charset));
-  const cjk = authoredCjk ?? fallback;
-  const cjkFamilies = cjk
-    ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub)
-    : [];
-  const cjkPart = cjkFamilies.length > 0 ? `${quoteAll(cjkFamilies)}, ` : '';
   const nonCjk = variant === 'serif' ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
-  const nonCjkPart = `${quoteAll(nonCjk)}, `;
-  return authoredCjk
-    ? `${quoteCssFontFamily(normalized)}, ${subPart}${cjkPart}${nonCjkPart}${arabicPart}${generic}`
-    : `${quoteCssFontFamily(normalized)}, ${subPart}${nonCjkPart}${cjkPart}${arabicPart}${generic}`;
+  const [latin, ...otherScripts] = nonCjk;
+  // Only the families that may draw the face's own text precede the generic:
+  // its substitute, then the Arabic Notos of an Arabic face, the CJK chain of
+  // a CJK face, or the Latin Noto. Every other script's fallback follows the
+  // generic, and promoteScriptFallbacks moves those of the scripts this run
+  // holds ahead of it again, so a host's script face never draws or sizes a
+  // Latin run while a script run still reaches the library face first.
+  let lead: string[];
+  let rest: string[];
+  if (arabicText && isArabicCharset(parseFontDataByte(fontData?.charset))) {
+    lead = [...arabicFamilies];
+    rest = fallback ? cjkFallbackChain(fallback, 'sans') : [];
+  } else {
+    const cjk = authoredCjk ?? fallback;
+    const cjkFamilies = cjk ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub) : [];
+    lead = authoredCjk ? cjkFamilies : [latin];
+    rest = authoredCjk ? [...nonCjk, ...arabicFamilies] : [...otherScripts, ...cjkFamilies, ...arabicFamilies];
+  }
+  const head = [normalized, ...(sub ? [sub] : []), ...lead];
+  const list = `${quoteAll(head)}, ${generic}${rest.length ? `, ${quoteAll(rest)}` : ''}`;
+  return promoteScriptFallbacks(list, fallbackScriptsOf(text));
 }
 
 
@@ -1538,7 +1540,7 @@ export function buildFont(
   const officeRoute = hasNamedFamily ? selectedRoute : undefined;
   // Shared Han takes the presentation's CJK fallback (resolved from its text
   // scripts and the viewer language), never a language read from a face name.
-  const fallback = containsHanScript(text) ? rc.cjkFallback ?? undefined : undefined;
+  const fallback = containsCjkScript(text) ? rc.cjkFallback ?? undefined : undefined;
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
     const families = fallback ? cjkFallbackChain(fallback, normalized === 'serif' ? 'serif' : 'sans') : [];
     // Library fallback families only; no named platform face. Only the Latin
@@ -1551,7 +1553,9 @@ export function buildFont(
     const [latin, ...otherScripts] = nonCjk;
     const after = [...otherScripts, ...families];
     const list = families.length
-      ? `${latin ? `${quoteAll([latin])}, ` : ''}${normalized}${after.length ? `, ${quoteAll(after)}` : ''}`
+      ? promoteScriptFallbacks(
+        `${latin ? `${quoteAll([latin])}, ` : ''}${normalized}${after.length ? `, ${quoteAll(after)}` : ''}`,
+        fallbackScriptsOf(text))
       : normalized;
     return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
@@ -2096,7 +2100,7 @@ export function paragraphInputRuns(
     ) => {
       // `buildFont` depends on text only through these script predicates. Keep
       // cache cardinality bounded by face/script class, not grapheme count.
-      const key = `${slot}\0${face}\0${named ? 1 : 0}\0${containsHanScript(text) ? 1 : 0}`
+      const key = `${slot}\0${face}\0${named ? 1 : 0}\0${fallbackScriptsOf(text).join(',')}`
         + `\0${containsArabicFallbackText(text) ? 1 : 0}\0${extras.join('\0')}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;

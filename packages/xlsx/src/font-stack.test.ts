@@ -133,9 +133,18 @@ describe('fontStackFor — default Latin chain (regression)', () => {
     const serif = fontStackFor('Cambria', undefined, 'العربية', undefined, undefined, undefined, undefined, ROMAN);
     expect(serif).toContain('"Noto Naskh Arabic"');
     expect(keyword(serif)).toBe('serif');
-    // The Arabic fallbacks follow the keyword: with Cambria and its substitute
-    // absent, a host's Arabic Noto must not draw and size the Latin text.
-    expect(serif.indexOf(', serif')).toBeLessThan(serif.indexOf('"Noto Naskh Arabic"'));
+    // Arabic text reaches the Arabic Notos before the keyword; Latin text in
+    // the same face keeps every script fallback after it, so a host's Arabic
+    // face never draws or sizes Latin text (docx-034 regression).
+    expect(serif.indexOf('"Noto Naskh Arabic"')).toBeLessThan(serif.indexOf(', serif'));
+    const latin = fontStackFor('Cambria', 'jp', 'Latin', undefined, undefined, undefined, undefined, ROMAN);
+    expect(latin.startsWith('"Cambria", "Noto Serif", serif')).toBe(true);
+    const han = fontStackFor('Cambria', 'jp', 'A一', undefined, undefined, undefined, undefined, ROMAN);
+    expect(han.indexOf('"Noto Serif JP"')).toBeLessThan(han.indexOf(', serif'));
+    for (const text of ['Aあ', 'A한']) {
+      const kana = fontStackFor('Cambria', 'jp', text, undefined, undefined, undefined, undefined, ROMAN);
+      expect(kana.indexOf('"Noto Serif JP"'), text).toBeLessThan(kana.indexOf(', serif'));
+    }
   });
 });
 
@@ -224,11 +233,12 @@ describe('cssTailFor / fontStackFor — Latin serif & mono (bug fix)', () => {
     expect(keyword(cssTailFor('Consolas'))).toBe('sans-serif');
   });
 
-  it('puts script fallbacks after a bare monospace keyword without malformed lists', () => {
+  it('adds the text\'s script fallbacks before a bare monospace keyword without malformed lists', () => {
     const stack = fontStackFor('Consolas', 'sc', '漢', undefined, undefined, undefined, undefined, MODERN);
-    expect(stack).toBe('"Consolas", monospace, "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR"');
+    expect(stack).toBe('"Consolas", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", monospace');
     const arabic = fontStackFor('Consolas', undefined, 'مرحبا', undefined, undefined, undefined, undefined, MODERN);
-    expect(arabic).toMatch(/^"Consolas", monospace, .*"Noto Sans Arabic"/u);
+    expect(arabic).toMatch(/^"Consolas", "Noto Sans Arabic".*, monospace$/u);
+    expect(fontStackFor('Consolas', 'sc', 'x', undefined, undefined, undefined, undefined, MODERN)).toBe('"Consolas", monospace');
     for (const value of [stack, arabic]) {
       expect(value).not.toMatch(/,\s*,|^,|,$/u);
       expect(value.split(', ').filter((token) => !token.startsWith('"'))).toEqual(['monospace']);

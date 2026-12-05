@@ -33,13 +33,25 @@ describe('cssFontStack — Arabic faces keep the Arabic chain (regression)', () 
       .not.toContain('Noto Naskh Arabic');
     expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية', LOADED_OFFICE_SUBSTITUTIONS))
       .toContain('"Noto Naskh Arabic"');
-    // The default Office substitution table names Sakkal Majalla an Arabic
-    // face, so it leads the Arabic chain without a charset too.
-    expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية')
-      .startsWith('"Sakkal Majalla", "Noto Sans Arabic"')).toBe(true);
-    // A face outside the table needs its Arabic charset.
-    expect(cssFontStack('Other Face', 'Other Face', undefined, 'العربية')
-      .startsWith('"Other Face", "Noto Sans Arabic"')).toBe(false);
+    // Without a charset the name decides nothing: identical absent data
+    // routes identically. Arabic text still reaches the Arabic Notos before
+    // the generic; Latin text keeps them after it.
+    for (const text of ['العربية', 'Latin']) {
+      expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, text))
+        .toBe(cssFontStack('Other Face', 'Other Face', undefined, text).replace('"Other Face"', '"Sakkal Majalla"'));
+    }
+    const arabicText = cssFontStack('Other Face', 'Other Face', undefined, 'العربية');
+    expect(arabicText.startsWith('"Other Face", "Noto Sans Arabic"')).toBe(false);
+    expect(arabicText.indexOf('"Noto Sans Arabic"')).toBeLessThan(arabicText.indexOf(', sans-serif'));
+    // docx-034 regression: Latin text keeps every script fallback after the
+    // generic, so none of them draws or sizes it; Han, Kana and Hangul text
+    // reaches the CJK chain before the generic.
+    const latin = cssFontStack('Cambria', 'Cambria', 'jp', 'Latin', undefined, ROMAN);
+    expect(latin.startsWith('"Cambria", "Noto Serif", serif, ')).toBe(true);
+    for (const text of ['A一', 'Aあ', 'A한']) {
+      const cjk = cssFontStack('Cambria', 'Cambria', 'jp', text, undefined, ROMAN);
+      expect(cjk.indexOf('"Noto Serif JP"'), text).toBeLessThan(cjk.indexOf(', serif'));
+    }
   });
 });
 
@@ -57,7 +69,7 @@ describe('cssFontStack — CJK language-specific Noto ordering', () => {
     expect(sans.startsWith('"Noto Sans CJK SC", "Noto Sans SC", ')).toBe(true);
     const serif = cssFontStack('Noto Serif CJK TC', 'Noto Serif CJK TC', undefined, '', undefined, { ...BIG5, ...ROMAN });
     expect(serif.startsWith('"Noto Serif CJK TC", "Noto Serif TC", ')).toBe(true);
-    expect(serif.endsWith('serif')).toBe(true);
+    expect(serif).toMatch(/, (sans-)?serif(,|$)/u);
     // No data and no presentation fallback: the name chooses no CJK chain.
     expect(cssFontStack('Noto Sans CJK SC')).not.toContain('"Noto Sans SC"');
   });
@@ -66,14 +78,14 @@ describe('cssFontStack — CJK language-specific Noto ordering', () => {
     const stack = cssFontStack('Malgun Gothic', 'Malgun Gothic', undefined, '', undefined, HANGUL);
     expect(stack).toContain('"Noto Sans KR"');
     expect(stack.indexOf('Noto Sans KR')).toBeLessThan(stack.indexOf('Noto Sans JP'));
-    expect(stack.endsWith('sans-serif')).toBe(true);
+    expect(stack).toMatch(/, sans-serif(,|$)/u);
   });
 
   it('Simplified Chinese serif (SimSun) → Noto Serif SC leads', () => {
     const stack = cssFontStack('SimSun', 'SimSun', undefined, '', undefined, { ...GB2312, ...ROMAN });
     expect(stack).toContain('"Noto Serif SC"');
     expect(stack.indexOf('Noto Serif SC')).toBeLessThan(stack.indexOf('Noto Serif JP'));
-    expect(stack.endsWith('serif')).toBe(true);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
   });
 
   it('Simplified Chinese sans (Microsoft YaHei) → Noto Sans SC leads', () => {
@@ -102,25 +114,25 @@ describe('cssFontStack — non-CJK scripts appended to Latin faces', () => {
     expect(stack).toContain('"Noto Sans Thai"');
     expect(stack).toContain('"Noto Sans Devanagari"');
     expect(stack).toContain('"Noto Sans"'); // Cyrillic coverage
-    expect(stack.endsWith('sans-serif')).toBe(true);
+    expect(stack).toMatch(/, sans-serif(,|$)/u);
   });
 
   it('adds Hebrew serif Noto to a serif face', () => {
     const stack = cssFontStack('Times New Roman', 'Times New Roman', undefined, '', undefined, ROMAN);
     expect(stack).toContain('"Noto Serif Hebrew"');
     expect(stack).toContain('"Noto Serif"');
-    expect(stack.endsWith('serif')).toBe(true);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
   });
 });
 
 describe('cssFontStack — serif/sans generic classification (core classifier)', () => {
   it('a roman pitchFamily degrades to serif; the name alone stays on the default', () => {
     const stack = cssFontStack('Cambria', 'Cambria', undefined, '', undefined, ROMAN);
-    expect(cssFontStack('Cambria').endsWith('sans-serif')).toBe(true);
+    expect(cssFontStack('Cambria')).toMatch(/, sans-serif(,|$)/u);
     expect(cssFontStack('Cambria', 'Cambria', undefined, '', undefined, { panose: '02040503050406030204' })
-      .endsWith('sans-serif')).toBe(false);
-    expect(stack.endsWith('serif')).toBe(true);
-    expect(stack.endsWith('sans-serif')).toBe(false);
+      ).not.toMatch(/, sans-serif(,|$)/u);
+    expect(stack).toMatch(/, (sans-)?serif(,|$)/u);
+    expect(stack).not.toMatch(/, sans-serif(,|$)/u);
     expect(stack).not.toContain('"Caladea"');
     expect(cssFontStack('Cambria', 'Cambria', undefined, '', LOADED_OFFICE_SUBSTITUTIONS)).toContain('"Caladea"');
   });
@@ -131,11 +143,10 @@ describe('cssFontStack — serif/sans generic classification (core classifier)',
   });
 
   it('regression: a swiss face stays sans, a roman face stays serif', () => {
-    expect(cssFontStack('Calibri').endsWith('sans-serif')).toBe(true);
+    expect(cssFontStack('Calibri')).toMatch(/, sans-serif(,|$)/u);
     expect(cssFontStack('Calibri')).not.toContain('"Carlito"');
     expect(cssFontStack('Calibri', 'Calibri', undefined, '', LOADED_OFFICE_SUBSTITUTIONS)).toContain('"Carlito"');
-    expect(cssFontStack('Times New Roman', 'Times New Roman', undefined, '', undefined, ROMAN).endsWith('sans-serif'))
-      .toBe(false);
+    expect(cssFontStack('Times New Roman', 'Times New Roman', undefined, '', undefined, ROMAN)).not.toMatch(/, sans-serif(,|$)/u);
   });
 });
 
@@ -297,7 +308,7 @@ describe('buildFont — style encoded in a face name', () => {
     });
     expect(font).toContain('"__ooxml_pptx_3_1"');
     expect(font).not.toContain('"Caladea"');
-    expect(font.endsWith('serif')).toBe(true);
+    expect(font).toMatch(/, (sans-)?serif(,|$)/u);
   });
 
   it('preserves a family-named Medium weight when the browser falls back', () => {

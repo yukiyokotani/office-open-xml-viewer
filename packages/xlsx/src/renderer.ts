@@ -14,7 +14,7 @@ import {
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { activeFontSet, findReferenceFontMetrics, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -520,7 +520,10 @@ export function cssTailFor(
   // other script's fallback follows the keyword. Per-glyph fallback still
   // reaches them (CSS Fonts 4 §5.1), but none can become the first available
   // face, which draws the Latin text and sizes the line box: an Arabic or CJK
-  // Noto a host provides must not draw a Latin face's text.
+  // Noto a host provides must not draw a Latin face's text. The fallbacks of
+  // the scripts this text holds then move ahead of the keyword again (core
+  // promoteScriptFallbacks), so a browser's generic family never paints those
+  // glyphs in place of the library face.
   const [latin, ...otherScripts] = classFamilies;
   const lead = cjk || !latin ? families : [...families, latin];
   const rest = cjk || !latin ? [...classFamilies, ...regional, ...arabic] : [...otherScripts, ...regional, ...arabic];
@@ -528,7 +531,7 @@ export function cssTailFor(
   const unique = ordered.filter((family, index) => ordered.indexOf(family) === index);
   const quoted = unique.map((family) => quoteCssFontFamily(family));
   quoted.splice(new Set(lead).size, 0, keyword);
-  return quoted.join(', ');
+  return promoteScriptFallbacks(quoted.join(', '), fallbackScriptsOf(text));
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The
@@ -545,7 +548,7 @@ export function fontStackFor(
   fontData?: XlsxFontData,
 ): string {
   const normalized = name?.trim();
-  const fallback = containsHanScript(text) ? cjkFallback : undefined;
+  const fallback = containsCjkScript(text) ? cjkFallback : undefined;
   const selected = route && normalized && normalized.toLocaleLowerCase('en-US')
     === route.requestedFamily.trim().toLocaleLowerCase('en-US') ? route : undefined;
   const aliasPart = fallbackAlias && fallbackAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
