@@ -13,8 +13,10 @@ import {
   fontFamilyKey,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontFamilies } from '@silurus/ooxml-core/internal/chart-font-sources';
-import type { Slide, SlideElement, TextBody } from './types';
+import type { Slide, SlideElement, TextBody, TextRunData } from './types';
 import { officeFaceWeight } from './powerpoint-line-metrics.js';
+import { emptyEastAsianSlotCjkLang } from './east-asian-default.js';
+import { runAuthoredCjkLangs } from './run-font-data.js';
 
 // PPTX font requests: the families a deck paints (`fontPreloadNames`), the
 // exact local Office-face tuples one slide probes, and, when font sources are
@@ -61,6 +63,40 @@ function* textBodyRuns(body: TextBody | null | undefined): Generator<string> {
     for (const r of p.runs) {
       if (r.type === 'text') yield r.text;
       if (r.type === 'math' && r.fallbackText) yield r.fallbackText;
+    }
+  }
+}
+
+/** Yield every text run of a text body (paragraph runs only). */
+function* textBodyTextRuns(body: TextBody | null | undefined): Generator<TextRunData> {
+  for (const paragraph of body?.paragraphs ?? []) {
+    for (const run of paragraph.runs) if (run.type === 'text') yield run;
+  }
+}
+
+const HAN_TEXT_RE = /\p{Script=Han}/u;
+
+/**
+ * The CJK languages a slide's runs paint Han with beyond the presentation
+ * fallback: each slot's recorded charset (run-font-data.ts) and, for an empty
+ * East Asian slot, its lang/Kana (east-asian-default.ts) — the resolutions
+ * the renderer's stacks use, so preload and paint agree.
+ */
+function* slideRunCjkLangs(slide: Slide, fallback: CjkLang | null): Generator<[CjkLang, string]> {
+  const bodies = function* (): Generator<TextBody | null | undefined> {
+    for (const el of fontElements(slide.elements)) {
+      if (el.type === 'shape') yield el.textBody;
+      else if (el.type === 'table') for (const row of el.rows) for (const cell of row.cells) yield cell.textBody;
+    }
+  };
+  for (const body of bodies()) {
+    for (const run of textBodyTextRuns(body)) {
+      if (!HAN_TEXT_RE.test(run.text)) continue;
+      for (const lang of runAuthoredCjkLangs(run)) yield [lang, run.text];
+      if (!run.fontFamilyEa) {
+        const lang = emptyEastAsianSlotCjkLang(run.text, run.lang, fallback);
+        if (lang) yield [lang, run.text];
+      }
     }
   }
 }
@@ -167,6 +203,11 @@ export class PptxFontPreloadAccumulator {
     // slide's SC preload after that slide has already been published.
     for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide), this.fallback ?? null)) {
       this.scriptNames.add(name);
+    }
+    // A run whose slot records its own CJK language paints Han with that
+    // language's chain; preload it too.
+    for (const [lang, text] of slideRunCjkLangs(slide, this.fallback ?? null)) {
+      for (const name of scriptPreloadNamesForText([text], lang, true)) this.scriptNames.add(name);
     }
     const body = (textBody: TextBody | null | undefined) => {
       for (const family of textBodyFontFamilies(textBody)) this.families.add(family);

@@ -2,6 +2,7 @@ import { clipCanvasHorizontally } from '@silurus/ooxml-core/internal/canvas-clip
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import {
+  ARABIC_SUBSTITUTE_FACES,
   arabicFallbackFamilies,
   containsArabicFallbackText,
   quoteCssFontFamilies as quoteAll,
@@ -221,9 +222,12 @@ import {
 import { drawEaVertRun } from './vertical-text.js';
 import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
-  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, eastAsianDefaultFaces,
+  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, emptyEastAsianSlotCjkLang,
   isEastAsianSlotSymbol,
 } from './east-asian-default.js';
+import {
+  parseFontDataByte, runTextFontData, type PptxFontSlot, type PptxTextFontData,
+} from './run-font-data.js';
 import {
   breakDrawingMlText,
   measureDrawingMlAdvance,
@@ -1265,42 +1269,12 @@ const CSS_GENERIC_FAMILIES = new Set([
   'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
 ]);
 
-/**
- * The font data a run records for the face it names: the CT_TextFont
- * attributes (ECMA-376 §21.1.2.3.7 latin, §21.1.2.3.3 ea, §21.1.2.3.1 cs) —
- * `pitchFamily` (ST_PitchFamily §20.1.10.41), `panose` (ST_Panose) and
- * `charset` — which the producing application read from the font itself.
- * They describe the face only when the element names that same typeface (a
- * theme token such as `+mn-lt` carries no data). Every face is treated alike:
- * no data, no class (generic sans-serif) and no CJK language of its own.
- */
-export interface PptxTextFontData {
-  readonly pitchFamily?: string;
-  readonly panose?: string;
-  readonly charset?: string;
-}
-
-export function runTextFontData(
-  attributes: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
-  slot: 'latin' | 'ea' | 'cs',
-  face: string | null | undefined,
-): PptxTextFontData | undefined {
-  const font = attributes?.[slot];
-  if (!font || !face || font.typeface?.trim().toLocaleLowerCase('en-US') !== face.trim().toLocaleLowerCase('en-US')) {
-    return undefined;
-  }
-  return { pitchFamily: font.pitchFamily, panose: font.panose, charset: font.charset };
-}
-
-function parseByte(value: string | undefined): number | null {
-  if (value == null || !/^\s*-?\d+\s*$/.test(value)) return null;
-  return Number(value);
-}
+export { runTextFontData, type PptxTextFontData } from './run-font-data.js';
 
 /** CSS generic for a face from its recorded data (core font-class.ts). */
 function genericFallback(data: PptxTextFontData | undefined): string {
   return cssGenericFamily(genericClassFromFontData(data
-    ? { pitchFamily: parseByte(data.pitchFamily), panose: data.panose }
+    ? { pitchFamily: parseFontDataByte(data.pitchFamily), panose: data.panose }
     : undefined));
 }
 
@@ -1349,6 +1323,9 @@ export function cssFontStack(
   substitutions?: LoadedFontSubstitutions,
   fontData?: PptxTextFontData,
 ): string {
+  // A face is Arabic by its recorded charset (0xB2) or by the default Office
+  // substitution table (core OFFICE_FONT_SUBSTITUTIONS, as on main).
+  const substituteArabic = ARABIC_SUBSTITUTE_FACES.has(authoredFamily.trim().toLowerCase());
   const generic = genericFallback(fontData);
   const arabicText = containsArabicFallbackText(text);
   // A family a font source served for the authored family (Calibri → Carlito,
@@ -1365,12 +1342,12 @@ export function cssFontStack(
   // script tails, so the run's Latin/digits stay with the Arabic fallback.
   const arabicFamilies = arabicFallbackFamilies(generic === 'serif');
   const arabicPart = arabicText ? `${quoteAll(arabicFamilies)}, ` : '';
-  if (arabicText && isArabicCharset(parseByte(fontData?.charset))) {
+  if (arabicText && (substituteArabic || isArabicCharset(parseFontDataByte(fontData?.charset)))) {
     const cjk = fallback ? cjkFallbackChain(fallback, 'sans') : [];
     return `${quoteCssFontFamily(normalized)}, ${subPart}${arabicPart}${cjk.length ? `${quoteAll(cjk)}, ` : ''}${generic}`;
   }
   const variant: 'sans' | 'serif' = generic === 'serif' ? 'serif' : 'sans';
-  const authoredCjk = cjkLangFromCharset(parseByte(fontData?.charset));
+  const authoredCjk = cjkLangFromCharset(parseFontDataByte(fontData?.charset));
   const cjk = authoredCjk ?? fallback;
   const cjkFamilies = cjk
     ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub)
@@ -2067,14 +2044,15 @@ export function paragraphInputRuns(
     // empty slot takes PowerPoint's application default, never the Latin
     // face (issue #1627). The default tier is chosen from the run's whole
     // East Asian text, before any leading cluster joins the previous seam.
-    const latinFace = run.fontFamily ?? para.defFontFamily ?? rc.themeMinorFont ?? null;
-    const eaDefaults = run.fontFamilyEa ? [] : eastAsianDefaultFaces(
-      latinFace,
+    // An empty East Asian slot names no face: its text paints with the Latin
+    // stack, whose CJK chain follows the run's lang, its Kana, or the
+    // presentation fallback (east-asian-default.ts; the preload resolves the
+    // same language).
+    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : family;
+    const emptyEaLang = run.fontFamilyEa ? null : emptyEastAsianSlotCjkLang(
       [...rawText].filter((ch) => isCjkBreakChar(ch.codePointAt(0) ?? 0)).join(''),
-      run.lang,
-      runTextFontData(run.characterChildAttributes, 'latin', latinFace)?.charset,
+      run.lang, rc.cjkFallback,
     );
-    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : eaDefaults[0];
     const familyCs = run.fontFamilyCs ? normalizeFontFamily(run.fontFamilyCs, rc) : null;
     // Offset of rawText's first code unit in the joined paragraph text.
     let runOffset = runStarts[sourceRunId];
@@ -2087,13 +2065,16 @@ export function paragraphInputRuns(
         runOffset = firstEnd;
       }
     }
+    // Each slot reads only its own element's data (a:latin / a:ea / a:cs):
+    // one face named by two slots still takes each slot's own charset.
     const childAttributes = run.characterChildAttributes;
-    const fontDataFor = (face: string | null | undefined): PptxTextFontData | undefined =>
-      runTextFontData(childAttributes, 'latin', face)
-        ?? runTextFontData(childAttributes, 'ea', face)
-        ?? runTextFontData(childAttributes, 'cs', face);
-    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, rc, rawText, true,
-      eaDefaults.slice(1), fontDataFor(familyEa));
+    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined =>
+      runTextFontData(childAttributes, slot, face);
+    const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
+    const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
+    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText,
+      run.fontFamilyEa ? true : hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
+      [], fontDataFor(eaSlot, familyEa));
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -2103,21 +2084,23 @@ export function paragraphInputRuns(
     // caching by the resulting stack preserves clusters without inventing a
     // second text segmentation policy.
     const stackFonts = new Map<string, string>();
-    const stackFontFor = (face: string, text: string, named: boolean, extras: readonly string[] = []) => {
+    const stackFontFor = (
+      slot: PptxFontSlot, face: string, text: string, named: boolean, extras: readonly string[] = [],
+    ) => {
       // `buildFont` depends on text only through these script predicates. Keep
       // cache cardinality bounded by face/script class, not grapheme count.
-      const key = `${face}\0${named ? 1 : 0}\0${containsHanScript(text) ? 1 : 0}`
+      const key = `${slot}\0${face}\0${named ? 1 : 0}\0${containsHanScript(text) ? 1 : 0}`
         + `\0${containsArabicFallbackText(text) ? 1 : 0}\0${extras.join('\0')}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras, fontDataFor(face));
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras, fontDataFor(slot, face));
       stackFonts.set(key, built);
       return built;
     };
     // An empty cs slot draws each complex-script character in its script's
     // application default; the defaults also follow an authored cs face.
     const csFontFor = (face: string, text: string) =>
-      stackFontFor(face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
+      stackFontFor('cs', face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
     const letterSpacingPx = (run.letterSpacing ?? 0) * PT_TO_EMU * scale;
     // [MS-ODRAWXML] a14:hlinkClr val="tx": the hyperlink keeps the text colour
     // its run inherits instead of the theme hlink colour.
@@ -2195,9 +2178,9 @@ export function paragraphInputRuns(
       const eaGlyph = eaSymbol || isCjkBreakChar(cp);
       const csGlyph = isComplexScriptCodePoint(cp) || INDIC_CS_GLYPH_RE.test(ch);
       const csFace = csGlyph ? familyCs ?? complexScriptDefaultFace(ch) : family;
-      let font = eaSymbol ? stackFontFor(familyEa, cluster, true)
+      let font = eaSymbol ? stackFontFor('ea', familyEa, cluster, true)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor(
-          family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
+          'latin', family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
         );
       let face = eaGlyph ? familyEa : csFace;
       let share = lineMetricFor(face, bold, italic, rc);

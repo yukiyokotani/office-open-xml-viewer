@@ -33,9 +33,13 @@ describe('cssFontStack — Arabic faces keep the Arabic chain (regression)', () 
       .not.toContain('Noto Naskh Arabic');
     expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية', LOADED_OFFICE_SUBSTITUTIONS))
       .toContain('"Noto Naskh Arabic"');
-    // Without the charset the face name alone does not lead the Arabic chain.
+    // The default Office substitution table names Sakkal Majalla an Arabic
+    // face, so it leads the Arabic chain without a charset too.
     expect(cssFontStack('Sakkal Majalla', 'Sakkal Majalla', undefined, 'العربية')
-      .startsWith('"Sakkal Majalla", "Noto Sans Arabic"')).toBe(false);
+      .startsWith('"Sakkal Majalla", "Noto Sans Arabic"')).toBe(true);
+    // A face outside the table needs its Arabic charset.
+    expect(cssFontStack('Other Face', 'Other Face', undefined, 'العربية')
+      .startsWith('"Other Face", "Noto Sans Arabic"')).toBe(false);
   });
 });
 
