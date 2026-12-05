@@ -10054,7 +10054,7 @@ fn make_field_run(
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         background: crate::styles::run_displayed_background(fmt),
-        vert_align: fmt.vert_align.clone(),
+        vert_align: fmt.script_alignment(),
         all_caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
         double_strikethrough: fmt.dstrike.unwrap_or(false),
@@ -10418,7 +10418,7 @@ fn parse_run_inner(
         }
         prepend_anchor_host_metrics(drawing_runs, &anchor_host_metrics);
     };
-    let vert_align = fmt.vert_align.clone();
+    let vert_align = fmt.script_alignment();
     let all_caps = fmt.all_caps.unwrap_or(false);
     let small_caps = fmt.small_caps.unwrap_or(false);
     let double_strikethrough = fmt.dstrike.unwrap_or(false);
@@ -23743,6 +23743,99 @@ mod sym_run_tests {
 mod para_mark_rpr_tests {
     use super::*;
     use crate::xml_util::W_NS;
+
+    #[test]
+    fn vertical_alignment_baseline_cascades_in_dom_and_streamed_parsers() {
+        use std::io::{Cursor, Write};
+
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+              <w:docDefaults><w:rPrDefault><w:rPr>
+                <w:vertAlign w:val="superscript"/><w:position w:val="4"/>
+              </w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:styleId="Raised"><w:rPr>
+                <w:vertAlign w:val="superscript"/>
+              </w:rPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Plain"><w:rPr>
+                <w:vertAlign w:val="baseline"/>
+              </w:rPr></w:style>
+              <w:style w:type="character" w:styleId="Lowered"><w:rPr>
+                <w:vertAlign w:val="subscript"/>
+              </w:rPr></w:style>
+              <w:style w:type="character" w:styleId="Reset">
+                <w:basedOn w:val="Lowered"/>
+                <w:rPr><w:vertAlign w:val="baseline"/></w:rPr>
+              </w:style>
+            </w:styles>"#
+        );
+        let document = format!(
+            r#"<w:document xmlns:w="{W_NS}"><w:body>
+              <w:p><w:pPr><w:pStyle w:val="Raised"/>
+                <w:rPr><w:vertAlign w:val="baseline"/></w:rPr>
+              </w:pPr>
+                <w:r><w:rPr><w:vertAlign w:val="baseline"/></w:rPr><w:t>direct reset</w:t></w:r>
+                <w:r><w:t>inherited despite mark reset</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Lowered"/></w:rPr><w:t>character script</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Lowered"/><w:vertAlign w:val="baseline"/></w:rPr><w:t>direct over character</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Reset"/></w:rPr><w:t>character reset</w:t></w:r>
+              </w:p>
+              <w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr>
+                <w:r><w:t>paragraph reset</w:t></w:r>
+                <w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>direct script</w:t></w:r>
+              </w:p>
+            </w:body></w:document>"#
+        );
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_test_content_types(&mut writer);
+        for (path, xml) in [("word/document.xml", document), ("word/styles.xml", styles)] {
+            writer
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        for document in [
+            parse_from_bytes(&bytes).unwrap(),
+            parse_from_bytes_streamed_with_limits(&bytes, None, None, "vert-align-test").unwrap(),
+        ] {
+            let actual: Vec<_> = document
+                .body
+                .iter()
+                .filter_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => Some(&paragraph.runs),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|run| match run {
+                    DocRun::Text(run) => Some(run),
+                    _ => None,
+                })
+                .map(|run| {
+                    let typography = run.typography_acquisition.as_ref().unwrap();
+                    assert_eq!(
+                        typography.vertical_align.status,
+                        TypographyValueStatusWire::Valid
+                    );
+                    assert_eq!(typography.vertical_align.value, run.vert_align);
+                    assert_eq!(run.position, Some(2.0));
+                    assert_eq!(typography.position_pt.value, Some(2.0));
+                    (run.text.as_str(), run.vert_align.as_deref())
+                })
+                .collect();
+            assert_eq!(
+                actual,
+                [
+                    ("direct reset", None),
+                    ("inherited despite mark reset", Some("super")),
+                    ("character script", Some("sub")),
+                    ("direct over character", None),
+                    ("character reset", None),
+                    ("paragraph reset", None),
+                    ("direct script", Some("sub")),
+                ]
+            );
+        }
+    }
 
     /// Style map with a paragraph style `Bolded` (basedOn Normal) whose direct
     /// `<w:rPr>` turns bold on, and `Italicized` whose `<w:rPr>` turns italic on

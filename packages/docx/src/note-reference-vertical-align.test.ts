@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
 import { describe, expect, it } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
 import type { BodyElement, DocNote, DocParagraph, DocxDocumentModel, SectionProps } from './types.js';
 import type { LineLayout, NoteLayout, ParagraphLayout } from './layout/types.js';
 
@@ -75,6 +79,38 @@ function layoutSubjects(subjects: Array<Record<string, unknown>>) {
 }
 
 const ascent = (line: LineLayout) => line.baselinePt - line.bounds.yPt;
+
+it('lays out a parsed baseline reset at full size while retaining w:position', () => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+  const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}">
+      <w:style w:type="paragraph" w:styleId="Raised"><w:rPr>
+        <w:rFonts w:ascii="${FONT}"/><w:sz w:val="20"/><w:vertAlign w:val="superscript"/>
+      </w:rPr></w:style>
+    </w:styles>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>
+      <w:p><w:pPr><w:pStyle w:val="Raised"/></w:pPr>
+        <w:r><w:rPr><w:vertAlign w:val="baseline"/></w:rPr><w:t>A</w:t></w:r>
+        <w:r><w:rPr><w:vertAlign w:val="baseline"/><w:position w:val="4"/></w:rPr><w:t>B</w:t></w:r>
+        <w:r><w:t>C</w:t></w:r>
+      </w:p>
+      <w:sectPr><w:pgSz w:w="8000" w:h="8000"/></w:sectPr>
+    </w:body></w:document>`],
+  ]);
+  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const services = createLayoutServices(document, { measureContext: measureContext() });
+  const { pages } = layoutDocument(document, services, { currentDateMs: 0 });
+  const paragraph = pages[0]!.layers.body[0] as ParagraphLayout;
+  const text = paragraph.lines[0]!.placements.filter(placement => placement.kind === 'text');
+
+  expect(text.map(run => [run.text, run.fontSizePt, run.paintOps[0]?.offset.yPt])).toEqual([
+    ['A', 10, 0],
+    ['B', 10, -2],
+    ['C', 6.5, -3.5],
+  ]);
+});
 
 describe('note reference marks keep their run\'s effective vertical alignment', () => {
   const plain = textRun('x', 20, { vertAlign: null });
