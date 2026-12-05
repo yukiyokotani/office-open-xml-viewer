@@ -764,20 +764,6 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined]);
   });
 
-  // library-over-page-table-cell-unit-clip, on a page no story narrows: an
-  // exact row taller than the page band holds its content but not its own
-  // track. It starts a fresh page and is clipped at the band end there, its
-  // overflow retained (band 20..120).
-  it.each([
-    ['no compatibilityMode', undefined],
-    ['compatibilityMode 15', { compatibilityMode: 15 }],
-  ] as const)('clips an exact row taller than an ordinary page band at the band end (%s)', (_name, settings) => {
-    const exact = { ...row('x'), rowHeight: 150, rowHeightRule: 'exact' };
-    const pages = pagesOf({ body: [paragraph('q'), tableOf([exact, row('a')]), paragraph('p')], ...(settings ? { settings } : {}) });
-    expect(bodyTops(pages)).toEqual([[['q', 20]], [['x', 20]], [['a', 20], ['p', 30]]]);
-    expect(pages[1]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
-  });
-
   // A band that holds other rows (30..120): the row before the exact row
   // keeps the ordinary pagination, and the exact row the band does not hold
   // is placed whole at the next page start and charges the band.
@@ -1177,26 +1163,47 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0, 0]);
   });
 
-  // An ordinary page band (20..120) in every mode keeps the accounting of
-  // library-over-page-table-cell-unit-clip and
-  // word-over-page-cell-break-occupancy: the overflow of a clipped 250pt
-  // exact row is retained (150pt past the band: one hidden page, the next
-  // row on page 3), whether the band holds its content (a 10pt line), not
-  // (a 110pt line), or the row has a footnote (clipped at the 84pt band its
-  // note leaves).
-  it.each([
-    ['a line the band holds', () => cell('x'), 'x', 100, 0],
-    ['a line taller than the band', () => ({ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110)] }] }), 'X', 100, 0],
-    ['a footnote', () => footnoted(), 'r1', 84, 1],
-  ] as const)('retains the overflow of a 250pt exact row on an ordinary page: %s', (_name, content, text, clipPt, notes) => {
-    const exact = { ...row(''), cells: [content()], rowHeight: 250, rowHeightRule: 'exact' };
-    for (const settings of [undefined, { compatibilityMode: 15 }]) {
-      const pages = narrowPages({
-        ...noStories, section, body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote,
-      }, settings);
-      expect(bodyTops(pages)).toEqual([[[text, 20]], [], [['r2', 20], ['p', 30]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(clipPt);
-      expect(pages[0]!.layers.notes).toHaveLength(notes);
+  // Every path of the rule runs only at a pre-15 story-narrowed page start.
+  // A page no story narrows (band 20..120) keeps the ordinary pagination in
+  // every mode; each case is the geometry of the renderer before the rule.
+  const ordinaryPages = (rows: readonly object[], settings?: DocxDocumentModel['settings']) => narrowPages({
+    ...noStories, section, body: [tableOf(rows), paragraph('p')], footnotes: oneFootnote,
+  }, settings);
+  const bothModes = [undefined, { compatibilityMode: 15 }] as const;
+  const tall = (heightPt: number, content: object) => ({ ...row(''), cells: [content], rowHeight: heightPt, rowHeightRule: 'exact' });
+
+  // A 250pt exact row holding a 110pt line: clipped at the band end, its
+  // 150pt overflow one hidden page, the next row on page 3.
+  it('keeps the hidden overflow of a clipped exact row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(250, { ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110)] }] }), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['X', 20]], [], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
+  // An 84pt exact repeated header row, then a row of one 110pt line with a
+  // footnote reserving 16pt: page 2 repeats the header and paints the first
+  // 16pt of the row below it, with its footnote.
+  it('repeats the header above a clipped footnoted row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
+      const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
+      expect(bodyTops(pages)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
+      expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+    }
+  });
+
+  // A 190pt exact row of one 110pt line with a footnote reserving 16pt:
+  // clipped at the 100pt band, its 90pt overflow within the next page, where
+  // the next row starts.
+  it('keeps the overflow accounting of a clipped footnoted exact row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(190, footnoted(110)), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
     }
   });
 });

@@ -205,6 +205,10 @@ export interface TableFragmentContext {
   /** Set by takeTableFragment only: select the fragment without repeated
    * header rows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
   readonly omitsRepeatedHeaders?: true;
+  /** Set by takeTableFragment only, for the fragment that keeps the page-end
+   * clip at a story-narrowed page start: a row whose authored track exceeds
+   * the band is clipped there (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  readonly clipsOverBandTrack?: true;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -482,7 +486,7 @@ function nestedTableFragmentContext(
   const {
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
-    omitsRepeatedHeaders: _pageStartOnly, ...inherited
+    omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly, ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
@@ -797,6 +801,7 @@ function nestedWholeContext(
     narrowedBodyBand: undefined,
     wholeRowChargePt: undefined,
     omitsRepeatedHeaders: undefined,
+    clipsOverBandTrack: undefined,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2169,12 +2174,15 @@ function partialRow(
   );
 
   const complete = selectedCells.every((cell) => cell.complete);
-  // `library-over-page-table-cell-unit-clip`: a row whose content the band
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, only for the fragment that keeps
+  // the page-end clip at a story-narrowed page start
+  // (TableFragmentContext.clipsOverBandTrack): a row whose content the band
   // holds but whose own track does not (an authored exact or atLeast height
-  // above the band) is over the page the same way. It has no line to split
-  // at, so it starts a fresh band while one can give it more room, and is
-  // clipped at the band end there with its overflow retained.
-  const overBandTrack = authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
+  // above the band) has no line to split at. It asks for a fresh band while
+  // one can give it more room, and is clipped at the band end otherwise. On
+  // every other page the row keeps its whole track, as before.
+  const overBandTrack = context.clipsOverBandTrack === true
+    && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   if (complete && cursor.rowFragmentIndex === 0) {
@@ -2553,7 +2561,9 @@ function takeStoryNarrowedPageStartFragment(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
-  const { narrowedBodyBand: pageStart, ...ordinaryContext } = context;
+  const { narrowedBodyBand: pageStart, ...plainContext } = context;
+  const ordinaryContext: TableFragmentContext = pageStart === 'clipped'
+    ? Object.freeze({ ...plainContext, clipsOverBandTrack: true as const }) : plainContext;
   const ordinary = takeTableFragmentPasses(source, cursor, ordinaryContext);
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, the whole rule. The ordinary
   // pagination stands wherever it places something the band holds: rows
