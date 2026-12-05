@@ -13,7 +13,14 @@ use ooxml_common::ns::is_x_ns;
 /// `<fonts>[0]` alone. Moving the Normal cell style (`builtinId="0"`) to a
 /// larger font, or giving `<cellStyleXfs>[0]` one, leaves the columns
 /// unchanged, while a larger `<fonts>[0]` widens them.
-pub(crate) type DefaultFont = (Option<String>, Option<f64>, bool, bool);
+pub(crate) type DefaultFont = (Option<String>, Option<f64>, bool, bool, DefaultFontData);
+
+/// `<fonts>[0]`'s `<family val>` and `<charset val>` (§18.8.18).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DefaultFontData {
+    pub(crate) family: Option<u8>,
+    pub(crate) charset: Option<u8>,
+}
 
 fn parse_default_font(doc: &roxmltree::Document) -> DefaultFont {
     for fonts_node in doc.descendants() {
@@ -28,20 +35,24 @@ fn parse_default_font(doc: &roxmltree::Document) -> DefaultFont {
             let mut sz = None;
             let mut bold = false;
             let mut italic = false;
+            let mut data = DefaultFontData::default();
             for child in font_node.children() {
                 match child.tag_name().name() {
                     "name" => name = child.attribute("val").map(|s| s.to_string()),
                     "sz" => sz = child.attribute("val").and_then(|s| s.parse().ok()),
                     "b" => bold = parse_st_on_off(&child),
                     "i" => italic = parse_st_on_off(&child),
+                    // Parsed exactly as the cell font's `<family>`/`<charset>`.
+                    "family" => data.family = child.attribute("val").and_then(|v| v.parse().ok()),
+                    "charset" => data.charset = child.attribute("val").and_then(|v| v.parse().ok()),
                     _ => {}
                 }
             }
-            return (name, sz, bold, italic);
+            return (name, sz, bold, italic, data);
         }
         break;
     }
-    (None, None, false, false)
+    (None, None, false, false, DefaultFontData::default())
 }
 
 /// Point size of the Normal cell style's font: `<cellStyle builtinId="0">`'s
@@ -900,7 +911,21 @@ mod strict_namespace_tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         assert_eq!(
             parse_default_font(&doc),
-            (Some("Arial".into()), Some(20.0), true, true)
+            (Some("Arial".into()), Some(20.0), true, true, DefaultFontData::default())
+        );
+    }
+
+    #[test]
+    fn default_font_keeps_its_family_and_charset() {
+        let xml = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <fonts count="1">
+            <font><sz val="10"/><name val="Courier New"/><family val="3"/><charset val="134"/></font>
+          </fonts>
+        </styleSheet>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        assert_eq!(
+            parse_default_font(&doc).4,
+            DefaultFontData { family: Some(3), charset: Some(134) }
         );
     }
 

@@ -224,6 +224,10 @@ export interface Worksheet {
    * Omitted means false; MDW must use the same face tuple as Excel. */
   defaultFontBold?: boolean;
   defaultFontItalic?: boolean;
+  /** `<fonts>[0]` `<family val>` (ST_FontFamily, §18.18.94) and `<charset
+   *  val>`: MDW is measured with the same fallback the font paints with. */
+  defaultFontFamilyClass?: number;
+  defaultFontCharset?: number;
   /** Point size of the Normal cell style's font (`builtinId="0"`, else
    *  `<cellStyleXfs>[0]`): the automatic row-height baseline. Falls back to
    *  `defaultFontSize` when absent. */

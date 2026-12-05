@@ -325,7 +325,8 @@ function bindNormalFontState(
     ? computeMdw(worksheet.defaultFontFamily, worksheet.defaultFontSize, route,
       sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
       worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
-      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families)
+      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
+      defaultFontData(worksheet))
     : undefined;
   const next = { tupleKey, route, hasDeclaredFace, canvasMdw };
   const old = normalFontBindingByWorksheet.get(worksheet);
@@ -601,6 +602,7 @@ export function computeMdw(
   ownerCtx?: CanvasRenderingContext2D,
   regularAlias?: string,
   servedFamilies?: ReadonlyMap<string, string>,
+  fontData?: XlsxFontData,
 ): number {
   const sizePx = sizePt * PT_TO_PX;
   // A viewer-owned context resolves CSS faces in its own Document (which may
@@ -615,7 +617,8 @@ export function computeMdw(
   if (ownerCtx) ctx.save();
   try {
     ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
-      fontStackFor(family, undefined, '', route, substitutions, undefined, regularAlias), servedFamilies)}`;
+      fontStackFor(family, undefined, '', route, substitutions, undefined, regularAlias, fontData),
+      servedFamilies)}`;
     let mdw = 0;
     for (const d of '0123456789') {
       const w = ctx.measureText(d).width;
@@ -649,7 +652,8 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
  *  exact local/application face still wins when available. If the parser did
  *  not identify a default font, use the conventional 8 px fallback. */
 export function getMdwForWorksheet(ws: Pick<Worksheet,
-  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'>): number {
+  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
+  | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
   if (!ws.defaultFontFamily || !ws.defaultFontSize) return MDW_FALLBACK;
   const weight = ws.defaultFontBold ? 700 : 400;
   const style = ws.defaultFontItalic ? 'italic' : 'normal';
@@ -666,7 +670,13 @@ export function getMdwForWorksheet(ws: Pick<Worksheet,
     undefined,
     regularAliasOf(fontSourcesByWorksheet.get(ws as Worksheet), ws.defaultFontFamily),
     fontSourcesByWorksheet.get(ws as Worksheet)?.families,
+    defaultFontData(ws),
   );
+}
+
+/** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */
+function defaultFontData(ws: Pick<Worksheet, 'defaultFontFamilyClass' | 'defaultFontCharset'>): XlsxFontData {
+  return { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset };
 }
 
 /** Worksheet-lifetime geometry snapshot. Font loading completes before a

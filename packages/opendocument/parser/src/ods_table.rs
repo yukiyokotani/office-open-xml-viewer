@@ -400,6 +400,8 @@ pub(crate) fn read_table<'a, 'input>(
     worksheet.default_font_size = Some(if font.size > 0.0 { font.size } else { 10.0 });
     worksheet.default_font_bold = font.bold.then_some(true);
     worksheet.default_font_italic = font.italic.then_some(true);
+    worksheet.default_font_family_class = font.family;
+    worksheet.default_font_charset = font.charset;
     worksheet.normal_font_size = worksheet.default_font_size;
     worksheet.default_row_height = default_row_pt;
     worksheet.default_row_height_custom = true;

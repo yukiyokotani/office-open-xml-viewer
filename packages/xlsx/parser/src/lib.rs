@@ -548,7 +548,7 @@ impl WorkbookShared {
                         Some(Ok(parsed.styles)),
                     ),
                     Err(error) => (
-                        ((None, None, false, false), None),
+                        ((None, None, false, false, Default::default()), None),
                         None,
                         ChartNumberFormatCache::default(),
                         Some(Err(error)),
@@ -563,7 +563,7 @@ impl WorkbookShared {
                         None,
                     ),
                     Err(_) => (
-                        ((None, None, false, false), None),
+                        ((None, None, false, false, Default::default()), None),
                         None,
                         ChartNumberFormatCache::default(),
                         None,
@@ -996,6 +996,8 @@ fn finalize_projected_sheet_reusing(
     ws.default_font_size = shared.default_font.1;
     ws.default_font_bold = shared.default_font.2.then_some(true);
     ws.default_font_italic = shared.default_font.3.then_some(true);
+    ws.default_font_family_class = shared.default_font.4.family;
+    ws.default_font_charset = shared.default_font.4.charset;
     ws.normal_font_size = shared.normal_font_size;
     ws.theme_japanese_major_font = shared.theme_japanese_fonts.0.clone();
     ws.theme_japanese_minor_font = shared.theme_japanese_fonts.1.clone();
@@ -2869,6 +2871,8 @@ fn parse_projected_worksheet(
         default_font_size: None,
         default_font_bold: None,
         default_font_italic: None,
+        default_font_family_class: None,
+        default_font_charset: None,
         normal_font_size: None,
         theme_japanese_major_font: None,
         theme_japanese_minor_font: None,
