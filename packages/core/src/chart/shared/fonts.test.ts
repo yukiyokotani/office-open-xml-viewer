@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { chartFaceList, chartFallbackFontStack, chartFontSubstitute } from './fonts.js';
 
 describe('chart font substitutions', () => {
-  it('inserts a loaded substitute after the authored face; the fallback names no family', () => {
+  it('inserts a loaded substitute after the authored face and the Calibri head', () => {
     const chart = { fontSubstitutions: { calibri: 'Carlito', 'brand face': 'Brand Served' } };
     expect(chartFaceList('Brand Face', chart)).toBe('"Brand Face", "Brand Served"');
-    expect(chartFaceList('Calibri', chart)).toBe('"Calibri", "Carlito"');
-    expect(chartFallbackFontStack(chart)).toBe('sans-serif');
-    expect(chartFallbackFontStack()).toBe('sans-serif');
+    expect(chartFallbackFontStack(chart)).toBe('Calibri, "Carlito", sans-serif');
+    expect(chartFallbackFontStack()).toBe('Calibri, sans-serif');
   });
 
   it('never resolves a document face through the object prototype', () => {

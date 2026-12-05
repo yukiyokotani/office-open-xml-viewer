@@ -26,14 +26,14 @@ import {
 const PLOT = { x: 20, y: 10, w: 360, h: 180 };
 
 describe('elementFontFamily', () => {
-  it('resolves DrawingML theme font references before the generic fallback', () => {
+  it('resolves DrawingML theme font references before the chart fallback', () => {
     const themed = { themeMajorFontLatin: 'Major Face', themeMinorFontLatin: 'Minor Face' } as ChartModel;
-    expect(elementFontFamily(themed, '+mn-lt')).toBe('"Minor Face", sans-serif');
-    expect(elementFontFamily(themed, '+mj-lt')).toBe('"Major Face", sans-serif');
-    expect(elementFontFamily(themed, 'Authored Face')).toBe('"Authored Face", sans-serif');
-    // No face: the generic, never a named family.
-    expect(elementFontFamily(themed, null)).toBe('sans-serif');
-    expect(elementFontFamily({} as ChartModel, '+mn-lt')).toBe('sans-serif');
+    expect(elementFontFamily(themed, '+mn-lt')).toBe('"Minor Face", Calibri, sans-serif');
+    expect(elementFontFamily(themed, '+mj-lt')).toBe('"Major Face", Calibri, sans-serif');
+    expect(elementFontFamily(themed, 'Authored Face')).toBe('"Authored Face", Calibri, sans-serif');
+    // No face: the chart fallback stack (shared/fonts.ts).
+    expect(elementFontFamily(themed, null)).toBe('Calibri, sans-serif');
+    expect(elementFontFamily({} as ChartModel, '+mn-lt')).toBe('Calibri, sans-serif');
   });
 });
 

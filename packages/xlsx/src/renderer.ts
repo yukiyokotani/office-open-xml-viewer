@@ -283,9 +283,15 @@ function regularAliasOf(sources: XlsxLoadedFontSources | undefined, name: string
 }
 type ResolvedThemeCellFont = {
   family: string | null; weight: number; fallbackAlias?: string; syntheticBold?: true;
+  /** The records of `family` when it is not the cell font's own name. */
+  fontData?: XlsxFontData;
 };
+/** The workbook's default font, `<fonts>[0]` (§18.8.23): a cell font naming
+ *  no face paints with it, so its own records travel with its name. */
+type WorkbookDefaultFace = { readonly name: string; readonly data: XlsxFontData };
 type ThemeCellFontState = Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'> & {
   japanese: boolean;
+  defaultFace?: WorkbookDefaultFace;
   cache: Map<string, ResolvedThemeCellFont>;
 };
 // A live caller-owned canvas must not retain a worksheet's cell/resource graph
@@ -297,11 +303,16 @@ const themeCellFontByWorksheet = new WeakMap<Worksheet, ThemeCellFontState>();
 function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksheet): void {
   const japanese = usesJapaneseCellFonts(worksheet);
   let state = themeCellFontByWorksheet.get(worksheet);
+  const defaultName = worksheet.defaultFontFamily?.trim() || undefined;
   if (!state || state.japanese !== japanese
       || state.themeJapaneseMajorFont !== worksheet.themeJapaneseMajorFont
-      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont) {
+      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont
+      || state.defaultFace?.name !== defaultName
+      || state.defaultFace?.data.family !== worksheet.defaultFontFamilyClass
+      || state.defaultFace?.data.charset !== worksheet.defaultFontCharset) {
     state = { themeJapaneseMajorFont: worksheet.themeJapaneseMajorFont,
-      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map() };
+      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map(),
+      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFontData(worksheet) } } : {}) };
     inheritCellFontLanguage(worksheet, state);
     themeCellFontByWorksheet.set(worksheet, state);
   }
@@ -449,7 +460,8 @@ export interface XlsxFontData {
 
 /**
  * CSS font-family TAIL (everything after the cell's named face) for an xlsx
- * cell. An unnamed cell takes the generic sans chain. A
+ * cell. A cell font naming no face paints with the workbook's default font
+ * (cachedThemeCellFont); with none here, it takes the generic sans chain. A
  * family that a font source loaded for the authored face
  * (`substitutions`, keyed per authored family; a script-scoped substitute only
  * for text of its script) leads the generic fallback of the face's class; no
@@ -1145,7 +1157,14 @@ function themeFaceForCellFont(
 
 function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): ResolvedThemeCellFont {
   const themeFace = state?.japanese && themeFaceForCellFont(font, state);
-  if (!state || !themeFace) return { family: font.name, weight: font.bold ? 700 : 400 };
+  if (!state || !themeFace) {
+    // A font naming no face paints with the workbook's default font (CSV and
+    // a workbook whose font 0 names none keep the generic chain).
+    const unnamed = !font.name?.trim() ? state?.defaultFace : undefined;
+    return unnamed
+      ? { family: unnamed.name, weight: font.bold ? 700 : 400, fontData: unnamed.data }
+      : { family: font.name, weight: font.bold ? 700 : 400 };
+  }
   // Two theme faces × four requested bold/italic combinations. Neither the
   // cached values nor the state contain a reference back to the worksheet.
   const key = `${font.scheme}:${font.bold ? 1 : 0}:${font.italic ? 1 : 0}`;
@@ -1204,7 +1223,8 @@ function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFal
     selected.fallbackAlias,
     contextRegularAlias(ctx, selected.family),
     // The style font's records describe its own face only.
-    selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined,
+    selected.fontData
+      ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
   ))}`;
 }
 

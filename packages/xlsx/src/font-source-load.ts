@@ -168,9 +168,9 @@ export class XlsxFontDemand {
     // texts still prove their scripts.
     const formats = numberFormatPaintTexts(workbook.styles, this.regionalFormat);
     if (!formats.complete) this.collector.decline();
-    // A style font naming no face paints the generic chain (renderer
-    // cssTailFor): it demands no family.
-    const styleFont = (fontId: number | undefined) => workbook.styles?.fonts?.[fontId ?? 0];
+    // A style font naming no face paints with the workbook default font
+    // (renderer cachedThemeCellFont), whose records describe that face.
+    const styleFont = (fontId: number | undefined) => this.paintingFont(workbook.styles?.fonts?.[fontId ?? 0]);
     const styleFamily = (fontId: number | undefined) => styleFont(fontId)?.name?.trim() || undefined;
     // Styles share formats and fonts: charge each (family, format) pair once.
     const charged = new Map<string, Set<readonly string[]>>();
@@ -277,7 +277,15 @@ export class XlsxFontDemand {
 
   private phoneticFont(pr: { fontId?: number } | undefined): CellFont | undefined {
     const fonts = this.workbook.styles?.fonts ?? [];
-    return fonts[pr?.fontId ?? 0] ?? fonts[0];
+    return this.paintingFont(fonts[pr?.fontId ?? 0] ?? fonts[0]);
+  }
+
+  /** The font whose face paints for a style font: the font itself, or for
+   *  one naming no face the workbook default font `<fonts>[0]`, if named. */
+  private paintingFont(font: CellFont | undefined): CellFont | undefined {
+    if (!font || font.name?.trim()) return font;
+    const fallback = this.workbook.styles?.fonts?.[0];
+    return fallback?.name?.trim() ? { ...font, name: fallback.name, family: fallback.family, charset: fallback.charset } : font;
   }
 
   /** The font a cell paints with, through the renderer's effective-style rule
@@ -285,7 +293,7 @@ export class XlsxFontDemand {
   private fontOfCell(worksheet: Worksheet | undefined, cell: Cell): CellFont | undefined {
     const index = worksheet ? effectiveCellStyleIndex(worksheet, cell, cell.col) : cell.styleIndex ?? 0;
     const xf = this.workbook.styles ? cellXfAt(this.workbook.styles, index) : undefined;
-    return xf ? this.workbook.styles.fonts?.[xf.fontId] : undefined;
+    return xf ? this.paintingFont(this.workbook.styles.fonts?.[xf.fontId]) : undefined;
   }
 
   /** Cells of `rows`: text, rich runs and phonetic runs with the faces that

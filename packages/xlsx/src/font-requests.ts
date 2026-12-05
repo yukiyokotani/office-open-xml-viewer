@@ -43,15 +43,18 @@ export function xlsxCjkFallback(wb: ParsedWorkbook | undefined, fallback: CjkLan
 
 /** The exact face tuples of the workbook style and shared-string tables: every
  * named face the reference catalogue describes in that style, by the same rule
- * as shape runs and the default font (no face is singled out). A font naming
- * no face paints the generic chain and requests nothing. Styles are prepared
+ * as shape runs and the default font (no face is singled out). A style font
+ * naming no face requests the workbook default font in its style. Styles are prepared
  * before a sheet is pulled so Normal-font MDW and viewer geometry cannot be
  * captured against a different fallback resource. This can prepare an unused
  * style slot; the loader bounds the number of probed sources. */
 export function xlsxOfficeFontRequests(wb: ParsedWorkbook | undefined): OfficeFontFallbackRequest[] {
   const found = new Map<string, OfficeFontFallbackRequest>();
+  // A style font naming no face paints with the workbook default font,
+  // `<fonts>[0]` (renderer cachedThemeCellFont).
+  const defaultFamily = wb?.styles?.fonts?.[0]?.name?.trim() || undefined;
   const add = (name: string | null | undefined, bold: boolean, italic: boolean) => {
-    const family = name?.trim();
+    const family = name?.trim() || defaultFamily;
     if (!family) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' : 'normal';
@@ -62,7 +65,8 @@ export function xlsxOfficeFontRequests(wb: ParsedWorkbook | undefined): OfficeFo
   for (const font of wb?.styles?.fonts ?? []) add(font.name, font.bold, font.italic);
   for (const shared of wb?.sharedStrings ?? []) {
     for (const run of shared.runs ?? []) {
-      if (run.font) add(run.font.name, run.font.bold, run.font.italic);
+      // A run font naming no face keeps its cell's face, charged above.
+      if (run.font?.name?.trim()) add(run.font.name, run.font.bold, run.font.italic);
     }
   }
   return [...found.values()];
