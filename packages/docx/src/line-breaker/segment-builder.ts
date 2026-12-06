@@ -190,6 +190,18 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
+/** An exact line (§17.3.1.33) does not grow: a column taller than the line
+ * would overlap its neighbours, so it keeps the previous placement (unmeasured
+ * in Word). The column stacks its letters one guide size apart (a turned
+ * letter is at most one em), so the guide's letters at its size bound it. */
+function rubyColumnFitsExactLine(
+  ruby: Readonly<{ text: string; fontSizePt: number }>,
+  lineSpacing: LineLayoutEnvironment['lineSpacing'],
+): boolean {
+  if (lineSpacing?.rule !== 'exact') return true;
+  return Array.from(ruby.text).length * ruby.fontSizePt <= lineSpacing.value + 1e-6;
+}
+
 /** Whether every run of the ruby base starting at `index` (the run that
  * carries the guide and the w:rubyBase runs that continue it) lies inside the
  * rightVertical column's evidence: left-to-right text of no complex script
@@ -354,6 +366,7 @@ export function appendTextPiece(
       ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
+        && rubyColumnFitsExactLine(ruby, environment.lineSpacing)
         ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }

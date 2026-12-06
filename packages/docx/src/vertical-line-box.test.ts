@@ -2231,6 +2231,23 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     for (const entry of placements) expect(entry.paintOps.every((op) => (op.letterSpacingPt ?? 0) === 0)).toBe(true);
   });
 
+  describe('on an exact line', () => {
+    const exact = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
+    it('keeps the guide above the base when the column is taller than the line', () => {
+      // Seven 5pt letters stack 35pt high on an 18pt line.
+      const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'さみだれしきよ') }], undefined, exact(18)).lines[0]!;
+      const placement = guideOf(line);
+      expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+      expect(placement.paintOps[0]!.letterSpacingPt ?? 0).toBe(0);
+    });
+
+    it('takes the column when it is exactly as tall as the line (docx-022: four letters on four letter heights)', () => {
+      const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'あじさい') }], undefined, exact(20)).lines[0]!;
+      const placement = guideOf(line);
+      expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(true);
+    });
+  });
+
   it('stacks the guide upright and turned in a column centred on the base font box', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }]).lines[0]!;
     const placement = guideOf(line);
