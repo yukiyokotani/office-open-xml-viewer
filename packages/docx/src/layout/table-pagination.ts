@@ -2795,31 +2795,17 @@ function leadingHeaderCountOf(input: TableLayoutInput): number {
 }
 
 /** The least height the leading header rows of a table have at any width
- * and on any page, read once per input. An exact track (§17.4.80) has its
- * authored height; any other row is no shorter than its authored atLeast
- * height and than its tallest line, whose advance follows its tallest
- * content wherever the line breaks. A block that is laid out again on each
- * page (a PAGE field), a nested table and a cell of vertical text count for
- * nothing. */
+ * and on any page, read once per input: their authored exact (§17.4.80)
+ * and atLeast heights, which no width or page changes. Their content counts
+ * nothing: the advance of a line can change with what the line holds
+ * (document grid, inline objects, auto spacing). */
 const leadingHeaderLeastHeights = new WeakMap<TableLayoutInput, number>();
 function leadingHeaderLeastHeightOf(input: TableLayoutInput): number {
   let leastPt = leadingHeaderLeastHeights.get(input);
   if (leastPt !== undefined) return leastPt;
   leastPt = 0;
   for (const row of input.rows.slice(0, leadingHeaderCountOf(input))) {
-    if (row.heightRule === 'exact') {
-      leastPt += Math.max(0, row.heightPt ?? 0);
-      continue;
-    }
-    let rowPt = row.heightRule === 'atLeast' ? Math.max(0, row.heightPt ?? 0) : 0;
-    for (const cell of row.cells) {
-      if (cell.verticalText) continue;
-      for (const block of cell.blocks) {
-        if (block.pageDependent === true || block.layout.kind !== 'paragraph') continue;
-        for (const line of block.layout.lines) rowPt = Math.max(rowPt, line.advancePt);
-      }
-    }
-    leastPt += rowPt;
+    if (row.heightRule !== 'auto') leastPt += Math.max(0, row.heightPt ?? 0);
   }
   leadingHeaderLeastHeights.set(input, leastPt);
   return leastPt;

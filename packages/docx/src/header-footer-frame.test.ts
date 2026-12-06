@@ -1267,13 +1267,13 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // A repeated header row taller than the band no page can repeat: it is
-  // placed once as the first row (clipped at the band end), and the rows
-  // after it are paginated without it. Before #2495 every page asked for a
-  // fresh one.
+  // A repeated header row whose authored height exceeds the margin band no
+  // page can repeat: it is placed once as the first row (clipped at the band
+  // end), and the rows after it are paginated without it. Before #2495 every
+  // page asked for a fresh one.
   it.each([
     ['exact', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'exact' }],
-    ['auto', { ...row('', false, true), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('h', 110)] }] }] }],
+    ['atLeast', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'atLeast' }],
   ] as const)('does not repeat an %s header row taller than the band on an ordinary page', (_rule, header) => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([header, row('a'), row('b')], settings);
