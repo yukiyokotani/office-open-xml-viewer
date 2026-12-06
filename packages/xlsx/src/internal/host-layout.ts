@@ -22,6 +22,10 @@ export interface HostLayoutFont {
   readonly sizePt: number;
   readonly bold: boolean;
   readonly italic: boolean;
+  /** ST_FontFamily of the face (§18.18.94; MS-XLS FONT bFamily), if recorded. */
+  readonly fontFamily?: number;
+  /** The face's charset (FONT bCharSet / `<charset val>`), if recorded. */
+  readonly charset?: number;
 }
 
 /** Optional archive capabilities an XLSX model source may implement. */
@@ -63,20 +67,32 @@ function validateHostLayoutFont(value: unknown): HostLayoutFont {
     throw new TypeError('invalid XLSX host layout font');
   }
   const keys = Object.keys(value);
-  const expected = ['family', 'sizePt', 'bold', 'italic'];
-  if (keys.length !== expected.length || !expected.every((key) => Object.hasOwn(value, key))) {
+  const required = ['family', 'sizePt', 'bold', 'italic'];
+  const optional = ['fontFamily', 'charset'];
+  if (!required.every((key) => Object.hasOwn(value, key))
+    || !keys.every((key) => required.includes(key) || optional.includes(key))) {
     throw new TypeError('invalid XLSX host layout font');
   }
-  const { family, sizePt, bold, italic } = value as Record<string, unknown>;
+  const { family, sizePt, bold, italic, fontFamily, charset } = value as Record<string, unknown>;
   if (
     typeof family !== 'string' || family.length === 0 || family.length > MAX_FAMILY_LENGTH
     || typeof sizePt !== 'number' || !Number.isFinite(sizePt)
     || sizePt <= 0 || sizePt > MAX_FONT_SIZE_PT
     || typeof bold !== 'boolean' || typeof italic !== 'boolean'
+    || (fontFamily !== undefined && !isByte(fontFamily))
+    || (charset !== undefined && !isByte(charset))
   ) {
     throw new TypeError('invalid XLSX host layout font');
   }
-  return Object.freeze({ family, sizePt, bold, italic });
+  return Object.freeze({
+    family, sizePt, bold, italic,
+    ...(fontFamily === undefined ? {} : { fontFamily: fontFamily as number }),
+    ...(charset === undefined ? {} : { charset: charset as number }),
+  });
+}
+
+function isByte(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255;
 }
 
 /** Admit a measured width: a positive integer pixel count, else `undefined`. */

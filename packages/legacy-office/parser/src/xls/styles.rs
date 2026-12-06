@@ -64,6 +64,12 @@ pub(crate) struct NormalFont {
     pub size_points: f64,
     pub bold: bool,
     pub italic: bool,
+    /// FONT bFamily (MS-XLS 2.4.122; SpreadsheetML ST_FontFamily values),
+    /// `None` for 0 (not applicable). The host measures the digit width with
+    /// the generic fallback the grid paints with.
+    pub family: Option<u8>,
+    /// FONT bCharSet.
+    pub charset: u8,
 }
 
 pub(super) struct ResolvedStyleSheet {
@@ -183,9 +189,16 @@ impl ResolvedStyleFont {
 }
 
 impl ResolvedStyleSheet {
-    pub(super) fn default_font(&self) -> Option<(&str, f64)> {
+    /// The Normal XF's font: name, size, bFamily (0 = not applicable) and
+    /// bCharSet. The synthesized minimal stylesheet authored no charset.
+    pub(super) fn default_font(&self) -> Option<(&str, f64, Option<u8>, Option<u8>)> {
         let font = self.fonts.get(self.xfs.first()?.font_id)?;
-        Some((&font.font.name, f64::from(font.font.size_twips) / 20.0))
+        Some((
+            &font.font.name,
+            f64::from(font.font.size_twips) / 20.0,
+            (font.font.family != 0).then_some(font.font.family),
+            (!self.minimal).then_some(font.font.charset),
+        ))
     }
     pub(super) fn into_model(self) -> xlsx_model::Styles {
         let gradients = self.gradients;
@@ -419,6 +432,9 @@ impl ResolvedStyleSheet {
             normal_color: false,
             authored_color: None,
             name: Some(value.font.name.clone()),
+            // The run's FONT record describes its face as for a cell font.
+            charset: Some(value.font.charset),
+            family: (value.font.family != 0).then_some(value.font.family),
             underline_style: underline_style.map(str::to_owned),
             vert_align: vert_align.map(str::to_owned),
         })
@@ -482,6 +498,8 @@ impl<'a> Styles<'a> {
             size_points: f64::from(size) / 20.0,
             bold: weight == 700,
             italic: font[2] & 2 != 0,
+            family: (font[11] != 0).then_some(font[11]),
+            charset: font[12],
         })
     }
     pub fn parse(records: &[Record<'a>]) -> Result<Self, String> {
@@ -1192,7 +1210,9 @@ mod tests {
                 name: "Z".into(),
                 size_points: 10.0,
                 bold: true,
-                italic: true
+                italic: true,
+                family: None,
+                charset: 0,
             })
         );
         for index in [4, 6] {

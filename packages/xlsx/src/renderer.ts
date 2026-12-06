@@ -14,7 +14,7 @@ import {
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { activeFontSet, findReferenceFontMetrics, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, classifyCjkFont, classifyFontGeneric, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, officeRequestKey, shapeOfficeRouteKey, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -207,8 +207,9 @@ export function imagePixelTransform(image: {
     : image.duotone ?? null;
 }
 
-// Calibri is the workbook default font in Excel. When absent, keep the
-// authored sans class rather than silently selecting another named face.
+// A cell font naming no face paints the generic sans chain; no named face is
+// chosen in its place. The generic class of a named face comes from its
+// `<font><family>` record (§18.8.18), its CJK language from `<charset>`.
 // A family that an application font source (`LoadOptions.fonts`) actually
 // loaded for the authored face (Calibri → Carlito, …) follows it; that
 // optional route is threaded per worksheet/canvas below. No named face
@@ -223,17 +224,19 @@ export function imagePixelTransform(image: {
 // appended here — shared Han glyphs differ in shape per language, so the
 // correct Noto CJK is chosen per cell from the cell's font name; see
 // fontStackFor() / cssTailFor().
-const NON_CJK_SANS_TAIL = NON_CJK_SANS_FALLBACKS.map((n) => `"${n}"`).join(', ');
-const NON_CJK_SERIF_TAIL = NON_CJK_SERIF_FALLBACKS.map((n) => `"${n}"`).join(', ');
-const DEFAULT_FONT_FAMILY =
-  `"Calibri", Arial, ${NON_CJK_SANS_TAIL}, sans-serif`;
+// Only the Latin Noto precedes the keyword; the other scripts' Notos follow it
+// so none of them becomes the first available face (see cssTailFor).
+const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", sans-serif, ${
+  NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
 // The authored face is prepended by fontStackFor. Only the authored face's own
-// loaded substitute precedes the generic chain for its font class. This is font-resource routing policy,
+// loaded substitute precedes the generic chain for its font class; the chain
+// names library fallback families only, never a platform face, so every
+// authored face degrades the same way. This is font-resource routing policy,
 // not a claim that the substitutes reproduce every Excel line break.
-const NAMED_SANS_TAIL =
-  `Arial, Helvetica, "Liberation Sans", ${NON_CJK_SANS_TAIL}, sans-serif`;
-const NAMED_SERIF_TAIL =
-  `"Times New Roman", "Liberation Serif", ${NON_CJK_SERIF_TAIL}, serif`;
+const NAMED_SANS_TAIL = NON_CJK_SANS_TAIL;
+/** A cell font that names no face (and the grid headers, which are viewer
+ * chrome): the generic sans chain. */
+const DEFAULT_FONT_FAMILY = NAMED_SANS_TAIL;
 type OfficeRoutes = Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
 const officeRoutesByContext = new WeakMap<object, OfficeRoutes>();
 const officeRoutesByWorksheet = new WeakMap<Worksheet, OfficeRoutes>();
@@ -283,9 +286,15 @@ function regularAliasOf(sources: XlsxLoadedFontSources | undefined, name: string
 }
 type ResolvedThemeCellFont = {
   family: string | null; weight: number; fallbackAlias?: string; syntheticBold?: true;
+  /** The records of `family` when it is not the cell font's own name. */
+  fontData?: XlsxFontData;
 };
+/** The workbook's default font, `<fonts>[0]` (§18.8.23): a cell font naming
+ *  no face paints with it, so its own records travel with its name. */
+type WorkbookDefaultFace = { readonly name: string; readonly data: XlsxFontData };
 type ThemeCellFontState = Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'> & {
   japanese: boolean;
+  defaultFace?: WorkbookDefaultFace;
   cache: Map<string, ResolvedThemeCellFont>;
 };
 // A live caller-owned canvas must not retain a worksheet's cell/resource graph
@@ -297,11 +306,16 @@ const themeCellFontByWorksheet = new WeakMap<Worksheet, ThemeCellFontState>();
 function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksheet): void {
   const japanese = usesJapaneseCellFonts(worksheet);
   let state = themeCellFontByWorksheet.get(worksheet);
+  const defaultName = worksheet.defaultFontFamily?.trim() || undefined;
   if (!state || state.japanese !== japanese
       || state.themeJapaneseMajorFont !== worksheet.themeJapaneseMajorFont
-      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont) {
+      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont
+      || state.defaultFace?.name !== defaultName
+      || state.defaultFace?.data.family !== worksheet.defaultFontFamilyClass
+      || state.defaultFace?.data.charset !== worksheet.defaultFontCharset) {
     state = { themeJapaneseMajorFont: worksheet.themeJapaneseMajorFont,
-      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map() };
+      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map(),
+      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFontData(worksheet) } } : {}) };
     inheritCellFontLanguage(worksheet, state);
     themeCellFontByWorksheet.set(worksheet, state);
   }
@@ -325,7 +339,8 @@ function bindNormalFontState(
     ? computeMdw(worksheet.defaultFontFamily, worksheet.defaultFontSize, route,
       sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
       worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
-      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families)
+      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
+      defaultFontData(worksheet))
     : undefined;
   const next = { tupleKey, route, hasDeclaredFace, canvasMdw };
   const old = normalFontBindingByWorksheet.get(worksheet);
@@ -414,10 +429,11 @@ function officeRoute(
   italic = false,
 ): import('@silurus/ooxml-core').OfficeFontFallbackRoute | undefined {
   // A positively loaded exact local route must serve both the Normal-font
-  // digit measurement and matching cell paint. Restricting this lookup to
-  // Calibri let a non-Calibri Normal route narrow columns while its cells
-  // still painted with a wider CSS fallback.
-  const key = officeRequestKey({ family: name?.trim() || 'Calibri',
+  // digit measurement and matching cell paint, for every named face alike.
+  // A font naming no face has no route.
+  const family = name?.trim();
+  if (!family) return undefined;
+  const key = officeRequestKey({ family,
     weight: bold ? 700 : 400, style: italic ? 'italic' : 'normal' });
   // Route keys are authored face names; read own entries only (routes may
   // arrive through structured clone as an ordinary object).
@@ -435,13 +451,20 @@ export function pinXlsxGridGeometry(worksheet: Worksheet, mdw?: number): void {
   }
   GridGeometry.forWorksheet(worksheet, mdw);
 }
-// Monospace counterpart: a monospaced cell font the host lacks degrades to a
-// monospace generic rather than the proportional sans default.
-const DEFAULT_MONO_FONT_FAMILY = `"Courier New", "Liberation Mono", monospace`;
+
+/** The font data a SpreadsheetML `<font>` records for its face: `<family>`
+ * (§18.8.18, ST_FontFamily §18.18.94) and `<charset>`. The stack is chosen
+ * from these, never from the face name; a font without them takes the sans
+ * class and the workbook's CJK fallback. */
+export interface XlsxFontData {
+  readonly family?: number;
+  readonly charset?: number;
+}
 
 /**
  * CSS font-family TAIL (everything after the cell's named face) for an xlsx
- * cell. An unnamed cell keeps the workbook default chain (Calibri-headed). A
+ * cell. A cell font naming no face paints with the workbook's default font
+ * (cachedThemeCellFont); with none here, it takes the generic sans chain. A
  * family that a font source loaded for the authored face
  * (`substitutions`, keyed per authored family; a script-scoped substitute only
  * for text of its script) leads the generic fallback of the face's class; no
@@ -462,49 +485,53 @@ export function cssTailFor(
   fallback?: CjkLang,
   substitutions?: LoadedSubstitutions,
   text = '',
+  fontData?: XlsxFontData,
 ): string {
   const authored = name?.trim() || null;
-  const cjk = authored ? classifyCjkFont(authored) : null;
-  const generic = classifyFontGeneric(authored); // 'serif' | 'sans' | 'mono'
-  const appendScriptFallbacks = (base: string, includeRegional = true): string => {
-    const families = [
-      ...(includeRegional && fallback
-        ? cjkFallbackChain(fallback, generic === 'serif' ? 'serif' : 'sans') : []),
-      ...(containsArabicFallbackText(text) ? arabicFallbackFamilies(generic === 'serif') : []),
-    ];
-    if (families.length === 0) return base;
-    const split = base.lastIndexOf(',');
-    return `${base.slice(0, split)}, ${families.map((family) => `"${family}"`).join(', ')}${base.slice(split)}`;
-  };
+  const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
+  const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
+  // The stack is assembled from tokens, never by splicing a joined string.
   // The authored face's loaded substitute (design §3.6: data from loaded
-  // faces, no vendor table). Unnamed cells paint the Calibri-headed default.
-  const loaded = substitutions?.get(fontFamilyKey(authored ?? 'Calibri'));
+  // faces, no vendor table). A cell font naming no face has none.
+  const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
   const substitute = loaded && substituteEntryCoversText(loaded, text, 'any') ? loaded.family : undefined;
-  if (!cjk) {
-    const classTail = generic === 'serif' ? NAMED_SERIF_TAIL
-      : generic === 'mono' ? DEFAULT_MONO_FONT_FAMILY : NAMED_SANS_TAIL;
-    const base = !authored
-      ? (substitute ? `"Calibri", ${quoteCssFontFamily(substitute)}, Arial, ${NON_CJK_SANS_TAIL}, sans-serif` : DEFAULT_FONT_FAMILY)
-      : substitute ? `${quoteCssFontFamily(substitute)}, ${classTail}` : classTail;
-    return appendScriptFallbacks(base);
-  }
   const serif = generic === 'serif';
-  // A native Noto CJK name a source serves under another family (its
-  // distribution name) leads the regional chain; the chain itself already
-  // starts with the authored region's family.
-  const cjkFamilies = [
-    ...(substitute ? [substitute] : []),
-    ...cjkFallbackChain(cjk, serif ? 'serif' : 'sans')
-      .filter((family) => family !== substitute),
-  ];
-  const cjkPart = cjkFamilies
-    .map((n) => `"${n}"`)
-    .join(', ');
-  const cjkPrefix = cjkPart ? `${cjkPart}, ` : '';
-  // CJK Noto leads for the authored region; if that face lacks a Latin glyph,
-  // use the matching generic Latin class without selecting an unrelated Office
-  // substitute. The named CJK face still leads the complete stack.
-  return appendScriptFallbacks(`${cjkPrefix}${serif ? NAMED_SERIF_TAIL : NAMED_SANS_TAIL}`, false);
+  const families: string[] = [];
+  if (cjk) {
+    // CJK Noto leads for the authored region (a native Noto CJK name a source
+    // serves under its distribution name leads it); Latin glyphs a CJK face
+    // lacks fall back by the matching generic class, never to an unrelated
+    // Office substitute.
+    if (substitute) families.push(substitute);
+    families.push(...cjkFallbackChain(cjk, serif ? 'serif' : 'sans').filter((family) => family !== substitute));
+  } else {
+    if (substitute) families.push(substitute);
+  }
+  // A CJK face's own region chain already precedes; the workbook's Han
+  // fallback joins only a non-CJK face.
+  const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
+  const classFamilies = generic === 'mono' && !cjk
+    ? []
+    : serif ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
+  const arabic = containsArabicFallbackText(text) ? arabicFallbackFamilies(serif) : [];
+  const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
+  // The keyword follows the families that may draw the face's own text (its
+  // substitute, its CJK chain, or the Latin Noto of a non-CJK face); every
+  // other script's fallback follows the keyword. Per-glyph fallback still
+  // reaches them (CSS Fonts 4 §5.1), but none can become the first available
+  // face, which draws the Latin text and sizes the line box: an Arabic or CJK
+  // Noto a host provides must not draw a Latin face's text. The fallbacks of
+  // the scripts this text holds then move ahead of the keyword again (core
+  // promoteScriptFallbacks), so a browser's generic family never paints those
+  // glyphs in place of the library face.
+  const [latin, ...otherScripts] = classFamilies;
+  const lead = cjk || !latin ? families : [...families, latin];
+  const rest = cjk || !latin ? [...classFamilies, ...regional, ...arabic] : [...otherScripts, ...regional, ...arabic];
+  const ordered = [...lead, ...rest];
+  const unique = ordered.filter((family, index) => ordered.indexOf(family) === index);
+  const quoted = unique.map((family) => quoteCssFontFamily(family));
+  quoted.splice(new Set(lead).size, 0, keyword);
+  return promoteScriptFallbacks(quoted.join(', '), fallbackScriptsOf(text));
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The
@@ -518,18 +545,19 @@ export function fontStackFor(
   substitutions?: LoadedSubstitutions,
   fallbackAlias?: string,
   regularAlias?: string,
+  fontData?: XlsxFontData,
 ): string {
   const normalized = name?.trim();
-  const fallback = containsHanScript(text) ? cjkFallback : undefined;
-  const selected = route && (normalized?.toLocaleLowerCase('en-US') || 'calibri')
+  const fallback = containsCjkScript(text) ? cjkFallback : undefined;
+  const selected = route && normalized && normalized.toLocaleLowerCase('en-US')
     === route.requestedFamily.trim().toLocaleLowerCase('en-US') ? route : undefined;
   const aliasPart = fallbackAlias && fallbackAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
     ? `${quoteCssFontFamily(fallbackAlias)}, ` : '';
   const regularPart = regularAlias && regularAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
     ? `${quoteCssFontFamily(regularAlias)}, ` : '';
   return selected
-    ? `${quoteCssFontFamily(selected.family)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text)}`
-    : normalized ? `${quoteCssFontFamily(normalized)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text)}` : cssTailFor(null, fallback, substitutions, text);
+    ? `${quoteCssFontFamily(selected.family)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}`
+    : normalized ? `${quoteCssFontFamily(normalized)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}` : cssTailFor(null, fallback, substitutions, text);
 }
 
 const DEFAULT_FONT_SIZE = 11;
@@ -601,6 +629,7 @@ export function computeMdw(
   ownerCtx?: CanvasRenderingContext2D,
   regularAlias?: string,
   servedFamilies?: ReadonlyMap<string, string>,
+  fontData?: XlsxFontData,
 ): number {
   const sizePx = sizePt * PT_TO_PX;
   // A viewer-owned context resolves CSS faces in its own Document (which may
@@ -615,7 +644,8 @@ export function computeMdw(
   if (ownerCtx) ctx.save();
   try {
     ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
-      fontStackFor(family, undefined, '', route, substitutions, undefined, regularAlias), servedFamilies)}`;
+      fontStackFor(family, undefined, '', route, substitutions, undefined, regularAlias, fontData),
+      servedFamilies)}`;
     let mdw = 0;
     for (const d of '0123456789') {
       const w = ctx.measureText(d).width;
@@ -649,7 +679,8 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
  *  exact local/application face still wins when available. If the parser did
  *  not identify a default font, use the conventional 8 px fallback. */
 export function getMdwForWorksheet(ws: Pick<Worksheet,
-  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'>): number {
+  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
+  | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
   if (!ws.defaultFontFamily || !ws.defaultFontSize) return MDW_FALLBACK;
   const weight = ws.defaultFontBold ? 700 : 400;
   const style = ws.defaultFontItalic ? 'italic' : 'normal';
@@ -666,7 +697,13 @@ export function getMdwForWorksheet(ws: Pick<Worksheet,
     undefined,
     regularAliasOf(fontSourcesByWorksheet.get(ws as Worksheet), ws.defaultFontFamily),
     fontSourcesByWorksheet.get(ws as Worksheet)?.families,
+    defaultFontData(ws),
   );
+}
+
+/** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */
+function defaultFontData(ws: Pick<Worksheet, 'defaultFontFamilyClass' | 'defaultFontCharset'>): XlsxFontData {
+  return { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset };
 }
 
 /** Worksheet-lifetime geometry snapshot. Font loading completes before a
@@ -1135,7 +1172,14 @@ function themeFaceForCellFont(
 
 function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): ResolvedThemeCellFont {
   const themeFace = state?.japanese && themeFaceForCellFont(font, state);
-  if (!state || !themeFace) return { family: font.name, weight: font.bold ? 700 : 400 };
+  if (!state || !themeFace) {
+    // A font naming no face paints with the workbook's default font (CSV and
+    // a workbook whose font 0 names none keep the generic chain).
+    const unnamed = !font.name?.trim() ? state?.defaultFace : undefined;
+    return unnamed
+      ? { family: unnamed.name, weight: font.bold ? 700 : 400, fontData: unnamed.data }
+      : { family: font.name, weight: font.bold ? 700 : 400 };
+  }
   // Two theme faces × four requested bold/italic combinations. Neither the
   // cached values nor the state contain a reference back to the worksheet.
   const key = `${font.scheme}:${font.bold ? 1 : 0}:${font.italic ? 1 : 0}`;
@@ -1193,6 +1237,9 @@ function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFal
     contextSubstitutions(ctx),
     selected.fallbackAlias,
     contextRegularAlias(ctx, selected.family),
+    // The style font's records describe its own face only.
+    selected.fontData
+      ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
   ))}`;
 }
 
@@ -1556,6 +1603,11 @@ function authoredRunFont(base: CellFont, run: Run): CellFont {
     size: rf.size ?? base.size,
     color: rf.color ?? null,
     name: rf.name ?? base.name,
+    // A run naming its own face carries that face's records; one without
+    // `<rFont>` keeps the cell face and its records.
+    ...(rf.name
+      ? { family: rf.family, charset: rf.charset }
+      : { family: base.family, charset: base.charset }),
     vertAlign: rf.vertAlign,
   };
 }

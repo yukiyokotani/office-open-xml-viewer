@@ -5795,6 +5795,56 @@ mod tests {
     }
 
     #[test]
+    fn a_nearer_font_slot_naming_another_face_does_not_inherit_its_metadata() {
+        // CT_TextFont's panose/pitchFamily/charset describe its typeface: a
+        // run naming another East Asian face drops the default face's data,
+        // while a run re-authoring only metadata keeps the inherited face.
+        let xml = r#"<txBody xmlns="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <lstStyle><lvl1pPr><defRPr>
+            <latin typeface="Parent Latin" pitchFamily="18" charset="0"/>
+            <ea typeface="Parent JP" charset="-128" pitchFamily="17"/>
+          </defRPr></lvl1pPr></lstStyle>
+          <p><r><rPr><latin charset="1"/><ea typeface="Child SC"/></rPr><t>x</t></r></p>
+        </txBody>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let rels = HashMap::new();
+        let levels =
+            extract_level_run_properties_with_rels(doc.root_element(), &HashMap::new(), &rels);
+        let mut zip = PptxZip::new(Cursor::new(empty_zip_bytes())).unwrap();
+        let para = parse_paragraph(
+            child(doc.root_element(), "p").unwrap(),
+            &HashMap::new(),
+            &rels,
+            "ppt/slides/slide1.xml",
+            None,
+            &Default::default(),
+            None,
+            &Default::default(),
+            None,
+            &[None; 9],
+            &levels,
+            &Default::default(),
+            &Default::default(),
+            &empty_level_bullets(),
+            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &mut zip,
+        );
+        let [TextRun::Text(run)] = para.runs.as_slice() else {
+            panic!("one run expected")
+        };
+        let ea = &run.character_child_attributes["ea"];
+        assert_eq!(ea.get("typeface").map(String::as_str), Some("Child SC"));
+        assert!(!ea.contains_key("charset") && !ea.contains_key("pitchFamily"));
+        let latin = &run.character_child_attributes["latin"];
+        assert_eq!(
+            latin.get("typeface").map(String::as_str),
+            Some("Parent Latin")
+        );
+        assert_eq!(latin.get("pitchFamily").map(String::as_str), Some("18"));
+        assert_eq!(latin.get("charset").map(String::as_str), Some("1"));
+    }
+
+    #[test]
     fn table_cell_text_ignores_defppr_and_keeps_the_level_and_paragraph_cascade() {
         let xml = r#"<a:tc xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <a:txBody><a:bodyPr/><a:lstStyle>

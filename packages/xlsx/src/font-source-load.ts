@@ -19,7 +19,7 @@
  */
 import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
+  cjkLangFromCharset,
   isSymbolFontFamily,
   substituteEntryCoversText,
   type CjkLang,
@@ -30,7 +30,7 @@ import {
   VERTICAL_PRESENTATION_FORMS,
   chartPaintTexts,
 } from '@silurus/ooxml-core/internal/font-scalar-demand';
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { ScriptPreloadAccumulator, cjkPaintFaceNames } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import {
   chartFontFamilies,
   fontFamilyKey,
@@ -78,6 +78,7 @@ const VERTICAL_FORM_SHAPE_TEXT: ReadonlySet<string> = new Set(['eaVert', 'wordAr
  * included), and none is script evidence: collecting such a text again in a
  * style font, or in no named face, adds nothing. */
 const SENTINEL_COVERED_TEXT = /^[\x20-\x7e]*$/;
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 /** Stacked text (`textRotation="255"`, §18.8.1) substitutes vertical forms
  * (vertical-text.ts). RTL reading order (`readingOrder="2"`) mirrors neutral
@@ -98,6 +99,9 @@ export class XlsxFontDemand {
   /** Normalised family key → first spelling, every family demanded so far. */
   private readonly families = new Map<string, string>();
   private readonly fallbacks = new Set<string>();
+  /** CJK faces painted by a style font whose own charset leads its stack's
+   *  CJK chain (renderer cssTailFor), whatever the workbook's language. */
+  private readonly paintFaces = new Set<string>();
   private readonly proven = new Map<string, Set<FontSubstituteScript>>();
   private readonly committed = new Set<number>();
   private all = false;
@@ -120,10 +124,11 @@ export class XlsxFontDemand {
       const key = fontFamilyKey(substitution.for);
       this.scopedScripts.set(key, (this.scopedScripts.get(key) ?? new Set()).add(substitution.script));
     }
-    // The workbook's CJK language for shared Han: the first CJK-classified
-    // style font, else the resolved workbook fallback (as the renderer).
+    // The workbook's CJK language for shared Han: the first style font whose
+    // recorded charset is a CJK one, else the resolved workbook fallback (as
+    // the renderer). Never read from a face name.
     let cjkLang: CjkLang | null = null;
-    for (const font of workbook.styles?.fonts ?? []) cjkLang ??= classifyCjkFont(font.name);
+    for (const font of workbook.styles?.fonts ?? []) cjkLang ??= cjkLangFromCharset(font.charset);
     this.cjkLang = cjkLang ?? cjkFallback;
     this.scripts = new ScriptPreloadAccumulator(this.cjkLang);
     this.collector = this.newCollector();
@@ -149,9 +154,12 @@ export class XlsxFontDemand {
       for (const run of shared.runs ?? []) {
         if (run.font?.name) this.addFamily(run.font.name);
         this.addText(run.text, run.font?.name,
-          /[\uF020-\uF0FF]/u.test(run.text) ? this.symbolStyleFamilies : undefined);
+          /[\uF020-\uF0FF]/u.test(run.text) ? this.symbolStyleFamilies : undefined,
+          false, run.font?.name?.trim() ? run.font : undefined);
       }
-      for (const phonetic of shared.phoneticRuns ?? []) this.addText(phonetic.text, this.phoneticFamily(shared.phoneticPr));
+      for (const phonetic of shared.phoneticRuns ?? []) {
+        this.addText(phonetic.text, this.phoneticFamily(shared.phoneticPr), [], false, this.phoneticFont(shared.phoneticPr));
+      }
     }
     // Number-format output is painted text like any cell text, in the font of
     // the style that formats it: its scalars, its script fallback evidence (a
@@ -162,21 +170,30 @@ export class XlsxFontDemand {
     // texts still prove their scripts.
     const formats = numberFormatPaintTexts(workbook.styles, this.regionalFormat);
     if (!formats.complete) this.collector.decline();
-    const styleFamily = (fontId: number | undefined) =>
-      workbook.styles?.fonts?.[fontId ?? 0]?.name?.trim() || 'Calibri';
+    // A style font naming no face paints with the workbook default font
+    // (renderer cachedThemeCellFont), whose records describe that face.
+    const styleFont = (fontId: number | undefined) => this.paintingFont(workbook.styles?.fonts?.[fontId ?? 0]);
+    const styleFamily = (fontId: number | undefined) => styleFont(fontId)?.name?.trim() || undefined;
     // Styles share formats and fonts: charge each (family, format) pair once.
     const charged = new Map<string, Set<readonly string[]>>();
     (workbook.styles?.cellXfs ?? []).forEach((xf, index) => {
       const texts = formats.cellXfs[index];
       if (!texts?.length) return;
       const family = styleFamily(xf.fontId);
-      const done = charged.get(family) ?? new Set();
+      if (!family) {
+        for (const text of texts) this.addText(text);
+        return;
+      }
+      const font = styleFont(xf.fontId);
+      const key = `${family}\0${font?.charset ?? ''}`;
+      const done = charged.get(key) ?? new Set();
       if (done.has(texts)) return;
       done.add(texts);
-      charged.set(family, done);
-      for (const text of texts) this.addText(text, family);
+      charged.set(key, done);
+      for (const text of texts) this.addText(text, family, [], false, font);
     });
-    const families = [...new Set((workbook.styles?.fonts ?? []).map((font) => font.name?.trim() || 'Calibri'))];
+    const families = [...new Set((workbook.styles?.fonts ?? [])
+      .map((font) => font.name?.trim()).filter((name): name is string => !!name))];
     for (const text of formats.dxfs) {
       this.addText(text, undefined, this.symbolStyleFamilies);
       for (const family of families) this.prove(family, text);
@@ -200,12 +217,18 @@ export class XlsxFontDemand {
     family?: string | null,
     symbolFamilies: readonly (string | null | undefined)[] = [],
     styleFont = false,
+    font?: Pick<CellFont, 'charset'>,
   ): void {
     if (!text) return;
     const covered = (styleFont || !family) && symbolFamilies.length === 0 && SENTINEL_COVERED_TEXT.test(text);
     if (!covered) {
       this.collector.addSymbolText(text, [family, ...symbolFamilies]);
-      this.scripts.addText([text]);
+      // `font`: the font whose records describe the painting face. Its CJK
+      // route (charset) is resolved first and paints the text's CJK; only
+      // text without a route takes the generic script demand.
+      const routed = family && font ? cjkPaintFaceNames(cjkLangFromCharset(font.charset), text) : [];
+      for (const face of routed) this.paintFaces.add(face);
+      this.scripts.addText([routed.length ? text.replace(CJK_SCRIPT_RE, '') : text]);
     }
     if (family) this.prove(family, text);
   }
@@ -236,12 +259,13 @@ export class XlsxFontDemand {
     }
   }
 
-  /** A style or run font: an omitted name paints the workbook default chain,
-   * headed by Calibri (as the renderer). A full regular name (`"Lato
+  /** A style or run font: an omitted name paints the generic chain and
+   * demands no family (as the renderer). A full regular name (`"Lato
    * Regular"`) also demands its CSS base family, which the renderer offers as
    * a loaded alias (`LoadedFontSources.regularAliases`). */
   private addCellFont(font: Pick<CellFont, 'name' | 'bold' | 'italic'>): void {
-    const name = font.name?.trim() || 'Calibri';
+    const name = font.name?.trim();
+    if (!name) return;
     this.addFamily(name);
     const regular = /^(.*?)\s+Regular$/i.exec(name);
     if (regular?.[1]?.trim()) this.addFamily(regular[1].trim());
@@ -250,9 +274,21 @@ export class XlsxFontDemand {
   /** The face the phonetic band paints readings with, as the renderer
    *  (drawPhoneticBand): `phoneticPr@fontId`, else (or out of range) font 0
    *  (§18.4.3). */
-  private phoneticFamily(pr: { fontId?: number } | undefined): string {
+  private phoneticFamily(pr: { fontId?: number } | undefined): string | undefined {
+    return this.phoneticFont(pr)?.name?.trim() || undefined;
+  }
+
+  private phoneticFont(pr: { fontId?: number } | undefined): CellFont | undefined {
     const fonts = this.workbook.styles?.fonts ?? [];
-    return (fonts[pr?.fontId ?? 0] ?? fonts[0])?.name?.trim() || 'Calibri';
+    return this.paintingFont(fonts[pr?.fontId ?? 0] ?? fonts[0]);
+  }
+
+  /** The font whose face paints for a style font: the font itself, or for
+   *  one naming no face the workbook default font `<fonts>[0]`, if named. */
+  private paintingFont(font: CellFont | undefined): CellFont | undefined {
+    if (!font || font.name?.trim()) return font;
+    const fallback = this.workbook.styles?.fonts?.[0];
+    return fallback?.name?.trim() ? { ...font, name: fallback.name, family: fallback.family, charset: fallback.charset } : font;
   }
 
   /** The font a cell paints with, through the renderer's effective-style rule
@@ -260,7 +296,7 @@ export class XlsxFontDemand {
   private fontOfCell(worksheet: Worksheet | undefined, cell: Cell): CellFont | undefined {
     const index = worksheet ? effectiveCellStyleIndex(worksheet, cell, cell.col) : cell.styleIndex ?? 0;
     const xf = this.workbook.styles ? cellXfAt(this.workbook.styles, index) : undefined;
-    return xf ? this.workbook.styles.fonts?.[xf.fontId] : undefined;
+    return xf ? this.paintingFont(this.workbook.styles.fonts?.[xf.fontId]) : undefined;
   }
 
   /** Cells of `rows`: text, rich runs and phonetic runs with the faces that
@@ -272,22 +308,31 @@ export class XlsxFontDemand {
       const value = cell.value;
       if (value.type !== 'text' && value.type !== 'error') continue;
       const font = this.fontOfCell(worksheet, cell);
-      const family = font?.name?.trim() || 'Calibri';
+      const family = font?.name?.trim() || undefined;
+      // A scheme font in a Japanese workbook paints with the theme's Japanese
+      // face (renderer cachedThemeCellFont), which the style font's records
+      // do not describe.
+      const ownRecords = japanese && font?.scheme ? undefined : font;
       // An error value paints in the cell face like any value.
-      if (value.type === 'error') { this.collector.addSymbolText(value.error, [family]); continue; }
+      if (value.type === 'error') { this.collector.addSymbolText(value.error, family ? [family] : []); continue; }
       if (value.runs?.length) {
         for (const run of value.runs) {
           if (run.font?.name) this.addFamily(run.font.name);
-          this.addText(run.text, run.font?.name?.trim() || family);
+          // A run naming its own face paints with that face's records; one
+          // without `<rFont>` keeps the cell face (renderer applyRunFont).
+          const named = run.font?.name?.trim();
+          this.addText(run.text, named || family, [], false, named ? run.font : ownRecords);
         }
       } else {
-        this.addText(value.text, family, [], true);
+        this.addText(value.text, family, [], true, ownRecords);
       }
       if (japanese && font?.scheme) {
         const theme = font.scheme === 'major' ? worksheet?.themeJapaneseMajorFont : worksheet?.themeJapaneseMinorFont;
         if (theme) this.prove(theme, value.text);
       }
-      for (const phonetic of value.phoneticRuns ?? []) this.addText(phonetic.text, this.phoneticFamily(value.phoneticPr));
+      for (const phonetic of value.phoneticRuns ?? []) {
+        this.addText(phonetic.text, this.phoneticFamily(value.phoneticPr), [], false, this.phoneticFont(value.phoneticPr));
+      }
     }
   }
 
@@ -359,10 +404,10 @@ export class XlsxFontDemand {
         // characters with (renderer drawShapeStackedText). The complex-script
         // slot is not painted by the XLSX shape renderer.
         // §21.1.2.3.10 `a:sym` paints the run's F0-shifted symbol codes.
-        const family = run.fontFace?.trim() || 'Calibri';
+        const family = run.fontFace?.trim() || undefined;
         const eastAsian = run.fontFaceEa?.trim();
         const symbol = run.fontFaceSym?.trim();
-        this.addFamily(family);
+        if (family) this.addFamily(family);
         if (eastAsian) this.addFamily(eastAsian);
         if (symbol) this.addFamily(symbol);
         this.addText(run.text, family, [symbol]);
@@ -378,7 +423,9 @@ export class XlsxFontDemand {
     const becameAll = scalars === 'all' && !this.all;
     const newScalars = scalars === 'all' ? [] : scalars;
     // Script fallback families follow the text seen so far (cumulative).
-    const fallbackFamilies = this.scripts.names().filter((family) => !this.fallbacks.has(family));
+    // Routed faces precede the generic script demand.
+    const fallbackFamilies = [...new Set([...this.paintFaces, ...this.scripts.names()])]
+      .filter((family) => !this.fallbacks.has(family));
     const families = [...this.freshFamilies.values()];
     if (!becameAll && newScalars.length === 0 && families.length === 0 && fallbackFamilies.length === 0) return null;
     const substituteScripts = Object.create(null) as Record<string, readonly FontSubstituteScript[]>;

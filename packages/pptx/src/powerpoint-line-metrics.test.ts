@@ -91,12 +91,12 @@ describe('PowerPoint text-box line metrics (#1610)', () => {
     expect(powerPointAscentShare('Calibri', false, false)).toBeCloseTo(1950 / 2500, 12);
   });
 
-  it('follows PowerPoint substitutions for faces only macOS itself provides', () => {
-    expect(units(baselines(lines('Palatino', 200, 2)))).toEqual([259, 593]);
-    expect(units(baselines(lines('Helvetica', 200, 2)))).toEqual([270, 603]);
-    expect(powerPointAscentShare('Helvetica Neue', false, false))
-      .toBe(powerPointAscentShare('Arial', false, false));
-    // Avenir, Menlo and Hiragino Sans fall back to deck-dependent faces: unresolved.
+  it('maps no face to another face by name', () => {
+    // A face missing from the catalogue lays out from the face that paints;
+    // no name (Palatino, Helvetica, …) is redirected to another face's metrics.
+    expect(powerPointAscentShare('Palatino', false, false)).toBeUndefined();
+    expect(powerPointAscentShare('Helvetica', false, false)).toBeUndefined();
+    expect(powerPointAscentShare('Helvetica Neue', false, false)).toBeUndefined();
     expect(powerPointAscentShare('Avenir', false, false)).toBeUndefined();
     expect(powerPointAscentShare('Hiragino Sans', false, false)).toBeUndefined();
   });

@@ -21,6 +21,10 @@ struct HostLayoutRequest<'a> {
     size_pt: f64,
     bold: bool,
     italic: bool,
+    /// SpreadsheetML ST_FontFamily of the face (§18.18.94), when recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    font_family: Option<u8>,
+    charset: u8,
 }
 
 pub(crate) struct DirectWire {
@@ -67,6 +71,8 @@ impl DirectWire {
                     size_pt: font.size_points,
                     bold: font.bold,
                     italic: font.italic,
+                    font_family: font.family,
+                    charset: font.charset,
                 });
             serialize_bounded(
                 &request,
@@ -540,7 +546,8 @@ mod tests {
             serde_json::from_slice(&wire.host_layout_request().unwrap()).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"family": "Calibri", "sizePt": 11.0, "bold": false, "italic": false})
+            serde_json::json!({"family": "Calibri", "sizePt": 11.0, "bold": false, "italic": false,
+                "fontFamily": 2, "charset": 0})
         );
         wire.configure_host_layout(Some(7.0)).unwrap();
         assert_eq!(wire.host_layout_request().unwrap(), b"null");

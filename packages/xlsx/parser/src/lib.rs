@@ -548,7 +548,7 @@ impl WorkbookShared {
                         Some(Ok(parsed.styles)),
                     ),
                     Err(error) => (
-                        ((None, None, false, false), None),
+                        ((None, None, false, false, Default::default()), None),
                         None,
                         ChartNumberFormatCache::default(),
                         Some(Err(error)),
@@ -563,7 +563,7 @@ impl WorkbookShared {
                         None,
                     ),
                     Err(_) => (
-                        ((None, None, false, false), None),
+                        ((None, None, false, false, Default::default()), None),
                         None,
                         ChartNumberFormatCache::default(),
                         None,
@@ -996,6 +996,8 @@ fn finalize_projected_sheet_reusing(
     ws.default_font_size = shared.default_font.1;
     ws.default_font_bold = shared.default_font.2.then_some(true);
     ws.default_font_italic = shared.default_font.3.then_some(true);
+    ws.default_font_family_class = shared.default_font.4.family;
+    ws.default_font_charset = shared.default_font.4.charset;
     ws.normal_font_size = shared.normal_font_size;
     ws.theme_japanese_major_font = shared.theme_japanese_fonts.0.clone();
     ws.theme_japanese_minor_font = shared.theme_japanese_fonts.1.clone();
@@ -1559,6 +1561,15 @@ fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> SharedStrin
                                     }
                                     "rFont" | "name" => {
                                         f.name = rp.attribute("val").map(|s| s.to_string());
+                                    }
+                                    // Parsed as on a style font (styles.rs).
+                                    "charset" => {
+                                        f.charset =
+                                            rp.attribute("val").and_then(|v| v.parse::<u8>().ok());
+                                    }
+                                    "family" => {
+                                        f.family =
+                                            rp.attribute("val").and_then(|v| v.parse::<u8>().ok());
                                     }
                                     _ => {}
                                 }
@@ -2869,6 +2880,8 @@ fn parse_projected_worksheet(
         default_font_size: None,
         default_font_bold: None,
         default_font_italic: None,
+        default_font_family_class: None,
+        default_font_charset: None,
         normal_font_size: None,
         theme_japanese_major_font: None,
         theme_japanese_minor_font: None,
@@ -7516,6 +7529,20 @@ mod phonetic_tests {
             .unwrap()
             .iter()
             .all(|run| run.font.as_ref().is_none_or(|f| !f.normal_color)));
+    }
+
+    /// A run's `<rPr>` records its face's `<family>` and `<charset>` like a
+    /// style font, for shared and inline strings alike (one parser).
+    #[test]
+    fn parse_si_node_keeps_run_font_family_and_charset() {
+        let xml = format!(
+            r#"<si xmlns="{ns}"><r><rPr><rFont val="Courier New"/><family val="3"/><charset val="134"/></rPr><t>x</t></r></si>"#,
+            ns = NS,
+        );
+        let doc = roxmltree::Document::parse(&xml).expect("parse");
+        let ss = parse_si_node(&doc.root_element(), &[]);
+        let font = ss.runs.unwrap()[0].font.clone().unwrap();
+        assert_eq!((font.family, font.charset), (Some(3), Some(134)));
     }
 
     /// ECMA-376 §18.4.6 / §18.4.3: a `<si>` with `<rPh>` runs and a

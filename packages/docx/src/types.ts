@@ -50,8 +50,8 @@ export interface DocxDocumentModel {
    * `<w:family @w:val>`: "roman" | "swiss" | "modern" |
    * "script" | "decorative" | "auto". The renderer uses this as the primary
    * source for serif/sans-serif decisions (roman→serif, swiss→sans-serif,
-   * modern→monospace), falling back to name-pattern matching only when the
-   * entry is absent or classified as "auto".
+   * fixed pitch→monospace); an absent or "auto" entry takes the default
+   * generic (sans-serif). Face names are never classified.
    */
   fontFamilyClasses?: Record<string, string>;
   /**
@@ -61,8 +61,8 @@ export interface DocxDocumentModel {
    * that declare `<w:pitch>`. The renderer
    * pairs this with {@link fontFamilyClasses}: a `family="modern"` face is
    * treated as monospace ONLY when its pitch is "fixed"; "variable" /
-   * "default" / absent fall through to name-pattern / CJK-sans classification
-   * (§17.8.3.10 `family` classifies the design, not the pitch — issue #855).
+   * "default" / absent are not monospace (§17.8.3.10 `family` classifies the
+   * design, not the pitch — issue #855).
    */
   fontFamilyPitches?: Record<string, string>;
   /** ECMA-376 §17.8.3.3-.6 — embedded fonts from `word/fontTable.xml`, resolved

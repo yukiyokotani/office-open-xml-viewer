@@ -225,9 +225,7 @@ export { resolveRegionalFormat } from './regional-format.js';
 export type { RegionalFormat } from './types/load-options.js';
 export { resolveCjkFallback, cjkLangFromLanguage, type CjkFallback } from './fonts/cjk-fallback.js';
 export {
-  classifyCjkFont,
   cjkFallbackForText,
-  classifyFontGeneric,
   isComplexScriptCodePoint,
   cjkFallbackChain,
   NON_CJK_SANS_FALLBACKS,
@@ -237,6 +235,17 @@ export {
   type FontGenericClass,
   type FontVariant,
 } from './fonts/scripts';
+export {
+  cjkLangFromCharset,
+  cssGenericFamily,
+  genericClassFromFamilyClass,
+  genericClassFromFontData,
+  genericClassFromPanose,
+  genericClassFromPitchFamily,
+  genericClassFromSpreadsheetFamily,
+  isArabicCharset,
+  type FontClassData,
+} from './fonts/font-class';
 export {
   SYMBOL_MAP,
   WINGDINGS_MAP,

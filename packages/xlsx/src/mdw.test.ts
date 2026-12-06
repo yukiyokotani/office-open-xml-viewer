@@ -207,6 +207,23 @@ describe('ECMA-376 maximum digit width authority', () => {
     expect(computeMdw('Meiryo UI', 10)).toBe(6);
   });
 
+  it('measures with the generic class the default font paints with', () => {
+    // A 10-character column of an unavailable `<family val="3"/>` face is
+    // painted monospace, so its digit width must come from monospace too.
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    let font = '';
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
+      set font(value: string) { font = value; },
+      get font() { return font; },
+      measureText: () => ({ width: / monospace$/u.test(font) ? 9 : 7 }),
+    }) }) });
+    expect(computeMdw('Courier New', 11)).toBe(7);
+    expect(computeMdw('Courier New', 11, undefined, undefined, 400, 'normal',
+      undefined, undefined, undefined, { family: 3 })).toBe(9);
+    expect(getMdwForWorksheet({ defaultFontFamily: 'Courier New', defaultFontSize: 11,
+      defaultFontFamilyClass: 3 })).toBe(9);
+  });
+
   it('remeasures after the active font realm changes', () => {
     vi.stubGlobal('OffscreenCanvas', undefined);
     let width = 6.2;

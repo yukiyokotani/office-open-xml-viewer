@@ -134,6 +134,9 @@ impl ResolvedFont {
             // `<charset val>` (the XLSX model keeps it without behaviour).
             scheme: None,
             charset: Some(self.charset),
+            // bFamily (MS-XLS 2.4.122) uses the SpreadsheetML ST_FontFamily
+            // values (§18.18.94); 0 is "not applicable".
+            family: (self.family != 0).then_some(self.family),
             underline_style: match self.underline {
                 Underline::None | Underline::Single => None,
                 value => Some(value.model_value().to_string()),
@@ -182,11 +185,24 @@ mod tests {
                 (240, 10, 700)
             );
             assert_eq!((decoded.family, decoded.charset), (3, 0x80));
+            let model = decoded.model(None);
+            assert_eq!((model.family, model.charset), (Some(3), Some(0x80)));
             assert!(decoded.italic && decoded.strike && decoded.outline);
             assert!(decoded.shadow && decoded.condense && decoded.extend);
             assert_eq!(decoded.underline, expected);
             assert_eq!(decoded.script, Script::Subscript);
         }
+    }
+
+    #[test]
+    fn keeps_no_family_for_an_unspecified_bfamily() {
+        assert_eq!(
+            ResolvedFont::decode(&font(b"A"))
+                .unwrap()
+                .model(None)
+                .family,
+            None
+        );
     }
 
     #[test]

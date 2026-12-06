@@ -44,14 +44,14 @@ describe('delimited worksheet preview input', () => {
         ],
       },
     ]);
-    expect(workbook.styles.fonts[0]).toMatchObject({ name: 'Calibri', size: 11 });
+    expect(workbook.styles.fonts[0]).toMatchObject({ name: null, size: 11 });
     expect(worksheet).toMatchObject({
       name: 'Sheet1',
       defaultColWidth: 8.43,
       defaultRowHeight: 15,
-      defaultFontFamily: 'Calibri',
       defaultFontSize: 11,
     });
+    expect(worksheet.defaultFontFamily).toBeUndefined();
   });
 
   it('uses TSV and generic delimited-text separators', () => {

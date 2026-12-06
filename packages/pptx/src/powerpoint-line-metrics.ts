@@ -33,8 +33,9 @@ import { officeLayoutFaceName, type OfficeFaceWeight } from './office-face-name.
  *       name with Arial's glyphs and usWin metrics);
  *     - Avenir, Menlo and Hiragino Sans → the deck's theme font or a Far
  *       East fallback.
- *   - Only the first two mappings are pinned (`OBSERVED_SUBSTITUTES` in
- *     office-face-name.ts). Every other system-only face returns
+ *   - None of these name-to-face mappings is modelled: a per-name table would
+ *     treat those faces specially. A face is looked up under its own name
+ *     (office-face-name.ts); a face with no catalogued metrics returns
  *     undefined, and the caller keeps its ordinary line model.
  */
 

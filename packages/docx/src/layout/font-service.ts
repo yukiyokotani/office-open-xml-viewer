@@ -1,4 +1,5 @@
 import { cjkLangFromLanguage, type CjkLang, type ResolvedFontMetric } from '@silurus/ooxml-core';
+import { promoteScriptFallbacks, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { parseFamilyList, quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import type { LayoutDiagnostic } from './types.js';
 import { stableFingerprint } from './fingerprint.js';
@@ -23,6 +24,10 @@ export interface FontRequest {
    * scoped visual substitute covers. A scoped inventory face answers only such
    * a request; any other request resolves as if that face did not exist. */
   readonly script?: FontSubstituteScript;
+  /** Fallback scripts (core fallbackScriptsOf) of the text this resolution
+   * paints. Their library fallbacks move ahead of the generic family (core
+   * promoteScriptFallbacks); Latin text keeps them after it. */
+  readonly fallbackScripts?: readonly FallbackScript[];
 }
 
 export interface FontResolution {
@@ -207,6 +212,9 @@ export function createFontResolver(
     return (regional ? ownValue(regional, normalizeFamily(family)) : undefined)
       ?? ownValue(nativeFamilyLists, normalizeFamily(family));
   };
+  // The route list for the text a request paints (FontRequest.fallbackScripts).
+  const forText = (familyList: string, request: Readonly<FontRequest>): string =>
+    request.fallbackScripts?.length ? promoteScriptFallbacks(familyList, request.fallbackScripts) : familyList;
   const scriptScopedFamilies = Object.freeze(Object.fromEntries(
     Object.entries(options.scriptScopedFamilies ?? {})
       .map(([family, scope]) => [normalizeFamily(family), Object.freeze({
@@ -296,9 +304,9 @@ export function createFontResolver(
           }]
         : [];
       const fallbackList = familyListFor(requestedFamily, request.language, request.cjkFallback);
-      const familyList = fallbackList
+      const familyList = forText(fallbackList
         ? `${quoteCssFontFamily(face.resolvedFamily)}, ${fallbackList}`
-        : cssFamilyList(face.resolvedFamily, request.genericFamily ?? 'sans-serif');
+        : cssFamilyList(face.resolvedFamily, request.genericFamily ?? 'sans-serif'), request);
       return freezeResolution({
         requestedFamily,
         resolvedFamily: face.resolvedFamily,
@@ -318,8 +326,8 @@ export function createFontResolver(
     const generic = request.genericFamily ?? 'sans-serif';
     const authored = request.requestedFamily?.trim();
     if (authored) {
-      const familyList = familyListFor(authored, request.language, request.cjkFallback)
-        ?? cssFamilyList(authored, generic);
+      const familyList = forText(familyListFor(authored, request.language, request.cjkFallback)
+        ?? cssFamilyList(authored, generic), request);
       // Only a system installation (the family presence probe, or a face found
       // by the office local() loader) shows that CSS matching paints this
       // family; an application resource under a private alias does not. An
@@ -356,7 +364,7 @@ export function createFontResolver(
       requestedFamily,
       resolvedFamily: generic,
       route: createCanvasFontRoute(
-        served(familyListFor(generic, request.language, request.cjkFallback) ?? generic),
+        served(forText(familyListFor(generic, request.language, request.cjkFallback) ?? generic, request)),
         'generic',
       ),
       source: 'generic',
@@ -399,6 +407,7 @@ export function createFontResolver(
         request.language ?? null,
         request.cjkFallback ?? null,
         request.script ?? null,
+        request.fallbackScripts?.join(',') ?? '',
       ]);
       const retained = resolutions.get(key);
       if (retained) return retained;

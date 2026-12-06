@@ -5,11 +5,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: are
 save
 set font=10.5px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Area" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Area" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 set strokeStyle=#aaa
 beginPath
 moveTo 88.8,312.95
@@ -515,11 +515,11 @@ set font=10.5px sans-serif
 restore
 set font=11px sans-serif
 set font=10.5px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Quarterly" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Quarterly" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 save
 set font=11px sans-serif
 restore
@@ -733,11 +733,11 @@ restore
 save
 set font=11px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Horizontal" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Horizontal" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 set textBaseline=middle
 set font=11px sans-serif
 set fillStyle=#555
@@ -953,11 +953,11 @@ set font=10.5px sans-serif
 restore
 set font=11px sans-serif
 set font=10.5px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Combo" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Combo" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 save
 set font=11px sans-serif
 restore
@@ -1295,11 +1295,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: lin
 save
 set font=10.5px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Trend" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Trend" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 set font=16.2px sans-serif
 set textBaseline=middle
 set strokeStyle=#aaa
@@ -1919,11 +1919,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: pie
 save
 set font=10.5px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Share" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Share" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 beginPath
 moveTo 292,223.55
 arc 292,223.55,131.418,-1.5708,0.3142
@@ -1972,11 +1972,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: rad
 save
 set font=10.5px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Profile" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Profile" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 beginPath
@@ -2299,11 +2299,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: sca
 save
 set font=10.5px sans-serif
 restore
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "XY" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "XY" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -2832,11 +2832,11 @@ set font=10.5px sans-serif
 restore
 set font=11px sans-serif
 set font=10.5px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
 set textBaseline=top
-fillText "Stacked" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=top
+fillText "Stacked" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
 save
 set font=11px sans-serif
 restore
