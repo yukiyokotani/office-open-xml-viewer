@@ -5385,14 +5385,17 @@ function* paginateBodyPassSteps(
   for (const id of modernEndnotes ? [] : endnoteIds) {
     let cursor: FootnoteCursor | null = null;
     let complete = false;
-    const flowingNote = session.endnoteFlowsAroundUprightBlocks?.(id) === true;
+    let flowingNote: boolean | undefined;
     while (!complete) {
+      // Only upright boxes reaching past the cursor leave the notes anything
+      // to wrap around; elsewhere (every horizontal page among them) the
+      // notes are laid out as before, without asking whether they could.
       // WORD_FOOTNOTE_BENEATH_TEXT footnotes follow the page's endnotes, not
       // the upright boxes, so the endnotes of such a section keep the boxes
       // clear and the footnotes after them do too (library policy).
-      const flows = flowingNote && sessionBeneathTextSections.get(session)
-        ?.has(state.flow.section.sectionOccurrenceId) !== true;
-      const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY);
+      const wraps = (session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY) > state.flow.cursorBlockPt
+        && (flowingNote ??= session.endnoteFlowsAroundUprightBlocks?.(id) === true)
+        && sessionBeneathTextSections.get(session)?.has(state.flow.section.sectionOccurrenceId) !== true;
       if (!wraps) clearUprightBoxesForEndnotes();
       // A column whose notes wrap around upright tables is not empty at its
       // start: a note that fits none of its room moves to the next column or
