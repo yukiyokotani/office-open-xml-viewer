@@ -203,11 +203,14 @@ export interface TableFragmentContext {
    * WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). Absent: none. */
   readonly wholeRowChargePt?: number;
   /** Set by takeTableFragment only: select the fragment without repeated
-   * header rows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+   * header rows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, and header rows
+   * taller than a fresh band). */
   readonly omitsRepeatedHeaders?: true;
-  /** Set by takeTableFragment only, for the fragment that keeps the page-end
-   * clip at a story-narrowed page start: a row whose authored track exceeds
-   * the band is clipped there (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  /** An ordinary in-flow body table fragment: a row whose authored track
+   * exceeds a band that no fresh page enlarges is clipped at its end
+   * ({@link partialRow}). Set by body-table-measurement.ts, and by
+   * takeTableFragment for the fragment that keeps the page-end clip at a
+   * story-narrowed page start; never inherited by nested tables. */
   readonly clipsOverBandTrack?: true;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
@@ -2157,34 +2160,36 @@ function partialRow(
     && !admissible(selectedCells);
   if (recoversBlockedUnits) selectedCells = selectCells(freshAvailableContentHeightPt);
   if (!admissible(selectedCells)) return { selected: null, next: cursor, complete: false };
-  // The recovered fragment is clipped at the band end, so it must place each
-  // admitted unit where admission charged it, or a line admitted inside the
-  // band would be painted beyond the clip and lost with the cursor already
-  // past it. Its cells therefore materialize without the containment
-  // intervals admission left out (no downward offset for a drawing above the
-  // text; the row is floored at the band instead) and from their top: a centered or bottom vAlign
-  // (§17.4.84) aligns against the over-band row. Rotated cells keep their own
-  // single-fragment geometry.
-  const recovered = <Cell extends TableCellLayoutInput>(cell: Cell): Cell => (
-    !recoversBlockedUnits || cell.verticalText ? cell : {
-      ...cell,
-      vAlign: 'top',
-      recoveryContainmentLimitPt: freshAvailableContentHeightPt,
-    }
-  );
-
   const complete = selectedCells.every((cell) => cell.complete);
-  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, only for the fragment that keeps
-  // the page-end clip at a story-narrowed page start
-  // (TableFragmentContext.clipsOverBandTrack): a row whose content the band
-  // holds but whose own track does not (an authored exact or atLeast height
-  // above the band) has no line to split at. It asks for a fresh band while
-  // one can give it more room, and is clipped at the band end otherwise. On
-  // every other page the row keeps its whole track, as before.
+  // An ordinary in-flow body fragment (TableFragmentContext.clipsOverBandTrack):
+  // a row whose content the band holds but whose own track does not (an
+  // authored exact or atLeast height above the band, §17.4.80) has no line
+  // to split at. It asks for a fresh band while one can give it more room,
+  // and is clipped at the band end otherwise
+  // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), as a cell unit taller than the
+  // band is. Kept whole, it would charge more than any band and admission
+  // could never place it (#2495).
   const overBandTrack = context.clipsOverBandTrack === true
     && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
+  // A fragment clipped at the band end must place each admitted unit where
+  // admission charged it, or a line admitted inside the band would be
+  // painted beyond the clip and lost with the cursor already past it. The
+  // cells of a recovered fragment therefore materialize without the
+  // containment intervals admission left out (no downward offset for a
+  // drawing above the text; the row is floored at the band instead), and
+  // the cells of a recovered or over-band row from their top: a centered or
+  // bottom vAlign (§17.4.84) would align against the authored track the page
+  // cuts, below the part of the row the band shows (library policy). Rotated
+  // cells keep their own single-fragment geometry.
+  const recovered = <Cell extends TableCellLayoutInput>(cell: Cell): Cell => (
+    cell.verticalText || !(recoversBlockedUnits || overBandTrack) ? cell : {
+      ...cell,
+      vAlign: 'top',
+      ...(recoversBlockedUnits ? { recoveryContainmentLimitPt: freshAvailableContentHeightPt } : {}),
+    }
+  );
   if (complete && cursor.rowFragmentIndex === 0) {
     // The first fragment holds the whole row. The source row stands for it
     // (keeping the row's identity and its acquired blocks) only when the
@@ -2501,6 +2506,10 @@ type FragmentPass = Readonly<{
   cut: ReadonlyMap<number, TableRowLayoutInput>;
 }>;
 
+/** Answers of a pass whose repeated header rows alone exceed a fresh band
+ * (takeTableFragmentPass), so that no page can repeat them. */
+const repeatedHeadersExceedFreshBand = new WeakSet<TableFragmentResult>();
+
 /** Default budget for one table geometry convergence. */
 const TABLE_CONVERGENCE_PASS_LIMIT = 16;
 
@@ -2544,7 +2553,18 @@ export function takeTableFragment(
   context: TableFragmentContext,
 ): TableFragmentResult {
   if (context.emptyBodyBand === true) return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, context));
-  if (context.narrowedBodyBand === undefined) return takeTableFragmentPasses(source, cursor, context);
+  if (context.narrowedBodyBand === undefined) {
+    const result = takeTableFragmentPasses(source, cursor, context);
+    // §17.4.49 repeats the header rows at the top of each page, which header
+    // rows taller than a fresh band cannot be: every page would ask for the
+    // next one and the table would never progress (#2495). They are then not
+    // repeated, as at a story-narrowed page start whose band never holds
+    // them (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT; library policy on other
+    // pages). Their first occurrence is an ordinary source row.
+    return repeatedHeadersExceedFreshBand.has(result)
+      ? takeTableFragmentPasses(source, cursor, Object.freeze({ ...context, omitsRepeatedHeaders: true as const }))
+      : result;
+  }
   const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
   // At such a page start the overflow of a row past the band takes no
   // further page (Word controls, measured for whole rows). The fragment
@@ -2859,7 +2879,9 @@ function takeTableFragmentPass(
       if (heightPt > availablePt + EPSILON_PT
         && !(context.oversizedCellPolicy === 'overflow-first-unit'
           && context.availableHeightPt >= context.freshPageHeightPt)) {
-        return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+        const result = { fragment: null, nextCursor: cursor, requiresFreshPage: true };
+        if (context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt) repeatedHeadersExceedFreshBand.add(result);
+        return passOf(result);
       }
       selected.push(selectedWholeRow(
         header,

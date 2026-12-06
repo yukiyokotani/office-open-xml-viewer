@@ -1195,6 +1195,51 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  // #2495, ordinary pages in every mode. A 110pt exact row holding one
+  // 10pt line exceeds the 100pt band that every page offers: it is clipped at
+  // the band end like a cell unit taller than the band (above), with its
+  // 10pt overflow within the next page, where the next row starts. Kept
+  // whole, admission could never place it. Its footnote reference (exact or
+  // atLeast) keeps the clip and admits the note with it.
+  it.each(['exact', 'atLeast'])('clips a footnoted %s row taller than the band on an ordinary page', (rule) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([{ ...tall(110, footnoted()), rowHeightRule: rule }, row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+    }
+  });
+
+  // The band shows the top of the clipped track, so a centred or bottom
+  // vAlign (§17.4.84) cell is laid out from its top there, as a recovered
+  // unit is: aligned against the 110pt track, its line would lie past the
+  // clip and never be painted.
+  it.each(['center', 'bottom'])('lays out a %s-aligned cell of a clipped exact row from its top', (vAlign) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(110, { ...cell('x'), vAlign }), row('r2')], settings);
+      const placed = pages[0]!.layers.body[0]!;
+      expect(placed.kind === 'table' && placed.rows[0]!.cells[0]!.contentBounds.yPt).toBeCloseTo(20);
+      const line = placed.kind === 'table' ? placed.rows[0]!.cells[0]!.blocks[0]! : undefined;
+      expect(line?.offsetPt).toBeCloseTo(0);
+      expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
+    }
+  });
+
+  // A repeated header row taller than the band no page can repeat: it is
+  // placed once as the first row (clipped at the band end), and the rows
+  // after it are paginated without it. Before #2495 every page asked for a
+  // fresh one.
+  it.each([
+    ['exact', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'exact' }],
+    ['auto', { ...row('', false, true), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('h', 110)] }] }] }],
+  ] as const)('does not repeat an %s header row taller than the band on an ordinary page', (_rule, header) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([header, row('a'), row('b')], settings);
+      expect(bodyTops(pages).slice(1)).toEqual([[['a', 20], ['b', 30], ['p', 40]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
   // A 190pt exact row of one 110pt line with a footnote reserving 16pt:
   // clipped at the 100pt band, its 90pt overflow within the next page, where
   // the next row starts.

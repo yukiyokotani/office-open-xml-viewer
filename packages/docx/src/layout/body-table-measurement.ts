@@ -1882,6 +1882,9 @@ function takeInFlowTableFragment(
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
     ...emptyBodyBand(request),
+    // A row whose authored exact or atLeast track exceeds a fresh band is
+    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
+    clipsOverBandTrack: true,
     placement: {
       container: {
         id: request.location.flowDomainId,
