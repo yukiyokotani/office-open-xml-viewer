@@ -5292,18 +5292,22 @@ function* paginateBodyPassSteps(
   }
   if (endnoteIds.length > 0) endnoteFlowStartPage = state.flow.pageIndex;
   // `word-vertical-section-upright-block-table`: an upright table adds no
-  // flow advance, so the flow position does not say how far the last page
-  // is occupied. Word continues the notes in the next strips, those meeting
-  // the table starting below it; note lines here do not wrap around upright
-  // tables, so the document-end notes start past its box, as the page's
-  // footnote band ends before it (committedFootnoteContentEndPt), clear of
-  // the table (library policy).
-  // The boxes count in every column count here: a multi-column section lets
-  // a footnote share the page with a table (uprightOccupiedEndPt), but the
-  // document-end notes are flow that must not be laid over one.
-  // This holds at every column and page the notes start, not only the
-  // first: a column starts at the region's block start, which can lie
-  // inside a table's box.
+  // flow advance. Word continues the document-end notes in the strips
+  // after the last paragraph, their separator included, and the strips
+  // meeting a table start below it or, with no room there, resume past it,
+  // as body text does: the notes are laid out at the flow position and wrap
+  // around the page's upright blocks (wrapsUprightBlocks), at every column
+  // and page they reach (a column starts at the region's block start, which
+  // can lie inside a table's box), in a multi-column section as in one
+  // column (library policy there; the controls have one column).
+  // A page-wide endnote area (WORD_PAGE_WIDE_ENDNOTE_AREA) balances its
+  // columns from a common top, and a note holding a table, a frame, a
+  // floating object or a shaded or bordered paragraph, or whose separator
+  // does not, does not flow as text around the tables
+  // (endnoteFlowsAroundUprightBlocks), nor do the endnotes of a section whose
+  // footnotes lie beneath the text, nor of a document that anchors a
+  // drawing, frame or floating table in any story: those start past the boxes
+  // instead, clear of the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
     if (registeredUprightEndPt > state.flow.cursorBlockPt) {
@@ -5381,8 +5385,24 @@ function* paginateBodyPassSteps(
   for (const id of modernEndnotes ? [] : endnoteIds) {
     let cursor: FootnoteCursor | null = null;
     let complete = false;
+    let flowingNote: boolean | undefined;
     while (!complete) {
-      clearUprightBoxesForEndnotes();
+      // Only upright text exclusions (the boxes and their text clearance)
+      // reaching past the cursor leave the notes anything to wrap around;
+      // elsewhere (every horizontal page among them) the notes are laid out
+      // as before, without asking whether they could.
+      // WORD_FOOTNOTE_BENEATH_TEXT footnotes follow the page's endnotes, not
+      // the upright boxes, so the endnotes of such a section keep the boxes
+      // clear and the footnotes after them do too (library policy).
+      const wraps = (session.uprightExclusionBlockEndPt?.() ?? Number.NEGATIVE_INFINITY) > state.flow.cursorBlockPt
+        && (flowingNote ??= session.endnoteFlowsAroundUprightBlocks?.(id) === true)
+        && sessionBeneathTextSections.get(session)?.has(state.flow.section.sectionOccurrenceId) !== true;
+      if (!wraps) clearUprightBoxesForEndnotes();
+      // A column whose notes wrap around upright tables is not empty at its
+      // start: a note that fits none of its room moves to the next column or
+      // page, and only a column with nothing in it admits note overflow.
+      const columnEmpty = state.flow.cursorBlockPt === state.flow.regionStartBlockPt
+        && state.footnoteReservePt === 0 && !wraps;
       const location = acquisitionLocation(state);
       const band = `endnotes:page:${state.flow.pageIndex}`
         + (activeRegion(state).columns.length > 1 ? `:band:${activeRegion(state).id}:${state.flow.columnIndex}` : '');
@@ -5392,20 +5412,20 @@ function* paginateBodyPassSteps(
           kind: 'endnote', referenceIds: Object.freeze([id]), pageIndex: state.flow.pageIndex,
           section: location.section, firstOnPage: band !== endnoteBand,
           bandTranslationPt: Object.freeze({ xPt: 0, yPt: state.flow.cursorBlockPt }),
+          ...(wraps ? { wrapsUprightBlocks: true as const } : {}),
           continuing: endnoteFlowStarted,
           container: { id: band, kind: 'endnote', capacity: 'unbounded', bounds: {
             xPt: location.availableBounds.xPt, yPt: 0,
             widthPt: location.availableBounds.widthPt, heightPt: location.section.geometry.pageHeight,
           } },
         }, cursor, location.availableBounds.heightPt, partitionFootnote, undefined,
-          recoveryAllowed('endnote', [id]) && state.flow.cursorBlockPt === state.flow.regionStartBlockPt && state.footnoteReservePt === 0
-            ? 'overflow' : undefined);
+          recoveryAllowed('endnote', [id]) && columnEmpty ? 'overflow' : undefined);
       } catch (error) {
         if (notePolicy?.recover(error)) continue;
         throw error;
       }
       if (!partition) {
-        if (state.flow.cursorBlockPt === state.flow.regionStartBlockPt && state.footnoteReservePt === 0) {
+        if (columnEmpty) {
           const error = new NoteOverflowRecoveryRequired('endnote', [id],
             new NoteCapacityExceededError('endnote', state.flow.pageIndex, band));
           if (notePolicy?.recover(error)) continue;

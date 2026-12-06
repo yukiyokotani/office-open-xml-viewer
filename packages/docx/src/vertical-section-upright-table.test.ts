@@ -606,15 +606,32 @@ describe('upright block table of a vertical section', () => {
       expect(pages[0]!.noteStart).not.toBeNull();
     });
 
-    it.each(['tbRl', 'tbLrV'] as const)('starts document-end notes past a final table (%s)', (direction) => {
+    /** Every note line of `page` that lies in a table's block range starts
+     * below that table (no note line is laid over a table). */
+    const expectNoteLinesBesideTables = (direction: Direction, page: Page) => {
+      for (const placed of page.tables) {
+        const start = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedRight : placed.paintedLeft - MARGIN.left;
+        const end = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedLeft : placed.paintedRight - MARGIN.left;
+        for (const line of page.noteLines) {
+          if (line.block >= start - 1e-6 && line.block < end - 1e-6) {
+            expect(line.inlineStart).toBeGreaterThanOrEqual(placed.bottom - 1e-6);
+          }
+        }
+      }
+    };
+
+    it.each(['tbRl', 'tbLrV'] as const)('continues document-end notes beside a final table (%s)', (direction) => {
       // The table adds no flow advance: the endnotes after the final empty
-      // paragraph start past its box, not at the flow position.
+      // paragraph continue at the flow position, beside the table, their
+      // lines meeting it starting below it.
       const endnoted = table(2, 40).replace('</w:p>', `${ENDNOTE_REFERENCE}</w:p>`);
       const pages = layOutPages(direction, [P, endnoted, '<w:p/>'], 1, 360, undefined, undefined,
         { endnote: paragraph('note').repeat(2) });
       expect(pages).toHaveLength(1);
       expect(pages[0]!.noteStart).not.toBeNull();
-      expect(tablesEnd(direction, pages[0]!)).toBeLessThanOrEqual(pages[0]!.noteStart! + 1e-6);
+      expect(pages[0]!.noteStart!).toBeLessThan(tablesEnd(direction, pages[0]!));
+      expect(pages[0]!.noteLines).toHaveLength(2);
+      expectNoteLinesBesideTables(direction, pages[0]!);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('starts every note of a page-start run in the room past it (%s)', (direction) => {
@@ -1093,10 +1110,11 @@ describe('upright block table of a vertical section', () => {
       expect(pages[0]!.noteIds.length).toBeGreaterThan(20);
     });
 
-    it.each(['tbRl', 'tbLrV'] as const)('keeps every column of document-end notes past a final table (%s)', (direction) => {
+    it.each(['tbRl', 'tbLrV'] as const)('keeps every column of document-end notes clear of a final table (%s)', (direction) => {
       // Two columns, mode 14: a 430 pt-wide table of one 450 pt row and a
       // ten-paragraph endnote that fills column 1 beside it and continues in
-      // column 2. Every fragment on the page starts past the table's box.
+      // column 2. The notes wrap around the table in every column: no note
+      // line lies over it.
       const endnoted = table(1, 450).replace(/w:w="1440"/g, 'w:w="4300"').replace(/w:w="2160"/g, 'w:w="4300"')
         .replace('</w:p>', `${ENDNOTE_REFERENCE}</w:p>`);
       const pages = layOutPages(direction, [endnoted, '<w:p/>'], 2, 360, undefined, undefined,
@@ -1104,17 +1122,29 @@ describe('upright block table of a vertical section', () => {
       const page = pages[0]!;
       expect(page.tables).toHaveLength(1);
       expect(page.noteParagraphs).toBeGreaterThan(0);
-      for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(tablesEnd(direction, page) - 1e-6);
+      expect(pages.reduce((sum, laid) => sum + laid.noteParagraphs, 0)).toBe(10);
+      for (const laid of pages) expectNoteLinesBesideTables(direction, laid);
     });
 
-    it.each([
-      ['tbRl', undefined], ['tbLrV', undefined], ['tbRl', 15], ['tbLrV', 15],
-    ] as const)('starts document-end notes past a final table in two columns (%s, mode %s)', (direction, mode) => {
+    it.each(['tbRl', 'tbLrV'] as const)('continues document-end notes beside a final table in two columns (%s)', (direction) => {
       // A multi-column section lets a footnote share the page with a table,
-      // but the document-end notes are not laid over it.
+      // but the document-end notes are flow: they wrap around it.
       const endnoted = table(2, 40).replace('</w:p>', `${ENDNOTE_REFERENCE}</w:p>`);
       const pages = layOutPages(direction, [P, endnoted, '<w:p/>'], 2, 360, undefined, undefined,
-        { endnote: paragraph('note').repeat(2), ...(mode === undefined ? {} : { compatibilityMode: mode }) });
+        { endnote: paragraph('note').repeat(2) });
+      expect(pages).toHaveLength(1);
+      expect(pages[0]!.noteStart).not.toBeNull();
+      expect(pages[0]!.noteStart!).toBeLessThan(tablesEnd(direction, pages[0]!));
+      expect(pages[0]!.noteLines).toHaveLength(2);
+      expectNoteLinesBesideTables(direction, pages[0]!);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('starts a page-wide endnote area past a final table in two columns (%s)', (direction) => {
+      // Mode 15 balances the endnotes of a multi-column section in one area
+      // from a common top: it starts past the table, not over it.
+      const endnoted = table(2, 40).replace('</w:p>', `${ENDNOTE_REFERENCE}</w:p>`);
+      const pages = layOutPages(direction, [P, endnoted, '<w:p/>'], 2, 360, undefined, undefined,
+        { endnote: paragraph('note').repeat(2), compatibilityMode: 15 });
       expect(pages).toHaveLength(1);
       expect(pages[0]!.noteStart).not.toBeNull();
       expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);

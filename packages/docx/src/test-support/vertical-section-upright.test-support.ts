@@ -94,6 +94,12 @@ export type Stories = Readonly<{
   /** The content of endnote 1, which `ENDNOTE_REFERENCE` refers to; endnotes
    * sit at the end of the document (the default w:endnotePr). */
   endnote?: string;
+  /** The content of the endnote separator story in place of the bare
+   * separator mark; null omits the story. */
+  endnoteSeparator?: string | null;
+  /** Lays the section's footnotes beneath its text (w:footnotePr w:pos
+   * beneathText) instead of at the page bottom. */
+  footnotesBeneathText?: boolean;
   /** The document's compatibility mode (w:compatSetting compatibilityMode). */
   compatibilityMode?: number;
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
@@ -105,6 +111,9 @@ export type Stories = Readonly<{
   /** Supplies the same reserved separator stories as `continuationNotice`
    * does, without the notice. */
   reservedSeparators?: boolean;
+  /** Supplies reserved endnote separator stories (a producer's), in place
+   * of the document's endnote separator stories. */
+  reservedEndnoteSeparators?: boolean;
 }>;
 /** A run referring to footnote `id` (1 to `Stories.footnoteCount`). */
 export const footnoteReference = (id: number) =>
@@ -127,6 +136,7 @@ function docx(
   const document = `<w:document xmlns:w="${W}" xmlns:r="${REL}"><w:body>${body.join('')}`
     + '<w:sectPr>'
     + storyKinds.map((kind) => `<w:${kind}Reference w:type="default" r:id="rId${kind}"/>`).join('')
+    + (stories.footnotesBeneathText ? '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>' : '')
     + '<w:pgSz w:w="11906" w:h="16838"/>'
     + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
     + (columns > 1 ? `<w:cols w:num="${columns}" w:space="425"/>` : '')
@@ -182,7 +192,8 @@ function docx(
     ] as Array<[string, Uint8Array]>),
     ...(stories.endnote === undefined ? [] : [
       ['word/endnotes.xml', xml(`<w:endnotes xmlns:w="${W}">`
-        + '<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>'
+        + (stories.endnoteSeparator === null ? ''
+          : `<w:endnote w:type="separator" w:id="-1">${stories.endnoteSeparator ?? '<w:p><w:r><w:separator/></w:r></w:p>'}</w:endnote>`)
         + '<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>'
         + `<w:endnote w:id="1">${stories.endnote}</w:endnote></w:endnotes>`)],
     ] as Array<[string, Uint8Array]>),
@@ -239,6 +250,11 @@ export interface Page {
   readonly drawings: Array<Readonly<{ left: number; top: number; width: number; height: number }>>;
   /** For each of `drawings`, the body index of the paragraph that anchors it. */
   readonly drawingParagraphs: number[];
+  /** How many drawings the page's note paragraphs paint. */
+  noteDrawings: number;
+  /** Each of `drawings` in the section's logical frame: its block extent
+   * like `strips` and its inline (physical y) extent. */
+  readonly drawingBoxes: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** Where the page's footnote band starts along the block axis, as a
    * distance from the first strip like `strips[].block`; null without notes. */
   noteStart: number | null;
@@ -252,6 +268,14 @@ export interface Page {
   notices: number;
   /** Where the page's note band ends along the block axis, like `noteStart`. */
   noteEnd: number | null;
+  /** The lines of the page's note paragraphs, in order, like `strips`. */
+  readonly noteLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
+  /** The page's note separator rules: their block position like `strips`,
+   * and their inline (physical y) extent. */
+  readonly noteRules: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines of the page's note separator paragraphs: their block
+   * position like `strips`, and their inline (physical y) extent. */
+  readonly separatorLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -277,7 +301,7 @@ export function layOutPages(
   } finally {
     archive.free();
   }
-  if (stories?.continuationNotice || stories?.reservedSeparators) {
+  if (stories?.continuationNotice || stories?.reservedSeparators || stories?.reservedEndnoteSeparators) {
     const run = { text: '', bold: false, italic: false, underline: false, strikethrough: false,
       fontSize: 10.5, color: null, fontFamily: 'serif', isLink: false, background: null,
       vertAlign: null, hyperlink: null };
@@ -290,15 +314,23 @@ export function layOutPages(
     const settings = model as unknown as { __noteLayoutSettings?: Record<string, unknown> };
     // The reserved stories take the place of the document's own separator
     // stories: a model retains one or the other.
-    const { footnoteSeparatorStory: _separator, footnoteContinuationSeparatorStory: _continuation, ...kept }
-      = settings.__noteLayoutSettings ?? {};
-    settings.__noteLayoutSettings = { ...kept, reservedSeparators: { footnote: {
-      separator: rule('short'), continuationSeparator: rule('full'),
-      continuationNotice: stories.continuationNotice
-        ? { paragraph: { paragraph: stories.continuationNoticeLinePt === undefined ? noticeParagraph
-          : { ...noticeParagraph, lineSpacing: { value: stories.continuationNoticeLinePt, rule: 'exact', explicit: true } },
-        contentMark: { run } } } : {},
-    } } };
+    if (stories.reservedEndnoteSeparators) {
+      const { endnoteSeparatorStory: _separator, endnoteContinuationSeparatorStory: _continuation, ...kept }
+        = settings.__noteLayoutSettings ?? {};
+      settings.__noteLayoutSettings = { ...kept, reservedSeparators: { endnote: {
+        separator: rule('short'), continuationSeparator: rule('full'), continuationNotice: {},
+      } } };
+    } else {
+      const { footnoteSeparatorStory: _separator, footnoteContinuationSeparatorStory: _continuation, ...kept }
+        = settings.__noteLayoutSettings ?? {};
+      settings.__noteLayoutSettings = { ...kept, reservedSeparators: { footnote: {
+        separator: rule('short'), continuationSeparator: rule('full'),
+        continuationNotice: stories.continuationNotice
+          ? { paragraph: { paragraph: stories.continuationNoticeLinePt === undefined ? noticeParagraph
+            : { ...noticeParagraph, lineSpacing: { value: stories.continuationNoticeLinePt, rule: 'exact', explicit: true } },
+          contentMark: { run } } } : {},
+      } } };
+    }
   }
   const layout = layoutDocument(
     model,
@@ -314,7 +346,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -324,6 +356,25 @@ export function layOutPages(
     page.noteEnd = Math.max(page.noteEnd ?? start, start + note.advancePt);
     page.noteStarts.push(start);
     page.noteStart = page.noteStart === null ? start : Math.min(page.noteStart, start);
+    if (note.kind !== 'note') continue;
+    for (const segment of [...note.separator, ...(note.leading?.rule ? [note.leading.rule.segment] : [])]) {
+      page.noteRules.push({ block: segment.from.yPt - blockOrigin,
+        inlineStart: Math.min(segment.from.xPt, segment.to.xPt), inlineEnd: Math.max(segment.from.xPt, segment.to.xPt) });
+    }
+    for (const separator of [note.leading?.paragraph, ...(note.leading?.followingParagraphs ?? [])]) {
+      for (const line of separator?.lines ?? []) {
+        page.separatorLines.push({ block: line.bounds.yPt - blockOrigin, blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin,
+          inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
+      }
+    }
+    for (const block of note.story.blocks) {
+      if (block.kind !== 'paragraph') continue;
+      page.noteDrawings += block.drawings.length;
+      for (const line of block.lines) {
+        page.noteLines.push({ block: line.bounds.yPt - blockOrigin, inlineStart: line.bounds.xPt,
+          blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
+      }
+    }
   }
   for (const node of laidOut.layers.body) {
     if (node.kind === 'table' || node.kind === 'paragraph') page.order.push(node.kind);
@@ -343,6 +394,9 @@ export function layOutPages(
       })));
       for (const drawing of node.drawings) {
         page.drawingParagraphs.push(node.source.path[0]!);
+        page.drawingBoxes.push({ block: drawing.flowBounds.yPt - blockOrigin,
+          blockEnd: drawing.flowBounds.yPt + drawing.flowBounds.heightPt - blockOrigin,
+          inlineStart: drawing.flowBounds.xPt, inlineEnd: drawing.flowBounds.xPt + drawing.flowBounds.widthPt });
         // Section-logical frame: x inline (physical y), y block.
         page.drawings.push({
           left: direction === 'tbRl'

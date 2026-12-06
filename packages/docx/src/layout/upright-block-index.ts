@@ -107,6 +107,10 @@ export interface UprightBlockPageIndex {
   lastExclusionBucket: number;
   /** Text exclusions registered so far; numbers their float identities. */
   exclusionCount: number;
+  /** The far block edge of the text exclusions registered so far (the
+   * boxes' far edges extended by the text clearance): how far text can meet
+   * them. Negative infinity while there is none. */
+  exclusionBlockEndPt: number;
 }
 
 /** A text exclusion of an upright block: its section-logical rectangle (the
@@ -220,6 +224,7 @@ export function emptyUprightBlockPageIndex(): UprightBlockPageIndex {
     wideExclusions: [],
     lastExclusionBucket: Number.NEGATIVE_INFINITY,
     exclusionCount: 0,
+    exclusionBlockEndPt: Number.NEGATIVE_INFINITY,
   };
 }
 
@@ -233,6 +238,7 @@ export function addUprightBlockExclusion(
   const entry = Object.freeze({ exclusion, ordinal: index.exclusionCount });
   index.exclusionCount += 1;
   const { xPt, yPt, widthPt, heightPt } = exclusion.bounds;
+  index.exclusionBlockEndPt = Math.max(index.exclusionBlockEndPt, yPt + heightPt);
   const firstBlock = bucketOf(yPt);
   const lastBlock = bucketOf(yPt + heightPt);
   const firstInline = bucketOf(xPt);

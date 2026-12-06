@@ -35,8 +35,13 @@ export function acquireNoteColumnPartition(
   if (!session.layoutNotes) throw new Error('Note continuation requires note acquisition');
   // A row/cell cursor owns a shaped epoch. Complete-block boundaries may
   // reflow the suffix; an in-row cut must keep its source geometry.
+  // A note wrapped around the upright blocks of its page
+  // (`wrapsUprightBlocks`) is laid out for the position it continues at, so
+  // its suffix is laid out there as well; and a cut made in such a layout
+  // (FootnoteCursor.uprightWrapped) holds for no other.
   let reflow = !cursor?.tableCursor && cursor?.sourceContinuation !== undefined
-    && cursor.inlineExtentPt !== request.container.bounds.widthPt;
+    && (cursor.inlineExtentPt !== request.container.bounds.widthPt || request.wrapsUprightBlocks === true
+      || cursor.uprightWrapped === true);
   let sourceStart = reflow ? cursor!.sourceContinuation : cursor?.acquisitionStart;
   const acquire = () => session.layoutNotes!({ ...request, deferNoteFields: true,
     ...(sourceStart ? { sourceStart } : {}),
@@ -56,7 +61,8 @@ export function acquireNoteColumnPartition(
     const result = extent !== 'overflow'
       ? partition(acquired, from, capacityPt, notice, extent)
       : partition(acquired, from, capacityPt, notice) ?? partition(acquired, from, capacityPt, notice, 'overflow');
-    return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
+    return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment),
+      nextCursor: wrappedCut(result.nextCursor, request) }) : null;
   }
   const noticeChoice = noticelessRetry.choice;
   // The notice's room is taken from the capacity (not where the caller
@@ -83,7 +89,15 @@ export function acquireNoteColumnPartition(
   const result = kept
     // Last, the unit no note area holds, with its full ink.
     ?? (extent === 'overflow' ? partition(acquired, from, capacityPt, notice, 'overflow') : null);
-  return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment) }) : null;
+  return result ? Object.freeze({ ...result, fragment: destinationOwnedNote(result.fragment),
+    nextCursor: wrappedCut(result.nextCursor, request) }) : null;
+}
+
+/** A cut made in a note laid out around upright blocks is marked as such
+ * (FootnoteCursor.uprightWrapped). */
+function wrappedCut(cursor: FootnoteCursor | null, request: NoteLayoutAcquisitionInput): FootnoteCursor | null {
+  return cursor && request.wrapsUprightBlocks === true && cursor.uprightWrapped !== true
+    ? Object.freeze({ ...cursor, uprightWrapped: true as const }) : cursor;
 }
 
 /** Cache reuse shares source geometry, never a prior destination's ownership. */
