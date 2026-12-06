@@ -149,6 +149,7 @@ import {
   type RetainedTableAcquisition,
   type RetainedTableColumns,
   shareRotatedCellReacquisition,
+  verticalCellMode,
   retainedTableAcquisitionIsReusableAcrossPages,
 } from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
@@ -4697,6 +4698,16 @@ function acquireTableColumnInput(
     });
     return (cell, preferredWidth) => {
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
+      // A cell laid out in a rotated frame (verticalCellMode) holds no
+      // horizontal lines, which cell acquisition enters it with; the intrinsic
+      // measurement keeps the parent's other environment policies.
+      const cellRotated = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]) !== undefined;
+      const cellEnvironment = (): ReturnType<typeof paragraphMeasurementEnvironment> => {
+        const environment = paragraphMeasurementEnvironment(state, cellStory);
+        if (!cellRotated || !environment.horizontalLineFlow) return environment;
+        const { horizontalLineFlow: _horizontal, ...rotated } = environment;
+        return rotated;
+      };
       return measureTableCellIntrinsicWidths(
         cell,
         ownerMargins.get(cell as object) ?? effCellMargins(cell, owner),
@@ -4750,7 +4761,7 @@ function acquireTableColumnInput(
                 ? Number.MAX_SAFE_INTEGER
                 : contentWPt,
               { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
-              paragraphMeasurementEnvironment(state, cellStory),
+              cellEnvironment(),
               numbering,
               { preserveWhitespaceOnlyContent: true },
             );
@@ -4765,7 +4776,7 @@ function acquireTableColumnInput(
               { ...context, firstIndentPt: 0 },
               Number.MAX_SAFE_INTEGER,
               { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
-              paragraphMeasurementEnvironment(state, cellStory),
+              cellEnvironment(),
               numbering,
               { preserveWhitespaceOnlyContent: true },
             );

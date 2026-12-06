@@ -2251,6 +2251,33 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(placement.paintOps[0]!.letterSpacingPt).toBe(0);
   });
 
+  it.each([[undefined, 'lrTb'], ['tbRl', 'tbRl'], ['btLr', 'btLr']])(
+    'sizes an AutoFit %s cell by the geometry its lines are laid out in', (textDirection) => {
+      const widthOf = (align: string): number => {
+        const borders = { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null };
+        const table = {
+          type: 'table', layout: 'autofit', colWidths: [1], widthPt: 1, borders, jc: 'left',
+          cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+          rows: [{ rowHeight: null, rowHeightRule: 'auto', isHeader: false, cells: [{
+            content: [paragraphOf([{ text: '漢', ruby: rubyOf(align, 'かきくけこさしすせそ') }])],
+            colSpan: 1, vMerge: null, borders, background: null, vAlign: 'top', widthPt: null, widthPct: null,
+            marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0,
+            ...(textDirection ? { textDirection } : {}),
+          }] }],
+        } as unknown as BodyElement;
+        const node = layoutBody([table]).layers.body.find((entry) => entry.kind === 'table');
+        if (!node || node.kind !== 'table') throw new Error('Missing table');
+        return node.columnWidthsPt[0]!;
+      };
+      if (textDirection === undefined) {
+        // The column is 10pt of base plus the 5pt guide's line; the 50pt guide stands beside it.
+        expect(widthOf('rightVertical')).toBeCloseTo(10 + columnWidth, 6);
+      } else {
+        // A rotated cell keeps the guide above its base: the intrinsic width does not change.
+        expect(widthOf('rightVertical')).toBeCloseTo(widthOf('center'), 6);
+      }
+    });
+
   it('leaves the other alignments and vertical sections as they were', () => {
     for (const align of ['center', 'left', 'right', 'distributeLetter']) {
       const line = layoutParagraph([{ text: '漢字', ruby: rubyOf(align) }]).lines[0]!;
