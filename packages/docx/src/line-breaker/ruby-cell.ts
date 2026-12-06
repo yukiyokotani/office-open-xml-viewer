@@ -37,7 +37,7 @@ export function placedUnitOf(segment: Pick<LayoutTextSeg, 'placedUnit'>): Placed
  * shaped and painted whole, or its joining forms would be lost. */
 const CURSIVE_JOINING_RE = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Mongolian}\p{Script=Nko}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\p{Script=Sogdian}\p{Script=Manichaean}\p{Script=Psalter_Pahlavi}\p{Script=Phags_Pa}]/u;
 
-function joinsCursively(text: string): boolean {
+export function joinsCursively(text: string): boolean {
   return CURSIVE_JOINING_RE.test(text);
 }
 

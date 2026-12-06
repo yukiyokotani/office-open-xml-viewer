@@ -1,5 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
-import { rubyCellOf } from './ruby-cell.js';
+import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
@@ -15,6 +15,7 @@ import {
   lineBreakClass,
   containsSeaScript,
   graphemeClusterOffsets,
+  hasStrongRtl,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
@@ -189,8 +190,21 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
-/** Strong right-to-left scripts (Hebrew, Arabic and the blocks around them, their presentation forms and the right-to-left supplementary scripts). */
-const RIGHT_TO_LEFT_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]|[\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+/** Whether every run of the ruby base starting at `index` (the run that
+ * carries the guide and the w:rubyBase runs that continue it) lies inside the
+ * rightVertical column's evidence: left-to-right text of no complex script
+ * and no cursively joining or directional-control character. The cell is one
+ * geometry, so one outside run keeps the whole cell on the previous
+ * placement. */
+function rubyBaseAdmitsColumn(runs: readonly ParagraphLayoutRun[], index: number): boolean {
+  for (let i = index; i < runs.length; i++) {
+    const run = runs[i]!;
+    if (i > index && !('rubyBaseContinuation' in run && run.rubyBaseContinuation)) break;
+    if (run.type !== 'text') continue;
+    if (run.rtl === true || run.cs === true || hasStrongRtl(run.text ?? '') || joinsCursively(run.text ?? '')) return false;
+  }
+  return true;
+}
 
 /** ECMA-376 §17.3.2.5/§17.3.2.33 change displayed case, not run ownership.
  * §17.3.3.30 symbol normalization may also expand a scalar to a surrogate
@@ -339,7 +353,7 @@ export function appendTextPiece(
       // no tracking).
       ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
-        && r.rtl !== true && r.cs !== true && !RIGHT_TO_LEFT_SCRIPT.test(r.text ?? '')
+        && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
         ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }

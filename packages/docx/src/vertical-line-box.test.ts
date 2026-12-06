@@ -2213,6 +2213,24 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(placement.paintOps[0]!.letterSpacingPt ?? 0).toBe(0);
   });
 
+  it.each([
+    ['an Arabic continuation run', [{ text: '漢', ruby: true }, { text: 'سلام', extra: { rubyBaseContinuation: true } }]],
+    ['a Hebrew continuation run marked rtl', [{ text: '漢', ruby: true }, { text: 'אב', extra: { rubyBaseContinuation: true, rtl: true } }]],
+    ['a complex-script continuation run', [{ text: '漢', ruby: true }, { text: 'AB', extra: { rubyBaseContinuation: true, cs: true } }]],
+    ['a right-to-left control character', [{ text: '\u200FAB', ruby: true }]],
+    ['a Mongolian base', [{ text: 'ᠮᠣᠩ', ruby: true }]],
+  ] as const)('keeps the previous placement for %s', (_name, specs) => {
+    const runs = specs.map((spec) => ({
+      text: spec.text, ...('extra' in spec ? { extra: spec.extra } : {}),
+      ...('ruby' in spec ? { ruby: rubyOf('rightVertical') } : {}),
+    }));
+    const line = layoutParagraph(runs).lines[0]!;
+    const placements = textPlacements(line);
+    const placement = placements.find((entry) => entry.ruby)!;
+    expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+    for (const entry of placements) expect(entry.paintOps.every((op) => (op.letterSpacingPt ?? 0) === 0)).toBe(true);
+  });
+
   it('stacks the guide upright and turned in a column centred on the base font box', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }]).lines[0]!;
     const placement = guideOf(line);
