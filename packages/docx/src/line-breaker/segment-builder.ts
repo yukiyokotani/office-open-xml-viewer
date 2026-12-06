@@ -1,5 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
-import { joinsCursively, rubyCellOf } from './ruby-cell.js';
+import { joinsCursively, rightVerticalColumnLengthPt, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
@@ -190,18 +190,6 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
-/** An exact line (§17.3.1.33) does not grow: a column taller than the line
- * would overlap its neighbours, so it keeps the previous placement (unmeasured
- * in Word). The column stacks its letters one guide size apart (a turned
- * letter is at most one em), so the guide's letters at its size bound it. */
-function rubyColumnFitsExactLine(
-  ruby: Readonly<{ text: string; fontSizePt: number }>,
-  lineSpacing: LineLayoutEnvironment['lineSpacing'],
-): boolean {
-  if (lineSpacing?.rule !== 'exact') return true;
-  return Array.from(ruby.text).length * ruby.fontSizePt <= lineSpacing.value + 1e-6;
-}
-
 /** Whether every run of the ruby base starting at `index` (the run that
  * carries the guide and the w:rubyBase runs that continue it) lies inside the
  * rightVertical column's evidence: left-to-right text of no complex script
@@ -366,7 +354,6 @@ export function appendTextPiece(
       ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
-        && rubyColumnFitsExactLine(ruby, environment.lineSpacing)
         ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }
@@ -2279,6 +2266,20 @@ function emitResolvedTextSegment(
   // (Read once and cleared: only the first emission of a reshaped unit.)
   const unitContinuesPrevious = emissionState.unitContinuesPrevious === true;
   if (unitContinuesPrevious) emissionState.unitContinuesPrevious = false;
+  // An exact line (§17.3.1.33) does not grow: a column taller than the line
+  // would overlap its neighbours, so it keeps the previous placement (Word's
+  // is unmeasured). The column is measured from the guide's planned cells,
+  // before any base piece takes the narrowing. Whether a column that fits
+  // by length still reaches into the adjacent exact line is unmeasured.
+  if (rubyGroup?.rightVerticalColumn === true && rubyGroup.pieces.length === 0
+    && environment.lineSpacing?.rule === 'exact') {
+    const lengthPt = rightVerticalColumnLengthPt(
+      { textLayoutService: environment.layoutServices?.text, textShapeRequest },
+      rubyGroup.ruby, environment.verticalGlyphMeasurement);
+    if (lengthPt === undefined || lengthPt > environment.lineSpacing.value + 1e-6) {
+      delete (rubyGroup as { rightVerticalColumn?: true }).rightVerticalColumn;
+    }
+  }
   segs.push({
     text,
     script: resolvedScript,
