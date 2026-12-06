@@ -1148,6 +1148,7 @@ function layoutBodyStory(
       containers: [],
       lineNumberingEligible: false,
       ...(request.container.quarterTurned ? { quarterTurned: true } : {}),
+      ...(request.container.withinRotatedFrame ? { withinRotatedFrame: true } : {}),
       ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a

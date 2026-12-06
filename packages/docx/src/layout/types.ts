@@ -1882,6 +1882,9 @@ export interface FlowContainer {
   readonly quarterTurnMath?: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
   readonly quarterTurned?: boolean;
+  /** A horizontal text box inside a quarter-turned frame (its host's story is
+   * rotated), so its lines are physically turned though it is not. */
+  readonly withinRotatedFrame?: boolean;
   /** The bodyPr frame's line metrics (WORD_VERTICAL_LINE_CENTRED_BOX).
    * Stacked WordArt uses a quarter turn for projection only. */
   readonly verticalFrameLines?: 'rotated' | 'upright';

@@ -6586,6 +6586,10 @@ export function acquireShapeTextBoxLayout(
       bounds: innerBounds,
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
+      // Inside a turned host (a rotated text box or cell) a horizontal box's
+      // lines are turned with it.
+      ...(!verticalMode && options.environment.horizontalLineFlow !== true
+        ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
       ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),

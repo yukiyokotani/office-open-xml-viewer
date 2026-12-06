@@ -107,7 +107,7 @@ export function paragraphMeasurementEnvironment(
   // enters a rotated cell its parent's environment does not show.
   if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK
     && !closingPairSourceStory?.verticalCell && !closingPairSourceStory?.verticalFrameLines
-    && !closingPairSourceStory?.quarterTurned
+    && !closingPairSourceStory?.quarterTurned && !closingPairSourceStory?.withinRotatedFrame
     && !closingPairSourceStory?.containers.some((container) => container.nonHorizontalFlow)) {
     environment.horizontalLineFlow = true;
   }

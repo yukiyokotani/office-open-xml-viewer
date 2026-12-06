@@ -8,6 +8,7 @@ import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService } from './layout/text.js';
 import { testFontSnapshot } from './layout/test-font-snapshot.js';
 import { paragraphMarkLineMetrics } from './line-layout.js';
+import { enterTableCellStoryContext } from './layout-context.js';
 import { wordVerticalSingleLinePx } from './layout/line-compatibility.js';
 import { clusterBoxes } from './layout/visual-cluster-geometry.js';
 
@@ -2251,7 +2252,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(placement.paintOps[0]!.letterSpacingPt).toBe(0);
   });
 
-  it.each([[undefined, 'lrTb'], ['tbRl', 'tbRl'], ['btLr', 'btLr']])(
+  it.each([undefined, 'tbRl', 'btLr'] as const)(
     'sizes an AutoFit %s cell by the geometry its lines are laid out in', (textDirection) => {
       const widthOf = (align: string): number => {
         const borders = { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null };
@@ -2277,6 +2278,11 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
         expect(widthOf('rightVertical')).toBeCloseTo(widthOf('center'), 6);
       }
     });
+
+  it('keeps a horizontal box inside a turned host out of the column layout, with its cells', () => {
+    const story = { story: 'textbox', containers: [], lineNumberingEligible: false, withinRotatedFrame: true } as const;
+    expect(enterTableCellStoryContext(story, true).withinRotatedFrame).toBe(true);
+  });
 
   it('leaves the other alignments and vertical sections as they were', () => {
     for (const align of ['center', 'left', 'right', 'distributeLetter']) {
