@@ -5033,9 +5033,11 @@ function* paginateBodyPassSteps(
           // its notes leave, it is the same row, which keeps charging only
           // its band even where its first line now exceeds that band and is
           // recovered as an over-band unit.
+          // A table nested in the row clipped for its own authored track
+          // (TableFragmentContext.clipsNestedOverBandTrack) leaves the body
+          // fragment itself unclipped; it is retried the same way.
           const authoredTrackRetry = acquired.clipsAuthoredTrack === true
-            && !state.flow.pageHasContent && acquired.layout.clipBounds !== undefined
-            && availableBlockExtentPt > 0;
+            && !state.flow.pageHasContent && availableBlockExtentPt > 0;
           acquired = (atStoryNarrowedPageStart && !state.flow.pageHasContent
             && acquired.layout.clipBounds !== undefined && availableBlockExtentPt > 0) || authoredTrackRetry
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))

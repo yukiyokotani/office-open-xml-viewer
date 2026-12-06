@@ -1885,6 +1885,9 @@ function takeInFlowTableFragment(
     // A row whose authored exact or atLeast track exceeds a fresh band is
     // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
     clipsOverBandTrack: true,
+    // So does a table nested in its rows, on a page no story narrows at its
+    // start (TableFragmentContext.clipsNestedOverBandTrack).
+    clipsNestedOverBandTrack: true,
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.
