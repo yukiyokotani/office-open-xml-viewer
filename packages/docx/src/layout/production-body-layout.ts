@@ -2475,8 +2475,8 @@ function layoutBodyNotes(
   return Object.freeze(notes);
 }
 
-/** A selected separator story that is its mark alone: one paragraph
- * without borders or shading whose runs are the marker run, the inline
+/** A selected separator story that is its mark alone: one left-to-right
+ * paragraph without borders or shading whose runs are the marker run, the inline
  * object glued before it and empty text. */
 function selectedSeparatorIsBareMark(
   context: BodySessionDependencies,
@@ -2485,6 +2485,9 @@ function selectedSeparatorIsBareMark(
   if (definition.paragraphCount !== 1) return false;
   const source = context.source.blocks.resolve(definition.paragraph);
   if (source.type !== 'paragraph' || source.shading || source.borders) return false;
+  // A right-to-left rule starts at the mark's far edge, which the room's
+  // check does not see: such a story wraps instead.
+  if ((source as Readonly<{ bidi?: boolean }>).bidi === true) return false;
   const markerRunIndex = source.runs.findIndex(isNoteSeparatorMarkerRun);
   return markerRunIndex >= 0 && source.runs.every((run, index) => index === markerRunIndex
     || (run.type === 'shape' && index === markerRunIndex - 1)

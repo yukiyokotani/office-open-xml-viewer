@@ -203,10 +203,13 @@ describe('document-end notes beside upright tables', () => {
     for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
   });
 
-  it.each(['tbRl', 'tbLrV'] as const)('keep a rule for an indented separator mark below a tall table (%s)', (direction) => {
-    // The indent moves the mark past the room below the table: the
+  it.each([
+    ['tbRl', ''], ['tbLrV', ''], ['tbRl', '<w:bidi/>'], ['tbLrV', '<w:bidi/>'],
+  ] as const)('keep a rule for an indented separator mark below a tall table (%s %s)', (direction, bidi) => {
+    // The indent moves the mark past the room below the table (in a
+    // right-to-left paragraph the rule starts at its far edge): the
     // separator wraps instead and its rule is still drawn.
-    const separator = '<w:p><w:pPr><w:ind w:left="480"/></w:pPr><w:r><w:separator/></w:r></w:p>';
+    const separator = `<w:p><w:pPr>${bidi}<w:ind w:left="480"/></w:pPr><w:r><w:separator/></w:r></w:p>`;
     const pages = layOutPages(direction, [P, endnoted(table(2, 340)), '<w:p/>'], 1, 360, undefined, undefined,
       { endnote: NOTE, endnoteSeparator: separator });
     const page = pages[0]!;
