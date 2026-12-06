@@ -1915,16 +1915,19 @@ describe('retained table pagination', () => {
   });
 
   // #2495: header rows taller than every band of the section (the margin
-  // band, which a header or footer only narrows) can be repeated on no page.
-  // They are left out of an ordinary body table; header rows that some page
-  // may hold, or whose page-dependent block may lay them out shorter on
-  // another page, keep asking for a fresh page.
+  // band, which a header or footer only narrows) at every width and on
+  // every page can be repeated on no page. They are left out of an ordinary
+  // body table. Header rows that some page may hold keep asking for a fresh
+  // page: the bound allows it, their lines may rewrap shorter at another
+  // width (only the tallest line is certain), or a page-dependent block may
+  // lay them out shorter on another page.
   it.each([
-    ['stable header rows no page holds', false, 100, [1, 2]],
-    ['stable header rows a page may hold', false, 130, null],
-    ['page-dependent header rows', true, 100, null],
-  ] as const)('repeats %s accordingly', (_name, pageDependent, pageBandBoundPt, rows) => {
-    const header = row(0, 120, { repeatedHeader: true });
+    ['a stable header line no page holds', false, [120], 100, [1, 2]],
+    ['a header line a page may hold', false, [120], 130, null],
+    ['header lines that may rewrap shorter', false, Array.from({ length: 12 }, () => 10), 100, null],
+    ['a page-dependent header line', true, [120], 100, null],
+  ] as const)('repeats %s accordingly', (_name, pageDependent, lines, pageBandBoundPt, rows) => {
+    const header = row(0, 120, { repeatedHeader: true, paragraph: paragraph('header-lines', [...lines]) });
     const headerRow = pageDependent ? {
       ...header,
       cells: header.cells.map((cell) => ({

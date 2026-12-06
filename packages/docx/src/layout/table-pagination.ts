@@ -2583,7 +2583,7 @@ export function takeTableFragment(
     // repeated, as at a story-narrowed page start whose band never holds
     // them (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT; library policy on other
     // pages). Their first occurrence is an ordinary source row. Header rows
-    // whose page-dependent blocks may fit another page keep asking.
+    // that may fit some page (leadingHeaderLeastHeightOf) keep asking.
     return repeatedHeadersExceedFreshBand.has(result)
       ? takeTableFragmentPasses(source, cursor, Object.freeze({ ...context, omitsRepeatedHeaders: true as const }))
       : result;
@@ -2794,6 +2794,37 @@ function leadingHeaderCountOf(input: TableLayoutInput): number {
   return count;
 }
 
+/** The least height the leading header rows of a table have at any width
+ * and on any page, read once per input. An exact track (§17.4.80) has its
+ * authored height; any other row is no shorter than its authored atLeast
+ * height and than its tallest line, whose advance follows its tallest
+ * content wherever the line breaks. A block that is laid out again on each
+ * page (a PAGE field), a nested table and a cell of vertical text count for
+ * nothing. */
+const leadingHeaderLeastHeights = new WeakMap<TableLayoutInput, number>();
+function leadingHeaderLeastHeightOf(input: TableLayoutInput): number {
+  let leastPt = leadingHeaderLeastHeights.get(input);
+  if (leastPt !== undefined) return leastPt;
+  leastPt = 0;
+  for (const row of input.rows.slice(0, leadingHeaderCountOf(input))) {
+    if (row.heightRule === 'exact') {
+      leastPt += Math.max(0, row.heightPt ?? 0);
+      continue;
+    }
+    let rowPt = row.heightRule === 'atLeast' ? Math.max(0, row.heightPt ?? 0) : 0;
+    for (const cell of row.cells) {
+      if (cell.verticalText) continue;
+      for (const block of cell.blocks) {
+        if (block.pageDependent === true || block.layout.kind !== 'paragraph') continue;
+        for (const line of block.layout.lines) rowPt = Math.max(rowPt, line.advancePt);
+      }
+    }
+    leastPt += rowPt;
+  }
+  leadingHeaderLeastHeights.set(input, leastPt);
+  return leastPt;
+}
+
 function takeTableFragmentPass(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -2903,14 +2934,10 @@ function takeTableFragmentPass(
         && !(context.oversizedCellPolicy === 'overflow-first-unit'
           && context.availableHeightPt >= context.freshPageHeightPt)) {
         const result = { fragment: null, nextCursor: cursor, requiresFreshPage: true };
-        // Only for an ordinary body table whose header rows, of one geometry
-        // on every page (a page-dependent block, a PAGE field, may lay them
-        // out shorter on another page), exceed every band of the section.
+        // Only for an ordinary body table whose header rows exceed every
+        // band of the section at every width and on every page.
         if (context.pageBandBoundPt !== undefined
-          && context.availableHeightPt - availablePt + heightPt > context.pageBandBoundPt + EPSILON_PT
-          && !(context.reacquirePageDependentBlock && source.input.rows.slice(0, headerCount).some((header) => (
-            header.cells.some((cell) => cell.blocks.some((block) => block.pageDependent === true))
-          )))) {
+          && leadingHeaderLeastHeightOf(source.input) > context.pageBandBoundPt + EPSILON_PT) {
           repeatedHeadersExceedFreshBand.add(result);
         }
         return passOf(result);
