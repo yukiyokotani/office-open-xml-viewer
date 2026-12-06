@@ -132,10 +132,6 @@ export interface BodyTableAcquisitionInput {
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
-  /** Whether a page after the next one, among those of the section the
-   * paginator already knows, offers a body interval of at least the given
-   * extent (table-pagination.ts TableFragmentContext.laterPageHoldsHeight). */
-  readonly laterPageHoldsBlockExtent?: (extentPt: number) => boolean;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
   /** `word-vertical-section-upright-block-table`: the text exclusions of the

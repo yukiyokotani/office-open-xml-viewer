@@ -204,7 +204,7 @@ export interface TableFragmentContext {
   readonly wholeRowChargePt?: number;
   /** Set by takeTableFragment only: select the fragment without repeated
    * header rows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, and header rows
-   * taller than a fresh band). */
+   * taller than every band of the section). */
   readonly omitsRepeatedHeaders?: true;
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
@@ -212,12 +212,12 @@ export interface TableFragmentContext {
    * takeTableFragment for the fragment that keeps the page-end clip at a
    * story-narrowed page start; never inherited by nested tables. */
   readonly clipsOverBandTrack?: true;
-  /** An ordinary in-flow body table fragment: whether a page after the next
-   * one offers a band of at least the given height. Repeated header rows
-   * taller than the fresh band are left out only when none does
+  /** An ordinary in-flow body table fragment: a height no page of its
+   * section offers as body band (the margin band, which a header or footer
+   * only narrows). Repeated header rows taller than it are left out
    * (takeTableFragment). Set by body-table-measurement.ts; never inherited
    * by nested tables. */
-  readonly laterPageHoldsHeight?: (heightPt: number) => boolean;
+  readonly pageBandBoundPt?: number;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -502,7 +502,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
-    laterPageHoldsHeight: _bodyBandsOnly, ...inherited
+    pageBandBoundPt: _bodyBandsOnly, ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
@@ -818,7 +818,7 @@ function nestedWholeContext(
     wholeRowChargePt: undefined,
     omitsRepeatedHeaders: undefined,
     clipsOverBandTrack: undefined,
-    laterPageHoldsHeight: undefined,
+    pageBandBoundPt: undefined,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2528,8 +2528,8 @@ type FragmentPass = Readonly<{
   cut: ReadonlyMap<number, TableRowLayoutInput>;
 }>;
 
-/** Answers of a pass whose repeated header rows alone exceed a fresh band
- * (takeTableFragmentPass), so that no page can repeat them. */
+/** Answers of a pass whose repeated header rows alone exceed every band of
+ * the section (takeTableFragmentPass), so that no page can repeat them. */
 const repeatedHeadersExceedFreshBand = new WeakSet<TableFragmentResult>();
 
 /** Default budget for one table geometry convergence. */
@@ -2578,8 +2578,8 @@ export function takeTableFragment(
   if (context.narrowedBodyBand === undefined) {
     const result = takeTableFragmentPasses(source, cursor, context);
     // §17.4.49 repeats the header rows at the top of each page, which header
-    // rows taller than a fresh band cannot be: every page would ask for the
-    // next one and the table would never progress (#2495). They are then not
+    // rows taller than every band of the section cannot be: every page would
+    // ask for the next one and the table would never progress (#2495). They are then not
     // repeated, as at a story-narrowed page start whose band never holds
     // them (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT; library policy on other
     // pages). Their first occurrence is an ordinary source row. Header rows
@@ -2903,16 +2903,14 @@ function takeTableFragmentPass(
         && !(context.oversizedCellPolicy === 'overflow-first-unit'
           && context.availableHeightPt >= context.freshPageHeightPt)) {
         const result = { fragment: null, nextCursor: cursor, requiresFreshPage: true };
-        // Only on the fresh band of an ordinary body table, for header rows of
-        // one geometry on every page (a page-dependent block, a PAGE field,
-        // may lay them out shorter on another page), when no later page of
-        // the section offers a band that holds them.
-        if (context.laterPageHoldsHeight
-          && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
+        // Only for an ordinary body table whose header rows, of one geometry
+        // on every page (a page-dependent block, a PAGE field, may lay them
+        // out shorter on another page), exceed every band of the section.
+        if (context.pageBandBoundPt !== undefined
+          && context.availableHeightPt - availablePt + heightPt > context.pageBandBoundPt + EPSILON_PT
           && !(context.reacquirePageDependentBlock && source.input.rows.slice(0, headerCount).some((header) => (
             header.cells.some((cell) => cell.blocks.some((block) => block.pageDependent === true))
-          )))
-          && !context.laterPageHoldsHeight(context.availableHeightPt - availablePt + heightPt)) {
+          )))) {
           repeatedHeadersExceedFreshBand.add(result);
         }
         return passOf(result);

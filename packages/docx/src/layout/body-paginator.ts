@@ -1496,22 +1496,6 @@ function* paginateBodyPassSteps(
     // interval, not by that reduced current-page section band.
     return interval.blockEndPt - interval.blockStartPt;
   };
-  // Whether a page after the next one, of the same section in this pass's
-  // reserves, offers a body interval of at least `extentPt` (#2495: header
-  // rows that no such page holds are not repeated). Read only when a
-  // table's repeated header rows exceed the next page's band; the scan stops
-  // at the first such page or at the end of the section's known pages.
-  const laterPageHoldsExtent = (target: BodyPaginationState, extentPt: number): boolean => {
-    const owner = owners.get(target.flow.section.sectionOccurrenceId);
-    if (!owner) return false;
-    for (let pageIndex = target.flow.pageIndex + 2; pageIndex < reserves.length; pageIndex += 1) {
-      const reserve = reserves[pageIndex]!;
-      if (reserve.observedPage?.owner !== owner.sectionOccurrenceId) break;
-      const interval = pageBodyInterval(owner, pageIndex, reserve);
-      if (interval.blockEndPt - interval.blockStartPt + 1e-6 >= extentPt) return true;
-    }
-    return false;
-  };
   // Producer page objects (never DOCX): their wrapping drawings register at
   // the opening prescan of their own page, whatever the flow. They depend on
   // the page index alone, so every pass registers them identically; they are
@@ -4793,7 +4777,6 @@ function* paginateBodyPassSteps(
                 : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
-            laterPageHoldsBlockExtent: (extentPt: number) => laterPageHoldsExtent(state, extentPt),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;

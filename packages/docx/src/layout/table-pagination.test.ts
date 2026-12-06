@@ -1914,16 +1914,16 @@ describe('retained table pagination', () => {
     expect(second.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
-  // #2495: header rows taller than a fresh band can be repeated on no page
-  // that offers that band. They are left out on the fresh band of an
-  // ordinary body table when no later page of the section offers a band
-  // that holds them; where one does, or where a page-dependent block may lay
-  // them out shorter on another page, they keep asking for a fresh page.
+  // #2495: header rows taller than every band of the section (the margin
+  // band, which a header or footer only narrows) can be repeated on no page.
+  // They are left out of an ordinary body table; header rows that some page
+  // may hold, or whose page-dependent block may lay them out shorter on
+  // another page, keep asking for a fresh page.
   it.each([
-    ['stable header rows no later page holds', false, false, [1, 2]],
-    ['stable header rows a later page holds', false, true, null],
-    ['page-dependent header rows', true, false, null],
-  ] as const)('repeats %s accordingly', (_name, pageDependent, laterPageHolds, rows) => {
+    ['stable header rows no page holds', false, 100, [1, 2]],
+    ['stable header rows a page may hold', false, 130, null],
+    ['page-dependent header rows', true, 100, null],
+  ] as const)('repeats %s accordingly', (_name, pageDependent, pageBandBoundPt, rows) => {
     const header = row(0, 120, { repeatedHeader: true });
     const headerRow = pageDependent ? {
       ...header,
@@ -1932,14 +1932,12 @@ describe('retained table pagination', () => {
       })),
     } : header;
     const source = acquisition([headerRow, row(1, 20), row(2, 20)]);
-    const asked: number[] = [];
     const next = take(source, 100, Object.freeze({ rowIndex: 1, rowFragmentIndex: 0, cells: Object.freeze([]) }), {
       reacquirePageDependentBlock: () => paragraph('page-number', [120]),
-      laterPageHoldsHeight: (heightPt) => { asked.push(heightPt); return laterPageHolds; },
+      pageBandBoundPt,
     });
     expect(next.requiresFreshPage).toBe(rows === null);
     expect(next.fragment?.rows.map((item) => item.logicalRowIndex) ?? null).toEqual(rows);
-    expect(asked).toEqual(pageDependent ? [] : [120]);
   });
 
   it('continues a nested retained table with its own immutable cursor', () => {
