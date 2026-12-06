@@ -3,6 +3,7 @@ import { recordResourceDiagnostics } from '../resource-diagnostics.js';
 import { resolveBundledAssetUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
 import { resolveRegionalFormat, resolveCjkFallback } from '@silurus/ooxml-core';
 import {
+  activeFontSet,
   unloadOfficeFontFallbacks,
   unregisterEmbeddedFonts,
   type AdmittedModelSourceLoad,
@@ -20,6 +21,9 @@ import { mainThreadFallbackWarning } from '../main-thread-fallback.js';
 import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from '../font-plan.js';
 import { optionFontSources } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from '../embedded-fonts';
+import { prepareServedFaceLines } from '../served-face-lines.js';
+import { documentRoutedFontFamilies } from '../layout/production-services.js';
+import { unchangedLeadingPageCount } from '../layout/unchanged-pages.js';
 import {
   documentLayoutRuntimeOf,
 } from '../layout/runtime-state.js';
@@ -57,7 +61,7 @@ type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
-  '_mainThreadFallbackReason',
+  '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased',
   any
 >;
 
@@ -292,8 +296,30 @@ export async function loadDocxModelSource(
           throw new PaginationAbortError();
         }
         doc._officeFontFaces = [...doc._officeFontFaces, ...nativeRoutes.faces];
+        // As DocxDocument.load: served faces without readable tables, and
+        // application FontFaces of authored families, are measured here
+        // (served-face-lines.ts). destroy() or the load's signal ends the wait.
+        const probe = new AbortController();
+        const onLoadAbort = () => probe.abort();
+        signal?.addEventListener('abort', onLoadAbort, { once: true });
+        doc._servedFaceProbe = probe;
+        let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
+        try {
+          servedFaceLines = await prepareServedFaceLines(
+            sourceFonts?.loaded, activeFontSet(), documentRoutedFontFamilies(doc._source), undefined, probe.signal,
+          );
+        } finally {
+          signal?.removeEventListener('abort', onLoadAbort);
+          if (doc._servedFaceProbe === probe) doc._servedFaceProbe = null;
+        }
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          unloadOfficeFontFallbacks(servedFaceLines.faces);
+          throw new PaginationAbortError();
+        }
+        doc._nativeRouteFaces.push(...servedFaceLines.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          servedFaceLines,
           nativeRouteMetrics: nativeRoutes.nativeRouteMetrics,
         });
         const services = runtime.services;
@@ -350,11 +376,14 @@ export async function loadDocxModelSource(
               onPreview: (preview) => {
                 if (!ownsPublication) return;
                 const first = publishedLayout === null;
+                const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
+                // A prefix of a layout still being paginated: provisional.
                 const retainedPreview = progressiveDocument._replaceMainLayoutPublication(
                   store,
                   layoutOptions,
                   publishedLayout,
                   preview.layout,
+                  true,
                 );
                 if (retainedPreview === null) {
                   // A view change may evict this variant and a later geometry
@@ -375,6 +404,7 @@ export async function loadDocxModelSource(
                     pageCount: preview.layout.pages.length,
                     exact: preview.exact,
                     complete: false,
+                    unchangedPages,
                   });
                   progressiveDocument._layoutObservers.notify('onLayoutPartial', opts.onLayoutPartial, {
                     availableUnits: preview.layout.pages.length,
@@ -394,12 +424,15 @@ export async function loadDocxModelSource(
           ).then((layout) => {
             // Replace only the exact prefix this drain last published. A newer
             // synchronous rebuild of the same variant owns the key otherwise.
+            let unchangedPages: number | undefined;
             if (ownsPublication) {
+              unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, layout.pages);
               const authoritative = progressiveDocument._replaceMainLayoutPublication(
                 store,
                 layoutOptions,
                 publishedLayout,
                 layout,
+                false,
               );
               if (authoritative === null) ownsPublication = false;
             }
@@ -411,6 +444,9 @@ export async function loadDocxModelSource(
               pageCount: progressiveDocument.pageCount,
               exact: true,
               complete: true,
+              // Only this session's own publications were on screen.
+              ...(ownsPublication && progressiveDocument._isLayoutViewActive(layoutOptions)
+                && unchangedPages !== undefined ? { unchangedPages } : {}),
             });
             // The terminal success callback fires exactly once per load,
             // whether or not any partial was published — consumers must not

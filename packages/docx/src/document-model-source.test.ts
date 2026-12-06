@@ -4,6 +4,7 @@ import * as core from '@silurus/ooxml-core';
 import { buildCfbFixture } from '@silurus/ooxml-core/testing';
 import { DocxDocument, docxViewerLoadSignal, type LoadOptions } from './document.js';
 import { activeDocxLayoutViewOf } from './document-layout-view.js';
+import { subscribeDocxLayout } from './document-layout-events.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import {
   DocumentPullWorker,
@@ -20,6 +21,45 @@ vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
   loadOfficeFontFallbacks: async () => ({ faces: [], routes: {} }),
 }));
+
+// The claimed main loader repeats DocxDocument.load's preparation, so the
+// steps a later change adds to one are observed on the other here.
+const loadSteps = vi.hoisted(() => ({
+  servedFaceLines: [] as unknown[],
+  layoutServiceOptions: [] as Record<string, unknown>[],
+  provisional: [] as object[],
+}));
+vi.mock('./served-face-lines.js', async (load) => {
+  const actual = await load<typeof import('./served-face-lines.js')>();
+  return {
+    ...actual,
+    prepareServedFaceLines: async (...args: Parameters<typeof actual.prepareServedFaceLines>) => {
+      const prepared = await actual.prepareServedFaceLines(...args);
+      loadSteps.servedFaceLines.push(prepared);
+      return prepared;
+    },
+  };
+});
+vi.mock('./layout-runtime.js', async (load) => {
+  const actual = await load<typeof import('./layout-runtime.js')>();
+  return {
+    ...actual,
+    createLayoutServices: (...args: Parameters<typeof actual.createLayoutServices>) => {
+      loadSteps.layoutServiceOptions.push(args[1] as Record<string, unknown>);
+      return actual.createLayoutServices(...args);
+    },
+  };
+});
+vi.mock('./review-projection.js', async (load) => {
+  const actual = await load<typeof import('./review-projection.js')>();
+  return {
+    ...actual,
+    markProvisionalLayout: (layout: object) => {
+      loadSteps.provisional.push(layout);
+      actual.markProvisionalLayout(layout);
+    },
+  };
+});
 
 // DocxDocument.load() with LoadOptions.legacyDoc, driven through the real
 // WorkerBridge against a scripted worker that speaks the parse / pull protocol.
@@ -150,6 +190,9 @@ afterEach(() => {
   globals.location = originals.location;
   ProtocolWorker.instances = [];
   ProtocolWorker.script = () => undefined;
+  loadSteps.servedFaceLines.length = 0;
+  loadSteps.layoutServiceOptions.length = 0;
+  loadSteps.provisional.length = 0;
 });
 
 function install(script: Script): void {
@@ -249,6 +292,43 @@ describe('DocxDocument.load with model sources', () => {
     expect(activeDocxLayoutViewOf(document).showTrackedChanges).toBe(false);
     expect(release).toHaveBeenCalledOnce();
     document.destroy();
+  });
+
+  it('lays a claimed main load out with the measured lines of its served faces', async () => {
+    install(parseWorkerScript(undefined));
+    const { source } = fakeSource();
+    const document = await DocxDocument.load(cfbBytes(), { legacyDoc: source });
+    try {
+      expect(loadSteps.servedFaceLines).toHaveLength(1);
+      expect(loadSteps.layoutServiceOptions).toHaveLength(1);
+      expect(loadSteps.layoutServiceOptions[0]!.servedFaceLines).toBe(loadSteps.servedFaceLines[0]);
+    } finally { document.destroy(); }
+  });
+
+  it('marks the prefixes of a claimed progressive main load provisional, and its complete layout not', async () => {
+    install(parseWorkerScript(undefined, 400));
+    const { source } = fakeSource();
+    const partials: number[] = [];
+    const layouts: { complete: boolean; unchangedPages?: number }[] = [];
+    const document = await DocxDocument.load(cfbBytes(), {
+      legacyDoc: source, progressiveLayout: true, currentDate: 0,
+      onLayoutPartial: (partial) => { partials.push(partial.availableUnits); },
+    });
+    try {
+      const stop = subscribeDocxLayout(
+        document,
+        () => ({ pageCount: document.pageCount, exact: false, complete: false }),
+        (event) => { layouts.push({ complete: event.complete, unchangedPages: event.unchangedPages }); },
+        (error) => { throw error; },
+      );
+      await document.waitUntilLayoutComplete();
+      stop();
+      // The opening publication and each later prefix, never the final layout.
+      expect(partials.length).toBeGreaterThan(0);
+      expect(loadSteps.provisional).toHaveLength(partials.length + 1);
+      const complete = layouts.find((layout) => layout.complete);
+      expect(complete?.unchangedPages).toBeGreaterThan(0);
+    } finally { document.destroy(); }
   });
 
   it('keeps a sliced model-source load moving when its view is re-applied on progress', async () => {
