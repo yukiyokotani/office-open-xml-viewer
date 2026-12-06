@@ -116,7 +116,9 @@ describe('document-end notes beside upright tables', () => {
     }
   });
 
-  it.each(['tbRl', 'tbLrV'] as const)('admit a note table past the table it would lie over (%s)', (direction) => {
+  it.each(['tbRl', 'tbLrV'] as const)('start a note holding a table past the box (%s)', (direction) => {
+    // A note table is placed by its own admission, which takes no upright
+    // exclusion: the note keeps the box clear (library policy).
     const noteTable = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
       + '<w:tr><w:trPr><w:trHeight w:val="800" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'
       + `${paragraph('N')}</w:tc></w:tr></w:tbl>${paragraph('')}`;
@@ -124,9 +126,8 @@ describe('document-end notes beside upright tables', () => {
       { endnote: noteTable });
     expect(pages).toHaveLength(1);
     const page = pages[0]!;
-    // The note table lies past the body table along the block axis.
     expect(page.noteStart).not.toBeNull();
-    expect(page.noteEnd!).toBeGreaterThan(tablesRange(direction, page).end);
+    expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
   });
 
   it('leaves horizontal document-end notes where they were', () => {

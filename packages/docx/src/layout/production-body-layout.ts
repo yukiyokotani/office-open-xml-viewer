@@ -1553,14 +1553,7 @@ function layoutBodyStory(
     input: TableLayoutInput,
     placement: FlowBlockPlacement,
   ): BlockLayoutResult<TableLayout> {
-    // `word-vertical-section-upright-block-table`: a note table is admitted
-    // past the page's upright blocks it would lie over, as its paragraphs
-    // wrap around them (StoryLayoutAcquisitionInput.uprightExclusions).
-    const upright = (request.uprightExclusions ?? []).flatMap(({ exclusion, ordinal }) =>
-      exclusion.bounds.yPt + exclusion.bounds.heightPt > placement.cursor.yPt
-        ? [uprightBlockExclusionFloat(exclusion, ordinal, 0)] : []);
-    const blockers = (upright.length > 0 ? [...candidate.floats, ...upright] : candidate.floats)
-      .map(floatRectParticipant);
+    const blockers = candidate.floats.map(floatRectParticipant);
     const bottomPt = placement.availableBounds.yPt + placement.availableBounds.heightPt;
     let at = placement;
     for (let moveCount = 0; ; moveCount += 1) {
@@ -2087,6 +2080,33 @@ function measureBodyParagraphEntry(
           }),
         }),
   });
+}
+
+const flowingNoteRoots = new WeakMap<readonly LayoutStoryBlock[], boolean>();
+
+/**
+ * `word-vertical-section-upright-block-table`: whether a note story is text
+ * that wraps around the page's upright blocks as body text does
+ * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): paragraphs only, none of
+ * them a frame (§17.3.1.11) or anchoring a floating object (§20.4.2.3). The
+ * controls of the rule hold plain text notes; a note table, frame or
+ * floating object is placed by its own admission, which takes no upright
+ * exclusion, so such a note keeps the boxes clear instead (library policy).
+ */
+function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[]): boolean {
+  let flows = flowingNoteRoots.get(root);
+  if (flows === undefined) {
+    flows = root.every((block) => block.type === 'paragraph' && !block.framePr
+      && block.runs.every((run) => {
+        const drawing = run as Readonly<{ type: string; anchor?: boolean; inline?: boolean }>;
+        if (drawing.type === 'anchorHost') return false;
+        if (drawing.type === 'image' || drawing.type === 'chart') return drawing.anchor !== true;
+        if (drawing.type === 'shape') return drawing.inline === true;
+        return true;
+      }));
+    flowingNoteRoots.set(root, flows);
+  }
+  return flows;
 }
 
 /**
@@ -4237,6 +4257,8 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
+    endnoteFlowsAroundUprightBlocks: (id) => noteFlowsAroundUprightBlocks(
+      bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
     layoutStory: (request) => acquireBodyStoryLayout(storyAcquisitionContext, request),
     layoutNotes(
       request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],

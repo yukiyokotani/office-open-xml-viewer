@@ -5301,8 +5301,10 @@ function* paginateBodyPassSteps(
   // can lie inside a table's box), in a multi-column section as in one
   // column (library policy there; the controls have one column).
   // A page-wide endnote area (WORD_PAGE_WIDE_ENDNOTE_AREA) balances its
-  // columns from a common top; it starts past the boxes instead, clear of
-  // the tables (library policy, not measured).
+  // columns from a common top, and a note holding a table, a frame or a
+  // floating object places them by admissions that take no upright
+  // exclusion (endnoteFlowsAroundUprightBlocks): those start past the boxes
+  // instead, clear of the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
     if (registeredUprightEndPt > state.flow.cursorBlockPt) {
@@ -5380,7 +5382,10 @@ function* paginateBodyPassSteps(
   for (const id of modernEndnotes ? [] : endnoteIds) {
     let cursor: FootnoteCursor | null = null;
     let complete = false;
+    const flows = session.endnoteFlowsAroundUprightBlocks?.(id) === true;
     while (!complete) {
+      const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY);
+      if (!flows) clearUprightBoxesForEndnotes();
       const location = acquisitionLocation(state);
       const band = `endnotes:page:${state.flow.pageIndex}`
         + (activeRegion(state).columns.length > 1 ? `:band:${activeRegion(state).id}:${state.flow.columnIndex}` : '');
@@ -5390,8 +5395,7 @@ function* paginateBodyPassSteps(
           kind: 'endnote', referenceIds: Object.freeze([id]), pageIndex: state.flow.pageIndex,
           section: location.section, firstOnPage: band !== endnoteBand,
           bandTranslationPt: Object.freeze({ xPt: 0, yPt: state.flow.cursorBlockPt }),
-          ...(Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY)
-            ? { wrapsUprightBlocks: true as const } : {}),
+          ...(wraps ? { wrapsUprightBlocks: true as const } : {}),
           continuing: endnoteFlowStarted,
           container: { id: band, kind: 'endnote', capacity: 'unbounded', bounds: {
             xPt: location.availableBounds.xPt, yPt: 0,
