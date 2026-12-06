@@ -13,7 +13,7 @@ import { nativeRejection } from './native-rejection.js';
 export interface LegacyXlsNativeArchive {
   free(): void;
   host_layout_request(): Uint8Array;
-  configure_host_layout(maximumDigitWidth?: number): void;
+  configure_host_layout(maximumDigitWidth?: number, approximate?: boolean): void;
   parse(): Uint8Array;
   open_sheet_cursor(index: number, name: string): void;
   pull_sheet_cursor(rowCredit: number): Uint8Array;

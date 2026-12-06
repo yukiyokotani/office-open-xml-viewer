@@ -67,7 +67,18 @@ describe('host layout decision', () => {
       { host_layout_request: () => encode(font), configure_host_layout: configure },
       () => 8,
     )).resolves.toBe(8);
-    expect(configure.mock.calls).toEqual([[undefined], [undefined], [8]]);
+    // An approximate width says so; an approximate decline is a plain decline.
+    await expect(configureHostLayout(
+      { host_layout_request: () => encode(font), configure_host_layout: configure },
+      () => 8,
+      { approximate: true },
+    )).resolves.toBe(8);
+    await expect(configureHostLayout(
+      { host_layout_request: () => encode(null), configure_host_layout: configure },
+      () => 8,
+      { approximate: true },
+    )).resolves.toBeUndefined();
+    expect(configure.mock.calls).toEqual([[undefined], [undefined], [8], [8, true], [undefined]]);
     await expect(configureHostLayout({}, () => 8)).resolves.toBeUndefined();
     await expect(configureHostLayout({ host_layout_request: () => encode(font) }, () => 8))
       .rejects.toThrow(TypeError);

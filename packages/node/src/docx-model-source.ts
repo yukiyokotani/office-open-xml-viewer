@@ -23,9 +23,11 @@ import type { OoxmlNodeSessionOptions } from './session-options.ts';
 import { normalizeCurrentDate } from './input-normalization.ts';
 import { resolveNodeSessionInput } from './model-source.ts';
 import {
+  admitDocxPictureSession,
   DocxDocumentSessionImpl,
   type DocxDocumentSession,
   type DocxPageRenderOptions,
+  type DocxPictureSession,
   type OpenDocxDocumentOptions,
 } from './docx.ts';
 
@@ -132,6 +134,19 @@ export async function materializeDocxSource(
       }
     },
   );
+}
+
+/** Factory-less picture session over a selected source: the body is parsed
+ * (a model source builds its picture store while parsing), no layout runs. */
+export async function openDocxPicturesSource(
+  buffer: ArrayBuffer | Uint8Array,
+  options: Omit<OpenDocxDocumentOptions, 'factory'>,
+  wasmModule: () => WebAssembly.Module,
+): Promise<DocxPictureSession> {
+  const { acquired } = await acquireDocxInput(
+    buffer, options, wasmModule, materializeDocumentPullSession,
+  );
+  return admitDocxPictureSession(acquired, options.signal);
 }
 
 /** Selected-source DOCX acquisition, loaded only after source-option dispatch. */

@@ -88,7 +88,7 @@ pub fn direct_xls(data: &[u8]) {
     };
     let _ = session.measurement_font();
     let mdw = session.requires_measurement_decision().then_some(7.0);
-    if session.configure_host_layout(mdw).is_err() {
+    if session.configure_host_layout(mdw, false).is_err() {
         return;
     }
     let Ok(workbook) = session.bootstrap() else {
