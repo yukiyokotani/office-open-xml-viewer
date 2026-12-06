@@ -1496,6 +1496,22 @@ function* paginateBodyPassSteps(
     // interval, not by that reduced current-page section band.
     return interval.blockEndPt - interval.blockStartPt;
   };
+  // Whether a page after the next one, of the same section in this pass's
+  // reserves, offers a body interval of at least `extentPt` (#2495: header
+  // rows that no such page holds are not repeated). Read only when a
+  // table's repeated header rows exceed the next page's band; the scan stops
+  // at the first such page or at the end of the section's known pages.
+  const laterPageHoldsExtent = (target: BodyPaginationState, extentPt: number): boolean => {
+    const owner = owners.get(target.flow.section.sectionOccurrenceId);
+    if (!owner) return false;
+    for (let pageIndex = target.flow.pageIndex + 2; pageIndex < reserves.length; pageIndex += 1) {
+      const reserve = reserves[pageIndex]!;
+      if (reserve.observedPage?.owner !== owner.sectionOccurrenceId) break;
+      const interval = pageBodyInterval(owner, pageIndex, reserve);
+      if (interval.blockEndPt - interval.blockStartPt + 1e-6 >= extentPt) return true;
+    }
+    return false;
+  };
   // Producer page objects (never DOCX): their wrapping drawings register at
   // the opening prescan of their own page, whatever the flow. They depend on
   // the page index alone, so every pass registers them identically; they are
@@ -4777,6 +4793,7 @@ function* paginateBodyPassSteps(
                 : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
+            laterPageHoldsBlockExtent: (extentPt: number) => laterPageHoldsExtent(state, extentPt),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;
@@ -5029,12 +5046,21 @@ function* paginateBodyPassSteps(
           // at that band instead of asking for a page that cannot hold it
           // with its notes. Notes that leave no band keep the path below.
           // The same holds on any page for a row clipped because its
-          // authored track exceeds every band (#2495).
-          acquired = (atStoryNarrowedPageStart || acquired.clipsAuthoredTrack === true)
+          // authored track exceeds every band (#2495). Retried at the band
+          // its notes leave, it is the same row, which keeps charging only
+          // its band even where its first line now exceeds that band and is
+          // recovered as an over-band unit.
+          const authoredTrackRetry = acquired.clipsAuthoredTrack === true
             && !state.flow.pageHasContent && acquired.layout.clipBounds !== undefined
-            && availableBlockExtentPt > 0
+            && availableBlockExtentPt > 0;
+          acquired = (atStoryNarrowedPageStart && !state.flow.pageHasContent
+            && acquired.layout.clipBounds !== undefined && availableBlockExtentPt > 0) || authoredTrackRetry
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
             : requestAt(availableBlockExtentPt);
+          if (authoredTrackRetry && !acquired.requiresFreshFlowRegion && acquired.layout.clipBounds !== undefined
+            && acquired.clipsAuthoredTrack !== true) {
+            acquired = Object.freeze({ ...acquired, unpaintedOverflowPt: 0, clipsAuthoredTrack: true as const });
+          }
           if ((recoveryAllowed('footnote', notes.ids) || ownsRecoveredReserve) && acquired.requiresFreshFlowRegion && !state.flow.pageHasContent
             && ((state.footnoteReservePt === 0 && lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > recoveredFreshExtentPt)

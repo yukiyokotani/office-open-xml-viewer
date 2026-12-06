@@ -1240,6 +1240,18 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  // A line that the band holds but the band its note leaves does not (an
+  // 80pt line, 64pt left) is recovered on the retry, and the row still
+  // charges only its band: a 2,000,000pt track takes no further page.
+  it('keeps charging only the band when the note retry recovers the first line of an over-band row', () => {
+    const pages = narrowPages({
+      ...noStories, section, body: [tableOf([tall(2_000_000, footnoted(80)), row('r2')]), paragraph('p')],
+      footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
+    });
+    expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+  });
+
   // The band shows the top of the clipped track, so a centred or bottom
   // vAlign (§17.4.83) cell is laid out from its top there, as a recovered
   // unit is: aligned against the 110pt track, its line would lie past the
