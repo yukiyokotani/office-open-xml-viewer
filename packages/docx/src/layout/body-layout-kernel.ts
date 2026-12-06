@@ -512,13 +512,10 @@ export interface BodyLayoutSession {
   uprightOccupiedBlockEndPt?(): number;
   /** `word-vertical-section-upright-block-table`: whether endnote `id` is
    * text that wraps around the page's upright blocks
-   * (NoteLayoutAcquisitionInput.wrapsUprightBlocks). */
+   * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): plain text with text
+   * separators, in a document that anchors no drawing, frame or floating
+   * table in any story. */
   endnoteFlowsAroundUprightBlocks?(id: string): boolean;
-  /** Whether the current page has registered body floats or anchored
-   * drawings (frames, floating tables, drawings of any wrap, wrapNone and
-   * behind-text ones included): they are not upright exclusions, so
-   * document-end notes do not wrap on such a page. */
-  pageHasBodyFloats?(): boolean;
 }
 
 /** Document-private acquisition adapter. Page construction and transition

@@ -2118,6 +2118,37 @@ function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[], separat
   return flows;
 }
 
+const anchoredItemDocuments = new WeakMap<LayoutSourceStore, boolean>();
+
+/**
+ * `word-vertical-section-upright-block-table`: whether any story of the
+ * document (body, header, footer, text box, note, separator) anchors an
+ * object that paints outside the text flow: a drawing of any wrap
+ * (§20.4.2.3, wrapNone and behind-text ones included), a text frame
+ * (§17.3.1.11) or a floating table (§17.4.57). Such an object can lie on the
+ * page where wrapped document-end notes would go, and only upright tables
+ * are exclusions of the note text, so the notes of such a document keep the
+ * boxes clear instead (library policy, not measured: the controls of the
+ * rule hold none). One scan of the document's source, kept per source.
+ */
+function documentHoldsAnchoredItems(source: LayoutSourceStore): boolean {
+  let holds = anchoredItemDocuments.get(source);
+  if (holds === undefined) {
+    holds = source.blocks.sources.some((ref) => {
+      const block = source.blocks.resolve(ref) as Readonly<{
+        type: string; framePr?: unknown; tblpPr?: unknown;
+        runs?: readonly Readonly<{ type: string; anchor?: boolean; inline?: boolean }>[];
+      }>;
+      if (block.type === 'table') return block.tblpPr !== undefined && block.tblpPr !== null;
+      if (block.framePr !== undefined && block.framePr !== null) return true;
+      return (block.runs ?? []).some((run) => run.type === 'anchorHost' || run.anchor === true
+        || (run.type === 'shape' && run.inline !== true));
+    });
+    anchoredItemDocuments.set(source, holds);
+  }
+  return holds;
+}
+
 /**
  * `word-vertical-section-upright-block-table`: whether the endnote separator
  * bands flow around upright blocks with the notes. Each separator role must
@@ -4327,9 +4358,8 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
-    pageHasBodyFloats: () => sessionDependencies.sessionState.floatRegistry.entries.length > 0
-      || sessionDependencies.sessionState.drawingCollisionRegistry.entries.length > 0,
-    endnoteFlowsAroundUprightBlocks: (id) => endnoteSeparatorsFlowAroundUprightBlocks(source)
+    endnoteFlowsAroundUprightBlocks: (id) => !documentHoldsAnchoredItems(source)
+      && endnoteSeparatorsFlowAroundUprightBlocks(source)
       && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
     layoutStory: (request) => acquireBodyStoryLayout(storyAcquisitionContext, request),
     layoutNotes(

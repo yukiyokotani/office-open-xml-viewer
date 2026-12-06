@@ -253,6 +253,15 @@ describe('document-end notes beside upright tables', () => {
     });
   }
 
+  it.each(['tbRl', 'tbLrV'] as const)('keep endnotes clear of a drawing anchored in the footer (%s)', (direction) => {
+    // A page-relative drawing of another story can lie where the wrapped
+    // notes would go: the notes keep the old placement (library policy).
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: paragraph('NOTE1') + paragraph('NOTE2'), footer: `<w:p>${anchoredRectangle(420, 145, 45, 100)}</w:p>` });
+    const page = pages[0]!;
+    expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+  });
+
   it.each(['tbRl', 'tbLrV'] as const)('start a note holding an inline drawing past the box (%s)', (direction) => {
     // A continued suffix of a wrapped note does not carry its inline
     // drawings: such a note keeps the old placement (library policy).
