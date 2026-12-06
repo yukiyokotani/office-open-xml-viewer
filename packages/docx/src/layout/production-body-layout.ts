@@ -2088,15 +2088,20 @@ const flowingNoteRoots = new WeakMap<readonly LayoutStoryBlock[], boolean>();
  * `word-vertical-section-upright-block-table`: whether a note story is text
  * that wraps around the page's upright blocks as body text does
  * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): paragraphs only, none of
- * them a frame (§17.3.1.11) or anchoring a floating object (§20.4.2.3). The
- * controls of the rule hold plain text notes; a note table, frame or
- * floating object is placed by its own admission, which takes no upright
- * exclusion, so such a note keeps the boxes clear instead (library policy).
+ * them a frame (§17.3.1.11), shaded or bordered (§17.3.1.31, §17.3.1.24) or
+ * anchoring a floating object (§20.4.2.3). The controls of the rule hold
+ * plain text notes; a note table, frame or floating object is placed by its
+ * own admission, which takes no upright exclusion, and paragraph shading and
+ * borders paint the paragraph's whole band, so such a note keeps the boxes
+ * clear instead (library policy).
  */
 function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[]): boolean {
   let flows = flowingNoteRoots.get(root);
   if (flows === undefined) {
     flows = root.every((block) => block.type === 'paragraph' && !block.framePr
+      // Shading and borders paint the paragraph's whole band, not only the
+      // room its lines take beside a table.
+      && !block.shading && !block.borders
       && block.runs.every((run) => {
         const drawing = run as Readonly<{ type: string; anchor?: boolean; inline?: boolean }>;
         if (drawing.type === 'anchorHost') return false;

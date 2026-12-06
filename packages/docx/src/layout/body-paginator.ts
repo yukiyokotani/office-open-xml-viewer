@@ -5301,9 +5301,9 @@ function* paginateBodyPassSteps(
   // can lie inside a table's box), in a multi-column section as in one
   // column (library policy there; the controls have one column).
   // A page-wide endnote area (WORD_PAGE_WIDE_ENDNOTE_AREA) balances its
-  // columns from a common top, and a note holding a table, a frame or a
-  // floating object places them by admissions that take no upright
-  // exclusion (endnoteFlowsAroundUprightBlocks): those start past the boxes
+  // columns from a common top, and a note holding a table, a frame, a
+  // floating object or a shaded or bordered paragraph does not flow as text
+  // around the tables (endnoteFlowsAroundUprightBlocks): those start past the boxes
   // instead, clear of the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
@@ -5386,6 +5386,11 @@ function* paginateBodyPassSteps(
     while (!complete) {
       const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY);
       if (!flows) clearUprightBoxesForEndnotes();
+      // A column whose notes wrap around upright tables is not empty at its
+      // start: a note that fits none of its room moves to the next column or
+      // page, and only a column with nothing in it admits note overflow.
+      const columnEmpty = state.flow.cursorBlockPt === state.flow.regionStartBlockPt
+        && state.footnoteReservePt === 0 && !wraps;
       const location = acquisitionLocation(state);
       const band = `endnotes:page:${state.flow.pageIndex}`
         + (activeRegion(state).columns.length > 1 ? `:band:${activeRegion(state).id}:${state.flow.columnIndex}` : '');
@@ -5402,14 +5407,13 @@ function* paginateBodyPassSteps(
             widthPt: location.availableBounds.widthPt, heightPt: location.section.geometry.pageHeight,
           } },
         }, cursor, location.availableBounds.heightPt, partitionFootnote, undefined,
-          recoveryAllowed('endnote', [id]) && state.flow.cursorBlockPt === state.flow.regionStartBlockPt && state.footnoteReservePt === 0
-            ? 'overflow' : undefined);
+          recoveryAllowed('endnote', [id]) && columnEmpty ? 'overflow' : undefined);
       } catch (error) {
         if (notePolicy?.recover(error)) continue;
         throw error;
       }
       if (!partition) {
-        if (state.flow.cursorBlockPt === state.flow.regionStartBlockPt && state.footnoteReservePt === 0) {
+        if (columnEmpty) {
           const error = new NoteOverflowRecoveryRequired('endnote', [id],
             new NoteCapacityExceededError('endnote', state.flow.pageIndex, band));
           if (notePolicy?.recover(error)) continue;

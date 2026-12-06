@@ -130,6 +130,32 @@ describe('document-end notes beside upright tables', () => {
     expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
   });
 
+  it.each(['tbRl', 'tbLrV'] as const)('start a shaded note past the box (%s)', (direction) => {
+    // Paragraph shading paints the paragraph's whole band, not only the
+    // room its lines take beside the table: the note keeps the box clear.
+    const shaded = NOTE.replace(/<w:pPr>/g, '<w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>');
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: shaded });
+    const page = pages[0]!;
+    expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('move a note that no room beside the table holds on, not past the page (%s)', (direction) => {
+    // Two columns, mode 14: a 440 pt-wide table of one 700 pt row leaves
+    // the notes' column little room; two note lines of exactly 70 pt fit
+    // none of it and move on instead of overflowing the page.
+    const wide = endnoted(table(1, 700).replace(/w:w="1440"/g, 'w:w="4400"').replace(/w:w="2160"/g, 'w:w="4400"'));
+    const line = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="1400" w:lineRule="exact"/></w:pPr>'
+      + '<w:r><w:t>note</w:t></w:r></w:p>';
+    const pages = layOutPages(direction, [wide, '<w:p/>'], 2, 360, undefined, undefined,
+      { endnote: line.repeat(2), compatibilityMode: 14 });
+    const blockExtent = PAGE_W - MARGIN.left - MARGIN.right;
+    expect(pages.reduce((sum, page) => sum + page.noteLines.length, 0)).toBe(2);
+    for (const page of pages) {
+      for (const noteLine of page.noteLines) expect(noteLine.block + 70).toBeLessThanOrEqual(blockExtent + 1e-6);
+    }
+  });
+
   it('leaves horizontal document-end notes where they were', () => {
     const pages = layOutPages('lrTb', [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
       { endnote: NOTE });
