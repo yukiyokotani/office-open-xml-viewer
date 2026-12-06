@@ -2083,33 +2083,37 @@ function measureBodyParagraphEntry(
 }
 
 const flowingNoteRoots = new WeakMap<readonly LayoutStoryBlock[], boolean>();
+const flowingSeparatorRoots = new WeakMap<readonly LayoutStoryBlock[], boolean>();
 
 /**
  * `word-vertical-section-upright-block-table`: whether a note story is text
  * that wraps around the page's upright blocks as body text does
  * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): paragraphs only, none of
  * them a frame (§17.3.1.11), shaded or bordered (§17.3.1.31, §17.3.1.24) or
- * anchoring a floating object (§20.4.2.3). The controls of the rule hold
- * plain text notes; a note table, frame or floating object is placed by its
- * own admission, which takes no upright exclusion, and paragraph shading and
- * borders paint the paragraph's whole band, so such a note keeps the boxes
- * clear instead (library policy).
+ * holding a drawing, inline or floating (§20.4.2.3, §20.4.2.8). The controls
+ * of the rule hold plain text notes; a note table, frame or floating object
+ * is placed by its own admission, which takes no upright exclusion, paragraph
+ * shading and borders paint the paragraph's whole band, and a continued
+ * suffix of a wrapped note does not carry its inline drawings, so such a
+ * note keeps the boxes clear instead (library policy).
  */
-function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[]): boolean {
-  let flows = flowingNoteRoots.get(root);
+function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[], separator = false): boolean {
+  const cache = separator ? flowingSeparatorRoots : flowingNoteRoots;
+  let flows = cache.get(root);
   if (flows === undefined) {
     flows = root.every((block) => block.type === 'paragraph' && !block.framePr
       // Shading and borders paint the paragraph's whole band, not only the
       // room its lines take beside a table.
       && !block.shading && !block.borders
+      // No drawing of any kind: a continued suffix does not carry its
+      // drawings, and the controls hold text alone. A separator story is
+      // never continued, and its mark is an inline shape.
       && block.runs.every((run) => {
-        const drawing = run as Readonly<{ type: string; anchor?: boolean; inline?: boolean }>;
-        if (drawing.type === 'anchorHost') return false;
-        if (drawing.type === 'image' || drawing.type === 'chart') return drawing.anchor !== true;
-        if (drawing.type === 'shape') return drawing.inline === true;
-        return true;
+        const drawing = run as Readonly<{ type: string; inline?: boolean }>;
+        if (drawing.type === 'anchorHost' || drawing.type === 'image' || drawing.type === 'chart') return false;
+        return drawing.type !== 'shape' || (separator && drawing.inline === true);
       }));
-    flowingNoteRoots.set(root, flows);
+    cache.set(root, flows);
   }
   return flows;
 }
@@ -2125,11 +2129,12 @@ function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[]): boolea
  */
 function endnoteSeparatorsFlowAroundUprightBlocks(source: LayoutSourceStore): boolean {
   const settings = source.bodyLayoutInput.noteLayoutSettings;
-  const reserved = settings?.reservedSeparatorRoles?.endnote;
+  // A producer's reserved separator draws its rule across its whole area.
+  if (settings?.reservedSeparatorRoles?.endnote) return false;
   const selected = settings?.endnoteSeparatorStories;
   return (['separator', 'continuationSeparator'] as const).every((role) => {
-    const root = reserved ? reserved[role].root : selected?.[role]?.root;
-    return root !== undefined && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, root));
+    const root = selected?.[role]?.root;
+    return root !== undefined && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, root), true);
   });
 }
 
@@ -4319,7 +4324,8 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
-    pageHasBodyFloats: () => sessionDependencies.sessionState.floatRegistry.entries.length > 0,
+    pageHasBodyFloats: () => sessionDependencies.sessionState.floatRegistry.entries.length > 0
+      || sessionDependencies.sessionState.drawingCollisionRegistry.entries.length > 0,
     endnoteFlowsAroundUprightBlocks: (id) => endnoteSeparatorsFlowAroundUprightBlocks(source)
       && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
     layoutStory: (request) => acquireBodyStoryLayout(storyAcquisitionContext, request),

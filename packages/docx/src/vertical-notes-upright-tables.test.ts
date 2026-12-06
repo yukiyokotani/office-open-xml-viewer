@@ -237,6 +237,46 @@ describe('document-end notes beside upright tables', () => {
     }
   });
 
+  for (const [name, wrap] of [['wrapNone', '<wp:wrapNone/>'], ['behind-text', '<wp:wrapNone/>']] as const) {
+    it.each(['tbRl', 'tbLrV'] as const)(`keep endnotes clear of a ${name} body drawing (%s)`, (direction) => {
+      // A drawing with no wrap area still paints over the notes: on a page
+      // with one the notes keep the old placement (library policy).
+      let rectangle = anchoredRectangle(370, 150, 110, 100).replace('<wp:wrapSquare wrapText="bothSides"/>', wrap);
+      if (name === 'behind-text') rectangle = rectangle.replace('behindDoc="0"', 'behindDoc="1"');
+      const pages = layOutPages(direction, [P, endnoted(table(2, 40)), `<w:p>${rectangle}</w:p>`], 1, 360,
+        undefined, undefined, { endnote: paragraph('あいうえおかきくけこ').repeat(2) });
+      const page = pages[0]!;
+      expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+    });
+  }
+
+  it.each(['tbRl', 'tbLrV'] as const)('start a note holding an inline drawing past the box (%s)', (direction) => {
+    // A continued suffix of a wrapped note does not carry its inline
+    // drawings: such a note keeps the old placement (library policy).
+    const inline = anchoredRectangle(0, 0, 25, 25)
+      .replace(/<wp:anchor [^>]*>/u, '<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">')
+      .replace(/<wp:simplePos[^>]*\/>/u, '').replace(/<wp:positionH.*?<\/wp:positionV>/u, '')
+      .replace('<wp:wrapSquare wrapText="bothSides"/>', '').replace('</wp:anchor>', '</wp:inline>');
+    const note = `<w:p><w:r><w:t>${'あ'.repeat(1800)}</w:t></w:r>${inline}</w:p>`;
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: note });
+    const page = pages[0]!;
+    expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+    // The drawing is painted once, on whichever page holds it.
+    expect(pages.reduce((count, laidOut) => count + laidOut.noteDrawings, 0)).toBe(1);
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('keep endnotes with a producer separator past the box (%s)', (direction) => {
+    // A producer's reserved separator draws its rule across its area: the
+    // notes keep the old placement (library policy).
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: NOTE, reservedEndnoteSeparators: true });
+    const page = pages[0]!;
+    expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+    const range = tablesRange(direction, page);
+    for (const rule of page.noteRules) expect(rule.block).toBeGreaterThanOrEqual(range.end - 1e-6);
+  });
+
   it('leaves horizontal document-end notes where they were', () => {
     const pages = layOutPages('lrTb', [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
       { endnote: NOTE });
