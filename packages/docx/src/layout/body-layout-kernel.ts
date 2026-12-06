@@ -510,6 +510,9 @@ export interface BodyLayoutSession {
    * there is none). They add no flow advance, so the flow position alone
    * does not say how far the page's content reaches. */
   uprightOccupiedBlockEndPt?(): number;
+  /** The far block edge of the current page's upright text exclusions
+   * (UprightBlockPageIndex.exclusionBlockEndPt): past it no text meets them. */
+  uprightExclusionBlockEndPt?(): number;
   /** `word-vertical-section-upright-block-table`: whether endnote `id` is
    * text that wraps around the page's upright blocks
    * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): plain text with text

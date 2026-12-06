@@ -4358,6 +4358,7 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
+    uprightExclusionBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.exclusionBlockEndPt ?? Number.NEGATIVE_INFINITY,
     endnoteFlowsAroundUprightBlocks: (id) => !documentHoldsAnchoredItems(source)
       && endnoteSeparatorsFlowAroundUprightBlocks(source)
       && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),

@@ -103,6 +103,21 @@ describe('document-end notes beside upright tables', () => {
     expect(Math.min(...page.noteLines.map((line) => line.inlineStart))).toBeLessThanOrEqual(MARGIN.top + 1e-6);
   });
 
+  it.each(['tbRl', 'tbLrV'] as const)('wrap notes starting in the text clearance past the table (%s)', (direction) => {
+    // The flow ends past the table's far edge but inside its text exclusion
+    // (the 7.14 pt clearance): the separator still meets the exclusion and
+    // starts below the table.
+    // No line grid; eighteen empty paragraphs and a 1 pt exact one end the
+    // flow there.
+    const body = [P, endnoted(table(2, 40)), ...Array.from({ length: 18 }, () => '<w:p/>'),
+      '<w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p>'];
+    const pages = layOutPages(direction, body, 1, 0, undefined, undefined,
+      { endnote: paragraph('NOTE1') + paragraph('NOTE2') });
+    const page = pages[0]!;
+    expect(page.noteRules).toHaveLength(1);
+    expect(page.noteRules[0]!.inlineStart).toBeGreaterThanOrEqual(tablesBottom(page) - 1e-6);
+  });
+
   it.each(['tbRl', 'tbLrV'] as const)('continue a long note cut beside the table on the next page (%s)', (direction) => {
     // The note's first page lays it out around the table; its cut holds for
     // that layout only, and the next page, which has no table, continues it
