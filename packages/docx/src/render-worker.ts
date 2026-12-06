@@ -73,6 +73,7 @@ import {
 import { paginateRenderWorkerDocumentProgressively } from './render-worker-progressive.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions } from './layout/options.js';
+import { documentOutlineForView } from './outline.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext } from './element-context.js';
 import { documentRenderCapabilities } from './vertical-render-capability.js';
@@ -710,6 +711,16 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           commentAnchorPlacements: anchors.commentAnchorPlacements,
         } : {}),
       });
+      return;
+    }
+    if (req.type === 'outline') {
+      if (!doc) throw new Error('Document not loaded');
+      const outline = documentOutlineForView(doc.layoutServices, {
+        currentDate: req.currentDateMs,
+        defaultCurrentDateMs: doc.defaultCurrentDateMs,
+        showTrackedChanges: req.showTrackedChanges,
+      });
+      post({ type: 'outlineCollected', id, outline });
       return;
     }
     if (req.type === 'hitTestElement') {
