@@ -1561,6 +1561,17 @@ pub struct DocParagraph {
         default
     )]
     pub ends_at_hard_break: Option<bool>,
+    /// The paragraph piece continues the source paragraph of the previous
+    /// paragraph piece: normalization split one authored paragraph at a page
+    /// or column break (`w:br w:type="page|column"`, §17.3.3.1) and this is
+    /// not its first piece. Lets consumers that report source paragraphs
+    /// (the heading outline) rejoin the pieces. `Some(true)` only.
+    #[serde(
+        rename = "continuesParagraph",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub continues_paragraph: Option<bool>,
     /// ECMA-376 §17.3.1.1 `w:adjustRightInd` — permit automatic right-indent
     /// adjustment when a document grid is active. The style-hierarchy default
     /// is true; true is omitted from JSON and the TypeScript model therefore

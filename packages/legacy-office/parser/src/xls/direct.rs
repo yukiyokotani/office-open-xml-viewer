@@ -141,7 +141,16 @@ impl DirectSession {
     /// await the Normal font's maximum digit width, `Some` resolves their
     /// anchors and `None` omits them with a warning. With no decision pending
     /// `None` changes nothing and a measured width fails closed.
-    pub(crate) fn configure_host_layout(&mut self, mdw: Option<f64>) -> Result<(), String> {
+    /// `approximate` marks a width the host did not measure (a Node session
+    /// without a canvas factory, which renders nothing): geometry it cannot
+    /// place is then omitted with its warning, as an unmeasured decision omits
+    /// drawings, instead of rejecting the workbook. A measured width keeps the
+    /// fail-closed rule.
+    pub(crate) fn configure_host_layout(
+        &mut self,
+        mdw: Option<f64>,
+        approximate: bool,
+    ) -> Result<(), String> {
         self.healthy()?;
         let Some(pending) = self.pending_sheets.as_ref() else {
             if mdw.is_none() {
@@ -174,15 +183,17 @@ impl DirectSession {
             }
             // The resolvers report geometry they cannot place (a sheet without
             // stored defaults, a formula-display window or an anchor past the
-            // resolved grid) as an omission; drawn content is never dropped,
-            // so such a workbook rejects the session instead.
+            // resolved grid) as an omission; drawn content is never dropped
+            // at a measured width, so such a workbook rejects the session
+            // instead. An approximate width keeps the omission and its warning.
             if let Some(omitted) = self.warnings.iter().find(|warning| {
-                matches!(
-                    warning.as_str(),
-                    "legacy-xls:unresolved-picture-geometry-omitted"
-                        | "legacy-xls:unresolved-chart-geometry-omitted"
-                        | "legacy-xls:unresolved-shape-geometry-omitted"
-                )
+                !approximate
+                    && matches!(
+                        warning.as_str(),
+                        "legacy-xls:unresolved-picture-geometry-omitted"
+                            | "legacy-xls:unresolved-chart-geometry-omitted"
+                            | "legacy-xls:unresolved-shape-geometry-omitted"
+                    )
             }) {
                 let message = if omitted.contains("chart") {
                     "unresolved XLS chart anchor geometry"
@@ -1359,7 +1370,7 @@ pub(super) mod tests {
         let (mut session, key, expected) = picture_session();
         assert!(session.requires_measurement_decision());
         assert_eq!(session.measurement_font().unwrap().name, "Calibri");
-        session.configure_host_layout(Some(7.0)).unwrap();
+        session.configure_host_layout(Some(7.0), false).unwrap();
         assert!(!session.requires_measurement_decision());
         session.bootstrap().unwrap();
         let sheet = session.next_sheet().unwrap().unwrap();
@@ -1369,7 +1380,7 @@ pub(super) mod tests {
         assert!(session.resource("legacy-xls/image/07").is_err());
 
         let (mut wider, _, _) = picture_session();
-        wider.configure_host_layout(Some(9.0)).unwrap();
+        wider.configure_host_layout(Some(9.0), false).unwrap();
         wider.bootstrap().unwrap();
         let wider = wider.next_sheet().unwrap().unwrap();
         assert_ne!(sheet.default_col_width, wider.default_col_width);
@@ -1377,22 +1388,59 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn approximate_width_omits_unplaceable_pictures_instead_of_rejecting() {
+        // A sheet without stored defaults cannot place the anchor at any width.
+        let unplaceable = || {
+            let (mut session, _, _) = picture_session();
+            session
+                .pending_sheets
+                .as_mut()
+                .unwrap()
+                .iter_mut()
+                .for_each(|(_, sheet)| *sheet = SheetData::default());
+            session
+        };
+        let mut measured = unplaceable();
+        assert!(measured.configure_host_layout(Some(7.0), false).is_err());
+
+        let mut approximate = unplaceable();
+        approximate.configure_host_layout(Some(8.0), true).unwrap();
+        approximate.bootstrap().unwrap();
+        let sheet = approximate.next_sheet().unwrap().unwrap();
+        assert!(sheet.images.is_empty());
+        assert!(approximate
+            .warnings
+            .iter()
+            .any(|warning| warning == "legacy-xls:unresolved-picture-geometry-omitted"));
+
+        // A placeable anchor resolves at the approximate width.
+        let (mut placeable, key, _) = picture_session();
+        placeable.configure_host_layout(Some(8.0), true).unwrap();
+        placeable.bootstrap().unwrap();
+        let sheet = placeable.next_sheet().unwrap().unwrap();
+        assert_eq!(sheet.images.len(), 1);
+        assert_eq!(sheet.images[0].image_path, key);
+    }
+
+    #[test]
     fn picture_measurement_errors_are_terminal_and_decisions_are_once_only() {
         let (mut session, _, _) = picture_session();
         assert!(session.bootstrap().is_err());
-        assert!(session.configure_host_layout(Some(7.0)).is_err());
+        assert!(session.configure_host_layout(Some(7.0), false).is_err());
 
         let (mut session, _, _) = picture_session();
-        assert!(session.configure_host_layout(Some(f64::NAN)).is_err());
+        assert!(session
+            .configure_host_layout(Some(f64::NAN), false)
+            .is_err());
         assert!(session.bootstrap().is_err());
 
         let (mut session, _, _) = picture_session();
-        session.configure_host_layout(None).unwrap();
+        session.configure_host_layout(None, false).unwrap();
         assert!(session
             .warnings()
             .iter()
             .any(|warning| warning == "legacy-xls:unmeasured-drawings-omitted"));
-        assert!(session.configure_host_layout(Some(7.0)).is_err());
+        assert!(session.configure_host_layout(Some(7.0), false).is_err());
     }
 
     #[test]

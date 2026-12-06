@@ -1,6 +1,6 @@
 // The Node XLSX facade and canvas helpers the OpenDocument spreadsheet tests
 // drive: workbook materialization, cell display text and sheet painting.
-export { materializeXlsxWorkbook } from '../../../node/src/index.ts';
+export { materializeXlsxWorkbook, openXlsxWorkbook } from '../../../node/src/index.ts';
 export type { NodeCanvasFactory } from '../../../node/src/render.ts';
 export { installImageBitmapShim, installOffscreenCanvasShim } from '../../../node/src/render.ts';
 export { renderWorksheetViewport } from '../../../xlsx/src/render-orchestrator.ts';

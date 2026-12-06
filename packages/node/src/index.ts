@@ -14,6 +14,7 @@ export {
   openDocxDocument,
   type DocxDocumentSession,
   type DocxPageRenderOptions,
+  type DocxPictureSession,
   type DocxRenderedPage,
   type OpenDocxDocumentOptions,
 } from './docx';

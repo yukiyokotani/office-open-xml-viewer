@@ -140,6 +140,7 @@ const formats = [
         <div class="code-card"><Code code={nodeExample} lang="ts" themes={codeThemes} defaultColor={false} /></div>
         <p><code>openDocxDocument</code> with <code>&#123; odt &#125;</code>, <code>openXlsxWorkbook</code>
           with <code>&#123; ods &#125;</code> and the materialization APIs accept the readers the same way.
+          Without a canvas factory every session still reads pictures with <code>getImage</code>.
           Close sessions in <code>finally</code>.</p>
       </section>
 

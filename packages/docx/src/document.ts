@@ -46,7 +46,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import type { DocxDocumentModel, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
+import type { DocxDocumentModel, DocxOutlineEntry, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
 import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type DocxTextRunInfo } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
@@ -62,6 +62,7 @@ import {
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { documentOutlineForView } from './outline.js';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
@@ -2098,6 +2099,49 @@ export class DocxDocument {
    */
   getBookmarkPage(bookmarkName: string): number | undefined {
     return this._getBookmarkPages()?.get(bookmarkName);
+  }
+
+  /**
+   * The document's heading outline: every body paragraph (tables included,
+   * text boxes, headers, footers and notes excluded) whose resolved
+   * ECMA-376 §17.3.1.20 `w:outlineLvl` — set directly or through its style
+   * chain, as the built-in Heading 1–9 styles do — is 0–8, in document order,
+   * with the page each heading begins on in the active layout view (the
+   * pagination {@link pageCount} and {@link renderPage} use). Headings with
+   * no text are left out, as Word's navigation pane leaves them out.
+   *
+   * Works the same in BOTH `main` and `worker` mode; worker mode ships only
+   * the plain-data entries. During progressive loading a heading whose page
+   * is not laid out yet has no `pageIndex`; await
+   * {@link waitUntilLayoutComplete} for every page.
+   *
+   * @example
+   * const outline = await doc.getOutline();
+   * const hit = outline.find((h) => h.text === 'Results');
+   * if (hit?.pageIndex !== undefined) viewer.goToPage(hit.pageIndex);
+   */
+  async getOutline(): Promise<readonly DocxOutlineEntry[]> {
+    if (this._mode === 'worker') {
+      if (!this._meta) throw new Error('Document not loaded');
+      const view = this._layoutOptionsOfView(this._withActiveView({}));
+      const res = await this._bridge.request(
+        (id) => ({
+          type: 'outline',
+          id,
+          currentDateMs: view.currentDateMs,
+          showTrackedChanges: view.showTrackedChanges === true,
+        }) satisfies RenderWorkerRequest,
+      );
+      return (res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline;
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    if (!this._document || !runtime.services) throw new Error('Document not loaded');
+    const view = this._withActiveView<{ currentDate?: Date | number; showTrackedChanges?: boolean }>({});
+    return documentOutlineForView(runtime.services, {
+      currentDate: view.currentDate,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+      showTrackedChanges: view.showTrackedChanges,
+    });
   }
 
   /**

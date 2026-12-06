@@ -122,8 +122,9 @@ const viewer = new PptxViewer(canvas, { legacyPpt });`;
         <h2>Readers in Node sessions</h2>
         <div class="code-card"><Code code={nodeExample} lang="ts" themes={codeThemes} defaultColor={false} /></div>
         <p><code>openDocxDocument</code>, <code>openXlsxWorkbook</code> and the materialization APIs also
-          accept the same option. Keep the normal canvas factory options when rendering in Node,
-          and close sessions in <code>finally</code>. Node sessions retain their <code>signal</code> option.</p>
+          accept the same option. Keep the normal canvas factory options when rendering in Node;
+          without a factory every session still reads pictures with <code>getImage</code>.
+          Close sessions in <code>finally</code>. Node sessions retain their <code>signal</code> option.</p>
       </section>
       <section id="support">
         <p class="section-label">Supported subset</p>
