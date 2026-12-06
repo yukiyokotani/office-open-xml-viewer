@@ -447,7 +447,7 @@ describe('character spacing preserves main kerning and joining paint', () => {
   function call(text: string, x: number, letterSpacing: number,
     fontKerning: CanvasFontKerning = 'none', style = '') {
     // An Arabic run's Arabic fallbacks precede the generic; a Latin run's
-    // follow it (core promoteScriptFallbacks).
+    // follow it (core fallbackFamilyList).
     const arabic = ['"Noto Naskh Arabic"', '"Noto Sans Arabic"'];
     const others = ['"Noto Sans Hebrew"', '"Noto Sans Thai"', '"Noto Sans Devanagari"', '"Noto Sans JP"',
       '"Noto Sans SC"', '"Noto Sans TC"', '"Noto Sans KR"'];

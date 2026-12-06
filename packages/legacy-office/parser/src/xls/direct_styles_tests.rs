@@ -48,7 +48,8 @@ fn bootstrap_styles(fonts: &[Vec<u8>], xfs: &[[u8; 20]]) -> Result<xlsx_model::S
 fn empty_and_font_only_styles_project_the_default_cell_format() {
     let empty = bootstrap_styles(&[], &[]).unwrap();
     assert_eq!(empty.fonts.len(), 1);
-    assert_eq!(empty.fonts[0].name.as_deref(), Some("Calibri"));
+    // No FONT record: the synthesized font names no face.
+    assert_eq!(empty.fonts[0].name, None);
     assert_eq!((empty.fonts[0].size, empty.fonts[0].charset), (11.0, None));
 
     let font_only = bootstrap_styles(&[font(400)], &[]).unwrap();

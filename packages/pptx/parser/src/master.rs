@@ -1205,9 +1205,12 @@ pub(crate) fn tx_style_nodes<'a, 'i>(
 ///   before, no bullet. Deeper title levels have no entry: they rendered in
 ///   Arial 18 pt with single spacing and no indent, the hard defaults;
 /// * body levels 1-5: theme minor Latin at 28 / 24 / 20 / 18 / 18 pt, line
-///   spacing 90 %, space before 10 pt at level 1 and 5 pt below, an Arial
-///   U+2022 bullet, marL 0.25" plus 0.5" per level with a 0.25" hanging
-///   indent.
+///   spacing 90 %, space before 10 pt at level 1 and 5 pt below, a U+2022
+///   bullet, marL 0.25" plus 0.5" per level with a 0.25" hanging indent.
+///   PowerPoint's template names Arial for the bullet; a synthesized style
+///   names no face (no font is a library default), so the bullet follows the
+///   text's font (`buFontTx`, §21.1.2.4.7), which the document's theme
+///   selects.
 ///
 /// * colour: title, subTitle and body text with no fill of its own rendered
 ///   the theme tx1 through the slide's colour map (a dk1 of 10263F against
@@ -1227,15 +1230,15 @@ const BUILT_IN_TX_STYLES: &str = concat!(
     r#"<a:spcBef><a:spcPct val="0"/></a:spcBef><a:buNone/>"#,
     r#"<a:defRPr sz="4400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>"#,
     r#"<p:bodyStyle>"#,
-    r#"<a:lvl1pPr marL="228600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="1000"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>"#,
-    r#"<a:lvl2pPr marL="685800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl2pPr>"#,
-    r#"<a:lvl3pPr marL="1143000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl3pPr>"#,
-    r#"<a:lvl4pPr marL="1600200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl4pPr>"#,
-    r#"<a:lvl5pPr marL="2057400" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl5pPr>"#,
-    r#"<a:lvl6pPr marL="2514600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl6pPr>"#,
-    r#"<a:lvl7pPr marL="2971800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl7pPr>"#,
-    r#"<a:lvl8pPr marL="3429000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl8pPr>"#,
-    r#"<a:lvl9pPr marL="3886200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl9pPr>"#,
+    r#"<a:lvl1pPr marL="228600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="1000"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>"#,
+    r#"<a:lvl2pPr marL="685800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl2pPr>"#,
+    r#"<a:lvl3pPr marL="1143000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl3pPr>"#,
+    r#"<a:lvl4pPr marL="1600200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl4pPr>"#,
+    r#"<a:lvl5pPr marL="2057400" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl5pPr>"#,
+    r#"<a:lvl6pPr marL="2514600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl6pPr>"#,
+    r#"<a:lvl7pPr marL="2971800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl7pPr>"#,
+    r#"<a:lvl8pPr marL="3429000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl8pPr>"#,
+    r#"<a:lvl9pPr marL="3886200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl9pPr>"#,
     r#"</p:bodyStyle></p:txStyles>"#,
 );
 
@@ -3509,7 +3512,13 @@ mod placeholder_geometry_tests {
                   <a:p><a:pPr lvl="1"/><a:r><a:t>b</a:t></a:r></a:p></p:txBody>"#
             )
         };
-        let arial = |size: f64| (Some("Arial".to_owned()), Some(size), false);
+        let arial = |size: f64| {
+            (
+                Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                Some(size),
+                false,
+            )
+        };
 
         let cut = parse_shape_with_theme(
             &body(r#"<p:ph type="body" idx="1"/>"#),
@@ -3587,17 +3596,20 @@ mod placeholder_geometry_tests {
             faces_sizes(&obj),
             vec![
                 ("Constantia".to_owned(), 24.0),
-                ("Arial".to_owned(), 18.0),
-                ("Arial".to_owned(), 16.0),
+                (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 18.0),
+                (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 16.0),
             ]
         );
         let title = parse_shape_with_theme(&text(r#"<p:ph type="title"/>"#), &placeholders, &theme);
-        assert_eq!(faces_sizes(&title)[0], ("Arial".to_owned(), 40.0));
+        assert_eq!(
+            faces_sizes(&title)[0],
+            (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 40.0)
+        );
     }
 
     /// Issue #1620: ordinary text takes the defaultTextStyle level, a style
     /// fontRef major/minor overrides only its face, and an explicit empty
-    /// typeface is Arial rather than an inherited face.
+    /// typeface is the hard default face rather than an inherited face.
     #[test]
     fn ordinary_text_uses_default_text_style_and_font_ref() {
         let theme = HashMap::from([
@@ -3627,7 +3639,11 @@ mod placeholder_geometry_tests {
             paragraph_faces(&text_box),
             vec![
                 (Some("Century Gothic".to_owned()), Some(20.0), false),
-                (Some("Arial".to_owned()), Some(20.0), false),
+                (
+                    Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                    Some(20.0),
+                    false
+                ),
             ]
         );
         let font_ref = |idx: &str| {
@@ -3665,11 +3681,14 @@ mod placeholder_geometry_tests {
                 _ => None,
             })
             .collect();
-        // "" is Arial; `+mn-lt` naming an empty slot is unspecified and falls
-        // to the paragraph's defaultTextStyle face.
+        // "" is the hard default face; `+mn-lt` naming an empty slot is
+        // unspecified and falls to the paragraph's defaultTextStyle face.
         assert_eq!(
             run_faces,
-            vec![Some("Arial".to_owned()), Some("Century Gothic".to_owned())]
+            vec![
+                Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                Some("Century Gothic".to_owned())
+            ]
         );
         assert_eq!(paragraph.def_font_family.as_deref(), Some("Century Gothic"));
     }
@@ -3715,14 +3734,16 @@ mod placeholder_geometry_tests {
                     ch, font_family, ..
                 } => {
                     assert_eq!(ch, "•");
-                    assert_eq!(font_family.as_deref(), Some("Arial"));
+                    // The synthesized style names no face: the bullet
+                    // follows the text (buFontTx).
+                    assert_eq!(font_family, None);
                 }
                 other => panic!("expected the built-in body bullet, got {other:?}"),
             }
         }
         // Body levels 2-9 (#1630 controls, levels 1-5 and 6-9): 24 / 20 / 18 pt
-        // and 18 pt below, marL + 0.5" per level, the same hanging Arial
-        // bullet, theme minor face.
+        // and 18 pt below, marL + 0.5" per level, the same hanging
+        // follow-text bullet, theme minor face.
         for (level, size) in [
             (1, 24.0),
             (2, 20.0),

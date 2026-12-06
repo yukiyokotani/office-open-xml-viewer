@@ -70,7 +70,7 @@ impl DirectSession {
                 |total, (name, _)| total.checked_add(name.len()),
             )
             .ok_or_else(model_error)?;
-        if let Some((name, ..)) = prepared.styles.default_font() {
+        if let Some((Some(name), ..)) = prepared.styles.default_font() {
             meta_bytes = meta_bytes.checked_add(name.len()).ok_or_else(model_error)?;
         }
         if meta_bytes > MAX_MODEL_BYTES {
@@ -94,7 +94,7 @@ impl DirectSession {
         let default_font = prepared
             .styles
             .default_font()
-            .map(|(name, size, family, charset)| (name.to_owned(), size, family, charset));
+            .map(|(name, size, family, charset)| (name.map(str::to_owned), size, family, charset));
         let mut session = Self {
             pending_sheets: Some(std::mem::take(&mut prepared.sheets)),
             sheets: Vec::new(),
@@ -494,7 +494,7 @@ fn project_sheet(
         budget,
         std::mem::size_of::<xlsx_model::Worksheet>() + name.len(),
     )?;
-    if let Some((name, ..)) = default_font {
+    if let Some((Some(name), ..)) = default_font {
         charge(budget, name.len())?;
     }
     let mut worksheet = empty_worksheet(name, date1904, default_font.cloned());
@@ -782,7 +782,7 @@ fn cell_value(value: &CellValue, budget: &mut usize) -> Result<xlsx_model::CellV
 }
 
 /// The Normal XF font: name, size in points, bFamily and bCharSet.
-type DefaultFont = (String, f64, Option<u8>, Option<u8>);
+type DefaultFont = (Option<String>, f64, Option<u8>, Option<u8>);
 
 fn empty_worksheet(
     name: String,
@@ -791,7 +791,7 @@ fn empty_worksheet(
 ) -> xlsx_model::Worksheet {
     let (default_font_family, default_font_size, default_font_family_class, default_font_charset) =
         default_font.map_or((None, None, None, None), |(name, size, family, charset)| {
-            (Some(name), Some(size), family, charset)
+            (name, Some(size), family, charset)
         });
     xlsx_model::Worksheet {
         name,
@@ -1243,7 +1243,8 @@ pub(super) mod tests {
         let sheet = session.next_sheet().unwrap().unwrap();
         assert_eq!(sheet.name, "S");
         assert!(sheet.date1904);
-        assert_eq!(sheet.default_font_family.as_deref(), Some("Calibri"));
+        // The stream records no FONT: the default font names no face.
+        assert_eq!(sheet.default_font_family, None);
         assert_eq!(sheet.default_font_size, Some(11.0));
         assert_eq!(sheet.rows[0].index, 1);
         assert_eq!(sheet.rows[0].cells[0].col, 3);

@@ -7,6 +7,7 @@ import {
   type OfficeFontFallbackRequest,
 } from '@silurus/ooxml-core';
 import { formatAutoNum } from './autonum-label.js';
+import { bulletMarkerFamily } from './bullet-marker-family.js';
 import {
   ScriptPreloadAccumulator,
   cjkPaintFaceNames,
@@ -295,27 +296,22 @@ export class PptxFontPreloadAccumulator {
         if (run.type !== 'text' || !mayProveSubstituteScript(run.text)) continue;
         prove(run.text, [run.fontFamily ?? paragraph.defFontFamily, run.fontFamilyEa, run.fontFamilyCs, run.fontFamilySym]);
       }
-      // Synthesized marker text paints with the marker's resolved family
-      // (renderer paragraphBullet, §21.1.2.4): a character bullet with its
-      // a:buFont (a theme font without one), unless its symbol code was mapped
-      // to a Unicode symbol painted in the generic sans-serif; an auto-number
-      // label with its a:buFont, else the first run's family. Field text is
-      // the run text above; line breaks and paragraph marks paint no glyph.
+      // Synthesized marker text paints with the marker family (its a:buFont,
+      // else the text's: bullet-marker-family.ts; renderer paragraphBullet,
+      // §21.1.2.4), unless a character bullet's symbol code was mapped to a
+      // Unicode symbol painted in the generic sans-serif. Field text is the
+      // run text above; line breaks and paragraph marks paint no glyph.
       const bullet = paragraph.bullet;
+      const markerFamily = bulletMarkerFamily(paragraph);
       if (bullet.type === 'char') {
         if (bullet.char && mayProveSubstituteScript(bullet.char)
-          && symbolFontToUnicode(bullet.char, bullet.fontFamily ?? null) === bullet.char) {
-          prove(bullet.char, [bullet.fontFamily]);
+          && symbolFontToUnicode(bullet.char, markerFamily) === bullet.char) {
+          prove(bullet.char, [markerFamily]);
         }
       } else if (bullet.type === 'autoNum') {
         // Each scheme labels every counter in one script.
         const label = formatAutoNum(bullet.startAt ?? 1, bullet.numType);
-        if (mayProveSubstituteScript(label)) {
-          const firstRunFamily = paragraph.runs.find((run) => run.type === 'text' && !!run.fontFamily);
-          prove(label, [
-            bullet.fontFamily ?? (firstRunFamily?.type === 'text' ? firstRunFamily.fontFamily : null) ?? paragraph.defFontFamily,
-          ]);
-        }
+        if (mayProveSubstituteScript(label)) prove(label, [markerFamily]);
       }
     }
   }
@@ -409,13 +405,9 @@ function forEachSlideFaceTuple(
           end.italic ?? paragraph.defItalic ?? textBody?.defaultItalic ?? false);
       }
       if (paragraph.bullet.type === 'char' || paragraph.bullet.type === 'autoNum') {
-        // The marker renderer uses normal weight/style for both bullet kinds.
-        // autoNum inherits the first text run's family when buFont is absent.
-        const firstRun = paragraph.runs.find((run) => run.type === 'text' && !!run.fontFamily);
-        const firstRunFamily = firstRun?.type === 'text' ? firstRun.fontFamily : null;
-        add(paragraph.bullet.fontFamily ?? (paragraph.bullet.type === 'autoNum'
-          ? firstRunFamily ?? paragraph.defFontFamily
-          : undefined), false, false);
+        // The marker renderer uses normal weight/style for both bullet kinds,
+        // in the marker family (bullet-marker-family.ts).
+        add(bulletMarkerFamily(paragraph), false, false);
       }
     }
   };

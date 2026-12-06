@@ -4,50 +4,24 @@
 // https://learn.microsoft.com/en-us/typography/opentype/spec/cmap
 // A code is converted to Unicode only from the selected family's published
 // repertoire. Unknown glyphs/fonts are never guessed or decoded as ANSI.
+//
+// The repertoires are exactly the tables symbol-font.ts keeps for the
+// symbol-encoded families (Symbol, Wingdings, Wingdings 2, Wingdings 3,
+// Webdings), the one set of symbol encodings every format's text uses, in
+// their text-presentation form (no monochrome proof exists for a metafile).
+// As for every other symbol text, a code converts only when the authored face
+// does not draw it on this host (the players decide per code): an installed
+// symbol face keeps its own glyph and metrics. Any other symbol-charset face
+// keeps its codes font-coded: its glyphs belong to the face, so only the face
+// itself can draw them. No face is substituted for a symbol face the host
+// lacks.
 
-import { ADOBE_SYMBOL_UNICODE } from './symbol-encoding.js';
-
-// Symbol: the published Adobe Symbol repertoire (symbol-encoding.ts). Metafile
-// text keeps the table's Corporate-Use codes (bracket/integral/brace pieces,
-// extenders, serif/sans copyright marks) font-coded: MathType-style metafiles
-// stack those pieces at the authored face's exact metrics, so an installed
-// Symbol still draws them rather than a Unicode fallback's unrelated pieces.
-
-const SYMBOL_ENCODING: Readonly<Record<number, string>> = Object.fromEntries(
-  Object.entries(ADOBE_SYMBOL_UNICODE).map(([code, unicode]) => [code, String.fromCodePoint(unicode)]),
-);
-
-// Mozilla's published MT Extra encoding (the reduced Design Science face):
-// https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
-// The five ellipsis positions also agree with Design Science 4.31's enhanced
-// font cmap and outlines. This is a bounded font-code conversion, not a claim
-// that every same-named version shares the full repertoire: older/enhanced
-// versions differ elsewhere. No fonts or font-specific glyph indices are
-// embedded.
-const MT_EXTRA_ENCODING: Readonly<Record<number, string>> = {
-  0x20: ' ',
-  0x4b: '…', // U+2026 horizontal (baseline) ellipsis
-  0x4c: '⋯', // U+22EF math-axis ellipsis, distinct from U+2026
-  0x4d: '⋮', // U+22EE vertical ellipsis
-  0x4e: '⋰', // U+22F0 up-right diagonal ellipsis
-  0x4f: '⋱', // U+22F1 down-right diagonal ellipsis
-};
+import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
 
 function symbolTable(face: string): Readonly<Record<number, string>> | null {
-  const family = face.trim().toLowerCase();
-  return family === 'symbol' ? SYMBOL_ENCODING
-    : family === 'mt extra' ? MT_EXTRA_ENCODING : null;
+  const key = symbolFontKey(face);
+  return key === undefined ? null : symbolFontTextTable(key);
 }
-
-/** True when `face` has a published symbol repertoire here. */
-export function hasMetafileSymbolRepertoire(face: string): boolean {
-  return symbolTable(face) !== null;
-}
-
-/** The SYMBOL_CHARSET face a Windows font mapper substitutes for a symbol
- *  face the system lacks: Symbol is the symbol-charset face Windows ships, so
- *  the charset match (weighted above the face name) selects it. */
-export const SYMBOL_CHARSET_SUBSTITUTE_FACE = 'Symbol';
 
 /** The Unicode character for one symbol-font code (0x00..0xFF) of `face`, or
  *  undefined when the family has no published repertoire or the code has no
@@ -57,10 +31,15 @@ export function metafileSymbolCodeToUnicode(code: number, face: string): string 
   return symbolTable(face)?.[code];
 }
 
-/** Decode a fully known font-coded string, or null for an unsupported encoding.
- *  EMF UTF-16 only remaps private F000..F0FF entries; WMF remaps its byte codes.
- *  Callers must draw decoded text with a Unicode fallback font, not the source
- *  symbol font (which could reinterpret the new Unicode points). */
+/** Every face with a repertoire here (its table key), for a caller that must
+ *  enumerate each conversion a string may take (font demand). */
+export const METAFILE_SYMBOL_FACES: readonly string[] = SYMBOL_FONT_KEY_LIST;
+
+/** `text` with every code `face`'s repertoire maps converted, the others
+ *  kept, or null when the face has no repertoire: the most a player converts
+ *  (when the host face draws none of the codes), for font demand. EMF UTF-16
+ *  only remaps private F000..F0FF entries (`privateUseOnly`); WMF remaps its
+ *  byte codes. */
 export function decodeMetafileSymbolText(
   text: string,
   face: string,
@@ -71,13 +50,10 @@ export function decodeMetafileSymbolText(
   let result = '';
   for (const char of text) {
     const code = char.codePointAt(0)!;
-    if (privateUseOnly && (code < 0xf000 || code > 0xf0ff)) {
-      result += char;
-      continue;
-    }
-    const target = table[privateUseOnly ? code - 0xf000 : code];
-    if (target === undefined) return null;
-    result += target;
+    const target = privateUseOnly && (code < 0xf000 || code > 0xf0ff)
+      ? undefined
+      : table[privateUseOnly ? code - 0xf000 : code];
+    result += target ?? char;
   }
   return result;
 }

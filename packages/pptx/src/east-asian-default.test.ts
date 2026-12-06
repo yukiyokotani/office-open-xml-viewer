@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
-import {
-  complexScriptDefaultFace,
-  emptyEastAsianSlotCjkLang,
-} from './east-asian-default.js';
+import { emptyEastAsianSlotCjkLang } from './east-asian-default.js';
 import { layoutParagraph } from './renderer.js';
 import type { Paragraph } from './types.js';
 
@@ -16,14 +13,6 @@ describe('PowerPoint application default faces', () => {
     expect(emptyEastAsianSlotCjkLang('日本語かな', 'en-US', 'sc')).toBe('jp');
     expect(emptyEastAsianSlotCjkLang('漢字', 'en-US', 'tc')).toBe('tc');
     expect(emptyEastAsianSlotCjkLang('漢字', null, undefined)).toBe(null);
-  });
-
-  it('picks the complex-script default per character script', () => {
-    expect(complexScriptDefaultFace('ע')).toBe('Arial');
-    expect(complexScriptDefaultFace('ع')).toBe('Arial');
-    expect(complexScriptDefaultFace('ภ')).toBe('Angsana New');
-    expect(complexScriptDefaultFace('ह')).toBe('Mangal');
-    expect(complexScriptDefaultFace('த')).toBe('Latha');
   });
 });
 
@@ -86,11 +75,19 @@ describe('layoutParagraph East Asian / complex-script faces', () => {
     expect(ea).toMatch(/^\d+px "Shared Face", "Noto Sans SC"/u);
   });
 
-  it('keeps a resolved East Asian face and splits complex scripts by script default', () => {
+  it('keeps a resolved East Asian face and paints an empty complex-script slot with the Latin stack', () => {
     const segments = fonts([run('日本 עב ไท', { fontFamilyEa: 'Yu Mincho' })]);
     expect(segments.find(([text]) => text.includes('日本'))?.[1]).toMatch(/^\d+px "Yu Mincho"/u);
-    expect(segments.find(([text]) => text.includes('עב'))?.[1]).toMatch(/^\d+px "Arial"/u);
-    expect(segments.find(([text]) => text.includes('ไท'))?.[1]).toMatch(/^\d+px "Angsana New"/u);
+    const hebrew = segments.find(([text]) => text.includes('עב'))?.[1] ?? '';
+    const thai = segments.find(([text]) => text.includes('ไท'))?.[1] ?? '';
+    // No application default face is named: the run's Latin face leads, and
+    // the script's library fallback precedes the generic for that text.
+    expect(hebrew).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Hebrew", sans-serif/u);
+    expect(thai).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Thai", sans-serif/u);
+    for (const font of [hebrew, thai]) expect(font).not.toMatch(/Arial|Angsana|Mangal|Latha/u);
+    // An authored cs face leads its own text.
+    const authored = fonts([run('עב', { fontFamilyCs: 'David' })])[0][1];
+    expect(authored).toMatch(/^\d+px "David", /u);
   });
 
   it('draws symbols and CJK-language curly quotes in a resolved East Asian face (#1653)', () => {

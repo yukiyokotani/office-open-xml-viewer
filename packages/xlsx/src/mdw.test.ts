@@ -35,6 +35,17 @@ describe('ECMA-376 maximum digit width authority', () => {
     expect(getMdwForWorksheet(worksheet)).toBe(9);
   });
 
+  it('measures the paint stack of a default font that names no face', () => {
+    // A stylesheet whose default font names no face still
+    // paints cells with the generic stack; MDW measures it, not a constant.
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
+      font: '', measureText: () => ({ width: 9 }),
+    }) }) });
+    expect(getMdwForWorksheet({ defaultFontFamily: undefined, defaultFontSize: 11 } as never)).toBe(9);
+    expect(getMdwForWorksheet({ defaultFontFamily: undefined, defaultFontSize: undefined } as never)).toBe(8);
+  });
+
   it('keeps cached column geometry stable when no paint face changes', () => {
     vi.stubGlobal('OffscreenCanvas', undefined);
     vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Macintosh' });

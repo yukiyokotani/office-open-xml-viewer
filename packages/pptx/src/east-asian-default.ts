@@ -13,28 +13,15 @@ import { cjkLangFromLanguage, type CjkLang } from '@silurus/ooxml-core';
 // rest falls back per glyph through the chain. PowerPoint's own tier faces
 // (and their repertoires) are application data the library does not model.
 //
-// Complex scripts keep PowerPoint's application defaults: Hebrew and Arabic in
-// Arial, Thai in Angsana New, Devanagari in Mangal, Tamil in Latha, whatever
-// the Latin face; the same faces follow an authored cs face that lacks a
-// character.
+// An empty complex-script slot is treated the same way: the slot names no
+// face, so complex-script text paints with the run's Latin stack, whose
+// script fallbacks (core fallbackFamilyList) reach the library face of the
+// text's script. PowerPoint draws such text in application default faces per
+// script; those faces are application data the document does not record, so
+// none is named here. An authored cs face that lacks a character falls back
+// per glyph through its own stack the same way.
 
-/** Complex-script application defaults, in per-glyph fallback order. */
-export const COMPLEX_SCRIPT_DEFAULT_FACES: readonly string[] = Object.freeze([
-  'Arial', 'Angsana New', 'Mangal', 'Latha',
-]);
-
-const THAI_RE = /\p{Script=Thai}/u;
 const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
-const DEVANAGARI_RE = /\p{Script=Devanagari}/u;
-const TAMIL_RE = /\p{Script=Tamil}/u;
-
-/** The complex-script application default for one character. */
-export function complexScriptDefaultFace(ch: string): string {
-  if (THAI_RE.test(ch)) return 'Angsana New';
-  if (DEVANAGARI_RE.test(ch)) return 'Mangal';
-  if (TAMIL_RE.test(ch)) return 'Latha';
-  return 'Arial';
-}
 
 /**
  * The CJK language for East Asian text in a run with an empty East Asian

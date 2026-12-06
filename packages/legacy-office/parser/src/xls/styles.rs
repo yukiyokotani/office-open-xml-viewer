@@ -188,13 +188,17 @@ impl ResolvedStyleFont {
     }
 }
 
+/// The Normal XF's font: name, size in points, bFamily and bCharSet.
+pub(super) type NormalXfFont<'a> = (Option<&'a str>, f64, Option<u8>, Option<u8>);
+
 impl ResolvedStyleSheet {
-    /// The Normal XF's font: name, size, bFamily (0 = not applicable) and
-    /// bCharSet. The synthesized minimal stylesheet authored no charset.
-    pub(super) fn default_font(&self) -> Option<(&str, f64, Option<u8>, Option<u8>)> {
+    /// The Normal XF's font: name (none for an empty FontName), size, bFamily
+    /// (0 = not applicable) and bCharSet. The synthesized minimal stylesheet
+    /// authored no charset.
+    pub(super) fn default_font(&self) -> Option<NormalXfFont<'_>> {
         let font = self.fonts.get(self.xfs.first()?.font_id)?;
         Some((
-            &font.font.name,
+            (!font.font.name.is_empty()).then_some(font.font.name.as_str()),
             f64::from(font.font.size_twips) / 20.0,
             (font.font.family != 0).then_some(font.font.family),
             (!self.minimal).then_some(font.font.charset),
@@ -431,7 +435,7 @@ impl ResolvedStyleSheet {
             // Excel binary controls; retain the existing direct-reader policy.
             normal_color: false,
             authored_color: None,
-            name: Some(value.font.name.clone()),
+            name: (!value.font.name.is_empty()).then(|| value.font.name.clone()),
             // The run's FONT record describes its face as for a cell font.
             charset: Some(value.font.charset),
             family: (value.font.family != 0).then_some(value.font.family),
@@ -913,7 +917,7 @@ impl ResolvedXf {
 }
 
 pub(super) fn minimal_resolved() -> ResolvedStyleSheet {
-    let font = ResolvedFont::minimal_calibri();
+    let font = ResolvedFont::minimal();
     ResolvedStyleSheet {
         minimal: true,
         original_font_count: 0,
@@ -1171,7 +1175,12 @@ mod tests {
             ),
             (1, 2, 1, 1)
         );
-        assert_eq!(model.fonts[0].name.as_deref(), Some("Calibri"));
+        // The stream names no face, so the model names none.
+        assert_eq!(model.fonts[0].name, None);
+        assert_eq!(
+            s.resolve().unwrap().default_font().and_then(|font| font.0),
+            None
+        );
         assert_eq!(model.fonts[0].size, 11.0);
         assert_eq!(model.fonts[0].color, None);
         // The synthesized font has no authored FONT bCharSet.

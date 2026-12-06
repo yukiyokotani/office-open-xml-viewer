@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   fallbackScriptsOf,
-  promoteScriptFallbacks,
+  fallbackFamilyList,
   isComplexScriptCodePoint,
   cjkFallbackChain,
   cjkPaintFaceNames,
@@ -276,8 +276,17 @@ describe('cjkPaintFaceNames', () => {
   });
 });
 
-describe('promoteScriptFallbacks — order a stack by the text it paints', () => {
-  const list = '"Face", "Noto Serif", serif, "Noto Serif Hebrew", "Noto Serif JP", "Noto Serif KR", "Noto Naskh Arabic", "Noto Sans Arabic"';
+describe('fallbackFamilyList — order a stack by the text it paints', () => {
+  const stack = {
+    lead: ['Face', 'Noto Serif'],
+    generic: 'serif',
+    after: [
+      { script: 'hebrew' as const, families: ['Noto Serif Hebrew'] },
+      { script: 'cjk' as const, families: ['Noto Serif JP', 'Noto Serif KR'] },
+      { script: 'arabic' as const, families: ['Noto Naskh Arabic', 'Noto Sans Arabic'] },
+    ],
+  };
+  const latin = '"Face", "Noto Serif", serif, "Noto Serif Hebrew", "Noto Serif JP", "Noto Serif KR", "Noto Naskh Arabic", "Noto Sans Arabic"';
 
   it('reads fallback scripts by Script property, ignoring inherited marks', () => {
     expect(fallbackScriptsOf('Latin text')).toEqual([]);
@@ -289,19 +298,24 @@ describe('promoteScriptFallbacks — order a stack by the text it paints', () =>
     expect(fallbackScriptsOf('e\u064e')).toEqual([]);
   });
 
-  it('keeps a Latin text list unchanged', () => {
-    expect(promoteScriptFallbacks(list, [])).toBe(list);
+  it('keeps every script fallback after the generic for Latin text', () => {
+    expect(fallbackFamilyList(stack)).toBe(latin);
   });
 
-  it('moves only the present scripts\' library faces ahead of the generic', () => {
-    expect(promoteScriptFallbacks(list, ['cjk'])).toBe(
+  it('moves only the present scripts\' groups ahead of the generic', () => {
+    expect(fallbackFamilyList(stack, ['cjk'])).toBe(
       '"Face", "Noto Serif", "Noto Serif JP", "Noto Serif KR", serif, "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic"');
-    expect(promoteScriptFallbacks(list, ['arabic', 'hebrew'])).toBe(
+    expect(fallbackFamilyList(stack, ['arabic', 'hebrew'])).toBe(
       '"Face", "Noto Serif", "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic", serif, "Noto Serif JP", "Noto Serif KR"');
   });
 
-  it('never moves an authored face, even one named like a library face', () => {
-    expect(promoteScriptFallbacks('"Noto Sans JP", sans-serif, "Other"', ['cjk'])).toBe('"Noto Sans JP", sans-serif, "Other"');
-    expect(promoteScriptFallbacks('"Face", "Noto Sans JP"', ['cjk'])).toBe('"Face", "Noto Sans JP"');
+  it('moves by the group tag alone: the family names play no part', () => {
+    // Any family, whatever its name, follows its group's tag; an untagged
+    // group never moves.
+    const named = { lead: ['Noto Sans Arabic'], generic: 'sans-serif', after: [
+      { script: null, families: ['Noto Sans Arabic'] },
+      { script: 'arabic' as const, families: ['Any Face'] },
+    ] };
+    expect(fallbackFamilyList(named, ['arabic'])).toBe('"Noto Sans Arabic", "Any Face", sans-serif, "Noto Sans Arabic"');
   });
 });

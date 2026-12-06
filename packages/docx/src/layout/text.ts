@@ -1289,7 +1289,7 @@ const PIECE_HAN_FACTS_LIMIT = 64;
 
 /**
  * The script fallbacks a route moves ahead of its generic family (core
- * promoteScriptFallbacks). The CJK faces follow the §17.3.2.26 font slot of
+ * fallbackFamilyList). The CJK faces follow the §17.3.2.26 font slot of
  * the text a route paints, the script segment DOCX already routes by: East
  * Asian text (Han, Kana, Hangul and their punctuation) reaches the library
  * CJK faces before a browser's generic family can paint it with a host face,

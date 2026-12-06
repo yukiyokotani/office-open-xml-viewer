@@ -3,7 +3,8 @@ import { quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family
 import { quoteCssFontFamilies } from '@silurus/ooxml-core/internal/font-stack';
 import type { DocxTextRun, FieldRun } from '../types';
 import type { CanvasFontRoute } from '@silurus/ooxml-core';
-import { cjkFallbackChain, cjkLangFromCharset, genericClassFromFontData, isArabicCharset, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, normalizeFontMetricFamily, canvasFontRouteFaces, canvasFontString } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, genericClassFromFontData, isArabicCharset, normalizeFontMetricFamily, canvasFontRouteFaces, canvasFontString } from '@silurus/ooxml-core';
+import { cjkFallbackGroup, fallbackFamilyList, nonCjkFallbackGroups, type FallbackFamilyStack, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { ParagraphLayoutSource } from '../layout/text.js';
 import { type LayoutTextSeg } from './model.js';
 
@@ -19,10 +20,12 @@ export const quoteAll = quoteCssFontFamilies;
 
 /** Generic Arabic fallback families (loaded when a font source serves them). */
 export const ARABIC_TAIL_SANS = ['Noto Naskh Arabic', 'Noto Sans Arabic'] as const;
+const ARABIC_TAIL_GROUP: ScriptFallbackGroup = { script: 'arabic', families: ARABIC_TAIL_SANS };
 
 
 /**
- * Sans fallback TAIL (everything after the requested face) for a Latin/CJK run.
+ * Fallback TAIL (everything after the requested face) for a Latin/CJK run of
+ * the `variant` class, as a stack (core fallbackFamilyList).
  *
  * - `cjk`: the face's CJK language from its font-table charset (§17.8.3.2,
  *   `cjkLangFromCharset`), or `null` when the document records none. The tail
@@ -32,45 +35,40 @@ export const ARABIC_TAIL_SANS = ['Noto Naskh Arabic', 'Noto Sans Arabic'] as con
  *   for any authored face.
  *
  * Order: a non-CJK face is followed by the Latin/Cyrillic/Greek Noto, a CJK
- * face by its CJK chain; then `sans-serif`; then the remaining script
- * fallbacks (see {@link tailList}).
+ * face by its CJK chain; then the generic keyword; then the remaining script
+ * fallbacks, each tagged with its script. The generic keyword sits right
+ * after the families that may draw the face's own text, and every
+ * script-specific fallback follows it. CSS per-glyph fallback continues past a
+ * generic family (CSS Fonts 4 §5.1), so those faces still draw the glyphs of
+ * their script that earlier faces lack, but none of them can become the list's
+ * first available face. The first available face draws the run's Latin text
+ * and sets its line box (the Canvas font box, the strut of a native route), so
+ * a script fallback a host happens to provide (an Arabic, Hebrew or CJK face)
+ * must never draw or size the lines of a face whose script it is not. With
+ * every family before the generic absent, the generic draws and sizes the run.
+ * These are the lists for Latin text: the font resolver moves the groups of
+ * each script the resolved text holds ahead of the generic (core
+ * fallbackFamilyList), so CJK or Arabic text still reaches the library face
+ * before a browser's generic family can paint it.
  */
+function tailStack(variant: 'sans' | 'serif', cjk: CjkLang | null, fallback?: CjkLang): FallbackFamilyStack {
+  const generic = variant === 'serif' ? 'serif' : 'sans-serif';
+  const cjkGroup = cjkFallbackGroup(cjk ?? fallback ?? 'jp', variant);
+  const [latin, ...scripts] = nonCjkFallbackGroups(variant);
+  if (cjk == null) return { lead: latin!.families, generic, after: [...scripts, cjkGroup, ARABIC_TAIL_GROUP] };
+  return { lead: cjkGroup.families, generic, after: [ARABIC_TAIL_GROUP, latin!, ...scripts] };
+}
+
+
+/** Sans fallback tail; see {@link tailStack}. */
 export function sansTail(cjk: CjkLang | null, fallback?: CjkLang): string {
-  const cjkPart = cjkFallbackChain(cjk ?? fallback ?? 'jp', 'sans');
-  const [latin, ...scripts] = NON_CJK_SANS_FALLBACKS;
-  if (cjk == null) return tailList([latin], 'sans-serif', [...scripts, ...cjkPart, ...ARABIC_TAIL_SANS]);
-  return tailList(cjkPart, 'sans-serif', [...ARABIC_TAIL_SANS, ...NON_CJK_SANS_FALLBACKS]);
+  return fallbackFamilyList(tailStack('sans', cjk, fallback));
 }
 
 
 /** Serif counterpart of {@link sansTail}. */
 export function serifTail(cjk: CjkLang | null, fallback?: CjkLang): string {
-  const cjkPart = cjkFallbackChain(cjk ?? fallback ?? 'jp', 'serif');
-  const [latin, ...scripts] = NON_CJK_SERIF_FALLBACKS;
-  if (cjk == null) return tailList([latin], 'serif', [...scripts, ...cjkPart, ...ARABIC_TAIL_SANS]);
-  return tailList(cjkPart, 'serif', [...ARABIC_TAIL_SANS, ...NON_CJK_SERIF_FALLBACKS]);
-}
-
-
-/**
- * Join a fallback tail so that the generic keyword sits right after the
- * families that may draw the face's own text, and every script-specific
- * fallback follows it. CSS per-glyph fallback continues past a generic family
- * (CSS Fonts 4 §5.1), so those faces still draw the glyphs of their script
- * that earlier faces lack, but none of them can become the list's first
- * available face. The first available face draws the run's Latin text and
- * sets its line box (the Canvas font box, the strut of a native route), so a
- * script fallback a host happens to provide (an Arabic, Hebrew or CJK face)
- * must never draw or size the lines of a face whose script it is not. With
- * every family before the generic absent, the generic draws and sizes the run.
- * These are the lists for Latin text: the font resolver moves the fallbacks of
- * each script the resolved text holds ahead of the generic (core
- * promoteScriptFallbacks), so CJK or Arabic text still reaches the library
- * face before a browser's generic family can paint it.
- */
-function tailList(lead: readonly string[], generic: string, after: readonly string[]): string {
-  const head = lead.length ? `${quoteAll(lead)}, ${generic}` : generic;
-  return after.length ? `${head}, ${quoteAll(after)}` : head;
+  return fallbackFamilyList(tailStack('serif', cjk, fallback));
 }
 
 
@@ -218,17 +216,36 @@ export function normalizeFontFamilyUncached(
   fontFamilyCharsets: Record<string, string> = {},
   fontFamilyPanoses: Readonly<Record<string, string>> = {},
 ): string {
-  if (!family || family === 'sans-serif') return sansTail(null, cjkFallback);
-  if (family === 'serif') return serifTail(null, cjkFallback);
-  const monoTail = (cjk: CjkLang | null) => {
+  return fallbackFamilyList(normalizeFontFamilyStack(
+    family, fontFamilyClasses, fontFamilyPitches, cjkFallback, fontFamilyCharsets, fontFamilyPanoses,
+  ));
+}
+
+
+/** {@link normalizeFontFamilyUncached} as a stack, before it is joined for
+ * the text a route paints (core fallbackFamilyList). */
+export function normalizeFontFamilyStack(
+  family: string | null,
+  fontFamilyClasses: Record<string, string>,
+  fontFamilyPitches: Record<string, string> = {},
+  cjkFallback?: CjkLang,
+  fontFamilyCharsets: Record<string, string> = {},
+  fontFamilyPanoses: Readonly<Record<string, string>> = {},
+): FallbackFamilyStack {
+  if (!family || family === 'sans-serif') return tailStack('sans', null, cjkFallback);
+  if (family === 'serif') return tailStack('serif', null, cjkFallback);
+  const monoTail = (cjk: CjkLang | null): FallbackFamilyStack => {
     // A CJK face's own chain may draw and size it; the CJK chain of a non-CJK
-    // face follows the generic (tailList) until CJK text promotes it.
-    const chain = cjkFallbackChain(cjk ?? cjkFallback ?? 'jp', 'sans');
-    return cjk ? tailList(chain, 'monospace', []) : tailList([], 'monospace', chain);
+    // face follows the generic until CJK text promotes it.
+    const chain = cjkFallbackGroup(cjk ?? cjkFallback ?? 'jp', 'sans');
+    return cjk
+      ? { lead: chain.families, generic: 'monospace', after: [] }
+      : { lead: [], generic: 'monospace', after: [chain] };
   };
   if (family === 'monospace') return monoTail(null);
+  const withHead = (stack: FallbackFamilyStack, lead: readonly string[] = []): FallbackFamilyStack =>
+    ({ ...stack, lead: [family, ...lead, ...stack.lead] });
 
-  const head = quoteCssFontFamily(family);
   const charset = fontTableFact(fontFamilyCharsets, family);
   const cjk = cjkLangFromCharset(charset);
   // §17.18.30 `modern` is a monospace family and §17.18.66 `fixed` a fixed
@@ -241,7 +258,7 @@ export function normalizeFontFamilyUncached(
     pitch: fontTableFact(fontFamilyPitches, family),
     panose: fontTableFact(fontFamilyPanoses as Record<string, string>, family),
   });
-  if (generic === 'mono') return `${head}, ${monoTail(cjk)}`;
+  if (generic === 'mono') return withHead(monoTail(cjk));
 
   // An Arabic face keeps Arabic and Latin/digits in one script-compatible
   // fallback: the Arabic Notos lead (Naskh first for a serif face), then the
@@ -252,12 +269,9 @@ export function normalizeFontFamilyUncached(
     const arabic = serif
       ? ['Noto Naskh Arabic', 'Noto Sans Arabic']
       : ['Noto Sans Arabic', 'Noto Naskh Arabic'];
-    const tail = serif ? serifTail(null, cjkFallback) : sansTail(null, cjkFallback);
-    return `${head}, ${quoteAll(arabic)}, ${tail}`;
+    return withHead(tailStack(serif ? 'serif' : 'sans', null, cjkFallback), arabic);
   }
-  return generic === 'serif'
-    ? `${head}, ${serifTail(cjk, cjkFallback)}`
-    : `${head}, ${sansTail(cjk, cjkFallback)}`;
+  return withHead(tailStack(serif ? 'serif' : 'sans', cjk, cjkFallback));
 }
 
 
