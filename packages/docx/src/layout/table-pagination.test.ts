@@ -1914,6 +1914,26 @@ describe('retained table pagination', () => {
     expect(second.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
+  // #2495: header rows whose authored exact or atLeast heights exceed every
+  // band of the section (the margin band, which a header or footer only
+  // narrows) can be repeated on no page, at any width. They are left out of
+  // an ordinary body table. Header rows that some page may hold keep asking
+  // for a fresh page: the bound allows them, or only their content exceeds
+  // it (an auto row, whose lines may lay out shorter at another width).
+  it.each([
+    ['exact header rows no page holds', 'exact', 100, [1, 2]],
+    ['atLeast header rows no page holds', 'atLeast', 100, [1, 2]],
+    ['exact header rows a page may hold', 'exact', 130, null],
+    ['auto header rows whose content exceeds every band', 'auto', 100, null],
+  ] as const)('repeats %s accordingly', (_name, heightRule, pageBandBoundPt, rows) => {
+    const source = acquisition([row(0, 120, { repeatedHeader: true, heightRule }), row(1, 20), row(2, 20)]);
+    const next = take(source, 100, Object.freeze({ rowIndex: 1, rowFragmentIndex: 0, cells: Object.freeze([]) }), {
+      pageBandBoundPt,
+    });
+    expect(next.requiresFreshPage).toBe(rows === null);
+    expect(next.fragment?.rows.map((item) => item.logicalRowIndex) ?? null).toEqual(rows);
+  });
+
   it('continues a nested retained table with its own immutable cursor', () => {
     const nested = acquisition([row(0, 30), row(1, 30)]);
     const outerRow = row(0, 60);
