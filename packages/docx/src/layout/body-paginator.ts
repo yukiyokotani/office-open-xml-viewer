@@ -5302,8 +5302,10 @@ function* paginateBodyPassSteps(
   // column (library policy there; the controls have one column).
   // A page-wide endnote area (WORD_PAGE_WIDE_ENDNOTE_AREA) balances its
   // columns from a common top, and a note holding a table, a frame, a
-  // floating object or a shaded or bordered paragraph does not flow as text
-  // around the tables (endnoteFlowsAroundUprightBlocks): those start past the boxes
+  // floating object or a shaded or bordered paragraph, or whose separator
+  // does not, does not flow as text around the tables
+  // (endnoteFlowsAroundUprightBlocks), nor do the endnotes of a section whose
+  // footnotes lie beneath the text: those start past the boxes
   // instead, clear of the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
@@ -5382,8 +5384,13 @@ function* paginateBodyPassSteps(
   for (const id of modernEndnotes ? [] : endnoteIds) {
     let cursor: FootnoteCursor | null = null;
     let complete = false;
-    const flows = session.endnoteFlowsAroundUprightBlocks?.(id) === true;
+    const flowingNote = session.endnoteFlowsAroundUprightBlocks?.(id) === true;
     while (!complete) {
+      // WORD_FOOTNOTE_BENEATH_TEXT footnotes follow the page's endnotes, not
+      // the upright boxes, so the endnotes of such a section keep the boxes
+      // clear and the footnotes after them do too (library policy).
+      const flows = flowingNote && sessionBeneathTextSections.get(session)
+        ?.has(state.flow.section.sectionOccurrenceId) !== true;
       const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY);
       if (!flows) clearUprightBoxesForEndnotes();
       // A column whose notes wrap around upright tables is not empty at its

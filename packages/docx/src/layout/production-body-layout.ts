@@ -2115,6 +2115,25 @@ function noteFlowsAroundUprightBlocks(root: readonly LayoutStoryBlock[]): boolea
 }
 
 /**
+ * `word-vertical-section-upright-block-table`: whether the endnote separator
+ * bands flow around upright blocks with the notes. Each separator role must
+ * be a story (reserved or selected) that flows as text
+ * (noteFlowsAroundUprightBlocks): the library's scalar band has no story to
+ * wrap, and a separator table or a bordered or shaded separator paragraph
+ * paints its whole band, so such notes keep the boxes clear instead
+ * (library policy, not measured).
+ */
+function endnoteSeparatorsFlowAroundUprightBlocks(source: LayoutSourceStore): boolean {
+  const settings = source.bodyLayoutInput.noteLayoutSettings;
+  const reserved = settings?.reservedSeparatorRoles?.endnote;
+  const selected = settings?.endnoteSeparatorStories;
+  return (['separator', 'continuationSeparator'] as const).every((role) => {
+    const root = reserved ? reserved[role].root : selected?.[role]?.root;
+    return root !== undefined && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, root));
+  });
+}
+
+/**
  * `word-vertical-section-upright-block-table`: the text exclusions of the
  * current page's upright blocks that document-end notes laid out from their
  * band can meet (NoteLayoutAcquisitionInput.wrapsUprightBlocks), in the notes'
@@ -4294,8 +4313,8 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
-    endnoteFlowsAroundUprightBlocks: (id) => noteFlowsAroundUprightBlocks(
-      bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
+    endnoteFlowsAroundUprightBlocks: (id) => endnoteSeparatorsFlowAroundUprightBlocks(source)
+      && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
     layoutStory: (request) => acquireBodyStoryLayout(storyAcquisitionContext, request),
     layoutNotes(
       request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],

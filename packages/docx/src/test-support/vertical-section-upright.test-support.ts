@@ -97,6 +97,9 @@ export type Stories = Readonly<{
   /** The content of the endnote separator story in place of the bare
    * separator mark; null omits the story. */
   endnoteSeparator?: string | null;
+  /** Lays the section's footnotes beneath its text (w:footnotePr w:pos
+   * beneathText) instead of at the page bottom. */
+  footnotesBeneathText?: boolean;
   /** The document's compatibility mode (w:compatSetting compatibilityMode). */
   compatibilityMode?: number;
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
@@ -130,6 +133,7 @@ function docx(
   const document = `<w:document xmlns:w="${W}" xmlns:r="${REL}"><w:body>${body.join('')}`
     + '<w:sectPr>'
     + storyKinds.map((kind) => `<w:${kind}Reference w:type="default" r:id="rId${kind}"/>`).join('')
+    + (stories.footnotesBeneathText ? '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>' : '')
     + '<w:pgSz w:w="11906" w:h="16838"/>'
     + '<w:pgMar w:top="1200" w:right="1800" w:bottom="1600" w:left="800" w:header="720" w:footer="720" w:gutter="0"/>'
     + (columns > 1 ? `<w:cols w:num="${columns}" w:space="425"/>` : '')

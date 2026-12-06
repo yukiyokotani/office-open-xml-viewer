@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   COLUMN_END,
   ENDNOTE_REFERENCE,
+  FOOTNOTE_REFERENCE,
   MARGIN,
   P,
   PAGE_W,
@@ -172,17 +173,33 @@ describe('document-end notes beside upright tables', () => {
     for (const rule of page.noteRules) expect(rule.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
   });
 
-  it.each(['tbRl', 'tbLrV'] as const)('move a scalar separator rule below the table, keeping its length (%s)', (direction) => {
-    // No separator story: the library's scalar rule starts below the table
-    // it meets and keeps its length where the column has room for it.
-    const pages = layOutPages(direction, [P, endnoted(table(2, 100)), '<w:p/>'], 1, 360, undefined, undefined,
-      { endnote: NOTE, endnoteSeparator: null });
+  const separatorTable = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+    + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>';
+  for (const [name, separator] of [
+    ['bordered', '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="16" w:space="0" w:color="auto"/></w:pBdr></w:pPr>'
+      + '<w:r><w:separator/></w:r></w:p>'],
+    ['table-holding', `<w:p><w:r><w:separator/></w:r></w:p>${separatorTable}`],
+  ] as const) {
+    it.each(['tbRl', 'tbLrV'] as const)(`start notes with a ${name} separator past the box (%s)`, (direction) => {
+      // A separator that paints its whole band, or that leaves the library's
+      // scalar rule, does not flow around the table: the notes keep the box
+      // clear (library policy).
+      const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+        { endnote: NOTE, endnoteSeparator: separator });
+      const page = pages[0]!;
+      expect(page.noteStart!).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+    });
+  }
+
+  it.each(['tbRl', 'tbLrV'] as const)('keep endnotes and beneath-text footnotes past the box (%s)', (direction) => {
+    // Footnotes beneath the text follow the page's endnotes: both keep the
+    // box clear (library policy).
+    const body = endnoted(table(2, 40)).replace('</w:p>', `${FOOTNOTE_REFERENCE}</w:p>`);
+    const pages = layOutPages(direction, [P, body, '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: NOTE, footnote: NOTE, footnotesBeneathText: true });
     const page = pages[0]!;
-    expect(page.noteRules).toHaveLength(1);
-    const rule = page.noteRules[0]!;
-    expect(rule.block).toBeLessThan(tablesRange(direction, page).end);
-    expect(rule.inlineStart).toBeGreaterThanOrEqual(tablesBottom(page) - 1e-6);
-    expect(rule.inlineEnd - rule.inlineStart).toBeGreaterThan(100);
+    expect(page.noteStarts.length).toBeGreaterThanOrEqual(2);
+    for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
   });
 
   it('leaves horizontal document-end notes where they were', () => {
