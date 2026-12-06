@@ -38,6 +38,7 @@ import type {
   BlockLayoutResult,
   DeepReadonly,
   FlowBlockPlacement,
+  FlowContainer,
   DrawingMLCollisionRegistrySnapshotPt,
   LayoutServices,
   FloatRegistryEntryPt,
@@ -178,6 +179,7 @@ import {
   uprightPageDrawingsNear,
   type UprightBlockPageIndex,
   type UprightBlockExclusion,
+  type UprightBlockExclusionEntry,
   type UprightBlockRegistration,
   type UprightTableBoxVersions,
 } from './upright-block-index.js';
@@ -925,6 +927,9 @@ function acquireBodyStoryLayout(
     sourceReuse.set(root, reusableNote);
     if (overflowingNote && reusableNote && fieldBlocks.size > 0) dependencies.noteFieldBlocks.set(root, fieldBlocks);
   }
+  // A note wrapped around its page's upright blocks is laid out for that
+  // page position alone (StoryLayoutAcquisitionInput.uprightExclusions).
+  if (request.uprightExclusions?.length) reusableNote = false;
   const fieldBlocks = overflowingNote && dependencies.noteFieldBlocks.get(root);
   // A whole-note admission may retain its input directly, without partitioning
   // (including atomic overflow or several notes in one mandatory body unit).
@@ -939,7 +944,8 @@ function acquireBodyStoryLayout(
   // occurrence, keyed by that field context.
   const separatorFields = reservedRole !== undefined && root.some((block) =>
     block.type === 'paragraph' && block.runs.some((run) => run.type === 'field'));
-  const sharedAcquisition = reusableNote || (reservedRole !== undefined && !separatorFields);
+  const sharedAcquisition = reusableNote
+    || (reservedRole !== undefined && !separatorFields && !request.uprightExclusions?.length);
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
@@ -952,6 +958,7 @@ function acquireBodyStoryLayout(
     band: sharedAcquisition ? null : request.bandTranslationPt ?? null,
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
+    upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
     fields: separatorFields ? [field.totalPages, pageField ?? null, dependencies.state.pageNumberFormat ?? null] : null,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
@@ -1443,7 +1450,12 @@ function layoutBodyStory(
         },
         environment: { ...paragraphMeasurementEnvironment(candidate),
           ...(fieldWindow ? { retainSourceRunBoundaries: true } : {}) },
-        exclusions: paragraphWrapExclusions(candidate.floats, placement.container.id),
+        exclusions: paragraphWrapExclusions(request.uprightExclusions?.length
+          ? [...candidate.floats, ...storyUprightExclusionFloats(
+              request.uprightExclusions, context, startYPt,
+              placement.container.bounds.xPt, placement.container.bounds.xPt + placement.container.bounds.widthPt,
+            )]
+          : candidate.floats, placement.container.id),
         anchorCollisions: paragraphAnchorCollisions(candidate.floats),
         containerShading: candidate.containerShading,
         paragraphBorderEdges: borderEdges,
@@ -2070,6 +2082,75 @@ function measureBodyParagraphEntry(
   });
 }
 
+/**
+ * `word-vertical-section-upright-block-table`: the text exclusions of the
+ * current page's upright blocks that document-end notes laid out from their
+ * band can meet (NoteLayoutAcquisitionInput.wrapsUprightBlocks), in the notes'
+ * story coordinates. Every column of the page is searched: a note paragraph
+ * takes those its own lines meet (storyUprightExclusionFloats).
+ */
+function noteUprightExclusions(
+  context: BodySessionDependencies,
+  request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
+): readonly UprightBlockExclusionEntry[] | undefined {
+  if (request.wrapsUprightBlocks !== true) return undefined;
+  const band = request.bandTranslationPt;
+  if (!band) throw new Error('Notes wrapped around upright blocks require their page position');
+  const index = context.state.uprightBlockIndex;
+  if (!index || index.exclusionCount === 0) return undefined;
+  const { bounds } = request.container;
+  const entries = uprightBlockExclusionsAhead(
+    index, bounds.yPt + band.yPt,
+    Math.min(0, bounds.xPt + band.xPt),
+    Math.max(request.section.geometry.pageWidth, bounds.xPt + band.xPt + bounds.widthPt),
+  );
+  if (entries.length === 0) return undefined;
+  return Object.freeze(entries.map(({ exclusion, ordinal }) => Object.freeze({
+    ordinal,
+    exclusion: Object.freeze({ id: exclusion.id, bounds: Object.freeze({
+      ...exclusion.bounds, xPt: exclusion.bounds.xPt - band.xPt, yPt: exclusion.bounds.yPt - band.yPt,
+    }) }),
+  })));
+}
+
+/**
+ * `word-vertical-section-upright-block-table`: a note separator rule at
+ * block position `ruleYPt` keeps to the room its strip has beside the upright
+ * blocks it meets, as the separator paragraph's text does: it starts past
+ * every exclusion that covers its start and ends where the next one begins.
+ * The marker of a separator story is already laid out in that room
+ * (acquireSeparatorBesideUprightBlocks); the scalar band has no paragraph
+ * that wraps. A rule left with no room is empty, and no rule is drawn.
+ */
+function uprightClearedRuleSpan(
+  span: Readonly<{ fromXPt: number; toXPt: number }>,
+  ruleYPt: number,
+  exclusions: readonly UprightBlockExclusionEntry[] | undefined,
+  /** The block range [ruleYPt, endYPt) a strip takes, when it is more than
+   * the rule's position. */
+  endYPt?: number,
+): Readonly<{ fromXPt: number; toXPt: number }> {
+  if (!exclusions || exclusions.length === 0) return span;
+  const met = exclusions.map(({ exclusion }) => exclusion.bounds)
+    .filter((bounds) => endYPt === undefined
+      ? bounds.yPt <= ruleYPt && ruleYPt < bounds.yPt + bounds.heightPt
+      : bounds.yPt < endYPt && bounds.yPt + bounds.heightPt > ruleYPt);
+  if (met.length === 0) return span;
+  let fromXPt = span.fromXPt;
+  // Each pass moves past at least one exclusion for good.
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const bounds of met) {
+      if (bounds.xPt <= fromXPt && fromXPt < bounds.xPt + bounds.widthPt) {
+        fromXPt = bounds.xPt + bounds.widthPt;
+        moved = true;
+      }
+    }
+  }
+  const toXPt = Math.min(span.toXPt, ...met.filter((bounds) => bounds.xPt > fromXPt).map((bounds) => bounds.xPt));
+  return toXPt > fromXPt ? { fromXPt, toXPt } : { fromXPt: span.toXPt, toXPt: span.toXPt };
+}
+
 function layoutBodyNotes(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2087,6 +2168,7 @@ function layoutBodyNotes(
   const notes: NoteLayout[] = [];
   const stack = new NoteStack();
   let first = request.firstOnPage;
+  const uprightExclusions = noteUprightExclusions(context, request);
   for (const id of request.referenceIds) {
     const sourceNotes = request.kind === 'footnote' ? footnotesById : endnotesById;
     if (!sourceNotes.has(id)) continue;
@@ -2108,7 +2190,7 @@ function layoutBodyNotes(
         request.continuing === true ? 'continuationSeparator' : 'separator'
       ], noteTopPt, request.container.id.includes(':band:')
         ? `${request.kind}:${id}:${request.container.id}:separator`
-        : `${request.kind}:${id}:page:${request.pageIndex}:separator`)
+        : `${request.kind}:${id}:page:${request.pageIndex}:separator`, uprightExclusions)
       : undefined;
     // A selected separator story supplies the band advance and marker geometry
     // for its own role. A missing definition uses the scalar band.
@@ -2139,7 +2221,7 @@ function layoutBodyNotes(
       word: wordGeometry, pageWide: pageWideArea, container: request.container.bounds, columns: request.section.columns,
     });
     const selectedBand = selectedDefinition
-      ? acquireSelectedNoteSeparatorBand(context, request, selectedDefinition, noteTopPt, separatorArea)
+      ? acquireSelectedNoteSeparatorBand(context, request, selectedDefinition, noteTopPt, separatorArea, uprightExclusions)
       : undefined;
     const separatorHeightPt = (first ? request.blankLeadingAdvancePt : undefined) ?? (reservedDefinitions
       ? leading?.advancePt ?? 0
@@ -2179,6 +2261,7 @@ function layoutBodyNotes(
         ...(request.sourceStart ? { sourceStart: request.sourceStart } : {}),
         ...(request.deferNoteFields ? { deferNoteFields: true } : {}),
         ...(bandTranslationPt ? { bandTranslationPt } : {}),
+        ...(uprightExclusions ? { uprightExclusions } : {}),
       });
     } catch (error) {
       if (error instanceof FlowCapacityExceededError && error.containerId === storyContainer.id) {
@@ -2220,7 +2303,7 @@ function layoutBodyNotes(
     // clamped into the area and the rule never runs backwards.
     const clampToArea = (xPt: number) => Math.min(areaRightPt, Math.max(separatorArea.xPt, xPt));
     const ruleLengthPt = span.toXPt - span.fromXPt;
-    const ruleSpan = marker && separatorMode === 'short'
+    const markedRuleSpan = marker && separatorMode === 'short'
       ? selectedBand?.bidi === true
         ? (() => {
             const toXPt = clampToArea(marker.xPt + marker.widthPt);
@@ -2231,8 +2314,10 @@ function layoutBodyNotes(
             return { fromXPt, toXPt: Math.min(areaRightPt, fromXPt + ruleLengthPt) };
           })()
       : span;
+    const ruleSpan = uprightClearedRuleSpan(markedRuleSpan, ruleYPt, uprightExclusions);
     const ruleSegments = first && !reservedDefinitions && separatorMode !== 'none'
       && request.blankLeadingAdvancePt === undefined
+      && (!uprightExclusions || ruleSpan.toXPt > ruleSpan.fromXPt)
       ? Object.freeze([
           Object.freeze({
             edge: 'top' as const,
@@ -2327,6 +2412,47 @@ function layoutBodyNotes(
   return Object.freeze(notes);
 }
 
+/**
+ * `word-vertical-section-upright-block-table`: a note separator story laid
+ * out where its strip meets the page's upright blocks (document-end notes,
+ * NoteLayoutAcquisitionInput.wrapsUprightBlocks). The separator paragraph
+ * takes the room its strip has beside the blocks: below a table that leaves
+ * 20.4 pt of room it lies in that room, its rule ending at the column end,
+ * while the note lines after it resume past the table (seventeenth set of
+ * the rule). Its mark's inline advance is the
+ * mark's own (noteSeparatorMarkerAdvancePt), which such a room does not
+ * hold, and the drawn rule is cut to its area: so where the story laid out
+ * without the blocks meets one and the room past them along its strip is at
+ * least `leastRoomPt` (the least room of a strip beside a table), the story
+ * is laid out in that room as its area. In less room it wraps around the
+ * blocks like the note text and resumes past them. Returns the story and
+ * the container it was laid out in.
+ */
+function acquireSeparatorBesideUprightBlocks<Container extends FlowContainer>(
+  container: Container,
+  exclusions: readonly UprightBlockExclusionEntry[] | undefined,
+  leastRoomPt: number,
+  acquire: (container: Container, exclusions?: readonly UprightBlockExclusionEntry[]) => StoryLayout,
+): Readonly<{ story: StoryLayout; container: Container }> {
+  const plain = acquire(container);
+  if (!exclusions || exclusions.length === 0) return { story: plain, container };
+  const startPt = plain.flowBounds.yPt;
+  const endPt = startPt + Math.max(plain.advancePt, plain.flowBounds.heightPt);
+  const met = exclusions.filter(({ exclusion: { bounds } }) =>
+    bounds.yPt < endPt && bounds.yPt + bounds.heightPt > startPt);
+  if (met.length === 0) return { story: plain, container };
+  const areaStartPt = container.bounds.xPt;
+  const room = uprightClearedRuleSpan(
+    { fromXPt: areaStartPt, toXPt: areaStartPt + container.bounds.widthPt }, startPt, met,
+    endPt,
+  );
+  if (room.fromXPt > areaStartPt && room.toXPt - room.fromXPt >= leastRoomPt) {
+    const narrowed = { ...container, bounds: { ...container.bounds, xPt: room.fromXPt, widthPt: room.toXPt - room.fromXPt } };
+    return { story: acquire(narrowed), container: narrowed };
+  }
+  return { story: acquire(container, exclusions), container };
+}
+
 /** Acquire one reserved separator story at the band cursor through
  * the shared story/paragraph pipeline and project its page occurrence. An
  * empty, guard-only or fully hidden story owns no flow, so none is retained. */
@@ -2336,6 +2462,7 @@ function acquireReservedNoteSeparator(
   definition: ReservedNoteSeparatorDefinitionInput,
   yPt: number,
   occurrenceId: string,
+  uprightExclusions?: readonly UprightBlockExclusionEntry[],
 ): NoteSeparatorLayout | undefined {
   if (!definition.paragraph || definition.paragraph.hidden) return undefined;
   const container = {
@@ -2348,13 +2475,19 @@ function acquireReservedNoteSeparator(
     },
   };
   let story: StoryLayout;
+  let placed: typeof container = container;
   try {
-    story = acquireBodyStoryLayout(context.storyAcquisitionContext, {
-      source: definition.root,
-      pageIndex: request.pageIndex,
-      section: request.section,
-      container,
-    });
+    ({ story, container: placed } = acquireSeparatorBesideUprightBlocks(container, uprightExclusions,
+      // A reserved separator story keeps the section's grid.
+      request.section.grid.kind === 'none'
+        ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
+      (bounds, exclusions) => acquireBodyStoryLayout(context.storyAcquisitionContext, {
+        source: definition.root,
+        pageIndex: request.pageIndex,
+        section: request.section,
+        container: bounds,
+        ...(exclusions ? { uprightExclusions: exclusions } : {}),
+      })));
   } catch (error) {
     if (error instanceof FlowCapacityExceededError && error.containerId === container.id) {
       throw new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id);
@@ -2362,7 +2495,7 @@ function acquireReservedNoteSeparator(
     throw error;
   }
   return placeNoteSeparatorOccurrence(
-    noteSeparatorOccurrence(definition, story, container.bounds),
+    noteSeparatorOccurrence(definition, story, placed.bounds),
     { occurrenceId, flowDomainId: request.container.id, yPt },
   );
 }
@@ -2435,6 +2568,7 @@ function acquireSelectedNoteSeparatorBand(
   definition: SelectedNoteSeparatorDefinitionInput,
   yPt: number,
   area: Readonly<{ xPt: number; widthPt: number }>,
+  uprightExclusions?: readonly UprightBlockExclusionEntry[],
 ): Readonly<{
   advancePt: number;
   ruleOffsetPt: number;
@@ -2460,14 +2594,17 @@ function acquireSelectedNoteSeparatorBand(
   };
   let story: StoryLayout;
   try {
-    story = acquireBodyStoryLayout(context.storyAcquisitionContext, {
-      source: definition.root,
-      pageIndex: request.pageIndex,
-      // word-note-separator-off-grid: keep the section frame and direction.
-      // Numbered notes are acquired separately with the original section grid.
-      section: { ...request.section, grid: { kind: 'none', linePitchPt: null, charSpacePt: null } },
-      container,
-    });
+    ({ story } = acquireSeparatorBesideUprightBlocks(container, uprightExclusions,
+      WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
+      (bounds, exclusions) => acquireBodyStoryLayout(context.storyAcquisitionContext, {
+        source: definition.root,
+        pageIndex: request.pageIndex,
+        // word-note-separator-off-grid: keep the section frame and direction.
+        // Numbered notes are acquired separately with the original section grid.
+        section: { ...request.section, grid: { kind: 'none', linePitchPt: null, charSpacePt: null } },
+        container: bounds,
+        ...(exclusions ? { uprightExclusions: exclusions } : {}),
+      })));
   } catch (error) {
     if (error instanceof FlowCapacityExceededError && error.containerId === container.id) {
       throw new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id);
@@ -3519,6 +3656,52 @@ function commitBodyUprightBlocks(
  * is laid out with (resolveBodyParagraphLayoutContext), so those of its
  * style and of its numbering level (§17.9.6) count like its own.
  */
+/** `word-vertical-section-upright-block-table`: a strip that meets a table
+ * has no text in less than the least room (with and without a line grid)
+ * between the table and what bounds that room along the strip: the
+ * column's end or a wrapped object below the table, the column's start or
+ * a wrapped object above a table stacked below another. */
+function uprightLeastRoomPt(context: Readonly<{ lineGrid: Readonly<{ active: boolean }> }>): number {
+  return context.lineGrid.active
+    ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT;
+}
+
+/** How far a paragraph's lines can leave its column band on either side:
+ * its largest negative indent (§17.3.1.12: start, first line or hanging,
+ * end), as resolved for layout. */
+function paragraphOutdentPt(context: Readonly<{
+  physicalIndentLeftPt: number; physicalIndentRightPt: number; firstIndentPt: number;
+}>): number {
+  const startPt = context.physicalIndentLeftPt;
+  return Math.max(0, -startPt, -(startPt + context.firstIndentPt), -context.physicalIndentRightPt);
+}
+
+/**
+ * `word-vertical-section-upright-block-table`: the wrap rectangles of the
+ * page's upright block exclusions (StoryLayoutAcquisitionInput
+ * .uprightExclusions, in story coordinates) that a story paragraph laid out
+ * from `fromBlockPt` in the band [`bandStartPt`, `bandEndPt`] can meet, by
+ * the same reach as a body paragraph's (uprightBlockExclusionsAhead, the
+ * band widened by the paragraph's outdent) and with the same least room.
+ */
+function storyUprightExclusionFloats(
+  entries: readonly UprightBlockExclusionEntry[] | undefined,
+  context: Parameters<typeof uprightLeastRoomPt>[0] & Parameters<typeof paragraphOutdentPt>[0],
+  fromBlockPt: number,
+  bandStartPt: number,
+  bandEndPt: number,
+): readonly FloatRect[] {
+  if (!entries || entries.length === 0) return [];
+  const outdentPt = paragraphOutdentPt(context);
+  const leastRoomPt = uprightLeastRoomPt(context);
+  return entries.flatMap(({ exclusion, ordinal }) => {
+    const { bounds } = exclusion;
+    return bounds.yPt + bounds.heightPt > fromBlockPt
+      && bounds.xPt <= bandEndPt + outdentPt && bounds.xPt + bounds.widthPt >= bandStartPt - outdentPt
+      ? [uprightBlockExclusionFloat(exclusion, ordinal, leastRoomPt)] : [];
+  });
+}
+
 function addUprightBlockExclusionFloats(
   candidate: BodyAcquisitionState,
   location: BodyAcquisitionLocation,
@@ -3531,20 +3714,11 @@ function addUprightBlockExclusionFloats(
   const band = location.availableBounds;
   const bandEndPt = band.xPt + band.widthPt;
   const context = resolveBodyParagraphLayoutContext(candidate, paragraph);
-  // `word-vertical-section-upright-block-table`: a strip that meets a table
-  // has no text in less than the least room (with and without a line grid)
-  // between the table and what bounds that room along the strip: the
-  // column's end or a wrapped object below the table, the column's start or
-  // a wrapped object above a table stacked below another.
-  const leastRoomPt = context.lineGrid.active
-    ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT;
+  const leastRoomPt = uprightLeastRoomPt(context);
   const float = (exclusion: UprightBlockExclusion, ordinal: number): FloatRect =>
     uprightBlockExclusionFloat(exclusion, ordinal, leastRoomPt);
   if (fromIndex) {
-    const startPt = context.physicalIndentLeftPt;
-    const outdentPt = Math.max(
-      0, -startPt, -(startPt + context.firstIndentPt), -context.physicalIndentRightPt,
-    );
+    const outdentPt = paragraphOutdentPt(context);
     for (const entry of uprightBlockExclusionsAhead(
       index, location.cursorPt.yPt, band.xPt - outdentPt, bandEndPt + outdentPt,
     )) candidate.floats.push(float(entry.exclusion, entry.ordinal));

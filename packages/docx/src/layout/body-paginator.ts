@@ -5292,18 +5292,17 @@ function* paginateBodyPassSteps(
   }
   if (endnoteIds.length > 0) endnoteFlowStartPage = state.flow.pageIndex;
   // `word-vertical-section-upright-block-table`: an upright table adds no
-  // flow advance, so the flow position does not say how far the last page
-  // is occupied. Word continues the notes in the next strips, those meeting
-  // the table starting below it; note lines here do not wrap around upright
-  // tables, so the document-end notes start past its box, as the page's
-  // footnote band ends before it (committedFootnoteContentEndPt), clear of
-  // the table (library policy).
-  // The boxes count in every column count here: a multi-column section lets
-  // a footnote share the page with a table (uprightOccupiedEndPt), but the
-  // document-end notes are flow that must not be laid over one.
-  // This holds at every column and page the notes start, not only the
-  // first: a column starts at the region's block start, which can lie
-  // inside a table's box.
+  // flow advance. Word continues the document-end notes in the strips
+  // after the last paragraph, their separator included, and the strips
+  // meeting a table start below it or, with no room there, resume past it,
+  // as body text does: the notes are laid out at the flow position and wrap
+  // around the page's upright blocks (wrapsUprightBlocks), at every column
+  // and page they reach (a column starts at the region's block start, which
+  // can lie inside a table's box), in a multi-column section as in one
+  // column (library policy there; the controls have one column).
+  // A page-wide endnote area (WORD_PAGE_WIDE_ENDNOTE_AREA) balances its
+  // columns from a common top; it starts past the boxes instead, clear of
+  // the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
     if (registeredUprightEndPt > state.flow.cursorBlockPt) {
@@ -5382,7 +5381,6 @@ function* paginateBodyPassSteps(
     let cursor: FootnoteCursor | null = null;
     let complete = false;
     while (!complete) {
-      clearUprightBoxesForEndnotes();
       const location = acquisitionLocation(state);
       const band = `endnotes:page:${state.flow.pageIndex}`
         + (activeRegion(state).columns.length > 1 ? `:band:${activeRegion(state).id}:${state.flow.columnIndex}` : '');
@@ -5392,6 +5390,8 @@ function* paginateBodyPassSteps(
           kind: 'endnote', referenceIds: Object.freeze([id]), pageIndex: state.flow.pageIndex,
           section: location.section, firstOnPage: band !== endnoteBand,
           bandTranslationPt: Object.freeze({ xPt: 0, yPt: state.flow.cursorBlockPt }),
+          ...(Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY)
+            ? { wrapsUprightBlocks: true as const } : {}),
           continuing: endnoteFlowStarted,
           container: { id: band, kind: 'endnote', capacity: 'unbounded', bounds: {
             xPt: location.availableBounds.xPt, yPt: 0,

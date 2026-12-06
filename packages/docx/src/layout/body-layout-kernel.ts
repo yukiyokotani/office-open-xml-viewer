@@ -22,7 +22,7 @@ import type {
   NoteLayout,
   TableLayout,
 } from './types.js';
-import type { UprightBlockRegistration } from './upright-block-index.js';
+import type { UprightBlockExclusionEntry, UprightBlockRegistration } from './upright-block-index.js';
 
 /** A note can occur in multiple column bands of one physical page. */
 export function noteBandKey(bandId: string, noteId: string): string {
@@ -287,6 +287,16 @@ export interface StoryLayoutAcquisitionInput {
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
    */
   readonly pagePlacedFrameWrap?: false;
+  /**
+   * `word-vertical-section-upright-block-table`: the text exclusions of the
+   * destination page's upright block tables, in this story's coordinates
+   * (the page's through the inverse of `bandTranslationPt`). Each paragraph
+   * of the story wraps around those its lines can meet, as a body paragraph
+   * does (production-body-layout.ts addUprightBlockExclusionFloats). Only
+   * document-end notes, laid out where they are painted, carry them
+   * (NoteLayoutAcquisitionInput.wrapsUprightBlocks).
+   */
+  readonly uprightExclusions?: readonly UprightBlockExclusionEntry[];
 }
 
 export interface NoteLayoutAcquisitionInput {
@@ -314,6 +324,14 @@ export interface NoteLayoutAcquisitionInput {
    * (table-owner-runs.ts tableRowsElectCarriers).
    */
   readonly bandTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  /**
+   * `word-vertical-section-upright-block-table`: the notes continue the
+   * flow of the current page, and their separator and lines wrap around
+   * the page's upright block tables as body text does. Requires
+   * `bandTranslationPt` (the notes' final page position); document-end
+   * endnotes only.
+   */
+  readonly wrapsUprightBlocks?: true;
   /**
    * Footnotes: the page-final flow top a previous pass composed for a note
    * whose story is band dependent, keyed by noteBandKey (header-footer-reserve.ts

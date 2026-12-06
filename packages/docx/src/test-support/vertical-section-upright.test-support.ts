@@ -252,6 +252,11 @@ export interface Page {
   notices: number;
   /** Where the page's note band ends along the block axis, like `noteStart`. */
   noteEnd: number | null;
+  /** The lines of the page's note paragraphs, in order, like `strips`. */
+  readonly noteLines: Array<Readonly<{ block: number; inlineStart: number }>>;
+  /** The page's note separator rules: their block position like `strips`,
+   * and their inline (physical y) extent. */
+  readonly noteRules: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -314,7 +319,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -324,6 +329,17 @@ export function layOutPages(
     page.noteEnd = Math.max(page.noteEnd ?? start, start + note.advancePt);
     page.noteStarts.push(start);
     page.noteStart = page.noteStart === null ? start : Math.min(page.noteStart, start);
+    if (note.kind !== 'note') continue;
+    for (const segment of [...note.separator, ...(note.leading?.rule ? [note.leading.rule.segment] : [])]) {
+      page.noteRules.push({ block: segment.from.yPt - blockOrigin,
+        inlineStart: Math.min(segment.from.xPt, segment.to.xPt), inlineEnd: Math.max(segment.from.xPt, segment.to.xPt) });
+    }
+    for (const block of note.story.blocks) {
+      if (block.kind !== 'paragraph') continue;
+      for (const line of block.lines) {
+        page.noteLines.push({ block: line.bounds.yPt - blockOrigin, inlineStart: line.bounds.xPt });
+      }
+    }
   }
   for (const node of laidOut.layers.body) {
     if (node.kind === 'table' || node.kind === 'paragraph') page.order.push(node.kind);

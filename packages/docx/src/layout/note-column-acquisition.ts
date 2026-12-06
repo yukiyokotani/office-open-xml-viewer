@@ -35,8 +35,11 @@ export function acquireNoteColumnPartition(
   if (!session.layoutNotes) throw new Error('Note continuation requires note acquisition');
   // A row/cell cursor owns a shaped epoch. Complete-block boundaries may
   // reflow the suffix; an in-row cut must keep its source geometry.
+  // A note wrapped around the upright blocks of its page
+  // (`wrapsUprightBlocks`) is laid out for the position it continues at, so
+  // its suffix is laid out there as well.
   let reflow = !cursor?.tableCursor && cursor?.sourceContinuation !== undefined
-    && cursor.inlineExtentPt !== request.container.bounds.widthPt;
+    && (cursor.inlineExtentPt !== request.container.bounds.widthPt || request.wrapsUprightBlocks === true);
   let sourceStart = reflow ? cursor!.sourceContinuation : cursor?.acquisitionStart;
   const acquire = () => session.layoutNotes!({ ...request, deferNoteFields: true,
     ...(sourceStart ? { sourceStart } : {}),
