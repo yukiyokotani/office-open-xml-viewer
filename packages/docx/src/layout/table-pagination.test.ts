@@ -1914,6 +1914,29 @@ describe('retained table pagination', () => {
     expect(second.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
+  // #2495: header rows taller than a fresh band can be repeated on no page.
+  // They are left out on the fresh band, where asking for the next page
+  // would repeat forever; header rows with a page-dependent block may lay
+  // out shorter on another page, so they keep asking.
+  it.each([
+    ['stable', false, [1, 2]],
+    ['page-dependent', true, null],
+  ] as const)('repeats %s header rows taller than a fresh band accordingly', (_name, pageDependent, rows) => {
+    const header = row(0, 120, { repeatedHeader: true });
+    const headerRow = pageDependent ? {
+      ...header,
+      cells: header.cells.map((cell) => ({
+        ...cell, blocks: cell.blocks.map((block) => ({ ...block, pageDependent: true })),
+      })),
+    } : header;
+    const source = acquisition([headerRow, row(1, 20), row(2, 20)]);
+    const next = take(source, 100, Object.freeze({ rowIndex: 1, rowFragmentIndex: 0, cells: Object.freeze([]) }), {
+      reacquirePageDependentBlock: () => paragraph('page-number', [120]),
+    });
+    expect(next.requiresFreshPage).toBe(rows === null);
+    expect(next.fragment?.rows.map((item) => item.logicalRowIndex) ?? null).toEqual(rows);
+  });
+
   it('continues a nested retained table with its own immutable cursor', () => {
     const nested = acquisition([row(0, 30), row(1, 30)]);
     const outerRow = row(0, 60);

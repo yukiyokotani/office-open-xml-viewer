@@ -4784,11 +4784,13 @@ function* paginateBodyPassSteps(
         // The reserve-free first pass opens every page with the band of its
         // margins. A page whose stories will narrow it is recognised there
         // only where that band cannot place the fragment either (a row whose
-        // track exceeds it, which no pass could admit): the page's stories
-        // are then measured, and the rule applies as it will on the page.
+        // track exceeds it, which no pass could admit, kept whole or clipped
+        // at the band end): the page's stories are then measured, and the
+        // rule applies as it will on the page.
         if (!atStoryNarrowedPageStart && compat.storyNarrowedBandRowFirstUnit && reserves.length === 0
-          && !acquired.requiresFreshFlowRegion && acquired.layout.clipBounds === undefined
-          && acquired.blockExtentPt > availableBlockExtentPt + 1e-6
+          && !acquired.requiresFreshFlowRegion
+          && (acquired.clipsAuthoredTrack === true || (acquired.layout.clipBounds === undefined
+            && acquired.blockExtentPt > availableBlockExtentPt + 1e-6))
           && pageStartInFirstColumn(state) && storyNarrowedWhenMeasured()) {
           atStoryNarrowedPageStart = true;
           acquired = requestAt(availableBlockExtentPt);
@@ -5026,7 +5028,9 @@ function* paginateBodyPassSteps(
           // offers it more than the band its notes leave here. It is clipped
           // at that band instead of asking for a page that cannot hold it
           // with its notes. Notes that leave no band keep the path below.
-          acquired = atStoryNarrowedPageStart
+          // The same holds on any page for a row clipped because its
+          // authored track exceeds every band (#2495).
+          acquired = (atStoryNarrowedPageStart || acquired.clipsAuthoredTrack === true)
             && !state.flow.pageHasContent && acquired.layout.clipBounds !== undefined
             && availableBlockExtentPt > 0
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))

@@ -1992,6 +1992,7 @@ function inFlowFragmentCharge(
   return {
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),

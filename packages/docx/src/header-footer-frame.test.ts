@@ -764,6 +764,17 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined]);
   });
 
+  // The reserve-free first pass, which opens the page with its margin band,
+  // recognises the story-narrowed page from an exact row that band clips
+  // (#2495) as from one it keeps whole: the row is placed whole, and no
+  // hidden track is charged on the way.
+  it('recognises a story-narrowed page from an exact row clipped at the margin band', () => {
+    const exact = { ...row('x'), rowHeight: 2_000_000, rowHeightRule: 'exact' };
+    const pages = pagesOf({ headerLines: 2, body: [tableOf([exact, row('z')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['x', 30]], [['z', 30], ['p', 40]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+  });
+
   // A band that holds other rows (30..120): the row before the exact row
   // keeps the ordinary pagination, and the exact row the band does not hold
   // is placed whole at the next page start and charges the band.
@@ -1195,23 +1206,42 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // #2495, ordinary pages in every mode. A 110pt exact row holding one
-  // 10pt line exceeds the 100pt band that every page offers: it is clipped at
-  // the band end like a cell unit taller than the band (above), with its
-  // 10pt overflow within the next page, where the next row starts. Kept
-  // whole, admission could never place it. Its footnote reference (exact or
-  // atLeast) keeps the clip and admits the note with it.
-  it.each(['exact', 'atLeast'])('clips a footnoted %s row taller than the band on an ordinary page', (rule) => {
+  // #2495, ordinary pages in every mode. An exact row holding one 10pt line
+  // whose track exceeds the 100pt band that every page offers is clipped at
+  // the band end like a cell unit taller than the band (above), but charges
+  // only the band: its overflow takes no further page, as at a story-narrowed
+  // page start, so the next row starts page 2 whatever the track (kept whole,
+  // admission could never place it).
+  it.each([110, 250])('clips a %spt exact row of one line at the band and charges only the band', (heightPt) => {
     for (const settings of bothModes) {
-      const pages = ordinaryPages([{ ...tall(110, footnoted()), rowHeightRule: rule }, row('r2')], settings);
-      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      const pages = ordinaryPages([tall(heightPt, cell('x')), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
       expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
-      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+    }
+  });
+
+  // Its footnote reference (exact or atLeast) keeps the clip, which the
+  // retry moves to the band the note leaves: a note of three 10pt lines
+  // leaves 64pt, and it lies whole on the page below the clipped row.
+  it.each(['exact', 'atLeast'])('clips a footnoted %s row taller than the band above its note', (rule) => {
+    for (const settings of bothModes) {
+      const pages = narrowPages({
+        ...noStories, section, body: [tableOf([{ ...tall(110, footnoted()), rowHeightRule: rule }, row('r2')]), paragraph('p')],
+        footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
+      }, settings);
+      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      const clip = pages[0]!.layers.body[0]!.clipBounds!;
+      expect(clip.yPt + clip.heightPt).toBeCloseTo(84);
+      const notes = pages[0]!.layers.notes;
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.flowBounds.yPt).toBeGreaterThanOrEqual(84 - 1e-6);
+      expect(notes[0]!.flowBounds.yPt + notes[0]!.flowBounds.heightPt).toBeLessThanOrEqual(120 + 1e-6);
+      expect(pages[1]!.layers.notes).toHaveLength(0);
     }
   });
 
   // The band shows the top of the clipped track, so a centred or bottom
-  // vAlign (§17.4.84) cell is laid out from its top there, as a recovered
+  // vAlign (§17.4.83) cell is laid out from its top there, as a recovered
   // unit is: aligned against the 110pt track, its line would lie past the
   // clip and never be painted.
   it.each(['center', 'bottom'])('lays out a %s-aligned cell of a clipped exact row from its top', (vAlign) => {
