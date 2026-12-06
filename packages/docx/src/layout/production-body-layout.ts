@@ -1553,7 +1553,14 @@ function layoutBodyStory(
     input: TableLayoutInput,
     placement: FlowBlockPlacement,
   ): BlockLayoutResult<TableLayout> {
-    const blockers = candidate.floats.map(floatRectParticipant);
+    // `word-vertical-section-upright-block-table`: a note table is admitted
+    // past the page's upright blocks it would lie over, as its paragraphs
+    // wrap around them (StoryLayoutAcquisitionInput.uprightExclusions).
+    const upright = (request.uprightExclusions ?? []).flatMap(({ exclusion, ordinal }) =>
+      exclusion.bounds.yPt + exclusion.bounds.heightPt > placement.cursor.yPt
+        ? [uprightBlockExclusionFloat(exclusion, ordinal, 0)] : []);
+    const blockers = (upright.length > 0 ? [...candidate.floats, ...upright] : candidate.floats)
+      .map(floatRectParticipant);
     const bottomPt = placement.availableBounds.yPt + placement.availableBounds.heightPt;
     let at = placement;
     for (let moveCount = 0; ; moveCount += 1) {

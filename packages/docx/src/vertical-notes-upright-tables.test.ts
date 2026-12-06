@@ -101,6 +101,34 @@ describe('document-end notes beside upright tables', () => {
     expect(Math.min(...page.noteLines.map((line) => line.inlineStart))).toBeLessThanOrEqual(MARGIN.top + 1e-6);
   });
 
+  it.each(['tbRl', 'tbLrV'] as const)('continue a long note cut beside the table on the next page (%s)', (direction) => {
+    // The note's first page lays it out around the table; its cut holds for
+    // that layout only, and the next page, which has no table, continues it
+    // from its source.
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: paragraph('あ'.repeat(1800)) });
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(pages[0]!.noteLines.length).toBeGreaterThan(0);
+    expect(pages[1]!.noteLines.length).toBeGreaterThan(0);
+    const range = tablesRange(direction, pages[0]!);
+    for (const line of pages[0]!.noteLines.filter((line) => line.block < range.end)) {
+      expect(line.inlineStart).toBeGreaterThanOrEqual(tablesBottom(pages[0]!) - 1e-6);
+    }
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('admit a note table past the table it would lie over (%s)', (direction) => {
+    const noteTable = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+      + '<w:tr><w:trPr><w:trHeight w:val="800" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'
+      + `${paragraph('N')}</w:tc></w:tr></w:tbl>${paragraph('')}`;
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: noteTable });
+    expect(pages).toHaveLength(1);
+    const page = pages[0]!;
+    // The note table lies past the body table along the block axis.
+    expect(page.noteStart).not.toBeNull();
+    expect(page.noteEnd!).toBeGreaterThan(tablesRange(direction, page).end);
+  });
+
   it('leaves horizontal document-end notes where they were', () => {
     const pages = layOutPages('lrTb', [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
       { endnote: NOTE });

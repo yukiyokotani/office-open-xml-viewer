@@ -21,6 +21,11 @@ export interface FootnoteCursor {
   readonly tableCursor?: TableFragmentCursor;
   readonly inlineExtentPt: number;
   readonly sourcePosition: Readonly<{ runIndex: number; offset: number }> | number | null;
+  /** The cut was made in a note laid out around the upright blocks of its
+   * page (NoteLayoutAcquisitionInput.wrapsUprightBlocks): its line index
+   * holds for that layout only, so the suffix is acquired again from
+   * `sourceContinuation` (note-column-acquisition.ts). */
+  readonly uprightWrapped?: true;
 }
 
 /** Resolve a shaped cut back to its source run, independent of preceding
