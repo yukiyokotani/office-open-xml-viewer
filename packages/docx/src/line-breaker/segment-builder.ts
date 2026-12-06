@@ -189,6 +189,9 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
+/** Strong right-to-left scripts (Hebrew, Arabic and the blocks around them, their presentation forms and the right-to-left supplementary scripts). */
+const RIGHT_TO_LEFT_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]|[\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+
 /** ECMA-376 §17.3.2.5/§17.3.2.33 change displayed case, not run ownership.
  * §17.3.3.30 symbol normalization may also expand a scalar to a surrogate
  * pair. Scope and offsets use the complete display string after both changes;
@@ -329,7 +332,14 @@ export function appendTextPiece(
       ruby,
       pieces: [],
       ...(environment.paragraphRtl === true ? { baseRtl: true } : {}),
+      // Outside the controls' evidence a base keeps the previous placement:
+      // a character-allocation grid (the column bypasses its cell
+      // allocation) and right-to-left or complex-script text (bidi cluster
+      // geometry would absorb the column's width, and joining scripts take
+      // no tracking).
       ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
+        && environment.characterGridActive !== true && environment.paragraphRtl !== true
+        && r.rtl !== true && r.cs !== true && !RIGHT_TO_LEFT_SCRIPT.test(r.text ?? '')
         ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }

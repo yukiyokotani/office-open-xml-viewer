@@ -2199,6 +2199,20 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(placement.advancePt).toBeCloseTo(2 * fontSize - narrowPt + columnWidth, 6);
   });
 
+  it.each([
+    ['a snapToChars grid', { text: 'AA', fontSize: 10 }, { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 0 }],
+    ['a linesAndChars grid', { text: '漢字' }, { docGridType: 'linesAndChars', docGridLinePitch: 18, docGridCharSpace: 0 }],
+    ['Hebrew text', { text: 'אב' }, {}],
+    ['a right-to-left run', { text: '漢字', extra: { rtl: true } }, {}],
+    ['a complex-script run', { text: '漢字', extra: { cs: true } }, {}],
+  ] as const)('keeps the previous placement under %s', (_name, run, section) => {
+    const line = layoutParagraph([{ ...run, ruby: rubyOf('rightVertical') }], undefined, null,
+      section as Partial<SectionProps>).lines[0]!;
+    const placement = guideOf(line);
+    expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+    expect(placement.paintOps[0]!.letterSpacingPt ?? 0).toBe(0);
+  });
+
   it('stacks the guide upright and turned in a column centred on the base font box', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }]).lines[0]!;
     const placement = guideOf(line);
