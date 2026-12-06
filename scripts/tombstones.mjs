@@ -16,6 +16,17 @@ export const DELETED_PATHS = [
   { under: 'packages/docx/src', basename: 'table-geometry.ts' },
   { under: 'packages/docx/src', basename: 'table-fragments.ts' },
   { under: 'packages/docx/src', basename: 'layout-fragments.ts' },
+  // Per-family font metric catalogue. Layout and paint use only the face that
+  // draws on the viewing host and the document's own font data.
+  { path: 'packages/core/src/fonts/reference-font-metrics.ts' },
+  { path: 'packages/core/src/fonts/reference-font-metrics-open.ts' },
+  { path: 'packages/core/src/fonts/reference-font-metrics-data.json' },
+  { path: 'packages/core/src/fonts/reference-font-name.ts' },
+  { path: 'packages/core/src/fonts/office-fallback.ts' },
+  { path: 'packages/core/src/fonts/local-metrics.ts' },
+  { path: 'packages/core/src/text/font-decoration.ts' },
+  { path: 'scripts/generate-font-reference-metrics.py' },
+  { path: 'scripts/reference-font-metrics-provenance.json' },
 ];
 
 /** Identifiers that must not appear in production TypeScript under `root`.
@@ -100,4 +111,17 @@ export const DELETED_IDENTIFIERS = [{
   root: 'packages/node/src',
   includeTests: true,
   names: ['paginateDocument', 'prebuiltPages'],
-}];
+}, ...['core', 'docx', 'pptx', 'xlsx', 'legacy-office', 'opendocument', 'node'].map((pkg) => ({
+  // Per-family font metric catalogue and the exact local() routes built from
+  // it. Tests included: a fixture must not pin catalogue values either.
+  root: `packages/${pkg}/src`,
+  includeTests: true,
+  names: [
+    'findReferenceFontMetrics',
+    'ReferenceFontMetricProfile',
+    'referenceFontMetricFamilies',
+    'officeFontRoutes',
+    'referenceFontDecoration',
+    'referenceFontVerticalMetric',
+  ],
+}))];

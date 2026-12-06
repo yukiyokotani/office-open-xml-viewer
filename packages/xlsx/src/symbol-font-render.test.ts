@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { applyAutoRowHeights, bindXlsxOfficeFontRoutes, derivedAutoRowHeights, drawShapeText, drawSlicerFrame, renderViewport } from './renderer.js';
+import { applyAutoRowHeights, bindXlsxCanvasFonts, derivedAutoRowHeights, drawShapeText, drawSlicerFrame, renderViewport } from './renderer.js';
 import { SYMBOL_ENCODED, symbolRealm, type SymbolRealm } from './test-support/symbol-realm.js';
 import type { CellFont, CellValue, CellXf, ShapeText, Styles, Worksheet } from './types.js';
 
@@ -282,7 +282,7 @@ describe('XLSX symbol-font shape and slicer text', () => {
     // No slicer face: the label paints in the workbook default font (here
     // Wingdings), so its codes convert where that face is missing.
     const realm = symbolRealm();
-    bindXlsxOfficeFontRoutes(realm.ctx, { rows: [], defaultFontFamily: 'Wingdings' } as never, undefined, {
+    bindXlsxCanvasFonts(realm.ctx, { rows: [], defaultFontFamily: 'Wingdings' } as never, undefined, {
       substitutions: new Map(), regularAliases: new Map(), families: new Map(),
     });
     drawSlicerFrame(realm.ctx, 'J', [{ name: 'J', selected: true }], 0, 0, 200, 150, 1, undefined);

@@ -181,11 +181,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * substitute without inspecting the CSS alias or changing its paint route. */
   authoredFontFamily?: string | null;
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
-  /** Native resolution of a family installed in another tuple (present). */
-  fontInstalledFamily?: true;
-  /** Existing selected-face reference policy; application-provided SFNT
-   * resources are local inventory entries but are not installed Office faces. */
-  authoredReferenceMetricAllowed?: boolean;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
   /** Internal §17.6.5 snapToChars allocation retained from measure to paint. */
@@ -270,12 +265,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedLineHeightRatio?: number;
   /** A selected route supplied this ratio from measured or parsed geometry. */
   resolvedResourceVerticalMetric?: true;
-  /** Metadata-only vertical reference for a native authored family. It grants
-   * no width, cmap, resource ownership, shaping, or paint-route authority. */
-  referenceFontVerticalMetric?: true;
-  /** The painted catalogued face's own underline / strikethrough geometry
-   *  (see segment-builder `admittedFaceDecoration`). */
-  referenceFontDecoration?: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;

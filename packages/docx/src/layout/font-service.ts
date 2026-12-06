@@ -41,14 +41,20 @@ export interface FontResolution {
   readonly style: FontStyle;
   readonly diagnostics: readonly LayoutDiagnostic[];
   readonly genericFamily: 'serif' | 'sans-serif' | 'monospace';
-  /** Native resolution of a family that has an installed local face in another
-   * tuple: CSS font matching paints that installed family (synthesizing
+  /** Native resolution of a family the family presence probe found
+   * installed: CSS font matching paints that installed family (synthesizing
    * weight/style), so the authored face is present on the host, not absent. */
   readonly installedFamily?: true;
-  /** Native route of an absent authored face: the measured normal line of the
-   * route's first available face (native-route-line-metrics.ts). Admitted
-   * only for clusters that face is proven to draw. */
+  /** Native route: the measured normal line of the route's first available
+   * face, installed authored face or fallback alike
+   * (native-route-line-metrics.ts). Admitted only for clusters that face is
+   * proven to draw. */
   readonly routeLineMetric?: NativeRouteLineMetric;
+  /** The document's own record of the authored face (§17.8.3.20 code pages,
+   * else §17.8.3.2 charset) puts it in Office's Far East class. The class is
+   * the authored face's: it decides a measured line box whichever face
+   * draws (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). */
+  readonly authoredFarEast?: true;
 }
 
 /** Plain, array-free projection of a measured native route line, so a
@@ -67,9 +73,6 @@ export interface FontResolver {
   /** Script of the scoped substitute that actually wins this resource tuple.
    * Authored embedded/local/installed faces retain §17.3.2.26 scalar slots. */
   scopedSubstituteScript?(requestedFamily: string | null | undefined, weight?: number, style?: FontStyle): FontSubstituteScript | undefined;
-  /** Installed Office faces of an authored family loaded through an exact
-   * local() name, each under its own private single-face family. */
-  exactLocalFaces?(requestedFamily: string): readonly Readonly<{ resolvedFamily: string; weight: number; style: FontStyle; coverageProbeFamily?: string }>[];
 }
 
 export interface FontInventoryFace {
@@ -81,8 +84,6 @@ export interface FontInventoryFace {
   readonly style?: FontStyle;
   /** Visual substitute limited to one script (core `substitute-script.ts`). */
   readonly script?: FontSubstituteScript;
-  /** Size-adjust:0% registration of this exact source (glyph ownership). */
-  readonly coverageProbeFamily?: string;
 }
 
 export interface FontResolverOptions {
@@ -106,6 +107,9 @@ export interface FontResolverOptions {
    * for every tuple, synthesizing weight/style.
    */
   readonly installedFamilies?: readonly string[];
+  /** Normalized authored families the document classes as Far East
+   * ({@link FontResolution.authoredFarEast}). */
+  readonly farEastFamilies?: readonly string[];
   /**
    * Normalized authored families declared by a loaded application FontFace,
    * in any descriptor. Such a face shadows the system family for every tuple,
@@ -254,6 +258,8 @@ export function createFontResolver(
   };
   const installedFamilies = [...new Set((options.installedFamilies ?? []).map(normalizeFamily))].sort();
   const installedFamilySet = new Set(installedFamilies);
+  const farEastFamilies = [...new Set((options.farEastFamilies ?? []).map(normalizeFamily))].sort();
+  const farEastFamilySet = new Set(farEastFamilies);
   const shadowedFamilies = [...new Set((options.shadowedFamilies ?? []).map(normalizeFamily))].sort();
   const shadowedFamilySet = new Set(shadowedFamilies);
   const nativeRouteMetrics = Object.freeze(Object.fromEntries(
@@ -263,6 +269,7 @@ export function createFontResolver(
   const fingerprint = stableFingerprint('fonts', {
     faces, nativeFamilyLists, regionalFamilyLists, scriptScopedFamilies,
     ...(installedFamilies.length > 0 ? { installedFamilies } : {}),
+    ...(farEastFamilies.length > 0 ? { farEastFamilies } : {}),
     ...(shadowedFamilies.length > 0 ? { shadowedFamilies } : {}),
     ...(Object.keys(nativeRouteMetrics).length > 0 ? { nativeRouteMetrics } : {}),
     ...(servedFamilies ? { servedFamilies: [...servedFamilies].sort(([a], [b]) => a.localeCompare(b)) } : {}),
@@ -328,6 +335,7 @@ export function createFontResolver(
         ),
         source: face.source,
         ...(face.resourceIdentity === undefined ? {} : { resourceIdentity: face.resourceIdentity }),
+        ...(farEastFamilySet.has(normalizeFamily(requestedFamily)) ? { authoredFarEast: true as const } : {}),
         weight,
         style,
         diagnostics,
@@ -340,28 +348,25 @@ export function createFontResolver(
     if (authored) {
       const familyList = forText(familyListFor(authored, request.language, request.cjkFallback)
         ?? cssFamilyList(authored, generic), request);
-      // Only a system installation (the family presence probe, or a face found
-      // by the office local() loader) shows that CSS matching paints this
-      // family; an application resource under a private alias does not. An
-      // application @font-face declaring the authored family shadows the
-      // system family for every tuple, so the system face cannot describe it.
+      // Only a system installation (the family presence probe) shows that CSS
+      // matching paints this family; an application resource under a private
+      // alias does not. An application @font-face declaring the authored
+      // family shadows the system family for every tuple, so the system face
+      // cannot describe it.
       const candidates = byFamily.get(normalizeFamily(authored)) ?? [];
       const installedFamily = !shadowedFamilySet.has(normalizeFamily(authored))
         && !candidates.some((candidate) => candidate.source === 'css')
-        && (installedFamilySet.has(normalizeFamily(authored))
-          || candidates.some((candidate) => candidate.source === 'local'
-            && candidate.resourceIdentity?.startsWith('office-local:') === true));
+        && installedFamilySet.has(normalizeFamily(authored));
       const nativeList = withoutScopedSubstitutes(familyList, authored, request.script);
       const route = createCanvasFontRoute(served(nativeList), 'native');
-      // An installed authored face paints this route itself (catalog path);
-      // otherwise the route's first available face paints, and its measured
-      // normal line (when one was admitted for this exact list) describes it.
-      const routeLineMetric = installedFamily
-        ? undefined
-        : nativeMetricFor(nativeList.trim(), route.familyList, weight, style);
+      // The route's first available face paints (the installed authored face
+      // itself, or a fallback); its measured normal line, when one was
+      // admitted for this exact list, describes it.
+      const routeLineMetric = nativeMetricFor(nativeList.trim(), route.familyList, weight, style);
       return freezeResolution({
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
+        ...(farEastFamilySet.has(normalizeFamily(authored)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,
@@ -391,14 +396,6 @@ export function createFontResolver(
     fingerprint,
     configuredSubstituteScript(requestedFamily: string | null | undefined): FontSubstituteScript | undefined {
       return requestedFamily ? ownValue(scriptScopedFamilies, normalizeFamily(requestedFamily))?.script : undefined;
-    },
-    exactLocalFaces(requestedFamily: string) {
-      return (byFamily.get(normalizeFamily(requestedFamily)) ?? [])
-        .filter((face) => face.source === 'local' && face.resourceIdentity?.startsWith('office-local:') === true)
-        .map((face) => ({
-          resolvedFamily: face.resolvedFamily, weight: face.weight, style: face.style,
-          ...(face.coverageProbeFamily ? { coverageProbeFamily: face.coverageProbeFamily } : {}),
-        }));
     },
     scopedSubstituteScript(requestedFamily: string | null | undefined, weight?: number, style?: FontStyle): FontSubstituteScript | undefined {
       const family = requestedFamily?.trim();

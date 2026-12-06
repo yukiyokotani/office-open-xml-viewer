@@ -122,6 +122,10 @@ pub struct Document {
     /// ECMA-376 §17.8.3.13 primary/alternate font name → w:panose1 (20 hex digits).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub font_family_panoses: BTreeMap<String, String>,
+    /// ECMA-376 §17.8.3.20 primary/alternate font name → `w:sig@csb0` (the
+    /// font's OS/2 ulCodePageRange1, uppercase hex).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub font_family_code_pages: BTreeMap<String, String>,
     /// ECMA-376 §17.8.3.3-.6 — embedded fonts declared in `word/fontTable.xml`
     /// (`<w:embedRegular>` / `embedBold` / `embedItalic` / `embedBoldItalic`),
     /// resolved through `word/_rels/fontTable.xml.rels` to their obfuscated

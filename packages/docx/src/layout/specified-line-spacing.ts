@@ -4,13 +4,13 @@ import type { LayoutLine, LayoutTextSeg } from '../line-layout.js';
 import type { NumberingMarkerShapeInput } from './types.js';
 import type { ParagraphLayoutSource, ParagraphTextBearingRun } from './text.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
 import { wordSpecifiedTextLineMetrics } from './line-compatibility.js';
 import { sameRouteFaces } from '../line-breaker/font-routes.js';
 
-function referenceSourceAdmitted(segment: LayoutTextSeg): boolean {
+/** The authored-face class: a native route (the face CSS matching paints for
+ * the authored family), never a caller resource registered as a face. */
+function nativeSourceAdmitted(segment: LayoutTextSeg): boolean {
   return segment.fontSource === 'native'
-    || (segment.fontSource === 'local' && segment.authoredReferenceMetricAllowed === true)
     || (segment.fontSource === undefined && segment.fontRoute?.scope === 'native');
 }
 
@@ -52,12 +52,9 @@ export function specifiedTextParagraphIsHomogeneous(paragraph: ParagraphLayoutSo
  * Other scripts, mixed text faces/sizes, transformed runs, inline objects,
  * ruby, decorated text, paragraph marks of another size and non-native
  * resources retain their existing allocation. Numbered lines and marks of
- * another face at the same size were measured on Windows (#1884). The authored reference is metadata policy,
- * not proof of an installed paint face. A positively loaded local FontFace
- * installed alias is the same authored-face class as the native route; its selected
- * source and authored name come from the resolver, never CSS-name inference.
- * The existing authored-reference predicate admits installed Office local()
- * tuples, not application-provided SFNT resources registered as local faces.
+ * another face at the same size were measured on Windows (#1884). Only native
+ * routes are admitted, not application-provided SFNT resources registered as
+ * local faces; the line box is the painting face's measured normal line.
  * This gate covers atLeast and grid auto=1 lines. Turned containers also
  * retain its earlier homogeneous exact-line partition. */
 export function specifiedTextLineMetrics(
@@ -105,7 +102,7 @@ export function specifiedTextLineMetrics(
       || segment.underline || segment.strikethrough || segment.hyperlink
       || rubyCellOf(segment) || segment.vertAlign || segment.position || segment.smallCaps
       || segment.verticalRun || segment.textBoxLineFloor
-      || !referenceSourceAdmitted(segment)) return null;
+      || !nativeSourceAdmitted(segment)) return null;
     first ??= segment;
     if ((segment.authoredFontFamily ?? segment.fontFamily) !== (first.authoredFontFamily ?? first.fontFamily)
       || segment.fontSize !== first.fontSize
@@ -143,19 +140,18 @@ export function specifiedTextLineMetrics(
   for (const segment of line.segments) {
     if ('text' in segment && segment.metricOnly
       && ((segment.authoredFontFamily ?? segment.fontFamily) !== authoredFamily
-        || segment.bold || segment.italic || !referenceSourceAdmitted(segment))) return null;
+        || segment.bold || segment.italic || !nativeSourceAdmitted(segment))) return null;
   }
-  // Ordinary installed faces retain their measured host normal box; the
-  // homogeneous native/local gate above excludes unrelated caller resources.
-  const profile = first.resolvedLineHeightRatio != null && first.resolvedDesignDescentRatio != null
-    ? { lineHeightRatio: first.resolvedLineHeightRatio, designDescentRatio: first.resolvedDesignDescentRatio }
-    // Word line boxes only: compatibility modes 14/15 gate this class above,
-    // and another producer's documents carry neither.
-    : referenceFontLineMetrics(authoredFamily, 400, 'normal', 'word', 'docx');
-  if (!profile) return null;
   if (spacing.rule === 'exact') {
     return { advancePt: spacing.value, baselineOffsetPt: spacing.value * 4 / 5 };
   }
+  // The painting face's measured normal box; the homogeneous native gate
+  // above excludes unrelated caller resources. A face without one keeps its
+  // existing allocation.
+  const profile = first.resolvedLineHeightRatio != null && first.resolvedDesignDescentRatio != null
+    ? { lineHeightRatio: first.resolvedLineHeightRatio, designDescentRatio: first.resolvedDesignDescentRatio }
+    : undefined;
+  if (!profile) return null;
   return wordSpecifiedTextLineMetrics({
     rule: spacing.rule,
     value: spacing.value,

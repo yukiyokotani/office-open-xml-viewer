@@ -181,12 +181,12 @@ describe('WMF text: Font object and DC state records', () => {
     expect(served.texts()[0].font).toBe('400 20px "Calibri", "ooxml-font-source-1-0", "Carlito", sans-serif');
   });
 
-  it('uses catalogued usWinAscent/usWinDescent for the authored face', () => {
-    // Times New Roman: unitsPerEm 2048, usWinAscent 1825, usWinDescent 443.
+  it('uses the font box of the face Canvas selects, whatever the authored name', () => {
+    // usWin is not observable from Canvas: the mock face box is 0.9 / 0.3 em.
     const top = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(0), extText(0, 0, ascii('A'))));
-    expect(top.texts()[0].args.slice(1)).toEqual([0, 1825]);
+    expect(top.texts()[0].args.slice(1)).toEqual([0, 0.9 * 2048]);
     const bottom = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(8), extText(0, 0, ascii('A'))));
-    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -443]);
+    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -0.3 * 2048]);
   });
 
   it.each([
@@ -358,20 +358,25 @@ describe('WMF text: Font object and DC state records', () => {
     expect(origins[1][1]).toBeCloseTo(70);
   });
 
-  it('scales glyphs horizontally to a non-zero Width against the catalogued xAvgCharWidth', () => {
-    // Times New Roman normal: xAvgCharWidth 821 / 2048 em.
-    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 1642 }), extText(0, 50, ascii('A'))));
+  it('scales glyphs horizontally to a non-zero Width against the measured average width', () => {
+    // The OS/2 weighted average of the mock face (every glyph 0.5 em).
+    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 2048 }), extText(0, 50, ascii('A'))));
     const scale = run.ops.find((op) => op.op === 'scale');
     expect(scale?.args[0]).toBeCloseTo(2);
     expect(scale?.args[1]).toBe(1);
   });
 
-  it('draws Underline and StrikeOut from the catalogued post/OS/2 metrics', () => {
-    // Times New Roman: underline -223/100, strikeout 530/102 design units.
+  it('draws Underline and StrikeOut with the library geometry for every face', () => {
+    // post/OS/2 decoration tables are not observable from Canvas: a 0.05 em
+    // rule one rule-width below the baseline, and a strike centred 0.32 em up.
     const run = play(picture(font({ face: 'Times New Roman', height: -2048, underline: true, strikeout: true }),
       extText(0, 3000, ascii('AB'))));
-    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args);
-    expect(rects).toEqual([[0, 3223, 2048, 100], [0, 2470, 2048, 102]]);
+    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args as number[]);
+    const rule = 0.05 * 2048;
+    expect(rects[0]![1]).toBeCloseTo(3000 + rule, 6);
+    expect(rects[0]![3]).toBeCloseTo(rule, 6);
+    expect(rects[1]![1]).toBeCloseTo(3000 - 0.32 * 2048 - rule / 2, 6);
+    expect(rects[1]![3]).toBeCloseTo(rule, 6);
   });
 });
 

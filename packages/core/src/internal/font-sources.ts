@@ -88,7 +88,10 @@ export {
   type FontLoadOptions,
 } from '../fonts/deprecations.js';
 export { FONT_SUBSTITUTE_SCRIPTS } from '../fonts/substitute-script.js';
-export { probeFontFamilyPresence, type FontFamilyPresence } from '../fonts/office-fallback.js';
+export { probeFontFamilyPresence, type FontFamilyPresence } from '../fonts/family-presence.js';
+// Route sentinel geometry, for package tests that model a realm the sentinels
+// can judge (route-sentinels.ts).
+export { SENTINELS, SENTINEL_UPM, parseFamilyList } from '../fonts/route-sentinels.js';
 export {
   InstalledFamilyExclusion,
   type InstalledFamilyProbe,

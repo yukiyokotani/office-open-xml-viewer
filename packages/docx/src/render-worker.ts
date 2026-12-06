@@ -1,4 +1,3 @@
-import { prepareDocxHostFontMetrics, type HostFontLineMeasurement } from './host-font-line-metrics.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
@@ -6,7 +5,7 @@ import {
   createNamedFamilyOracle,
   type NamedFamilyOracle,
   loadNativeRouteSentinels,
-  loadOfficeFontFallbacks,
+  probeFontFamilyPresence,
   type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { admitDocxNativeRouteLines } from './native-route-line-metrics.js';
@@ -24,7 +23,7 @@ import type { LayoutDiagnostic } from './layout/types.js';
 import init, { DocxArchive, reinit } from './wasm/docx_parser.js';
 import {
   decodeDataUrl,
-  unloadOfficeFontFallbacks,
+  releaseFontFaces,
   unregisterEmbeddedFonts,
   WasmParserHost,
   dropDecodedBitmapCache,
@@ -47,8 +46,8 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { prepareMathRuns, renderLayoutSourceToCanvas } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
-import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from './font-plan.js';
-import { completeDocxFontPresence, docxFontFamilyPlan } from './font-demand-plan.js';
+import { declaredFontSubstitutions, docxFontPresenceFamilies } from './font-plan.js';
+import { completeDocxFontPresence, docxFontFamilyPlan, docxFontPresence } from './font-demand-plan.js';
 import { loadDocxFontSources, metafileFontDemand, type DocxLoadedFontSources } from './font-source-load.js';
 import {
   prepareServedFaceLines,
@@ -147,18 +146,18 @@ let regionalFormat = 'en-US';
 let chartFontSubstitutionsOfDoc: Readonly<Record<string, string>> | undefined;
 let embeddedFontFaces: FontFace[] = [];
 let fontDiagnostics: readonly LayoutDiagnostic[] = [];
-let officeFontFaces: FontFace[] = [];
+let measurementFontFaces: FontFace[] = [];
 function releaseRetainedFonts(): void {
-  const office = officeFontFaces;
+  const measurement = measurementFontFaces;
   const sources = fontSourceSession;
   const embedded = embeddedFontFaces;
-  officeFontFaces = [];
+  measurementFontFaces = [];
   fontSourceSession = null;
   chartFontSubstitutionsOfDoc = undefined;
   bindMetafileFontFamilies(getImage, undefined);
   bindMetafileFontDemand(getImage, undefined);
   embeddedFontFaces = [];
-  try { unloadOfficeFontFallbacks(office); } catch {}
+  try { releaseFontFaces(measurement); } catch {}
   try { sources?.release(); } catch {}
   try { unregisterEmbeddedFonts(embedded); } catch {}
 }
@@ -188,7 +187,6 @@ function getImage(path: string, mimeType: string): Promise<Blob> {
   });
 }
 
-const hostFontMeasurements = new Map<number, (measurements: HostFontLineMeasurement[]) => void>();
 const servedFaceMeasurements = new Map<number, (measurements: ServedFaceLineMeasurement[]) => void>();
 /** Aborted when a parse is superseded (served-face-lines.ts probe waits). */
 let servedFaceProbe = new AbortController();
@@ -218,11 +216,6 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
     }
     return;
   }
-  if (req.type === 'hostFontLinesMeasured') {
-    hostFontMeasurements.get(req.forId)?.(req.measurements);
-    hostFontMeasurements.delete(req.forId);
-    return;
-  }
   if (req.type === 'servedFaceLinesMeasured') {
     servedFaceMeasurements.get(req.forId)?.(req.measurements);
     servedFaceMeasurements.delete(req.forId);
@@ -248,8 +241,6 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
     if (req.type === 'parse') {
       requestedGeneration = ++parseGeneration;
       fontResolverClient.reset();
-      for (const resolve of hostFontMeasurements.values()) resolve([]);
-      hostFontMeasurements.clear();
       for (const resolve of servedFaceMeasurements.values()) resolve([]);
       servedFaceMeasurements.clear();
       // A superseded parse's probe waits end and release their registrations.
@@ -341,7 +332,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       const workerFontSet = activeFontSet();
       let nativeSentinels = workerFontSet ? await loadNativeRouteSentinels(workerFontSet) : [];
       if (requestedGeneration !== parseGeneration) {
-        if (nativeSentinels) unloadOfficeFontFallbacks(nativeSentinels);
+        if (nativeSentinels) releaseFontFaces(nativeSentinels);
         throw new Error('render-worker parse was superseded');
       }
       // One model walk yields both capability facts; the layout source
@@ -368,14 +359,14 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           ? new OffscreenCanvas(1, 1).getContext('2d') : null;
         const oracle = context ? createNamedFamilyOracle(context) : undefined;
         if (!context || !oracle || ('lang' in context && !oracle.available)) {
-          unloadOfficeFontFallbacks(nativeSentinels);
+          releaseFontFaces(nativeSentinels);
           nativeSentinels = null;
         } else {
           languageMeasuring = { context, oracle };
         }
       }
       if (!nativeSentinels || !capabilities || capabilities.requiresDomVerticalGlyphLayout) {
-        if (nativeSentinels) unloadOfficeFontFallbacks(nativeSentinels);
+        if (nativeSentinels) releaseFontFaces(nativeSentinels);
         // The normalized public model deliberately omits parser-only sidecars
         // such as unavailable-drawing geometry. Stream the untouched parser
         // model to the main-thread normalization boundary one body block at a
@@ -415,7 +406,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
         });
       } catch (error) {
-        unloadOfficeFontFallbacks(nativeSentinels);
+        releaseFontFaces(nativeSentinels);
         throw error;
       }
       const source = adapted.source;
@@ -426,7 +417,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       };
       let loadedSources: DocxLoadedFontSources | undefined;
       let embeddedFonts: Awaited<ReturnType<typeof loadEmbeddedFonts>> = { faces: [], metrics: {}, routes: [] };
-      let officeFaces: FontFace[] = [];
+      let measurementFaces: FontFace[] = [];
       let fontsTransferred = false;
       // Absent authored faces (native-route-line-metrics.ts): this realm has no
       // DOM, so the owning document measures the native routes. Their lists do
@@ -453,26 +444,17 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           }, req.resourcePolicy.internalLimitScale);
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         }
-        let officeFonts = await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(model, { fontDemand: fontSources.length > 0, cjkFallback: req.cjkFallback }).filter((request) =>
-          request.presenceOnly || !embeddedFonts.routes.some((route) => route.requestedFamily.toLowerCase() === request.family.toLowerCase()
-            && route.weight === (request.weight ?? 400) && route.style === (request.style ?? 'normal'))));
-        officeFaces = officeFonts.faces;
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const routes = Object.values(officeFonts.routes);
-        if (routes.length > 0) {
-          const hostMeasurements = await new Promise<HostFontLineMeasurement[]>(resolve => {
-            hostFontMeasurements.set(id, resolve);
-            post({ type: 'measureHostFontLines', forId: id, routes });
-          });
-          officeFonts = await prepareDocxHostFontMetrics(officeFonts, activeFontSet(), hostMeasurements);
-        }
+        // Which authored families the host has installed (they paint as
+        // themselves and are never demanded from a font source).
+        const hostPresence = docxFontPresence(await probeFontFamilyPresence(
+          docxFontPresenceFamilies(model, { fontDemand: fontSources.length > 0 })));
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         let installedSubstituteFamilies: readonly string[] = [];
         if (fontSources.length > 0) {
           // Pagination measures text, so each admitted face must be available
           // before canonical layout in both worker and main mode. Same plan,
           // demand and session as main mode, registered into self.fonts.
-          const presence = await completeDocxFontPresence(model, fontSources, req.cjkFallback, officeFonts);
+          const presence = await completeDocxFontPresence(model, fontSources, req.cjkFallback, hostPresence);
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
           const plan = docxFontFamilyPlan(model, fontSources, req.cjkFallback, presence);
           installedSubstituteFamilies = plan.installedSubstituteFamilies;
@@ -494,10 +476,9 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           fontSubstitutes: declaredFontSubstitutions(fontSources),
           cjkFallback: req.cjkFallback,
           embeddedRoutes: embeddedFonts.routes,
-          officeRoutes: Object.values(officeFonts.routes),
           sourceFonts: loadedSources,
           installedSubstituteFamilies,
-          installedFamilies: officeFonts.installed,
+          installedFamilies: hostPresence.installed,
           mathResources: preparedMath?.records,
           mathDrawables: preparedMath?.drawables,
         };
@@ -514,11 +495,11 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         const servedFaceLines = await prepareServedFaceLines(
           loadedSources?.loaded, activeFontSet(), [], servedMeasurements, servedFaceProbe.signal,
         );
-        officeFaces = [...officeFaces, ...servedFaceLines.faces];
+        measurementFaces = [...measurementFaces, ...servedFaceLines.faces];
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         let nativeRouteMetrics: ReturnType<typeof admitDocxNativeRouteLines> | undefined;
         const nativeRouteLines = await pendingNativeRouteLines;
-        officeFaces = [...officeFaces, ...nativeSentinels];
+        measurementFaces = [...measurementFaces, ...nativeSentinels];
         if (nativeRouteLines.some(Boolean)) {
           nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet());
         }
@@ -533,7 +514,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
           req.defaultCurrentDateMs,
         );
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        officeFontFaces = officeFaces;
+        measurementFontFaces = measurementFaces;
         fontSourceSession = loadedSources?.session ?? null;
         regionalFormat = req.regionalFormat;
         chartFontSubstitutionsOfDoc = chartFontSubstitutions(loadedSources?.loaded);
@@ -548,8 +529,8 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         doc = requestedDoc;
       } finally {
         if (!fontsTransferred) {
-          if (!officeFaces.includes(nativeSentinels[0]!)) unloadOfficeFontFallbacks(nativeSentinels);
-          try { unloadOfficeFontFallbacks(officeFaces); } catch {}
+          if (!measurementFaces.includes(nativeSentinels[0]!)) releaseFontFaces(nativeSentinels);
+          try { releaseFontFaces(measurementFaces); } catch {}
           try { loadedSources?.session.release(); } catch {}
           try { unregisterEmbeddedFonts(embeddedFonts.faces); } catch {}
         }

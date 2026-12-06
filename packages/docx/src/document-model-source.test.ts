@@ -18,7 +18,7 @@ import { noteContinuationBoundaryModel, noteContinuationModel } from './testing/
 
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
-  loadOfficeFontFallbacks: async () => ({ faces: [], routes: {} }),
+  probeFontFamilyPresence: async () => ({ installed: new Set<string>(), checked: new Set<string>() }),
 }));
 
 // DocxDocument.load() with LoadOptions.legacyDoc, driven through the real
@@ -321,17 +321,16 @@ describe('DocxDocument.load with model sources', () => {
     }
   }, 30_000);
 
-  it('releases an office font acquired after a canceled model-source load', async () => {
+  it('stops a model-source load canceled while family presence is probed', async () => {
     install(parseWorkerScript(undefined));
     const { source } = fakeSource();
-    let finish!: (result: Awaited<ReturnType<typeof core.loadOfficeFontFallbacks>>) => void;
+    let finish!: (result: Awaited<ReturnType<typeof core.probeFontFamilyPresence>>) => void;
     let entered!: () => void;
     const started = new Promise<void>((resolve) => { entered = resolve; });
-    vi.spyOn(core, 'loadOfficeFontFallbacks').mockImplementation(() => {
+    vi.spyOn(core, 'probeFontFamilyPresence').mockImplementation(() => {
       entered();
       return new Promise((resolve) => { finish = resolve; });
     });
-    const unload = vi.spyOn(core, 'unloadOfficeFontFallbacks').mockImplementation(() => undefined);
     const abort = new AbortController();
     const loading = DocxDocument.load(cfbBytes(), {
       legacyDoc: source,
@@ -343,10 +342,8 @@ describe('DocxDocument.load with model sources', () => {
     } as LoadOptions);
     await started;
     abort.abort();
-    const face = { family: 'Pending local font' } as FontFace;
-    finish({ faces: [face], routes: {}, checked: [] });
+    finish({ installed: new Set(), checked: new Set() });
     await expect(loading).rejects.toBeInstanceOf(PaginationAbortError);
-    expect(unload).toHaveBeenCalledWith([face]);
   });
 
   it('terminates an opened worker when release throws after a successful parse', async () => {

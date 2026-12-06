@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PT_TO_PX, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
-import { bindXlsxOfficeFontRoutes, drawShapeText } from './renderer.js';
-import { xlsxWorksheetOfficeFontRequests } from './font-requests.js';
+import { PT_TO_PX } from '@silurus/ooxml-core';
+import { bindXlsxCanvasFonts, drawShapeText } from './renderer.js';
+import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, shapeRunLineRatios, type ShapeFontBoxProbe,
 } from './shape-office-line.js';
@@ -9,13 +9,32 @@ import type { ShapeParagraph, ShapeText, ShapeTextRun, Worksheet } from './types
 
 // Expectations below come from Excel for Mac 16.113.2 PDF exports of the
 // issue #1604 controls (baselines relative to the shape top, top anchor,
-// tIns 3.6 pt). Arial: ascent 0.938 em (usWinAscent + lineGap), descent
-// 0.212 em. Meiryo: 1.95 em box, ascent 1.285 em.
+// tIns 3.6 pt). Excel builds the line from the face's box: Arial ascent
+// 0.938 em, descent 0.212 em; Meiryo, recorded as SHIFTJIS, 1.3 × its
+// 1.5 em box = 1.95 em, ascent 1.285 em. The fake engine below reports the
+// boxes those faces give (em, as Canvas fontBoundingBox reports them), so
+// the controls check the measured-box rule end to end.
 
 type TextRun = Extract<ShapeTextRun, { type: 'text' }>;
 
+/** DrawingML SHIFTJIS_CHARSET as producers write it (a signed byte). */
+const SHIFTJIS = -128;
+
+const FACES: Record<string, { ascent: number; descent: number }> = {
+  'Arial': { ascent: (1854 + 67) / 2048, descent: 434 / 2048 },
+  'Meiryo': { ascent: 2171 / 2048, descent: 901 / 2048 },
+  'Meiryo UI': { ascent: 2171 / 2048, descent: 430 / 2048 },
+  'Yu Gothic': { ascent: 2017 / 2048, descent: 619 / 2048 },
+  'Gabriola': { ascent: 0.97, descent: 0.73 },
+};
+const FAR_EAST = new Set(['Meiryo', 'Meiryo UI', 'Yu Gothic']);
+
+/** Every face but Gabriola resolves as itself in the fake realm. */
+const INSTALLED: ReadonlySet<string> = new Set(['arial', 'meiryo', 'meiryo ui', 'yu gothic']);
+
 function run(text: string, fontFace: string, size: number, bold = false): TextRun {
-  return { type: 'text', text, fontFace, fontFaceEa: fontFace, bold, italic: false, size };
+  return { type: 'text', text, fontFace, fontFaceEa: fontFace, bold, italic: false, size,
+    ...(FAR_EAST.has(fontFace) ? { fontCharset: SHIFTJIS } : {}) };
 }
 
 function para(runs: TextRun[], extra: Partial<ShapeParagraph> = {}): ShapeParagraph {
@@ -29,12 +48,22 @@ function body(paragraphs: ShapeParagraph[], anchor: 't' | 'b' = 't'): ShapeText 
   };
 }
 
+/** The face box the fake engine reports for a CSS font: its first family. */
+function fakeMetrics(font: string): TextMetrics {
+  const px = Number(/(\d*\.?\d+)px/u.exec(font)?.[1] ?? 10);
+  const family = /px\s+"([^"]+)"/u.exec(font)?.[1];
+  const box = family ? FACES[family] : undefined;
+  return { width: 40, actualBoundingBoxAscent: 20,
+    fontBoundingBoxAscent: (box?.ascent ?? 0.9) * px,
+    fontBoundingBoxDescent: (box?.descent ?? 0.25) * px } as TextMetrics;
+}
+
 function context(): { ctx: CanvasRenderingContext2D; draws: Array<{ text: string; y: number; font: string; baseline: string }> } {
   let font = '11px sans-serif';
   const draws: Array<{ text: string; y: number; font: string; baseline: string }> = [];
   const ctx = {
     get font() { return font; }, set font(value: string) { font = value; },
-    measureText() { return { width: 40, actualBoundingBoxAscent: 20 }; },
+    measureText() { return fakeMetrics(font); },
     fillText(text: string, _x: number, y: number) {
       draws.push({ text, y, font, baseline: (ctx as { textBaseline: string }).textBaseline });
     },
@@ -43,96 +72,68 @@ function context(): { ctx: CanvasRenderingContext2D; draws: Array<{ text: string
   return { ctx, draws };
 }
 
-function route(family: string, weight: 400 | 700 = 400): OfficeFontFallbackRoute {
-  const alias = `__exact_${family.toLowerCase().replace(/\s+/gu, '_')}_${weight}`;
-  return {
-    requestedFamily: family, family: alias, source: 'local',
-    resourceIdentity: `office-local:local("${family}")`,
-    weight, style: 'normal', metric: { family: alias, synthesized: false },
-  };
-}
-
-const ROUTES: Record<string, OfficeFontFallbackRoute> = {
-  arial: route('Arial'),
-  meiryo: route('Meiryo'),
-  'ms gothic': route('MS Gothic'),
-  'yu gothic': route('Yu Gothic'),
-  'times new roman': route('Times New Roman'),
-};
-
 /** Office PDF positions carry up to 0.16 pt of export rounding in these controls. */
 function expectOffice(actual: number, office: number): void {
   expect(Math.abs(actual - office)).toBeLessThanOrEqual(0.16);
 }
 
 /** Paint and return each line's baseline in pt below the shape top. */
-function baselinesPt(text: ShapeText, routes: Record<string, OfficeFontFallbackRoute> | null = ROUTES): number[] {
+function baselinesPt(text: ShapeText, installed: ReadonlySet<string> | null = INSTALLED): number[] {
   const { ctx, draws } = context();
-  if (routes) bindXlsxOfficeFontRoutes(ctx, {} as Worksheet, routes);
+  if (installed) bindXlsxCanvasFonts(ctx, {} as Worksheet, installed);
   drawShapeText(ctx, text, 400, 900, 1);
   return [...new Set(draws.map((draw) => draw.y))].map((y) => y / PT_TO_PX);
 }
 
-describe('Excel shape-text line box from font metrics (#1604)', () => {
-  it('projects the Office line box from usWin metrics and the Far East class', () => {
-    const sum = (r: ReturnType<typeof shapeRunLineRatios>) => (r ? r.ascentRatio + r.descentRatio : NaN);
-    // Excel: Arial pitch 1.150 em (usWin box + hhea lineGap 67).
-    expect(sum(shapeRunLineRatios(run('Hg', 'Arial', 24), ROUTES.arial))).toBeCloseTo(1.1499, 4);
-    // Excel: Yu Gothic pitch 1.673 em = 1.3 × usWin box (the hhea box would give 1.433).
-    expect(sum(shapeRunLineRatios(run('日g', 'Yu Gothic', 24), ROUTES['yu gothic']))).toBeCloseTo(1.6732, 3);
+describe('Excel shape-text line box from the measured face box (#1604)', () => {
+  const probe: ShapeFontBoxProbe = (r) => FACES[r.fontFace!];
+  const sum = (r: ReturnType<typeof shapeRunLineRatios>) => (r ? r.ascentRatio + r.descentRatio : NaN);
+
+  it('takes the face box, and 1.3 × it for a face recorded in the Far East class', () => {
+    // Excel: Arial pitch 1.150 em.
+    expect(sum(shapeRunLineRatios(run('Hg', 'Arial', 24), INSTALLED, probe))).toBeCloseTo(1.1499, 4);
+    // Excel: Yu Gothic pitch 1.673 em = 1.3 × its box.
+    expect(sum(shapeRunLineRatios(run('日g', 'Yu Gothic', 24), INSTALLED, probe))).toBeCloseTo(1.6732, 3);
     // Earlier single-line controls: Meiryo UI Bold measured 1.646–1.649 em.
-    expect(sum(shapeRunLineRatios(run('予算', 'Meiryo UI', 25, true), route('Meiryo UI', 700)))).toBeCloseTo(1.651, 3);
-    // Supplement L-*: bundled Baskerville Old Face follows usWin (1.141 em),
-    // bundled Gabriola its USE_TYPO_METRICS typo box (1.700 em), and the macOS
-    // system Palatino and Helvetica their hhea box (1.100 and 1.000 em).
-    expect(sum(shapeRunLineRatios(run('Hg', 'Baskerville Old Face', 24), route('Baskerville Old Face')))).toBeCloseTo(1.1406, 4);
-    expect(sum(shapeRunLineRatios(run('Hg', 'Gabriola', 24), route('Gabriola')))).toBeCloseTo(1.7, 3);
-    expect(sum(shapeRunLineRatios(run('Hg', 'Palatino', 24), route('Palatino')))).toBeCloseTo(1.1001, 4);
-    expect(sum(shapeRunLineRatios(run('Hg', 'Helvetica', 24), route('Helvetica')))).toBeCloseTo(1.0, 4);
-    // Unverified resources and distinct East Asian faces stay undefined.
-    expect(shapeRunLineRatios(run('Hg', 'Arial', 24), { ...ROUTES.arial, resourceIdentity: 'injected:x' })).toBeUndefined();
-    expect(shapeRunLineRatios({ ...run('Hg', 'Arial', 24), fontFaceEa: 'Meiryo' }, ROUTES.arial)).toBeUndefined();
+    expect(sum(shapeRunLineRatios(run('予算', 'Meiryo UI', 25, true), INSTALLED, probe))).toBeCloseTo(1.651, 3);
+    // A face outside the class keeps its own box.
+    expect(sum(shapeRunLineRatios(run('Hg', 'Gabriola', 24), new Set(['gabriola']), probe))).toBeCloseTo(1.7, 5);
   });
 
-  it('resolves disagreeing catalog profiles only from the loaded copy\'s font box', () => {
-    const sum = (r: ReturnType<typeof shapeRunLineRatios>) => (r ? r.ascentRatio + r.descentRatio : NaN);
-    const box = (ascent: number, descent: number, upm = 2048): ShapeFontBoxProbe =>
-      () => ({ ascent: ascent / upm, descent: descent / upm });
-    const rockwell = run('Hg', 'Rockwell', 24);
-    // Rockwell: macOS copy hhea 1391/-657/410 (system rule 1.200 em), Office
-    // copy 1937/-468 (usWin rule 1.174 em). A name-only route proves neither.
-    expect(shapeRunLineRatios(rockwell, route('Rockwell'))).toBeUndefined();
-    // Unambiguous match: the loaded box is the macOS copy's hhea box, within
-    // the 0.002 em probe tolerance, so Excel's system-copy rule applies.
-    expect(sum(shapeRunLineRatios(rockwell, route('Rockwell'), box(1391 + 3, 657 - 3)))).toBeCloseTo(2458 / 2048, 4);
-    // Beyond the tolerance, nothing matches.
-    expect(shapeRunLineRatios(rockwell, route('Rockwell'), box(1391 + 6, 657))).toBeUndefined();
-    // The Office copy is loaded, but Excel prefers a system copy the viewer may
-    // also have, so the Office box is not proof: declined.
-    expect(shapeRunLineRatios(rockwell, route('Rockwell'), box(1937, 468))).toBeUndefined();
-    // Ambiguous: both Times New Roman copies report 1825/443 (they differ only
-    // in hhea lineGap, 87 vs 0, which Canvas does not expose): declined.
-    expect(shapeRunLineRatios(run('Hg', 'Times New Roman', 24), ROUTES['times new roman'], box(1825, 443)))
-      .toBeUndefined();
-    // Two macOS Helvetica Neue Bold faces disagree; the probe picks one.
-    expect(sum(shapeRunLineRatios(run('Hg', 'Helvetica Neue', 24, true), route('Helvetica Neue', 700),
-      box(961, 221, 1000)))).toBeCloseTo((961 + 28 + 221) / 1000, 4);
-    // A single-profile family needs no probe, and a probe does not override it.
-    const probe = vi.fn(box(0, 0));
-    expect(sum(shapeRunLineRatios(run('Hg', 'Baskerville Old Face', 24), route('Baskerville Old Face'), probe)))
-      .toBeCloseTo(1.1406, 4);
-    expect(probe).not.toHaveBeenCalled();
+  it('takes the class from the document record, never from the face name', () => {
+    const meiryo = run('日g', 'Meiryo', 24);
+    expect(sum(shapeRunLineRatios(meiryo, INSTALLED, probe))).toBeCloseTo(1.95, 5);
+    // Without a recorded charset the same face keeps its own box.
+    expect(sum(shapeRunLineRatios({ ...meiryo, fontCharset: undefined }, INSTALLED, probe))).toBeCloseTo(1.5, 5);
+    // The unsigned spelling of the charset is the same record.
+    expect(sum(shapeRunLineRatios({ ...meiryo, fontCharset: 128 }, INSTALLED, probe))).toBeCloseTo(1.95, 5);
+    // A Far East charset makes any face's line Far East.
+    expect(sum(shapeRunLineRatios({ ...run('Hg', 'Arial', 24), fontCharset: 134 }, INSTALLED, probe)))
+      .toBeCloseTo(1.3 * 1.1499, 3);
   });
 
-  it('probes the route face once and restores the context font', () => {
+  it('declines a face not proven present, a distinct East Asian face, and an engine without boxes', () => {
+    expect(shapeRunLineRatios(run('Hg', 'Gabriola', 24), INSTALLED, probe)).toBeUndefined();
+    expect(shapeRunLineRatios(run('Hg', 'Arial', 24), undefined, probe)).toBeUndefined();
+    expect(shapeRunLineRatios({ ...run('Hg', 'Arial', 24), fontFaceEa: 'Meiryo' }, INSTALLED, probe)).toBeUndefined();
+    expect(shapeRunLineRatios(run('Hg', 'Arial', 24), INSTALLED, () => undefined)).toBeUndefined();
+  });
+
+  it('probes each face and style once per probe (one body) and restores the context font', () => {
     let font = '10px serif';
     const measureText = vi.fn(() => ({ fontBoundingBoxAscent: 600, fontBoundingBoxDescent: 400 }));
     const ctx = { get font() { return font; }, set font(value: string) { font = value; }, measureText };
-    const probe = canvasShapeFontBoxProbe(ctx as unknown as CanvasRenderingContext2D);
-    const target = route('Rockwell');
-    expect(probe(target)).toEqual({ ascent: 0.6, descent: 0.4 });
-    expect(probe(target)).toEqual({ ascent: 0.6, descent: 0.4 });
+    const probeOf = canvasShapeFontBoxProbe(ctx as unknown as CanvasRenderingContext2D);
+    const target = run('Hg', 'Rockwell', 24);
+    expect(probeOf(target)).toEqual({ ascent: 0.6, descent: 0.4 });
+    expect(probeOf(target)).toEqual({ ascent: 0.6, descent: 0.4 });
     expect(measureText).toHaveBeenCalledTimes(1);
+    expect(probeOf({ ...target, bold: true })).toEqual({ ascent: 0.6, descent: 0.4 });
+    expect(measureText).toHaveBeenCalledTimes(2);
+    // Another body's probe measures afresh: the realm's faces may have changed.
+    expect(canvasShapeFontBoxProbe(ctx as unknown as CanvasRenderingContext2D)(target))
+      .toEqual({ ascent: 0.6, descent: 0.4 });
+    expect(measureText).toHaveBeenCalledTimes(3);
     expect(font).toBe('10px serif');
   });
 
@@ -149,7 +150,7 @@ describe('Excel shape-text line box from font metrics (#1604)', () => {
   it('unions run ascents and descents on one shared baseline', () => {
     // Excel X-Arial-Meiryo: pitches 35.91 and 38.52 pt around a mixed line.
     const { ctx, draws } = context();
-    bindXlsxOfficeFontRoutes(ctx, {} as Worksheet, ROUTES);
+    bindXlsxCanvasFonts(ctx, {} as Worksheet, INSTALLED);
     drawShapeText(ctx, body([
       para([run('A1', 'Arial', 24)]),
       para([run('Hx', 'Arial', 24), run('日g', 'Meiryo', 24)]),
@@ -278,18 +279,20 @@ describe('Excel shape-text line box from font metrics (#1604)', () => {
     const text = { ...body([para([run('予算', 'Meiryo UI', 25, true)])], 'b'),
       lIns: 0, rIns: 0, tIns: 0, bIns: 0 };
     const { ctx, draws } = context();
-    bindXlsxOfficeFontRoutes(ctx, {} as Worksheet, { 'meiryo ui:700:normal': route('Meiryo UI', 700) });
+    bindXlsxCanvasFonts(ctx, {} as Worksheet, INSTALLED);
     drawShapeText(ctx, text, 230, 98, 1);
-    const ratios = shapeRunLineRatios(run('予算', 'Meiryo UI', 25, true), route('Meiryo UI', 700))!;
+    const ratios = shapeRunLineRatios(run('予算', 'Meiryo UI', 25, true), INSTALLED, (r) => FACES[r.fontFace!])!;
     expect(draws[0].y).toBeCloseTo(98 - 25 * PT_TO_PX * ratios.descentRatio, 5);
-    expect(draws[0].font).toContain('__exact_meiryo_ui_700');
+    expect(draws[0].font).toContain('"Meiryo UI"');
   });
 
-  it('keeps the ordinary 1.2 em box when any run lacks a verified face', () => {
+  it('keeps the ordinary 1.2 em box on a line whose run face is not proven present', () => {
     const plain = baselinesPt(body([para([run('A1', 'Arial', 20)]), para([run('A2', 'Arial', 20)])]), null);
     expect(plain[1] - plain[0]).toBeCloseTo(24, 5);
+    // Only the Gabriola line is ordinary (centred in its 1.2 em box); the
+    // Arial line keeps its metric box: its descent, then half of 24 pt.
     const mixed = baselinesPt(body([para([run('A1', 'Arial', 20)]), para([run('G2', 'Gabriola', 20)])]));
-    expect(mixed[1] - mixed[0]).toBeCloseTo(24, 5);
+    expect(mixed[1] - mixed[0]).toBeCloseTo(20 * FACES.Arial!.descent + 12, 5);
     // Paragraph spacing still applies to the ordinary box.
     const spaced = baselinesPt(body([
       para([run('A1', 'Arial', 20)], { spaceAfter: { type: 'pts', val: 10 } }), para([run('A2', 'Arial', 20)]),
@@ -305,17 +308,13 @@ describe('Excel shape-text line box from font metrics (#1604)', () => {
     expect(draws.every((draw) => draw.baseline === 'alphabetic')).toBe(true);
   });
 
-  it('discovers every catalogued shape run face separately from cell fonts', () => {
+  it('probes every sole shape run face, not cell fonts', () => {
     const ws = { rows: [{ cells: [{ value: { type: 'text', text: 'x', runs: [{
       text: 'x', font: { name: 'Calibri', bold: true, italic: false },
     }] } }] }], shapeGroups: [{ shapes: [
       { text: body([para([run('x', 'Meiryo UI', 25, true)]), para([run('y', 'Arial', 11)])]) },
-      { text: body([para([{ ...run('z', 'Arial', 11), fontFaceEa: 'Meiryo' }])]) },
+      { text: body([para([{ ...run('z', 'Gabriola', 11), fontFaceEa: 'Meiryo' }])]) },
     ] }] } as unknown as Worksheet;
-    expect(xlsxWorksheetOfficeFontRequests(ws)).toEqual([
-      { family: 'Calibri', weight: 700, style: 'normal' },
-      { family: 'Meiryo UI', weight: 700, style: 'normal' },
-      { family: 'Arial', weight: 400, style: 'normal' },
-    ]);
+    expect(xlsxWorksheetShapeLineFamilies(ws)).toEqual(['Meiryo UI', 'Arial']);
   });
 });

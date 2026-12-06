@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bindXlsxOfficeFontRoutes, drawResolvedRichLine, renderViewport } from './renderer.js';
+import { bindXlsxCanvasFonts, drawResolvedRichLine, renderViewport } from './renderer.js';
 import type { CellFont, CellValue, CellXf, Styles, Worksheet } from './types.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -49,36 +49,23 @@ function renderCells(
   return { fills, strokes, ctx, worksheet };
 }
 
-describe('theme cell synthetic bold paint', () => {
-  it('strokes bold Light and Regular faces, leaving real Bold, Demibold and regular cells alone', () => {
+describe('theme cell bold paint', () => {
+  it('requests the bold weight from the theme face and never strokes a synthetic bold', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
     const { fills, strokes } = renderCells([
       { font: { ...base, scheme: 'major', bold: true } },
       { font: { ...base, bold: true, size: 22 } },
       { font: base },
     ]);
-    expect(strokes.map((paint) => paint.text)).toEqual(['cell0', 'cell1']);
-    expect(strokes[0].font).toMatch(/^300 15px "Yu Gothic Light"/);
-    expect(strokes[1].font).toMatch(/^29px "Yu Mincho"/);
-    // Excel's PDF uses 0.31543 pt at 11.04 pt: 1/35 em. The stroke follows
-    // the rounded Canvas em, and paint keeps the selected face and color.
-    expect(strokes[0].lineWidth).toBeCloseTo(15 / 35);
-    expect(strokes[1].lineWidth).toBeCloseTo(29 / 35);
-    for (const stroke of strokes) {
-      const fill = fills.find((paint) => paint.text === stroke.text);
-      expect(stroke).toMatchObject({ font: fill?.font, x: fill?.x, y: fill?.y, color: fill?.color, dash: [] });
-    }
-    const real = renderCells([
-      { font: { ...base, bold: true } },
-      { font: { ...base, scheme: 'major', bold: true } },
-      { font: { ...base, scheme: undefined, bold: true } },
-    ], { themeJapaneseMinorFont: 'Yu Gothic', themeJapaneseMajorFont: 'Yu Mincho Demibold' });
-    expect(real.strokes).toEqual([]);
-    expect(real.fills.find((paint) => paint.text === 'cell0')?.font).toMatch(/^700 /);
-    expect(real.fills.find((paint) => paint.text === 'cell1')?.font).toMatch(/^600 /);
+    // Which weights a theme face has is not knowable from the document, so a
+    // bold cell asks CSS for 700 and font matching picks or synthesizes it.
+    expect(strokes).toEqual([]);
+    expect(fills.find((paint) => paint.text === 'cell0')?.font).toMatch(/^700 15px "Yu Gothic Light"/);
+    expect(fills.find((paint) => paint.text === 'cell1')?.font).toMatch(/^700 29px "Yu Mincho"/);
+    expect(fills.find((paint) => paint.text === 'cell2')?.font).toMatch(/^15px "Yu Mincho"/);
   });
 
-  it('uses the cell painter for rich runs, furigana, wrapped, rotated and stacked text', () => {
+  it('paints rich runs, furigana, wrapped, rotated and stacked text without a stroke', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
     const bold = { ...base, bold: true };
     const { fills, strokes } = renderCells([
@@ -89,34 +76,25 @@ describe('theme cell synthetic bold paint', () => {
       { font: bold, xf: { textRotation: 45 }, value: { type: 'text', text: 'rotate' } },
       { font: bold, xf: { textRotation: 255 }, value: { type: 'text', text: 'Aー' } },
     ]);
-    expect(strokes.map((paint) => paint.text)).toEqual(['rich', 'base', 'hint', 'wrap', 'line', 'rotate', 'A', 'ー']);
-    for (const stroke of strokes) {
-      expect(stroke.lineWidth).toBeCloseTo(15 / 35);
-      const fill = fills.find((paint) => paint.text === stroke.text);
-      expect(stroke).toMatchObject({ font: fill?.font, x: fill?.x, y: fill?.y, color: fill?.color });
+    expect(strokes).toEqual([]);
+    for (const text of ['rich', 'base', 'hint', 'wrap', 'line', 'rotate', 'A', 'ー']) {
+      expect(fills.find((paint) => paint.text === text)?.font).toMatch(/"Yu Mincho"/);
     }
   });
 
   it('replaces compact context font state when rebinding to another sheet', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
-    const { ctx, worksheet, fills, strokes } = renderCells([{ font: { ...base, bold: true } }]);
+    const { ctx, worksheet, fills } = renderCells([{ font: { ...base, bold: true } }]);
     // A binding snapshots only theme names and language. Later worksheet
     // mutation cannot keep its cell graph involved in context font resolution.
     worksheet.themeJapaneseMinorFont = 'Yu Gothic';
     const paint = () => drawResolvedRichLine(ctx,
       [{ text: 'bound', font: { ...base, bold: true }, width: 35 }],
       0, 0, 'top', 1, 1, {});
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#abc';
     paint();
-    expect(strokes.at(-1)?.text).toBe('bound');
-    expect(fills.at(-1)?.font).toMatch(/^15px "Yu Mincho"/);
-    expect(ctx.lineWidth).toBe(3);
-    expect(ctx.strokeStyle).toBe('#abc');
-    bindXlsxOfficeFontRoutes(ctx, worksheet);
-    const count = strokes.length;
+    expect(fills.at(-1)?.font).toMatch(/^700 15px "Yu Mincho"/);
+    bindXlsxCanvasFonts(ctx, worksheet);
     paint();
-    expect(strokes).toHaveLength(count);
     expect(fills.at(-1)?.font).toMatch(/^700 15px "Yu Gothic"/);
   });
 });

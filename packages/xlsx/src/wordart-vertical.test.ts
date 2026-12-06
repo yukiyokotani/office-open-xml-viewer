@@ -1,6 +1,7 @@
 import { rasterizeMathSvg } from '@silurus/ooxml-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { drawShapeText, renderViewport, prepareWorksheetMath } from './renderer.js';
+import { symbolRealm } from './test-support/symbol-realm.js';
 import type { ShapeText, Styles, Worksheet } from './types.js';
 
 vi.mock('@silurus/ooxml-core', async (load) => ({
@@ -10,6 +11,21 @@ vi.mock('@silurus/ooxml-core', async (load) => ({
 }));
 
 afterEach(() => vi.restoreAllMocks());
+
+/** The font boxes (2048 units) the fake engine reports for the first family
+ * of a CSS font, as a Windows host reports usWin boxes; other faces get a
+ * generic box. */
+const FACE_BOXES: Record<string, readonly [number, number]> = {
+  Arial: [1854, 434],
+  'Yu Gothic': [2017, 619],
+};
+
+function fakeBox(font: string): { ascent: number; descent: number } {
+  const px = Number(/(\d*\.?\d+)px/u.exec(font)?.[1] ?? 10);
+  const family = /px\s+"?([^",]+)"?/u.exec(font)?.[1]?.trim() ?? '';
+  const [ascent, descent] = FACE_BOXES[family] ?? [1843, 410];
+  return { ascent: ascent / 2048 * px, descent: descent / 2048 * px };
+}
 
 function record() {
   const calls: { text: string; x: number; y: number; angle: number }[] = [];
@@ -21,8 +37,10 @@ function record() {
   const frames: [number, number, number][] = [];
   const state = {
     get font() { return font; }, set font(value: string) { font = value; },
-    measureText: (text: string) => ({ width: text.length * 10,
-      fontBoundingBoxAscent: 24, fontBoundingBoxDescent: 6 }),
+    measureText: (text: string) => {
+      const box = fakeBox(font);
+      return { width: text.length * 10, fontBoundingBoxAscent: box.ascent, fontBoundingBoxDescent: box.descent };
+    },
     fillText: (text: string, x: number, y: number) => calls.push({ text, x, y, angle: angle + (sx < 0 ? Math.PI : 0) }),
     drawImage(_image: unknown, x: number, y: number, w: number, h: number) { images.push({ x, y, w, h, angle }); },
     save() { frames.push([angle, sx, sy]); },
@@ -59,7 +77,7 @@ describe('Excel DrawingML stacked WordArt', () => {
       expect(Math.sign(calls[2].x - calls[0].x)).toBe(vert === 'wordArtVert' ? 1 : -1);
     },
   );
-  it('uses the reference usWin box for a formerly fitted face', () => {
+  it('sizes the cell from the font box the painting face reports', () => {
     const { ctx, calls } = record();
     drawShapeText(ctx, body('wordArtVert', {
       paragraphs: [{ align: 'l', runs: [{ type: 'text', text: '日日', size: 18,
@@ -68,18 +86,27 @@ describe('Excel DrawingML stacked WordArt', () => {
     expect(calls[1].y - calls[0].y).toBeCloseTo((7 / 6) * (2636 / 2048) * 24, 6);
   });
 
-  it.each([false, true])('uses bold-specific vert coverage before wrapping shape text (italic=%s)', (italic) => {
-    const nextGlyphX = [false, true].map((bold) => {
-      const { ctx, calls } = record();
-      drawShapeText(ctx, body('wordArtVert', {
-        wrap: 'square',
-        paragraphs: [{ align: 'l', runs: [{ type: 'text', text: 'ーA', size: 18,
-          bold, italic, fontFace: 'Microsoft JhengHei' }] }],
-      }), 200, 50, 1);
-      return calls[1].x;
-    });
-    // The regular 24px vert cell wraps A; bold's 10px horizontal advance fits.
-    expect(nextGlyphX[0]).toBeGreaterThan(nextGlyphX[1]);
+  it.each([false, true])('turns a sideways character whose vertical form the face is not proven to draw (bold=%s)', (bold) => {
+    // This fake realm has no working route sentinels, so no face is proven to
+    // draw the vertical form of ー: it rotates and advances by its width.
+    const { ctx, calls } = record();
+    drawShapeText(ctx, body('wordArtVert', {
+      paragraphs: [{ align: 'l', runs: [{ type: 'text', text: 'ーA', size: 18,
+        bold, italic: false, fontFace: 'Microsoft JhengHei' }] }],
+    }), 200, 200, 1);
+    expect(calls.map((c) => c.text)).toEqual(['ー', 'A']);
+    expect(Math.abs(Math.sin(calls[0].angle))).toBeCloseTo(1);
+    expect(calls[1].angle).toBe(0);
+  });
+
+  it.each([true, false])('stands 、 as its vertical form exactly when the painting face draws it (%s)', (drawsForm) => {
+    // A realm with working route sentinels proves which face draws the form.
+    const realm = symbolRealm({ 'vertical face': (ch) => drawsForm || ch !== '\uFE11' });
+    drawShapeText(realm.ctx, body('wordArtVert', {
+      paragraphs: [{ align: 'l', runs: [{ type: 'text', text: '、A', size: 18,
+        bold: false, italic: false, fontFace: 'Vertical Face' }] }],
+    }), 200, 200, 1);
+    expect(realm.fills.map((fill) => fill.text)).toEqual([drawsForm ? '\uFE11' : '、', 'A']);
   });
 
   it('applies the authored normAutofit fontScale before stacked measurement', () => {

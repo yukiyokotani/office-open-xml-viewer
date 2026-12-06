@@ -23,8 +23,6 @@ import type { SymbolTextRequest } from '../layout/text.js';
 import { groupFitTextRegions, type FitTextRun } from '../fit-text.js';
 import { mathFallbackText } from '../layout/math-fallback-text.js';
 import type { FontResolution } from '../layout/font-service.js';
-import type { FontDecorationGeometry } from '@silurus/ooxml-core/internal/font-decoration';
-import { referenceFontDecorationMetrics, referenceFontFormatOf, type DocxReferenceFormat } from '../reference-font-line-metrics.js';
 import type {
   ParagraphLayoutSource,
   ParagraphLayoutRun,
@@ -33,10 +31,6 @@ import type {
   TextShapeSpan,
 } from '../layout/text.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE, assertTextShapeRunContext, independentTextShapeRequest, sliceTextShapeRequest, registeredLatinMarkGraphemeCandidate, registeredLatinSlotRunCandidate, registeredLatinSingleSeamCandidate, textShapeRequestAtStart, scriptSlotLanguage, languageSlotGroup, canvasLanguageTag, canvasLanguageAxes, languageRangeIndex, textShapeRequestNamesLanguage, type TextShapeLanguageFields, type TextShapeLanguageRange } from '../layout/text.js';
-import {
-  referenceFontAverageWidthRatio,
-  referenceFontLineMetrics,
-} from '../reference-font-line-metrics.js';
 import {
   wordKerningApplies,
   wordDocumentCharacterCompressionApplies,
@@ -68,11 +62,8 @@ import {
 } from './text-runs.js';
 import {
   indexedFontMetrics,
-  mayUseAuthoredReferenceVerticalMetric,
-  mayUseExactLocalReferenceWidthMetric,
   selectResourceAverageWidthRatio,
   selectResourceMetric,
-  allowsReferenceFontMetric,
   selectedFontLineMetric,
   fontLineBoxProjection,
   projectedResourceMetric,
@@ -1227,7 +1218,9 @@ export function buildSegments(
     if (!selected) return undefined;
     return selectResourceMetric(metricIndex(), selected, probeText);
   };
-  const referenceAverageWidths = new Map<string, number | undefined>();
+  // The xAvg of the face that paints: a selected resource's parsed OS/2
+  // value, else the face's measured average width (the same definition,
+  // core weightedAverageCharWidth), for every face alike.
   const selectedAverageWidth = (
     selected: FontResolution | undefined,
     probeText: string,
@@ -1236,24 +1229,8 @@ export function buildSegments(
     if (selected.source !== 'native') {
       const selectedRatio = selectResourceAverageWidthRatio(metricIndex(), selected, probeText);
       if (selectedRatio !== undefined) return selectedRatio;
-      if (selected.source !== 'local' || !selected.resourceIdentity?.startsWith('office-local:')) {
-        return undefined;
-      }
     }
-    if (!mayUseExactLocalReferenceWidthMetric(selected)) return undefined;
-    const key = `${selected.requestedFamily}\0${selected.weight}\0${selected.style}`;
-    if (!referenceAverageWidths.has(key)) {
-      const admitted = referenceFontAverageWidthRatio(
-        selected.requestedFamily,
-        selected.weight,
-        selected.style,
-        referenceFontFormatOf(environment.layoutServices?.text),
-      );
-      // Only catalog-backed tuples enter this per-build cache; arbitrary
-      // authored family names cannot grow it across a long paragraph.
-      if (admitted !== undefined) referenceAverageWidths.set(key, admitted);
-    }
-    return referenceAverageWidths.get(key);
+    return environment.layoutServices?.text.averageCharWidthRatio?.(selected);
   };
   // Group §17.3.2.14 adjacency over SOURCE RUNS before script/font, word, or
   // small-caps segmentation, but model each tab-delimited fragment as its own
@@ -2196,23 +2173,13 @@ function emitResolvedTextSegment(
   // The Word OpenType projection supplies that normal box by inference;
   // exact spacing instead suppresses it.
   const naturalMetricAllowed = environment.lineSpacing?.rule !== 'exact';
-  const { resourceMetric: resourceFamilyLineMetric, referenceMetric: referenceLineMetric,
-    lineMetric: familyLineMetric } = selectedFontLineMetric(resolvedSpan?.font, localFont, naturalMetricAllowed,
-      allowsReferenceFontMetric(indexedFontMetrics(environment.layoutServices?.text.fontMetrics
-        ?? environment.layoutServices?.text.localMetrics ?? {}), resolvedSpan?.font),
-      environment.layoutServices ? { text: environment.layoutServices.text, probe: text,
-        ...(textShapeRequest.baseDirection !== undefined ? { baseDirection: textShapeRequest.baseDirection } : {}) } : undefined,
-      fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
-        environment.verticalCJK === true || environment.wordLineBoxes === true),
-      referenceFontFormatOf(environment.layoutServices?.text));
-  // LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY does not extend to the East Asian
-  // floor of a run painted in another slot (see that rule's scope).
-  const { lineMetric: eaLineMetric } = selectedFontLineMetric(eaResolution, localEaFloor, naturalMetricAllowed,
-      allowsReferenceFontMetric(indexedFontMetrics(environment.layoutServices?.text.fontMetrics
-        ?? environment.layoutServices?.text.localMetrics ?? {}), eaResolution), undefined,
-      fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
-        environment.verticalCJK === true || environment.wordLineBoxes === true),
-      referenceFontFormatOf(environment.layoutServices?.text));
+  const { resourceMetric: resourceFamilyLineMetric, lineMetric: familyLineMetric } = selectedFontLineMetric(
+    localFont, naturalMetricAllowed,
+    fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
+      environment.verticalCJK === true || environment.wordLineBoxes === true));
+  const { lineMetric: eaLineMetric } = selectedFontLineMetric(localEaFloor, naturalMetricAllowed,
+    fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
+      environment.verticalCJK === true || environment.wordLineBoxes === true));
   const resolvedEaFloorFamily =
     eaResolution?.resolvedFamily ?? localEaFloor?.family ?? eaFontFamily;
   // WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM was observed for an active
@@ -2302,14 +2269,10 @@ function emitResolvedTextSegment(
     fontFamily: resolvedSpan?.font.resolvedFamily ?? localFont?.family ?? fontFamily,
     authoredFontFamily: resolvedSpan?.font.requestedFamily ?? fontFamily,
     fontSource: resolvedSpan?.font.source,
-    ...(resolvedSpan?.font.installedFamily ? { fontInstalledFamily: true as const } : {}),
-    authoredReferenceMetricAllowed: mayUseAuthoredReferenceVerticalMetric(resolvedSpan?.font),
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    resolvedLatinGridCellAllocation: (resourceFamilyLineMetric?.farEastCodePage
-      ?? referenceLineMetric?.farEastCodePage) === false,
-    ...((resourceFamilyLineMetric?.farEastCodePage
-      ?? referenceLineMetric?.farEastCodePage) === true
+    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
+    ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
     ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
     ...(resourceFamilyLineMetric?.lineHeightRatio != null
@@ -2319,15 +2282,6 @@ function emitResolvedTextSegment(
           resolvedDesignDescentRatio: resourceFamilyLineMetric.designDescentRatio,
         }
       : {}),
-    ...(referenceLineMetric
-      ? {
-          referenceFontVerticalMetric: true as const,
-          resolvedDesignAscentRatio: referenceLineMetric.designAscentRatio,
-          resolvedDesignDescentRatio: referenceLineMetric.designDescentRatio,
-        }
-      : {}),
-    ...admittedFaceDecoration(resolvedSpan?.font, referenceLineMetric != null,
-      referenceFontFormatOf(environment.layoutServices?.text)),
     resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
     ...(latinSpaceAverageWidthRatio != null && latinSpaceAverageWidthRatio > 0
       ? { latinSpaceAverageWidthRatio, latinSpaceCompressionEligible: true as const }
@@ -2451,15 +2405,11 @@ function faceFarEastClass(
   font: FontResolution,
   text: string,
 ): boolean | undefined {
-  const { resourceMetric, referenceMetric, lineMetric } = selectedFontLineMetric(font, selectedMetric(font, text),
+  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text),
     environment.lineSpacing?.rule !== 'exact',
-    allowsReferenceFontMetric(indexedFontMetrics(environment.layoutServices?.text.fontMetrics
-      ?? environment.layoutServices?.text.localMetrics ?? {}), font),
-    environment.layoutServices ? { text: environment.layoutServices.text, probe: text } : undefined,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
-      environment.verticalCJK === true || environment.wordLineBoxes === true),
-    referenceFontFormatOf(environment.layoutServices?.text));
-  if ((resourceMetric?.farEastCodePage ?? referenceMetric?.farEastCodePage) === true) return true;
+      environment.verticalCJK === true || environment.wordLineBoxes === true));
+  if (resourceMetric?.farEastCodePage === true) return true;
   return lineMetric?.lineHeightRatio != null ? false : undefined;
 }
 
@@ -2553,9 +2503,8 @@ function tabFaceLineBox(
     slot: 'ascii', weight, style,
   });
   if (!selected) return {};
-  const { lineMetric } = selectedFontLineMetric(selected, selectedMetric(selected, 'x'), true,
-    allowsReferenceFontMetric(indexedFontMetrics(service?.fontMetrics ?? service?.localMetrics ?? {}), selected),
-    undefined, fontLineBoxProjection(service, false), referenceFontFormatOf(service));
+  const { lineMetric } = selectedFontLineMetric(selectedMetric(selected, 'x'), true,
+    fontLineBoxProjection(service, false));
   return lineMetric?.designAscentRatio != null && lineMetric.designDescentRatio != null
     ? { textOwnedLineBox: true, lineBoxAscentRatio: lineMetric.designAscentRatio, lineBoxDescentRatio: lineMetric.designDescentRatio }
     : {};
@@ -2698,11 +2647,12 @@ function appendRunsToSegments(
             if (!('text' in segment)) throw new Error('A note metric probe lost its text authority');
             segment.text = '';
             segment.metricOnly = true;
-            // An absent authored face (native CSS fallback) has no selected-face
-            // metric, so the host's vertical box comes from its painting face.
-            // Every present face (embedded, local, substitute, CSS, font source)
-            // keeps its established metric-only behaviour.
-            if (segment.fontSource === 'native' && segment.fontInstalledFamily !== true) {
+            // A native route (installed authored face or fallback) has no
+            // selected resource, so the host's vertical box comes from its
+            // painting face. Every registered face (embedded, local,
+            // substitute, CSS, font source) keeps its established metric-only
+            // behaviour.
+            if (segment.fontSource === 'native') {
               segment.metricProbeText = probeContext.text;
             }
             segment.sourceRunIndex = runIndex;
@@ -2913,19 +2863,7 @@ function appendRunsToSegments(
           fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
         environment.verticalCJK === true || environment.wordLineBoxes === true))
         : undefined;
-      const referenceMetric =
-        naturalMetricAllowed && !resourceMetric && mayUseAuthoredReferenceVerticalMetric(selected)
-          && allowsReferenceFontMetric(indexedFontMetrics(environment.layoutServices?.text.fontMetrics
-            ?? environment.layoutServices?.text.localMetrics ?? {}), selected)
-          // LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY covers measured text
-          // spans and paragraph marks only; an anchor host is outside its
-          // evidence, so only an exact catalogued tuple lends its geometry.
-          ? referenceFontLineMetrics(selected.requestedFamily, weight, style,
-            fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
-        environment.verticalCJK === true || environment.wordLineBoxes === true),
-            referenceFontFormatOf(environment.layoutServices?.text))
-          : undefined;
-      const familyLineMetric = resourceMetric ?? referenceMetric;
+      const familyLineMetric = resourceMetric;
       segs.push({
         text: '',
         metricOnly: true,
@@ -2939,7 +2877,6 @@ function appendRunsToSegments(
         fontFamily: selected?.resolvedFamily ?? authoredFamily,
         authoredFontFamily: selected?.requestedFamily ?? authoredFamily,
         fontSource: selected?.source,
-        authoredReferenceMetricAllowed: mayUseAuthoredReferenceVerticalMetric(selected),
         fontRoute: selected?.route,
         resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
         ...(resourceMetric?.lineHeightRatio != null
@@ -2949,15 +2886,6 @@ function appendRunsToSegments(
               resolvedDesignDescentRatio: resourceMetric.designDescentRatio,
             }
           : {}),
-        ...(referenceMetric
-          ? {
-              referenceFontVerticalMetric: true as const,
-              resolvedDesignAscentRatio: referenceMetric.designAscentRatio,
-              resolvedDesignDescentRatio: referenceMetric.designDescentRatio,
-            }
-          : {}),
-        ...admittedFaceDecoration(selected, referenceMetric != null,
-          referenceFontFormatOf(environment.layoutServices?.text)),
         resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
         vertAlign: null,
         measuredWidth: 0,
@@ -3050,26 +2978,6 @@ function projectNoBreakRanges(runs: readonly ParagraphLayoutRun[], segs: LayoutS
       displayedCursor = segmentEnd;
     }
   }
-}
-
-/** The catalogued face's underline / strikethrough geometry when the run
- * paints with that face: an Office-local face loaded for its exact catalogued
- * tuple, a native installed family, or a face whose reference vertical
- * geometry was admitted (for a proven synthesized style, the regular face it
- * is drawn from: LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY). Other faces keep
- * the glyph-probe geometry. */
-function admittedFaceDecoration(
-  font: FontResolution | undefined,
-  referenceAdmitted: boolean,
-  format: DocxReferenceFormat,
-): { referenceFontDecoration?: FontDecorationGeometry } {
-  if (!font) return {};
-  const officeLocal = font.source === 'local' && font.resourceIdentity?.startsWith('office-local:') === true;
-  const nativeInstalled = font.source === 'native' && font.installedFamily === true;
-  if (!officeLocal && !nativeInstalled && !referenceAdmitted) return {};
-  const geometry = referenceFontDecorationMetrics(font.requestedFamily, font.weight, font.style, format)
-    ?? (referenceAdmitted ? referenceFontDecorationMetrics(font.requestedFamily, 400, 'normal', format) : undefined);
-  return geometry ? { referenceFontDecoration: geometry } : {};
 }
 
 /** A picture list label and its font's metric carry the label's alignment

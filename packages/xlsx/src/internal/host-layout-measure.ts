@@ -14,7 +14,6 @@ export function measureHostLayoutFont(
     font.family,
     font.sizePt,
     undefined,
-    undefined,
     font.bold ? 700 : 400,
     font.italic ? 'italic' : 'normal',
     context,

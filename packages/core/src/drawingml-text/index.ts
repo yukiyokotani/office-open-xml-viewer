@@ -4,6 +4,7 @@ export type {
   DrawingMlInputRun,
   DrawingMlLineSegment,
   DrawingMlBrokenLine,
+  DrawingMlSegmentSource,
   DrawingMlBreakOptions,
 } from './break.js';
 export {
@@ -20,7 +21,7 @@ export type {
   StackedColumn, StackedLayout,
 } from './stacked.js';
 export {
-  STACKED_CELL_FACTOR, stackedFaceBox, stackedSidewaysCharacter, stackedVerticalGlyph,
+  STACKED_CELL_FACTOR, stackedFaceBox, stackedFontDrawsVerticalForm, stackedSidewaysCharacter,
 } from './stacked-faces.js';
 export {
   stackedClusters, stackedVerticalGlyphText, stackedUprightBaseline, paintStackedVerticalForm,

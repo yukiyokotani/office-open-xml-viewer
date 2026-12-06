@@ -21,7 +21,7 @@ vi.mock('./renderer', async (importOriginal) => ({
 }));
 vi.mock('./font-requests', async (importOriginal) => ({
   ...await importOriginal<typeof import('./font-requests')>(),
-  pptxSlideOfficeFontRequests: () => [],
+  pptxSlideFaceFamilies: () => [],
 }));
 
 const { PptxPresentation, viewerRenders } = await import('./presentation');
@@ -46,7 +46,7 @@ type Internals = {
   _parse(): Promise<void>;
   _waitForSlide(): Promise<void>;
   _assertSlideIndex(): void;
-  _officeRoutesForRequests(): Promise<{ routes: Map<string, string>; installed: Set<string> }>;
+  _installedFamiliesFor(): Promise<string[]>;
 };
 
 const table = {
@@ -75,7 +75,7 @@ async function loadMain() {
   });
   vi.spyOn(proto, '_waitForSlide').mockResolvedValue(undefined);
   vi.spyOn(proto, '_assertSlideIndex').mockReturnValue(undefined);
-  vi.spyOn(proto, '_officeRoutesForRequests').mockResolvedValue({ routes: new Map(), installed: new Set() });
+  vi.spyOn(proto, '_installedFamiliesFor').mockResolvedValue([]);
   const presentation = await PptxPresentation.load(new ArrayBuffer(0), {});
   const canvas = { width: 0, height: 0 } as unknown as OffscreenCanvas;
   const render = (slide: number, heightPt: number | null) => {

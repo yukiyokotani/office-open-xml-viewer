@@ -1,9 +1,34 @@
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
 import { localFontMetricCoversText, normalizeFontMetricFamily } from '@silurus/ooxml-core';
+import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { FontResolution } from '../layout/font-service.js';
 import type { TextLayoutService } from '../layout/text.js';
-import { libreOfficeProjectionOptions, referenceFontLineMetrics, type DocxReferenceFormat, type FontLineBoxProjection, type ReferenceFontLineMetrics } from '../reference-font-line-metrics.js';
-import { LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY, libreOfficeLineBox } from '../layout/line-compatibility.js';
+import { libreOfficeLineBox, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
+
+/** How a face's tables become a line box: Word's projection (OOXML), the
+ * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
+ * LIBREOFFICE_FONT_LINE_BOX for a producer's unsnapped lines
+ * (`libreOfficeLineBoxes`). */
+export type FontLineBoxProjection = 'word' | 'plain' | 'libreoffice' | 'libreoffice-no-leading'
+  | 'libreoffice-ms-word-grid' | 'libreoffice-ms-word-grid-no-leading';
+
+/** The LIBREOFFICE_FONT_LINE_BOX options a projection names, or undefined
+ * for Word's and the plain projection. */
+export function libreOfficeProjectionOptions(projection: FontLineBoxProjection): LibreOfficeLineBoxOptions | undefined {
+  if (!projection.startsWith('libreoffice')) return undefined;
+  return {
+    externalLeading: !projection.endsWith('-no-leading'),
+    msWordGridMetrics: projection.startsWith('libreoffice-ms-word-grid'),
+  };
+}
+
+/** Word's line boxes: OOXML text, not another producer's
+ * (`libreOfficeLineBoxes`, `plainLineBoxes`). */
+export function wordLineBoxes(
+  text: Readonly<{ libreOfficeLineBoxes?: boolean; plainLineBoxes?: boolean }> | undefined,
+): boolean {
+  return text?.libreOfficeLineBoxes !== true && text?.plainLineBoxes !== true;
+}
 
 /** The projection of a producer's line boxes: grid-snapped lines of a
  * `plainLineBoxes` producer take the plain box, unsnapped lines of a
@@ -47,6 +72,29 @@ function wordFarEastResourceMetric(metric: ResolvedFontMetric): ResolvedFontMetr
   return projected;
 }
 
+const plainMeasuredMetrics = new WeakMap<ResolvedFontMetric, ResolvedFontMetric>();
+
+/** A line projected into the Far East class by
+ * {@link measuredMetricForAuthoredClass}, as its own normal line again. */
+function plainMeasuredMetric(metric: ResolvedFontMetric): ResolvedFontMetric {
+  if (metric.nativeRoutePrimaryFamily === undefined || metric.farEastCodePage !== true
+    || metric.normalAscentRatio === undefined || metric.normalDescentRatio === undefined
+    || metric.normalLineGapRatio === undefined) return metric;
+  let projected = plainMeasuredMetrics.get(metric);
+  if (!projected) {
+    const ascent = metric.normalAscentRatio + metric.normalLineGapRatio;
+    const descent = metric.normalDescentRatio;
+    projected = Object.freeze({
+      ...metric,
+      lineHeightRatio: ascent + descent,
+      designAscentRatio: ascent,
+      designDescentRatio: descent,
+    });
+    plainMeasuredMetrics.set(metric, projected);
+  }
+  return projected;
+}
+
 /** A selected resource's geometry in `projection`. LIBREOFFICE_FONT_LINE_BOX
  * re-projects the face's own normal line, when the resource carries it, in
  * place of the sides of the Word projection. A resource without it is
@@ -58,6 +106,9 @@ export function projectedResourceMetric(
   // Word's projection: a LibreOffice producer's Far East resource keeps its
   // Word box apart from its plain base (OOXML resources carry none).
   if (projection === 'word') return metric && wordFarEastResourceMetric(metric);
+  // A producer whose layout uses every face's own box (plain) never takes
+  // Word's Far East 1.3 × projection of a measured line.
+  if (projection === 'plain') return metric && plainMeasuredMetric(metric);
   const options = libreOfficeProjectionOptions(projection);
   if (!options || !metric || metric.normalLineGapRatio === undefined
     || metric.normalAscentRatio === undefined || metric.normalDescentRatio === undefined) return metric;
@@ -79,15 +130,6 @@ export function projectedResourceMetric(
   }
   return projected;
 }
-
-/** Text that proves which face a native route paints (#1848). */
-export interface SynthesizedFaceProbe {
-  readonly text: TextLayoutService;
-  readonly probe: string;
-  readonly baseDirection?: 'ltr' | 'rtl';
-}
-
-const EAST_ASIAN_PROBE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
 
 type FaceTuple = Readonly<{ weight: number; style: 'normal' | 'italic' }>;
 
@@ -112,76 +154,52 @@ export function cssMatchedFace<T extends FaceTuple>(faces: readonly T[], weight:
   return undefined;
 }
 
+const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object, object>()];
+
 /**
- * Catalog vertical geometry for a selected face: the exact tuple, or, for a
- * native route of an installed family whose tuple has no catalog entry (bold
- * of a face catalogued only at 400, such as MS Mincho), the geometry of the
- * loaded exact local() face that the route is PROVED to paint. The proof
- * rasterizes probe glyphs of the span's script class through the native route
- * and through a private
- * family holding only that loaded face; CSS Fonts Level 4 §5.2 makes the
- * private family synthesize the missing tuple from that one face. Pixel
- * identity shows the native route paints the same synthesized face, whose
- * vertical tables (and so its Word 1.3 × usWin Far-East line, #1832) are the
- * loaded face's. A difference means another face paints (a genuine styled face
- * absent from the catalog, or a fallback face), and the span keeps its own
- * Canvas box. Catalog absence alone is never treated as synthesis.
+ * A measured normal line (a native route's first available face, or a served
+ * or application face without readable tables: `nativeRoutePrimaryFamily`
+ * marks both) in the authored face's Office line class. A CSS normal line
+ * shows neither OS/2 code pages nor usWin, so the class comes from the
+ * document's own record of the authored face (FontResolution.authoredFarEast,
+ * core far-east-class.ts), whichever face draws: Word gives a Far East face
+ * 1.3 × its box with the added leading split evenly (core
+ * officeFarEastMeasuredBox, over the measured Canvas font box), any other
+ * face its normal line. A metric that carries its own class (parsed tables)
+ * is unchanged.
  */
-export function authoredReferenceVerticalMetric(
-  selected: FontResolution,
-  synthesis?: SynthesizedFaceProbe,
-  projection: FontLineBoxProjection = 'word',
-  format: DocxReferenceFormat = 'docx',
-): ReferenceFontLineMetrics | undefined {
-  void LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY;
-  const exact = referenceFontLineMetrics(selected.requestedFamily, selected.weight, selected.style, projection, format);
-  if (exact || !synthesis?.text.sameGlyphRaster
-    || selected.source !== 'native' || selected.installedFamily !== true) return exact;
-  const faces = synthesis.text.exactLocalFaces?.(selected.requestedFamily) ?? [];
-  const matched = cssMatchedFace(faces, selected.weight, selected.style);
-  // Glyph ownership: the span's own graphemes (and the raster probe's) must
-  // come from the matched exact source, not from a fallback face.
-  if (!matched?.coverageProbeFamily || !synthesis.text.ownsGlyphs) return undefined;
-  const reference = referenceFontLineMetrics(selected.requestedFamily, matched.weight, matched.style, projection, format);
-  // Face identity is a property of the route and tuple, as for the regular
-  // catalog tuple this extends (which admits a native installed route without
-  // per-glyph proof). One fixed probe per script class bounds the work to a
-  // few rasterizations per document instead of one per distinct span.
-  const probe = EAST_ASIAN_PROBE_SCRIPT.test(synthesis.probe) ? '国あ' : 'Hxg';
-  const owned = (text: string) => synthesis.text.ownsGlyphs!({
-    text, weight: selected.weight, style: selected.style, coverageProbeFamily: matched.coverageProbeFamily!,
-    ...(synthesis.baseDirection !== undefined ? { baseDirection: synthesis.baseDirection } : {}),
-  });
-  return reference && owned(probe) && owned(synthesis.probe) && synthesis.text.sameGlyphRaster({
-    text: probe,
-    weight: selected.weight,
-    style: selected.style,
-    route: selected.route,
-    faceFamily: matched.resolvedFamily,
-    ...(synthesis.baseDirection !== undefined ? { baseDirection: synthesis.baseDirection } : {}),
-  }) ? reference : undefined;
+export function measuredMetricForAuthoredClass<T extends Readonly<Pick<ResolvedFontMetric,
+  'nativeRoutePrimaryFamily' | 'farEastCodePage' | 'normalAscentRatio' | 'normalDescentRatio'
+  | 'lineHeightRatio' | 'designAscentRatio' | 'designDescentRatio'>>>(metric: T, farEast: boolean): T {
+  if (metric.nativeRoutePrimaryFamily === undefined || metric.farEastCodePage !== undefined) return metric;
+  const cache = authoredClassMetrics[farEast ? 1 : 0]!;
+  const retained = cache.get(metric) as T | undefined;
+  if (retained) return retained;
+  const box = farEast && metric.normalAscentRatio !== undefined && metric.normalDescentRatio !== undefined
+    ? officeFarEastMeasuredBox(metric.normalAscentRatio, metric.normalDescentRatio) : null;
+  const projected = Object.freeze(box ? {
+    ...metric,
+    farEastCodePage: true,
+    lineHeightRatio: box.ascent + box.descent,
+    designAscentRatio: box.ascent,
+    designDescentRatio: box.descent,
+  } : { ...metric, farEastCodePage: false }) as T;
+  if (Object.isFrozen(metric)) cache.set(metric, projected);
+  return projected;
 }
 
 /** Vertical admission shared by ordinary text and numbering markers. Resource
  * identity, tuple ambiguity and glyph coverage are resolved before this gate.
  * Canvas sides remain the fallback; exact spacing suppresses design geometry. */
 export function selectedFontLineMetric(
-  selected: FontResolution | undefined,
   localFont: ResolvedFontMetric | undefined,
   naturalMetricAllowed: boolean,
-  referenceMetricAllowed = true,
-  synthesis?: SynthesizedFaceProbe,
   projection: FontLineBoxProjection = 'word',
-  format: DocxReferenceFormat = 'docx',
-) {
+): { resourceMetric: ResolvedFontMetric | undefined; lineMetric: ResolvedFontMetric | undefined } {
   const resourceMetric = (naturalMetricAllowed || localFont?.designAscentRatio == null)
     && (localFont?.lineHeightRatio != null || localFont?.designAscentRatio != null
       || localFont?.eastAsianLineHeightRatio != null) ? projectedResourceMetric(localFont, projection) : undefined;
-  const referenceMetric = naturalMetricAllowed && referenceMetricAllowed && !resourceMetric
-    && mayUseAuthoredReferenceVerticalMetric(selected)
-    ? authoredReferenceVerticalMetric(selected, synthesis, projection, format)
-    : undefined;
-  return { resourceMetric, referenceMetric, lineMetric: resourceMetric ?? referenceMetric };
+  return { resourceMetric, lineMetric: resourceMetric };
 }
 
 /** A subset face lends design metrics only to spans whose every scalar it owns.
@@ -258,7 +276,13 @@ export function sameResourceGeometry(a: ResolvedFontMetric, b: ResolvedFontMetri
     && a.designDescentRatio === b.designDescentRatio
     && a.lineGapRatio === b.lineGapRatio
     && a.eastAsianLineHeightRatio === b.eastAsianLineHeightRatio
-    && a.fontBoxRatio === b.fontBoxRatio;
+    && a.fontBoxRatio === b.fontBoxRatio
+    && sameOtherClassLine(a.otherClassLine, b.otherClassLine);
+}
+
+function sameOtherClassLine(a: ResolvedFontMetric['otherClassLine'], b: ResolvedFontMetric['otherClassLine']): boolean {
+  return a === b || (!!a && !!b && a.farEastCodePage === b.farEastCodePage && a.lineHeightRatio === b.lineHeightRatio
+    && a.designAscentRatio === b.designAscentRatio && a.designDescentRatio === b.designDescentRatio);
 }
 
 
@@ -339,7 +363,7 @@ export function selectResourceMetric(
     // (or, for a paragraph mark that draws nothing, to the face it selects).
     const metric = selected.routeLineMetric;
     return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs)
-      ? metric : undefined;
+      ? measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true) : undefined;
   }
   // A served face (`source`, or a `substitute` claimed through a font
   // source) and an application FontFace (`css`) carry a resource identity;
@@ -366,7 +390,41 @@ export function selectResourceMetric(
     normalLineAgrees &&= sameNormalLine(first, metric);
     wordBoxAgrees &&= sameWordBox(first, metric);
   }
-  return withoutProjectionInputs(first, !normalLineAgrees, !wordBoxAgrees);
+  const metric = measuredMetricForAuthoredClass(withoutProjectionInputs(first, !normalLineAgrees, !wordBoxAgrees),
+    selected.authoredFarEast === true);
+  return selected.source === 'substitute' ? metricInAuthoredClass(metric, selected.authoredFarEast === true) : metric;
+}
+
+const authoredClassLines = [new WeakMap<object, ResolvedFontMetric>(), new WeakMap<object, ResolvedFontMetric>()];
+
+/**
+ * A parsed substitute's line in the authored face's Office class. A served
+ * face drawn in place of an absent authored face (`substitute`) carries its
+ * own OS/2 class, but the line follows the class the document records
+ * for the authored face (FontResolution.authoredFarEast, core
+ * far-east-class.ts), as for a measured line
+ * ({@link measuredMetricForAuthoredClass}): when the two differ, the same
+ * tables' line in the authored class replaces the face's own
+ * (ResolvedFontMetric.otherClassLine). A metric without that projection is
+ * kept as it is.
+ */
+export function metricInAuthoredClass(metric: ResolvedFontMetric, farEast: boolean): ResolvedFontMetric {
+  const other = metric.otherClassLine;
+  if (metric.farEastCodePage === undefined || metric.farEastCodePage === farEast
+    || !other || other.farEastCodePage !== farEast) return metric;
+  const cache = authoredClassLines[farEast ? 1 : 0]!;
+  const retained = cache.get(metric);
+  if (retained) return retained;
+  const projected = Object.freeze({
+    ...metric,
+    farEastCodePage: farEast,
+    lineHeightRatio: other.lineHeightRatio,
+    designAscentRatio: other.designAscentRatio,
+    designDescentRatio: other.designDescentRatio,
+    ...(metric.eastAsianLineHeightRatio !== undefined ? { eastAsianLineHeightRatio: other.lineHeightRatio } : {}),
+  });
+  if (Object.isFrozen(metric)) cache.set(metric, projected);
+  return projected;
 }
 
 /** A LibreOffice producer's kept Word box of a Far East face, compared as
@@ -431,44 +489,4 @@ export function selectResourceAverageWidthRatio(
   if (ratio == null || ratio <= 0) return undefined;
   return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route)
     || metric.averageCharWidthRatio === ratio) ? ratio : undefined;
-}
-
-
-export function mayUseExactLocalReferenceWidthMetric(
-  selected: FontResolution | undefined,
-): selected is FontResolution {
-  // The width floor requires an exact selected face. A native CSS family list
-  // cannot establish which fallback Canvas painted or measured the glyph.
-  return selected?.source === 'local'
-    && selected.resourceIdentity?.startsWith('office-local:') === true;
-}
-
-
-export function mayUseAuthoredReferenceVerticalMetric(
-  selected: FontResolution | undefined,
-): selected is FontResolution {
-  // Layout follows the face that actually paints on the host. A native CSS
-  // family list whose authored face is not installed paints with a browser
-  // fallback, so the authored face's catalog line box would size lines for
-  // glyphs drawn by a different face; that span keeps its own Canvas box, or
-  // the painting face's measured normal line (FontResolution.routeLineMetric,
-  // admitted by selectResourceMetric for the clusters that face draws).
-  // See LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX (layout/line-compatibility.ts).
-  // A loaded local() tuple uses the catalog only when neither parsed nor
-  // prepared host measurements supply the required geometry. A registered
-  // substitute is a different selected face: if its resource metric is
-  // unavailable, use its Canvas line box in both axes instead of importing the
-  // authored font's vertical geometry.
-  // A native resolution of an installed family is present: the installed
-  // family paints (CSS font matching), so its catalog geometry may apply.
-  return (selected?.source === 'native' && selected.installedFamily === true)
-    || mayUseExactLocalReferenceWidthMetric(selected);
-}
-
-/** A prepared host face that failed coverage must fall through to the span's
- * native measurement, never re-enter through its authored catalog profile. */
-export function allowsReferenceFontMetric(
-  index: MetricTupleIndex, selected: FontResolution | undefined,
-): boolean {
-  return !selected || !(index.get(resolutionMetricKey(selected)) ?? []).some(metric => metric.requiresGlyphCoverage);
 }

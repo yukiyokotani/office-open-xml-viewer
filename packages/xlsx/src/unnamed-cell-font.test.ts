@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { renderViewport } from './renderer.js';
-import { xlsxOfficeFontRequests } from './font-requests.js';
 import type { CellFont, ParsedWorkbook, Styles, Worksheet } from './types.js';
 
 // A style font that names no face (no `<name>`, §18.8.29) paints with the
@@ -63,11 +62,6 @@ describe('a cell font naming no face', () => {
     const painted = drawnFont(sheet({}), styles([font(null), font(null)]), 'unnamed');
     expect(painted).toMatch(/px "Noto Sans", /u);
     expect(painted).toMatch(/, sans-serif(,|$)/u);
-  });
-
-  it('requests the default face in the unnamed font\'s style', () => {
-    const workbook = { styles: { fonts: [font('Calibri'), font(null, { bold: true })] } } as unknown as ParsedWorkbook;
-    expect(xlsxOfficeFontRequests(workbook)).toContainEqual({ family: 'Calibri', weight: 700, style: 'normal' });
   });
 });
 

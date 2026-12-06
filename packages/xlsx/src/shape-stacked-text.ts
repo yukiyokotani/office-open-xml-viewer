@@ -1,6 +1,6 @@
 import {
   layoutStackedText, paintStackedRotated, paintStackedVerticalForm, STACKED_CELL_FACTOR, stackedClusters,
-  stackedFaceBox, stackedUprightBaseline, stackedVerticalGlyphText,
+  stackedFaceBox, stackedFontDrawsVerticalForm, stackedUprightBaseline, stackedVerticalGlyphText,
   type DrawingMlInputRun, type DrawingMlTextRect, type StackedGlyph, type StackedParagraph,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { excelShapeSpacing } from './shape-office-line.js';
@@ -14,7 +14,7 @@ export interface StackedEquation {
 }
 
 type Style = { equation?: StackedEquation; font: string; px: number; face?: string; color: string; spacing: number; bold: boolean; italic: boolean };
-type Glyph = StackedGlyph<Style> & { cell: number; ascent: number; descent: number; nominal?: true };
+type Glyph = StackedGlyph<Style> & { cell: number; ascent: number; descent: number };
 
 /**
  * ECMA-376 §20.1.10.83: letters stacked top-to-bottom; Rtl reverses columns.
@@ -22,9 +22,11 @@ type Glyph = StackedGlyph<Style> & { cell: number; ascent: number; descent: numb
  * Issue #1668 Excel controls measured unequal Arial 24 pt baseline gaps
  * 26.16, 25.92, 22.08, 20.88, 26.16 pt, and Yu Gothic 24 pt gaps
  * 33.84, 34.08, 32.88, 34.08, 30.96, 33.12 pt. The shared 7/6 face-cell
- * factor comes from PowerPoint observations; the face box always comes from
- * font tables (see core stacked-faces.ts). This is not an Excel fidelity claim.
- * Glyph metrics, vertical forms and shaping follow the available font.
+ * factor comes from PowerPoint observations; the face box is the Canvas font
+ * box of the face that paints the run (core stacked-faces.ts). This is not an
+ * Excel fidelity claim. Glyph metrics, vertical forms and shaping follow the
+ * painting face: a sideways character stands as its vertical presentation
+ * form only where that face draws the form, and otherwise turns.
  * Excel's PDF clips at the worksheet print region, not at each shape: keep
  * overflow for the caller's worksheet/viewport clip (no added body clip).
  * OMML uses an atomic upright box from the existing equation renderer; its
@@ -41,19 +43,20 @@ export function drawShapeStackedText(
   equation: (run: Extract<ShapeTextRun, { type: 'math' }>, precedingSizePt: number) => StackedEquation | undefined,
 ): void {
   const measure = (text: string, style: Style): Glyph[] => {
+    const box = stackedFaceBox(ctx, style.font);
     ctx.font = style.font;
-    const box = stackedFaceBox(style.face ?? '', style.bold, style.italic);
-    const probe = box ? undefined : ctx.measureText('M');
-    // Unknown faces use the drawing engine's box; one em is the portable
-    // fallback when that engine does not expose font-box metrics.
-    const ascent = box ? box.ascent * style.px : probe?.fontBoundingBoxAscent ?? style.px;
-    const descent = box ? box.descent * style.px : probe?.fontBoundingBoxDescent ?? 0;
+    // One em is the portable fallback when the engine does not expose
+    // font-box metrics.
+    const ascent = box ? box.ascent * style.px : style.px;
+    const descent = box ? box.descent * style.px : 0;
     const cell = STACKED_CELL_FACTOR * (ascent + descent);
-    const face = { family: style.face ?? '', bold: style.bold, italic: style.italic };
+    const face = {
+      drawsVerticalForm: (form: string, original: string) => stackedFontDrawsVerticalForm(ctx, style.font, form, original),
+    };
     return stackedClusters(text, face, {
       upright: cell, verticalGlyph: style.px, rotated: (ch) => ctx.measureText(ch).width,
-    }).map(({ text: ch, kind, advance, nominal }) => ({ text: ch, style, kind, advance: advance + style.spacing,
-      thickness: cell, space: ch === ' ', cell, ascent, descent, ...(nominal ? { nominal } : {}) }));
+    }).map(({ text: ch, kind, advance }) => ({ text: ch, style, kind, advance: advance + style.spacing,
+      thickness: cell, space: ch === ' ', cell, ascent, descent }));
   };
   const sameStyle = (a: Style, b: Style) => !a.equation && !b.equation && a.font === b.font && a.color === b.color && a.spacing === b.spacing;
   const paragraphs: StackedParagraph<Style>[] = body.paragraphs.map((para) => {

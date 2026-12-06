@@ -80,7 +80,7 @@ describe('custom slicer styles', () => {
 
 describe('slicer text and font sources', () => {
   it('paints an authored slicer face with the substitute a font source loaded for it', async () => {
-    const { bindXlsxOfficeFontRoutes } = await import('./renderer.js');
+    const { bindXlsxCanvasFonts } = await import('./renderer.js');
     const fonts: string[] = [];
     const state: Record<string, unknown> = { font: '10px sans-serif', canvas: { width: 400, height: 300 } };
     const ctx = new Proxy(state, {
@@ -94,7 +94,7 @@ describe('slicer text and font sources', () => {
     }) as unknown as CanvasRenderingContext2D;
     const custom = { fontFamily: 'Custom UI', fontSize: 11 };
     const style = { whole: {}, header: custom, selectedItemWithData: custom, unselectedItemWithData: custom } as SlicerStyle;
-    bindXlsxOfficeFontRoutes(ctx, { rows: [] } as never, undefined, {
+    bindXlsxCanvasFonts(ctx, { rows: [] } as never, undefined, {
       substitutions: new Map([['custom ui', { family: 'Served UI' }]]),
       regularAliases: new Map(),
       families: new Map([['served ui', 'ooxml-font-source-1-0']]),
@@ -108,7 +108,7 @@ describe('slicer text and font sources', () => {
     // with that font's own records (family 1, Roman: serif); no UI face is named.
     fonts.length = 0;
     const workbookDefault = { rows: [], defaultFontFamily: 'Workbook Face', defaultFontFamilyClass: 1 } as never;
-    bindXlsxOfficeFontRoutes(ctx, workbookDefault, undefined, {
+    bindXlsxCanvasFonts(ctx, workbookDefault, undefined, {
       substitutions: new Map(), regularAliases: new Map(), families: new Map([['workbook face', 'ooxml-font-source-1-1']]),
     });
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
@@ -118,7 +118,7 @@ describe('slicer text and font sources', () => {
 
     // A workbook whose default font names no face keeps the generic chain.
     fonts.length = 0;
-    bindXlsxOfficeFontRoutes(ctx, { rows: [] } as never, undefined, undefined);
+    bindXlsxCanvasFonts(ctx, { rows: [] } as never, undefined, undefined);
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
     for (const font of fonts) expect(font).toMatch(/px "Noto Sans", sans-serif/u);
   });

@@ -1179,7 +1179,6 @@ export function performFlush(
       && segment.bold === first.bold && segment.italic === first.italic
       && segment.fontSize === first.fontSize
       && segment.resolvedDesignDescentRatio === first.resolvedDesignDescentRatio
-      && segment.referenceFontVerticalMetric === first.referenceFontVerticalMetric
       && segment.resolvedResourceVerticalMetric === first.resolvedResourceVerticalMetric;
   }
   const linePositionReferencePt = breakerState.positionReferencePt ?? 0;
@@ -1264,7 +1263,7 @@ export function performFlush(
     && !firstPositioned?.verticalRun && !firstPositioned?.tateChuYoko
     && firstPositioned?.verticalFrameRun !== 'upright'
     && firstPositioned?.resolvedDesignDescentRatio != null
-    && (firstPositioned.referenceFontVerticalMetric || firstPositioned.resolvedResourceVerticalMetric)
+    && firstPositioned.resolvedResourceVerticalMetric
       ? {
           normalSinglePx: Math.max(
             asc + desc - Math.abs(linePositionReferencePt * scale),
@@ -1850,7 +1849,7 @@ function rubyKeepsDesignBox(s: LayoutTextSeg): boolean {
  * is centred on: its admitted design box, else its measured box. */
 function verticalDesignBoxPerEm(operationState: PassOperationState, s: LayoutTextSeg): number {
   const emPx = operationState.effectiveFontPx(s);
-  if ((s.resolvedResourceVerticalMetric || s.referenceFontVerticalMetric)
+  if (s.resolvedResourceVerticalMetric
     && s.resolvedDesignAscentRatio != null && s.resolvedDesignDescentRatio != null
     && rubyKeepsDesignBox(s)) {
     return s.resolvedDesignAscentRatio + s.resolvedDesignDescentRatio;
@@ -2646,7 +2645,7 @@ export function performTextSegmentBox(
   // hpsRaise is outside that measured class and keeps measured sides.
   const designOwnsSides =
     rubyKeepsDesignBox(s) &&
-    (s.resolvedResourceVerticalMetric || s.referenceFontVerticalMetric) &&
+    s.resolvedResourceVerticalMetric &&
     // A quarter-turned frame's positioned run keeps its design box and moves
     // it (WORD_VERTICAL_LINE_CENTRED_BOX).
     ((s.position ?? 0) === 0 || s.verticalFrameRun === 'rotated') &&
@@ -2661,7 +2660,7 @@ export function performTextSegmentBox(
   const verticalLineRun = s.verticalRun === true || s.tateChuYoko === true
     || s.verticalFrameRun === 'upright';
   const verticalDesignBox = verticalLineRun
-    && (s.resolvedResourceVerticalMetric || s.referenceFontVerticalMetric)
+    && s.resolvedResourceVerticalMetric
     && s.resolvedDesignAscentRatio != null && s.resolvedDesignDescentRatio != null
     && rubyKeepsDesignBox(s)
     ? (s.resolvedDesignAscentRatio + s.resolvedDesignDescentRatio) * metricEmPx

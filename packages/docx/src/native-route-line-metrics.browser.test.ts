@@ -10,7 +10,7 @@ type Api = typeof import('./native-route-line-metrics') & typeof import('./layou
 // An authored family that no host installs. Its native list is the face's
 // name followed by the sans fallback tail; the face that paints is whichever
 // tail family the host has first. The assertions below are conditional on
-// that face being Arial, whose catalogued hhea line the CSS normal line of
+// that face being Arial, whose hhea line the CSS normal line of
 // Chromium on macOS reproduces; other hosts skip the numeric checks.
 const ABSENT = 'Ooxml Absent Sans 1843';
 
@@ -78,7 +78,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
           };
         });
       });
-      api.unloadOfficeFontFallbacks(prepared.faces);
+      api.releaseFontFaces(prepared.faces);
       return { primary: line?.primaryFamily ?? null, admitted: Object.keys(admitted).length, values };
     }, ABSENT);
     if (result.primary !== 'Arial' || result.admitted !== 1) test.skip();

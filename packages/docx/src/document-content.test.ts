@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { docxRenderedTextUsages } from './document-content.js';
 import { docxFontDemandCandidates } from './font-demand-plan.js';
-import { docxOfficeFontFallbackRequests } from './font-plan.js';
+import { docxFontPresenceFamilies } from './font-plan.js';
 import type { InternalFieldRun } from './parser-model.js';
 import type { DocxDocumentModel } from './types.js';
 
@@ -96,8 +96,7 @@ describe('docx rendered text inventory', () => {
       __inlineObjectFontFacts: { fontSize: 30, fontFamily: 'Courier New', bold: true } });
     expect([...docxRenderedTextUsages(doc, 'font-demand')]
       .flatMap((usage) => usage.fontFamilies)).toContain('Courier New');
-    expect(docxOfficeFontFallbackRequests(doc, {}))
-      .toContainEqual({ family: 'Courier New', weight: 700, style: 'normal', format: 'docx' });
+    expect(docxFontPresenceFamilies(doc, {})).toContain('Courier New');
   });
 
   it.each(['rtl', 'cs'] as const)('collects the independent CS tuple of a compatibility %s run', (flag) => {
@@ -114,13 +113,10 @@ describe('docx rendered text inventory', () => {
     expect(docxFontPreloadNames(shapeDoc)).toContain('Cambria');
     expect(docxFontPreloadNames(shapeDoc)).toEqual(docxFontPreloadNames(bodyDoc));
     for (const options of [{}, { fontDemand: true }]) {
-      const requests = docxOfficeFontFallbackRequests(shapeDoc, options);
-      expect(requests.filter((request) => request.family === 'Cambria')).toEqual([
-        { family: 'Cambria', weight: 400, style: 'normal', format: 'docx' },
-        { family: 'Cambria', presenceOnly: true },
-      ]);
-      expect(requests).toContainEqual({ family: 'Arial', weight: 700, style: 'italic', format: 'docx' });
-      expect(requests).toEqual(docxOfficeFontFallbackRequests(bodyDoc, options));
+      const families = docxFontPresenceFamilies(shapeDoc, options);
+      expect(families.filter((family) => family === 'Cambria')).toEqual(['Cambria']);
+      expect(families).toContain('Arial');
+      expect(families).toEqual(docxFontPresenceFamilies(bodyDoc, options));
     }
   });
 
@@ -142,8 +138,8 @@ describe('docx rendered text inventory', () => {
 
     expect(docxFontPreloadNames(shapeDoc)).toEqual(docxFontPreloadNames(bodyDoc));
     for (const options of [{}, { fontDemand: true }]) {
-      expect(docxOfficeFontFallbackRequests(shapeDoc, options))
-        .toEqual(docxOfficeFontFallbackRequests(bodyDoc, options));
+      expect(docxFontPresenceFamilies(shapeDoc, options))
+        .toEqual(docxFontPresenceFamilies(bodyDoc, options));
     }
   });
 
@@ -158,9 +154,9 @@ describe('docx rendered text inventory', () => {
 
     expect(docxFontPreloadNames(doc)).not.toContain('Cambria');
     for (const options of [{}, { fontDemand: true }]) {
-      const requests = docxOfficeFontFallbackRequests(doc, options);
-      expect(requests.some((request) => request.family === 'Cambria')).toBe(false);
-      expect(requests).toContainEqual({ family: 'Arial', weight: 700, style: 'italic', format: 'docx' });
+      const families = docxFontPresenceFamilies(doc, options);
+      expect(families).not.toContain('Cambria');
+      expect(families).toContain('Arial');
     }
   });
 
@@ -188,9 +184,7 @@ describe('docx rendered text inventory', () => {
         text: 'result', fontFamilies: ['CS Face'], bold: false, italic: true,
       }),
     ]);
-    expect(docxOfficeFontFallbackRequests(doc)).toContainEqual({
-      family: 'CS Face', weight: 400, style: 'italic', format: 'docx',
-    });
+    expect(docxFontPresenceFamilies(doc)).toContain('CS Face');
   });
 
   it('inventories an ordinary text face authored only on the hAnsi axis', () => {
@@ -224,8 +218,6 @@ describe('docx rendered text inventory', () => {
         }),
         expect.objectContaining({ fontFamilies: ['CS Face'], bold: true, italic: false }),
       ]);
-    expect(docxOfficeFontFallbackRequests(doc)).toContainEqual({
-      family: 'CS Face', weight: 700, style: 'normal', format: 'docx',
-    });
+    expect(docxFontPresenceFamilies(doc)).toContain('CS Face');
   });
 });
