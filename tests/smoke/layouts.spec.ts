@@ -3,8 +3,14 @@ import { expect, test } from '@playwright/test';
 // Expected non-zero page/slide counts per sample used by the stories.
 const EXPECTED = {
   pptx: 9,   // packages/pptx/public/demo/sample-1.pptx
-  docx: 6,   // packages/docx/public/demo/sample-1.docx (see docx visual.spec.ts)
 };
+// packages/docx/public/demo/sample-1.docx sets its body in Georgia. Layout
+// follows the face the host actually draws, and a CI host without Georgia
+// draws the browser's generic serif, whose advances differ per browser
+// (Liberation Serif in Chromium, DejaVu Serif in Firefox and WebKit on Linux).
+// Word paginates the document to 6 pages; a wider host serif may push it to 7.
+// The smoke test checks that every laid-out page renders, not the host's font.
+const DOCX_PAGES = { min: 6, max: 7 };
 const DOCX_TERMINAL_TIMEOUT_MS = 25_000;
 
 type StoryId =
@@ -69,9 +75,8 @@ function captureBrowserErrors(page: import('@playwright/test').Page): string[] {
 
 async function expectDocxLoaded(
   page: import('@playwright/test').Page,
-  expectedPages: number,
   browserErrors: readonly string[],
-): Promise<void> {
+): Promise<number> {
   let status: string;
   try {
     const handle = await page.waitForFunction(
@@ -99,7 +104,11 @@ async function expectDocxLoaded(
   const diagnostics = browserErrors.length > 0
     ? `\nBrowser errors:\n${browserErrors.join('\n')}`
     : '';
-  expect(status, `DOCX terminal status${diagnostics}`).toBe(`Loaded ${expectedPages} pages`);
+  expect(status, `DOCX terminal status${diagnostics}`).toMatch(/^Loaded \d+ pages$/);
+  const pages = Number(/\d+/.exec(status)![0]);
+  expect(pages).toBeGreaterThanOrEqual(DOCX_PAGES.min);
+  expect(pages).toBeLessThanOrEqual(DOCX_PAGES.max);
+  return pages;
 }
 
 async function openStory(page: import('@playwright/test').Page, id: StoryId): Promise<void> {
@@ -193,9 +202,9 @@ test.describe('Layouts smoke — docx', () => {
   test('ScrollView renders every page', async ({ page }) => {
     const browserErrors = captureBrowserErrors(page);
     await openStory(page, 'docxviewer-examples--scroll-view');
-    await expectDocxLoaded(page, EXPECTED.docx, browserErrors);
+    const pages = await expectDocxLoaded(page, browserErrors);
     const count = await page.locator('canvas').count();
-    expect(count).toBe(EXPECTED.docx);
+    expect(count).toBe(pages);
     // first page must have ink; majority of pages must render non-blank.
     expect(await canvasHasInk(page, 0)).toBe(true);
     expect(await countInkedCanvases(page, count)).toBeGreaterThanOrEqual(count - 1);
@@ -204,9 +213,9 @@ test.describe('Layouts smoke — docx', () => {
   test('ThumbnailGrid renders every page', async ({ page }) => {
     const browserErrors = captureBrowserErrors(page);
     await openStory(page, 'docxviewer-examples--thumbnail-grid');
-    await expectDocxLoaded(page, EXPECTED.docx, browserErrors);
+    const pages = await expectDocxLoaded(page, browserErrors);
     const count = await page.locator('canvas').count();
-    expect(count).toBe(EXPECTED.docx);
+    expect(count).toBe(pages);
     expect(await canvasHasInk(page, 0)).toBe(true);
     expect(await countInkedCanvases(page, count)).toBeGreaterThanOrEqual(count - 1);
   });
@@ -214,10 +223,10 @@ test.describe('Layouts smoke — docx', () => {
   test('MasterDetail renders thumbs + large preview', async ({ page }) => {
     const browserErrors = captureBrowserErrors(page);
     await openStory(page, 'docxviewer-examples--master-detail');
-    await expectDocxLoaded(page, EXPECTED.docx, browserErrors);
+    const pages = await expectDocxLoaded(page, browserErrors);
     const count = await page.locator('canvas').count();
     // N thumbs + 1 detail = N+1 canvases (but trailing page may be blank)
-    expect(count).toBe(EXPECTED.docx + 1);
+    expect(count).toBe(pages + 1);
     expect(await canvasHasInk(page, 0)).toBe(true);
     expect(await countInkedCanvases(page, count)).toBeGreaterThanOrEqual(count - 1);
   });
