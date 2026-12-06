@@ -20,10 +20,13 @@ This file records only XLSX-specific facts.
   treated as a cell with no (empty) value regardless of the function, and its
   number format is applied to that value (some number formats still produce
   text).
-- Conditional-formatting formulas (`expression`, etc.) are evaluated by a
-  partial evaluator (`src/formula.ts`) that takes cached values as input.
-  `TODAY()` / `NOW()` inside this evaluator refer to the current time. Full
-  evaluation is tracked in #1547.
+- Conditional-formatting formulas (`expression`, etc.) are evaluated by
+  `src/formula.ts` over cached values. Its function and coercion domain is
+  closed: every supported function follows Excel completely, and anything
+  else returns a typed `unsupported` result instead of a guessed value (the
+  rule then neither formats nor stops lower rules). `TODAY()` / `NOW()`
+  read the clock when the rule is evaluated. Wider coverage is tracked in
+  #1547.
 
 ## Directory Layout (main entries)
 

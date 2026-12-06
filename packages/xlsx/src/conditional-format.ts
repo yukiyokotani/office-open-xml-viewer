@@ -2,7 +2,7 @@ import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule,
 import { formatSectionLocales } from '@silurus/ooxml-core';
 import { dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral, decodeCfOperandResult, type CfOperandValue } from './cf-operand.js';
-import { evaluateFormula, formulaEvaluationToBool } from './formula.js';
+import { cfFormulaOutcome, evaluateFormula } from './formula.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 
@@ -496,16 +496,19 @@ export function evaluateCf(
     if (rule.type === 'expression') {
       const anchor = entry.sqref[0];
       if (!anchor) continue;
-      // A valid FALSE / 0 and an Excel error value are normal no-matches; an
-      // unsupported or invalid formula is also no match and no stop.
+      // A valid FALSE / 0 and an Excel error value are normal no-matches. A
+      // formula outside the evaluator's Stage-1 domain (#1547), an invalid
+      // formula or an undetermined result is also no match and no stop.
       const evaluation = evaluateFormula(rule.formula, {
         row, col,
         anchorRow: anchor.top, anchorCol: anchor.left,
         cellIndex: cfCtx.cellIndex,
         definedNames: cfCtx.definedNames,
         depth: 0,
+        sheetName: cfCtx.worksheet.name,
+        date1904: cfCtx.worksheet.date1904 === true,
       });
-      matched = formulaEvaluationToBool(evaluation);
+      matched = cfFormulaOutcome(evaluation) === 'match';
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
     } else if (rule.type === 'cellIs') {
       const anchor = entry.sqref[0];

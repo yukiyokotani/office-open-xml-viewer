@@ -97,12 +97,12 @@ describe('expression ingress', () => {
   });
 
   it('data-dependent limitations are decided at runtime, not statically', () => {
-    // §18.17.7.278 does not establish fractional number-digits: unsupported
-    // only when the cached cell actually holds a fraction.
-    const rule: CfRule = { type: 'expression', formula: 'ROUND(1.25,$D$1)=1.3', dxfId: 1, priority: 1, stopIfTrue: false };
+    // FLOOR's zero significance is not established: unsupported only when
+    // the cached cell actually holds 0.
+    const rule: CfRule = { type: 'expression', formula: 'FLOOR(5,$D$1)=5', dxfId: 1, priority: 1, stopIfTrue: false };
     expect(evaluate(sheet([num(1, 3, 5), num(1, 4, 1)], [{ sqref: [C1], rules: [rule] }]), 1, 3).fontColor)
       .toBe('#0000FF');
-    expect(evaluate(sheet([num(1, 3, 5), num(1, 4, 1.5)], [{ sqref: [C1], rules: [rule] }]), 1, 3).fontColor)
+    expect(evaluate(sheet([num(1, 3, 5), num(1, 4, 0)], [{ sqref: [C1], rules: [rule] }]), 1, 3).fontColor)
       .toBeUndefined();
   });
 });

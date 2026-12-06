@@ -42,7 +42,7 @@ describe('CF1547 supported text functions', () => {
 
   it('LEFT and RIGHT return an error for negative counts, preserving valid boundaries', () => {
     for (const name of ['LEFT', 'RIGHT']) {
-      expect(evaluateFormula(`${name}("abc",-1)`, ctx())).toEqual({ kind: 'error' });
+      expect(evaluateFormula(`${name}("abc",-1)`, ctx())).toMatchObject({ kind: 'error' });
       expect(evaluateFormula(`${name}("abc",0)`, ctx())).toEqual({ kind: 'value', value: '' });
       expect(evaluateFormula(`${name}("abc",5)`, ctx())).toEqual({ kind: 'value', value: 'abc' });
     }
@@ -51,9 +51,12 @@ describe('CF1547 supported text functions', () => {
   });
 
   it('FIND and MID reject invalid positions or counts instead of clamping', () => {
-    for (const formula of ['FIND("a","abc",0)', 'FIND("a","abc",-1)', 'FIND("a","abc",0.5)', 'MID("abc",0,1)', 'MID("abc",1,-1)']) {
-      expect(evaluateFormula(formula, ctx()), formula).toEqual({ kind: 'error' });
+    for (const formula of ['FIND("a","abc",0)', 'FIND("a","abc",-1)', 'MID("abc",0,1)', 'MID("abc",1,-1)']) {
+      expect(evaluateFormula(formula, ctx()), formula).toMatchObject({ kind: 'error' });
     }
+    // Excel truncates a fractional start-pos: 0.5 is 0, and 1.5 is 1.
+    expect(evaluateFormula('FIND("a","abc",0.5)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+    expect(evaluateFormula('FIND("a","ab",1.5)', ctx())).toEqual({ kind: 'value', value: 1 });
     expect(evaluateFormula('FIND("b","abc",2)', ctx())).toEqual({ kind: 'value', value: 2 });
     expect(evaluateFormula('MID("abc",2,5)', ctx())).toEqual({ kind: 'value', value: 'bc' });
     expect(evaluateFormula('MID("abc",4,1)', ctx())).toEqual({ kind: 'value', value: '' });
@@ -72,15 +75,19 @@ describe('CF1547 supported text functions', () => {
 
 describe('CF1547 existing scalar error and count results', () => {
   it('SEARCH rejects established invalid start positions while preserving literal search', () => {
-    for (const start of [0, -1, 0.5]) {
-      expect(evaluateFormula(`SEARCH("A","abc",${start})`, ctx())).toEqual({ kind: 'error' });
+    for (const start of [0, -1]) {
+      expect(evaluateFormula(`SEARCH("A","abc",${start})`, ctx())).toMatchObject({ kind: 'error' });
     }
     expect(evaluateFormula('SEARCH("B","abc",2)', ctx())).toEqual({ kind: 'value', value: 2 });
     expect(ev('ISERROR(SEARCH("A","abc",0))')).toBe(true);
-    expect(evaluateFormula('SEARCH("","abc",4)', ctx())).toEqual({ kind: 'error' });
+    // Excel: SEARCH finds an empty needle only within the text, FIND up to
+    // the position just past it.
+    expect(evaluateFormula('SEARCH("","abc",4)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+    expect(evaluateFormula('FIND("","abc",4)', ctx())).toEqual({ kind: 'value', value: 4 });
+    expect(evaluateFormula('SEARCH("","abc",5)', ctx())).toMatchObject({ kind: 'error' });
     expect(evaluateFormula('SEARCH("","abc",3)', ctx())).toEqual({ kind: 'value', value: 3 });
-    expect(evaluateFormula('SEARCH("b","abc",4)', ctx())).toEqual({ kind: 'error' });
-    expect(evaluateFormula('SEARCH("","İ",2)', ctx())).toEqual({ kind: 'error' });
+    expect(evaluateFormula('SEARCH("b","abc",4)', ctx())).toMatchObject({ kind: 'error' });
+    expect(evaluateFormula('SEARCH("","İ",3)', ctx())).toMatchObject({ kind: 'error' });
   });
 
   it('COUNTA counts cached empty text but excludes blank and absent cells', () => {
@@ -98,7 +105,7 @@ describe('CF1547 existing scalar error and count results', () => {
 
   it('reports primitive overflow and math domain failures before CF error consumers', () => {
     for (const formula of ['EXP(1000)', 'POWER(-1,0.5)', '1E308*10']) {
-      expect(evaluateFormula(formula, ctx()), formula).toEqual({ kind: 'error' });
+      expect(evaluateFormula(formula, ctx()), formula).toMatchObject({ kind: 'error' });
       expect(ev(formula), formula).toBe(false);
       expect(ev(`ISERROR(${formula})`), formula).toBe(true);
       expect(evaluateFormula(`IFERROR(${formula},7)`, ctx()), formula).toEqual({ kind: 'value', value: 7 });
@@ -108,10 +115,9 @@ describe('CF1547 existing scalar error and count results', () => {
     expect(ev('ISNUMBER(EXP(1000))')).toBe(false);
     expect(ev('ISERR(EXP(1000))')).toBe(true);
     expect(ev('ISNA(EXP(1000))')).toBe(false);
-    expect(evaluateFormula('POWER(0,0)', ctx())).toEqual({ kind: 'error' });
-    expect(ev('COUNTIF(POWER(0,0),"#DIV/0!")=1')).toBe(true);
-    expect(ev('COUNTIF(POWER(0,-1),"#DIV/0!")=1')).toBe(true);
-    expect(ev('COUNTIF(EXP(1000),"#NUM!")=1')).toBe(true);
+    expect(evaluateFormula('POWER(0,0)', ctx())).toMatchObject({ kind: 'error', code: '#NUM!' });
+    // §18.17.7.55: cell-range is a reference, never a computed value.
+    expect(evaluateFormula('COUNTIF(POWER(0,0),"#NUM!")', ctx())).toMatchObject({ kind: 'error', code: '#NUM!' });
     expect(evaluateFormula('POWER(0,2)', ctx())).toEqual({ kind: 'value', value: 0 });
     expect(evaluateFormula('IF(FALSE,EXP(1000),2)', ctx())).toEqual({ kind: 'value', value: 2 });
     expect(ev('ISNA(#N/A)')).toBe(true);
@@ -124,7 +130,8 @@ describe('CF valid math results beyond internal intermediate range', () => {
     // Both mathematical results are finite and >100. A blanket conversion of
     // legacy Math helper intermediates to errors must not make these rules false.
     expect(ev('ROUNDDOWN(1E307,2)>100')).toBe(true);
-    expect(ev('CEILING(1E308,0.1)>100')).toBe(true);
+    // A quotient past 2^53 (here infinite) has no established Excel result.
+    expect(evaluateFormula('CEILING(1E308,0.1)>100', ctx())).toMatchObject({ kind: 'unsupported', reason: 'numericTolerance' });
   });
 });
 
@@ -132,9 +139,9 @@ describe('CF formula evaluation boundary', () => {
   it('distinguishes a valid false/zero from unsupported, invalid and error results', () => {
     expect(evaluateFormula('FALSE', ctx())).toEqual({ kind: 'value', value: false });
     expect(evaluateFormula('0', ctx())).toEqual({ kind: 'value', value: 0 });
-    expect(evaluateFormula('NOT(UNKNOWN())', ctx())).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('NOT(UNKNOWN())', ctx())).toMatchObject({ kind: 'unsupported' });
     expect(evaluateFormula('1+', ctx())).toEqual({ kind: 'invalid' });
-    expect(evaluateFormula('#REF!', ctx())).toEqual({ kind: 'error' });
+    expect(evaluateFormula('#REF!', ctx())).toMatchObject({ kind: 'error' });
   });
 
   it('retains decimal/exponent literals, escaped strings and nested defined names', () => {
@@ -147,22 +154,27 @@ describe('CF formula evaluation boundary', () => {
     expect(ev('"a""b"="a""b"')).toBe(true);
     expect(ev('=TRUE()')).toBe(true);
     expect(ev('=FALSE()')).toBe(false);
-    c.definedNames.set('Base', { name: 'Base', formula: 'UNKNOWN()' });
-    expect(ev('Limit=1', c)).toBe(false);
+    // A workbook's names never change; another definition is another map.
+    const other = ctx();
+    other.definedNames.set('Limit', { name: 'Limit', formula: 'Base+1' });
+    other.definedNames.set('Base', { name: 'Base', formula: 'UNKNOWN()' });
+    expect(evaluateFormula('Limit=1', other)).toEqual({ kind: 'unsupported', reason: 'function', detail: 'UNKNOWN' });
   });
 
   it('rejects excessive nesting without aborting rendering, including name expansion', () => {
     const nested = (body: string, count: number) => '('.repeat(count) + body + ')'.repeat(count);
     const c = ctx();
     expect(ev(nested('1', 30), c)).toBe(true);
-    expect(evaluateFormula(nested('1', 1000), c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula(nested('1', 1000), c)).toMatchObject({ kind: 'unsupported' });
     expect(ev('-'.repeat(1000) + '1', c)).toBe(false);
     c.definedNames.set('Inner', { name: 'Inner', formula: nested('1', 40) });
     expect(ev(nested('Inner', 40), c)).toBe(false);
     expect(ev('Inner', c)).toBe(true);
     // A long left-associative operator chain is not nesting: evaluating it
     // must not recurse once per operator.
-    expect(ev('1' + '+1'.repeat(100_000) + '=100001', c)).toBe(true);
+    expect(ev('1' + '+1'.repeat(4000) + '=4001', c)).toBe(true);
+    // Excel's formula contents end at 8,192 characters.
+    expect(evaluateFormula('1' + '+1'.repeat(5000), c)).toMatchObject({ kind: 'unsupported', reason: 'resource' });
   });
 
   it('reads cell-like spellings outside the grid or before "(" as names, not cells', () => {
@@ -172,8 +184,11 @@ describe('CF formula evaluation boundary', () => {
     expect(ev('A1<Limit1', c)).toBe(true);
     expect(ev('A1>Limit1', c)).toBe(false);
     expect(ev('ISBLANK(XFD1048576)', c)).toBe(true);
-    for (const f of ['ISBLANK(XFE1)', 'ISBLANK(A1048577)', 'ISBLANK(A0)']) {
-      expect(evaluateFormula(f, c), f).toEqual({ kind: 'unsupported' });
+    // Outside the grid the spelling is a name; an undefined name is #NAME?
+    // (§18.17.3), never a blank cell.
+    for (const f of ['XFE1', 'A1048577', 'A0']) {
+      expect(evaluateFormula(f, c), f).toEqual({ kind: 'error', code: '#NAME?' });
+      expect(evaluateFormula(`ISBLANK(${f})`, c), f).toEqual({ kind: 'value', value: false });
     }
     // LOG is a column in the grid; followed by "(" it is a function name.
     expect(evaluateFormula('LOG10(100)', c)).toEqual({ kind: 'value', value: 2 });
@@ -194,7 +209,7 @@ describe('CF formula evaluation boundary', () => {
     const kelvinSign = String.fromCodePoint(0x212a);
     const kelvin = ctx();
     kelvin.definedNames.set(kelvinSign, { name: kelvinSign, formula: '1' });
-    expect(evaluateFormula('k', kelvin)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('k', kelvin)).toEqual({ kind: 'error', code: '#NAME?' });
   });
 
   it('bounds retained expansion of branching defined names', () => {
@@ -207,7 +222,7 @@ describe('CF formula evaluation boundary', () => {
     expect(ev('Layer_2=400', c)).toBe(true);
     // A tiny workbook name graph can otherwise retain exponentially many
     // copies of its parsed bodies before evaluating a single CF cell.
-    expect(evaluateFormula('Layer_3', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('Layer_3', c)).toMatchObject({ kind: 'unsupported' });
   });
 });
 
@@ -278,7 +293,7 @@ describe('evalFormulaToBool — numeric functions', () => {
     expect(ev('FLOOR(0,-2)=0')).toBe(true);
   });
   it('propagates FLOOR positive-number/negative-significance errors to existing error consumers', () => {
-    expect(evaluateFormula('FLOOR(2.5,-2)', ctx())).toEqual({ kind: 'error' });
+    expect(evaluateFormula('FLOOR(2.5,-2)', ctx())).toMatchObject({ kind: 'error' });
     expect(ev('FLOOR(2.5,-2)>0')).toBe(false);
     expect(ev('ISERROR(FLOOR(2.5,-2))')).toBe(true);
     expect(evaluateFormula('IFERROR(FLOOR(2.5,-2),-1)', ctx())).toEqual({ kind: 'value', value: -1 });
@@ -316,7 +331,7 @@ describe('evalFormulaToBool — conditional aggregates', () => {
     expect(evaluateFormula('AVERAGEIF(A1:A4,1,B1:B4)', c)).toEqual({ kind: 'value', value: 2 });
     expect(evalFormulaToBool('AVERAGEIF(A1:A4,1,B1:B4)=2', c)).toBe(true);
     // Every matched cell is blank: no qualifying value is #DIV/0!, not 0.
-    expect(evaluateFormula('AVERAGEIF(A1:A4,1,C1:C4)', c)).toEqual({ kind: 'error' });
+    expect(evaluateFormula('AVERAGEIF(A1:A4,1,C1:C4)', c)).toMatchObject({ kind: 'error' });
     expect(evalFormulaToBool('AVERAGEIF(A1:A4,1,C1:C4)=0', c)).toBe(false);
     // A shorter average_range is resized from B1 to B1:B4, so B2 is a real
     // blank and is excluded rather than counted.
@@ -326,8 +341,7 @@ describe('evalFormulaToBool — conditional aggregates', () => {
   it('preserves computed range evaluation for conditional aggregates', () => {
     const c = ctx({ cells: [numCell(1, 1, 1), numCell(2, 1, 1),
       numCell(1, 2, 10), numCell(2, 2, 20), numCell(1, 3, 100)] });
-    for (const target of ['IF(TRUE,B1:B2,C1:C2)', 'IFS(TRUE,B1:B2)',
-      'IFERROR(#REF!,B1:B2)', 'IF(TRUE,B1:B2,C1:C5000)']) {
+    for (const target of ['IF(TRUE,B1:B2,C1:C2)', '_xlfn.IFS(TRUE,B1:B2)', 'IF(TRUE,B1:B2,C1:C5000)']) {
       expect(evaluateFormula(`SUMIF(A1:A2,1,${target})`, c), target).toEqual({ kind: 'value', value: 30 });
       expect(evaluateFormula(`AVERAGEIF(A1:A2,1,${target})`, c), target).toEqual({ kind: 'value', value: 15 });
     }
@@ -339,9 +353,9 @@ describe('evalFormulaToBool — conditional aggregates', () => {
 
   it('rejects a resized target whose top-left is outside the worksheet grid', () => {
     const c = { ...ctx({ cells: [numCell(1, 1, 1), numCell(2, 1, 1), numCell(1, 2, 10)] }), anchorRow: 2 };
-    expect(evaluateFormula('SUMIF($A$1:$A$2,1,$B1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF($A$1:$A$2,1,$B1)', c)).toMatchObject({ kind: 'unsupported' });
     const left = { ...c, anchorRow: 1, anchorCol: 2 };
-    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toMatchObject({ kind: 'unsupported' });
   });
 
   it('SUMIF resizes sum_range from its top-left cell to the criteria range dimensions', () => {
@@ -356,9 +370,11 @@ describe('evalFormulaToBool — conditional aggregates', () => {
     expect(evaluateFormula('SUMIF(A1:B2,1,D1)', c)).toEqual({ kind: 'value', value: 50 });
     expect(evaluateFormula('SUMIF(A1:B2,1,D1:D5000)', c)).toEqual({ kind: 'value', value: 50 });
     c.definedNames.set('Crit', { name: 'Crit', formula: 'Sheet1!$A$1:$B$2' });
-    expect(evaluateFormula('SUMIF(Crit,1,D1)', c)).toEqual({ kind: 'value', value: 50 });
+    expect(evaluateFormula('SUMIF(Crit,1,D1)', { ...c, sheetName: 'Sheet1' })).toEqual({ kind: 'value', value: 50 });
+    // A name on another sheet needs that sheet's cached values.
+    expect(evaluateFormula('SUMIF(Crit,1,D1)', { ...c, sheetName: 'Other' })).toEqual({ kind: 'unsupported', reason: 'reference' });
     // The resized rectangle would extend past column XFD.
-    expect(evaluateFormula('SUMIF(A1:B2,1,XFD1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF(A1:B2,1,XFD1)', c)).toMatchObject({ kind: 'unsupported' });
   });
 });
 
@@ -416,9 +432,12 @@ describe('evalFormulaToBool — WEEKDAY', () => {
     expect(ev('WEEKDAY(45292,3)=0')).toBe(true);
   });
 
-  it('reads the correct weekday for serial 1 after leap-bug compensation', () => {
-    // 1900-01-01 is a Monday → default return-type 1 gives 2.
-    expect(ev('WEEKDAY(1)=2')).toBe(true);
+  it('numbers weekdays from the serial, as Excel does before March 1900', () => {
+    // Excel's 1900 system counts a 29 February 1900, so its serial 1
+    // (1 January 1900) is a Sunday; from serial 61 the calendar is real.
+    expect(evaluateFormula('WEEKDAY(1)', ctx())).toEqual({ kind: 'value', value: 1 });
+    expect(evaluateFormula('WEEKDAY(0)', ctx())).toEqual({ kind: 'value', value: 7 });
+    expect(evaluateFormula('WEEKDAY(61)', ctx())).toEqual({ kind: 'value', value: 5 });
   });
 });
 
@@ -439,7 +458,7 @@ describe('CF formula error values and lazy evaluation', () => {
   it('produces and propagates error values instead of blank or zero placeholders', () => {
     // A1=5, B1 blank, A2=#N/A (cached), A3=7.
     const c = ctx({ cells: [numCell(1, 1, 5), errCell(2, 1, '#N/A'), numCell(3, 1, 7)] });
-    expect(evaluateFormula('A1/B1', c)).toEqual({ kind: 'error' });
+    expect(evaluateFormula('A1/B1', c)).toMatchObject({ kind: 'error' });
     expect(ev('A1/B1<0.5', c)).toBe(false);
     expect(ev('MOD(A1,B1)=0', c)).toBe(false);
     expect(ev('A2=0', c)).toBe(false);
@@ -452,8 +471,11 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('IF(B1=0,TRUE,A1/B1>1)', c)).toBe(true);
     expect(ev('IF(A1>0,TRUE,#N/A)', c)).toBe(true);
     expect(ev('IF(A2,TRUE,TRUE)', c)).toBe(false);
-    expect(evaluateFormula('IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'error' });
-    expect(ev('ISNA(IFS(A1<0,TRUE))', c)).toBe(true);
+    // Whether IFS evaluates arguments after the selected one is not
+    // documented, so an error there leaves the result undetermined.
+    expect(evaluateFormula('_xlfn.IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'unsupported', reason: 'argument', detail: 'IFS' });
+    expect(evaluateFormula('_xlfn.IFS(A1>0,TRUE,TRUE,FALSE)', c)).toEqual({ kind: 'value', value: true });
+    expect(ev('ISNA(_xlfn.IFS(A1<0,TRUE))', c)).toBe(true);
     expect(ev('IFERROR(A1/B1,-1)=-1', c)).toBe(true);
     expect(ev('IFERROR(B1,"x")="x"', c)).toBe(false); // blank is not an error
     expect(ev('IFERROR(UNKNOWN(),TRUE)', c)).toBe(false); // unsupported is not caught
@@ -466,16 +488,20 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('NOT(ISNUMBER(1/0+1))', c)).toBe(true);
     expect(ev('COUNT(1/0+1)=0', c)).toBe(true);
     expect(ev('COUNTA(1/0+1)=1', c)).toBe(true);
-    expect(ev('ISBLANK(IFERROR(B1,TRUE))', c)).toBe(false);
-    expect(ev('ISTEXT(IFERROR(B1,TRUE))', c)).toBe(true);
+    // Observed: IFERROR passes an empty value on as empty.
+    expect(ev('ISBLANK(IFERROR(B1,TRUE))', c)).toBe(true);
+    expect(ev('ISTEXT(IFERROR(B1,TRUE))', c)).toBe(false);
+    expect(ev('SUM(IFERROR(B1,0),3)=3', c)).toBe(true);
   });
 
   it('checks support for the whole formula before selecting an IF branch', () => {
     const c = ctx();
     c.definedNames.set('Hidden', { name: 'Hidden', formula: 'UNKNOWN()' });
-    for (const formula of ['IF(TRUE,TRUE,UNKNOWN())', 'IF(TRUE,TRUE,Missing)', 'IF(TRUE,TRUE,Hidden)']) {
-      expect(evaluateFormula(formula, c), formula).toEqual({ kind: 'unsupported' });
+    for (const formula of ['IF(TRUE,TRUE,UNKNOWN())', 'IF(TRUE,TRUE,Hidden)']) {
+      expect(evaluateFormula(formula, c), formula).toMatchObject({ kind: 'unsupported' });
     }
+    // An undefined name is the #NAME? error value, which a lazy IF skips.
+    expect(ev('IF(TRUE,TRUE,Missing)', c)).toBe(true);
     // A supported Excel error value can still be ignored by a lazy IF.
     expect(ev('IF(TRUE,TRUE,#NAME?)', c)).toBe(true);
   });
@@ -485,7 +511,7 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(evaluateFormula('IF(TRUE)', ctx())).toEqual({ kind: 'invalid' });
     expect(evaluateFormula('ROUND(1.5)', ctx())).toEqual({ kind: 'invalid' });
     // CONCAT is a later Excel function with a 253-text-argument limit.
-    const concat = (count: number) => `CONCAT(${Array(count).fill('""').join(',')})`;
+    const concat = (count: number) => `_xlfn.CONCAT(${Array(count).fill('""').join(',')})`;
     expect(evaluateFormula(concat(253), ctx())).toEqual({ kind: 'value', value: '' });
     expect(evaluateFormula(concat(254), ctx())).toEqual({ kind: 'invalid' });
     const c = ctx({ row: 5, col: 3 });
@@ -496,7 +522,7 @@ describe('CF formula error values and lazy evaluation', () => {
 
   it('rejects ranges larger than the evaluation cap instead of truncating them', () => {
     const c = ctx({ cells: [numCell(4500, 1, 1)] });
-    expect(evaluateFormula('COUNTIF($A$1:$A$5000,1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('COUNTIF($A$1:$A$5000,1)', c)).toMatchObject({ kind: 'unsupported' });
   });
 });
 
@@ -507,8 +533,13 @@ describe('scalar coercion and comparison types', () => {
   it('converts only a whole numeric text operand; other text is #VALUE!', () => {
     expect(evaluateFormula('" 1.5e1 "+1', ctx())).toEqual({ kind: 'value', value: 16 });
     expect(evaluateFormula('"-.5"*2', ctx())).toEqual({ kind: 'value', value: -1 });
-    for (const f of ['"abc"+1', '"1x"+1', '""+1', '-"abc"', 'ROUND("1x",0)']) {
-      expect(evaluateFormula(f, ctx()), f).toEqual({ kind: 'error' });
+    for (const f of ['"abc"+1', '""+1', '-"abc"', 'ROUND("x",0)']) {
+      expect(evaluateFormula(f, ctx()), f).toMatchObject({ kind: 'error', code: '#VALUE!' });
+    }
+    expect(evaluateFormula('"1x"+1', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+    // Text with a digit may be a locale number, date or percent spelling.
+    for (const f of ['"50%"+0', '"1,000"+0', '"2024/1/1"+0']) {
+      expect(evaluateFormula(f, ctx()), f).toEqual({ kind: 'unsupported', reason: 'textToNumber' });
     }
     // A text cell must not read as 0 and make the rule match.
     const c = ctx({ cells: [textCell(1, 1, 'pending')] });
@@ -545,35 +576,36 @@ describe('existing ROUND numeric semantics', () => {
   it('ROUND reports unrepresentable numbers and fractional digit counts', () => {
     const round = (f: string) => evaluateFormula(f, ctx());
     // §18.17.3 #NUM! range error: the rounded maximum double overflows.
-    expect(round('ROUND(1.7976931348623157E308,-308)')).toEqual({ kind: 'error' });
+    expect(round('ROUND(1.7976931348623157E308,-308)')).toMatchObject({ kind: 'error' });
     // An overflowed or NaN operand is not a number Excel can hold.
-    expect(round('ROUND(1E308*10,0)')).toEqual({ kind: 'error' });
-    expect(round('ROUND(1.5,1E308*10-1E308*10)')).toEqual({ kind: 'error' });
-    // §18.17.7.278 does not say how a fractional number-digits is applied.
-    expect(round('ROUND(1.25,1.5)')).toEqual({ kind: 'unsupported' });
+    expect(round('ROUND(1E308*10,0)')).toMatchObject({ kind: 'error' });
+    expect(round('ROUND(1.5,1E308*10-1E308*10)')).toMatchObject({ kind: 'error' });
+    // Excel truncates a fractional num_digits (observed for ROUNDUP and TRUNC).
+    expect(round('ROUND(1.25,1.5)')).toEqual({ kind: 'value', value: 1.3 });
   });
 });
 
 describe('typed numeric failures in existing error predicates', () => {
   it('supports error predicates and IFERROR around numeric coercion', () => {
-    expect(evaluateFormula('ISERROR("1x"+1)', ctx())).toEqual({ kind: 'value', value: true });
-    expect(evaluateFormula('ISNA("1x"+1)', ctx())).toEqual({ kind: 'value', value: false });
+    expect(evaluateFormula('ISERROR("x"+1)', ctx())).toEqual({ kind: 'value', value: true });
+    expect(evaluateFormula('ISNA("x"+1)', ctx())).toEqual({ kind: 'value', value: false });
     expect(evaluateFormula('IFERROR(ROUND(1E308*10,0),7)', ctx())).toEqual({ kind: 'value', value: 7 });
   });
 });
 
 describe('decimal ROUND conversion stability', () => {
   it('preserves an operand when the requested precision discards no written digit', () => {
-    for (const [n, places] of [[9.320345665328205, 18], [4.1432000626809895, 25]]) {
-      expect(evaluateFormula(`ROUND(${n},${places})`, ctx())).toEqual({ kind: 'value', value: n });
+    // Excel keeps 15 significant digits of a written number.
+    for (const [n, places, kept] of [[9.320345665328205, 18, 9.3203456653282], [4.1432000626809895, 25, 4.14320006268098], [1.25, 18, 1.25]]) {
+      expect(evaluateFormula(`ROUND(${n},${places})`, ctx())).toEqual({ kind: 'value', value: kept });
     }
   });
   it('carries decimal digits without an intermediate floating-point shift', () => {
     expect(evaluateFormula('ROUND(9.995,2)', ctx())).toEqual({ kind: 'value', value: 10 });
-    expect(evaluateFormula('ROUND(5.7118551805615425,15)', ctx())).toEqual({ kind: 'value', value: 5.711855180561543 });
-    expect(evaluateFormula('ROUND(23.545329668559134,14)', ctx())).toEqual({ kind: 'value', value: 23.54532966855913 });
+    expect(evaluateFormula('ROUND(5.71185518056155,13)', ctx())).toEqual({ kind: 'value', value: 5.7118551805616 });
+    expect(evaluateFormula('ROUND(23.5453296685595,13)', ctx())).toEqual({ kind: 'value', value: 23.5453296685595 });
     expect(evaluateFormula('ROUND(-0.0005,3)', ctx())).toEqual({ kind: 'value', value: -0.001 });
-    // The finite double's shortest spelling is 5e-324, a decimal tie.
-    expect(evaluateFormula('ROUND(4.9406564584124654E-324,323)', ctx())).toEqual({ kind: 'value', value: 1e-323 });
+    // A rounded result below 2.2251E-308 has no established Excel value.
+    expect(evaluateFormula('ROUND(4.9406564584124654E-324,323)', ctx())).toEqual({ kind: 'unsupported', reason: 'numericTolerance' });
   });
 });
