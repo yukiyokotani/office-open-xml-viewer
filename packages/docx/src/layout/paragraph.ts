@@ -6589,7 +6589,11 @@ export function acquireShapeTextBoxLayout(
       // Inside a turned host (a rotated text box or cell), or turned itself
       // by its shape rotation, a horizontal box's lines are turned: its ruby
       // guide stays as it was (WORD_RUBY_ALIGN_PLACEMENT is unmeasured there).
-      ...(!verticalMode && (options.environment.horizontalLineFlow !== true
+      ...(!verticalMode && (options.environment.nonHorizontalContainerFlow === true
+        || options.environment.verticalFrameLines !== undefined
+        || options.environment.verticalCJK === true
+        || (options.environment.pageWritingMode !== undefined
+          && options.environment.pageWritingMode !== 'horizontal-tb')
         || (!shape.textUpright && (shape.rotation ?? 0) % 360 !== 0)
         || (stackedWordArt && shape.flipV))
         ? { withinRotatedFrame: true } : {}),
