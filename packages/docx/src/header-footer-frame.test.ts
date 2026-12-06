@@ -1504,6 +1504,25 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  // A blank cell beside visible content is no content that the header rows
+  // crowd out: an 80pt header row of two labels repeats above a cantSplit
+  // row holding "V" beside an empty rotated cell, or a cell of spaces, with
+  // a 21pt top margin (its empty box would start past the band end).
+  it.each([
+    ['an empty rotated cell', { ...cell(''), marginTop: 21, textDirection: 'tbRl' }],
+    ['a cell of spaces', { ...cell('   '), marginTop: 21 }],
+  ] as const)('repeats the header row above a row with %s', (_name, blank) => {
+    const header = {
+      ...row('', false, true), rowHeight: 80, rowHeightRule: 'exact',
+      cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
+    };
+    const data = { ...row('', true), cells: [{ ...cell('V'), widthPt: 40 }, { ...blank, widthPt: 40 }] };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
+      expect(paintedTexts(pages)).toEqual(['Code,Qty', 'Code,Qty,V', 'P']);
+    }
+  });
+
   // A nested table whose own 95pt header row and 6pt top margin leave the
   // nested band no room: its header row is left out the same way.
   it('leaves out the repeated header row of a nested table that crowds out its content', () => {

@@ -2704,11 +2704,20 @@ function sourceRowPastClip(result: TableFragmentResult): boolean {
     && firstSourceRow.flowBounds.yPt + EPSILON_PT >= clip.yPt + clip.heightPt;
 }
 
+/** Whether a line paints something: a placement other than text and tabs,
+ * or text that is not only white space. A blank line, such as the empty
+ * paragraph of an empty cell, is no content to keep header rows from. */
+function lineHasInk(line: ParagraphLayout['lines'][number]): boolean {
+  return line.placements.some((placement) => placement.kind === 'text'
+    ? placement.text.trim().length > 0
+    : placement.kind !== 'tab');
+}
+
 /** Where the first content of the first source row of a table (below its
  * repeated header rows) starts against the clip end: `past` when some cell
  * has its first content wholly at or past it, so that it is never painted.
- * A cell's first content is the first line of its first paragraph that has
- * lines (a hidden paragraph has none), or the same content of a nested
+ * A cell's first content is the first inked line (lineHasInk) of its first
+ * paragraph that has one (a hidden or blank paragraph has none), or the same content of a nested
  * table, under the nearer of that table's own clip and the clips around it;
  * rotated text, the top of its content box mapped into the table.
  * `dyPt` places the table's coordinates in those of `clipEndPt`, as
@@ -2735,7 +2744,7 @@ function firstSourceContentAgainstClip(
     // transform maps into the table, as canvas-table.ts paints it: its
     // content box starts at the least table y of that box's corners.
     if (cell.verticalText) {
-      if (cell.blocks.length === 0) continue;
+      if (!cell.blocks.some((block) => block.layout.kind === 'table' || block.layout.lines.some(lineHasInk))) continue;
       const m = cell.verticalText.transform;
       const box = cell.contentBounds;
       const topPt = Math.min(...[box.xPt, box.xPt + box.widthPt].flatMap((xPt) => (
@@ -2748,7 +2757,7 @@ function firstSourceContentAgainstClip(
       if (block.layout.kind === 'table') {
         state = firstSourceContentAgainstClip(block.layout, blockDyPt, endPt);
       } else {
-        const line = block.layout.lines[0];
+        const line = block.layout.lines.find(lineHasInk);
         if (line !== undefined) {
           state = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt + EPSILON_PT >= endPt ? 'past' : 'inside';
         }
