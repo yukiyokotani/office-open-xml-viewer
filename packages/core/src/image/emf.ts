@@ -71,11 +71,13 @@ import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pi
 // {@link ./raster-or-metafile.ts}#decodeRasterOrMetafile, which sniffs the bytes and routes
 // true EMF here.
 
-import { decodeMetafileSymbolText } from '../fonts/metafile-symbol-encoding.js';
+import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
+import { symbolCodeCoverage } from './wmf-text.js';
+import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { decodeDib, blitDibToCtx, type DecodedDib } from './dib.js';
 import { colorRefToCss, isEmf } from './wmf.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
-import { scopeServedFontFamilies } from '../internal/css-font-family.js';
+import { quoteCssFontFamily, scopeServedFontFamilies } from '../internal/css-font-family.js';
 import { EmfPlusPlayer, scanEmfPlus } from './emf-plus.js';
 
 // EMF record type codes ([MS-EMF] 2.1.1 EMR enumeration; the subset we act on,
@@ -253,6 +255,7 @@ interface Brush {
 interface Font {
   kind: 'font';
   charset: number; // LOGFONT CharSet; SYMBOL_CHARSET uses a private font encoding
+  pitchAndFamily: number; // LOGFONT PitchAndFamily ([MS-WMF] 2.2.2.14)
   height: number; // |lfHeight|, logical units
   weight: number; // lfWeight (400 normal, 700 bold)
   italic: boolean;
@@ -1787,6 +1790,7 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
   const lfWeight = dv.getInt32(lfBase + 16, true);
   const lfItalic = dv.getUint8(lfBase + 20);
   const charset = dv.getUint8(lfBase + 23);
+  const pitchAndFamily = dv.getUint8(lfBase + 27);
   // lfFaceName: UTF-16, up to 32 code units, at LOGFONT offset 28.
   let face = '';
   for (let i = 0; i < 32; i++) {
@@ -1801,6 +1805,7 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
     {
       kind: 'font',
       charset,
+      pitchAndFamily,
       height: Math.abs(lfHeight),
       weight: lfWeight,
       italic: lfItalic !== 0,
@@ -1851,21 +1856,50 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   if (str.length === 0) return;
 
   const font = s.curFont;
-  let symbolNormalized = false;
+  let symbolConverted = false;
   if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
-    // F000..F0FF (OpenType cmap, Windows encoding 0): normalize those private
-    // entries only, never ordinary Unicode
-    // text under an ANSI font. Unmapped repertoires retain compatibility drawing
-    // with an explicit incompleteness report, enabling strict callers to refuse.
-    const normalized = options === 0 ? decodeMetafileSymbolText(str, font.face, true) : null;
-    if (normalized === null) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-    else { str = normalized; symbolNormalized = true; }
-    // This player still draws a whole string in one Canvas call. MS-EMF 2.2.5
-    // Dx advances can change multi-character positions even after the encoding
-    // is correct; preserve compatibility drawing but expose that remaining gap.
-    if (symbolNormalized && nChars > 1 && dv.getUint32(recStart + headerSize - 4, true) !== 0) {
-      unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
+    // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
+    // entries are symbol codes, never ordinary Unicode text under an ANSI
+    // font. This player draws a record in one Canvas call, so the record
+    // takes one disposition: the authored face draws it as stored when that
+    // face draws every one of its codes on this host (an installed or served
+    // symbol face keeps its own glyphs); otherwise each code converts through
+    // the face's published repertoire (metafile-symbol-encoding.ts), as for
+    // every other symbol text. A code neither drawn nor mapped keeps the
+    // record as stored with an explicit incompleteness report, enabling
+    // strict callers to refuse.
+    if (options !== 0) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+    else {
+      const styleWeight = `${font.italic ? 'italic ' : ''}${font.weight >= 700 ? 'bold ' : ''}`;
+      const drawn = symbolCodeCoverage(s.ctx, font.face, styleWeight, s.fontFamilies);
+      const symbolCode = (char: string): number | null => {
+        const code = char.charCodeAt(0) - 0xf000;
+        return code >= 0 && code <= 0xff ? code : null;
+      };
+      let allDrawn = true;
+      for (let i = 0; i < str.length && allDrawn; i++) {
+        const code = symbolCode(str[i]!);
+        allDrawn = code === null || drawn(code);
+      }
+      if (!allDrawn) {
+        let gap = false;
+        const converted = Array.from(str, (char) => {
+          const code = symbolCode(char);
+          const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
+          if (mapped === undefined) gap = true;
+          return mapped ?? char;
+        }).join('');
+        if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+        else { str = converted; symbolConverted = true; }
+      }
+      // MS-EMF 2.2.5 Dx advances position each character of symbol text,
+      // whichever face draws it, and this player draws the whole string in
+      // one Canvas call; preserve compatibility drawing but expose that
+      // remaining gap.
+      if (nChars > 1 && dv.getUint32(recStart + headerSize - 4, true) !== 0) {
+        unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
+      }
     }
   }
   // Font height is in logical units: world→page (worldScaleY), page→device
@@ -1882,8 +1916,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   ctx.fillStyle = s.textColor;
   const weight = font && font.weight >= 700 ? 'bold ' : '';
   const italic = font?.italic ? 'italic ' : '';
-  ctx.font = `${italic}${weight}${px}px ${symbolNormalized ? 'serif'
-    : font?.face ? scopeServedFontFamilies(font.face, s.fontFamilies) : 'sans-serif'}`;
+  // Converted symbol text has left the face's private encoding: it paints in
+  // the generic of the authored family class (LOGFONT PitchAndFamily), like
+  // any face without font data.
+  ctx.font = `${italic}${weight}${px}px ${symbolConverted
+    ? cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily))
+    : font?.face ? scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies) : 'sans-serif'}`;
 
   // SETTEXTALIGN: low 2 bits horizontal. TA_LEFT(0), TA_RIGHT(2), TA_CENTER(6).
   const horiz = s.textAlign & 0x6;

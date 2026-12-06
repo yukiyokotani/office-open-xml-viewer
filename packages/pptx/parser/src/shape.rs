@@ -1049,7 +1049,7 @@ pub(crate) fn parse_shape(
         (None, None)
     };
     // Latin face and size per list level, each ending at the hard default
-    // (Arial 18 pt) so no level falls back to the level-1 value or to a
+    // (HARD_DEFAULT_LATIN_FACE, 18 pt) so no level falls back to the level-1 value or to a
     // renderer-side theme font (issue #1620):
     //   placeholder: layout slot → master placeholder → class style
     //                (titleStyle / bodyStyle / defaultTextStyle);
@@ -1081,8 +1081,9 @@ pub(crate) fn parse_shape(
         // text box's defaultTextStyle face yields to fontRef minor/major, and
         // fontRef none leaves the defaultTextStyle face; sizes still come from
         // defaultTextStyle. A fontRef naming a collection whose Latin face is
-        // empty draws in Arial, not the defaultTextStyle face (#1627
-        // table-lang controls XE*).
+        // empty draws in the application default face, not the
+        // defaultTextStyle face (#1627 table-lang controls XE*):
+        // HARD_DEFAULT_LATIN_FACE.
         let style_face = style_font_set.map(|set| {
             resolve_latin_face(&format!("{set}-lt"), theme)
                 .unwrap_or_else(|| HARD_DEFAULT_LATIN_FACE.to_owned())
@@ -2132,7 +2133,7 @@ pub(crate) fn resolve_table_cell_style(
 ///   face (issue #1620); a cell of no table style, or of a custom style whose
 ///   tcTxStyle names no font, also rendered in the theme minor font at every
 ///   level, not in the defaultTextStyle or master otherStyle face (#1628). A
-///   style fontRef whose collection has an empty Latin face gives Arial.
+///   style fontRef whose collection has an empty Latin face gives the hard default face.
 /// * ea/cs: a tcTxStyle `fontRef` is the CT_FontReference a shape's p:style
 ///   uses; the text-box controls (#1627 N13, N20, I26, P31-P35) and the
 ///   table-lang controls show a fontRef naming its collection for the ea and
@@ -2152,7 +2153,7 @@ pub(crate) fn table_cell_chain(
     let theme_minor = || resolve_latin_face("+mn-lt", theme);
     let (face, ea, cs) = match style_font {
         // A fontRef collection holds for ea/cs whatever its Latin face; an
-        // empty Latin face draws in Arial (#1627 table-lang TE*, like a
+        // empty Latin face takes the hard default face (#1627 table-lang TE*, like a
         // shape's fontRef, XE*).
         Some(TableStyleFont::Collection(set)) => (
             resolve_latin_face(&format!("{set}-lt"), theme),
@@ -4029,7 +4030,7 @@ mod style_ref_tests {
     /// Issue #1627 review round 3: an authored `<a:font><a:latin
     /// typeface="+mj-lt"/>` is an ordinary token. With an empty major Latin
     /// face it falls through to the theme minor face (main's behaviour), not
-    /// the Arial of a fontRef whose collection has an empty Latin face.
+    /// the hard default face of a fontRef whose collection has an empty Latin face.
     #[test]
     fn table_style_authored_latin_token_keeps_the_minor_fallback() {
         let theme: HashMap<String, String> =
@@ -4085,13 +4086,16 @@ mod style_ref_tests {
             Some(TableStyleFont::Collection("+mj"))
         );
         let font_ref = run(TableStyleFont::Collection("+mj"));
-        assert_eq!(font_ref.font_family.as_deref(), Some("Arial"));
+        assert_eq!(
+            font_ref.font_family.as_deref(),
+            Some(HARD_DEFAULT_LATIN_FACE)
+        );
         assert_eq!(font_ref.font_family_ea.as_deref(), Some("MajorJpan"));
     }
 
     /// Issue #1627 review: a tcTxStyle fontRef names its theme collection for
     /// ea/cs even when that collection's Latin face is empty, so the Latin
-    /// face falls back (Arial) while Japanese and Hebrew keep the MAJOR
+    /// face falls back (the hard default face) while Japanese and Hebrew keep the MAJOR
     /// script fonts.
     #[test]
     fn table_style_font_ref_collection_survives_an_empty_latin_face() {
@@ -4130,8 +4134,11 @@ mod style_ref_tests {
                 other => panic!("expected text, got {other:?}"),
             })
             .collect();
-        // #1627 table-lang TE*: the empty major Latin face draws in Arial.
-        assert_eq!(runs[0].font_family.as_deref(), Some("Arial"));
+        // #1627 table-lang TE*: the empty major Latin face takes the hard default face.
+        assert_eq!(
+            runs[0].font_family.as_deref(),
+            Some(HARD_DEFAULT_LATIN_FACE)
+        );
         assert_eq!(runs[0].font_family_ea.as_deref(), Some("MajorJpan"));
         assert_eq!(runs[1].font_family_cs.as_deref(), Some("MajorHebr"));
     }

@@ -241,6 +241,12 @@ describe('complete conservative PPTX paint demand', () => {
     expect(bulleted('l', 'Wingdings,Sans-Serif')).toEqual(expect.arrayContaining([0x25cf]));
     const themed = { ...slide('l', { fontFamily: '+mn-lt' }), theme: { minorFont: 'Wingdings' } } as Slide;
     expect(collectSlideFontDemand(themed, new Set(), 10000)).toEqual(expect.arrayContaining([0x25cf]));
+    // A char marker without a typeface follows the text (buFontTx,
+    // §21.1.2.4.7): a Wingdings first run converts the marker code too.
+    const followed = slide('x', { fontFamily: 'Wingdings' });
+    (followed.elements[0] as { textBody: { paragraphs: Array<{ bullet: unknown }> } }).textBody.paragraphs[0].bullet =
+      { type: 'char', char: 'l', fontFamily: null, color: null, sizePct: null };
+    expect(collectSlideFontDemand(followed, new Set(), 10000)).toEqual(expect.arrayContaining([0x6c, 0x25cf]));
     // The byte budget still applies to the symbol scalars.
     const tight = slide('A');
     (tight.elements[0] as { textBody: { paragraphs: Array<{ bullet: unknown }> } }).textBody.paragraphs[0].bullet =

@@ -18,7 +18,7 @@ import { scriptScopedSubstitutedFamilies } from '../font-substitution-scope.js';
 import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdentity } from '../source-font-metrics.js';
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
 import type { LoadedEmbeddedFontRoute } from '../embedded-fonts.js';
-import { normalizeFontFamilyUncached } from '../line-layout.js';
+import { normalizeFontFamilyStack } from '../line-layout.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
 import { createFontResolver, type FontInventoryFace, type NativeRouteLineMetric } from './font-service.js';
 import type {
@@ -464,7 +464,7 @@ export function createProductionTextLayoutService(
       regionalFamilyLists: Object.fromEntries((['sc', 'tc', 'hk', 'jp', 'kr'] as const).map(region => [
         region,
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
-          .map(family => [family, normalizeFontFamilyUncached(
+          .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
             source.fontFamilyCharsets, source.fonts.familyPanoses,
           )])),
@@ -476,7 +476,7 @@ export function createProductionTextLayoutService(
       ...(options.sourceFonts ? { servedFamilies: options.sourceFonts.loaded.families } : {}),
       nativeFamilyLists: Object.fromEntries(routedFontFamilies.map((family) => [
         family,
-        normalizeFontFamilyUncached(
+        normalizeFontFamilyStack(
           family,
           source.fonts.familyClasses,
           source.fonts.familyPitches,

@@ -5,6 +5,8 @@ export {
   containsCjkScript,
   cjkPaintFaceNames,
   fallbackScriptsOf,
-  promoteScriptFallbacks,
+  fallbackFamilyList,
+  cjkFallbackGroup,
+  nonCjkFallbackGroups,
 } from '../fonts/scripts.js';
-export type { CjkLang, FallbackScript } from '../fonts/scripts.js';
+export type { CjkLang, FallbackScript, FallbackFamilyStack, ScriptFallbackGroup } from '../fonts/scripts.js';

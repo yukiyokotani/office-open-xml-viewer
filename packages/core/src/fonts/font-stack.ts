@@ -12,6 +12,7 @@
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { ownValue } from '../internal/own-key.js';
 import { OFFICE_FONT_SUBSTITUTIONS } from './substitutions.js';
+import type { ScriptFallbackGroup } from './scripts.js';
 
 /** Quote each family for a CSS font-family list (no trailing comma). */
 export function quoteCssFontFamilies(names: readonly string[]): string {
@@ -31,6 +32,12 @@ export function containsArabicFallbackText(text: string): boolean {
  *  Naskh (traditional) style first; every other class uses the sans face. */
 export function arabicFallbackFamilies(serif: boolean): readonly string[] {
   return serif ? ['Noto Naskh Arabic', 'Noto Sans Arabic'] : ['Noto Sans Arabic'];
+}
+
+/** {@link arabicFallbackFamilies} as an Arabic fallback group (scripts.ts
+ *  fallbackFamilyList). */
+export function arabicFallbackGroup(serif: boolean): ScriptFallbackGroup {
+  return { script: 'arabic', families: arabicFallbackFamilies(serif) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { cjkLangFromLanguage, type CjkLang, type ResolvedFontMetric } from '@silurus/ooxml-core';
-import { promoteScriptFallbacks, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { fallbackFamilyList, type FallbackFamilyStack, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { parseFamilyList, quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import type { LayoutDiagnostic } from './types.js';
 import { stableFingerprint } from './fingerprint.js';
@@ -26,7 +26,7 @@ export interface FontRequest {
   readonly script?: FontSubstituteScript;
   /** Fallback scripts (core fallbackScriptsOf) of the text this resolution
    * paints. Their library fallbacks move ahead of the generic family (core
-   * promoteScriptFallbacks); Latin text keeps them after it. */
+   * fallbackFamilyList); Latin text keeps them after it. */
   readonly fallbackScripts?: readonly FallbackScript[];
 }
 
@@ -87,9 +87,11 @@ export interface FontInventoryFace {
 
 export interface FontResolverOptions {
   /** Immutable regional routes; their concrete outputs participate in cache identity. */
-  readonly regionalFamilyLists?: Partial<Record<CjkLang, Readonly<Record<string, string>>>>;
-  /** Stable DOCX fallback routes derived from document metadata and rendered faces. */
-  readonly nativeFamilyLists?: Readonly<Record<string, string>>;
+  readonly regionalFamilyLists?: Partial<Record<CjkLang, Readonly<Record<string, FamilyListSource>>>>;
+  /** Stable DOCX fallback routes derived from document metadata and rendered
+   * faces: a joined CSS list, or a stack whose script fallback groups the
+   * resolver joins for the text each request paints (core fallbackFamilyList). */
+  readonly nativeFamilyLists?: Readonly<Record<string, FamilyListSource>>;
   /**
    * Authored families (normalized) whose web substitute is script-scoped (core
    * substitute-script.ts), with the substitute families of that script. For a
@@ -147,6 +149,12 @@ function freezeResolution(value: FontResolution): FontResolution {
   return Object.freeze({ ...value, diagnostics: Object.freeze([...value.diagnostics]) });
 }
 
+/** A route's family list: joined, or a stack joined per request. */
+export type FamilyListSource = string | FallbackFamilyStack;
+
+const familyListPresent = (list: FamilyListSource): boolean =>
+  typeof list === 'string' ? list.trim() !== '' : list.lead.length > 0 || list.generic.trim() !== '' || list.after.length > 0;
+
 function cssFamilyList(family: string, generic: FontResolution['genericFamily']): string {
   return `${quoteCssFontFamily(family)}, ${generic}`;
 }
@@ -189,7 +197,7 @@ export function createFontResolver(
   }
   const nativeFamilyLists = Object.freeze(Object.fromEntries(
     Object.entries(options.nativeFamilyLists ?? {})
-      .filter(([family, familyList]) => family.trim() && familyList.trim())
+      .filter(([family, familyList]) => family.trim() && familyListPresent(familyList))
       .map(([family, familyList]) => [normalizeFamily(family), familyList] as const)
       .sort(([a], [b]) => a.localeCompare(b)),
   ));
@@ -197,24 +205,28 @@ export function createFontResolver(
     Object.entries(options.regionalFamilyLists ?? {}).map(([region, lists]) => [
       region,
       Object.freeze(Object.fromEntries(Object.entries(lists)
-        .map(([family, list]) => [normalizeFamily(family), list])
+        .map(([family, list]) => [normalizeFamily(family), list] as const)
         .sort(([a], [b]) => a.localeCompare(b)))),
     ]).sort(([a], [b]) => String(a).localeCompare(String(b))),
-  )) as Readonly<Partial<Record<CjkLang, Readonly<Record<string, string>>>>>;
+  )) as Readonly<Partial<Record<CjkLang, Readonly<Record<string, FamilyListSource>>>>>;
   const familyListFor = (
     family: string,
     language: string | undefined,
     fallback: CjkLang | undefined,
-  ): string | undefined => {
+  ): FamilyListSource | undefined => {
     const region = cjkLangFromLanguage(language) ?? fallback;
     // Both maps are keyed by authored face names: read own entries only.
     const regional = region ? regionalFamilyLists[region] : undefined;
     return (regional ? ownValue(regional, normalizeFamily(family)) : undefined)
       ?? ownValue(nativeFamilyLists, normalizeFamily(family));
   };
-  // The route list for the text a request paints (FontRequest.fallbackScripts).
-  const forText = (familyList: string, request: Readonly<FontRequest>): string =>
-    request.fallbackScripts?.length ? promoteScriptFallbacks(familyList, request.fallbackScripts) : familyList;
+  // The route list for the text a request paints (FontRequest.fallbackScripts),
+  // with `prefix` (a resolved face) ahead of every family of the list.
+  const forText = (familyList: FamilyListSource, request: Readonly<FontRequest>, prefix?: string): string => {
+    if (typeof familyList === 'string') return prefix ? `${quoteCssFontFamily(prefix)}, ${familyList}` : familyList;
+    const stack = prefix ? { ...familyList, lead: [prefix, ...familyList.lead] } : familyList;
+    return fallbackFamilyList(stack, request.fallbackScripts ?? []);
+  };
   const scriptScopedFamilies = Object.freeze(Object.fromEntries(
     Object.entries(options.scriptScopedFamilies ?? {})
       .map(([family, scope]) => [normalizeFamily(family), Object.freeze({
@@ -304,9 +316,9 @@ export function createFontResolver(
           }]
         : [];
       const fallbackList = familyListFor(requestedFamily, request.language, request.cjkFallback);
-      const familyList = forText(fallbackList
-        ? `${quoteCssFontFamily(face.resolvedFamily)}, ${fallbackList}`
-        : cssFamilyList(face.resolvedFamily, request.genericFamily ?? 'sans-serif'), request);
+      const familyList = fallbackList
+        ? forText(fallbackList, request, face.resolvedFamily)
+        : cssFamilyList(face.resolvedFamily, request.genericFamily ?? 'sans-serif');
       return freezeResolution({
         requestedFamily,
         resolvedFamily: face.resolvedFamily,

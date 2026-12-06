@@ -371,17 +371,28 @@ export class XlsxFontDemand {
     for (const anchor of worksheet.shapeGroups ?? []) for (const shape of anchor.shapes) this.shape(shape);
     for (const slicer of worksheet.slicers ?? []) {
       // The caption paints with the header face, items with the item-state
-      // faces (renderer drawSlicerFrame); the library default face is not an
-      // authored family and is not demanded.
+      // faces (renderer drawSlicerFrame); an element without a face paints
+      // with the workbook default font, as a cell font naming none does.
+      const defaultFont = this.paintingFont(this.workbook.styles?.fonts?.[0]);
+      const defaultFace = defaultFont?.name?.trim() || undefined;
+      if (defaultFace) this.addFamily(defaultFace);
       const header = slicer.style?.header;
       const itemStyles = [slicer.style?.selectedItemWithData, slicer.style?.unselectedItemWithData];
       for (const style of [header, ...itemStyles, slicer.style?.whole]) {
         if (style?.fontFamily) this.addFamily(style.fontFamily);
       }
-      this.addText(slicer.caption, header?.fontFamily);
+      const face = (style: { readonly fontFamily?: string } | undefined) => style?.fontFamily ?? defaultFace;
+      this.addText(slicer.caption, face(header), [], false, header?.fontFamily ? undefined : defaultFont);
+      const unstyledItems = itemStyles.some((style) => !style?.fontFamily);
       for (const item of slicer.items) {
-        this.addText(item.name, undefined, itemStyles.map((style) => style?.fontFamily));
-        for (const style of itemStyles) if (style?.fontFamily) this.prove(style.fontFamily, item.name);
+        this.addText(item.name, undefined, itemStyles.map(face));
+        // An item state without a face paints with the default font's records
+        // (its charset routes the item's CJK), as the caption does.
+        if (unstyledItems && defaultFace) this.addText(item.name, defaultFace, [], false, defaultFont);
+        for (const style of itemStyles) {
+          const family = face(style);
+          if (family) this.prove(family, item.name);
+        }
       }
     }
   }

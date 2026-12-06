@@ -195,7 +195,9 @@ interface MockCtx {
   };
 }
 
-function makeRecordingCtx(): MockCtx {
+/** `drawn(font, text)`: whether the font a probe sets draws `text` itself
+ *  (the host-coverage measurement); by default no face draws anything. */
+function makeRecordingCtx(drawn: (font: string, text: string) => boolean = () => false): MockCtx {
   const calls: Call[] = [];
   const styles = {
     fill: [] as string[],
@@ -269,6 +271,14 @@ function makeRecordingCtx(): MockCtx {
     fillText(t: string, x: number, y: number) {
       calls.push({ op: 'fillText', args: [t, x, y] });
       styles.text.push(_fill);
+    },
+    measureText(t: string) {
+      const covered = drawn(ctx.font, t);
+      return {
+        width: t.length * 6,
+        actualBoundingBoxAscent: covered ? 7 : 6,
+        actualBoundingBoxDescent: 0, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0,
+      };
     },
     translate(x: number, y: number) {
       calls.push({ op: 'translate', args: [x, y] });
@@ -828,12 +838,14 @@ describe('playEmf — polygon16 fill + brush/pen select', () => {
 
 // ── playEmf: text-out ────────────────────────────────────────────────────────
 
-function symbolTextFile(face: string, charset: number, text: string, options = 0, advances: number[] = []): Uint8Array {
+function symbolTextFile(
+  face: string, charset: number, text: string, options = 0, advances: number[] = [], pitchAndFamily = 0, weight = 400,
+): Uint8Array {
   return concat(
     emfHeader(0, 0, 100, 100),
     record(EMR.EXTCREATEFONTINDIRECTW, (w) => {
-      w.u32(1).i32(-12).i32(0).i32(0).i32(0).i32(400);
-      w.raw(0, 0, 0, charset).raw(0, 0, 0, 0).utf16(face);
+      w.u32(1).i32(-12).i32(0).i32(0).i32(0).i32(weight);
+      w.raw(0, 0, 0, charset).raw(0, 0, 0, pitchAndFamily).utf16(face);
       for (let i = face.length; i < 32; i++) w.u16(0);
     }),
     record(EMR.SELECTOBJECT, (w) => w.u32(1)),
@@ -861,21 +873,25 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const m = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 2, '\uf0ae'), m.ctx, 100, 100);
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['→', 20, 30]);
-    expect(m.ctx.font).toBe('12px serif');
+    // An unclassified face paints its converted text in the generic sans-serif;
+    // a classified one (FF_ROMAN) in its own generic. No face is assumed serif.
+    expect(m.ctx.font).toBe('12px sans-serif');
+    const roman = makeRecordingCtx();
+    playEmf(symbolTextFile('Symbol', 2, '\uf0ae', 0, [], 0x12), roman.ctx, 100, 100);
+    expect(roman.ctx.font).toBe('12px serif');
     const ordinary = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 0, '\uf0ae'), ordinary.ctx, 100, 100);
     expect(ordinary.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf0ae');
   });
 
-  it('decodes MT Extra private ellipses in the exact family, leaving other families and ANSI alone', () => {
-    const text = '\uf04b\uf04c\uf04d\uf04e\uf04f';
+  it('decodes every symbol-font table family by its table, leaving other families and ANSI alone', () => {
+    const text = '\uf04a\uf0e8';
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('MT Extra', 2, text), m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['…⋯⋮⋰⋱', 20, 30]);
-    expect(m.ctx.font).toBe('12px serif');
+    playEmf(symbolTextFile('Wingdings', 2, text), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['\u263a\ufe0e\u{1f87a}', 20, 30]);
     expect(report).not.toHaveBeenCalled();
-    for (const [face, charset] of [['MT Extra Tiger', 2], ['MT Extra', 0]] as const) {
+    for (const [face, charset] of [['Wingdings Tiger', 2], ['Wingdings', 0]] as const) {
       const other = makeRecordingCtx();
       playEmf(symbolTextFile(face, charset, text), other.ctx, 100, 100);
       expect(other.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
@@ -891,15 +907,54 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   });
 
   it.each([
-    ['Symbol', '\uf0ae\uf0e6', 0], // 0xE6 has only an Adobe Corporate-Use target
     ['SymbolMT', '\uf0ae', 0],
     ['Symbol', '\uf0ae', 0x10],
-  ])('does not partially decode unknown glyphs, faces or glyph-index options (%s)', (face, text, options) => {
+  ])('does not decode faces without a table or glyph-index options (%s)', (face, text, options) => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile(face, 2, text, options), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
+  });
+
+  it('keeps a record its authored face fully draws as stored, and converts one it partly lacks whole', () => {
+    // The served Symbol draws U+F0AE and U+F061 but not U+F062.
+    const served = new Map([['symbol', 'served-symbol']]);
+    const draws = (font: string, text: string) => font.includes('"served-symbol"') && ['\uf0ae', '\uf061'].includes(text);
+    const full = makeRecordingCtx(draws);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf0ae'), full.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
+    expect(full.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061\uf0ae', 20, 30]]);
+    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol"');
+    expect(report).not.toHaveBeenCalled();
+    // One draw per record: a record with an undrawn code converts every code.
+    const partial = makeRecordingCtx(draws);
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
+    expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
+    expect(partial.ctx.font).toBe('12px sans-serif');
+  });
+
+  it('measures coverage once per distinct code of a long record and draws it once', () => {
+    let probes = 0;
+    const m = makeRecordingCtx(() => { probes += 1; return false; });
+    playEmf(symbolTextFile('Symbol', 2, '\uf061A'.repeat(2048)), m.ctx, 100, 100);
+    expect(m.calls.filter((c) => c.op === 'fillText')).toHaveLength(1);
+    expect(probes).toBeLessThan(10);
+  });
+
+  it('probes coverage at the weight the text paints with, and reports advances whichever face draws', () => {
+    // The served face draws the code upright regular only: a bold record converts it.
+    const served = new Map([['symbol', 'served-symbol']]);
+    const regularOnly = (font: string, text: string) =>
+      !font.startsWith('bold ') && font.includes('"served-symbol"') && text === '\uf061';
+    const bold = makeRecordingCtx(regularOnly);
+    playEmf(symbolTextFile('Symbol', 2, '\uf061', 0, [], 0, 700), bold.ctx, 100, 100, { fontFamilies: served });
+    expect(bold.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('α');
+    const regular = makeRecordingCtx(regularOnly);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [30, 10]), regular.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
+    expect(regular.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf061\uf061');
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
   });
 
   it('keeps real Unicode alongside a private Symbol entry and reports unimplemented advances', () => {
@@ -1577,6 +1632,12 @@ describe('renderEmfToBitmap', () => {
             stroke() {},
             fill() {},
             fillText() {},
+            measureText(text: string) {
+              return {
+                width: text.length * 6, actualBoundingBoxAscent: 6,
+                actualBoundingBoxDescent: 0, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0,
+              };
+            },
           };
         }
       },

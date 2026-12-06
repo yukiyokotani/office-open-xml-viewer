@@ -39,11 +39,7 @@
 // bytes undefined in the selected code page, and malformed records.
 
 import { findReferenceFontMetrics } from '../fonts/reference-font-metrics.js';
-import {
-  hasMetafileSymbolRepertoire,
-  metafileSymbolCodeToUnicode,
-  SYMBOL_CHARSET_SUBSTITUTE_FACE,
-} from '../fonts/metafile-symbol-encoding.js';
+import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
@@ -204,39 +200,42 @@ export interface TextUnit {
   start: number;
   count: number;
   /** 'authored' = the selected face; 'symbol' = a symbol code converted to
-   *  Unicode, drawn in a Unicode fallback (the symbol face would reinterpret it);
-   *  'substitute' = a font code drawn in the font mapper's symbol substitute. */
-  face: 'authored' | 'symbol' | 'substitute';
+   *  Unicode, drawn in a Unicode fallback (the symbol face would reinterpret it). */
+  face: 'authored' | 'symbol';
 }
 
-export type Decoded = { units: TextUnit[] } | { problem: string };
+/** `incomplete`: the units draw, but some text cannot paint as authored
+ *  (reported to strict callers, drawn for compatibility). */
+export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: string };
 
 /** Decode a byte string under a CharacterSet, or report why it is undefined.
- *  `hostFaceCovers` tells whether the authored face on this host supplies
- *  glyphs for a string (only consulted for symbol faces). Font demand
- *  (`metafile-paint-texts.ts`) decodes text records with it too. */
+ *  `faceDrawsCode` tells whether the authored face on this host draws a
+ *  symbol code (only consulted for symbol faces; see
+ *  {@link symbolCodeCoverage}). Font demand (`metafile-paint-texts.ts`)
+ *  decodes text records with it too. */
 export function decodeWmfTextBytes(
   bytes: Uint8Array,
   charset: number,
   face: string,
-  hostFaceCovers: (text: string) => boolean,
+  faceDrawsCode: (code: number) => boolean,
 ): Decoded {
   const units: TextUnit[] = [];
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their
-    // symbol cmap. A face the host lacks is replaced by the font mapper's
-    // symbol-charset substitute. A published repertoire converts a code to
-    // Unicode; any other code stays font-coded in the face that draws it.
-    const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte)).join('');
-    const substituted = !hasMetafileSymbolRepertoire(face) && bytes.length > 0 && !hostFaceCovers(fontCoded);
-    const repertoire = substituted ? SYMBOL_CHARSET_SUBSTITUTE_FACE : face;
-    bytes.forEach((byte, index) => {
-      const mapped = metafileSymbolCodeToUnicode(byte, repertoire);
-      units.push(mapped === undefined
-        ? { text: fontCoded[index], start: index, count: 1, face: substituted ? 'substitute' : 'authored' }
-        : { text: mapped, start: index, count: 1, face: 'symbol' });
-    });
-    return { units };
+    // symbol cmap. The record takes one disposition and paints in one face,
+    // as it did as stored (the EMF player does the same): when the host's
+    // authored face draws every code, the codes stay font-coded in it (an
+    // installed or served symbol face keeps its own glyphs); otherwise, when
+    // the face's published repertoire (metafile-symbol-encoding.ts) maps
+    // every code, they all convert, as for every other symbol text; and when
+    // it does not, the record stays font-coded and is reported
+    // (`incomplete`). No other face is substituted for the authored one.
+    const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte));
+    const authored = (): TextUnit[] => fontCoded.map((text, index) => ({ text, start: index, count: 1, face: 'authored' }));
+    if (bytes.every((byte) => faceDrawsCode(byte))) return { units: authored() };
+    const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, face));
+    if (mapped.some((text) => text === undefined)) return { units: authored(), incomplete: 'unsupported symbol encoding' };
+    return { units: mapped.map((text, index) => ({ text: text!, start: index, count: 1, face: 'symbol' })) };
   }
   if (charset === ANSI_CHARSET) {
     bytes.forEach((byte, index) => units.push({
@@ -321,11 +320,11 @@ function authoredStack(font: WmfFont, generic: string): string {
   return `${names.map(quoteCssFontFamily).join(', ')}, ${generic}`;
 }
 
-/** Converted symbol text uses a Unicode face of the authored family class.
- *  An unclassified symbol face keeps the serif class of the published Symbol
- *  repertoire (its Greek and mathematical glyphs are a serif design). */
+/** Converted symbol text uses a Unicode face of the authored family class
+ *  (its PitchAndFamily); an unclassified face takes the generic sans-serif,
+ *  as every face without font data does (font-class.ts). */
 function symbolStack(font: WmfFont): string {
-  return (font.pitchAndFamily & 0xf0) === 0 ? 'serif' : genericFamily(font);
+  return genericFamily(font);
 }
 
 interface FaceMetrics {
@@ -458,12 +457,40 @@ export function cursiveCells(
 
 const MISSING_CONTROL_FAMILY = '__ooxml_wmf_missing_face_control_5b2e__';
 
+/** Whether `face`, at the weight and style the text paints with (`styleWeight`,
+ *  a CSS font shorthand prefix such as "italic 700 "), draws each symbol code
+ *  (its F000+code cmap entry) on this host, measured once per code: a record
+ *  repeats codes, and at most 256 distinct ones exist. Shared by the WMF and
+ *  EMF players. */
+export function symbolCodeCoverage(
+  ctx: AnyCtx,
+  face: string,
+  styleWeight: string,
+  families?: ReadonlyMap<string, string>,
+): (code: number) => boolean {
+  const known = new Map<number, boolean>();
+  return (code) => {
+    let covered = known.get(code);
+    if (covered === undefined) {
+      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
+      known.set(code, covered);
+    }
+    return covered;
+  };
+}
+
 /** Whether Canvas draws `text` from `face` itself on this host: compare its
  *  glyph geometry against a deliberately absent control family (CSS silently
  *  substitutes a missing family, so equal geometry means fallback). */
-function hostFaceCovers(ctx: AnyCtx, face: string, text: string, families?: ReadonlyMap<string, string>): boolean {
+function hostFaceCovers(
+  ctx: AnyCtx,
+  face: string,
+  styleWeight: string,
+  text: string,
+  families?: ReadonlyMap<string, string>,
+): boolean {
   const geometry = (family: string) => {
-    ctx.font = `${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
+    ctx.font = `${styleWeight}${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
@@ -509,7 +536,10 @@ export interface WmfTextOutput {
 
 /** Draw one text output. Returns whether anything was painted, or the reason
  *  the output is undefined for this player. */
-export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolean } | { problem: string } {
+export function drawWmfText(
+  s: WmfTextState,
+  out: WmfTextOutput,
+): { drew: boolean; incomplete?: string } | { problem: string } {
   const sx = s.vpW / s.extX;
   const sy = s.vpH / s.extY;
   if (!s.haveExt) return { problem: 'logical mapping undefined' };
@@ -538,10 +568,9 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   const generic = genericFamily(font);
   const authored = scopeServedFontFamilies(authoredStack(font, generic), s.fontFamilies);
   const symbol = symbolStack(font);
-  const substitute = scopeServedFontFamilies(`${quoteCssFontFamily(SYMBOL_CHARSET_SUBSTITUTE_FACE)}, ${symbol}`, s.fontFamilies);
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
-  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, (text) => hostFaceCovers(ctx, font.face, text, s.fontFamilies));
+  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, font, css(authored), weight);
@@ -555,7 +584,7 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (metrics.avgCharWidthEm() * emPx);
   if (!(hScale > 0 && Number.isFinite(hScale))) return { problem: 'degenerate font width' };
   const fontFor = (unit: TextUnit) =>
-    css(unit.face === 'symbol' ? symbol : unit.face === 'substitute' ? substitute : authored)(emPx);
+    css(unit.face === 'symbol' ? symbol : authored)(emPx);
 
   // Baseline direction: escapement in tenths of a degree (sense below).
   // Logical lengths along / across it scale with the mapping.
@@ -822,7 +851,8 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
     s.currentX = refX + dxDev / sx;
     s.currentY = refY + dyDev / sy;
   }
-  return { drew: units.length > 0 || opaqued };
+  const drew = units.length > 0 || opaqued;
+  return decoded.incomplete ? { drew, incomplete: decoded.incomplete } : { drew };
 }
 
 function deviceRect(s: WmfTextState, rect: readonly [number, number, number, number]): [number, number, number, number] {

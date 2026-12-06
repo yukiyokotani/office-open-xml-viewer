@@ -33,7 +33,7 @@
  * handled by the existing bidi line logic in each package.
  */
 
-import { parseFamilyList } from '../internal/css-font-family.js';
+import { quoteCssFontFamily } from '../internal/css-font-family.js';
 
 export type CjkLang = 'kr' | 'sc' | 'tc' | 'hk' | 'jp';
 export type FontVariant = 'sans' | 'serif';
@@ -107,7 +107,11 @@ export function cjkFallbackChain(lang: CjkLang, variant: FontVariant): string[] 
  * Noto family because "Noto Sans" does not embed those scripts.
  *
  * No glyph-shape collision with Latin or with each other, so order is
- * immaterial and these are safe to append unconditionally.
+ * immaterial and these are safe to append unconditionally. Each face is
+ * defined with the fallback script it is for (`null`: the class's Latin face,
+ * which stays after the generic whatever the text); the tag travels with the
+ * face into every stack ({@link nonCjkFallbackGroups}), so a stack never
+ * reads a family name back to learn its script.
  */
 export const NON_CJK_SANS_FALLBACKS = [
   'Noto Sans',          // Latin + Cyrillic + Greek
@@ -115,6 +119,11 @@ export const NON_CJK_SANS_FALLBACKS = [
   'Noto Sans Thai',
   'Noto Sans Devanagari',
 ] as const;
+
+/** The fallback script of each {@link NON_CJK_SANS_FALLBACKS} face, by
+ *  position (`null`: the Latin face). */
+const NON_CJK_SANS_SCRIPTS = [null, 'hebrew', 'thai', 'devanagari'] as const satisfies
+  readonly (FallbackScript | null)[] & { length: typeof NON_CJK_SANS_FALLBACKS['length'] };
 
 /** Serif counterpart of {@link NON_CJK_SANS_FALLBACKS}. Devanagari/Thai ship
  *  primarily as sans in Office serif contexts; Cyrillic + Hebrew get serif
@@ -124,6 +133,45 @@ export const NON_CJK_SERIF_FALLBACKS = [
   'Noto Serif',         // Latin + Cyrillic + Greek
   'Noto Serif Hebrew',  // Hebrew (RTL; bidi handled separately)
 ] as const;
+
+/** The fallback script of each {@link NON_CJK_SERIF_FALLBACKS} face. */
+const NON_CJK_SERIF_SCRIPTS = [null, 'hebrew'] as const satisfies
+  readonly (FallbackScript | null)[] & { length: typeof NON_CJK_SERIF_FALLBACKS['length'] };
+
+/** A run of library fallback families a stack places after its generic
+ * keyword, tagged with the fallback script they are for. `null` marks faces
+ * that stay after the generic whatever the text (the Latin Noto behind a CJK
+ * face). The tag is set where the library builds the group, from the
+ * definition the families come from; no family name is ever read back. */
+export interface ScriptFallbackGroup {
+  readonly script: FallbackScript | null;
+  readonly families: readonly string[];
+}
+
+/** A font stack before it is joined for the text it paints: `lead`, the
+ * families that may draw the face's own text (authored face, its loaded
+ * substitute, the class's own fallback); the generic keyword; and the script
+ * fallback groups after it. */
+export interface FallbackFamilyStack {
+  readonly lead: readonly string[];
+  readonly generic: string;
+  readonly after: readonly ScriptFallbackGroup[];
+}
+
+/** The {@link NON_CJK_SANS_FALLBACKS} or {@link NON_CJK_SERIF_FALLBACKS}
+ * faces as one group each, tagged from their script definitions, Latin face
+ * (script `null`) first. */
+export function nonCjkFallbackGroups(variant: FontVariant): ScriptFallbackGroup[] {
+  const [families, scripts]: readonly [readonly string[], readonly (FallbackScript | null)[]] = variant === 'serif'
+    ? [NON_CJK_SERIF_FALLBACKS, NON_CJK_SERIF_SCRIPTS]
+    : [NON_CJK_SANS_FALLBACKS, NON_CJK_SANS_SCRIPTS];
+  return families.map((family, index) => ({ script: scripts[index]!, families: [family] }));
+}
+
+/** {@link cjkFallbackChain} as a CJK fallback group. */
+export function cjkFallbackGroup(lang: CjkLang, variant: FontVariant): ScriptFallbackGroup {
+  return { script: 'cjk', families: cjkFallbackChain(lang, variant) };
+}
 
 /** Shared scalar predicate for the ambiguous Han policy. Kept internal to the
  * workspace packages so preload, measurement, and paint cannot drift. */
@@ -158,45 +206,28 @@ export function fallbackScriptsOf(text: string): FallbackScript[] {
   return FALLBACK_SCRIPT_TEXT.filter(([, pattern]) => pattern.test(text)).map(([script]) => script);
 }
 
-/** Lower-cased library fallback family → the script it is named for. Built
- * from the library's own fallback lists, never from an authored face. */
-const LIBRARY_FALLBACK_SCRIPT: ReadonlyMap<string, FallbackScript> = new Map<string, FallbackScript>([
-  ...(['jp', 'sc', 'tc', 'hk', 'kr'] as const).flatMap((lang) => (['sans', 'serif'] as const)
-    .flatMap((variant) => cjkFallbackChain(lang, variant))
-    .map((family) => [family.toLowerCase(), 'cjk'] as const)),
-  ['noto naskh arabic', 'arabic'], ['noto sans arabic', 'arabic'],
-  ['noto sans hebrew', 'hebrew'], ['noto serif hebrew', 'hebrew'],
-  ['noto sans thai', 'thai'], ['noto sans devanagari', 'devanagari'],
-]);
-
 /**
- * Order a font stack for the text it paints. A stack keeps every script
+ * Join a font stack for the text it paints. A stack keeps every script
  * fallback after its generic keyword, so for Latin text no fallback a host
  * happens to provide becomes the first available face, which draws the Latin
- * text and sets the line box. Text that holds a fallback script needs that
+ * text and sizes the line box. Text that holds a fallback script needs that
  * script's library faces before the generic instead: a browser's generic
  * family can carry the script itself (a host CJK face for Han, say), and it
- * would then paint those glyphs in place of the library face. This moves the
- * library fallbacks of each script in `scripts` from after the first generic
- * keyword to just before it, keeping their order. Families before the generic
- * and every other entry keep their places.
+ * would then paint those glyphs in place of the library face. The groups of
+ * each script in `scripts` therefore join the lead, just before the generic,
+ * keeping their order; every other group stays after it. Membership comes
+ * from the groups' own tags ({@link ScriptFallbackGroup}), never from a
+ * family name.
  */
-export function promoteScriptFallbacks(familyList: string, scripts: readonly FallbackScript[]): string {
-  if (scripts.length === 0) return familyList;
-  const entries = parseFamilyList(familyList);
-  if (!entries) return familyList;
-  const generic = entries.findIndex((entry) => entry.generic);
-  if (generic < 0) return familyList;
+export function fallbackFamilyList(
+  stack: FallbackFamilyStack,
+  scripts: readonly FallbackScript[] = [],
+): string {
   const wanted = new Set(scripts);
-  const moves = (entry: (typeof entries)[number], index: number) => index > generic && !entry.generic
-    && wanted.has(LIBRARY_FALLBACK_SCRIPT.get(entry.name.toLowerCase())!);
-  const moved = entries.filter(moves);
-  if (moved.length === 0) return familyList;
-  return [
-    ...entries.slice(0, generic),
-    ...moved,
-    ...entries.filter((entry, index) => index >= generic && !moves(entry, index)),
-  ].map((entry) => entry.text).join(', ');
+  const moves = (group: ScriptFallbackGroup) => group.script !== null && wanted.has(group.script);
+  const before = [...stack.lead, ...stack.after.filter(moves).flatMap((group) => group.families)];
+  const rest = stack.after.filter((group) => !moves(group)).flatMap((group) => group.families);
+  return [...before.map(quoteCssFontFamily), stack.generic, ...rest.map(quoteCssFontFamily)].join(', ');
 }
 
 /**

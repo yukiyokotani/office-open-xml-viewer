@@ -204,7 +204,7 @@ describe('buildFont — style encoded in a face name', () => {
       themeMajorFont: null,
       themeMinorFont: null,
       dpr: 1,
-    }, '', true, [], GB2312);
+    }, '', true, GB2312);
     expect(font).toMatch(/^24px "Noto Sans CJK SC", "Noto Sans SC", /);
   });
 
@@ -347,6 +347,31 @@ describe('buildFont — style encoded in a face name', () => {
     const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
     expect(buildFont(false, false, 24, 'Yu Gothic', rc)).toMatch(/^24px /);
     expect(buildFont(false, false, 24, 'Courier-Bold', rc)).toMatch(/^700 24px /);
+  });
+
+  it('gives the generic hard default the library fallback groups of its class', () => {
+    // Every font slot empty: the parser's hard default is the CSS generic
+    // (text.rs HARD_DEFAULT_LATIN_FACE), which draws Latin text. Script text
+    // still reaches its library fallback ahead of the generic.
+    const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
+    expect(buildFont(false, false, 20, 'sans-serif', rc, 'Latin'))
+      .toBe('20px sans-serif, "Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"');
+    expect(buildFont(false, false, 20, 'sans-serif', rc, '\u05e9\u05dc\u05d5\u05dd'))
+      .toBe('20px "Noto Sans Hebrew", sans-serif, "Noto Sans", "Noto Sans Thai", "Noto Sans Devanagari"');
+    expect(buildFont(false, false, 20, 'sans-serif', rc, '\u0645\u0631\u062d\u0628\u0627'))
+      .toContain('"Noto Sans Arabic", sans-serif');
+    expect(buildFont(false, false, 20, 'serif', rc, '\u05e9'))
+      .toBe('20px "Noto Serif Hebrew", serif, "Noto Serif"');
+    // An empty regional chain (Hong Kong serif) adds nothing and leads nothing.
+    expect(buildFont(false, false, 20, 'serif', { ...rc, cjkFallback: 'hk' as const }, 'A\u6f22'))
+      .toBe('20px serif, "Noto Serif", "Noto Serif Hebrew"');
+    // Han keeps the Latin face ahead of the generic, as before.
+    expect(buildFont(false, false, 20, 'sans-serif', { ...rc, cjkFallback: 'jp' as const }, '\u6f22'))
+      .toMatch(/^20px "Noto Sans", "Noto Sans JP", .*sans-serif/);
+    expect(buildFont(false, false, 20, 'monospace', rc, '\u05e9')).toBe('20px monospace');
+    // A monospace generic keeps the regional CJK chain ahead of it for Han.
+    expect(buildFont(false, false, 20, 'monospace', { ...rc, cjkFallback: 'jp' as const }, '\u6f22'))
+      .toMatch(/^20px "Noto Sans JP", .*monospace$/);
   });
 
   it('lets an explicit bold run override a named Medium face', () => {

@@ -1,15 +1,12 @@
 import { clipCanvasHorizontally } from '@silurus/ooxml-core/internal/canvas-clip';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
-import {
-  arabicFallbackFamilies,
-  containsArabicFallbackText,
-  quoteCssFontFamilies as quoteAll,
-} from '@silurus/ooxml-core/internal/font-stack';
+import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import { FONT_TRACKING_SENTINEL, FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
 import { preparedPowerPointText } from './font-display-text.js';
 import { pptxSlideCjkFallback } from './font-requests.js';
 import { formatAutoNum } from './autonum-label.js';
+import { bulletMarkerFamily } from './bullet-marker-family.js';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import type { CjkLang } from '@silurus/ooxml-core';
@@ -25,7 +22,7 @@ import {
 } from '@silurus/ooxml-core/internal/part-failures';
 import type { PptxPartFailure } from './part-failures.js';
 import { normalizeLocalFontMetricFamily } from '@silurus/ooxml-core';
-import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type {
   Slide,
   SlideElement,
@@ -114,8 +111,6 @@ import {
   cssGenericFamily,
   genericClassFromFontData,
   isArabicCharset,
-  NON_CJK_SANS_FALLBACKS,
-  NON_CJK_SERIF_FALLBACKS,
   isCjkBreakChar,
   isComplexScriptCodePoint,
   graphemeClusterOffsets,
@@ -221,7 +216,7 @@ import {
 import { drawEaVertRun } from './vertical-text.js';
 import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
-  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, emptyEastAsianSlotCjkLang,
+  emptyEastAsianSlotCjkLang,
   isEastAsianSlotSymbol,
 } from './east-asian-default.js';
 import {
@@ -1335,31 +1330,32 @@ export function cssFontStack(
   // Arabic fallbacks join only runs that contain Arabic text. A face whose
   // recorded charset is Arabic (0xB2), and only such a face, leads with them,
   // so the run's Latin/digits stay with the Arabic fallback.
-  const arabicFamilies = arabicText ? arabicFallbackFamilies(generic === 'serif') : [];
   const variant: 'sans' | 'serif' = generic === 'serif' ? 'serif' : 'sans';
   const authoredCjk = cjkLangFromCharset(parseFontDataByte(fontData?.charset));
-  const nonCjk = variant === 'serif' ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
-  const [latin, ...otherScripts] = nonCjk;
+  const [latin, ...otherScripts] = nonCjkFallbackGroups(variant);
+  const arabic: ScriptFallbackGroup[] = arabicText ? [arabicFallbackGroup(generic === 'serif')] : [];
   // Only the families that may draw the face's own text precede the generic:
   // its substitute, then the Arabic Notos of an Arabic face, the CJK chain of
   // a CJK face, or the Latin Noto. Every other script's fallback follows the
-  // generic, and promoteScriptFallbacks moves those of the scripts this run
+  // generic, and fallbackFamilyList moves those of the scripts this run
   // holds ahead of it again, so a host's script face never draws or sizes a
   // Latin run while a script run still reaches the library face first.
-  let lead: string[];
-  let rest: string[];
+  let lead: readonly string[];
+  let after: ScriptFallbackGroup[];
   if (arabicText && isArabicCharset(parseFontDataByte(fontData?.charset))) {
-    lead = [...arabicFamilies];
-    rest = fallback ? cjkFallbackChain(fallback, 'sans') : [];
+    lead = arabic[0]!.families;
+    after = fallback ? [{ script: 'cjk', families: cjkFallbackChain(fallback, 'sans') }] : [];
   } else {
     const cjk = authoredCjk ?? fallback;
     const cjkFamilies = cjk ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub) : [];
-    lead = authoredCjk ? cjkFamilies : [latin];
-    rest = authoredCjk ? [...nonCjk, ...arabicFamilies] : [...otherScripts, ...cjkFamilies, ...arabicFamilies];
+    const cjkGroup: ScriptFallbackGroup = { script: 'cjk', families: cjkFamilies };
+    lead = authoredCjk ? cjkFamilies : latin!.families;
+    after = authoredCjk ? [latin!, ...otherScripts, ...arabic] : [...otherScripts, cjkGroup, ...arabic];
   }
-  const head = [normalized, ...(sub ? [sub] : []), ...lead];
-  const list = `${quoteAll(head)}, ${generic}${rest.length ? `, ${quoteAll(rest)}` : ''}`;
-  return promoteScriptFallbacks(list, fallbackScriptsOf(text));
+  return fallbackFamilyList(
+    { lead: [normalized, ...(sub ? [sub] : []), ...lead], generic, after },
+    fallbackScriptsOf(text),
+  );
 }
 
 
@@ -1525,7 +1521,6 @@ export function buildFont(
   rc: RenderContext,
   text = '',
   hasNamedFamily = true,
-  extraFamilies: readonly string[] = [],
   fontData?: PptxTextFontData,
 ): string {
   const style  = italic ? 'italic ' : '';
@@ -1542,20 +1537,28 @@ export function buildFont(
   // scripts and the viewer language), never a language read from a face name.
   const fallback = containsCjkScript(text) ? rc.cjkFallback ?? undefined : undefined;
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
-    const families = fallback ? cjkFallbackChain(fallback, normalized === 'serif' ? 'serif' : 'sans') : [];
-    // Library fallback families only; no named platform face. Only the Latin
-    // Noto precedes the generic; the other scripts' Notos and the CJK chain
-    // follow it, so none of them becomes the first available face that draws
-    // the Latin text and sizes the line box.
-    const nonCjk = normalized === 'monospace' ? []
-      : normalized === 'serif' ? [...NON_CJK_SERIF_FALLBACKS]
-      : [...NON_CJK_SANS_FALLBACKS];
-    const [latin, ...otherScripts] = nonCjk;
-    const after = [...otherScripts, ...families];
-    const list = families.length
-      ? promoteScriptFallbacks(
-        `${latin ? `${quoteAll([latin])}, ` : ''}${normalized}${after.length ? `, ${quoteAll(after)}` : ''}`,
-        fallbackScriptsOf(text))
+    // A generic family (an authored one, or the DrawingML hard default when
+    // every font slot is empty, text.rs HARD_DEFAULT_LATIN_FACE) paints its
+    // Latin text with the host's generic face, and takes the library fallback
+    // groups of its class after it: each script's group (and the CJK chain)
+    // moves ahead of the generic only for text of its script, so none of them
+    // becomes the first available face that draws the Latin text and sizes
+    // the line box. Text with a CJK chain keeps the class's Latin face ahead
+    // of the generic instead, so a host's CJK generic never draws its Latin.
+    // Library fallback families only; no named platform face. A monospace
+    // generic has no non-CJK library groups.
+    const variant = normalized === 'serif' ? 'serif' : 'sans';
+    const [latin, ...otherScripts] = normalized === 'monospace' ? [] : nonCjkFallbackGroups(variant);
+    const cjk = fallback ? cjkFallbackChain(fallback, variant) : [];
+    const latinLeads = latin !== undefined && cjk.length > 0;
+    const after: ScriptFallbackGroup[] = [
+      ...(latin && !latinLeads ? [latin] : []),
+      ...otherScripts,
+      ...(cjk.length ? [{ script: 'cjk' as const, families: cjk }] : []),
+      ...(latin && containsArabicFallbackText(text) ? [arabicFallbackGroup(variant === 'serif')] : []),
+    ];
+    const list = after.length || latinLeads
+      ? fallbackFamilyList({ lead: latinLeads ? latin.families : [], generic: normalized, after }, fallbackScriptsOf(text))
       : normalized;
     return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
@@ -1563,18 +1566,11 @@ export function buildFont(
     officeRoute?.family ?? normalized, authoredFamily, fallback, text,
     rc.fontSources?.substitutions, fontData,
   );
-  // Application-default faces follow the primary face in their fallback
-  // order (issue #1627), ahead of the generic web fallbacks.
-  const extras = extraFamilies.filter((name) => name !== normalized);
-  // Match the complete escaped primary string. A callback keeps $&/$' in
-  // authored family names literal instead of treating them as replace tokens.
-  const families = extras.length
-    ? stack.replace(/^("(?:[^"\\]|\\.)*"), /u, (_match, first: string) => `${first}, ${quoteAll(extras)}, `) : stack;
   // Served faces are registered under this presentation's private families
   // (core source-session.ts): every family of the stack a source served is
   // preceded by its private family, so measurement and painting select this
   // presentation's faces and never another document's.
-  return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(families, rc.fontSources?.families)}`;
+  return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(stack, rc.fontSources?.families)}`;
 }
 
 /**
@@ -2085,7 +2081,7 @@ export function paragraphInputRuns(
     const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
     const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText,
       run.fontFamilyEa ? true : hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
-      [], fontDataFor(eaSlot, familyEa));
+      fontDataFor(eaSlot, familyEa));
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -2095,23 +2091,23 @@ export function paragraphInputRuns(
     // caching by the resulting stack preserves clusters without inventing a
     // second text segmentation policy.
     const stackFonts = new Map<string, string>();
-    const stackFontFor = (
-      slot: PptxFontSlot, face: string, text: string, named: boolean, extras: readonly string[] = [],
-    ) => {
+    const stackFontFor = (slot: PptxFontSlot, face: string, text: string, named: boolean) => {
       // `buildFont` depends on text only through these script predicates. Keep
       // cache cardinality bounded by face/script class, not grapheme count.
       const key = `${slot}\0${face}\0${named ? 1 : 0}\0${fallbackScriptsOf(text).join(',')}`
-        + `\0${containsArabicFallbackText(text) ? 1 : 0}\0${extras.join('\0')}`;
+        + `\0${containsArabicFallbackText(text) ? 1 : 0}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras, fontDataFor(slot, face));
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, fontDataFor(slot, face));
       stackFonts.set(key, built);
       return built;
     };
-    // An empty cs slot draws each complex-script character in its script's
-    // application default; the defaults also follow an authored cs face.
+    // An empty cs slot names no face: its text paints with the run's Latin
+    // face and that face's own data (east-asian-default.ts), whose script
+    // fallbacks reach the library face of the text's script.
+    const csSlot: PptxFontSlot = run.fontFamilyCs ? 'cs' : 'latin';
     const csFontFor = (face: string, text: string) =>
-      stackFontFor('cs', face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
+      stackFontFor(csSlot, face, text, run.fontFamilyCs ? true : hasNamedFontFamily(run.fontFamily ?? para.defFontFamily));
     const letterSpacingPx = (run.letterSpacing ?? 0) * PT_TO_EMU * scale;
     // [MS-ODRAWXML] a14:hlinkClr val="tx": the hyperlink keeps the text colour
     // its run inherits instead of the theme hlink colour.
@@ -2188,7 +2184,7 @@ export function paragraphInputRuns(
       const eaSymbol = !isCjkBreakChar(cp) && !!run.fontFamilyEa && isEastAsianSlotSymbol(cp, run.lang);
       const eaGlyph = eaSymbol || isCjkBreakChar(cp);
       const csGlyph = isComplexScriptCodePoint(cp) || INDIC_CS_GLYPH_RE.test(ch);
-      const csFace = csGlyph ? familyCs ?? complexScriptDefaultFace(ch) : family;
+      const csFace = csGlyph ? familyCs ?? family : family;
       let font = eaSymbol ? stackFontFor('ea', familyEa, cluster, true)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor(
           'latin', family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
@@ -5009,12 +5005,9 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
   const bulletInheritedColor = firstRunColorHex
     ? hexToRgba(firstRunColorHex)
     : paraDefaultColor;
-  const firstRunFontFamily = (() => {
-    for (const r of para.runs) {
-      if (r.type === 'text' && r.fontFamily) return r.fontFamily;
-    }
-    return para.defFontFamily ?? null;
-  })();
+  // The marker's authored family: its a:buFont, else the text's
+  // (bullet-marker-family.ts, shared with font demand and requests).
+  const markerSource = bulletMarkerFamily(para);
 
   let bulletLabel  = '';
   let bulletSizePx = bulletBaseSizePx;
@@ -5047,15 +5040,17 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
       : b.sizePct != null
         ? bulletBaseSizePx * (b.sizePct / 100)
         : bulletBaseSizePx;
-    // §21.1.2.4.3 a:buFont names the face of the marker code. A symbol face
+    // §21.1.2.4.3 a:buFont names the face of the marker code; without one
+    // (buFontTx, §21.1.2.4.7, or no typeface element) the marker follows the
+    // text, the first run's font, as an autoNum marker does. A symbol face
     // keeps every code it draws (Wingdings or Symbol where installed); a code
     // it lacks converts to Unicode, drawn in sans-serif: the symbol face's
     // cmap would re-read the converted character as its own code.
-    const markerFamily = normalizeFontFamily(b.fontFamily ?? null, rc);
+    const markerFamily = normalizeFontFamily(markerSource, rc);
     // The marker is one run in one font: where the face draws one of its
     // codes and lacks another (a face with part of its encoding), it stays
     // as authored.
-    const keptFont = buildFont(false, false, bSizePx, markerFamily, rc, bulletLabel, hasNamedFontFamily(b.fontFamily));
+    const keptFont = buildFont(false, false, bSizePx, markerFamily, rc, bulletLabel, hasNamedFontFamily(markerSource));
     const segments = bulletLabel && isSymbolFontFamily(authoredFamilyOf(markerFamily, rc))
       ? symbolFaceSegments(bulletLabel, markerFamily, false, false, rc, keptFont) : null;
     const converted = segments?.some((part) => part.mapped) === true
@@ -5075,7 +5070,7 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
     bulletSizePx = bSizePx;
     bulletFamily = convertedFamily;
     bulletFont  = buildFont(false, false, bSizePx, convertedFamily, rc, bulletLabel,
-      hasNamedFontFamily(b.fontFamily));
+      hasNamedFontFamily(markerSource));
     bulletColor = b.color ? hexToRgba(b.color) : bulletInheritedColor;
     bulletFollowsText = !b.color;
   } else if (bullet.type === 'autoNum') {
@@ -5086,15 +5081,15 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
         ? bulletBaseSizePx * (b.sizePct / 100)
         : bulletBaseSizePx;
     bulletSizePx = bSizePx;
-    bulletFamily = normalizeFontFamily(b.fontFamily ?? firstRunFontFamily, rc);
+    bulletFamily = normalizeFontFamily(markerSource, rc);
     bulletFont = buildFont(
       false,
       false,
       bSizePx,
-      normalizeFontFamily(b.fontFamily ?? firstRunFontFamily, rc),
+      normalizeFontFamily(markerSource, rc),
       rc,
       bulletLabel,
-      hasNamedFontFamily(b.fontFamily ?? firstRunFontFamily),
+      hasNamedFontFamily(markerSource),
     );
     // ECMA-376 §21.1.2.4.4 (buClr): an explicit `<a:buClr>` colours the
     // auto-number marker, mirroring the char-bullet branch above. Only when it

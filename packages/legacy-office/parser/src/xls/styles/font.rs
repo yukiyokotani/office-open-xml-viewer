@@ -60,9 +60,14 @@ pub(super) struct ResolvedFont {
 }
 
 impl ResolvedFont {
-    pub(super) fn minimal_calibri() -> Self {
+    /// The font of a synthesized minimal stylesheet (a BIFF stream without
+    /// FONT or XF records). MS-XLS 2.4.122 has no default face and the
+    /// stream records none, so it names no face: the XLSX renderer paints an
+    /// unnamed workbook default font with the generic chain, as for every
+    /// workbook whose font 0 names none.
+    pub(super) fn minimal() -> Self {
         Self {
-            name: "Calibri".into(),
+            name: String::new(),
             size_twips: 220,
             color_index: 0x7fff,
             weight: 400,
@@ -128,7 +133,8 @@ impl ResolvedFont {
             strike: self.strike,
             size: f64::from(self.size_twips) / 20.0,
             color,
-            name: Some(self.name.clone()),
+            // An empty FontName names no face.
+            name: (!self.name.is_empty()).then(|| self.name.clone()),
             // BIFF8 FONT names the face directly; there is no theme scheme.
             // bCharSet is the same authored metadata as SpreadsheetML
             // `<charset val>` (the XLSX model keeps it without behaviour).

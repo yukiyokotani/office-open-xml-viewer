@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playWmf } from './wmf.js';
-import { cursiveCells } from './wmf-text.js';
+import { cursiveCells, decodeWmfTextBytes } from './wmf-text.js';
 import { decodeRasterOrMetafile, getIncompleteMetafileReport } from './raster-or-metafile.js';
 
 // Synthetic MS-WMF byte fixtures for META_TEXTOUT / META_EXTTEXTOUT and the
@@ -579,19 +579,32 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts()[0].font).toBe('italic 400 20px serif');
   });
 
-  it('decodes the published MT Extra ellipses', () => {
-    const run = play(picture(font({ charset: 2, face: 'MT Extra' }), extText(0, 50, [0x4b, 0x4c, 0x4d, 0x4e, 0x4f])));
-    expect(run.texts()[0].args[0]).toBe('…⋯⋮⋰⋱');
+  it('decodes every symbol-font table family by its table', () => {
+    const run = play(picture(font({ charset: 2, face: 'Wingdings' }), extText(0, 50, [0x4a, 0xe8])));
+    expect(run.texts()[0].args[0]).toBe('\u263a\ufe0e\u{1f87a}');
     expect(run.unsupported).toEqual([]);
   });
 
-  it('keeps codes without a standard Unicode target font-coded in the authored face', () => {
-    // 0xE6 (parenlefttp) maps only to an Adobe Corporate-Use code point.
-    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0xe6])));
+  it('keeps a record with a code without a standard Unicode target font-coded in the authored face, and reports it', () => {
+    // 0x80 is unassigned in the Symbol encoding: the record paints as stored.
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x80])));
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['α', '400 20px serif'],
-      ['', '400 20px "Symbol", sans-serif'],
+      ['\uf061\uf080', '400 20px "Symbol", sans-serif'],
     ]);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('never splits a record between faces, whatever codes the face draws or the table maps', () => {
+    const bytes = new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x80 : 0x61)));
+    const decoded = decodeWmfTextBytes(bytes, 2, 'Symbol', (code) => code === 0x80);
+    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'authored')).toBe(true);
+    expect('units' in decoded && decoded.incomplete).toBe('unsupported symbol encoding');
+  });
+
+  it('measures host coverage once per distinct symbol code of a record', () => {
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, new Array(4096).fill(0x61))));
+    expect(run.texts()[0].args[0]).toBe('α'.repeat(4096));
+    expect(run.counts.measureText).toBeLessThan(10);
   });
 
   it('draws an installed symbol face through its F000 symbol cmap range', () => {
@@ -599,12 +612,25 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['', '400 20px "Private Symbols", sans-serif']]);
   });
 
-  it('substitutes the Windows symbol-charset face for a symbol face the host lacks', () => {
+  it('substitutes no other face for a symbol face the host lacks, and reports it', () => {
     const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily: 0x12 }), extText(0, 50, [0x31, 0x30, 0x61, 0xe6])));
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['10α', '400 20px serif'],
-      ['', '400 20px "Symbol", serif'],
+      ['\uf031\uf030\uf061\uf0e6', '400 20px "Private Symbols", serif'],
     ]);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('gives a record one disposition: a face drawing only some codes converts them all', () => {
+    // Half the codes would stay font-coded and half convert if decided per
+    // code, splitting the record into thousands of draws.
+    const decoded = decodeWmfTextBytes(new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x62 : 0x61))),
+      2, 'Symbol', (code) => code === 0x61);
+    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'symbol')).toBe(true);
+  });
+
+  it('draws a table face the host has through its own symbol cmap', () => {
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])), ['Symbol']);
+    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf061\uf062', '400 20px "Symbol", sans-serif']]);
   });
 });
 

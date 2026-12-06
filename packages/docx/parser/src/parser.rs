@@ -4517,28 +4517,6 @@ impl ThemeColors {
         self.fonts.get(&format!("{group}/{axis}")).cloned()
     }
 
-    /// Fill the complex-script theme slots when the theme leaves them EMPTY
-    /// (`<a:cs typeface=""/>`). ECMA-376 §17.15.1.88 `w:themeFontLang`: the
-    /// document's bidi language selects the actual face for an unspecified
-    /// theme font. Word substitutes Arial for Arabic/Hebrew here (verified
-    /// against sample-7.pdf: the no-rFonts table cells embed ArialMT while
-    /// explicit-rFonts runs embed Sakkal Majalla).
-    pub fn fill_default_cs_font(&mut self, bidi_lang: &str) {
-        let primary = bidi_lang
-            .split('-')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let default = match primary.as_str() {
-            "ar" | "he" => "Arial",
-            _ => return,
-        };
-        for group in ["minor", "major"] {
-            let key = format!("{group}/cs");
-            self.fonts.entry(key).or_insert_with(|| default.to_string());
-        }
-    }
-
     /// Apply §17.15.1.88 `w:themeFontLang`: a theme reference such as
     /// `minorEastAsia` uses the theme `<a:font script="…">` matching the
     /// configured East Asian language before falling back to `<a:ea>`.
@@ -4549,11 +4527,13 @@ impl ThemeColors {
         if let Some(script) = langs.east_asia.as_deref().and_then(theme_script_for_lang) {
             self.apply_script_font_to_axis(script, "ea");
         }
+        // A bidi language whose script the theme names no face for leaves an
+        // empty `<a:cs>` unset: the theme reference then resolves to nothing
+        // and the run's own fonts apply. Word draws such text in an
+        // application default face that the document does not record, so the
+        // library names none.
         if let Some(script) = langs.bidi.as_deref().and_then(theme_script_for_lang) {
             self.apply_script_font_to_axis(script, "cs");
-        }
-        if let Some(bidi) = langs.bidi.as_deref() {
-            self.fill_default_cs_font(bidi);
         }
     }
 
@@ -24493,24 +24473,21 @@ mod theme_cs_tests {
     use super::*;
 
     #[test]
-    fn empty_theme_cs_falls_back_to_arial_for_arabic_bidi_lang() {
+    fn empty_theme_cs_stays_unset_for_an_arabic_bidi_lang() {
         // §17.15.1.88: theme <a:cs typeface=""/> + themeFontLang bidi="ar-SA"
-        // → Word uses Arial for theme-referenced complex-script fonts
-        // (sample-7.pdf embeds ArialMT for the no-rFonts table cells).
+        // with no <a:font script="Arab">: the document names no complex-script
+        // theme face, so the reference stays unresolved (no named default).
         let theme_xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <a:themeElements><a:fontScheme name="Office">
             <a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
             <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>
           </a:fontScheme></a:themeElements></a:theme>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#;
         let mut theme = ThemeColors::parse(theme_xml);
-        assert_eq!(
-            theme.resolve_font("minorBidi"),
-            None,
-            "empty cs typeface is unset"
-        );
-        theme.fill_default_cs_font("ar-SA");
-        assert_eq!(theme.resolve_font("minorBidi").as_deref(), Some("Arial"));
-        assert_eq!(theme.resolve_font("majorBidi").as_deref(), Some("Arial"));
+        theme.apply_theme_font_langs(&parse_theme_font_langs(settings).expect("themeFontLang"));
+        assert_eq!(theme.resolve_font("minorBidi"), None);
+        assert_eq!(theme.resolve_font("majorBidi"), None);
         // Latin axes untouched
         assert_eq!(theme.resolve_font("minorHAnsi").as_deref(), Some("Calibri"));
     }
@@ -24555,26 +24532,19 @@ mod theme_cs_tests {
     }
 
     #[test]
-    fn explicit_theme_cs_font_is_not_overridden() {
+    fn explicit_theme_cs_font_is_kept_for_an_arabic_bidi_lang() {
         let theme_xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <a:themeElements><a:fontScheme name="X">
             <a:minorFont><a:latin typeface="Calibri"/><a:cs typeface="Sakkal Majalla"/></a:minorFont>
           </a:fontScheme></a:themeElements></a:theme>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#;
         let mut theme = ThemeColors::parse(theme_xml);
-        theme.fill_default_cs_font("ar-SA");
+        theme.apply_theme_font_langs(&parse_theme_font_langs(settings).expect("themeFontLang"));
         assert_eq!(
             theme.resolve_font("minorBidi").as_deref(),
             Some("Sakkal Majalla")
         );
-    }
-
-    #[test]
-    fn non_rtl_bidi_lang_adds_no_default() {
-        let mut theme = ThemeColors::parse(
-            "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>",
-        );
-        theme.fill_default_cs_font("en-US");
-        assert_eq!(theme.resolve_font("minorBidi"), None);
     }
 
     #[test]

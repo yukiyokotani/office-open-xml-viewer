@@ -53,9 +53,12 @@ import {
  * case-insensitive names). */
 export type SymbolFontKey = 'symbol' | 'wingdings' | 'wingdings 2' | 'wingdings 3' | 'webdings';
 
-const SYMBOL_FONT_KEYS: ReadonlySet<string> = new Set<SymbolFontKey>([
+/** Every {@link SymbolFontKey}. */
+export const SYMBOL_FONT_KEY_LIST: readonly SymbolFontKey[] = Object.freeze([
   'symbol', 'wingdings', 'wingdings 2', 'wingdings 3', 'webdings',
 ]);
+
+const SYMBOL_FONT_KEYS: ReadonlySet<string> = new Set<SymbolFontKey>(SYMBOL_FONT_KEY_LIST);
 
 /** The table key of `fontFamily`, or undefined. An exact name match: a Latin
  * face such as "SymbolMT" or "Wingdings Pro" is not one of these encodings. */
@@ -205,6 +208,20 @@ function convertCodePoint(
   // bound to the Emoji property): it converts unless proven not to take the
   // text colour. Inconclusive converts, as a text-default character.
   return options.monochrome?.(target) === false ? undefined : converted(target);
+}
+
+/** The full table of `key` with every emoji-capable target written with
+ * VS15 (text presentation), for a caller that converts a code without a
+ * monochrome proof: GDI metafile text (metafile-symbol-encoding.ts). */
+const TEXT_PRESENTATION_LOOKUPS = new Map<SymbolFontKey, Readonly<Record<number, string>>>();
+export function symbolFontTextTable(key: SymbolFontKey): Readonly<Record<number, string>> {
+  let table = TEXT_PRESENTATION_LOOKUPS.get(key);
+  if (!table) {
+    table = Object.freeze(Object.fromEntries(Object.entries(FULL_LOOKUPS.get(key) ?? {})
+      .map(([code, target]) => [Number(code), EMOJI_CAPABLE.test(target) ? target + TEXT_PRESENTATION : target])));
+    TEXT_PRESENTATION_LOOKUPS.set(key, table);
+  }
+  return table;
 }
 
 /**

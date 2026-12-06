@@ -6,6 +6,7 @@ import {
 } from '@silurus/ooxml-core/internal/font-scalar-demand';
 import { symbolFontKey, type FontPreloadDemand, type TextBody } from '@silurus/ooxml-core';
 import { preparedPowerPointText } from './font-display-text.js';
+import { bulletMarkerFamily } from './bullet-marker-family.js';
 import type { Paragraph, Slide, SlideElement } from './types';
 
 /** Optional loading policy, not OOXML rendering behavior. Collects every
@@ -100,19 +101,18 @@ export function collectSlideFontDemand(
     if (textBody.vert && VERTICAL_FORM_VERTS.has(textBody.vert) && !scalars.add(VERTICAL_PRESENTATION_FORMS)) return false;
     for (const para of textBody.paragraphs) {
       // The parsed inherit sentinel produces no marker in resolveBulletLabel,
-      // just like none. A char marker paints its code in its a:buFont
-      // (§21.1.2.4.3; renderer paragraphBullet), converted like run text when
-      // that face is symbol-encoded. An auto-number label paints in its
-      // a:buFont, else the first run's face; its counter is unbounded across
-      // startAt values, so every scalar any scheme writes is demanded. A picture
-      // marker paints no text (its image is checked with the element's).
+      // just like none. A char marker paints its code, and an auto-number
+      // label its text, in the marker family (its a:buFont, else the text's:
+      // bullet-marker-family.ts; renderer paragraphBullet), a char code
+      // converted like run text when that face is symbol-encoded. The
+      // counter is unbounded across startAt values, so every scalar any
+      // scheme writes is demanded. A picture marker paints no text (its image
+      // is checked with the element's).
       const bullet = para.bullet as TextBody['paragraphs'][number]['bullet'] | { type: 'blip' };
       if (bullet?.type === 'char') {
-        if (!add(bullet.char, bullet.fontFamily)) return false;
+        if (!add(bullet.char, bulletMarkerFamily(para))) return false;
       } else if (bullet?.type === 'autoNum') {
-        const firstRun = para.runs.find((run) => run.type === 'text' && !!run.fontFamily);
-        const face = bullet.fontFamily ?? (firstRun?.type === 'text' ? firstRun.fontFamily : null) ?? para.defFontFamily;
-        if (!add(AUTONUM_ALPHABET, face)) return false;
+        if (!add(AUTONUM_ALPHABET, bulletMarkerFamily(para))) return false;
       } else if (bullet?.type !== 'none' && bullet?.type !== 'inherit' && bullet?.type !== 'blip') return false;
       // An MCE preview of a failed equation (`mathFallbacks`, §M.1 Fallback)
       // paints its text as spelled in the generic sans-serif face.

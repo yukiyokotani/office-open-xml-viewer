@@ -233,6 +233,15 @@ describe('XLSX font-source demand', () => {
     expect(demand.take()?.fallbackFamilies).toEqual(['Noto Sans SC', 'Noto Serif SC']);
   });
 
+  it('routes unstyled slicer item CJK through the workbook default font\'s charset', () => {
+    // Font 0 records GB2312 (134): an item state without a face paints with
+    // it (renderer slicerFont), whose stack leads with the SC chain.
+    const demand = new XlsxFontDemand(workbook({ fonts: [font('Example SC', { charset: 134 })] }), 'jp', []);
+    demand.take();
+    demand.worksheetParts(sheet([], { slicers: [{ caption: 'Latin', items: [{ name: '漢あ', selected: true }] }] } as never));
+    expect(demand.take()?.fallbackFamilies).toEqual(expect.arrayContaining(['Noto Sans SC']));
+  });
+
   it('feeds number-format output into script evidence as well as scalars', () => {
     // Built-in 31 paints yyyy"年"m"月"d"日" in a numeric-only workbook.
     const demand = new XlsxFontDemand(workbook({ cellXfs: [{ numFmtId: 31, fontId: 0 }] }), 'jp', []).take();

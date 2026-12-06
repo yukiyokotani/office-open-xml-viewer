@@ -669,7 +669,10 @@ function drawText(s: PlayState, record: string, output: Parameters<typeof drawWm
     if ('problem' in result) {
       s.unsupported.add(`${record} (${result.problem})`);
       if (s.textAlign & TA_UPDATECP) s.currentPositionKnown = false;
-    } else if (result.drew) s.drew = true;
+    } else {
+      if (result.drew) s.drew = true;
+      if (result.incomplete) s.unsupported.add(`${record} (${result.incomplete})`);
+    }
   } catch {
     // A context without text support (some test or server-side contexts).
     s.unsupported.add(`${record} (text output failed)`);

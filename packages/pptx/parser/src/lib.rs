@@ -9678,7 +9678,7 @@ mod tests {
     /// collection whose Latin face is empty draws its Latin text in Arial, not
     /// the defaultTextStyle face, while ea/cs keep that collection.
     #[test]
-    fn font_ref_to_an_empty_latin_collection_draws_arial() {
+    fn font_ref_to_an_empty_latin_collection_takes_the_hard_default_face() {
         let theme = HashMap::from(
             [("+mn-lt", "Corbel"), ("+mj-script-Jpan", "MajorJpan")]
                 .map(|(k, v)| (k.to_owned(), v.to_owned())),
@@ -9709,7 +9709,10 @@ mod tests {
         let TextRun::Text(run) = &shape.text_body.expect("body").paragraphs[0].runs[0] else {
             panic!("text run expected")
         };
-        assert_eq!(run.font_family.as_deref(), Some("Arial"));
+        assert_eq!(
+            run.font_family.as_deref(),
+            Some(crate::text::HARD_DEFAULT_LATIN_FACE)
+        );
         assert_eq!(run.font_family_ea.as_deref(), Some("MajorJpan"));
     }
 

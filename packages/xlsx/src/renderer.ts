@@ -8,13 +8,13 @@ import { drawShapeStackedText } from './shape-stacked-text.js';
 import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
-import { arabicFallbackFamilies, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
+import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { containsCjkScript, fallbackScriptsOf, promoteScriptFallbacks } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { activeFontSet, findReferenceFontMetrics, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, NON_CJK_SERIF_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, officeRequestKey, shapeOfficeRouteKey, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -335,8 +335,10 @@ function bindNormalFontState(
   const route = tupleKey === null || !routes ? undefined : ownValue(routes, tupleKey);
   const hasDeclaredFace = worksheet.defaultFontFamily
     ? hasDeclaredFamilyFace(worksheet.defaultFontFamily, fontSet) : false;
-  const canvasMdw = measureCtx && worksheet.defaultFontFamily && worksheet.defaultFontSize
-    ? computeMdw(worksheet.defaultFontFamily, worksheet.defaultFontSize, route,
+  // A default font naming no face (a stylesheet that names none) still
+  // paints cells with its stack: MDW measures that stack too.
+  const canvasMdw = measureCtx && worksheet.defaultFontSize
+    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize, route,
       sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
       worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
       regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
@@ -472,14 +474,6 @@ export interface XlsxFontData {
  * leads so shared Han glyphs take the document language's shapes; see
  * core/fonts/scripts.ts. Exported for unit testing.
  */
-/** `"Substitute", ` when a font source loaded a substitute for `family`
- * that covers `text` (script-scoped ones only for text of their script),
- * else `''`: the one substitution rule every XLSX stack builder uses. */
-function loadedSubstitutePart(substitutions: LoadedSubstitutions | undefined, family: string, text: string): string {
-  const loaded = substitutions?.get(fontFamilyKey(family));
-  return loaded && substituteEntryCoversText(loaded, text, 'any') ? `${quoteCssFontFamily(loaded.family)}, ` : '';
-}
-
 export function cssTailFor(
   name: string | null | undefined,
   fallback?: CjkLang,
@@ -510,10 +504,8 @@ export function cssTailFor(
   // A CJK face's own region chain already precedes; the workbook's Han
   // fallback joins only a non-CJK face.
   const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
-  const classFamilies = generic === 'mono' && !cjk
-    ? []
-    : serif ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
-  const arabic = containsArabicFallbackText(text) ? arabicFallbackFamilies(serif) : [];
+  const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
+  const arabic: ScriptFallbackGroup[] = containsArabicFallbackText(text) ? [arabicFallbackGroup(serif)] : [];
   const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
   // The keyword follows the families that may draw the face's own text (its
   // substitute, its CJK chain, or the Latin Noto of a non-CJK face); every
@@ -522,16 +514,20 @@ export function cssTailFor(
   // face, which draws the Latin text and sizes the line box: an Arabic or CJK
   // Noto a host provides must not draw a Latin face's text. The fallbacks of
   // the scripts this text holds then move ahead of the keyword again (core
-  // promoteScriptFallbacks), so a browser's generic family never paints those
+  // fallbackFamilyList), so a browser's generic family never paints those
   // glyphs in place of the library face.
-  const [latin, ...otherScripts] = classFamilies;
-  const lead = cjk || !latin ? families : [...families, latin];
-  const rest = cjk || !latin ? [...classFamilies, ...regional, ...arabic] : [...otherScripts, ...regional, ...arabic];
-  const ordered = [...lead, ...rest];
-  const unique = ordered.filter((family, index) => ordered.indexOf(family) === index);
-  const quoted = unique.map((family) => quoteCssFontFamily(family));
-  quoted.splice(new Set(lead).size, 0, keyword);
-  return promoteScriptFallbacks(quoted.join(', '), fallbackScriptsOf(text));
+  const [latin, ...otherScripts] = classGroups;
+  const regionalGroup: ScriptFallbackGroup[] = regional.length ? [{ script: 'cjk', families: regional }] : [];
+  const lead = cjk || !latin ? families : [...families, ...latin.families];
+  const rest = cjk || !latin ? [...classGroups, ...regionalGroup, ...arabic] : [...otherScripts, ...regionalGroup, ...arabic];
+  // Each family appears once, at its first place.
+  const seen = new Set<string>();
+  const once = (names: readonly string[]) => names.filter((name) => !seen.has(name) && !!seen.add(name));
+  return fallbackFamilyList({
+    lead: once(lead),
+    generic: keyword,
+    after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
+  }, fallbackScriptsOf(text));
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The
@@ -676,20 +672,21 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
  *  source digit metric; when that face is unavailable, its catalog hmtx digit
  *  width cannot be used alongside a wider Canvas fallback without clipping
  *  cell text. The retained
- *  exact local/application face still wins when available. If the parser did
- *  not identify a default font, use the conventional 8 px fallback. */
+ *  exact local/application face still wins when available. A default font
+ *  naming no face measures the stack its cells paint with; without a default
+ *  font size (or a measuring context), use the conventional 8 px fallback. */
 export function getMdwForWorksheet(ws: Pick<Worksheet,
   'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
   | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
-  if (!ws.defaultFontFamily || !ws.defaultFontSize) return MDW_FALLBACK;
+  if (!ws.defaultFontSize) return MDW_FALLBACK;
   const weight = ws.defaultFontBold ? 700 : 400;
   const style = ws.defaultFontItalic ? 'italic' : 'normal';
-  const tupleKey = officeRequestKey({ family: ws.defaultFontFamily, weight, style });
   const worksheetRoutes = officeRoutesByWorksheet.get(ws as Worksheet);
-  const route = worksheetRoutes ? ownValue(worksheetRoutes, tupleKey) : undefined;
+  const route = ws.defaultFontFamily && worksheetRoutes
+    ? ownValue(worksheetRoutes, officeRequestKey({ family: ws.defaultFontFamily, weight, style })) : undefined;
   const boundFont = normalFontBindingByWorksheet.get(ws as Worksheet);
   return boundFont?.canvasMdw ?? computeMdw(
-    ws.defaultFontFamily, ws.defaultFontSize,
+    ws.defaultFontFamily ?? '', ws.defaultFontSize,
     route,
     fontSourcesByWorksheet.get(ws as Worksheet)?.substitutions,
     weight,
@@ -1231,7 +1228,14 @@ function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFal
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
   const weight = selected.weight === 400 ? '' : `${selected.weight} `;
   if ((font as SymbolCellFont).symbolUnicode) return `${style}${weight}${sizePx}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
-  return `${style}${weight}${sizePx}px ${contextScoped(ctx, fontStackFor(
+  return `${style}${weight}${sizePx}px ${cellFontFamilies(ctx, font, cjkFallback, text)}`;
+}
+
+/** The CSS family list `font` paints `text` with in `ctx`: its face, or for a
+ *  font naming no face the workbook default font (cachedThemeCellFont). */
+function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang, text = ''): string {
+  const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
+  return contextScoped(ctx, fontStackFor(
     selected.family, cjkFallback, text,
     officeRoute(ctx, selected.family, font.bold, font.italic),
     contextSubstitutions(ctx),
@@ -1240,7 +1244,7 @@ function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFal
     // The style font's records describe its own face only.
     selected.fontData
       ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
-  ))}`;
+  ));
 }
 
 /** A cell or run font whose text converted from a symbol encoding
@@ -4589,7 +4593,7 @@ export function renderViewport(
       scrollOffsetX, scrollOffsetY,
       scrollAreaX, scrollAreaY,
       scrollAreaW, scrollAreaH,
-      worksheet.rightToLeft === true, canvasW,
+      worksheet.rightToLeft === true, canvasW, cjkFallback,
     );
   }
 
@@ -6900,8 +6904,13 @@ function renderCharts(
 // default slicer style. Custom styles resolve from the workbook's standard
 // table-style dxfs (frame/header) plus x14 slicer-style dxfs (item states).
 
-const SLICER_HEADER_FONT = '600 12px "Meiryo UI", "Segoe UI", sans-serif';
-const SLICER_ITEM_FONT   = '11px "Meiryo UI", "Segoe UI", sans-serif';
+// Text of a slicer style element without a font (§18.8.40 dxf; a built-in or
+// absent style) paints in the workbook's default font, `<fonts>[0]`, as a
+// cell font naming no face does: SpreadsheetML names no other slicer face,
+// and the application's own slicer faces are not document data. The library's
+// default size and weight for that text are drawing policy.
+const SLICER_HEADER_FONT = { weight: 600, sizePx: 12 } as const;
+const SLICER_ITEM_FONT   = { weight: 400, sizePx: 11 } as const;
 const SLICER_BG           = '#FFFFFF';
 const SLICER_BORDER       = '#BFBFBF';
 const SLICER_HEADER_BG    = '#F2F2F2';
@@ -6929,6 +6938,7 @@ function renderSlicers(
   scrollAreaH: number,
   rtl: boolean,
   canvasW: number,
+  cjkFallback?: CjkLang,
 ): void {
   if (scrollAreaW <= 0 || scrollAreaH <= 0) return;
   const slicers = ws.slicers;
@@ -6965,7 +6975,7 @@ function renderSlicers(
     ctx.rect(clipX, scrollAreaY, scrollAreaW, scrollAreaH);
     ctx.clip();
 
-    drawSlicerFrame(ctx, anchor.caption, anchor.items, x, y, w, h, cs, anchor.style);
+    drawSlicerFrame(ctx, anchor.caption, anchor.items, x, y, w, h, cs, anchor.style, cjkFallback);
 
     ctx.restore();
   }
@@ -6981,6 +6991,7 @@ export function drawSlicerFrame(
   h: number,
   cs: number,
   style?: SlicerStyle,
+  cjkFallback?: CjkLang,
 ): void {
   const custom = style != null;
   // Outer frame. For a custom style, an absent border/fill contributes no
@@ -7002,7 +7013,7 @@ export function drawSlicerFrame(
     ctx.fillRect(x + 1, y + 1, w - 2, headerH);
   }
   ctx.fillStyle = style?.header?.fontColor ?? SLICER_HEADER_FG;
-  ctx.font = slicerFont(style?.header, SLICER_HEADER_FONT, cs, fontSourcesByContext.get(ctx), caption);
+  ctx.font = slicerFont(ctx, style?.header, SLICER_HEADER_FONT, cs, caption, cjkFallback);
   const captionPaint = slicerSymbolPaint(ctx, style?.header, cs, caption);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -7029,7 +7040,6 @@ export function drawSlicerFrame(
   const itemH = Math.min(preferredItemH, (listH - gap * (visible - 1)) / visible);
   if (itemH <= 0) return;
 
-  ctx.font = scaleFont(SLICER_ITEM_FONT, cs, fontSourcesByContext.get(ctx)?.families);
   const itemPad = 8 * cs;
   for (let i = 0; i < visible; i++) {
     const item = items[i];
@@ -7060,7 +7070,7 @@ export function drawSlicerFrame(
         ctx.strokeRect(listX + 0.5, iy + 0.5, listW - 1, itemH - 1);
       }
     }
-    ctx.font = slicerFont(itemStyle, SLICER_ITEM_FONT, cs, fontSourcesByContext.get(ctx), item.name);
+    ctx.font = slicerFont(ctx, itemStyle, SLICER_ITEM_FONT, cs, item.name, cjkFallback);
     const itemPaint = slicerSymbolPaint(ctx, itemStyle, cs, item.name);
     ctx.fillStyle = itemStyle?.fontColor ??
       (selected ? SLICER_ITEM_SEL_FG : SLICER_ITEM_OFF_FG);
@@ -7103,45 +7113,56 @@ function slicerSymbolPaint(
   ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined, cs: number, text: string,
 ): SlicerPaint {
   const kept = ctx.font;
-  if (!style?.fontFamily || !isSymbolFontFamily(style.fontFamily)) {
+  // The face the label paints with (slicerFont): the authored one, or with
+  // none the workbook default font.
+  const family = slicerFaceFamily(ctx, style);
+  if (!family || !isSymbolFontFamily(family)) {
     return { paint: (value) => value, segments: [{ authored: text, font: kept }] };
   }
-  const sources = fontSourcesByContext.get(ctx);
-  const painted = symbolPaint(symbolOracle(ctx), text, style.fontFamily, kept,
-    () => slicerFont({ ...style, fontSize: 24 }, '', 1, sources, '', true));
-  const unicode = slicerFont(style, '', cs, sources, text, true);
+  const painted = symbolPaint(symbolOracle(ctx), text, family, kept,
+    () => slicerFont(ctx, { ...style, fontSize: 24 }, SLICER_ITEM_FONT, 1, '', undefined, true));
+  const unicode = slicerFont(ctx, style, SLICER_ITEM_FONT, cs, text, undefined, true);
   return {
     paint: painted.paint,
     segments: painted.segments.map((segment) => ({ authored: segment.authored, font: segment.unicode ? unicode : kept })),
   };
 }
 
-function slicerFont(
-  style: SlicerElementStyle | undefined,
-  fallback: string,
-  cs: number,
-  sources: XlsxLoadedFontSources | undefined,
-  text: string,
-  symbolUnicode = false,
-): string {
-  if (!style) return scaleFont(fallback, cs, sources?.families);
-  const size = Math.round((style.fontSize ?? 11) * cs);
-  const weight = style.fontBold ? 'bold ' : '';
-  if (symbolUnicode) return `${weight}${size}px ${scopeServedFontFamilies(SYMBOL_UNICODE_FAMILIES, sources?.families)}`;
-  // An authored slicer face takes the substitute a font source loaded for
-  // it, exactly as cell and shape text do (script-gated by the painted text).
-  const family = style.fontFamily
-    ? `${quoteCssFontFamily(style.fontFamily)}, ${loadedSubstitutePart(sources?.substitutions, style.fontFamily, text)}"Segoe UI", sans-serif`
-    : '"Meiryo UI", "Segoe UI", sans-serif';
-  return `${weight}${size}px ${scopeServedFontFamilies(family, sources?.families)}`;
+/** The family slicer text in `style` paints with: its own face, or with none
+ *  the workbook default font's (as {@link cellFontFamilies} selects it). */
+function slicerFaceFamily(ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined): string | null {
+  return cachedThemeCellFont(slicerCellFont(style, SLICER_ITEM_FONT), themeCellFontByContext.get(ctx)).family ?? null;
 }
 
-function scaleFont(css: string, cs: number, families?: ReadonlyMap<string, string>): string {
-  // Re-scale the leading `<size>px` token by `cs`, and scope the family list
-  // after it to the served families. Safe fallback: leave the string as-is so
-  // the slicer remains readable when parsing fails.
-  return css.replace(/(\d+(?:\.\d+)?)px (.*)$/, (_, n, list: string) =>
-    `${Math.round(Number(n) * cs)}px ${scopeServedFontFamilies(list, families)}`);
+/** The cell font slicer text in `style` paints as (slicerFont). */
+function slicerCellFont(
+  style: SlicerElementStyle | undefined,
+  fallback: { readonly weight: number; readonly sizePx: number },
+): CellFont {
+  const weightValue = style ? (style.fontBold ? 700 : 400) : fallback.weight;
+  return {
+    name: style?.fontFamily ?? null, bold: weightValue >= 700, italic: false,
+    underline: false, strike: false, size: style?.fontSize ?? fallback.sizePx, color: null,
+  };
+}
+
+function slicerFont(
+  ctx: CanvasRenderingContext2D,
+  style: SlicerElementStyle | undefined,
+  fallback: { readonly weight: number; readonly sizePx: number },
+  cs: number,
+  text: string,
+  cjkFallback?: CjkLang,
+  symbolUnicode = false,
+): string {
+  const size = Math.round((style ? style.fontSize ?? 11 : fallback.sizePx) * cs);
+  const weightValue = style ? (style.fontBold ? 700 : 400) : fallback.weight;
+  const weight = !style ? (weightValue === 400 ? '' : `${weightValue} `) : style.fontBold ? 'bold ' : '';
+  if (symbolUnicode) return `${weight}${size}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
+  // An authored slicer face, or with none the workbook default font, takes
+  // the stack a cell font takes (its loaded substitute, script fallbacks and
+  // class from its own records), so no named face is chosen in its place.
+  return `${weight}${size}px ${cellFontFamilies(ctx, slicerCellFont(style, fallback), cjkFallback, text)}`;
 }
 
 function drawClippedText(
