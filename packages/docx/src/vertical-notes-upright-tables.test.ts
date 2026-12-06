@@ -156,6 +156,35 @@ describe('document-end notes beside upright tables', () => {
     }
   });
 
+  it.each(['tbRl', 'tbLrV'] as const)('wrap a separator with text around a tall table (%s)', (direction) => {
+    // A separator story with a large character after its mark: only a bare
+    // mark is laid out in the room below the table; this one wraps like
+    // text and stays inside the column.
+    const separator = '<w:p><w:r><w:separator/></w:r><w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>※</w:t></w:r></w:p>';
+    const pages = layOutPages(direction, [P, endnoted(table(2, 340)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: NOTE, endnoteSeparator: separator });
+    const page = pages[0]!;
+    expect(page.separatorLines.length).toBeGreaterThan(0);
+    for (const line of page.separatorLines) {
+      expect(line.inlineStart).toBeGreaterThanOrEqual(MARGIN.top - 1e-6);
+      expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+    }
+    for (const rule of page.noteRules) expect(rule.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('move a scalar separator rule below the table, keeping its length (%s)', (direction) => {
+    // No separator story: the library's scalar rule starts below the table
+    // it meets and keeps its length where the column has room for it.
+    const pages = layOutPages(direction, [P, endnoted(table(2, 100)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: NOTE, endnoteSeparator: null });
+    const page = pages[0]!;
+    expect(page.noteRules).toHaveLength(1);
+    const rule = page.noteRules[0]!;
+    expect(rule.block).toBeLessThan(tablesRange(direction, page).end);
+    expect(rule.inlineStart).toBeGreaterThanOrEqual(tablesBottom(page) - 1e-6);
+    expect(rule.inlineEnd - rule.inlineStart).toBeGreaterThan(100);
+  });
+
   it('leaves horizontal document-end notes where they were', () => {
     const pages = layOutPages('lrTb', [P, endnoted(table(2, 40)), '<w:p/>'], 1, 360, undefined, undefined,
       { endnote: NOTE });

@@ -2150,9 +2150,11 @@ function noteUprightExclusions(
  * block position `ruleYPt` keeps to the room its strip has beside the upright
  * blocks it meets, as the separator paragraph's text does: it starts past
  * every exclusion that covers its start and ends where the next one begins.
- * The marker of a separator story is already laid out in that room
- * (acquireSeparatorBesideUprightBlocks); the scalar band has no paragraph
- * that wraps. A rule left with no room is empty, and no rule is drawn.
+ * A rule placed by a laid-out marker is only cut there (the marker already
+ * lies in that room, acquireSeparatorBesideUprightBlocks); a rule with no
+ * marker (the scalar band, a run-free separator paragraph, a full rule)
+ * moves with its start and keeps its length up to `areaEndPt`. A rule left
+ * with no room is empty, and no rule is drawn.
  */
 function uprightClearedRuleSpan(
   span: Readonly<{ fromXPt: number; toXPt: number }>,
@@ -2161,6 +2163,8 @@ function uprightClearedRuleSpan(
   /** The block range [ruleYPt, endYPt) a strip takes, when it is more than
    * the rule's position. */
   endYPt?: number,
+  /** Present for a rule with no marker: the end of its area. */
+  areaEndPt?: number,
 ): Readonly<{ fromXPt: number; toXPt: number }> {
   if (!exclusions || exclusions.length === 0) return span;
   const met = exclusions.map(({ exclusion }) => exclusion.bounds)
@@ -2179,7 +2183,9 @@ function uprightClearedRuleSpan(
       }
     }
   }
-  const toXPt = Math.min(span.toXPt, ...met.filter((bounds) => bounds.xPt > fromXPt).map((bounds) => bounds.xPt));
+  const endXPt = areaEndPt === undefined ? span.toXPt
+    : Math.min(areaEndPt, fromXPt + (span.toXPt - span.fromXPt));
+  const toXPt = Math.min(endXPt, ...met.filter((bounds) => bounds.xPt > fromXPt).map((bounds) => bounds.xPt));
   return toXPt > fromXPt ? { fromXPt, toXPt } : { fromXPt: span.toXPt, toXPt: span.toXPt };
 }
 
@@ -2346,7 +2352,8 @@ function layoutBodyNotes(
             return { fromXPt, toXPt: Math.min(areaRightPt, fromXPt + ruleLengthPt) };
           })()
       : span;
-    const ruleSpan = uprightClearedRuleSpan(markedRuleSpan, ruleYPt, uprightExclusions);
+    const ruleSpan = uprightClearedRuleSpan(markedRuleSpan, ruleYPt, uprightExclusions, undefined,
+      marker && separatorMode === 'short' ? undefined : areaRightPt);
     const ruleSegments = first && !reservedDefinitions && separatorMode !== 'none'
       && request.blankLeadingAdvancePt === undefined
       && (!uprightExclusions || ruleSpan.toXPt > ruleSpan.fromXPt)
@@ -2444,6 +2451,22 @@ function layoutBodyNotes(
   return Object.freeze(notes);
 }
 
+/** A selected separator story that is its mark alone: one paragraph
+ * without borders or shading whose runs are the marker run, the inline
+ * object glued before it and empty text. */
+function selectedSeparatorIsBareMark(
+  context: BodySessionDependencies,
+  definition: SelectedNoteSeparatorDefinitionInput,
+): boolean {
+  if (definition.paragraphCount !== 1) return false;
+  const source = context.source.blocks.resolve(definition.paragraph);
+  if (source.type !== 'paragraph' || source.shading || source.borders) return false;
+  const markerRunIndex = source.runs.findIndex(isNoteSeparatorMarkerRun);
+  return markerRunIndex >= 0 && source.runs.every((run, index) => index === markerRunIndex
+    || (run.type === 'shape' && index === markerRunIndex - 1)
+    || (run.type === 'text' && ((run as Readonly<{ text?: string }>).text ?? '').length === 0));
+}
+
 /**
  * `word-vertical-section-upright-block-table`: a note separator story laid
  * out where its strip meets the page's upright blocks (document-end notes,
@@ -2455,19 +2478,26 @@ function layoutBodyNotes(
  * mark's own (noteSeparatorMarkerAdvancePt), which such a room does not
  * hold, and the drawn rule is cut to its area: so where the story laid out
  * without the blocks meets one and the room past them along its strip is at
- * least `leastRoomPt` (the least room of a strip beside a table), the story
- * is laid out in that room as its area. In less room it wraps around the
- * blocks like the note text and resumes past them. Returns the story and
- * the container it was laid out in.
+ * least `leastRoomPt` (the least room of a strip beside a table), a story
+ * that is its mark alone is laid out in that room as its area. In less room,
+ * and a story with more than its mark always, it wraps around the blocks
+ * like the note text and resumes past them. Returns the story and the
+ * container it was laid out in.
  */
 function acquireSeparatorBesideUprightBlocks<Container extends FlowContainer>(
   container: Container,
   exclusions: readonly UprightBlockExclusionEntry[] | undefined,
   leastRoomPt: number,
+  /** The story is its mark alone (selectedSeparatorIsBareMark): nothing of
+   * it but the rule paints, which is cut to the room. A story with text,
+   * decorations or more paragraphs wraps around the blocks instead, so that
+   * none of its ink leaves the column. */
+  bareMark: boolean,
   acquire: (container: Container, exclusions?: readonly UprightBlockExclusionEntry[]) => StoryLayout,
 ): Readonly<{ story: StoryLayout; container: Container }> {
+  if (!exclusions || exclusions.length === 0) return { story: acquire(container), container };
+  if (!bareMark) return { story: acquire(container, exclusions), container };
   const plain = acquire(container);
-  if (!exclusions || exclusions.length === 0) return { story: plain, container };
   const startPt = plain.flowBounds.yPt;
   const endPt = startPt + Math.max(plain.advancePt, plain.flowBounds.heightPt);
   const met = exclusions.filter(({ exclusion: { bounds } }) =>
@@ -2509,10 +2539,11 @@ function acquireReservedNoteSeparator(
   let story: StoryLayout;
   let placed: typeof container = container;
   try {
+    // A producer's reserved story wraps around the blocks like text.
     ({ story, container: placed } = acquireSeparatorBesideUprightBlocks(container, uprightExclusions,
-      // A reserved separator story keeps the section's grid.
       request.section.grid.kind === 'none'
         ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
+      false,
       (bounds, exclusions) => acquireBodyStoryLayout(context.storyAcquisitionContext, {
         source: definition.root,
         pageIndex: request.pageIndex,
@@ -2628,6 +2659,7 @@ function acquireSelectedNoteSeparatorBand(
   try {
     ({ story } = acquireSeparatorBesideUprightBlocks(container, uprightExclusions,
       WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
+      selectedSeparatorIsBareMark(context, definition),
       (bounds, exclusions) => acquireBodyStoryLayout(context.storyAcquisitionContext, {
         source: definition.root,
         pageIndex: request.pageIndex,

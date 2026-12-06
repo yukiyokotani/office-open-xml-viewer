@@ -94,6 +94,9 @@ export type Stories = Readonly<{
   /** The content of endnote 1, which `ENDNOTE_REFERENCE` refers to; endnotes
    * sit at the end of the document (the default w:endnotePr). */
   endnote?: string;
+  /** The content of the endnote separator story in place of the bare
+   * separator mark; null omits the story. */
+  endnoteSeparator?: string | null;
   /** The document's compatibility mode (w:compatSetting compatibilityMode). */
   compatibilityMode?: number;
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
@@ -182,7 +185,8 @@ function docx(
     ] as Array<[string, Uint8Array]>),
     ...(stories.endnote === undefined ? [] : [
       ['word/endnotes.xml', xml(`<w:endnotes xmlns:w="${W}">`
-        + '<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>'
+        + (stories.endnoteSeparator === null ? ''
+          : `<w:endnote w:type="separator" w:id="-1">${stories.endnoteSeparator ?? '<w:p><w:r><w:separator/></w:r></w:p>'}</w:endnote>`)
         + '<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>'
         + `<w:endnote w:id="1">${stories.endnote}</w:endnote></w:endnotes>`)],
     ] as Array<[string, Uint8Array]>),
@@ -257,6 +261,9 @@ export interface Page {
   /** The page's note separator rules: their block position like `strips`,
    * and their inline (physical y) extent. */
   readonly noteRules: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines of the page's note separator paragraphs: their block
+   * position like `strips`, and their inline (physical y) extent. */
+  readonly separatorLines: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -319,7 +326,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -333,6 +340,12 @@ export function layOutPages(
     for (const segment of [...note.separator, ...(note.leading?.rule ? [note.leading.rule.segment] : [])]) {
       page.noteRules.push({ block: segment.from.yPt - blockOrigin,
         inlineStart: Math.min(segment.from.xPt, segment.to.xPt), inlineEnd: Math.max(segment.from.xPt, segment.to.xPt) });
+    }
+    for (const separator of [note.leading?.paragraph, ...(note.leading?.followingParagraphs ?? [])]) {
+      for (const line of separator?.lines ?? []) {
+        page.separatorLines.push({ block: line.bounds.yPt - blockOrigin,
+          inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
+      }
     }
     for (const block of note.story.blocks) {
       if (block.kind !== 'paragraph') continue;
