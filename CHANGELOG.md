@@ -5,6 +5,51 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.91.2 — 2026-12-06
+
+Compatible patch release. No migration is required.
+
+- **Excel and VS Code: shortcuts on non-Latin keyboards:** Ctrl+C in
+  `XlsxViewer` and Ctrl+F in the VS Code find popup did nothing on keyboard
+  layouts whose keys do not produce Latin letters. They now work on any
+  layout. Shift, Alt/AltGr and IME composition keep their previous behaviour
+  (#2473).
+- **Excel: copy without the async Clipboard API:** copying a selection failed
+  where the async Clipboard API is unavailable, such as a page served over
+  plain HTTP. It now falls back to the browser's copy command (#2472).
+- **Word: deleted note shapes in markup view:** with `showTrackedChanges`, a
+  shape in a deleted footnote with a margin-relative vertical alignment was
+  painted over the notes at the page margin. It now sits above the page's
+  notes, where a live note shape sits (#2407).
+- **Word: long note continuations before a new-page section:** a section that
+  starts a new page used to begin above the tail of a long footnote continued
+  from the previous section. The note tail now ends on its own pages first,
+  as Word does (#2456).
+- **Word: objects laid out in a table cell:** a floating object with
+  `layoutInCell` aligned to the bottom or right now aligns within its cell
+  rather than the page, so the table no longer splits across pages. Floating
+  objects in an exact-height row are no longer cut off at the cell edge
+  (#2458).
+- **Word: long tables with drawings in cells:** a long table whose cells hold
+  drawings positioned relative to the cell, such as a form with arrow
+  connectors, loaded in time that grew with the square of its length. It now
+  loads in near-linear time (#2466).
+- **Word: page breaks inside a text frame:** a page break before a later
+  paragraph of a shared text frame was ignored, so the whole frame stayed on
+  one page. The frame now splits at that paragraph, as Word does (#2398).
+- **Word: body under a tall header or footer:** a body table under a header
+  or footer that covers the whole body area failed to render. It now lays out
+  one row per page, in linear time (#2443, #2485). In documents saved before
+  Word 2013 compatibility mode, a header or footer taller than the page now
+  shows up to half the page and the body flows directly below it, where it
+  used to be placed one item per page at the page bottom (#2483). A table row
+  that no longer fits in a band narrowed by the header and footer is placed
+  whole at the page start instead of being clipped across blank pages
+  (#2491).
+- **Word: explicit baseline alignment:** text with `w:vertAlign` set to
+  `baseline` stayed small and raised when its style made it superscript or
+  subscript. It now renders at full size on the baseline (#2489).
+
 ## 0.91.1 — 2026-12-03
 
 Compatible patch release. No migration is required.
