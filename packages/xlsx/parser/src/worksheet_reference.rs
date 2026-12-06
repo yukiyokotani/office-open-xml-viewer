@@ -86,6 +86,13 @@ pub(crate) struct WorksheetCellLookup {
     hidden_row_ranges: Vec<(u32, u32)>,
     hidden_column_ranges: Vec<(u32, u32)>,
     string_bytes: usize,
+    /// The largest cell-unit and string-byte totals the builder admitted on
+    /// the way to this index. Duplicate cells can remove or shrink earlier
+    /// entries, so a build peaks above its final size: a later build of the
+    /// same part under limits `(cells, bytes)` succeeds, with this very
+    /// result, exactly when both peaks fit them.
+    peak_units: usize,
+    peak_string_bytes: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -132,6 +139,8 @@ impl WorksheetCellLookupBuilder {
                 hidden_row_ranges: Vec::new(),
                 hidden_column_ranges: Vec::new(),
                 string_bytes: 0,
+                peak_units: 0,
+                peak_string_bytes: 0,
             },
             max_cells,
             max_string_bytes,
@@ -156,6 +165,12 @@ impl WorksheetCellLookupBuilder {
             self.limit_failure = Some((kind, limit, observed));
             return None;
         }
+        let peak = if kind == HardResourceLimitKind::WorksheetReferenceIndexStringBytes {
+            &mut self.worksheet.peak_string_bytes
+        } else {
+            &mut self.worksheet.peak_units
+        };
+        *peak = (*peak).max(observed);
         Some(())
     }
 
@@ -263,18 +278,23 @@ impl WorksheetCellLookupBuilder {
     }
 
     pub(crate) fn finish(mut self) -> WorksheetCellLookup {
+        // Merge in place, then release the excess: a second full buffer would
+        // briefly hold every range twice while a cursor may still retain
+        // other sheets' indexes (#2138).
         self.worksheet.hidden_row_ranges.sort_unstable();
-        let mut merged = Vec::<(u32, u32)>::new();
-        for (start, end) in self.worksheet.hidden_row_ranges.drain(..) {
-            if let Some(last) = merged.last_mut() {
-                if start <= last.1.saturating_add(1) {
-                    last.1 = last.1.max(end);
-                    continue;
+        self.worksheet
+            .hidden_row_ranges
+            .dedup_by(|(start, end), last| {
+                if *start <= last.1.saturating_add(1) {
+                    last.1 = last.1.max(*end);
+                    true
+                } else {
+                    false
                 }
-            }
-            merged.push((start, end));
-        }
-        self.worksheet.hidden_row_ranges = merged;
+            });
+        // The index is charged by range count, so it must not keep the
+        // pre-merge capacity alive.
+        self.worksheet.hidden_row_ranges.shrink_to_fit();
         self.worksheet
     }
 }
@@ -312,6 +332,90 @@ pub(crate) struct WorksheetReferenceSession {
     /// Chart source-linked number formats read the style of a reference's
     /// first cell; the value index above deliberately keeps no styles.
     pub(crate) chart_source_styles: crate::chart::ChartSourceStyleCache,
+    /// Other-sheet indexes an earlier session of the same worksheet cursor
+    /// built (#2138). A source part is immutable for the archive's lifetime,
+    /// so its index is a function of the part alone: a lookup here replaces a
+    /// second parse whenever that parse would succeed under this session's
+    /// limits, and is charged as if it had just been built.
+    reusable_sources: HashMap<String, WorksheetCellLookup>,
+}
+
+/// What one worksheet cursor's preview session hands to its terminal session:
+/// the other-sheet value indexes and the chart source-style answers. Both
+/// depend only on package parts, never on the current sheet's rows or on the
+/// order of later lookups.
+#[derive(Default)]
+pub(crate) struct ReusableReferenceSources {
+    sources: HashMap<String, WorksheetCellLookup>,
+    /// Resource units and string bytes of `sources`, summed once at handoff.
+    retained_units: usize,
+    retained_string_bytes: usize,
+    chart_source_styles: crate::chart::ChartSourceStyleCache,
+}
+
+impl ReusableReferenceSources {
+    /// Release the retained indexes unless they, the current sheet's streamed
+    /// index and `growth` more units/bytes of it all fit the physical index
+    /// budget a session enforces. A session admits the current index plus the
+    /// other-sheet indexes it builds within that budget; indexes retained
+    /// outside a session must not raise that bound, so callers check before
+    /// the current index grows. Releasing only forgoes the reuse.
+    pub(crate) fn reserve_for_current_index(
+        &mut self,
+        current: Option<&WorksheetCellLookupBuilder>,
+        growth: (usize, usize),
+    ) {
+        if self.sources.is_empty() {
+            return;
+        }
+        let Some(current) = current else {
+            return;
+        };
+        let units = self
+            .retained_units
+            .saturating_add(current.worksheet.resource_units())
+            .saturating_add(growth.0);
+        let bytes = self
+            .retained_string_bytes
+            .saturating_add(current.worksheet.string_bytes)
+            .saturating_add(growth.1);
+        if units
+            > HardResourceLimitKind::WorksheetReferenceIndexCells
+                .limit_usize(MAX_TOTAL_INDEXED_CELLS)
+            || bytes
+                > HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+                    .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES)
+        {
+            self.sources.clear();
+            self.retained_units = 0;
+            self.retained_string_bytes = 0;
+        }
+    }
+
+    /// Whether any index is retained, so a caller can skip measuring growth.
+    pub(crate) fn retains_indexes(&self) -> bool {
+        !self.sources.is_empty()
+    }
+}
+
+/// An upper bound on the units and string bytes pushing `rows` adds to an
+/// index: one key per cell and per hidden row, plus every cell's text.
+pub(crate) fn rows_index_growth(rows: &[Row], shared_strings: &[SharedString]) -> (usize, usize) {
+    let mut units = 0usize;
+    let mut bytes = 0usize;
+    for row in rows {
+        units = units
+            .saturating_add(usize::from(row.hidden))
+            .saturating_add(row.cells.len());
+        for cell in &row.cells {
+            bytes = bytes.saturating_add(match &cell.value {
+                CellValue::Text { text, .. } => text.len(),
+                CellValue::Shared { si } => shared_strings.get(*si).map_or(0, |s| s.text.len()),
+                _ => 0,
+            });
+        }
+    }
+    (units, bytes)
 }
 
 enum CurrentSheetLookupEntry {
@@ -346,11 +450,96 @@ impl Default for WorksheetReferenceSession {
                 HardResourceLimitKind::WorksheetReferenceIndexStringBytes
                     .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
             chart_source_styles: Default::default(),
+            reusable_sources: HashMap::new(),
         }
     }
 }
 
 impl WorksheetReferenceSession {
+    /// Move out the other-sheet indexes this session built and its chart
+    /// source-style answers. The current sheet's entry is never exported: the
+    /// preview resolves it without rows, the terminal with all of them.
+    pub(crate) fn take_reusable_sources(
+        &mut self,
+        current_sheet_name: &str,
+    ) -> ReusableReferenceSources {
+        let mut sources = std::mem::take(&mut self.reusable_sources);
+        for (name, lookup) in self.sheets.drain() {
+            if name != current_sheet_name {
+                if let Some(lookup) = lookup {
+                    sources.insert(name, lookup);
+                }
+            }
+        }
+        // Charge each retained index at its build peak, not its live size:
+        // duplicate blank cells remove entries without shrinking the table's
+        // allocation, which the peak still bounds.
+        let (retained_units, retained_string_bytes) =
+            sources
+                .values()
+                .fold((0usize, 0usize), |(units, bytes), lookup| {
+                    (
+                        units.saturating_add(lookup.peak_units.max(lookup.resource_units())),
+                        bytes.saturating_add(lookup.peak_string_bytes.max(lookup.string_bytes)),
+                    )
+                });
+        // Retain only what a session could hold: past the physical budget the
+        // reuse is forgone rather than carried beyond the session that built it.
+        let exceeds_budget = retained_units
+            > HardResourceLimitKind::WorksheetReferenceIndexCells
+                .limit_usize(MAX_TOTAL_INDEXED_CELLS)
+            || retained_string_bytes
+                > HardResourceLimitKind::WorksheetReferenceIndexStringBytes
+                    .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES);
+        let (sources, retained_units, retained_string_bytes) = if exceeds_budget {
+            (HashMap::new(), 0, 0)
+        } else {
+            (sources, retained_units, retained_string_bytes)
+        };
+        ReusableReferenceSources {
+            sources,
+            retained_units,
+            retained_string_bytes,
+            chart_source_styles: std::mem::take(&mut self.chart_source_styles),
+        }
+    }
+
+    /// Offer `reusable` to a fresh session. Nothing is charged here; an index
+    /// is charged when a reference first needs its sheet, exactly as a parse
+    /// would be.
+    pub(crate) fn adopt_reusable_sources(&mut self, reusable: ReusableReferenceSources) {
+        self.reusable_sources = reusable.sources;
+        self.chart_source_styles = reusable.chart_source_styles;
+    }
+
+    /// Index another sheet's part under `(max_cells, max_string_bytes)`.
+    /// A reusable index stands in for the parse only when the parse would
+    /// have succeeded (its peaks fit); otherwise the part is parsed so a
+    /// refusal reports the same observation as before. Every index still
+    /// retained is released before such a parse: the session's bounds do not
+    /// count them, so keeping them would let the parse coexist with storage
+    /// the bounds never admitted.
+    fn build_source_index(
+        &mut self,
+        archive: &mut XlsxZip,
+        sheet_name: &str,
+        part: Option<&str>,
+        shared_strings: &[SharedString],
+        max_cells: usize,
+        max_string_bytes: usize,
+    ) -> LookupBuildResult {
+        if let Some(lookup) = self.reusable_sources.remove(sheet_name) {
+            if lookup.peak_units <= max_cells && lookup.peak_string_bytes <= max_string_bytes {
+                return LookupBuildResult::Built(lookup);
+            }
+        }
+        let Some(part) = part else {
+            return LookupBuildResult::Unavailable;
+        };
+        self.reusable_sources.clear();
+        parse_package_worksheet_cells(archive, part, shared_strings, max_cells, max_string_bytes)
+    }
+
     pub(crate) fn seed_current_sheet(
         &mut self,
         sheet_name: &str,
@@ -669,6 +858,17 @@ fn parse_worksheet_cells(
     Some(builder.finish())
 }
 
+#[cfg(test)]
+thread_local! {
+    static PACKAGE_INDEX_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Source-part index parses on this thread so far (tests only).
+#[cfg(test)]
+pub(crate) fn package_index_parses() -> usize {
+    PACKAGE_INDEX_PARSES.with(std::cell::Cell::get)
+}
+
 fn parse_package_worksheet_cells(
     archive: &mut XlsxZip,
     part: &str,
@@ -676,6 +876,8 @@ fn parse_package_worksheet_cells(
     max_cells: usize,
     max_string_bytes: usize,
 ) -> LookupBuildResult {
+    #[cfg(test)]
+    PACKAGE_INDEX_PARSES.with(|parses| parses.set(parses.get() + 1));
     let Ok(operation) = archive.operation() else {
         return LookupBuildResult::Unavailable;
     };
@@ -887,12 +1089,24 @@ fn resolve_worksheet_reference_projected(
                 .find(|sheet| sheet.name == sheet_name)
                 .and_then(|sheet| resolve_sheet_path(workbook_rels, &sheet.r_id))
                 .map(|path| format!("xl/{path}"));
-            let mut build = part
-                .as_deref()
-                .map_or(LookupBuildResult::Unavailable, |part| {
-                    parse_package_worksheet_cells(
+            let mut build = session.build_source_index(
+                archive,
+                sheet_name,
+                part.as_deref(),
+                shared_strings,
+                session
+                    .remaining_indexed_cells
+                    .min(session.remaining_physical_indexed_cells),
+                session
+                    .remaining_indexed_string_bytes
+                    .min(session.remaining_physical_indexed_string_bytes),
+            );
+            if matches!(build, LookupBuildResult::LimitExceeded(_)) {
+                if let Some((current_name, prebuilt)) = session.take_unreferenced_prebuilt() {
+                    let retried = session.build_source_index(
                         archive,
-                        part,
+                        sheet_name,
+                        part.as_deref(),
                         shared_strings,
                         session
                             .remaining_indexed_cells
@@ -900,25 +1114,7 @@ fn resolve_worksheet_reference_projected(
                         session
                             .remaining_indexed_string_bytes
                             .min(session.remaining_physical_indexed_string_bytes),
-                    )
-                });
-            if matches!(build, LookupBuildResult::LimitExceeded(_)) {
-                if let Some((current_name, prebuilt)) = session.take_unreferenced_prebuilt() {
-                    let retried = part
-                        .as_deref()
-                        .map_or(LookupBuildResult::Unavailable, |part| {
-                            parse_package_worksheet_cells(
-                                archive,
-                                part,
-                                shared_strings,
-                                session
-                                    .remaining_indexed_cells
-                                    .min(session.remaining_physical_indexed_cells),
-                                session
-                                    .remaining_indexed_string_bytes
-                                    .min(session.remaining_physical_indexed_string_bytes),
-                            )
-                        });
+                    );
                     if let LookupBuildResult::Built(worksheet) = &retried {
                         let remaining_cells =
                             session.remaining_indexed_cells - worksheet.resource_units();
@@ -1697,6 +1893,138 @@ mod tests {
         let lookup = builder.finish();
         assert!(lookup.cells.is_empty());
         assert_eq!(lookup.string_bytes, 0);
+    }
+
+    /// #2138: a terminal session reuses its preview's source index only where
+    /// parsing the part again would succeed. A duplicate cell makes this
+    /// build peak at four string bytes and finish at one, so a three-byte
+    /// budget must still refuse it exactly as a fresh parse does.
+    #[test]
+    fn reused_source_index_is_admitted_by_its_build_peak() {
+        let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>long</t></is></c><c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>"#;
+        let (mut archive, rels, sheets) = one_sheet_xml_reference_archive(xml);
+        let resolve = |archive: &mut XlsxZip, session: &mut WorksheetReferenceSession| {
+            archive.run_operation("reference-test", |archive| {
+                Ok(resolve_worksheet_reference(
+                    archive,
+                    "Source!A1",
+                    None,
+                    "Dashboard",
+                    &sheets,
+                    &rels,
+                    &[],
+                    session,
+                ))
+            })
+        };
+        let reusable = || {
+            let mut preview = WorksheetReferenceSession::default();
+            let (mut archive, _, _) = one_sheet_xml_reference_archive(xml);
+            assert_eq!(
+                resolve(&mut archive, &mut preview).unwrap(),
+                Some(vec![ReferencedCellValue::Text("x".into())])
+            );
+            preview.take_reusable_sources("Dashboard")
+        };
+        let parses = package_index_parses();
+        let mut fits = reduced_session(MAX_TOTAL_INDEXED_CELLS, 4);
+        fits.adopt_reusable_sources(reusable());
+        let before_reuse = package_index_parses();
+        assert_eq!(before_reuse, parses + 1);
+        assert_eq!(
+            resolve(&mut archive, &mut fits).unwrap(),
+            Some(vec![ReferencedCellValue::Text("x".into())])
+        );
+        assert_eq!(
+            package_index_parses(),
+            before_reuse,
+            "the reused index replaces the parse"
+        );
+
+        let (mut fresh_archive, _, _) = one_sheet_xml_reference_archive(xml);
+        let fresh = resolve(
+            &mut fresh_archive,
+            &mut reduced_session(MAX_TOTAL_INDEXED_CELLS, 3),
+        )
+        .unwrap_err();
+        let mut short = reduced_session(MAX_TOTAL_INDEXED_CELLS, 3);
+        short.adopt_reusable_sources(reusable());
+        let reused = resolve(&mut archive, &mut short).unwrap_err();
+        assert_eq!(reused, fresh);
+        // The refused index is not kept beside the parse that replaced it.
+        assert!(short.reusable_sources.is_empty());
+
+        // Retained storage is charged at the build peak, not the live size.
+        let retained = reusable();
+        assert_eq!(
+            (retained.retained_units, retained.retained_string_bytes),
+            (1, 4)
+        );
+        // A sheet without a part has nothing to parse, so nothing is evicted.
+        let mut missing = WorksheetReferenceSession::default();
+        missing.adopt_reusable_sources(retained);
+        assert!(matches!(
+            missing.build_source_index(&mut archive, "Missing", None, &[], 1, 1),
+            LookupBuildResult::Unavailable
+        ));
+        assert!(missing.reusable_sources.contains_key("Source"));
+    }
+
+    /// #2138: indexes a cursor retains between its preview and terminal sit
+    /// outside any session. Together with the current sheet's streamed index
+    /// they stay within the physical index budget, or they are released.
+    #[test]
+    fn retained_source_indexes_yield_to_the_streamed_current_index() {
+        let budget = HardResourceLimitKind::WorksheetReferenceIndexCells
+            .limit_usize(MAX_TOTAL_INDEXED_CELLS);
+        let builder = |cells: usize| {
+            let mut builder = WorksheetCellLookupBuilder::new(usize::MAX, usize::MAX);
+            for index in 0..cells as u32 {
+                builder
+                    .push_cell(
+                        index / 1000 + 1,
+                        index % 1000 + 1,
+                        ReferencedCellValue::Number(1.0),
+                    )
+                    .unwrap();
+            }
+            builder
+        };
+        let retained = budget / 2 + 1;
+        let mut session = WorksheetReferenceSession::default();
+        session
+            .sheets
+            .insert("Data".into(), Some(builder(retained).finish()));
+        let mut sources = session.take_reusable_sources("Dashboard");
+        let current = builder(budget - retained - 1);
+        sources.reserve_for_current_index(Some(&current), (1, 0));
+        assert!(
+            sources.retains_indexes(),
+            "the combined indexes fit the budget"
+        );
+        // Checked before the growth is pushed, so the budget is never crossed.
+        sources.reserve_for_current_index(Some(&current), (2, 0));
+        assert!(!sources.retains_indexes());
+
+        // Indexes a session held beyond the budget together are not handed on.
+        let mut session = WorksheetReferenceSession::default();
+        for name in ["Data", "More"] {
+            session
+                .sheets
+                .insert(name.into(), Some(builder(retained).finish()));
+        }
+        assert!(!session.take_reusable_sources("Dashboard").retains_indexes());
+    }
+
+    #[test]
+    fn merged_hidden_rows_release_their_unmerged_capacity() {
+        let mut builder = WorksheetCellLookupBuilder::bounded();
+        for row in (1..=1000).rev() {
+            builder.push_hidden_row(row).unwrap();
+        }
+        let lookup = builder.finish();
+        assert_eq!(lookup.hidden_row_ranges, vec![(1, 1000)]);
+        assert!(lookup.hidden_row_ranges.capacity() < 1000);
     }
 
     #[test]
