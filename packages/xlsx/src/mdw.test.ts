@@ -36,7 +36,7 @@ describe('ECMA-376 maximum digit width authority', () => {
   });
 
   it('measures the paint stack of a default font that names no face', () => {
-    // A stylesheet naming no face (the legacy XLS minimal stylesheet) still
+    // A stylesheet whose default font names no face still
     // paints cells with the generic stack; MDW measures it, not a constant.
     vi.stubGlobal('OffscreenCanvas', undefined);
     vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({

@@ -188,11 +188,14 @@ impl ResolvedStyleFont {
     }
 }
 
+/// The Normal XF's font: name, size in points, bFamily and bCharSet.
+pub(super) type NormalXfFont<'a> = (Option<&'a str>, f64, Option<u8>, Option<u8>);
+
 impl ResolvedStyleSheet {
     /// The Normal XF's font: name (none for an empty FontName), size, bFamily
     /// (0 = not applicable) and bCharSet. The synthesized minimal stylesheet
     /// authored no charset.
-    pub(super) fn default_font(&self) -> Option<(Option<&str>, f64, Option<u8>, Option<u8>)> {
+    pub(super) fn default_font(&self) -> Option<NormalXfFont<'_>> {
         let font = self.fonts.get(self.xfs.first()?.font_id)?;
         Some((
             (!font.font.name.is_empty()).then_some(font.font.name.as_str()),
