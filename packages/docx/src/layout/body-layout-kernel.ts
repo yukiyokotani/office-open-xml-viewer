@@ -514,6 +514,10 @@ export interface BodyLayoutSession {
    * text that wraps around the page's upright blocks
    * (NoteLayoutAcquisitionInput.wrapsUprightBlocks). */
   endnoteFlowsAroundUprightBlocks?(id: string): boolean;
+  /** Whether the current page has registered body floats (anchored
+   * drawings, frames, floating tables): their wrap areas are not upright
+   * exclusions, so document-end notes do not wrap on such a page. */
+  pageHasBodyFloats?(): boolean;
 }
 
 /** Document-private acquisition adapter. Page construction and transition

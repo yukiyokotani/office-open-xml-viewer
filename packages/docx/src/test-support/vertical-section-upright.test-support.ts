@@ -247,6 +247,9 @@ export interface Page {
   readonly drawings: Array<Readonly<{ left: number; top: number; width: number; height: number }>>;
   /** For each of `drawings`, the body index of the paragraph that anchors it. */
   readonly drawingParagraphs: number[];
+  /** Each of `drawings` in the section's logical frame: its block extent
+   * like `strips` and its inline (physical y) extent. */
+  readonly drawingBoxes: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** Where the page's footnote band starts along the block axis, as a
    * distance from the first strip like `strips[].block`; null without notes. */
   noteStart: number | null;
@@ -261,13 +264,13 @@ export interface Page {
   /** Where the page's note band ends along the block axis, like `noteStart`. */
   noteEnd: number | null;
   /** The lines of the page's note paragraphs, in order, like `strips`. */
-  readonly noteLines: Array<Readonly<{ block: number; inlineStart: number }>>;
+  readonly noteLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's note separator rules: their block position like `strips`,
    * and their inline (physical y) extent. */
   readonly noteRules: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
   /** The lines of the page's note separator paragraphs: their block
    * position like `strips`, and their inline (physical y) extent. */
-  readonly separatorLines: Array<Readonly<{ block: number; inlineStart: number; inlineEnd: number }>>;
+  readonly separatorLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -330,7 +333,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -347,14 +350,15 @@ export function layOutPages(
     }
     for (const separator of [note.leading?.paragraph, ...(note.leading?.followingParagraphs ?? [])]) {
       for (const line of separator?.lines ?? []) {
-        page.separatorLines.push({ block: line.bounds.yPt - blockOrigin,
+        page.separatorLines.push({ block: line.bounds.yPt - blockOrigin, blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin,
           inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
       }
     }
     for (const block of note.story.blocks) {
       if (block.kind !== 'paragraph') continue;
       for (const line of block.lines) {
-        page.noteLines.push({ block: line.bounds.yPt - blockOrigin, inlineStart: line.bounds.xPt });
+        page.noteLines.push({ block: line.bounds.yPt - blockOrigin, inlineStart: line.bounds.xPt,
+          blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
       }
     }
   }
@@ -376,6 +380,9 @@ export function layOutPages(
       })));
       for (const drawing of node.drawings) {
         page.drawingParagraphs.push(node.source.path[0]!);
+        page.drawingBoxes.push({ block: drawing.flowBounds.yPt - blockOrigin,
+          blockEnd: drawing.flowBounds.yPt + drawing.flowBounds.heightPt - blockOrigin,
+          inlineStart: drawing.flowBounds.xPt, inlineEnd: drawing.flowBounds.xPt + drawing.flowBounds.widthPt });
         // Section-logical frame: x inline (physical y), y block.
         page.drawings.push({
           left: direction === 'tbRl'

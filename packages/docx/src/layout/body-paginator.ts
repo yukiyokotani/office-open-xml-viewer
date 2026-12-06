@@ -5305,7 +5305,8 @@ function* paginateBodyPassSteps(
   // floating object or a shaded or bordered paragraph, or whose separator
   // does not, does not flow as text around the tables
   // (endnoteFlowsAroundUprightBlocks), nor do the endnotes of a section whose
-  // footnotes lie beneath the text: those start past the boxes
+  // footnotes lie beneath the text or of a page with other body floats
+  // (pageHasBodyFloats): those start past the boxes
   // instead, clear of the tables (library policy, not measured).
   const clearUprightBoxesForEndnotes = (): void => {
     const registeredUprightEndPt = session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY;
@@ -5391,8 +5392,11 @@ function* paginateBodyPassSteps(
       // clear and the footnotes after them do too (library policy).
       const flows = flowingNote && sessionBeneathTextSections.get(session)
         ?.has(state.flow.section.sectionOccurrenceId) !== true;
-      const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY);
-      if (!flows) clearUprightBoxesForEndnotes();
+      // Note text takes the upright exclusions only: on a page with other
+      // body floats the notes keep the boxes clear (library policy).
+      const wraps = flows && Number.isFinite(session.uprightOccupiedBlockEndPt?.() ?? Number.NEGATIVE_INFINITY)
+        && session.pageHasBodyFloats?.() !== true;
+      if (!wraps) clearUprightBoxesForEndnotes();
       // A column whose notes wrap around upright tables is not empty at its
       // start: a note that fits none of its room moves to the next column or
       // page, and only a column with nothing in it admits note overflow.

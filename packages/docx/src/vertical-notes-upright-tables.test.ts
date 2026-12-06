@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   COLUMN_END,
   ENDNOTE_REFERENCE,
+  anchoredRectangle,
   FOOTNOTE_REFERENCE,
   MARGIN,
   P,
@@ -200,6 +201,40 @@ describe('document-end notes beside upright tables', () => {
     const page = pages[0]!;
     expect(page.noteStarts.length).toBeGreaterThanOrEqual(2);
     for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(tablesRange(direction, page).end - 1e-6);
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('keep a rule for an indented separator mark below a tall table (%s)', (direction) => {
+    // The indent moves the mark past the room below the table: the
+    // separator wraps instead and its rule is still drawn.
+    const separator = '<w:p><w:pPr><w:ind w:left="480"/></w:pPr><w:r><w:separator/></w:r></w:p>';
+    const pages = layOutPages(direction, [P, endnoted(table(2, 340)), '<w:p/>'], 1, 360, undefined, undefined,
+      { endnote: NOTE, endnoteSeparator: separator });
+    const page = pages[0]!;
+    expect(page.noteRules).toHaveLength(1);
+    const rule = page.noteRules[0]!;
+    expect(rule.inlineEnd - rule.inlineStart).toBeGreaterThan(100);
+    expect(rule.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+  });
+
+  it.each(['tbRl', 'tbLrV'] as const)('keep endnotes clear of a square-wrapped body drawing (%s)', (direction) => {
+    // Endnote text takes no exclusion of a body drawing: on a page with one
+    // the notes keep the old placement, clear of it (library policy).
+    const anchor = `<w:p>${anchoredRectangle(370, 150, 110, 100)}</w:p>`;
+    const pages = layOutPages(direction, [P, endnoted(table(2, 40)), anchor], 1, 360, undefined, undefined,
+      { endnote: paragraph('あいうえおかきくけこ').repeat(2) });
+    const page = pages[0]!;
+    expect(page.drawingBoxes).toHaveLength(1);
+    const box = page.drawingBoxes[0]!;
+    const overlaps = (line: Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>) =>
+      line.block < box.blockEnd - 1e-6 && box.block < line.blockEnd - 1e-6
+      && line.inlineStart < box.inlineEnd - 1e-6 && box.inlineStart < line.inlineEnd - 1e-6;
+    expect(page.noteLines.length).toBeGreaterThan(0);
+    expect(page.noteLines.filter(overlaps)).toEqual([]);
+    expect(page.separatorLines.filter(overlaps)).toEqual([]);
+    for (const rule of page.noteRules) {
+      expect(rule.block >= box.block - 1e-6 && rule.block <= box.blockEnd + 1e-6
+        && rule.inlineStart < box.inlineEnd && box.inlineStart < rule.inlineEnd).toBe(false);
+    }
   });
 
   it('leaves horizontal document-end notes where they were', () => {

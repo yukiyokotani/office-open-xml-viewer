@@ -2529,7 +2529,13 @@ function acquireSeparatorBesideUprightBlocks<Container extends FlowContainer>(
   );
   if (room.fromXPt > areaStartPt && room.toXPt - room.fromXPt >= leastRoomPt) {
     const narrowed = { ...container, bounds: { ...container.bounds, xPt: room.fromXPt, widthPt: room.toXPt - room.fromXPt } };
-    return { story: acquire(narrowed), container: narrowed };
+    const story = acquire(narrowed);
+    // The mark must start inside the room for its rule to draw there: an
+    // indent that moves it past the room leaves the story to wrap instead.
+    const markInRoom = story.blocks.every((block) => block.kind !== 'paragraph'
+      || block.lines.every((line) => line.placements.every((placement) =>
+        placement.kind !== 'drawing' || placement.bounds.xPt < room.toXPt)));
+    if (markInRoom) return { story, container: narrowed };
   }
   return { story: acquire(container, exclusions), container };
 }
@@ -4313,6 +4319,7 @@ function openConcreteBodyLayoutSession(
     planUprightBlocks: (request) => planBodyUprightBlocks(sessionDependencies, request, tableOperations),
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
+    pageHasBodyFloats: () => sessionDependencies.sessionState.floatRegistry.entries.length > 0,
     endnoteFlowsAroundUprightBlocks: (id) => endnoteSeparatorsFlowAroundUprightBlocks(source)
       && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),
     layoutStory: (request) => acquireBodyStoryLayout(storyAcquisitionContext, request),
