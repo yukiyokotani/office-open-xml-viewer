@@ -31,7 +31,9 @@ export interface HostLayoutFont {
 /** Optional archive capabilities an XLSX model source may implement. */
 export interface HostLayoutArchive {
   host_layout_request?(): Uint8Array;
-  configure_host_layout?(maximumDigitWidth?: number): void;
+  /** `approximate` marks a width the host did not measure: the source then
+   *  omits (with a warning) anchors it cannot place instead of failing. */
+  configure_host_layout?(maximumDigitWidth?: number, approximate?: boolean): void;
 }
 
 /** Worker -> page request (parse worker only; carries no document identity). */
@@ -113,6 +115,7 @@ export function admitMaximumDigitWidth(value: unknown): number | undefined {
 export async function configureHostLayout(
   archive: HostLayoutArchive,
   measure: (font: HostLayoutFont) => number | undefined | Promise<number | undefined>,
+  options: Readonly<{ approximate?: boolean }> = {},
 ): Promise<number | undefined> {
   if (typeof archive.host_layout_request !== 'function') return undefined;
   if (typeof archive.configure_host_layout !== 'function') {
@@ -120,7 +123,11 @@ export async function configureHostLayout(
   }
   const font = decodeHostLayoutRequest(archive.host_layout_request());
   const width = font ? admitMaximumDigitWidth(await measure(font)) : undefined;
-  archive.configure_host_layout(width);
+  if (options.approximate === true && width !== undefined) {
+    archive.configure_host_layout(width, true);
+  } else {
+    archive.configure_host_layout(width);
+  }
   return width;
 }
 
