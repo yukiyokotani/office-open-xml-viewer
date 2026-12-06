@@ -43,6 +43,7 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
+  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -328,6 +329,8 @@ export function appendTextPiece(
       ruby,
       pieces: [],
       ...(environment.paragraphRtl === true ? { baseRtl: true } : {}),
+      ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
+        ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }
     : previousSegment && 'text' in previousSegment
@@ -2353,7 +2356,11 @@ function emitResolvedTextSegment(
     // §17.3.2.24 position / §17.3.2.19 kern). Uniform across the run, so
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
-    charSpacing: effectiveCharacterSpacing,
+    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
+    // base under a rightVertical guide; the cell gives the last one back.
+    charSpacing: rubyGroup?.rightVerticalColumn === true
+      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT
+      : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
     overflowPunctuationEastAsianRun,

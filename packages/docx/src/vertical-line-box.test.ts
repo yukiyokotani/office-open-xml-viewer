@@ -2173,3 +2173,93 @@ describe('cluster geometry of a planned vertical run', () => {
     });
   });
 });
+
+describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEMENT)', () => {
+  // The stub face: a 1 em advance, a 0.8/0.2 em box, so the 5pt guide's
+  // vertical single line is twips(5 + 5 / 30 * 1.3) wide.
+  const columnWidth = twips(5 + 5 / 30 * 1.3);
+  const rubyOf = (align: string, guide = 'かんA') => ({ text: guide, fontSizePt: 5, hpsRaisePt: 18, align });
+  const guideOf = (line: LineLayout) => textPlacements(line).find((entry) => entry.ruby)!;
+
+  it('narrows every base letter but the last and advances past the column', () => {
+    const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
+    const placement = guideOf(line);
+    // Two 10pt letters at 0.9pt less than their pitch; the last gives it back.
+    expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-0.9, 6);
+    expect(placement.advancePt).toBeCloseTo(20 - 2 * 0.9 + 0.9 + columnWidth, 6);
+    const following = textPlacements(line).find((entry) => entry.text === '後')!;
+    expect(following.origin.xPt - placement.origin.xPt).toBeCloseTo(placement.advancePt, 6);
+  });
+
+  it('stacks the guide upright and turned in a column centred on the base font box', () => {
+    const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }]).lines[0]!;
+    const placement = guideOf(line);
+    const ops = placement.ruby!.paintOps;
+    expect(ops.map((op) => [op.text, op.glyphOrientation, op.turnedColumn])).toEqual([
+      ['か', 'upright', true], ['ん', 'upright', true], ['A', 'sideways', true],
+    ]);
+    // One guide size apart down a column whose axis lies at the middle of its width.
+    const axisPt = placement.origin.xPt + 20 - 2 * 0.9 + 0.9 + columnWidth / 2;
+    for (const op of ops) expect(op.origin.xPt).toBeCloseTo(axisPt, 6);
+    expect(ops[1]!.origin.yPt - ops[0]!.origin.yPt).toBeCloseTo(5, 6);
+    // The 15pt column is centred on the 10pt base's box (0.8/0.2 em): its
+    // first cell's centre lies 2.5pt below the column top.
+    const boxCentreY = line.baselinePt - (8 - 2) / 2;
+    expect(ops[0]!.origin.yPt).toBeCloseTo(boxCentreY - 7.5 + 2.5, 6);
+  });
+
+  it('is not moved by hpsRaise', () => {
+    const at = (hpsRaisePt: number) => guideOf(layoutParagraph([{
+      text: '漢字', ruby: { ...rubyOf('rightVertical'), hpsRaisePt },
+    }]).lines[0]!).ruby!.paintOps.map((op) => [op.origin.xPt, op.origin.yPt]);
+    expect(at(0)).toEqual(at(30));
+  });
+
+  it('reserves the column above and below the base font box on an auto line', () => {
+    const tall = layoutParagraph([{ text: '漢', ruby: rubyOf('rightVertical', 'かきくけこさしすせそ') }]).lines[0]!;
+    const plain = layoutParagraph([{ text: '漢', ruby: rubyOf('center', 'か') }]).lines[0]!;
+    // 50pt column over a 10pt base box (centre 3pt above the baseline).
+    expect(tall.baselinePt - tall.bounds.yPt).toBeCloseTo(25 + 3, 6);
+    expect(tall.bounds.yPt + tall.advancePt - tall.baselinePt).toBeCloseTo(25 - 3, 6);
+    expect(tall.advancePt).toBeGreaterThan(plain.advancePt);
+  });
+
+  it('keeps a raised base and its column inside the measured line', () => {
+    const ruby = rubyOf('rightVertical', 'かきくけこさしすせそ');
+    const line = layoutParagraph([{ text: '漢', ruby, position: 20 }]).lines[0]!;
+    const placement = guideOf(line);
+    const ops = placement.ruby!.paintOps;
+    // The column's top and bottom (a 50pt run of 5pt cells) lie inside the line.
+    const top = ops[0]!.origin.yPt - 2.5;
+    const bottom = ops.at(-1)!.origin.yPt + 2.5;
+    expect(top).toBeGreaterThanOrEqual(line.bounds.yPt - 1e-6);
+    expect(bottom).toBeLessThanOrEqual(line.bounds.yPt + line.advancePt + 1e-6);
+  });
+
+  it('adds no restored pitch where fitText replaces the narrowing', () => {
+    const line = layoutParagraph([{
+      text: '漢字', ruby: rubyOf('rightVertical'), extra: { fitTextVal: 600, fitTextId: 1 },
+    }]).lines[0]!;
+    const placement = guideOf(line);
+    expect(placement.advancePt).toBeCloseTo(30 + columnWidth, 6);
+  });
+
+  it.each([['btLr'], ['tbRl']])('keeps the guide above in a %s cell and the quarter-turned frames', (direction) => {
+    const lines = layoutCellParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }], direction);
+    const placement = textPlacements(lines[0]!).find((entry) => entry.ruby)!;
+    expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+    expect(placement.paintOps[0]!.letterSpacingPt).toBe(0);
+  });
+
+  it('leaves the other alignments and vertical sections as they were', () => {
+    for (const align of ['center', 'left', 'right', 'distributeLetter']) {
+      const line = layoutParagraph([{ text: '漢字', ruby: rubyOf(align) }]).lines[0]!;
+      const placement = guideOf(line);
+      expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+      expect(placement.paintOps[0]!.letterSpacingPt).toBe(0);
+    }
+    const vertical = guideOf(layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }], 'tbRl').lines[0]!);
+    expect(vertical.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
+    expect(vertical.paintOps[0]!.letterSpacingPt).toBe(0);
+  });
+});

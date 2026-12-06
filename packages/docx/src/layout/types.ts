@@ -347,6 +347,12 @@ export interface RetainedGlyphPaintOperation {
   /** A vertical ruby guide cell (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE): painted
    * like a vertical base text cell of the same orientation. */
   readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  /** The unit belongs to a rightVertical guide column in a horizontal line
+   * (WORD_RUBY_ALIGN_PLACEMENT): `origin` is its physical point and it is
+   * painted in the frame of a tbRl line (turned a quarter clockwise about
+   * that point), so its glyph orientation and offset read as in a vertical
+   * section. */
+  readonly turnedColumn?: true;
   readonly verticalFeature?: true;
   readonly glyphOffsetPt?: PointPt;
   /** A ruby guide unit's own advance along the run (WORD_RUBY_ALIGN_PLACEMENT). */

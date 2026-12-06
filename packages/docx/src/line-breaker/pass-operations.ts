@@ -24,6 +24,7 @@ import {
   wordIsOverflowPunctuation,
   WORD_RUBY_LINE_ASCENT,
   wordVerticalSingleLinePx,
+  wordRunVerticalAlignRaisePt,
 } from '../layout/line-compatibility.js';
 import {
   type LayoutImageSeg,
@@ -76,7 +77,7 @@ import {
   segmentIntendedSingleLinePx,
 } from './font-routes.js';
 import { rubyAscentReservePx } from './ruby-metrics.js';
-import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine } from './ruby-cell.js';
+import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
@@ -1787,6 +1788,12 @@ export function performRubyCell(
   const ruby = group.ruby;
   const rubyPx = ruby.fontSizePt * scale;
   const verticalLine = rubyUsesVerticalLine(first);
+  const verticalGuideSinglePx = (guideFaces: readonly RubyGuideFaceBox[] | undefined): number =>
+    guideFaces === undefined || guideFaces.length === 0
+      ? wordVerticalSingleLinePx(verticalDesignBoxPerEm(operationState, first) * rubyPx, rubyPx,
+        verticalFarEastClass(first), scale)
+      : guideFaces.reduce((tallest, face) => Math.max(tallest, wordVerticalSingleLinePx(face.boxPerEm * rubyPx, rubyPx,
+        face.farEast ?? EAST_ASIAN_RE.test(face.text), scale)), 0);
   // A later piece's automatic East Asian gap lies inside the base
   // (WORD_EAST_ASIAN_AUTO_SPACE); the first piece takes none.
   const naturalBasePx = (piece: LayoutTextSeg) => segAdvanceWidth(
@@ -1824,12 +1831,9 @@ export function performRubyCell(
     // line, the tallest among the faces it selects, each from its own box
     // and its own Far East class. A face without admitted data takes the
     // class of the text it paints, as a base run does (verticalFarEastClass).
-    headPx: (guideFaces) => !verticalLine ? rubyPx
-      : guideFaces === undefined || guideFaces.length === 0
-        ? wordVerticalSingleLinePx(verticalDesignBoxPerEm(operationState, first) * rubyPx, rubyPx,
-          verticalFarEastClass(first), scale) / 2
-        : Math.max(...guideFaces.map((face) => wordVerticalSingleLinePx(face.boxPerEm * rubyPx, rubyPx,
-          face.farEast ?? EAST_ASIAN_RE.test(face.text), scale))) / 2,
+    headPx: (guideFaces) => !verticalLine ? rubyPx : verticalGuideSinglePx(guideFaces) / 2,
+    // A rightVertical column in a horizontal line is as wide as that line.
+    columnAcrossPx: verticalGuideSinglePx,
     verticalLine,
     ...(verticalGlyphMeasurement ? { verticalGlyphMeasurement } : {}),
     ...(first.snapToCharacterGrid !== false && snapPitchPx != null
@@ -2653,6 +2657,10 @@ export function performTextSegmentBox(
     s.resolvedDesignDescentRatio != null;
   let ascent = designOwnsSides ? s.resolvedDesignAscentRatio! * metricEmPx : corrected.ascent;
   let descent = designOwnsSides ? s.resolvedDesignDescentRatio! * metricEmPx : corrected.descent;
+  // The base's own font box, before w:position and vertAlign move it
+  // (a rightVertical column is centred on it, wherever it is moved).
+  const baseBoxAscentPx = ascent;
+  const baseBoxDescentPx = descent;
   // WORD_VERTICAL_LINE_CENTRED_BOX: across an upright vertical line the run's
   // box is centred on the axis the glyphs paint on, one vertical single line
   // high (the horizontal box plus the measured addition).
@@ -2705,9 +2713,26 @@ export function performTextSegmentBox(
     // which w:position moves (§17.3.2.24).
     const basePositionPx = verticalLineRun && s.positionExtendsLineBox !== false
       ? (s.position ?? 0) * scale : 0;
-    ascent = s.ruby.hpsRaisePt != null
-      ? Math.max(ascent, basePositionPx + rubyCell.raisePx + rubyCell.headPx)
-      : ascent + rubyCell.raisePx;
+    if (rubyCell.column) {
+      // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column is centred across
+      // the line on the base's font box and extends the line as far as it
+      // reaches above and below it; hpsRaise does not move it.
+      const halfPx = rubyCell.column.lengthPx / 2;
+      // The base moves by w:position and vertAlign, and the column with it
+      // (retainedBaselineOffsetPt). A line's uniform position is restored
+      // when it closes, so the displacement paint applies lies between the
+      // vertAlign shift alone and with the whole authored position: the line
+      // holds the column at either extreme.
+      const alignPx = wordRunVerticalAlignRaisePt(s.vertAlign, s.fontSize) * scale;
+      const fullPx = alignPx + (s.position ?? 0) * scale;
+      const centrePx = (baseBoxAscentPx - baseBoxDescentPx) / 2;
+      ascent = Math.max(ascent, centrePx + halfPx + Math.max(alignPx, fullPx));
+      descent = Math.max(descent, halfPx - centrePx - Math.min(alignPx, fullPx));
+    } else {
+      ascent = s.ruby.hpsRaisePt != null
+        ? Math.max(ascent, basePositionPx + rubyCell.raisePx + rubyCell.headPx)
+        : ascent + rubyCell.raisePx;
+    }
   }
   return { width, height: s.fontSize, ascent, descent };
 }

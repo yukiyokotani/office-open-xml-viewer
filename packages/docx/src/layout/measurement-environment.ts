@@ -71,8 +71,9 @@ export function docDefaultFontSizePt(document: DocxDocumentModel): number {
 export function paragraphMeasurementEnvironment(
   state: BodyMeasurementContext,
   // Intrinsic cell measurement retains its parent's page environment. Only
-  // the closing-pair source provenance comes from the actual entered story;
-  // every other policy below continues to use the original state.
+  // the closing-pair source provenance and the horizontal line flow come from
+  // the actual entered story; every other policy below continues to use the
+  // original state.
   closingPairSourceStory: StoryContext | undefined = state.storyContext,
 ): ParagraphMeasurementEnvironment {
   // Optional flags are assigned after the literal rather than spread into it:
@@ -102,6 +103,14 @@ export function paragraphMeasurementEnvironment(
   };
   const verticalFrameLines = state.storyContext?.verticalCell ?? state.storyContext?.verticalFrameLines;
   if (verticalFrameLines) environment.verticalFrameLines = verticalFrameLines;
+  // The flow of the story actually entered: an intrinsic cell measurement
+  // enters a rotated cell its parent's environment does not show.
+  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK
+    && !closingPairSourceStory?.verticalCell && !closingPairSourceStory?.verticalFrameLines
+    && !closingPairSourceStory?.quarterTurned
+    && !closingPairSourceStory?.containers.some((container) => container.nonHorizontalFlow)) {
+    environment.horizontalLineFlow = true;
+  }
   if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {
     environment.closingPairRootSource = true;
   }
