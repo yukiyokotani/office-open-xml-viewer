@@ -43,7 +43,7 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
-  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT,
+  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -2359,7 +2359,7 @@ function emitResolvedTextSegment(
     // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
     // base under a rightVertical guide; the cell gives the last one back.
     charSpacing: rubyGroup?.rightVerticalColumn === true
-      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT
+      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,

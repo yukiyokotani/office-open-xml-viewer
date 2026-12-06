@@ -5,7 +5,7 @@ import type { VerticalGlyphMeasurementService } from '../layout/measurement-capa
 import { rubyGuideShapeRequest } from '../layout/text.js';
 import {
   WORD_RUBY_ALIGN_PLACEMENT,
-  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT,
+  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
   wordArabicTextKerned,
   wordRubyBaseOffset,
   wordRubyGuideSpacing,
@@ -513,7 +513,7 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
   // the character spacing it is applied through).
   const columnRestorePx = columnGuide && inputs.snapPitchPx === undefined
     && pieces.every((piece) => piece.fitTextRegionIndex === undefined)
-    ? WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_PT * inputs.scale : 0;
+    ? WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * pieces[edgePieces(group).trailing]!.fontSize * inputs.scale : 0;
   // Only an authored alignment widens the base to a longer guide.
   const widenedPx = columnGuide ? basePx : ruby.align ? Math.max(basePx, guidePx) : basePx;
   // Only the distributed alignments space a longer base's guide letter by

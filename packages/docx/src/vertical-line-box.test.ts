@@ -2185,11 +2185,18 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
   it('narrows every base letter but the last and advances past the column', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
     const placement = guideOf(line);
-    // Two 10pt letters at 0.9pt less than their pitch; the last gives it back.
-    expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-0.9, 6);
-    expect(placement.advancePt).toBeCloseTo(20 - 2 * 0.9 + 0.9 + columnWidth, 6);
+    // Two 10pt letters at 0.1 em (1pt) less than their pitch; the last gives it back.
+    expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-1, 6);
+    expect(placement.advancePt).toBeCloseTo(20 - 2 * 1 + 1 + columnWidth, 6);
     const following = textPlacements(line).find((entry) => entry.text === '後')!;
     expect(following.origin.xPt - placement.origin.xPt).toBeCloseTo(placement.advancePt, 6);
+  });
+
+  it.each([[10.5, 1.05], [14, 1.4], [18, 1.8]])('narrows a %ipt base by 0.1 em (%f pt) per letter', (fontSize, narrowPt) => {
+    const line = layoutParagraph([{ text: '漢字', fontSize, ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
+    const placement = guideOf(line);
+    expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-narrowPt, 6);
+    expect(placement.advancePt).toBeCloseTo(2 * fontSize - narrowPt + columnWidth, 6);
   });
 
   it('stacks the guide upright and turned in a column centred on the base font box', () => {
@@ -2200,7 +2207,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       ['か', 'upright', true], ['ん', 'upright', true], ['A', 'sideways', true],
     ]);
     // One guide size apart down a column whose axis lies at the middle of its width.
-    const axisPt = placement.origin.xPt + 20 - 2 * 0.9 + 0.9 + columnWidth / 2;
+    const axisPt = placement.origin.xPt + 20 - 2 * 1 + 1 + columnWidth / 2;
     for (const op of ops) expect(op.origin.xPt).toBeCloseTo(axisPt, 6);
     expect(ops[1]!.origin.yPt - ops[0]!.origin.yPt).toBeCloseTo(5, 6);
     // The 15pt column is centred on the 10pt base's box (0.8/0.2 em): its
