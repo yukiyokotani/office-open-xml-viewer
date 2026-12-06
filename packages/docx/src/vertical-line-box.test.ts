@@ -2279,6 +2279,36 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       }
     });
 
+  it.each(['tbRl', 'tbLrV', 'btLr'])('sizes an AutoFit table of a %s section by its upright cells\' column', (sectionDirection) => {
+    const borders = { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null };
+    const table = {
+      type: 'table', layout: 'autofit', colWidths: [1], widthPt: 1, borders, jc: 'left',
+      cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      rows: [{ rowHeight: null, rowHeightRule: 'auto', isHeader: false, cells: [{
+        content: [paragraphOf([{ text: '漢', ruby: rubyOf('rightVertical', 'か') }])],
+        colSpan: 1, vMerge: null, borders, background: null, vAlign: 'top', widthPt: null, widthPct: null,
+        marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0,
+      }] }],
+    } as unknown as BodyElement;
+    const node = layoutBody([table], sectionDirection).layers.body.find((entry) => entry.kind === 'table');
+    if (!node || node.kind !== 'table') throw new Error('Missing table');
+    const cellLine = (function find(value: unknown): LineLayout | undefined {
+      if (!value || typeof value !== 'object') return undefined;
+      const record = value as Record<string, unknown>;
+      if (record.kind === 'paragraph' && Array.isArray(record.lines)) return (record.lines as LineLayout[])[0];
+      for (const entry of Object.values(record)) {
+        const found = Array.isArray(entry) ? entry.map(find).find(Boolean) : find(entry);
+        if (found) return found;
+      }
+      return undefined;
+    })(node);
+    const placement = textPlacements(cellLine!).find((entry) => entry.ruby)!;
+    const op = placement.ruby!.paintOps[0]!;
+    // Whatever the cell holds, its guide stands inside the cell's measured width.
+    const widthPt = node.columnWidthsPt[0]!;
+    expect(op.origin.xPt - placement.origin.xPt).toBeLessThanOrEqual(widthPt + 1e-6);
+  });
+
   it('keeps a horizontal box inside a turned host out of the column layout, with its cells', () => {
     const story = { story: 'textbox', containers: [], lineNumberingEligible: false, withinRotatedFrame: true } as const;
     expect(enterTableCellStoryContext(story, true).withinRotatedFrame).toBe(true);

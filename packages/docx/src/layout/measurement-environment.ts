@@ -68,6 +68,14 @@ export function docDefaultFontSizePt(document: DocxDocumentModel): number {
   return 10;
 }
 
+/** Whether no frame of the story turns its lines: not a quarter-turned or
+ * rotated text box, a vertical cell, nor a horizontal box inside one. */
+export function storyHoldsHorizontalLines(story: StoryContext | undefined): boolean {
+  return !story?.verticalCell && !story?.verticalFrameLines && !story?.quarterTurned
+    && !story?.withinRotatedFrame
+    && !story?.containers.some((container) => container.nonHorizontalFlow);
+}
+
 export function paragraphMeasurementEnvironment(
   state: BodyMeasurementContext,
   // Intrinsic cell measurement retains its parent's page environment. Only
@@ -106,9 +114,7 @@ export function paragraphMeasurementEnvironment(
   // The flow of the story actually entered: an intrinsic cell measurement
   // enters a rotated cell its parent's environment does not show.
   if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK
-    && !closingPairSourceStory?.verticalCell && !closingPairSourceStory?.verticalFrameLines
-    && !closingPairSourceStory?.quarterTurned && !closingPairSourceStory?.withinRotatedFrame
-    && !closingPairSourceStory?.containers.some((container) => container.nonHorizontalFlow)) {
+    && storyHoldsHorizontalLines(closingPairSourceStory)) {
     environment.horizontalLineFlow = true;
   }
   if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {

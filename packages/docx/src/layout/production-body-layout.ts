@@ -103,7 +103,7 @@ import {
   uprightPhysicalPageFrames,
 } from './context.js';
 import { isAllRotatedVerticalTextDirection, isVerticalTextDirection, physicalLayoutSection, verticalLayoutSection } from './section-orientation.js';
-import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment } from './measurement-environment.js';
+import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment, storyHoldsHorizontalLines } from './measurement-environment.js';
 import { createRevisionAuthorColorResolver } from './track-changes.js';
 import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
 import { applyNumberingBodyOffset, resolveNumberingMarkerGeometry } from './numbering-marker.js';
@@ -4705,7 +4705,13 @@ function acquireTableColumnInput(
       const cellRotated = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]) !== undefined;
       const cellEnvironment = (): ReturnType<typeof paragraphMeasurementEnvironment> => {
         const environment = paragraphMeasurementEnvironment(state, cellStory);
-        if (!cellRotated || !environment.horizontalLineFlow) return environment;
+        // An upright table of a vertical section holds horizontal lines
+        // (tableCellOwnerState), as its cells are laid out.
+        const flows = !cellRotated && (state.uprightPhysicalTable
+          ? storyHoldsHorizontalLines(cellStory)
+          : environment.horizontalLineFlow === true);
+        if (flows === (environment.horizontalLineFlow === true)) return environment;
+        if (flows) return { ...environment, horizontalLineFlow: true };
         const { horizontalLineFlow: _horizontal, ...rotated } = environment;
         return rotated;
       };
