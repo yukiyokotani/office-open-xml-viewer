@@ -1523,6 +1523,34 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  // Header rows stay where leaving them out would not help: a floating
+  // table admits a 105pt exact row intact below its 15pt header row, and a
+  // 25pt exact cantSplit row clips its second cell's text (30pt top margin)
+  // with or without the 80pt header row above it.
+  it('repeats the header row of a floating table above an over-band exact row', () => {
+    const header = { ...row('', false, true), cells: [{ ...cell('Label'), widthPt: 40 }, { ...cell('Value'), widthPt: 40 }] };
+    const body = [header, ...sourceRows(8).map((source) => ({ ...source, cells: [{ ...source.cells[0]!, colSpan: 2 }] })),
+      { ...row('', false), cells: [{ ...cell('tall'), colSpan: 2 }], rowHeight: 105, rowHeightRule: 'exact' }];
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [floating(body), paragraph('p')] }, settings);
+      expect(paintedTexts(pages)[1]!.startsWith('Label,Value')).toBe(true);
+    }
+  });
+  it('repeats the header row above an exact cell whose own clip hides its text either way', () => {
+    const header = {
+      ...row('', false, true), rowHeight: 80, rowHeightRule: 'exact',
+      cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
+    };
+    const data = {
+      ...row('', true), rowHeight: 25, rowHeightRule: 'exact',
+      cells: [{ ...cell('V'), widthPt: 40 }, { ...cell('hidden'), marginTop: 30, widthPt: 40 }],
+    };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
+      expect(paintedTexts(pages)[1]!.startsWith('Code,Qty,V')).toBe(true);
+    }
+  });
+
   // A nested table whose own 95pt header row and 6pt top margin leave the
   // nested band no room: its header row is left out the same way.
   it('leaves out the repeated header row of a nested table that crowds out its content', () => {

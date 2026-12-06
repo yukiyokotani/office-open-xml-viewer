@@ -2620,9 +2620,16 @@ export function takeTableFragment(
     // band no fresh page enlarges (headersCrowdOutSource): kept, they would
     // leave it clipped, or consumed unpainted, as a story-narrowed page start
     // leaves them out (sourceRowPastClip), or charge more than the band.
-    return repeatedHeadersExceedFreshBand.has(result) || headersCrowdOutSource(result, context)
-      ? takeTableFragmentPasses(source, cursor, Object.freeze({ ...context, omitsRepeatedHeaders: true as const }))
-      : result;
+    // They are left out only where that helps: the fragment without them
+    // shows the content, and admission can place it (a floating table
+    // admits an over-band row intact; an exact cell clips its own content).
+    const withoutHeaders = () => takeTableFragmentPasses(source, cursor, Object.freeze({
+      ...context, omitsRepeatedHeaders: true as const,
+    }));
+    if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
+    if (!headersCrowdOutSource(result, context)) return result;
+    const retried = withoutHeaders();
+    return sourceCrowded(retried, context) ? result : retried;
   }
   const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
   // At such a page start the overflow of a row past the band takes no
@@ -2682,7 +2689,8 @@ function takeStoryNarrowedPageStartFragment(
     // The first source content, not only its row, is read (#2501): a cell
     // margin can put the line of a row that starts inside the clip past it.
     return withoutHeaders && (ordinary.fragment === null || sourceRowPastClip(ordinary)
-      || (ordinary.fragment.rows[0]?.ownership === 'repeated-header' && firstSourceContentPastClip(ordinary)))
+      || (ordinary.fragment.rows[0]?.ownership === 'repeated-header' && firstSourceContentPastClip(ordinary)
+        && !firstSourceContentPastClip(withoutHeaders)))
       ? withoutHeaders : ordinary;
   }
   if (withoutHeaders && held(withoutHeaders)) return withoutHeaders;
@@ -2740,6 +2748,9 @@ function firstSourceContentAgainstClip(
   for (const cell of row.cells) {
     if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
     let state: 'past' | 'inside' | 'none' = 'none';
+    // An exact-height cell clips its own content (canvas-table.ts).
+    const cellEndPt = cell.clipBounds === undefined || cell.verticalText
+      ? endPt : Math.min(endPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
     // Rotated text (§17.4.72) is laid out in a local frame that its
     // transform maps into the table, as canvas-table.ts paints it: its
     // content box starts at the least table y of that box's corners.
@@ -2755,11 +2766,11 @@ function firstSourceContentAgainstClip(
     for (const block of cell.verticalText ? [] : cell.blocks) {
       const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
       if (block.layout.kind === 'table') {
-        state = firstSourceContentAgainstClip(block.layout, blockDyPt, endPt);
+        state = firstSourceContentAgainstClip(block.layout, blockDyPt, cellEndPt);
       } else {
         const line = block.layout.lines.find(lineHasInk);
         if (line !== undefined) {
-          state = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt + EPSILON_PT >= endPt ? 'past' : 'inside';
+          state = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt + EPSILON_PT >= cellEndPt ? 'past' : 'inside';
         }
       }
       if (state !== 'none') break;
@@ -2793,7 +2804,14 @@ function headersCrowdOutSource(result: TableFragmentResult, context: TableFragme
   // A note table's explicit policy retains its header rows with overflow.
   if (context.oversizedCellPolicy === 'overflow-first-unit') return false;
   if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
-  return fragment.advancePt > context.availableHeightPt + EPSILON_PT || firstSourceContentPastClip(result);
+  return sourceCrowded(result, context);
+}
+
+/** Whether a fragment advances past its band or leaves its first source
+ * content unpainted (firstSourceContentPastClip). */
+function sourceCrowded(result: TableFragmentResult, context: TableFragmentContext): boolean {
+  return result.fragment !== null
+    && (result.fragment.advancePt > context.availableHeightPt + EPSILON_PT || firstSourceContentPastClip(result));
 }
 
 /**
