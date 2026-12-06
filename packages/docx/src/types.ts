@@ -598,6 +598,11 @@ export interface DocParagraph {
    *  paragraph (§17.3.3.1), split off into a body-level break; present only
    *  when true. */
   endsAtHardBreak?: boolean;
+  /** This paragraph piece continues the source paragraph of the previous
+   *  paragraph piece: the parser split one authored paragraph at a page or
+   *  column break (§17.3.3.1) and this is not its first piece; present only
+   *  when true. */
+  continuesParagraph?: boolean;
   /** ECMA-376 §17.3.1.2 `<w:autoSpaceDE>` after the style cascade; present
    *  only when disabled (`false`). Omission means the spec default, on. */
   autoSpaceDE?: boolean;
@@ -1847,6 +1852,29 @@ export interface DocxStorySource {
   story: 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'textbox';
   storyInstance: string;
   path: readonly number[];
+}
+
+/** One heading of the document outline returned by
+ * {@link DocxDocument.getOutline}: a body paragraph whose resolved ECMA-376
+ * §17.3.1.20 `w:outlineLvl` (direct or through its style chain, as the
+ * built-in Heading 1–9 styles set it) is 0–8 and whose text is not empty. */
+export interface DocxOutlineEntry {
+  /** Outline level, 1–9 (`w:outlineLvl` + 1, so Heading 1 is level 1). */
+  readonly level: number;
+  /** The heading's final-state plain text (deleted and moved-away runs are
+   *  left out), whitespace collapsed. List numbering is not included. */
+  readonly text: string;
+  /** Authored `w14:paraId`, the same id {@link DocxTextRunInfo.paragraphId}
+   *  reports, when the paragraph carries one. */
+  readonly paragraphId?: string;
+  /** Structural source of the paragraph, the same value
+   *  {@link DocxTextRunInfo.source} reports. Always the `body` story. */
+  readonly source: Readonly<DocxStorySource>;
+  /** 0-based page the heading begins on, in the active layout view. Absent
+   *  while that page is not yet laid out (progressive loading), and for a
+   *  heading the view lays out with no text of its own (for example one
+   *  whose paragraph mark is deleted, merged into the next paragraph). */
+  readonly pageIndex?: number;
 }
 
 /** Information about a rendered text segment for overlays and read-only integrations. */

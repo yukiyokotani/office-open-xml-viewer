@@ -8855,6 +8855,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // §17.3.1.16: retain the resolved fact for hanging-policy admission.
         kinsoku: base_para.kinsoku.filter(|enabled| !enabled),
         ends_at_hard_break: None,
+        continues_paragraph: None,
         // ECMA-376 §17.3.1.1: omission resolves through the paragraph style
         // hierarchy and ultimately defaults to true.
         adjust_right_ind: base_para.adjust_right_ind.unwrap_or(true),
@@ -19771,12 +19772,20 @@ mod tests {
                         )
                     })
                     .collect();
+                // ...and `continuesParagraph` on every piece after the first.
+                let mut seen_paragraph = false;
                 let mut expected: Vec<_> = old
                     .into_iter()
                     .zip(followed)
                     .map(|(piece, followed)| match piece {
-                        OldParaPiece::Para(mut para) if followed => {
-                            para.ends_at_hard_break = Some(true);
+                        OldParaPiece::Para(mut para) => {
+                            if followed {
+                                para.ends_at_hard_break = Some(true);
+                            }
+                            if seen_paragraph {
+                                para.continues_paragraph = Some(true);
+                            }
+                            seen_paragraph = true;
                             old_piece_shape(OldParaPiece::Para(para))
                         }
                         piece => old_piece_shape(piece),
@@ -19798,6 +19807,8 @@ mod tests {
                             boundary.run_index = 0;
                         }
                         mark.complex_field_boundaries = kept;
+                    } else {
+                        mark.continues_paragraph = Some(true);
                     }
                     expected.push(format!("p:{}", serde_json::to_string(&mark).unwrap()));
                 }

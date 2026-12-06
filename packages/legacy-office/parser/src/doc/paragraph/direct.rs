@@ -82,6 +82,7 @@ impl Properties {
             // value; absence retains the shared model's enabled default.
             kinsoku: self.flags.get("kinsoku").copied().filter(|v| !v),
             ends_at_hard_break: None,
+            continues_paragraph: None,
             auto_space_dn: self.flags.get("autoSpaceDN").copied().filter(|v| !v),
             borders,
             style_id: None,
