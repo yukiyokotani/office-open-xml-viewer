@@ -36,7 +36,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
-import { openDocumentVertAliases } from '../vert-feature-alias-load.js';
+import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
   load: AdmittedModelSourceLoad,
@@ -230,22 +230,31 @@ export async function loadDocxModelSource(
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
         const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
-          // Opened inside this load, which also waits for its faces
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
           // (vert-feature-alias-load.ts).
-          openingSource ? () => openDocumentVertAliases(openingSource, loadingDocument._document!) : undefined,
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
         if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          loadedEmbedded.vertAliases?.release();
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
-        doc._vertFeatureAliases = loadedEmbedded.vertAliases ?? null;
         recordResourceDiagnostics(doc, loadedEmbedded.diagnostics);
         doc._embeddedFontFaces = loadedEmbedded.faces;
         embeddedMetrics = loadedEmbedded.metrics;

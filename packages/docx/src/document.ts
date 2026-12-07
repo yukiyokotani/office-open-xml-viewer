@@ -6,7 +6,7 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { openDocumentVertAliases } from './vert-feature-alias-load.js';
+import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
@@ -754,22 +754,31 @@ export class DocxDocument {
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
         const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
-          // Opened inside this load, which also waits for its faces
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
           // (vert-feature-alias-load.ts).
-          openingSource ? () => openDocumentVertAliases(openingSource, loadingDocument._document!) : undefined,
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
         if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          loadedEmbedded.vertAliases?.release();
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
-        doc._vertFeatureAliases = loadedEmbedded.vertAliases ?? null;
         recordResourceDiagnostics(doc, loadedEmbedded.diagnostics);
         doc._embeddedFontFaces = loadedEmbedded.faces;
         embeddedMetrics = loadedEmbedded.metrics;

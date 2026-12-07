@@ -6,6 +6,7 @@ import {
   type VertAliasSession,
 } from '@silurus/ooxml-core';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
+import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import type { DocxDocumentModel } from './types.js';
 
 /** The model fields that hold characters a story paints: run, shape,
@@ -75,4 +76,38 @@ export async function openDocumentVertAliases(
   const set = activeFontSet();
   if (!set || !(await vertAliasRouteApplies())) return null;
   return storiesHoldVertCandidateText(document) ? createVertAliasSession(set) : null;
+}
+
+/** The document a load opens a `vert` alias session for. */
+export interface VertAliasOwner {
+  /** Whether the load was cancelled or the document destroyed. */
+  cancelled(): boolean;
+  /** Takes the session as soon as it exists: teardown releases it while the
+   * embedded faces are still being registered, and a released session adds
+   * no further face. */
+  hold(session: VertAliasSession): void;
+}
+
+/**
+ * The opener the embedded-font load calls once it has a face to register
+ * (embedded-fonts.ts). `document` is the model the load started with:
+ * destroy() clears the document's own reference while font preparation is
+ * pending. A load cancelled before or during the opening registers nothing:
+ * the opener rejects with {@link PaginationAbortError}.
+ */
+export function documentVertAliasOpener(
+  source: LayoutSourceStore,
+  document: DocxDocumentModel,
+  owner: VertAliasOwner,
+): () => Promise<VertAliasSession | null> {
+  return async () => {
+    if (owner.cancelled()) throw new PaginationAbortError();
+    const session = await openDocumentVertAliases(source, document);
+    if (owner.cancelled()) {
+      session?.release();
+      throw new PaginationAbortError();
+    }
+    if (session) owner.hold(session);
+    return session;
+  };
 }

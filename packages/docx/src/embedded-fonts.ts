@@ -33,9 +33,6 @@ const MAX_RETAINED_FONT_FACES = HARD_MAX_RAW_PART_CACHE_ENTRIES;
 const MAX_CONCURRENT_FONT_OPERATIONS = 2;
 
 export interface LoadedEmbeddedFonts {
-  /** The `vert` alias session opened for these faces, if any; the caller
-   * releases it. */
-  readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
   readonly diagnostics?: readonly LayoutDiagnostic[];
   readonly faces: FontFace[];
   readonly metrics: Readonly<Record<string, ResolvedFontMetric>>;
@@ -108,7 +105,8 @@ export async function loadEmbeddedFonts(
   /** Opens the document's OpenType `vert` alias session, where it has one
    * (vert-feature-alias-load.ts). It is opened here, once there is a face to
    * register: registration hands it each face's bytes, and this load waits
-   * for its faces too. The caller owns the returned session. */
+   * for its faces too. A rejection (a cancelled load) registers nothing. The
+   * opener's owner holds the session; a failed load releases it. */
   openVertAliases?: () => Promise<import('@silurus/ooxml-core').VertAliasSession | null>,
 ): Promise<LoadedEmbeddedFonts> {
   const refs = doc.embeddedFonts;
@@ -301,10 +299,7 @@ export async function loadEmbeddedFonts(
     const requested = normalizeFontMetricFamily(entry.route.requestedFamily);
     metrics[weight === 400 && style === 'normal' ? requested : `${requested}:${weight}:${style}`] = entry.metric;
   }
-  return {
-    faces: loadedFaces, metrics: Object.freeze(metrics), routes: Object.freeze(routes), diagnostics,
-    ...(vertAliases ? { vertAliases } : {}),
-  };
+  return { faces: loadedFaces, metrics: Object.freeze(metrics), routes: Object.freeze(routes), diagnostics };
 }
 
 /** bold / boldItalic slots ⇒ CSS `font-weight: bold`; otherwise `normal`. */
