@@ -7,6 +7,8 @@ import { normalizeInternalDocumentModel } from '../parser-model.js';
 import { createLayoutServices } from '../layout-runtime.js';
 import { layoutDocument } from '../document-layout.js';
 import { storeZip } from '../conformance/generate.js';
+import { tableCellBlockPlacement } from '../layout/table-cell-placement.js';
+import type { TableLayout } from '../layout/types.js';
 
 // Synthetic vertical sections for `word-vertical-section-upright-block-table`,
 // in the geometry of its Word controls: A4, margins left 40, right 90, top 60,
@@ -91,6 +93,13 @@ export type Stories = Readonly<{
   /** The content of each footnote (ids 1 up), in place of `footnoteCount`
    * copies of `footnote`, which must still be given. */
   footnotes?: readonly string[];
+  /** The content of the footnote separator story in place of the bare
+   * separator mark. */
+  footnoteSeparator?: string;
+  /** The content of the document's own footnote continuation notice story
+   * (w:footnote w:type="continuationNotice"), which takes id 1: the
+   * footnotes then have ids 2 up. */
+  footnoteContinuationNotice?: string;
   /** The content of endnote 1, which `ENDNOTE_REFERENCE` refers to; endnotes
    * sit at the end of the document (the default w:endnotePr). */
   endnote?: string;
@@ -184,10 +193,12 @@ function docx(
     ] as Array<[string, Uint8Array]>),
     ...(stories.footnote === undefined ? [] : [
       ['word/footnotes.xml', xml(`<w:footnotes xmlns:w="${W}">`
-        + '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+        + `<w:footnote w:type="separator" w:id="-1">${stories.footnoteSeparator ?? '<w:p><w:r><w:separator/></w:r></w:p>'}</w:footnote>`
+        + (stories.footnoteContinuationNotice === undefined ? ''
+          : `<w:footnote w:type="continuationNotice" w:id="1">${stories.footnoteContinuationNotice}</w:footnote>`)
         + '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
         + (stories.footnotes ?? Array.from({ length: stories.footnoteCount ?? 1 }, () => stories.footnote))
-          .map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')
+          .map((content, at) => `<w:footnote w:id="${at + (stories.footnoteContinuationNotice === undefined ? 1 : 2)}">${content}</w:footnote>`).join('')
         + '</w:footnotes>')],
     ] as Array<[string, Uint8Array]>),
     ...(stories.endnote === undefined ? [] : [
@@ -276,6 +287,12 @@ export interface Page {
   /** The lines of the page's note separator paragraphs: their block
    * position like `strips`, and their inline (physical y) extent. */
   readonly separatorLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines of the page's continuation notice paragraphs, like
+   * `separatorLines`. */
+  readonly noticeLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines in the cells of the page's note tables, placed as layout
+   * projects them (tableCellBlockPlacement), like `noteLines`. */
+  readonly noteCellLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -346,7 +363,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], noticeLines: [], noteCellLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -361,12 +378,33 @@ export function layOutPages(
       page.noteRules.push({ block: segment.from.yPt - blockOrigin,
         inlineStart: Math.min(segment.from.xPt, segment.to.xPt), inlineEnd: Math.max(segment.from.xPt, segment.to.xPt) });
     }
+    for (const notice of [note.trailing?.paragraph, ...(note.trailing?.followingParagraphs ?? [])]) {
+      for (const line of notice?.lines ?? []) {
+        page.noticeLines.push({ block: line.bounds.yPt - blockOrigin, blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin,
+          inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
+      }
+    }
     for (const separator of [note.leading?.paragraph, ...(note.leading?.followingParagraphs ?? [])]) {
       for (const line of separator?.lines ?? []) {
         page.separatorLines.push({ block: line.bounds.yPt - blockOrigin, blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin,
           inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
       }
     }
+    const cellLines = (placed: TableLayout, dx: number, dy: number): void => {
+      for (const row of placed.rows) for (const cell of row.cells) {
+        if (cell.verticalText) continue;
+        for (const block of cell.blocks) {
+          const at = tableCellBlockPlacement(cell, block);
+          const [ox, oy] = [dx + at.xPt - block.layout.flowBounds.xPt, dy + at.yPt - block.layout.flowBounds.yPt];
+          if (block.layout.kind === 'table') { cellLines(block.layout, ox, oy); continue; }
+          for (const line of block.layout.lines) {
+            page.noteCellLines.push({ block: line.bounds.yPt + oy - blockOrigin, inlineStart: line.bounds.xPt + ox,
+              blockEnd: line.bounds.yPt + oy + line.bounds.heightPt - blockOrigin, inlineEnd: line.bounds.xPt + ox + line.bounds.widthPt });
+          }
+        }
+      }
+    };
+    for (const block of note.story.blocks) if (block.kind === 'table') cellLines(block, 0, 0);
     for (const block of note.story.blocks) {
       if (block.kind !== 'paragraph') continue;
       page.noteDrawings += block.drawings.length;

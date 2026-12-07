@@ -11,6 +11,7 @@ import { sourceKey } from './source-key.js';
 import type { ClusterBox } from './visual-cluster-geometry.js';
 import { lineFrameTransform } from './line-frame.js';
 import { resourcePlacementOutline } from './resource-outline.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import type {
   DocumentLayout,
   DrawingLayout,
@@ -837,12 +838,8 @@ function visitTable(
         : cellProjection;
       for (const block of cell.blocks) {
         const child = block.layout;
-        visitNode(child, placedChildProjection(child, {
-          xPt: cell.contentBounds.xPt
-            + (child.kind === 'table' ? child.flowBounds.xPt : 0),
-          yPt: cell.flowBounds.yPt + block.offsetPt
-            + (child.kind === 'table' ? child.flowBounds.yPt : 0),
-        }, child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
+        visitNode(child, placedChildProjection(child, tableCellBlockPlacement(cell, block),
+          child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
       }
     }
   }

@@ -94,13 +94,14 @@ it('keeps a frame row and its note in the overflowed table it belongs to', () =>
     `${note(1, 2)}${note(2, 2)}`,
   );
   // The table starts its page and cannot move, and its frame row stays in
-  // it (`word-vertical-section-cell-frame-stays-in-cell`): both notes start on
-  // that page, in reference order, and what the page's note area cannot
-  // hold of them continues on the next page.
+  // it (`word-vertical-section-cell-frame-stays-in-cell`). The table leaves
+  // its pages no room past or below it
+  // (`word-vertical-section-upright-footnote-band`): both notes start, in
+  // reference order, on the first page that has room for them.
   const bands = notesByPage(pages);
-  const tablePage = bands.findIndex((ids) => ids.length > 0);
-  expect(bands[tablePage]).toEqual(['1', '2']);
-  expect(bands.slice(tablePage + 1).flat()).toEqual(['1', '2']);
+  const notePage = bands.findIndex((ids) => ids.length > 0);
+  expect(notePage).toBeGreaterThan(0);
+  expect(bands.flat().filter((id, at, all) => all.indexOf(id) === at)).toEqual(['1', '2']);
 });
 
 it('admits a continued note band that exactly fills the space below its reference', () => {

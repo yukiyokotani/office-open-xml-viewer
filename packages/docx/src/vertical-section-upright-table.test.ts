@@ -546,6 +546,167 @@ describe('upright block table of a vertical section', () => {
       expect(pages[1]!.noteStart).not.toBeNull();
     });
 
+    /** Every note line and separator rule of `page` starts below every
+     * table of the page (`word-vertical-section-upright-footnote-band`). */
+    const expectBandBelowTables = (page: Page) => {
+      const bottom = Math.max(...page.tables.map((placed) => placed.bottom));
+      for (const line of page.noteLines) expect(line.inlineStart).toBeGreaterThanOrEqual(bottom - 1e-6);
+      for (const rule of page.noteRules) expect(rule.inlineStart).toBeGreaterThanOrEqual(bottom - 1e-6);
+    };
+    /** A two-row table first on its page, 440 pt wide: the room past its
+     * box does not hold the separator and the first line of a note. */
+    const past440 = (rowPt = 40) => noted(table(2, rowPt).replace(/w:w="1440"/g, 'w:w="4400"').replace(/w:w="2160"/g, 'w:w="4400"'));
+
+    it.each(['tbRl', 'tbLrV'] as const)('lays a note whose first line does not fit past its table below the table (%s)', (direction) => {
+      // word-vertical-section-upright-footnote-band: the band shares the
+      // table's block extent, every strip of it, separator included,
+      // starting below the table, and holds the whole note.
+      const pages = layOutNoted(direction, [past440(), P], 1, { continueFootnotes: true });
+      expect(pages).toHaveLength(1);
+      expect(pages[0]!.noteParagraphs).toBe(4);
+      expect(pages[0]!.noteStart!).toBeLessThan(tablesEnd(direction, pages[0]!));
+      expect(pages[0]!.noteRules.length).toBeGreaterThan(0);
+      expectBandBelowTables(pages[0]!);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('gives the body after such a table the room before its note band (%s)', (direction) => {
+      // As above with twenty-two body paragraphs after the table: the band
+      // keeps the first line where the note is referred to, the body takes
+      // the room before it, and the note continues on the next page.
+      const pages = layOutNoted(direction, [past440(), ...strips(22)], 1, { continueFootnotes: true });
+      expect(pages[0]!.strips).toHaveLength(22);
+      expect(pages[0]!.noteIds).toEqual(['1']);
+      expect(pages[0]!.noteParagraphs).toBeGreaterThanOrEqual(1);
+      expect(pages[0]!.noteParagraphs).toBeLessThan(4);
+      expectBandBelowTables(pages[0]!);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('starts on the next page a note with no room past or below its table (%s)', (direction) => {
+      // Two 345 pt rows leave less room below the table than a strip
+      // holds text in: the note starts on the next page.
+      const pages = layOutNoted(direction, [past440(345), P], 1, { continueFootnotes: true });
+      expect(pages[0]!.tables).toHaveLength(1);
+      expect(pages[0]!.noteStart).toBeNull();
+      expect(pages[1]!.noteIds).toEqual(['1']);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a whole note that strips below its table cannot hold within the page (%s)', (direction) => {
+      // Continuation off: a 60-character note does not fit the room past
+      // the table nor, rewrapped, the short strips below its two 340 pt
+      // rows. It is admitted as without a table to meet, within the page.
+      const pages = layOutNoted(direction, [past440(340), P], 1, { footnote: paragraph('あ'.repeat(60)) });
+      for (const page of pages) {
+        for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
+        if (page.noteEnd !== null) expect(page.noteEnd).toBeLessThanOrEqual(PAGE_W - MARGIN.left - MARGIN.right + 1e-6);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps past its table a band whose separator strips below it cannot hold (%s)', (direction) => {
+      // An authored separator story of 100 or 120 characters rewraps below
+      // the table into more strips than the page has: the band is planned
+      // past the table instead, and every note line stays on the page.
+      for (const count of [100, 120]) {
+        const separator = `<w:p><w:r><w:separator/></w:r><w:r><w:t>${'あ'.repeat(count)}</w:t></w:r></w:p>`;
+        const pages = layOutNoted(direction, [past440(340), P], 1, { continueFootnotes: true, footnoteSeparator: separator });
+        for (const page of pages) {
+          for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
+          for (const line of page.separatorLines) expect(line.block).toBeGreaterThanOrEqual(-1e-6);
+          if (page.noteEnd !== null) expect(page.noteEnd).toBeLessThanOrEqual(PAGE_W - MARGIN.left - MARGIN.right + 1e-6);
+        }
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
+        // As without a table to meet: the note starts on its reference page.
+        expect(pages[0]!.noteParagraphs).toBeGreaterThan(0);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a note glyph wider than the strips below its table on the page (%s)', (direction) => {
+      // A 120 pt glyph does not fit the strips below two 340 pt rows: with
+      // continuation on or off the band is laid out as without a table to
+      // meet, and no line runs past the page's inline extent.
+      const note = '<w:p><w:r><w:rPr><w:sz w:val="240"/></w:rPr><w:t>あ</w:t></w:r></w:p>';
+      for (const continueFootnotes of [true, false]) {
+        const pages = layOutNoted(direction, [past440(340), P], 1, { footnote: note, continueFootnotes });
+        for (const page of pages) for (const line of page.noteLines) expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(1);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps an outdented note line off the table it lies below (%s)', (direction) => {
+      // The second paragraph of the note has a negative start indent: below
+      // the table it would reach into the table, so the band keeps past it.
+      const outdented = paragraph('hanging').replace('<w:pPr>', '<w:pPr><w:ind w:left="-1000"/>');
+      const pages = layOutNoted(direction, [past440(), P], 1,
+        { footnote: paragraph('first') + outdented + paragraph('third'), continueFootnotes: true });
+      for (const page of pages) {
+        for (const placed of page.tables) {
+          const start = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedRight : placed.paintedLeft - MARGIN.left;
+          const end = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedLeft : placed.paintedRight - MARGIN.left;
+          for (const line of page.noteLines) {
+            if (line.blockEnd > start + 1e-6 && line.block < end - 1e-6) expect(line.inlineStart).toBeGreaterThanOrEqual(placed.bottom - 1e-6);
+          }
+        }
+      }
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(3);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('cuts a band below its table without a notice its strips cannot hold (%s)', (direction) => {
+      // A 35-paragraph note below two 340 pt rows, cut on page 1, and an
+      // authored continuation notice of 120 characters, or of one 120 pt
+      // glyph: the strips below the table cannot hold it within the page,
+      // so the page prints no notice there and every note line stays on it.
+      const notices = [paragraph('あ'.repeat(120)),
+        '<w:p><w:pPr><w:spacing w:line="1080" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:sz w:val="240"/></w:rPr><w:t>あ</w:t></w:r></w:p>'];
+      for (const notice of notices) {
+        const referring = table(2, 340).replace(/w:w="1440"/g, 'w:w="4400"').replace(/w:w="2160"/g, 'w:w="4400"')
+          .replace('</w:p>', `${footnoteReference(2)}</w:p>`);
+        const pages = layOutNoted(direction, [referring, P], 1,
+          { footnote: paragraph('note').repeat(35), continueFootnotes: true, footnoteContinuationNotice: notice });
+        expect(pages[0]!.noteIds).toEqual(['2']);
+        expect(pages[0]!.notices).toBe(0);
+        expectBandBelowTables(pages[0]!);
+        for (const page of pages) {
+          for (const line of [...page.noteLines, ...page.separatorLines, ...page.noticeLines]) {
+            expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+          }
+        }
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(35);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps past its table a note the band below it would not start (%s)', (direction) => {
+      // A 300 pt-wide table of two 341 pt rows, two one-paragraph notes and
+      // an authored separator of 42 characters: below the table the
+      // separator leaves no strip for a note, past it note 1 fits. Note 1
+      // stays on page 1 past the table.
+      const separator = `<w:p><w:r><w:separator/></w:r><w:r><w:t>${'あ'.repeat(42)}</w:t></w:r></w:p>`;
+      const referring = table(2, 341).replace(/w:w="1440"/g, 'w:w="3000"').replace(/w:w="2160"/g, 'w:w="3000"')
+        .replace('</w:p>', `${footnoteReference(1)}${footnoteReference(2)}</w:p>`);
+      const pages = layOutNoted(direction, [referring, P], 1,
+        { footnote: paragraph('note').repeat(4), footnoteCount: 2, continueFootnotes: true, footnoteSeparator: separator });
+      expect(pages[0]!.noteIds).toContain('1');
+      expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(8);
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a note table whose cell line the strips below its table cannot hold as without a table (%s)', (direction) => {
+      // A 440 pt-wide table of two 340 pt rows refers to a note holding a
+      // 24 pt-wide one-cell table whose 130 pt character does not fit the
+      // strips below the table: the band is planned as without a table to
+      // meet, and no cell line runs past the page's inline extent.
+      const wideTable = (width: number, rows: number, height: number) =>
+        table(rows, height).replace(/w:w="1440"|w:w="2160"/g, `w:w="${width * 10}"`);
+      const noteTable = wideTable(24, 1, 25)
+        .replace('<w:spacing', '<w:ind w:left="0"/><w:spacing')
+        .replace('w:val="21"/', 'w:val="260"/')
+        .replace('A1', '字');
+      const pages = layOutNoted(direction, [noted(wideTable(440, 2, 340)), P], 1,
+        { footnote: paragraph('start') + noteTable + paragraph('finish'), continueFootnotes: true });
+      expect(pages.flatMap((page) => page.noteCellLines).length).toBeGreaterThan(0);
+      for (const page of pages) for (const line of page.noteCellLines) expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {
       // The 420 pt-wide table is first on its page and cannot move, nor can
       // the table placed with it. The note the second table refers to takes
@@ -652,7 +813,7 @@ describe('upright block table of a vertical section', () => {
     it.each(['tbRl', 'tbLrV'] as const)('starts every note of a page-start run on its page within the page (%s)', (direction) => {
       // A 430 pt-wide and a 180 pt-wide table first on their page, each
       // referring to its own 28-paragraph note. The room past the run holds
-      // the start of only one: both start on page 1 over the run, which
+      // the start of only one: both start on page 1 below the run, which
       // cannot move, and their tails continue on later pages.
       const first = table(2, 40).replace(/w:w="1440"/g, 'w:w="4300"').replace(/w:w="2160"/g, 'w:w="4300"')
         .replace('</w:p>', `${footnoteReference(1)}</w:p>`);
@@ -661,6 +822,7 @@ describe('upright block table of a vertical section', () => {
         { footnote: paragraph('note').repeat(28), footnoteCount: 2, continueFootnotes: true });
       expect(pages[0]!.tables).toHaveLength(2);
       expect(pages[0]!.noteIds).toEqual(['1', '2']);
+      expectBandBelowTables(pages[0]!);
       const blockExtent = PAGE_W - MARGIN.left - MARGIN.right;
       for (const start of pages[0]!.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
       expect(pages[0]!.noteParagraphs).toBeLessThan(56);
@@ -759,36 +921,40 @@ describe('upright block table of a vertical section', () => {
 
     it.each(['tbRl', 'tbLrV'] as const)('ends a page whose notes are all cut with the one continuation notice (%s)', (direction) => {
       // A 430 pt-wide and a 180 pt-wide table of two rows first on their
-      // page, each referring to its own five-paragraph note, and a
-      // continuation notice. Both notes start on page 1 and continue: the
-      // page reserves and prints the notice once, at the end of its band.
+      // page, each referring to its own 28-paragraph note, and a
+      // continuation notice. Both notes start on page 1 and continue: each
+      // page that cuts them reserves and prints the notice once, at the end
+      // of its band.
       const first = refer(widened(table(2, 40), 430), 1, 1);
       const second = refer(table(2, 40), 1, 2);
-      const stories = { footnote: paragraph('note').repeat(5), footnoteCount: 2, continueFootnotes: true };
+      const stories = { footnote: paragraph('note').repeat(28), footnoteCount: 2, continueFootnotes: true };
       const plain = layOutNoted(direction, [first, second, P], 1, stories);
       const pages = layOutNoted(direction, [first, second, P], 1, { ...stories, continuationNotice: true });
       expect(pages[0]!.noteIds).toEqual(['1', '2']);
-      expect(pages[0]!.noteParagraphs).toBe(2);
-      expect(pages.map((page) => page.notices)).toEqual([1, ...pages.slice(1).map(() => 0)]);
+      expect(pages[0]!.noteParagraphs).toBeLessThan(56);
+      expect(pages[0]!.notices).toBe(1);
+      expect(pages.map((page) => page.notices).every((count) => count <= 1)).toBe(true);
+      expect(pages.at(-1)!.notices).toBe(0);
       // The notice takes its own room in the band.
-      expect(plain[0]!.noteStart! - pages[0]!.noteStart!).toBeGreaterThan(1);
+      expect(pages[0]!.noteParagraphs).toBeLessThan(plain[0]!.noteParagraphs);
       pages.forEach(expectNotesOnPage);
-      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(10);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(56);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('places the parts of four long notes cut on one page by their own extents (%s)', (direction) => {
-      // A 430 pt-wide table of thirty 40 pt rows; rows 1, 2, 6 and 7 each
-      // refer to a 60-paragraph note. Page 1 holds one line of each; the
+      // A 430 pt-wide table of four 40 pt rows, each referring to a
+      // 60-paragraph note. Page 1 starts all four below the table; the
       // parts lie one after another in the band, wherever the whole notes
       // would have reached.
-      const noted = [1, 2, 6, 7].reduce((xml, row, at) => refer(xml, row, at + 1), widened(table(30, 40), 430));
+      const noted = [1, 2, 3, 4].reduce((xml, row, at) => refer(xml, row, at + 1), widened(table(4, 40), 430));
       const pages = layOutNoted(direction, [noted, P], 1,
         { footnote: paragraph('note').repeat(60), footnoteCount: 4, continueFootnotes: true });
       expect(pages[0]!.noteIds).toEqual(['1', '2', '3', '4']);
-      expect(pages[0]!.noteParagraphs).toBe(4);
-      // The first part follows the separator story; the others one line each.
+      expectBandBelowTables(pages[0]!);
+      // The first part follows the separator story and takes what the page
+      // leaves; the others keep one line each.
       const advances = pages[0]!.noteStarts.slice(1).map((start, at) => start - pages[0]!.noteStarts[at]!);
-      expect(advances[0]).toBeGreaterThan(PITCH);
+      expect(advances[0]).toBeGreaterThan(2 * PITCH);
       expect(advances.slice(1)).toEqual([PITCH, PITCH].map((advance) => expect.closeTo(advance, 6)));
       pages.forEach(expectNotesOnPage);
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(240);
@@ -1045,7 +1211,8 @@ describe('upright block table of a vertical section', () => {
       // with a 440 pt line: with the separator it fits the page's block
       // extent, with the continuation notice after it it does not. Where
       // such a note opens a band it is cut after that line, on the page,
-      // and the page prints no notice.
+      // and the page prints no notice. Page 1 has no room past the table
+      // nor below it: the notes start where the table ends.
       const tall = paragraph('tall').replace('w:after="0"/>', 'w:after="0" w:line="8800" w:lineRule="exact"/>');
       const noted = refer(refer(widened(table(30, 40), 450), 1, 1), 30, 2);
       const pages = layOutNoted(direction, [noted, P], 1, {
@@ -1053,8 +1220,9 @@ describe('upright block table of a vertical section', () => {
         continueFootnotes: true, continuationNotice: true,
       });
       pages.forEach(expectNotesOnPage);
-      expect(pages[0]!.noteIds).toEqual(['1']);
-      expect(pages[0]!.notices).toBe(0);
+      const opening = pages.findIndex((page) => page.noteIds.length > 0);
+      expect(pages[opening]!.noteIds).toEqual(['1']);
+      expect(pages[opening]!.notices).toBe(0);
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
       const starts = ['1', '2'].map((id) => pages.findIndex((page) => page.noteIds.includes(id)));
       expect(starts[1]).toBeGreaterThan(starts[0]!);
