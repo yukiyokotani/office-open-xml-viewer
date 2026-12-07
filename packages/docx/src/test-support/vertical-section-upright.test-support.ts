@@ -94,6 +94,10 @@ export type Stories = Readonly<{
   /** The content of the footnote separator story in place of the bare
    * separator mark. */
   footnoteSeparator?: string;
+  /** The content of the document's own footnote continuation notice story
+   * (w:footnote w:type="continuationNotice"), which takes id 1: the
+   * footnotes then have ids 2 up. */
+  footnoteContinuationNotice?: string;
   /** The content of endnote 1, which `ENDNOTE_REFERENCE` refers to; endnotes
    * sit at the end of the document (the default w:endnotePr). */
   endnote?: string;
@@ -188,9 +192,11 @@ function docx(
     ...(stories.footnote === undefined ? [] : [
       ['word/footnotes.xml', xml(`<w:footnotes xmlns:w="${W}">`
         + `<w:footnote w:type="separator" w:id="-1">${stories.footnoteSeparator ?? '<w:p><w:r><w:separator/></w:r></w:p>'}</w:footnote>`
+        + (stories.footnoteContinuationNotice === undefined ? ''
+          : `<w:footnote w:type="continuationNotice" w:id="1">${stories.footnoteContinuationNotice}</w:footnote>`)
         + '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
         + (stories.footnotes ?? Array.from({ length: stories.footnoteCount ?? 1 }, () => stories.footnote))
-          .map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')
+          .map((content, at) => `<w:footnote w:id="${at + (stories.footnoteContinuationNotice === undefined ? 1 : 2)}">${content}</w:footnote>`).join('')
         + '</w:footnotes>')],
     ] as Array<[string, Uint8Array]>),
     ...(stories.endnote === undefined ? [] : [
@@ -279,6 +285,9 @@ export interface Page {
   /** The lines of the page's note separator paragraphs: their block
    * position like `strips`, and their inline (physical y) extent. */
   readonly separatorLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines of the page's continuation notice paragraphs, like
+   * `separatorLines`. */
+  readonly noticeLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -349,7 +358,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], noticeLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -363,6 +372,12 @@ export function layOutPages(
     for (const segment of [...note.separator, ...(note.leading?.rule ? [note.leading.rule.segment] : [])]) {
       page.noteRules.push({ block: segment.from.yPt - blockOrigin,
         inlineStart: Math.min(segment.from.xPt, segment.to.xPt), inlineEnd: Math.max(segment.from.xPt, segment.to.xPt) });
+    }
+    for (const notice of [note.trailing?.paragraph, ...(note.trailing?.followingParagraphs ?? [])]) {
+      for (const line of notice?.lines ?? []) {
+        page.noticeLines.push({ block: line.bounds.yPt - blockOrigin, blockEnd: line.bounds.yPt + line.bounds.heightPt - blockOrigin,
+          inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
+      }
     }
     for (const separator of [note.leading?.paragraph, ...(note.leading?.followingParagraphs ?? [])]) {
       for (const line of separator?.lines ?? []) {

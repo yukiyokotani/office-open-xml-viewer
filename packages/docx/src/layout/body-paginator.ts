@@ -25,6 +25,7 @@ import type {
   PageAnchorPrescanInput,
 } from './body-layout-kernel.js';
 import { NoteCapacityExceededError, noteBandKey } from './body-layout-kernel.js';
+import { FlowCapacityExceededError } from './flow.js';
 import { PendingNoteQueue, type PendingNoteQueueSnapshot } from './pending-note-queue.js';
 import {
   uprightDrawingFrames,
@@ -2740,8 +2741,9 @@ function* paginateBodyPassSteps(
    *     that recovery when the page cannot place it whole past the boxes.
    *   - In band order, a note is on the page while its first unit fits the
    *     page's block extent after the first units before it. The first note
-   *     of the band always is: a unit taller than a page's whole note area
-   *     has no page that holds it.
+   *     of the band always is (a unit taller than a page's whole note area
+   *     has no page that holds it), except where the band meets upright
+   *     tables and its first unit fits neither past them nor below them.
    *   - In band order, each note on the page takes the largest part that
    *     leaves the notes after it their first units.
    *   - Only if that cuts a note does the page print the document's
@@ -2833,12 +2835,13 @@ function* paginateBodyPassSteps(
           && (story.followingParagraphs ?? []).every(paragraphInside))));
     };
     /** The band laid out below the tables, or null where its strips
-     * cannot hold it within the page. */
+     * cannot hold it within the page (a note, separator or notice story
+     * that exceeds the capacity of its narrowed container). */
     const narrowedOrNull = <T, >(acquire: () => T): T | null => {
       try {
         return acquire();
       } catch (error) {
-        if (error instanceof NoteCapacityExceededError) return null;
+        if (error instanceof NoteCapacityExceededError || error instanceof FlowCapacityExceededError) return null;
         throw error;
       }
     };
@@ -3051,16 +3054,21 @@ function* paginateBodyPassSteps(
       // A band added to one that already ends with the notice reserves no other.
       const noticeLocation = chosen.span ? Object.freeze({ ...location, availableBounds: Object.freeze({
         ...location.availableBounds, xPt: chosen.span.xPt, widthPt: chosen.span.widthPt }) }) : location;
-      const noticeLayout = continuationNoticeFor(noticeLocation, chosen.span?.widthPt ?? inlineExtentPt, false, owned)?.() ?? null;
-      if (noticeLayout) {
-        const noticed = plan(noticeLayout);
-        // The notice takes no part in which notes start on the page: where
-        // its room would keep a note from starting, or would put the first
-        // unit of the band's first note past the page's edge, the page
-        // keeps the plan made without it and prints no notice.
-        if (noticed.onPage === planned.onPage && noticed.cutsNote
-          && (noticed.fitsPage || !planned.fitsPage)) planned = noticed;
-      }
+      const span = chosen.span;
+      // Below the tables, a notice whose strips the page cannot hold counts
+      // as one that does not fit.
+      const noticeLayout = (span ? narrowedOrNull : <T, >(acquire: () => T) => acquire())(
+        () => continuationNoticeFor(noticeLocation, span?.widthPt ?? inlineExtentPt, false, owned)?.() ?? null);
+      const noticed = noticeLayout ? (span ? narrowedOrNull : <T, >(acquire: () => T) => acquire())(
+        () => plan(noticeLayout)) : null;
+      // The notice takes no part in which notes start on the page: where
+      // its room would keep a note from starting, would put the first unit
+      // of the band's first note past the page's edge, or where a line of
+      // it would reach out of the strips below the tables, the page keeps
+      // the plan made without it and prints no notice.
+      if (noticed && noticed.onPage === planned.onPage && noticed.cutsNote
+        && (noticed.fitsPage || !planned.fitsPage)
+        && (!span || withinSpan(noticed.partitions.map((partition) => partition.fragment), span))) planned = noticed;
     }
     const { partitions, onPage } = planned;
     const carriedOnPage = Math.min(onPage, carriedCount);

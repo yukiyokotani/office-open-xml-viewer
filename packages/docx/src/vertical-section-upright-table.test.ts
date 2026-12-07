@@ -649,6 +649,28 @@ describe('upright block table of a vertical section', () => {
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(3);
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('cuts a band below its table without a notice its strips cannot hold (%s)', (direction) => {
+      // A 35-paragraph note below two 340 pt rows, cut on page 1, and an
+      // authored continuation notice of 120 characters, or of one 120 pt
+      // glyph: the strips below the table cannot hold it within the page,
+      // so the page prints no notice there and every note line stays on it.
+      const notices = [paragraph('あ'.repeat(120)),
+        '<w:p><w:pPr><w:spacing w:line="1080" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:sz w:val="240"/></w:rPr><w:t>あ</w:t></w:r></w:p>'];
+      for (const notice of notices) {
+        const referring = table(2, 340).replace(/w:w="1440"/g, 'w:w="4400"').replace(/w:w="2160"/g, 'w:w="4400"')
+          .replace('</w:p>', `${footnoteReference(2)}</w:p>`);
+        const pages = layOutNoted(direction, [referring, P], 1,
+          { footnote: paragraph('note').repeat(35), continueFootnotes: true, footnoteContinuationNotice: notice });
+        expect(pages.some((page) => page.noteIds.length > 0)).toBe(true);
+        for (const page of pages) {
+          for (const line of [...page.noteLines, ...page.separatorLines, ...page.noticeLines]) {
+            expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+          }
+        }
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(35);
+      }
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {
       // The 420 pt-wide table is first on its page and cannot move, nor can
       // the table placed with it. The note the second table refers to takes
