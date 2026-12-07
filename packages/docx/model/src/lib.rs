@@ -3240,6 +3240,25 @@ pub struct ParagraphTypographyWire {
     pub borders: ParagraphTypographyBordersWire,
 }
 
+/// ECMA-376 §17.3.2.13 `w:emboss`, §17.3.2.18 `w:imprint`, §17.3.2.23
+/// `w:outline` and §17.3.2.31 `w:shadow`: the run's legacy text effects after
+/// the §17.7.3 toggle combination. The specification forbids emboss or imprint
+/// together with outline or shadow, or with each other; the parser keeps what
+/// was authored and layout settles such conflicts.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunEffects {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outline: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub emboss: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imprint: bool,
+}
+
 #[derive(Serialize, Debug, Clone, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3326,6 +3345,11 @@ pub struct FieldRun {
     pub small_caps: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub double_strikethrough: bool,
+    /// ECMA-376 §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects
+    /// (`w:emboss`, `w:imprint`, `w:outline`, `w:shadow`), resolved through the
+    /// §17.7.3 toggle combination. Absent when the run has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<RunEffects>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
     /// ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark, mirrors
@@ -3469,6 +3493,11 @@ pub struct TextRun {
     /// Double strikethrough (w:dstrike)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub double_strikethrough: bool,
+    /// ECMA-376 §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects
+    /// (`w:emboss`, `w:imprint`, `w:outline`, `w:shadow`), resolved through the
+    /// §17.7.3 toggle combination. Absent when the run has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<RunEffects>,
     /// OOXML highlight color name: "yellow" | "cyan" | "green" | ... (w:highlight)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,

@@ -171,7 +171,7 @@ describe('paintTableLayout', () => {
         translate() {}, rotate() {}, scale() {}, transform() {}, fillRect() {}, strokeRect() {},
         setLineDash() {}, moveTo() {}, lineTo() {},
         stroke() { operations.push(['stroke', this.lineWidth]); },
-        fill() {}, drawImage() {}, fillText() {},
+        fill() {}, drawImage() {}, fillText() {}, strokeText() {}, lineJoin: 'miter' as CanvasLineJoin,
       };
       const source = tableLayout();
       const hairline = {

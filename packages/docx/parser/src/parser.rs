@@ -10066,7 +10066,7 @@ fn ruby_typography_wire(
                 .and_then(|style| attr_w(style, "val"))
             {
                 let style = style_map.resolve_run_style(&style_id);
-                apply_direct_run(&mut fmt, &style);
+                apply_character_style(&mut fmt, &style, style_map);
                 apply_direct_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
@@ -10219,6 +10219,7 @@ fn make_field_run(
         all_caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
         double_strikethrough: fmt.dstrike.unwrap_or(false),
+        effects: fmt.effects.resolved(),
         highlight: fmt.highlight.clone(),
         emphasis_mark: fmt.emphasis_mark.clone(),
         typography_acquisition: Some(run_typography_wire(fmt, None, revision)),
@@ -10312,6 +10313,7 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.all_caps == b.all_caps
         && a.small_caps == b.small_caps
         && a.double_strikethrough == b.double_strikethrough
+        && a.effects == b.effects
         && a.highlight == b.highlight
         && a.emphasis_mark == b.emphasis_mark
         && a.rtl == b.rtl
@@ -10390,7 +10392,7 @@ fn run_formatting(
     if let Some(rpr) = rpr_node {
         if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
             let style_run = style_map.resolve_run_style(&rs);
-            apply_direct_run(&mut fmt, &style_run);
+            apply_character_style(&mut fmt, &style_run, style_map);
         }
         let direct = parse_run_fmt(rpr);
         apply_direct_run(&mut fmt, &direct);
@@ -10583,6 +10585,7 @@ fn parse_run_inner(
     let all_caps = fmt.all_caps.unwrap_or(false);
     let small_caps = fmt.small_caps.unwrap_or(false);
     let double_strikethrough = fmt.dstrike.unwrap_or(false);
+    let effects = fmt.effects.resolved();
     let highlight = fmt.highlight.clone();
     // ECMA-376 §17.3.2.12 w:em — emphasis mark (boten). Travels to the model so
     // the renderer can stamp the per-glyph mark; does not affect layout metrics.
@@ -10704,6 +10707,7 @@ fn parse_run_inner(
                         all_caps,
                         small_caps,
                         double_strikethrough,
+                        effects,
                         highlight: highlight.clone(),
                         emphasis_mark: emphasis_mark.clone(),
                         ruby: None,
@@ -10804,6 +10808,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -10902,6 +10907,7 @@ fn parse_run_inner(
                         all_caps,
                         small_caps,
                         double_strikethrough,
+                        effects,
                         highlight: highlight.clone(),
                         emphasis_mark: emphasis_mark.clone(),
                         ruby: None,
@@ -10969,6 +10975,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -11089,6 +11096,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -11339,6 +11347,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -14790,7 +14799,7 @@ fn extract_simple_paragraph_text(
         if let Some(rpr) = rpr_node {
             // §17.3.2.29 character style, then direct rPr; direct values win.
             if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
-                apply_direct_run(&mut fmt, &style_map.resolve_run_style(&rs));
+                apply_character_style(&mut fmt, &style_map.resolve_run_style(&rs), style_map);
             }
             apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
         }
@@ -19729,6 +19738,17 @@ fn apply_direct_run(base: &mut RunFmt, direct: &RunFmt) {
     base.font_size_cs_set_here = false;
 }
 
+/// Layer a run's character style (§17.3.2.29, `style` resolved along its own
+/// `basedOn` chain) over the paragraph's run formatting. Every property merges
+/// as [`apply_direct_run`] does except the run effects, which §17.7.3 combines
+/// with the levels beneath as a toggle.
+fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap) {
+    let mut effects = fmt.effects;
+    apply_direct_run(fmt, style);
+    style_map.apply_character_style_effects(&mut effects, &style.effects);
+    fmt.effects = effects;
+}
+
 /// id → target map for a `.rels` part. Thin adapter over
 /// [`ooxml_common::rels::parse_rels`] that flattens each `RelTarget` to its raw
 /// target string (both Internal part names and External hyperlink URLs are kept
@@ -24495,6 +24515,82 @@ mod cs_toggle_tests {
             r#"<w:p><w:pPr><w:pStyle w:val="CsPara"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
         );
         assert_eq!(run.cs, Some(true));
+    }
+
+    // §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 are §17.7.3 toggle
+    // properties: nearest value along one level's basedOn chain, XOR across the
+    // table, paragraph and character levels, and direct formatting set
+    // outright. With the document defaults on, Word ([MS-OI29500] §2.1.230)
+    // counts the levels that are off.
+    #[test]
+    fn run_effects_follow_toggle_property_combination() {
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:docDefaults><w:rPrDefault><w:rPr><w:imprint/></w:rPr></w:rPrDefault></w:docDefaults>
+            <w:style w:type="paragraph" w:styleId="Base">
+                <w:rPr><w:outline/><w:shadow/><w:emboss/></w:rPr>
+            </w:style>
+            <w:style w:type="paragraph" w:styleId="Effects">
+                <w:basedOn w:val="Base"/>
+                <w:rPr><w:emboss w:val="0"/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="Toggle">
+                <w:rPr><w:outline/><w:imprint/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="ImprintOff">
+                <w:rPr><w:imprint w:val="0"/></w:rPr>
+            </w:style>
+        </w:styles>"#;
+        let effects = |body: &str| run_of_with_styles(styles, body).effects.unwrap_or_default();
+        let para =
+            |run: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="Effects"/></w:pPr>{run}</w:p>"#);
+        let plain = effects(&para(r#"<w:r><w:t>x</w:t></w:r>"#));
+        assert_eq!(
+            (plain.outline, plain.shadow, plain.emboss, plain.imprint),
+            (true, true, false, true),
+            "the nearest basedOn value wins within the paragraph level"
+        );
+        let styled = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(
+            !styled.outline,
+            "a character style toggles the paragraph style's outline off"
+        );
+        assert!(styled.shadow);
+        assert!(
+            styled.imprint,
+            "a level set on leaves a default-on toggle on"
+        );
+        let off = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="ImprintOff"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(
+            !off.imprint,
+            "one level set off toggles a default-on toggle off"
+        );
+        let direct = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/><w:outline/><w:imprint w:val="0"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(direct.outline, "direct formatting sets the value outright");
+        assert!(
+            !direct.imprint,
+            "direct formatting overrides even the document defaults"
+        );
+    }
+
+    #[test]
+    fn run_effects_toggle_across_table_and_paragraph_levels() {
+        let sm = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="table" w:styleId="Grid"><w:rPr><w:shadow/><w:outline/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Shadowed"><w:rPr><w:shadow/></w:rPr></w:style>
+        </w:styles>"#,
+        );
+        let (_, run) = sm.resolve_para(Some("Shadowed"), Some("Grid"));
+        assert_eq!(run.effects.shadow, Some(false), "table XOR paragraph");
+        assert_eq!(run.effects.outline, Some(true));
+        let (_, run) = sm.resolve_para(Some("Shadowed"), None);
+        assert_eq!(run.effects.shadow, Some(true));
     }
 }
 

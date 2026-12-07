@@ -22,6 +22,8 @@ function recordingContext(operations: unknown[]): PaintCanvas2D {
     strokeRect() {},
     setLineDash(pattern) { operations.push(['dash', pattern]); },
     fillText() {},
+    strokeText() {},
+    lineJoin: 'miter',
     translate() {},
     rotate() {},
     scale() {},

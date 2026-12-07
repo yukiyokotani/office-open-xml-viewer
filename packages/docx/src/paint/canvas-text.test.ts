@@ -70,7 +70,7 @@ describe('paintParagraphLayout', () => {
             strokes.push({ widthPt: this.lineWidth, from: path[0]!, to: path[1]! });
           }
         },
-        fill() {}, drawImage() {}, fillText() {},
+        fill() {}, drawImage() {}, fillText() {}, strokeText() {}, lineJoin: 'miter' as CanvasLineJoin,
       };
       const source = node();
       const bordered = {
@@ -119,7 +119,7 @@ describe('paintParagraphLayout', () => {
       save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, transform() {},
       setLineDash() {}, fillRect() {}, strokeRect() {}, beginPath() {}, rect() {}, clip() {},
       moveTo() {}, lineTo() {}, stroke() { widths.push(this.lineWidth); },
-      fill() {}, drawImage() {}, fillText() {},
+      fill() {}, drawImage() {}, fillText() {}, strokeText() {}, lineJoin: 'miter' as CanvasLineJoin,
     };
     const source = node();
     const line = source.lines[0]!;

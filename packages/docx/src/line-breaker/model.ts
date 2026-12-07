@@ -1,4 +1,4 @@
-import type { LineSpacing, TabStop, DocxRunBorder, EmphasisMark } from '../types';
+import type { LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import { type FloatRect, type LineWindowAdmission } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
@@ -342,6 +342,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * remains atomic even when either side otherwise exposes CJK/SEA breaks. */
   hardJoinPrev?: true;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31) of the source run. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark stamped on
    *  every non-space character of this segment (§17.18.24 ST_Em). The renderer
