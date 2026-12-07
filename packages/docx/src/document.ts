@@ -52,8 +52,7 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
 import { admitDocxNativeRouteLines, measureDocxNativeRouteLines } from './native-route-line-metrics.js';
 import { buildBookmarkPageMap } from './bookmark-nav';
-import { declaredFontSubstitutions, docxFontPresenceFamilies } from './font-plan.js';
-import { docxFontPresence, type DocxFontPresence } from './font-demand-plan.js';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from './font-plan.js';
 import { chartFontSubstitutions, FontResolverBridge, normalizeFontOptions, optionFontSources, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from './embedded-fonts';
 import {

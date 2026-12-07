@@ -1,5 +1,6 @@
 import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang } from '@silurus/ooxml-core';
+import type { FontFamilyPresence } from '@silurus/ooxml-core/internal/font-sources';
 
 // Kept in a parser-model-free module: layout font routing reads the declared
 // scopes, while this module traverses parser-owned facts.
@@ -53,4 +54,22 @@ export function docxScriptCjkLanguage(doc: DocxDocumentModel): CjkLang | null {
   const scripts = new ScriptPreloadAccumulator(null);
   scripts.addText(docxTextRuns(doc));
   return scripts.scriptCjkLanguage();
+}
+
+// Kept here, not in font-demand-plan.ts: every load converts its presence
+// probe, while the demand plan loads only behind LoadOptions.fonts (import()).
+/** The installed-face facts font-demand-plan.ts docxFontFamilyPlan reads: families the
+ * presence probe found installed, and every family whose presence probe
+ * completed (normalized). */
+export type DocxFontPresence = Readonly<{
+  installed?: readonly string[];
+  presenceChecked?: readonly string[];
+}>;
+
+/** A presence probe's outcome as {@link DocxFontPresence}. */
+export function docxFontPresence(presence: FontFamilyPresence): DocxFontPresence {
+  return {
+    ...(presence.installed.size > 0 ? { installed: [...presence.installed].sort() } : {}),
+    presenceChecked: [...presence.checked].sort(),
+  };
 }

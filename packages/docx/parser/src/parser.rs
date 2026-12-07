@@ -5418,7 +5418,9 @@ fn parse_font_table(
                 )
             })
             .filter(|value| {
-                !value.is_empty() && value.len() <= 8 && value.bytes().all(|b| b.is_ascii_hexdigit())
+                !value.is_empty()
+                    && value.len() <= 8
+                    && value.bytes().all(|b| b.is_ascii_hexdigit())
             })
             .map(str::to_uppercase);
         let alternate_names = font
@@ -5688,8 +5690,14 @@ mod font_table_tests {
 
         let (_, _, _, _, code_pages) = parse_font_table(&xml);
 
-        assert_eq!(code_pages.get("Face A").map(String::as_str), Some("0002009F"));
-        assert_eq!(code_pages.get("Alias A").map(String::as_str), Some("0002009F"));
+        assert_eq!(
+            code_pages.get("Face A").map(String::as_str),
+            Some("0002009F")
+        );
+        assert_eq!(
+            code_pages.get("Alias A").map(String::as_str),
+            Some("0002009F")
+        );
         assert!(!code_pages.contains_key("Face B"));
         assert!(!code_pages.contains_key("Face C"));
     }

@@ -17,6 +17,9 @@ import {
   type FontSubstitution,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { declaredFontSubstitutions } from './font-substitution-scope.js';
+import type { DocxFontPresence } from './font-plan.js';
+
+export { docxFontPresence, type DocxFontPresence } from './font-plan.js';
 import type { DocxDocumentModel } from './types.js';
 import { docxRenderedTextUsages } from './document-content.js';
 
@@ -261,22 +264,6 @@ export function docxFontFamilyPlan(
     installedSubstituteFamilies: Object.freeze(installedSubstituteFamilies),
     substituteScripts: candidates.substituteScripts,
   });
-}
-
-/** The installed-face facts {@link docxFontFamilyPlan} reads: families the
- * presence probe found installed, and every family whose presence probe
- * completed (normalized). */
-export type DocxFontPresence = Readonly<{
-  installed?: readonly string[];
-  presenceChecked?: readonly string[];
-}>;
-
-/** A presence probe's outcome as {@link DocxFontPresence}. */
-export function docxFontPresence(presence: FontFamilyPresence): DocxFontPresence {
-  return {
-    ...(presence.installed.size > 0 ? { installed: [...presence.installed].sort() } : {}),
-    presenceChecked: [...presence.checked].sort(),
-  };
 }
 
 /**

@@ -17,8 +17,7 @@ import {
 import { documentHasMath, prepareMathRuns } from '../renderer';
 import { createLayoutServices, prepareMainThreadNativeRouteMetrics } from '../layout-runtime.js';
 import { mainThreadFallbackWarning } from '../main-thread-fallback.js';
-import { declaredFontSubstitutions, docxFontPresenceFamilies } from '../font-plan.js';
-import { docxFontPresence, type DocxFontPresence } from '../font-demand-plan.js';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from '../font-plan.js';
 import { optionFontSources } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from '../embedded-fonts';
 import {
