@@ -511,7 +511,7 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(evaluateFormula('IF(TRUE)', ctx())).toEqual({ kind: 'invalid' });
     expect(evaluateFormula('ROUND(1.5)', ctx())).toEqual({ kind: 'invalid' });
     // CONCAT is a later Excel function with a 253-text-argument limit.
-    const concat = (count: number) => `_xlfn.CONCAT(${Array(count).fill('""').join(',')})`;
+    const concat = (count: number) => `CONCAT(${Array(count).fill('""').join(',')})`;
     expect(evaluateFormula(concat(253), ctx())).toEqual({ kind: 'value', value: '' });
     expect(evaluateFormula(concat(254), ctx())).toEqual({ kind: 'invalid' });
     const c = ctx({ row: 5, col: 3 });

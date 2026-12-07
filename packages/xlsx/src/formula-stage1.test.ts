@@ -94,6 +94,7 @@ describe('grammar (§18.17.2)', () => {
 
   it('accepts later functions under the _xlfn. prefix Excel writes', () => {
     expect(v('_xlfn.IFNA(#N/A,1)')).toBe(1);
+    expect(v('CONCAT("a","b")="ab"')).toBe(true);
     expect(v('_XLFN.CONCAT("a","b")')).toBe('ab');
     expect(reasonOf('IFNA(#N/A,1)')).toBe('function');
     expect(reasonOf('_xlfn.SUM(1)')).toBe('function');
@@ -234,8 +235,15 @@ describe('coercion', () => {
     expect(v('LEN(1E15)')).toBe(16);
     expect(v('LEN(0.0001)')).toBe(6);
     expect(v('LEN(1E16)')).toBe(17);
-    expect(reasonOf('1E17&""')).toBe('numberToText');
-    expect(reasonOf('0.00001&""')).toBe('numberToText');
+  });
+
+  it('retains the earlier number spelling outside the verified decimal range', () => {
+    expect(v('LEN(0.00001)=7')).toBe(true);
+    expect(v('SEARCH("0",0.00001&"")=1')).toBe(true);
+    expect(v('EXACT(1E17,"100000000000000000")')).toBe(true);
+    for (const n of [1.2345678901234567e-8, 10000000000000002, 0.00009999999999999999]) {
+      expect(v('A1&""', ctx({ A1: n }))).toBe(String(n));
+    }
   });
 
   it('propagates the left operand\'s error first and turns overflow into #NUM!', () => {
@@ -281,6 +289,18 @@ describe('comparison', () => {
     expect(v('$A$1<>$A$2', ctx({ A1: prefix + 'a', A2: prefix + 'b' }))).toBe(true);
   });
 
+  it('stops at an early difference in full-length accented cells', () => {
+    const suffix = 'é'.repeat(32_766);
+    const c = ctx({ A1: 'B' + suffix, B1: 'C' + suffix });
+    let matches = 0;
+    const start = performance.now();
+    for (let row = 1; row <= 1000; row++) {
+      if (v('$A$1<>$B$1', { ...c, row }) === true) matches++;
+    }
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(matches).toBe(1000);
+  });
+
   it('preserves the previous pairwise comparison over mixed Unicode strings', () => {
     function foldChar(ch: string): string | null {
       if (ch === 'ς') return 'σ';
@@ -295,11 +315,17 @@ describe('comparison', () => {
         .replace(/[ぁ-ゖ]/gu, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60));
     }
     function previousResult(a: string, b: string) {
-      const right = [...b];
-      if (a === b || (a.length === b.length && [...a].every((ch, i) => {
-        const folded = foldChar(ch);
-        return folded !== null && right[i] !== undefined && folded === foldChar(right[i]);
-      }))) return { kind: 'value', value: true };
+      function strict(s: string): string | null {
+        let key = '';
+        for (const ch of s) {
+          const folded = foldChar(ch);
+          if (folded === null) return null;
+          key += folded;
+        }
+        return key;
+      }
+      const key = strict(a);
+      if (a === b || (key !== null && key === strict(b))) return { kind: 'value', value: true };
       return loose(a) === loose(b) ? { kind: 'unsupported', reason: 'textComparison' } : { kind: 'value', value: false };
     }
 
@@ -308,22 +334,32 @@ describe('comparison', () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return Math.floor(seed / 2 ** 32 * limit);
     };
-    const chars = [..."abZ0-'ééあアｱＡßæœςσΣıiİ𐐀𐐨😀ﷺ"];
+    const chars = [..."abZ0-'ééあアｱＡßæœςσΣıiİ𐐀𐐨😀ﷺ\u0315\u0300\ud801\udc00"];
     const sample = () => Array.from({ length: pick(9) }, () => chars[pick(chars.length)]).join('');
-    for (let i = 0; i < 4000; i++) {
-      const a = sample();
-      const b = [a, a.toUpperCase(), a.toLowerCase(), loose(a), a.normalize('NFKD'), sample()][pick(6)];
+    for (let i = 0; i < 12_000; i++) {
+      const base = sample();
+      const [a, b] = [
+        [base, base], [base, base.toUpperCase()], [base, loose(base)], [base, base.normalize('NFKD')],
+        ['b' + base, 'c' + base], [base + 'b', base + 'c'], [base, sample()],
+        [base + 'あ', base + 'ア'], [base + 'A', base + 'Ａ'], [base + '-', base],
+        [base + '\u0315\u0300', base + '\u0300\u0315'], [base + '\ud801-\udc00', base + '𐐨'],
+      ][i % 12]!;
       expect(value('$A$1=$A$2', ctx({ A1: a, A2: b })), JSON.stringify([a, b])).toEqual(previousResult(a, b));
     }
   });
 
-  it('refuses text whose equality or order depends on undocumented folding', () => {
+  it('refuses text whose equality depends on undocumented folding', () => {
     for (const f of ['"Ａ"="A"', '"ｱ"="ア"', '"あ"="ア"', '"é"="e"', '"a-b"="ab"', '"ß"="ss"', '"ßA"="ßa"']) {
       expect(reasonOf(f), f).toBe('textComparison');
     }
-    for (const f of ['"a b"<"ab"', '"a-b"<"ab"', '"é"<"f"', '"あ"<"い"']) {
-      expect(reasonOf(f), f).toBe('textComparison');
-    }
+  });
+
+  it('retains earlier ordering for punctuation, spaces, and numeric prefixes', () => {
+    for (const f of ['"ACME, Inc."<"Baker, Inc."', '"A-1"<"A-2"', '"a b"<"ab"', '"a-b"<"ab"',
+      '"あ"<"い"', '"10!">"2?"', '"2!"<="2?"']) expect(v(f), f).toBe(true);
+    expect(v('A1<"-1!"')).toBe(false);
+    expect(v('""<"-1!"')).toBe(true);
+    for (const f of ['"é"<"f"', '"2!"<"2?"']) expect(v(f), f).toBe(false);
   });
 
   it('refuses numbers equal only within 15 significant digits', () => {

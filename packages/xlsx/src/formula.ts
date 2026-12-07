@@ -26,7 +26,7 @@ import type { Cell, DefinedName } from './types.js';
 // workbooks, a multi-cell range where Excel needs a single value (CF array
 // evaluation vs implicit intersection is not documented), ranges larger than
 // MAX_RANGE_CELLS, every function not in FUNCTIONS, locale-dependent text to
-// number conversion, and text collation outside ASCII letters and digits.
+// number conversion, and text equality that depends on undocumented collation.
 //
 // Relative references shift by the evaluated cell's offset from the anchor:
 // the top-left cell of the rule's first sqref area for a CF formula, and A1
@@ -651,17 +651,15 @@ function parseCall(p: Parser, spelling: string): Node {
   return { t: 'call', fn, name: name!, args };
 }
 
-/** Excel stores functions added after ECMA-376 with the `_xlfn.` prefix. A
- *  Stage-1 function is accepted under the spelling Excel writes; a prefix on
- *  a §18.17.7 function, or none on a later one, is not an established name. */
+/** Excel stores functions added after ECMA-376 with the `_xlfn.` prefix. The
+ *  earlier evaluator also accepts bare IFS and CONCAT. */
 function functionName(spelling: string): string | null {
   const up = spelling.toUpperCase();
   if (up.startsWith('_XLFN.')) {
     const base = up.slice(6);
     return FUTURE_FUNCTIONS.has(base) ? base : null;
   }
-  // The pre-existing evaluator also accepts the bare IFS spelling.
-  return up !== 'IFS' && FUTURE_FUNCTIONS.has(up) ? null : up;
+  return up === 'IFNA' ? null : up;
 }
 
 // §18.17.2.5: defined names are case-insensitive. The caller keys its map by
@@ -896,15 +894,13 @@ function toText(s: Plain): string {
 
 /** Excel converts a number to text with at most 15 significant digits
  * (0.1+0.2 → "0.3"). The plain decimal spelling is used for magnitudes
- * from 0.0001 to 1E16 (observed: LEN(0.0001) is 6, LEN(1E16) is 17), where Excel's General conversion does
- * not switch to an exponent; outside that span the exponent rules are not
- * established and the conversion is unsupported. */
+ * from 0.0001 to 1E16 (observed: LEN(0.0001) is 6, LEN(1E16) is 17), inclusive.
+ * Outside that span retain the earlier evaluator’s number spelling. */
 function numberToText(n: number): string {
   if (n === 0) return '0';
-  const rounded = Number(n.toPrecision(15));
-  const abs = Math.abs(rounded);
-  if (abs < 0.0001 || abs > 1e16) return unsupported('numberToText');
-  return String(rounded);
+  const abs = Math.abs(n);
+  if (abs < 0.0001 || abs > 1e16) return String(n);
+  return String(Number(n.toPrecision(15)));
 }
 
 // Excel keeps text up to 32,767 characters; a longer result is not
@@ -930,17 +926,6 @@ function caseFold(ch: string): string | null {
 
 const HIRAGANA = /[\u3041-\u3096]/gu;
 
-function strictFold(s: string): string | null {
-  if (COLLATION_SAFE.test(s)) return s.toLowerCase();
-  let key = '';
-  for (const ch of s) {
-    const folded = caseFold(ch);
-    if (folded === null) return null;
-    key += folded;
-  }
-  return key;
-}
-
 /** The loosest folding Excel's comparisons might apply: compatibility
  *  (width) normalisation, case and kana type. */
 function looseFold(s: string): string {
@@ -965,21 +950,63 @@ function asciiOrder(a: string, b: string): number {
   return a.length - b.length;
 }
 
-function equalUnderCaseFold(a: string, b: string): boolean {
+function equalUnderCaseFold(a: string, b: string, prefix = 0): boolean {
   if (a === b) return true;
   // Every accepted mapping preserves the original character's UTF-16 length.
   if (a.length !== b.length) return false;
-  const key = strictFold(a);
-  return key !== null && key === strictFold(b);
+  for (let i = prefix; i < a.length;) {
+    const left = String.fromCodePoint(a.codePointAt(i)!);
+    const right = String.fromCodePoint(b.codePointAt(i)!);
+    const folded = caseFold(left);
+    if (folded === null || folded !== caseFold(right)) return false;
+    i += left.length;
+  }
+  // Even identical characters in the prefix can lack a strict mapping (ß).
+  for (const ch of a.slice(0, prefix)) {
+    if (caseFold(ch) === null) return false;
+  }
+  return true;
+}
+
+// NFKD can reorder combining marks across input characters, but all such
+// marks are removed. Lowercasing's contextual final sigma also folds to σ.
+function* looseCharacters(s: string): Generator<string | null> {
+  for (const ch of s) {
+    // Removing a mark between lone surrogates can form a cased astral
+    // character before whole-string lowercasing. Defer that suffix.
+    if (ch.length === 1 && /[\uD800-\uDFFF]/u.test(ch)) {
+      yield null;
+      return;
+    }
+    yield* looseFold(ch);
+  }
+}
+
+function equalUnderLooseFold(a: string, b: string): boolean {
+  const left = looseCharacters(a);
+  const right = looseCharacters(b);
+  for (;;) {
+    const x = left.next();
+    const y = right.next();
+    if (x.value === null || y.value === null) return looseFold(a) === looseFold(b);
+    if (x.value !== y.value) return false;
+    if (x.done) return true;
+  }
 }
 
 /** Case-insensitive text equality (Excel's `=` ignores case). Determined
  *  when the strings are identical, equal under one-to-one case folding, or
  *  unequal even under width/kana/case folding; otherwise unsupported. */
 function textEquals(a: string, b: string): boolean {
-  if (equalUnderCaseFold(a, b)) return true;
-  if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return false;
-  if (looseFold(a) === looseFold(b)) return unsupported('textComparison');
+  if (a === b) return true;
+  let prefix = 0;
+  const end = Math.min(a.length, b.length);
+  while (prefix < end && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
+  // A lone surrogate in the common prefix (including a split pair at its
+  // end) may combine with the suffix after ignored characters are removed.
+  if (/[\uD800-\uDFFF]/u.test(a.slice(0, prefix))) prefix = 0;
+  if (equalUnderCaseFold(a, b, prefix)) return true;
+  if (equalUnderLooseFold(a.slice(prefix), b.slice(prefix))) return unsupported('textComparison');
   return false;
 }
 
@@ -988,11 +1015,17 @@ const COLLATION_SAFE = /^[A-Za-z0-9]*$/u;
 /** Text order. Only ASCII letters and digits have an established order
  *  (digits before letters, case ignored); Excel's collation of punctuation,
  *  spaces and other scripts is not documented. */
-function textOrder(a: string, b: string): number {
+function textOrder(left: string | null, right: string | null): number {
+  const a = left ?? '';
+  const b = right ?? '';
   if (a === b) return 0;
   if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return asciiOrder(a, b);
   if (equalUnderCaseFold(a, b)) return 0;
-  return unsupported('textComparison');
+  // Preserve the earlier evaluator's ordering outside the verified domain.
+  const x = left === null ? 0 : parseFloat(a);
+  const y = right === null ? 0 : parseFloat(b);
+  if (!Number.isNaN(x) && !Number.isNaN(y)) return x === y ? 0 : x < y ? -1 : 1;
+  return a < b ? -1 : 1;
 }
 
 /** 15-significant-digit form used to detect results that depend on Excel's
@@ -1028,6 +1061,9 @@ const typeRank = (v: Exclude<Plain, null>): number => typeof v === 'number' ? 0 
  *  "" or FALSE); otherwise numbers sort before text, text before logicals,
  *  and FALSE before TRUE. */
 function compare(op: string, a: Plain, b: Plain): boolean {
+  if (op !== '=' && op !== '<>' && (a === null || typeof a === 'string') && (b === null || typeof b === 'string')) {
+    return orderSatisfies(op, textOrder(a, b));
+  }
   if (a === null && b === null) return op === '=' || op === '<=' || op === '>=';
   if (a === null) a = typeof b === 'number' ? 0 : typeof b === 'string' ? '' : false;
   if (b === null) b = typeof a === 'number' ? 0 : typeof a === 'string' ? '' : false;
@@ -1040,11 +1076,9 @@ function compare(op: string, a: Plain, b: Plain): boolean {
     return numberOp(op, a, b as number);
   } else if (typeof a === 'boolean') {
     order = a === b ? 0 : a ? 1 : -1;
-  } else if (op === '=' || op === '<>') {
+  } else {
     const eq = textEquals(a, b as string);
     return op === '=' ? eq : !eq;
-  } else {
-    order = textOrder(a, b as string);
   }
   switch (op) {
     case '=': return order === 0;
