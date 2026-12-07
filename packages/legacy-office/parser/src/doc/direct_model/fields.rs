@@ -870,14 +870,13 @@ pub(in crate::doc) fn checkbox_state(data: &[u8]) -> Result<(bool, Option<f64>),
     let checked = match (result, default) {
         (0, _) => false,
         (1, _) => true,
-        // "Undefined checkboxes are treated as unchecked." Keep a checked
-        // default closed until an Office control shows which state Word draws.
+        // MS-DOC 2.9.79 states that an undefined checkbox state (iRes = 25) is
+        // treated as unchecked, whereas LibreOffice's WW8 importer, DocSharp
+        // and this repository's DOCX w:checkBox reader fall back to the default
+        // value wDef (MS-DOC 2.9.78, 0 or 1).
         (25, 0) => false,
-        _ => {
-            return Err(unsupported(
-                "Word check box with an undefined state and checked default",
-            ))
-        }
+        (25, 1) => true,
+        _ => return Err(invalid()),
     };
     let size = if automatic_size {
         None
@@ -1521,8 +1520,12 @@ mod tests {
             checkbox_state(&form_data(1 | (25 << 2) | (1 << 10), 0, "", 0)).unwrap(),
             (false, None)
         );
+        assert_eq!(
+            checkbox_state(&form_data(1 | (25 << 2), 20, "", 1)).unwrap(),
+            (true, Some(10.0))
+        );
         for data in [
-            form_data(1 | (25 << 2), 20, "", 1),
+            form_data(1 | (25 << 2), 20, "", 2),
             form_data(0, 20, "", 0),
             form_data(1 | (2 << 2), 20, "", 0),
             form_data(1, 1, "", 0),
