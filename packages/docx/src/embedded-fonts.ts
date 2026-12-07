@@ -279,7 +279,7 @@ export async function loadEmbeddedFonts(
         else { heldFaces.add(face); loadedFaces.push(face); }
       }
     }
-    await vertAliases?.ready(loadedFaces);
+    if (vertAliases) await vertAliases.ready(loadedFaces);
   } catch (error) {
     vertAliases?.release();
     unregisterEmbeddedFonts(loadedFaces);
