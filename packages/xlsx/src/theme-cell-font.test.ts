@@ -51,10 +51,10 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     const windows = paintedFonts('Win32');
     const mac = paintedFonts('MacIntel');
     expect(mac).toEqual(windows);
-    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", "Meiryo", /);
-    expect(mac.get('cell1')).toMatch(/^italic 300 15px "游ゴシック Light", "YuGothic", /);
+    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", "Noto Sans", /);
+    expect(mac.get('cell1')).toMatch(/^italic 15px "游ゴシック Light", "Noto Sans", /);
     expect(mac.get('cell2')).toMatch(/^15px "游ゴシック", /);
-    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", "Meiryo", /);
+    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", "Noto Sans", /);
   });
 
   it('keeps authored families on English Mac and Windows', () => {
@@ -72,9 +72,9 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     expect(fonts.get('cell1')).toMatch(/^italic 15px "Arial", /);
   });
 
-  it('paints bold minor Mincho with the Regular face weight rather than selecting Demibold', () => {
+  it('requests the cell weight from a theme face and leaves face matching to CSS', () => {
     const fonts = paintedFonts('Win32', 'ja-JP', true, 'Yu Mincho');
-    expect(fonts.get('cell0')).toMatch(/^15px "Yu Mincho", /);
+    expect(fonts.get('cell0')).toMatch(/^700 15px "Yu Mincho", /);
   });
 });
 
@@ -87,33 +87,29 @@ describe('theme cell font face metadata', () => {
 
   it('resolves different authored names through the same minor face and requested style', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
-    expect(resolvedThemeCellFont(font, theme))
-      .toEqual({ family: '游ゴシック', weight: 700, fallbackAlias: 'YuGothic' });
+    expect(resolvedThemeCellFont(font, theme)).toEqual({ family: '游ゴシック', weight: 700 });
     expect(resolvedThemeCellFont({ ...font, name: 'Arial', bold: false }, theme))
-      .toEqual({ family: '游ゴシック', weight: 400, fallbackAlias: 'YuGothic' });
-    expect(resolvedThemeCellFont({ ...font, italic: true }, theme))
-      .toEqual({ family: '游ゴシック', weight: 700, fallbackAlias: 'YuGothic' });
+      .toEqual({ family: '游ゴシック', weight: 400 });
+    expect(resolvedThemeCellFont({ ...font, italic: true }, theme)).toEqual({ family: '游ゴシック', weight: 700 });
     expect(resolvedThemeCellFont({ ...font, bold: false, italic: true }, theme))
-      .toEqual({ family: '游ゴシック', weight: 400, fallbackAlias: 'YuGothic' });
+      .toEqual({ family: '游ゴシック', weight: 400 });
   });
 
   it.each([
-    { scheme: 'minor', face: 'Yu Gothic', regular: 400, bold: 700, alias: 'YuGothic' },
-    { scheme: 'major', face: 'Yu Gothic Light', regular: 300, bold: 300, alias: 'YuGothic' },
-    { scheme: 'minor', face: 'Yu Mincho', regular: 400, bold: 400, alias: 'YuMincho' },
-    { scheme: 'major', face: 'Yu Mincho Demibold', regular: 600, bold: 600, alias: 'Yu Mincho' },
-  ] as const)('selects catalog weights for $scheme $face in regular and bold cells', ({ scheme, face, regular, bold, alias }) => {
+    { scheme: 'minor', face: 'Yu Gothic' },
+    { scheme: 'major', face: 'Yu Gothic Light' },
+    { scheme: 'minor', face: 'Yu Mincho' },
+    { scheme: 'major', face: 'Yu Mincho Demibold' },
+  ] as const)('requests the cell weight for $scheme $face whatever the face name says', ({ scheme, face }) => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
     const worksheet = { themeJapaneseMajorFont: face, themeJapaneseMinorFont: face };
     for (const isBold of [false, true]) {
       expect(resolvedThemeCellFont({ ...font, scheme, bold: isBold }, worksheet))
-        .toEqual({ family: face, weight: isBold ? bold : regular,
-          ...(alias ? { fallbackAlias: alias } : {}),
-          ...(isBold && (bold === 300 || bold === 400) ? { syntheticBold: true } : {}) });
+        .toEqual({ family: face, weight: isBold ? 700 : 400 });
     }
   });
 
-  it('uses uncatalogued theme faces without restricting authored names', () => {
+  it('uses any theme face without restricting authored names', () => {
     vi.stubGlobal('navigator', { language: 'ja' });
     expect(resolvedThemeCellFont({ ...font, name: 'Another authored face' }, {
       themeJapaneseMinorFont: 'Custom theme face',

@@ -58,11 +58,11 @@ describe('XlsxWorkbook.renderViewport() fetchImage identity', () => {
     instance.sheetLeases = new Map();
     instance.evictingSheets = new Map();
     instance._fetchImage = vi.fn(async () => new Blob());
-    const popupRoutes = { popup: true };
-    const mainRoutes = { main: true };
+    const popupInstalled = new Set(['popup']);
+    const mainInstalled = new Set(['main']);
     instance.retainedFontSets = new Map([
-      [popupFonts, { loaded: { office: { routes: popupRoutes } } }],
-      [mainFonts, { loaded: { office: { routes: mainRoutes } } }],
+      [popupFonts, { loaded: { installed: popupInstalled } }],
+      [mainFonts, { loaded: { installed: mainInstalled } }],
     ]);
 
     await (instance as unknown as XlsxWorkbook).renderViewport(
@@ -70,13 +70,13 @@ describe('XlsxWorkbook.renderViewport() fetchImage identity', () => {
       0,
       { row: 1, col: 1, rows: 1, cols: 1 },
     );
-    expect((renderWorksheetViewport.mock.calls[0]?.[3] as RenderViewportOptions).officeFontRoutes).toBe(popupRoutes);
+    expect((renderWorksheetViewport.mock.calls[0]?.[3] as RenderViewportOptions).installedFontFamilies).toBe(popupInstalled);
 
     await (instance as unknown as XlsxWorkbook).renderViewport(
       new FakeOffscreenCanvas() as unknown as OffscreenCanvas,
       0,
       { row: 1, col: 1, rows: 1, cols: 1 },
     );
-    expect((renderWorksheetViewport.mock.calls[1]?.[3] as RenderViewportOptions).officeFontRoutes).toBe(mainRoutes);
+    expect((renderWorksheetViewport.mock.calls[1]?.[3] as RenderViewportOptions).installedFontFamilies).toBe(mainInstalled);
   });
 });

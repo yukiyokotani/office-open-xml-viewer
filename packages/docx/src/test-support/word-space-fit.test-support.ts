@@ -108,7 +108,7 @@ export function services(families: readonly string[]) {
   } as unknown as DocxDocumentModel, { measureContext: canvas });
   const routes = families.flatMap((family) => [400, 700].map((weight) => ({
     requestedFamily: family, resolvedFamily: family, source: 'local' as const,
-    resourceIdentity: `office-local:local("${family}")`, weight,
+    resourceIdentity: `local:local("${family}")`, weight,
   })));
   const fontMetrics: Record<string, ResolvedFontMetric> = {};
   for (const [key, face] of Object.entries(FONTS)) {
@@ -116,7 +116,7 @@ export function services(families: readonly string[]) {
     if (!families.includes(family)) continue;
     fontMetrics[key] = {
       family, requestedFamily: family, weight: Number(weight),
-      sourceIdentity: `office-local:local("${family}")`,
+      sourceIdentity: `local:local("${family}")`,
       averageCharWidthRatio: face.xAvgCharWidth / face.unitsPerEm,
       unicodeRanges: [...new Set(Object.keys(face.advances))]
         .map((character) => character.codePointAt(0)!)

@@ -123,25 +123,4 @@ describe('PptxInstalledFamilies', () => {
     expect(second.families).toEqual(names);
     expect(probe.mock.calls.map(([families]) => families.length)).toEqual([33, 1]);
   });
-
-  it('probes the 33rd authored family with the shared probe and keeps it on the host', async () => {
-    class LocalFace {
-      status: FontFaceLoadStatus = 'unloaded';
-      constructor(readonly family: string, readonly source: string) {}
-      async load() {
-        if (!this.source.includes('local("Face 33")')) { this.status = 'error'; throw new Error('missing'); }
-        this.status = 'loaded';
-        return this;
-      }
-    }
-    vi.stubGlobal('FontFace', LocalFace);
-    vi.stubGlobal('document', { fonts: { add: () => undefined, delete: () => true, *[Symbol.iterator]() {} } });
-    try {
-      const names = Array.from({ length: 33 }, (_, index) => `Face ${index + 1}`);
-      const demand = await new PptxInstalledFamilies().exclude(pptxFontDemand(names, undefined, undefined, new Map()));
-      expect(demand.families).toEqual(names.slice(0, 32));
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
 });

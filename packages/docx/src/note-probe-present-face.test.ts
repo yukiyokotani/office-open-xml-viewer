@@ -23,7 +23,7 @@ describe('custom note-mark host metric probe', () => {
   it('keeps present custom-note hosts on their metric-only geometry', () => {
     for (const position of [0, 2]) {
       const services = createLayoutServices(model, { measureContext: ctx, localMetrics: { arial: {
-        requestedFamily: 'Arial', family: 'Arial', weight: 400, style: 'normal', sourceIdentity: 'office-local:arial',
+        requestedFamily: 'Arial', family: 'Arial', weight: 400, style: 'normal', sourceIdentity: 'local:arial',
         lineHeightRatio: 1.15, designAscentRatio: 0.9, designDescentRatio: 0.25,
       } } });
       const run = { type: 'text', text: '', fontFamily: 'Arial', fontSize: 10, bold: false, italic: false, position,
@@ -41,7 +41,7 @@ describe('custom note-mark host metric probe', () => {
       // A positively selected local resource without numeric vertical metrics
       // is still present: its host keeps the established metric-only geometry.
       const services = createLayoutServices(model, { measureContext: ctx, localMetrics: { arial: {
-        requestedFamily: 'Arial', family: 'Arial', weight: 400, style: 'normal', sourceIdentity: 'office-local:arial',
+        requestedFamily: 'Arial', family: 'Arial', weight: 400, style: 'normal', sourceIdentity: 'local:arial',
       } } });
       const run = { type: 'text', text: '', fontFamily: 'Arial', fontSize: 10, bold: false, italic: false, position,
         noteRef: { kind: 'footnote', id: '1', customMarkFollows: true } } as unknown as DocRun;

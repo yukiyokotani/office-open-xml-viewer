@@ -22,10 +22,11 @@ type Opened = OpenedModelSourceModule<DocxModelSourceArchive>;
 const workerMocks = vi.hoisted(() => ({
   opens: [] as Array<(...args: unknown[]) => Promise<unknown>>,
   parserInit: vi.fn(),
-  metrics: vi.fn(async (): Promise<{ faces: FontFace[]; routes: Record<string, never> }> => (
-    { faces: [], routes: {} }
+  presence: vi.fn(async (): Promise<{ installed: Set<string>; checked: Set<string> }> => (
+    { installed: new Set(), checked: new Set() }
   )),
-  unloadLocal: vi.fn(),
+  sentinels: vi.fn((): FontFace[] => []),
+  releaseFaces: vi.fn(),
   paginate: vi.fn(async () => undefined),
   verticalFallback: vi.fn(() => false),
   carriesLanguage: vi.fn(() => false),
@@ -44,9 +45,11 @@ const workerMocks = vi.hoisted(() => ({
 }));
 vi.mock('@silurus/ooxml-core', async importOriginal => ({
   ...await importOriginal<typeof import('@silurus/ooxml-core')>(),
-  loadOfficeFontFallbacks: workerMocks.metrics,
-  unloadOfficeFontFallbacks: workerMocks.unloadLocal,
-  loadNativeRouteSentinels: async () => [],
+  probeFontFamilyPresence: workerMocks.presence,
+  releaseFontFaces: workerMocks.releaseFaces,
+  // A realm with a FontFaceSet registers the route sentinels per request.
+  activeFontSet: () => ({}) as FontFaceSet,
+  loadNativeRouteSentinels: async () => workerMocks.sentinels(),
   createNamedFamilyOracle: () => ({
     get available() { return workerMocks.oracleAvailable(); },
     sentinelsApply: true,
@@ -62,7 +65,7 @@ vi.mock('./wasm/docx_parser.js', () => ({
 }));
 vi.mock('./font-plan.js', async importOriginal => ({
   ...await importOriginal<typeof import('./font-plan.js')>(),
-  docxOfficeFontFallbackRequests: () => [],
+  docxFontPresenceFamilies: () => [],
 }));
 vi.mock('./embedded-fonts.js', () => ({
   loadEmbeddedFonts: async () => ({ faces: [], metrics: {}, routes: [] }),
@@ -119,9 +122,11 @@ function posted(posts: ReturnType<typeof vi.fn>, type: string, id: number): Reco
 beforeEach(() => {
   workerMocks.opens.length = 0;
   workerMocks.parserInit.mockClear();
-  workerMocks.metrics.mockReset();
-  workerMocks.metrics.mockResolvedValue({ faces: [], routes: {} });
-  workerMocks.unloadLocal.mockClear();
+  workerMocks.presence.mockReset();
+  workerMocks.presence.mockResolvedValue({ installed: new Set(), checked: new Set() });
+  workerMocks.sentinels.mockReset();
+  workerMocks.sentinels.mockReturnValue([]);
+  workerMocks.releaseFaces.mockClear();
   workerMocks.paginate.mockReset();
   workerMocks.paginate.mockResolvedValue(undefined);
   workerMocks.verticalFallback.mockReset();
@@ -324,13 +329,14 @@ describe('DOCX render worker with a model source', () => {
     const { dispatch, posts } = await loadWorker();
     let release!: () => void;
     const staleFace = {} as FontFace;
-    const oldMetrics = new Promise<{ faces: FontFace[]; routes: Record<string, never> }>(resolve => {
-      release = () => resolve({ faces: [staleFace], routes: {} });
+    workerMocks.sentinels.mockReturnValueOnce([staleFace]);
+    const oldPresence = new Promise<{ installed: Set<string>; checked: Set<string> }>(resolve => {
+      release = () => resolve({ installed: new Set(), checked: new Set() });
     });
     let metricCall = 0;
-    workerMocks.metrics.mockImplementation(() => metricCall++ === 0
-      ? oldMetrics
-      : Promise.resolve({ faces: [], routes: {} }));
+    workerMocks.presence.mockImplementation(() => metricCall++ === 0
+      ? oldPresence
+      : Promise.resolve({ installed: new Set(), checked: new Set() }));
     const old = modelSource(); const current = modelSource();
     workerMocks.opens.push(vi.fn().mockResolvedValueOnce(old.opened).mockResolvedValueOnce(current.opened));
     const stale = dispatch({ data: parseRequest(20) } as MessageEvent);
@@ -344,13 +350,13 @@ describe('DOCX render worker with a model source', () => {
     expect(posted(posts, 'error', 20)).toHaveLength(1);
     expect(old.close).toHaveBeenCalledOnce();
     expect(current.close).not.toHaveBeenCalled();
-    expect(workerMocks.unloadLocal).toHaveBeenCalledWith([staleFace]);
+    expect(workerMocks.releaseFaces).toHaveBeenCalledWith([staleFace]);
   });
 
   it('releases request fonts and closes the source when pagination fails', async () => {
     const { dispatch, posts } = await loadWorker();
     const face = {} as FontFace;
-    workerMocks.metrics.mockResolvedValue({ faces: [face], routes: {} });
+    workerMocks.sentinels.mockReturnValue([face]);
     workerMocks.paginate.mockRejectedValueOnce(new Error('pagination failed'));
     const source = modelSource();
     workerMocks.opens.push(async () => source.opened);
@@ -359,7 +365,7 @@ describe('DOCX render worker with a model source', () => {
     expect(posted(posts, 'error', 30)).toEqual([
       expect.objectContaining({ message: 'pagination failed' }),
     ]);
-    expect(workerMocks.unloadLocal).toHaveBeenCalledWith([face]);
+    expect(workerMocks.releaseFaces).toHaveBeenCalledWith([face]);
     expect(source.close).toHaveBeenCalledOnce();
   });
 });

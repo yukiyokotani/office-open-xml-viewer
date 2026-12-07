@@ -25,7 +25,7 @@ import type {
 import {
   canvasFontRouteWithLanguage, verticalBracketFormSubstitute, verticalFormSubstitute, type CanvasFontRoute,
 } from '@silurus/ooxml-core';
-export type { ResolvedFontMetric, ResolvedLocalFontMetric } from '@silurus/ooxml-core';
+export type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import { stableFingerprint } from './fingerprint.js';
 import type {
   DocParagraph,
@@ -850,31 +850,16 @@ export interface GlyphInkBounds {
   readonly descentPt: number;
 }
 
-/** Two Canvas routes rasterizing the same text in the same tuple. */
-export interface GlyphRasterComparisonRequest {
-  readonly baseDirection?: NativeBaseDirection;
-  readonly text: string;
-  readonly weight: number;
-  readonly style: FontStyle;
-  readonly route: CanvasFontRoute;
-  /** Single private family of one loaded exact face; the comparison route. */
-  readonly faceFamily: string;
-}
-
 export interface GlyphMeasurer {
   readonly fingerprint: string;
   measure(request: Readonly<GlyphMeasureRequest>): GlyphMeasurement;
   /** Semantic opt-in BEFORE any directed call. A mismatched/missing receipt
    * is a contract error, never a retry through a stateful ordinary provider. */
   measureDirected?(request: Readonly<GlyphMeasureRequest & { baseDirection: NativeBaseDirection }>): GlyphMeasurement;
-  /** Every installed raster/ownership callback honors its request base. */
-  readonly supportsDirectedAuxiliaries?: true;
-  /** True only when both routes paint pixel-identical non-empty glyph
-   * rasters for the request. Absent or unable to rasterize → no proof. */
-  sameGlyphRaster?(request: Readonly<GlyphRasterComparisonRequest>): boolean;
-  /** True only when every grapheme of `text` shapes with zero advance
-   * through the size-adjust:0% family, i.e. that exact source owns it. */
-  ownsGlyphs?(request: Readonly<GlyphOwnershipRequest>): boolean;
+  /** The measured average character width (core weightedAverageCharWidth,
+   * the OS/2 xAvgCharWidth definition) of the face that paints `fontRoute`
+   * in the tuple, as a fraction of the em. Absent or unmeasurable: none. */
+  averageCharWidthRatio?(request: Readonly<AverageCharWidthRequest>): number | undefined;
   /** True only when NAMED families of the route (before any generic) draw
    * every grapheme of `text` (core createNamedFamilyOracle). Absent or unable
    * to judge → false. */
@@ -889,16 +874,11 @@ export interface NamedFamilyDrawRequest {
   readonly style: FontStyle;
 }
 
-/** Glyph ownership through one source's size-adjust:0% registration. */
-export interface GlyphOwnershipRequest {
-  readonly baseDirection?: NativeBaseDirection;
-  readonly text: string;
+/** One Canvas route in one weight/style tuple. */
+export interface AverageCharWidthRequest {
+  readonly fontRoute: CanvasFontRoute;
   readonly weight: number;
   readonly style: FontStyle;
-  readonly coverageProbeFamily: string;
-  /** Language of the route the certified text is measured and painted
-   * through ({@link CanvasFontRoute.lang}); the probe family is no route. */
-  readonly lang?: string;
 }
 
 export interface TextShapeSpan extends GlyphMeasurement {
@@ -1034,12 +1014,9 @@ export interface TextLayoutService {
   /** Per-source script-substitute proof, when configured. A mixed scope stays
    * a semantic face-selection boundary; plain runs return no scope key. */
   sourceScopeKey?(request: Readonly<TextShapeRequest>): string | undefined;
-  /** Cached {@link GlyphMeasurer.sameGlyphRaster} proof. */
-  sameGlyphRaster?(request: Readonly<GlyphRasterComparisonRequest>): boolean;
-  /** {@link FontResolver.exactLocalFaces} of this service's resolver. */
-  exactLocalFaces?(requestedFamily: string): readonly Readonly<{ resolvedFamily: string; weight: number; style: FontStyle; coverageProbeFamily?: string }>[];
-  /** {@link GlyphMeasurer.ownsGlyphs} of this service's measurer. */
-  ownsGlyphs?(request: Readonly<GlyphOwnershipRequest>): boolean;
+  /** Cached {@link GlyphMeasurer.averageCharWidthRatio} of the face a
+   * resolution paints with (its route and tuple). */
+  averageCharWidthRatio?(font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined;
   /** {@link GlyphMeasurer.namedFamiliesDraw} of this service's measurer:
    * generated text that joins an acquired piece (a justification kashida)
    * must pass it before it may shape through that piece's route language. */
@@ -1220,10 +1197,19 @@ export function snapshotFontMetrics(
         && (!Number.isFinite(metric.weight) || metric.weight < 1 || metric.weight > 1000)) {
         throw new RangeError(`Font metric ${key} weight must be finite and between 1 and 1000`);
       }
+      const other = metric.otherClassLine;
+      const otherClassLine = other && typeof other.farEastCodePage === 'boolean'
+        && [other.lineHeightRatio, other.designAscentRatio, other.designDescentRatio]
+          .every((value) => Number.isFinite(value) && value >= 0)
+        ? Object.freeze({
+          farEastCodePage: other.farEastCodePage,
+          lineHeightRatio: other.lineHeightRatio,
+          designAscentRatio: other.designAscentRatio,
+          designDescentRatio: other.designDescentRatio,
+        }) : undefined;
       const copy: ResolvedFontMetric = {
         family: metric.family,
         ...(metric.requiresGlyphCoverage === undefined ? {} : { requiresGlyphCoverage: metric.requiresGlyphCoverage }),
-        ...(metric.glyphCoverageProbeFamily === undefined ? {} : { glyphCoverageProbeFamily: metric.glyphCoverageProbeFamily }),
         ...(metric.nativeRoutePrimaryFamily === undefined ? {} : { nativeRoutePrimaryFamily: metric.nativeRoutePrimaryFamily }),
         ...(metric.farEastCodePage === undefined ? {} : { farEastCodePage: metric.farEastCodePage }),
         ...(metric.lineHeightRatio === undefined ? {} : { lineHeightRatio: metric.lineHeightRatio }),
@@ -1247,6 +1233,8 @@ export function snapshotFontMetrics(
         ...(metric.eastAsianLineHeightRatio === undefined
           ? {}
           : { eastAsianLineHeightRatio: metric.eastAsianLineHeightRatio }),
+        // The other class's line, kept only whole and valid.
+        ...(otherClassLine ? { otherClassLine } : {}),
         ...(metric.fontBoxRatio === undefined ? {} : { fontBoxRatio: metric.fontBoxRatio }),
         ...(metric.averageCharWidthRatio === undefined
           ? {}
@@ -1567,9 +1555,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     throw new TypeError('Native glyph contour acquisition requires an authority fingerprint');
   }
   const directedCapable = typeof input.measurer.measureDirected === 'function'
-    && (!input.glyphContours || input.glyphContoursSupportDirection === true)
-    && (!(input.measurer.sameGlyphRaster || input.measurer.ownsGlyphs)
-      || input.measurer.supportsDirectedAuxiliaries === true);
+    && (!input.glyphContours || input.glyphContoursSupportDirection === true);
   // The slot shape selects for one scalar (scriptSlot with this service's
   // East Asian charset table), shared by symbolText and scalarFamily.
   const scalarSlot = (request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string) =>
@@ -1794,23 +1780,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   let scopeScans = 0;
   let scopeUtf16Units = 0;
   // Bounded per document service: authored family names are arbitrary.
-  const rasterProofs = new Map<string, boolean>();
-  const rasterProofLimit = 256;
-  const sameGlyphRaster = input.measurer.sameGlyphRaster
-    ? (request: Readonly<GlyphRasterComparisonRequest>): boolean => {
-        if (request.baseDirection !== undefined && !directedCapable) {
-          throw new TypeError('Directed raster proof is unsupported');
-        }
-        const parts: unknown[] = [request.route.fingerprint, request.faceFamily,
-          request.weight, request.style, request.text];
-        if (request.baseDirection !== undefined) parts.push(request.baseDirection);
-        const key = JSON.stringify(parts);
-        const retained = rasterProofs.get(key);
-        if (retained !== undefined) return retained;
-        const proved = input.measurer.sameGlyphRaster!(request);
-        if (rasterProofs.size >= rasterProofLimit) rasterProofs.clear();
-        rasterProofs.set(key, proved);
-        return proved;
+  const averageWidths = new Map<string, number | undefined>();
+  const averageWidthLimit = 256;
+  const averageCharWidthRatio = input.measurer.averageCharWidthRatio
+    ? (font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined => {
+        const key = JSON.stringify([font.route.fingerprint, font.weight, font.style]);
+        if (averageWidths.has(key)) return averageWidths.get(key);
+        const ratio = input.measurer.averageCharWidthRatio!({
+          fontRoute: font.route, weight: font.weight, style: font.style,
+        });
+        if (averageWidths.size >= averageWidthLimit) averageWidths.clear();
+        averageWidths.set(key, ratio);
+        return ratio;
       }
     : undefined;
   const service: TextLayoutService = Object.freeze({
@@ -1881,17 +1862,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       return input.glyphContours!(request);
     } } : {}),
     ...(directedCapable ? { shapeDirected: (request: Readonly<TextShapeRequest & { baseDirection: NativeBaseDirection }>) => service.shape(request) } : {}),
-    ...(sameGlyphRaster ? { sameGlyphRaster } : {}),
-    ...(input.measurer.ownsGlyphs
-      ? { ownsGlyphs: (request: Readonly<GlyphOwnershipRequest>) => {
-        if (request.baseDirection !== undefined && !directedCapable) throw new TypeError('Directed glyph ownership is unsupported');
-        return input.measurer.ownsGlyphs!(request);
-      } } : {}),
+    ...(averageCharWidthRatio ? { averageCharWidthRatio } : {}),
     ...(input.measurer.namedFamiliesDraw
       ? { namedFamiliesDraw: (request: Readonly<NamedFamilyDrawRequest>) => input.measurer.namedFamiliesDraw!(request) }
       : {}),
-    ...(input.fonts.exactLocalFaces
-      ? { exactLocalFaces: (family: string) => input.fonts.exactLocalFaces!(family) } : {}),
     scalarFamily(request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string) {
       return requestedFamily(request, scalarSlot(request, character));
     },

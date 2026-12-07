@@ -24,10 +24,9 @@ import {
   bindMetafileFontFamilies,
   createSymbolFaceOracleCache,
   loadNativeRouteSentinels,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
-  type LoadedOfficeFontFallbacks,
-  type OfficeFontFallbackRequest,
+  normalizeLocalFontMetricFamily,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   WorkerBridge,
   defaultDpr,
   isHTMLCanvas,
@@ -62,8 +61,7 @@ import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-pa
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
-import { xlsxOfficeFontRequests, xlsxWorksheetOfficeFontRequests } from './font-requests.js';
-import { officeRequestKey } from './shape-office-line.js';
+import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import { cellDisplayTexts, formatCellValue } from './number-format.js';
 import { compileCf, evaluateCf } from './conditional-format.js';
 import {
@@ -96,7 +94,7 @@ import {
   isXlsxWorksheetPullResponse,
   XlsxWorksheetPullClient,
 } from './worksheet-pull-client.js';
-import { applyAutoRowHeights, bindXlsxOfficeFontRoutes, bindXlsxWorksheetOfficeFontRoutes, inheritSheetRenderCache, getGridGeometryForWorksheet } from './renderer.js';
+import { applyAutoRowHeights, bindXlsxCanvasFonts, bindXlsxWorksheetFonts, inheritSheetRenderCache, getGridGeometryForWorksheet } from './renderer.js';
 import {
   assertDelimitedTextSourceBytes,
   resolveDelimitedTextOptions,
@@ -144,10 +142,23 @@ export const loadXlsxSheetSource = Symbol('load-xlsx-sheet-source');
 /** @internal Viewer find: every text a cell may display at some column width. */
 export const xlsxCellDisplayTexts = Symbol('xlsx-cell-display-texts');
 
+/** What a retained FontFaceSet holds for this workbook beyond its font
+ * sources: the route sentinels its symbol oracle measures with, and the
+ * presence of the shape-line faces probed in it so far. */
+interface LoadedFontSet {
+  readonly faces: FontFace[];
+  /** Normalized shape-line families that resolve as themselves in the set. */
+  readonly installed: Set<string>;
+  /** Normalized families whose probe completed in the set. */
+  readonly checked: Set<string>;
+}
+
 interface RetainedFontSet {
   refs: number;
-  loaded: { office: LoadedOfficeFontFallbacks } | null;
-  readonly loading: Promise<{ office: LoadedOfficeFontFallbacks }>;
+  /** The document that owns the set: presence probes draw on its canvases. */
+  readonly ownerDocument: Document;
+  loaded: LoadedFontSet | null;
+  readonly loading: Promise<LoadedFontSet>;
   /** This workbook's font-source session in this set (`LoadOptions.fonts`);
    * null without sources. */
   session: FontSourceSession | null;
@@ -255,7 +266,9 @@ export class XlsxWorkbook {
   private fontMetafileDemand: typeof import('./font-source-load.js').metafileFontDemand | null = null;
   /** Every demand delta so far, replayed into each newly retained set. */
   private fontDeltas: Promise<FontSessionDemand>[] = [];
-  private officeFontRequests: OfficeFontFallbackRequest[] = [];
+  /** Shape-line faces of the worksheets loaded so far (font-requests.ts),
+   *  probed in every retained FontFaceSet. */
+  private shapeLineFamilies: string[] = [];
   /** Symbol-code verdicts across this workbook's main-realm measurements and
    *  renders, kept while a realm's faces are unchanged (core
    *  createSymbolFaceOracleCache); replaced in {@link destroy}. */
@@ -633,14 +646,13 @@ export class XlsxWorkbook {
       console.warn(`[ooxml] xlsx opened with a degraded part: ${workbookError}`);
       this._partFailureLog.add({ kind: 'workbook', message: workbookError });
     }
-    this.officeFontRequests = xlsxOfficeFontRequests(parsedWorkbook);
     // The composite viewer computes hit/scroll/overlay geometry on the main
     // realm even when paint runs in a worker. Register the same font-source
     // faces in both realms before any worksheet geometry snapshot is made so
     // ECMA-376 MDW is identical across paint and interaction.
     await this.prepareFontSources(parsedWorkbook, optionFontSources(opts.fonts));
     if (typeof document !== 'undefined' && document.fonts) {
-      await this.retainFontsInSet(document.fonts);
+      await this.retainFontsInSet(document);
     }
   }
 
@@ -704,14 +716,12 @@ export class XlsxWorkbook {
     this.sheetCacheUsage.set(0, measured);
     this.retainedSheetUsage = measured;
 
-    this.officeFontRequests = xlsxOfficeFontRequests(response.workbook);
     await this.prepareFontSources(response.workbook, optionFontSources(opts.fonts));
     if (typeof document !== 'undefined' && document.fonts) {
-      await this.retainFontsInSet(document.fonts);
-      await this.retainWorksheetOfficeFonts(worksheet);
+      await this.retainFontsInSet(document);
+      await this.retainWorksheetShapeFonts(worksheet);
       await this.demandWorksheetFonts(worksheet, worksheet.rows);
-      const office = this.retainedFontSets.get(document.fonts)?.loaded?.office;
-      bindXlsxWorksheetOfficeFontRoutes(worksheet, office?.routes, this.loadedFontSources(document.fonts));
+      bindXlsxWorksheetFonts(worksheet, this.loadedFontSources(document.fonts));
     }
   }
 
@@ -786,7 +796,8 @@ export class XlsxWorkbook {
     return fontSet ? this.retainedFontSets.get(fontSet)?.session?.loaded : undefined;
   }
 
-  private async retainFontsInSet(fontSet: FontFaceSet): Promise<() => void> {
+  private async retainFontsInSet(ownerDocument: Document): Promise<() => void> {
+    const fontSet = ownerDocument.fonts;
     if (this.fontsDestroyed) return () => undefined;
     let retained = this.retainedFontSets.get(fontSet);
     if (retained) {
@@ -808,37 +819,37 @@ export class XlsxWorkbook {
         })
         : null;
       const record = {
-        refs: 1, loaded: null, session, fontQueue: Promise.resolve() as Promise<unknown>,
+        refs: 1, ownerDocument, loaded: null, session, fontQueue: Promise.resolve() as Promise<unknown>,
       } as Omit<RetainedFontSet, 'loading'> as RetainedFontSet;
       // Replay every delta so far, in order, into this set.
       const sourcesReady = Promise.all(this.fontDeltas.map((delta) => this.enqueueFontDelta(record, delta)));
-      // Settle both loads: a rejected source delta (an abort) must
-      // not drop the parallel Office-face result, whose faces would then never
-      // be released. On any failure every face this set took is returned.
+      // Settle every load: a rejected source delta (an abort) must not drop
+      // the parallel sentinel result, whose faces would then never be
+      // released. On any failure every face this set took is returned.
+      const families = [...this.shapeLineFamilies];
       const loading = Promise.allSettled([
         sourcesReady,
-        loadOfficeFontFallbacks(this.officeFontRequests, fontSet),
+        probeFontFamilyPresence(families, fontSet, ownerDocument),
         // The symbol-font oracle asks this set's painting contexts through
         // the route sentinels (core symbol-face.ts); without them it declines
-        // and the 0.89 behaviour stays. Released with the Office faces.
+        // and the 0.89 behaviour stays. Released with the set.
         loadNativeRouteSentinels(fontSet).catch(() => null),
-      ]).then(([sources, office, sentinels]) => {
-        const sentinelFaces = sentinels.status === 'fulfilled' ? sentinels.value ?? [] : [];
-        if (sources.status === 'fulfilled' && office.status === 'fulfilled') {
-          office.value.faces.push(...sentinelFaces);
-          return { office: office.value };
+      ]).then(([sources, presence, sentinels]): LoadedFontSet => {
+        const faces = sentinels.status === 'fulfilled' ? sentinels.value ?? [] : [];
+        if (sources.status === 'fulfilled') {
+          const probed = presence.status === 'fulfilled' ? presence.value : null;
+          return { faces, installed: new Set(probed?.installed), checked: new Set(probed?.checked) };
         }
-        unloadOfficeFontFallbacks(sentinelFaces);
-        if (office.status === 'fulfilled') unloadOfficeFontFallbacks(office.value.faces);
+        releaseFontFaces(faces);
         record.session?.release();
-        throw sources.status === 'rejected' ? sources.reason : (office as PromiseRejectedResult).reason;
+        throw sources.reason;
       });
       retained = Object.assign(record, { loading });
       this.retainedFontSets.set(fontSet, retained);
       loading.then((loaded) => {
         retained!.loaded = loaded;
         if (this.fontsDestroyed) {
-          unloadOfficeFontFallbacks(loaded.office.faces);
+          releaseFontFaces(loaded.faces);
           retained!.session?.release();
         }
       }, () => {
@@ -858,45 +869,37 @@ export class XlsxWorkbook {
       this.retainedFontSets.delete(fontSet);
       current.session?.release();
       if (current.loaded) {
-        unloadOfficeFontFallbacks(current.loaded.office.faces);
+        releaseFontFaces(current.loaded.faces);
       } else void current.loading.then((loaded) => {
-        unloadOfficeFontFallbacks(loaded.office.faces);
+        releaseFontFaces(loaded.faces);
       }, () => undefined);
     };
   }
 
-  private async retainWorksheetOfficeFonts(worksheet: Worksheet): Promise<void> {
-    const additional = xlsxWorksheetOfficeFontRequests(worksheet).filter((request) =>
-      !this.officeFontRequests.some((known) => officeRequestKey(known) === officeRequestKey(request)));
+  /** Probe a worksheet's shape-line faces (shape-office-line.ts) in every
+   *  retained FontFaceSet. Shapes are worksheet-local, so their faces are
+   *  known only once the worksheet loads; a popup retained later probes every
+   *  face known by then. */
+  private async retainWorksheetShapeFonts(worksheet: Worksheet): Promise<void> {
+    const families = xlsxWorksheetShapeLineFamilies(worksheet);
+    if (families.length === 0) return;
+    const known = new Set(this.shapeLineFamilies.map(normalizeLocalFontMetricFamily));
+    const additional = families.filter((family) => !known.has(normalizeLocalFontMetricFamily(family)));
     if (additional.length === 0) return;
-    this.officeFontRequests.push(...additional);
-    // Even an initially empty font registry is retained at bootstrap and by
-    // each viewer. Worksheet-local shape tuples can then extend every live
-    // document's registry without inventing a new lifetime or missing popups.
+    this.shapeLineFamilies.push(...additional);
     await Promise.all([...this.retainedFontSets].map(async ([set, retained]) => {
       const current = await retained.loading;
-      const office = await loadOfficeFontFallbacks(additional, set);
-      // A popup can release its FontFaceSet while this extra sheet tuple is
-      // loading. The retained record then leaves the map; attaching the late
-      // face to that orphan would leak its registry reference forever.
-      if (this.fontsDestroyed || this.retainedFontSets.get(set) !== retained || retained.refs <= 0) {
-        unloadOfficeFontFallbacks(office.faces);
-      } else {
-        current.office.faces.push(...office.faces);
-        const completed = new Set(current.office.checked);
-        for (const key of office.checked) {
-          if (completed.has(key)) continue;
-          completed.add(key);
-          current.office.checked.push(key);
-        }
-        Object.assign(current.office.routes, office.routes);
-      }
+      // A realm that cannot judge presence leaves the faces unproven: their
+      // shape lines keep the Canvas line box.
+      const presence = await probeFontFamilyPresence(additional, set, retained.ownerDocument).catch(() => null);
+      for (const key of presence?.installed ?? []) current.installed.add(key);
+      for (const key of presence?.checked ?? []) current.checked.add(key);
     }));
   }
 
   /** @internal Retain required faces in the document that owns a viewer canvas. */
   async [retainXlsxViewerFonts](targetDocument: Document): Promise<() => void> {
-    return await this.retainFontsInSet(targetDocument.fonts);
+    return await this.retainFontsInSet(targetDocument);
   }
 
   /** @internal Fonts are retained before this hook runs, so Canvas text
@@ -905,8 +908,8 @@ export class XlsxWorkbook {
     if (!this.parsedWorkbook) return;
     const set = isHTMLCanvas(ctx.canvas)
       ? ctx.canvas.ownerDocument.fonts : null;
-    const routes = set ? this.retainedFontSets.get(set)?.loaded?.office.routes : undefined;
-    bindXlsxOfficeFontRoutes(ctx, worksheet, routes, this.loadedFontSources(set), this.symbolFaces);
+    const installed = set ? this.retainedFontSets.get(set)?.loaded?.installed : undefined;
+    bindXlsxCanvasFonts(ctx, worksheet, installed, this.loadedFontSources(set), this.symbolFaces);
     getGridGeometryForWorksheet(worksheet);
     applyAutoRowHeights(ctx, worksheet, this.parsedWorkbook.styles, this.cjkFallback, this.regionalFormat);
   }
@@ -1192,11 +1195,10 @@ export class XlsxWorkbook {
           if (unit.worksheet) {
             this.preloadChartRenderer(unit.worksheet);
             setWorksheetPreviewBounds(unit.worksheet, { maxRow: unit.maxRow, maxCol: unit.maxCol });
-            await this.retainWorksheetOfficeFonts(unit.worksheet);
+            await this.retainWorksheetShapeFonts(unit.worksheet);
             await this.demandWorksheetFonts(unit.worksheet, unit.worksheet.rows);
             const mainFonts = typeof document !== 'undefined' ? document.fonts : undefined;
-            const mainOffice = mainFonts ? this.retainedFontSets.get(mainFonts)?.loaded?.office : undefined;
-            bindXlsxWorksheetOfficeFontRoutes(unit.worksheet, mainOffice?.routes, this.loadedFontSources(mainFonts));
+            bindXlsxWorksheetFonts(unit.worksheet, this.loadedFontSources(mainFonts));
           }
           continue;
         }
@@ -1336,13 +1338,12 @@ export class XlsxWorkbook {
       }
       // Both realms now retain the same model even if an optional font load
       // rejects; a later operation can still acquire the cached worksheet.
-      await this.retainWorksheetOfficeFonts(terminal);
+      await this.retainWorksheetShapeFonts(terminal);
       // Rows were demanded as they streamed in; the terminal model adds its
       // drawings (shapes, charts, slicers).
       await this.demandWorksheetFonts(terminal, rowsWithoutColumnStyles ? terminal.rows : undefined);
       const mainFonts = typeof document !== 'undefined' ? document.fonts : undefined;
-      const mainOffice = mainFonts ? this.retainedFontSets.get(mainFonts)?.loaded?.office : undefined;
-      bindXlsxWorksheetOfficeFontRoutes(terminal, mainOffice?.routes, this.loadedFontSources(mainFonts));
+      bindXlsxWorksheetFonts(terminal, this.loadedFontSources(mainFonts));
       progress.finish(terminal);
       return terminal;
     } catch (error) {
@@ -1624,8 +1625,8 @@ export class XlsxWorkbook {
         {
           ...renderOpts,
           authoritativeMdw: extracted.layoutMetrics?.maximumDigitWidth,
-          officeFontRoutes: targetFontSet
-            ? this.retainedFontSets.get(targetFontSet)?.loaded?.office.routes
+          installedFontFamilies: targetFontSet
+            ? this.retainedFontSets.get(targetFontSet)?.loaded?.installed
             : undefined,
           fontSources: this.loadedFontSources(targetFontSet),
           symbolFaces: this.symbolFaces,
@@ -1660,8 +1661,8 @@ export class XlsxWorkbook {
         {
           ...renderOpts,
           authoritativeMdw: extracted.layoutMetrics?.maximumDigitWidth,
-          officeFontRoutes: targetFontSet
-            ? this.retainedFontSets.get(targetFontSet)?.loaded?.office.routes
+          installedFontFamilies: targetFontSet
+            ? this.retainedFontSets.get(targetFontSet)?.loaded?.installed
             : undefined,
           fontSources: this.loadedFontSources(targetFontSet),
           symbolFaces: this.symbolFaces,
@@ -1878,7 +1879,7 @@ export class XlsxWorkbook {
       // Releasing settles an in-flight ensure (it resolves empty).
       retained.session?.release();
       if (retained.loaded) {
-        unloadOfficeFontFallbacks(retained.loaded.office.faces);
+        releaseFontFaces(retained.loaded.faces);
       }
       // An in-flight registration observes fontsDestroyed in its own completion
       // callback and releases exactly once when the faces become available.
@@ -1897,7 +1898,7 @@ export class XlsxWorkbook {
     this.fontAcquirerFor = null;
     this.fontMetafileDemand = null;
     this.fontDeltas = [];
-    this.officeFontRequests = [];
+    this.shapeLineFamilies = [];
     // Frame-local lookup maps never escape the renderer; drop the owning core
     // caches to release decoded surfaces and SVG references.
     dropDecodedBitmapCache(this._fetchImage);

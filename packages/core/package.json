@@ -46,7 +46,6 @@
     "./internal/in-process-pull-transport": "./src/internal/in-process-pull-transport.ts",
     "./internal/owned-session": "./src/internal/owned-session.ts",
     "./internal/office-auto-line": "./src/fonts/office-auto-line.ts",
-    "./internal/font-decoration": "./src/text/font-decoration.ts",
     "./internal/joining-type": "./src/text/joining-type.ts",
     "./internal/progressive-layout-lifecycle": "./src/internal/progressive-layout-lifecycle.ts",
     "./internal/progressive-layout-observers": "./src/internal/progressive-layout-observers.ts",

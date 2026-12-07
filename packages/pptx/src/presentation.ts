@@ -16,15 +16,15 @@ import {
   resolveInternalSlideTarget,
   type SlidePartNames,
 } from './slide-nav';
-import { acquireOfficeRoutes, distinctOfficeRouteLoads, type AcquiredOfficeRoutes } from './office-route-acquisition.js';
+import { installedOfficeFamilies, type FamilyPresenceCache } from './office-family-presence.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   type MetafileFontDemand,
   type FontPreloadDemand,
   loadNativeRouteSentinels,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -45,7 +45,6 @@ import {
   type TiffRenderer,
   type ImageResourceOptions,
   type OoxmlResourceMetrics,
-  type LoadedOfficeFontFallbacks,
   workerRendererDescriptors,
   createSymbolFaceOracleCache,
 } from '@silurus/ooxml-core';
@@ -68,7 +67,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import { pptxSlideOfficeFontRequests, type PptxFontDemandFacts } from './font-requests';
+import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
   FontResolverBridge,
   normalizeFontOptions,
@@ -85,7 +84,7 @@ import {
   type PresentationPreflight,
 } from './presentation-preflight';
 import { PptxSlideRepository } from './slide-repository';
-import { loadEmbeddedFonts, uncoveredOfficeFontRequests } from './embedded-fonts';
+import { loadEmbeddedFonts } from './embedded-fonts';
 import {
   isPptxSlidePullResponse,
   PptxSlidePullClient,
@@ -388,7 +387,8 @@ export class PptxPresentation {
   private _fontResolverBridge: FontResolverBridge | null = null;
   /** Presence of the authored families demanded so far (main mode). */
   private _installedFamilies: import('./font-source-load.js').PptxInstalledFamilies | null = null;
-  private readonly _officeFontLoads = new Map<FontFaceSet, Map<string, Promise<LoadedOfficeFontFallbacks>>>();
+  /** Authored-family presence per FontFaceSet (office-family-presence.ts). */
+  private readonly _familyPresence = new Map<FontFaceSet, FamilyPresenceCache>();
   /** Route sentinels per FontFaceSet (core route-sentinels.ts):
    *  the symbol-font oracle of each render asks its painting context through
    *  them (core symbol-face.ts). Released in {@link destroy}. */
@@ -397,7 +397,6 @@ export class PptxPresentation {
   private _embeddedFontFaces: FontFace[] = [];
   private _embeddedFontAliases: ReadonlyMap<string, string> = new Map();
   private _embeddedFontAuthoredFamilies: ReadonlyMap<string, string> = new Map();
-  private _embeddedFontTuples: ReadonlySet<string> = new Set();
   private _destroyed = false;
   /** One stable closure per instance: the decoded-bitmap and SVG caches key on
    *  this identity to scope decodes per deck (so two open decks never swap
@@ -695,7 +694,6 @@ export class PptxPresentation {
         this._embeddedFontFaces = loaded.faces;
         this._embeddedFontAliases = loaded.aliases;
         this._embeddedFontAuthoredFamilies = loaded.authoredFamilies;
-        this._embeddedFontTuples = loaded.tuples;
       }
     });
     // Preflight can outlast a font failure. Observe it immediately while keeping
@@ -803,7 +801,6 @@ export class PptxPresentation {
         this._embeddedFontFaces = loaded.faces;
         this._embeddedFontAliases = loaded.aliases;
         this._embeddedFontAuthoredFamilies = loaded.authoredFamilies;
-        this._embeddedFontTuples = loaded.tuples;
       }
     });
     // Preflight can outlast a font failure. Observe it immediately while keeping
@@ -1297,12 +1294,15 @@ export class PptxPresentation {
     return resolveInternalSlideTarget(ref, this._partIndex(), currentIndex);
   }
 
-  private async _officeRoutesForRequests(
-    requests: readonly import('@silurus/ooxml-core').OfficeFontFallbackRequest[],
+  private async _installedFamiliesFor(
+    families: readonly string[],
     fontSet: FontFaceSet | null,
-  ): Promise<AcquiredOfficeRoutes> {
+    /** The document that owns `fontSet` when the canvas belongs to one; the
+     * presence probe draws on a canvas of that document. */
+    ownerDocument: Document | null,
+  ): Promise<string[]> {
     if (this._destroyed) throw new Error('Presentation destroyed');
-    if (!fontSet) return { routes: {}, installed: [] };
+    if (!fontSet) return [];
     let sentinels = this._symbolSentinels.get(fontSet);
     if (!sentinels) {
       sentinels = loadNativeRouteSentinels(fontSet).catch(() => null);
@@ -1310,16 +1310,15 @@ export class PptxPresentation {
     }
     await sentinels;
     if (this._destroyed) throw new Error('Presentation destroyed');
-    const uncovered = uncoveredOfficeFontRequests(requests, this._embeddedFontTuples);
-    let loads = this._officeFontLoads.get(fontSet);
-    if (!loads) {
-      loads = new Map();
-      this._officeFontLoads.set(fontSet, loads);
+    let cache = this._familyPresence.get(fontSet);
+    if (!cache) {
+      cache = new Map();
+      this._familyPresence.set(fontSet, cache);
     }
-    const acquired = await acquireOfficeRoutes(loads, uncovered,
-      (fresh) => loadOfficeFontFallbacks(fresh, fontSet), fontSet);
+    const installed = await installedOfficeFamilies(cache, families,
+      (fresh) => probeFontFamilyPresence(fresh, fontSet, ownerDocument), fontSet);
     if (this._destroyed) throw new Error('Presentation destroyed');
-    return acquired;
+    return installed;
   }
 
   /** Render a slide onto the given canvas. */
@@ -1382,14 +1381,15 @@ export class PptxPresentation {
       const errorPlaceholderText = this._errorPlaceholderText(slideIndex, opts.errorPlaceholder);
       const dpr = opts.dpr ?? defaultDpr();
       const width = opts.width ?? ((isHTMLCanvas(canvas) ? canvas.offsetWidth : 0) || 960);
-      const requests = await repository.withSlide(slideIndex, (slide) =>
-        pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
+      const families = await repository.withSlide(slideIndex, (slide) =>
+        pptxSlideFaceFamilies(slide, compact.majorFont, compact.minorFont));
       if (this._destroyed) throw new Error('Presentation destroyed');
       if (!isCurrent()) return null;
-      const fontSet = isHTMLCanvas(canvas)
-        ? canvas.ownerDocument.fonts
-        : (typeof document !== 'undefined' ? document.fonts : null);
-      const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await this._officeRoutesForRequests(requests, fontSet);
+      const ownerDocument = isHTMLCanvas(canvas)
+        ? canvas.ownerDocument
+        : (typeof document !== 'undefined' ? document : null);
+      const fontSet = ownerDocument?.fonts ?? null;
+      const officeInstalledFamilies = await this._installedFamiliesFor(families, fontSet, ownerDocument);
       if (!isCurrent()) return null;
       await repository.withSlide(slideIndex, (slide) => {
         // A render may have waited behind another consumer after its public
@@ -1422,8 +1422,6 @@ export class PptxPresentation {
             hlinkColor: compact.hlinkColor,
             embeddedFontAliases: this._embeddedFontAliases,
             embeddedFontAuthoredFamilies: this._embeddedFontAuthoredFamilies,
-            embeddedFontTuples: this._embeddedFontTuples,
-            officeFontRoutes,
             officeInstalledFamilies,
             fontSources: this._fontSources?.loaded,
             symbolFaces: this._symbolFaces,
@@ -1988,14 +1986,9 @@ export class PptxPresentation {
     // keep the released faces reachable (core symbol-face-cache.ts).
     this._symbolFaces?.dispose();
     this._symbolFaces = createSymbolFaceOracleCache();
-    for (const loads of this._officeFontLoads.values()) {
-      for (const pending of distinctOfficeRouteLoads(loads)) {
-        void pending.then((loaded) => unloadOfficeFontFallbacks(loaded.faces));
-      }
-    }
-    this._officeFontLoads.clear();
+    this._familyPresence.clear();
     for (const sentinels of this._symbolSentinels.values()) {
-      void sentinels.then((faces) => { if (faces) unloadOfficeFontFallbacks(faces); });
+      void sentinels.then((faces) => { if (faces) releaseFontFaces(faces); });
     }
     this._symbolSentinels.clear();
     if (this._embeddedFontFaces.length > 0) {
@@ -2004,7 +1997,6 @@ export class PptxPresentation {
     }
     this._embeddedFontAliases = new Map();
     this._embeddedFontAuthoredFamilies = new Map();
-    this._embeddedFontTuples = new Set();
     // Release this deck's decoded raster bitmaps (GPU-backed), duotone-recoloured
     // rasters, and SVG object URLs promptly; all three caches are keyed by
     // `_fetchImage`.

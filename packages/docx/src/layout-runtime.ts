@@ -1,5 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest } from '@silurus/ooxml-core';
 import {
   activeFontSet,
   createReferenceAdvanceContext,
@@ -140,7 +140,6 @@ export function createLayoutServices(
      * canvas through it, on the backend that measures and paints. */
     readonly createCanvas?: import('@silurus/ooxml-core').SymbolProbeCanvasFactory;
     readonly embeddedRoutes?: readonly LoadedEmbeddedFontRoute[];
-    readonly officeRoutes?: readonly OfficeFontFallbackRoute[];
     readonly sourceFonts?: import('./source-font-metrics.js').DocxSourceFonts;
     /** Measured served/application face lines (served-face-lines.ts). */
     readonly servedFaceLines?: import('./served-face-lines.js').PreparedServedFaceLines;

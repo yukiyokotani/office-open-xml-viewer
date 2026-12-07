@@ -1,61 +1,42 @@
-import { findReferenceFontMetrics } from '../fonts/reference-font-metrics.js';
+import type { CanvasFontBoxProbeContext } from '../fonts/canvas-font-box.js';
+import { fontFamilyOwningText } from '../fonts/route-sentinels.js';
+import { parseUnicodeRange } from '../fonts/unicode-range.js';
+import { canvasFontFaceBox, contextFontSet, fontFacesForTuple } from '../fonts/face-box.js';
 
 /**
  * Face and character data for stacked vertical text, `a:bodyPr@vert`
  * `wordArtVert` / `wordArtVertRtl` (ECMA-376 §20.1.10.83 ST_TextVerticalType:
  * "one letter on top of another"). The standard defines no cell metrics.
- * Library policy: use 7/6 × the font-table face box × size for every face:
- * usWinAscent + usWinDescent, or sTypoAscender − sTypoDescender +
- * max(0, sTypoLineGap) under USE_TYPO_METRICS (OpenType OS/2.fsSelection bit 7).
- * Library policy ignores negative line gaps rather than shrinking the face box.
+ * Library policy: a cell is 7/6 × the face box × size, where the face box is
+ * the Canvas font box of the face that paints the run on this host
+ * ({@link stackedFaceBox}), the same measurement for every face.
  *
  * Evidence boundary: issue #1626 Mac PowerPoint 16.x PDF controls (12–48 pt,
- * regular/bold) supported this factor for 58 of 63 measured faces. Yu Gothic,
- * SimSun/NSimSun, MingLiU variants (including ExtB), Gulim/Dotum and STZhongsong
- * had larger measured cells. Tests of usWin, hhea with/without lineGap, typo, head bbox
- * and OS/2 version found no common metric explanation; Yu Mincho versus Yu
- * Gothic and SimHei/KaiTi/FangSong versus SimSun provided equal-box
- * counterexamples. Those Mac residuals are accepted differences, not font-name
- * corrections or evidence of Windows Office behaviour. Windows Office remains
- * the fidelity reference where platforms differ; this policy makes no claim
- * of exact Office cell pitch for the exceptional faces.
+ * regular/bold) supported this factor over the faces' usWin (or typo under
+ * USE_TYPO_METRICS) box for 58 of 63 measured faces; the rest had larger
+ * measured cells with no common metric explanation. Canvas reports the box
+ * the host engine selects (hhea or typo on macOS, usWin on Windows), so the
+ * cell follows the painting face's own data; where the tables differ, the
+ * result differs from PowerPoint, which is an accepted font-data difference.
  */
 
 /** 7/6: the ratio of a stacked cell to the face box. */
 export const STACKED_CELL_FACTOR = 7 / 6;
 
-/** Library policy: select the requested weight/style, then relax style before
- * weight so synthetic italic retains the requested weight's metrics and coverage.
- * Finally allow any weight for named cuts (e.g. Medium/Light aliases). Keep the
- * same source preference for the face box and vert coverage at every step. */
-function stackedProfile(family: string, bold: boolean, italic: boolean) {
-  const weight = bold ? 700 : 400;
-  let profiles = findReferenceFontMetrics(family, { weight, style: italic ? 'italic' : 'normal' });
-  if (profiles.length === 0) profiles = findReferenceFontMetrics(family, { weight });
-  if (profiles.length === 0) profiles = findReferenceFontMetrics(family);
-  return profiles.find((p) => p.source === 'macos-supplemental')
-    ?? profiles.find((p) => p.source === 'office-mac') ?? profiles[0];
-}
-
 /**
- * The font-table face box (em) of `family`: usWin, or typo under
- * USE_TYPO_METRICS. A named weight such as "Yu Mincho Light" is catalogued
- * under its own weight, so a lookup at the run's weight that finds nothing
- * falls back to any weight of the family. Undefined for an unknown face.
+ * The face box (em) of the face that paints the Canvas font `font` (core
+ * face-box.ts `canvasFontFaceBox`: its Canvas font box at a large size, under
+ * the alphabetic baseline whatever the caller set). `font` is a CSS font
+ * shorthand whose size is its first `<number>px` token. Undefined when the
+ * engine reports no font box or the box may belong to another face of a split
+ * family; the caller then keeps its default cell box. The context's state is
+ * restored.
  */
 export function stackedFaceBox(
-  family: string,
-  bold: boolean,
-  italic: boolean,
+  context: CanvasFontBoxProbeContext,
+  font: string,
 ): { ascent: number; descent: number } | undefined {
-  const profile = stackedProfile(family, bold, italic);
-  if (!profile || !(profile.unitsPerEm > 0)) return undefined;
-  if (profile.typoMetrics) {
-    const [ascender, descender, lineGap] = profile.typoMetrics;
-    return { ascent: (ascender + Math.max(0, lineGap)) / profile.unitsPerEm, descent: -descender / profile.unitsPerEm };
-  }
-  if (!profile.win) return undefined;
-  return { ascent: profile.win[0] / profile.unitsPerEm, descent: profile.win[1] / profile.unitsPerEm };
+  return canvasFontFaceBox(context, font);
 }
 
 /**
@@ -75,53 +56,62 @@ export function stackedSidewaysCharacter(cp: number): boolean {
 }
 
 /**
- * Where a stacked vertical glyph comes from: `vert`, the face's GSUB `vert`
- * substitute (drawn as the face designs it for vertical text); `nominal`, the
- * character's own horizontal glyph, standing unturned in the 1 em cell.
+ * Whether the Canvas font `font` paints `original` (a sideways character) and
+ * its Unicode vertical presentation form `form` with one and the same face on
+ * this host, proven with the route sentinels (route-sentinels.ts
+ * `fontFamilyOwningText`). PowerPoint draws a sideways character that its face
+ * covers in GSUB `vert` as that vertical glyph (#1626, #1827 controls). Canvas
+ * cannot select a `vert` glyph, and the painting face's GSUB coverage is not
+ * observable, so a sideways character stands as a vertical glyph exactly when
+ * it has a vertical presentation form and the face that owns the character
+ * also owns that form in the same family list; a form some other face of the
+ * list would draw is not the character's vertical glyph. False when the realm
+ * cannot judge either owner: the character then rotates, the rule for a face
+ * without vertical forms.
  */
-export type StackedVerticalGlyphSource = 'vert' | 'nominal';
-
-/**
- * How the requested face renders a sideways character as a vertical glyph,
- * or undefined when it rotates by its horizontal advance. Coverage comes from
- * the generated reference metadata (all scripts/languages), not the host's
- * selected font.
- *
- * - `vert` coverage: the vertical glyph.
- * - `vrt2` coverage that `vert` lacks, outside Basic Latin (U+0080 and
- *   above): the nominal glyph, upright in a 1 em cell. Basic Latin uses
- *   `vert` only.
- *
- * Evidence (#1827): PowerPoint for Microsoft 365 16.0.20430 on Windows,
- * electronic-distribution tagged PDF (SaveAs ppSaveAsPDF), of a synthetic
- * wordArtVert deck at 32 pt, regular and bold, in Yu Gothic (Regular,
- * Medium, Light), Yu Gothic UI (Regular, Semibold), Meiryo, Meiryo UI and
- * Yu Mincho, with MS Gothic and MS Mincho as controls; text A ∥ （ ー and
- * ASCII ()[]<>{}. In every Yu Gothic / Meiryo / Yu Mincho cut, whose ∥
- * (U+2225) is covered by vrt2 only, ∥ stood unturned as its horizontal glyph
- * (as wide as its horizontal advance), advanced 1 em and shared the left
- * edge of the （ vertical form; it did not take the turned vrt2 design.
- * MS Gothic and MS Mincho cover ∥ in vert and drew that turned vertical
- * design. The ASCII brackets, vrt2-only in Yu Gothic, Meiryo and Yu Mincho,
- * were turned in every face. The Basic Latin bound is the smallest font-data
- * rule consistent with these controls. Consequence, unverified (macOS fonts
- * outside the Office set): Hiragino cuts whose U+2010 ‐ is vrt2-only draw it
- * upright too.
- */
-export function stackedVerticalGlyphSource(
-  family: string,
-  cp: number,
-  bold = false,
-  italic = false,
-): StackedVerticalGlyphSource | undefined {
-  if (!STACKED_SIDEWAYS.has(cp)) return undefined;
-  const profile = stackedProfile(family, bold, italic);
-  const ch = String.fromCodePoint(cp);
-  if (profile?.stackedVerticalGlyphs?.includes(ch)) return 'vert';
-  return cp >= 0x80 && profile?.stackedVrt2OnlyGlyphs?.includes(ch) ? 'nominal' : undefined;
+export function stackedFontDrawsVerticalForm(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  form: string,
+  original: string,
+): boolean {
+  const owner = fontFamilyOwningText(context, font, original);
+  if (!owner) return false;
+  const formOwner = fontFamilyOwningText(context, font, form);
+  return !!formOwner && formOwner.font === owner.font
+    && oneFaceOwnsBoth(context, owner.family, font, original, form);
 }
 
-/** Whether a sideways character stands as a vertical glyph (1 em cell) rather than rotating. */
-export function stackedVerticalGlyph(family: string, cp: number, bold = false, italic = false): boolean {
-  return stackedVerticalGlyphSource(family, cp, bold, italic) !== undefined;
+/**
+ * Whether one registered face of `family` (the owning family of both glyphs)
+ * supplies both `original` and `form`. A family registered as several
+ * FontFaces for the requested style and weight (unicode-range subsets, say)
+ * draws each character from the face whose range covers it, and the sentinel
+ * proof only shows that the family draws both: the faces are told apart only
+ * by their declared ranges, and the form is that face's own only when exactly
+ * one face covers each character and it is the same face. A family with at
+ * most one such face (or not registered in the set: a system family) owns
+ * both glyphs with that face.
+ */
+function oneFaceOwnsBoth(
+  context: CanvasFontBoxProbeContext,
+  family: string,
+  font: string,
+  original: string,
+  form: string,
+): boolean {
+  const set = contextFontSet(context);
+  if (!set) return true;
+  const faces = fontFacesForTuple(set, family, font);
+  if (faces.length <= 1) return true;
+  const covering = (text: string) => {
+    const cp = text.codePointAt(0) ?? 0;
+    return faces.filter((face) => {
+      const ranges = parseUnicodeRange(face.unicodeRange);
+      return !ranges || ranges.some(([low, high]) => cp >= low && cp <= high);
+    });
+  };
+  const forOriginal = covering(original);
+  const forForm = covering(form);
+  return forOriginal.length === 1 && forForm.length === 1 && forOriginal[0] === forForm[0];
 }

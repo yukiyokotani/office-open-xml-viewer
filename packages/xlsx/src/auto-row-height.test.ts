@@ -6,7 +6,7 @@ import { bindWorksheetPolicy, getWorksheetPolicy } from './worksheet-policy-cont
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyAutoRowHeights,
-  bindXlsxOfficeFontRoutes,
+  bindXlsxCanvasFonts,
   getGridGeometryForWorksheet,
   invalidateAutoRowHeights,
   markAutoRowHeightsPrepared,
@@ -155,7 +155,7 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
       width: [...text].length * (ctx.font.includes('"Meiryo"') ? 14 : 7),
     }) as TextMetrics;
     const fit = (sheet: Worksheet): Worksheet => {
-      bindXlsxOfficeFontRoutes(ctx, sheet);
+      bindXlsxCanvasFonts(ctx, sheet);
       if (mode === 'projection') return worksheetWithAutoRowHeights(ctx, sheet, themedStyles);
       applyAutoRowHeights(ctx, sheet, themedStyles);
       return sheet;

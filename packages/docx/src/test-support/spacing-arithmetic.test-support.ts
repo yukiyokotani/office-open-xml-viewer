@@ -1,4 +1,3 @@
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
 import { layoutDocument } from '../document-layout.js';
 import { createLayoutServices } from '../layout-runtime.js';
 import { paintLayoutPage } from '../paint/canvas-page.js';
@@ -66,9 +65,12 @@ export async function recordSpacingFixture(
       original(text, x, y);
     };
   }
-  // Arial is present (its resource metric is the catalog line projection), as
-  // in the captured main geometry; an absent face would use its fallback box.
-  const arial = { ...referenceFontLineMetrics('Arial', 400, 'normal')!, requestedFamily: 'Arial', family: 'Arial',
+  // The authored face is present with a resource metric (hhea 1854/-434/67
+  // over 2048 units, Word's projection: leading above the baseline), as in
+  // the captured main geometry; an absent face would use its fallback box.
+  const arial = { lineHeightRatio: (1854 + 434 + 67) / 2048, farEastCodePage: false,
+    designAscentRatio: (1854 + 67) / 2048, designDescentRatio: 434 / 2048,
+    requestedFamily: 'Arial', family: 'Arial',
     weight: 400, style: 'normal' as const, sourceIdentity: 'local:arial' };
   const layout = layoutDocument(model, createLayoutServices(model, { measureContext: ctx, localMetrics: { arial } }),
     { currentDateMs: 0 });

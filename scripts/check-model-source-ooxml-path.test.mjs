@@ -72,3 +72,15 @@ test('DOCX admits only the served-face barrier after the native route barrier', 
   assert.throws(() => auditAwaitCase(file, 'load', previous, twice), /OOXML awaits changed/);
   assert.throws(() => auditAwaitCase('sample.ts', 'load', previous, changed), /OOXML awaits changed/);
 });
+
+test('DOCX admits only the presence probe in place of the office-face barrier', () => {
+  const file = 'packages/docx/src/document.ts';
+  const previous = 'async function load() { await parse(); await loadOfficeFontFallbacks(requests); await publish(); }';
+  const changed = 'async function load() { await parse(); await probeFontFamilyPresence(families); await publish(); }';
+  assert.equal(auditAwaitCase(file, 'load', previous, changed), 3);
+  const moved = 'async function load() { await probeFontFamilyPresence(families); await parse(); await publish(); }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, moved), /OOXML awaits changed/);
+  const twice = 'async function load() { await parse(); await probeFontFamilyPresence(a); await probeFontFamilyPresence(b); await publish(); }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, twice), /OOXML awaits changed/);
+  assert.throws(() => auditAwaitCase('sample.ts', 'load', previous, changed), /OOXML awaits changed/);
+});

@@ -218,3 +218,23 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
   });
 
 });
+
+describe('segment sources', () => {
+  it('records which input runs a coalesced segment holds, on every emitted line', () => {
+    const sources = (runs: DrawingMlInputRun<string>[], width: number) => breakDrawingMlText(runs, {
+      maxWidth: width, measureText: measure, sameStyle: (a, b) => a === b,
+    }).map((line) => line.segments.map((segment) => (segment.type === 'text' ? segment.sources : undefined)));
+    // One paint style: the plain path still splits the segment by run.
+    expect(sources([
+      { type: 'text', text: 'ab', style: 's' }, { type: 'text', text: 'cd', style: 's' },
+    ], Infinity)).toEqual([[[{ run: 0, start: 0, end: 2 }, { run: 1, start: 2, end: 4 }]]]);
+    // Wrapped, with a second style: offsets are per segment and per line.
+    expect(sources([
+      { type: 'text', text: 'ab ', style: 's' }, { type: 'text', text: 'cd ef', style: 's' },
+      { type: 'text', text: 'g', style: 't' },
+    ], 50)).toEqual([
+      [[{ run: 0, start: 0, end: 3 }, { run: 1, start: 3, end: 5 }]],
+      [[{ run: 1, start: 0, end: 2 }], [{ run: 2, start: 0, end: 1 }]],
+    ]);
+  });
+});

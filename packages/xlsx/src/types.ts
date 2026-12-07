@@ -752,6 +752,10 @@ export type ShapeTextRun =
       spacing?: number;
       color?: string;
       fontFace?: string;
+      /** `<a:latin@charset>` (ECMA-376 §20.1.10.41, a signed byte): the
+       *  document's record of {@link fontFace}'s code page. It decides Excel's
+       *  Far East line class for the face; it does not select a face. */
+      fontCharset?: number;
       /** East-Asian typeface (`<a:ea@typeface>`, ECMA-376 §21.1.2.3.1).
        *  A distinct face is retained for future script-run routing; the
        *  single-resource Office line projection declines mixed face slots. */
@@ -1397,8 +1401,11 @@ export interface RenderViewportOptions extends XlsxRenderViewportOptions {
   /** @internal Viewer/main-realm MDW for identical hit testing and worker paint.
    * Reapply after every font bind, including render-local row-height clones. */
   authoritativeMdw?: number;
-  /** @internal Exact local resources retained in this canvas's FontFaceSet. */
-  officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
+  /** @internal Shape-text faces proven to resolve as themselves in this
+   * canvas's realm (core `probeFontFamilyPresence`), by normalized family
+   * name. Absent or without a family, that family's shape lines keep the
+   * Canvas line box (shape-office-line.ts). */
+  installedFontFamilies?: ReadonlySet<string>;
   /** @internal Substitutions and aliases this canvas realm's font-source
    * session (`LoadOptions.fonts`) loaded. Absent without sources. */
   fontSources?: XlsxLoadedFontSources;

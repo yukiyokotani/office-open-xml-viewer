@@ -19,7 +19,6 @@ import { layoutSourceStore } from '../layout-source-model-adapter.js';
 import { privateResourceLookupOf } from './runtime-state.js';
 import { normalizeInternalDocumentModel } from '../parser-model.js';
 import { canvasFontString } from '@silurus/ooxml-core';
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
 
 function measureContext(): CanvasRenderingContext2D {
   return {
@@ -584,56 +583,8 @@ describe('production layout service integration', () => {
     expect(lineRatio(second)).toBe(1.4);
   });
 
-  it('routes an explicitly supplied substitute through its own vertical metric', () => {
-    const alias = '__ooxml_provided_fallback_regular';
-    const identity = 'provided:test-face';
-    const services = createLayoutServices(model(), {
-      measureContext: measureContext(),
-      officeRoutes: [{ requestedFamily: 'Calibri', family: alias,
-        source: 'substitute', resourceIdentity: identity, weight: 400,
-        style: 'normal', metric: { family: alias, requestedFamily: 'Calibri',
-          sourceIdentity: identity, weight: 400, style: 'normal',
-          lineHeightRatio: 1.22, designAscentRatio: 0.98,
-          designDescentRatio: 0.24, unicodeRanges: [[0x41, 0x5a]] } }],
-    });
-    const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
-      pageIndex: 0, totalPages: 1, layoutServices: services,
-      resolvedLocalFonts: services.text.fontMetrics,
-    });
-    expect(services.text.shape({ text: 'A', fontSizePt: 10,
-      fonts: { ascii: 'Calibri' } }).spans[0]?.font).toMatchObject({
-      source: 'substitute', resolvedFamily: alias, resourceIdentity: identity,
-    });
-    expect('text' in segment && segment.resolvedLineHeightRatio).toBe(1.22);
-  });
-
-  it('keeps a proven local Calibri face on the bounded platform reference policy', () => {
-    const alias = '__ooxml_office_local_calibri_regular';
-    const identity = 'office-local:local("Calibri")';
-    const services = createLayoutServices(model(), {
-      measureContext: measureContext(),
-      officeRoutes: [{ requestedFamily: 'Calibri', family: alias,
-        source: 'local', resourceIdentity: identity, weight: 400,
-        style: 'normal', metric: { family: alias, requestedFamily: 'Calibri',
-          sourceIdentity: identity, weight: 400, style: 'normal' } }],
-    });
-    const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
-      pageIndex: 0, totalPages: 1, layoutServices: services,
-      resolvedLocalFonts: services.text.fontMetrics,
-    });
-    const reference = referenceFontLineMetrics('Calibri');
-    expect(reference).toBeDefined();
-    expect(services.text.shape({ text: 'A', fontSizePt: 10,
-      fonts: { ascii: 'Calibri' } }).spans[0]?.font).toMatchObject({
-      source: 'local', resolvedFamily: alias, resourceIdentity: identity,
-    });
-    expect('text' in segment && segment.resolvedLineHeightRatio)
-      .toBeCloseTo(reference?.lineHeightRatio ?? NaN, 8);
-  });
-
-  it('keeps a matching authored embedded tuple ahead of a bundled substitute', () => {
+  it('sizes a matching authored embedded tuple from its own metric', () => {
     const embeddedAlias = '__ooxml_docx_embedded_calibri';
-    const bundledAlias = '__ooxml_office_fallback_carlito_regular';
     const services = createLayoutServices(model(), {
       measureContext: measureContext(),
       embeddedRoutes: [{ requestedFamily: 'Calibri', resolvedFamily: embeddedAlias,
@@ -641,11 +592,6 @@ describe('production layout service integration', () => {
       fontMetrics: { calibri: { family: embeddedAlias,
         requestedFamily: 'Calibri', weight: 400, style: 'normal',
         sourceIdentity: `embedded:${embeddedAlias}`, lineHeightRatio: 1.11 } },
-      officeRoutes: [{ requestedFamily: 'Calibri', family: bundledAlias,
-        source: 'substitute', resourceIdentity: 'bundled:test-carlito-regular',
-        weight: 400, style: 'normal', metric: { family: bundledAlias,
-          requestedFamily: 'Calibri', weight: 400, style: 'normal',
-          sourceIdentity: 'bundled:test-carlito-regular', lineHeightRatio: 1.22 } }],
     });
     const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
       pageIndex: 0, totalPages: 1, layoutServices: services,

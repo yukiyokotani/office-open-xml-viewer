@@ -46,15 +46,17 @@ vi.mock('./wasm/docx_parser.js', () => ({
 }));
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
-  loadOfficeFontFallbacks: async () => {
-    const face = {} as FontFace;
-    mocks.registeredFonts.add(face);
-    return { faces: [face], routes: {} };
-  },
-  unloadOfficeFontFallbacks: (faces: FontFace[]) => {
+  probeFontFamilyPresence: async () => ({ installed: new Set<string>(), checked: new Set<string>() }),
+  releaseFontFaces: (faces: FontFace[]) => {
     for (const face of faces) mocks.registeredFonts.delete(face);
   },
-  loadNativeRouteSentinels: async () => mocks.nativeSentinels,
+  // Each parse registers its own sentinel faces in this realm.
+  loadNativeRouteSentinels: async () => {
+    if (mocks.nativeSentinels === null) return null;
+    const face = {} as FontFace;
+    mocks.registeredFonts.add(face);
+    return [face];
+  },
 }));
 vi.mock('./document-pull-worker.js', async (load) => ({
   ...await load<typeof import('./document-pull-worker.js')>(),
@@ -76,7 +78,7 @@ vi.mock('./layout-source-model-adapter.js', () => ({
 }));
 vi.mock('./font-plan.js', async (load) => ({
   ...await load<typeof import('./font-plan.js')>(),
-  docxOfficeFontFallbackRequests: () => [],
+  docxFontPresenceFamilies: () => [],
 }));
 vi.mock('./layout-runtime.js', async (load) => ({
   ...await load<typeof import('./layout-runtime.js')>(),

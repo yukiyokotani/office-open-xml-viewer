@@ -42,18 +42,6 @@ it('declines a legacy stateful provider before changing its ordinary call histor
   expect(calls).toBe(1);
 });
 
-it('declines an auxiliary provider without direction capability before measuring', () => {
-  let calls = 0;
-  const service = createTextLayoutService({ fonts: createFontResolver([]), measurer: {
-    fingerprint: 'old-raster-provider', measure: () => metric(++calls),
-    measureDirected: r => ({ ...metric(++calls), nativeBaseDirection: r.baseDirection }),
-    sameGlyphRaster: () => true,
-  } });
-  expect(service.shapeDirected).toBeUndefined();
-  expect(() => service.shape({ ...request, baseDirection: 'ltr' })).toThrow(/directed/i);
-  expect(calls).toBe(0);
-});
-
 it('rejects a broken opted-in receipt without retrying the ordinary provider', () => {
   let ordinaryCalls = 0;
   const measurer: GlyphMeasurer = { fingerprint: 'broken-direction-receipt',
@@ -63,20 +51,6 @@ it('rejects a broken opted-in receipt without retrying the ordinary provider', (
   const service = createTextLayoutService({ fonts: createFontResolver([]), measurer });
   expect(() => directed(service, 'rtl')).toThrow(/receipt/i);
   expect(ordinaryCalls).toBe(0);
-});
-
-it('keeps the same native base in cached raster proof requests', () => {
-  const service = createTextLayoutService({ fonts: createFontResolver([]), measurer: {
-    fingerprint: 'directed-raster-proof', measure: () => metric(10),
-    measureDirected: r => ({ ...metric(10), nativeBaseDirection: r.baseDirection }),
-    supportsDirectedAuxiliaries: true,
-    sameGlyphRaster: r => r.baseDirection === 'rtl',
-  } });
-  const proof = { text: 'ab', weight: 400, style: 'normal' as const,
-    route: { familyList: 'Fixture', scope: 'native' as const, fingerprint: 'fixture' }, faceFamily: 'comparison' };
-  expect(service.sameGlyphRaster?.({ ...proof, baseDirection: 'rtl' })).toBe(true);
-  expect(service.sameGlyphRaster?.({ ...proof, baseDirection: 'ltr' })).toBe(false);
-  expect(service.sameGlyphRaster?.({ ...proof, baseDirection: 'rtl' })).toBe(true);
 });
 
 it('preserves an acquired unit base for slices but not independent or replaced text', () => {

@@ -38,7 +38,7 @@ export function sourceFontLayoutOptions(
   installedSubstituteFamilies: readonly string[];
 } {
   const sources = fontSourceDescriptors(options.sources ?? [googleFonts()]);
-  const plan = docxFontFamilyPlan(model, sources, undefined, { routes: {}, installed: [...(options.installed ?? [])] });
+  const plan = docxFontFamilyPlan(model, sources, undefined, { installed: [...(options.installed ?? [])] });
   const substitutes = declaredFontSubstitutions(sources);
   const names = [...plan.families, ...plan.fallbackFamilies];
   const loadedFaces = faces.filter((face) => (face.status ?? 'loaded') === 'loaded');

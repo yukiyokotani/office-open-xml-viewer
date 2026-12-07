@@ -1,11 +1,10 @@
 import {
-  findReferenceFontMetrics,
   loadNativeRouteSentinels,
   measureNativeRouteNormalLines,
+  releaseFontFaces,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
   type NativeRouteNormalLine,
-  unloadOfficeFontFallbacks,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { docxRenderedTextUsages } from './document-content.js';
@@ -14,13 +13,14 @@ import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
 
 /**
- * Line geometry of an absent authored face (LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX).
+ * Line geometry of a native route (LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX).
  *
- * A native route (`source: 'native'` without `installedFamily`) paints with
- * the first available face of its CSS family list. Its span is sized from that
- * face's own normal line: the Canvas font box plus the leading Canvas omits,
- * measured with a CSS `line-height: normal` strut in the document realm before
- * layout (core native-route-line-metrics.ts). The pipeline is:
+ * A native route (`source: 'native'`) paints with the first available face
+ * of its CSS family list: the authored face when the host has it installed,
+ * otherwise a fallback. Its span is sized from that face's own normal line:
+ * the Canvas font box plus the leading Canvas omits, measured with a CSS
+ * `line-height: normal` strut in the document realm before layout (core
+ * native-route-line-metrics.ts). The pipeline is:
  *
  * 1. {@link docxNativeRouteRequests} enumerates every native family list layout
  *    can request, by resolving the document's rendered font usages through the
@@ -32,18 +32,13 @@ import type { DocxDocumentModel } from './types.js';
  *    first available face with the same Canvas box ({@link admitDocxNativeRouteLines}),
  *    so main-thread and worker layout resolve one table and paginate alike.
  *
- * Policy for the first available face (this predicate): CSS cannot read
- * OS/2, so the reference-font-metrics catalog supplies the code-page class.
- * Only a named family whose every catalogued profile is non-Far-East is
- * measured. Far East faces keep today's Canvas box: their line allocation
- * is the usWin projection of #1832, which a CSS normal line does not expose;
- * unclassified families and generic keywords (an unnamed face) decline for the
- * same reason. A declined route keeps the v0.88 Canvas-box behaviour.
+ * Every identified named face is measured alike, whatever its name. A CSS
+ * normal line shows no OS/2 code pages, so the Office line class comes from
+ * the document's record of the authored face at selection
+ * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). A generic
+ * keyword (an unnamed face) cannot be identified and keeps its Canvas box.
  */
-export function docxNativeRoutePrimaryAdmitted(primaryFamily: string): boolean {
-  const profiles = findReferenceFontMetrics(primaryFamily);
-  return profiles.length > 0 && profiles.every((profile) => profile.farEastCodePage === false);
-}
+const admitEveryNamedPrimary = (): boolean => true;
 
 const ENUMERATION_HAN_PROBE = '漢';
 /** One text per route variant a resolution can select: Latin, Han (regional
@@ -79,7 +74,7 @@ export function docxNativeRouteRequests(
     for (const slot of ['ascii', 'eastAsia', 'complexScript'] as const) {
       for (const probe of ENUMERATION_PROBES) {
         const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
-        if (resolved.source !== 'native' || resolved.installedFamily) continue;
+        if (resolved.source !== 'native') continue;
         const request = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
         requests.set(nativeRouteMetricKey(request.familyList, request.weight, request.style), request);
       }
@@ -113,24 +108,23 @@ export async function measureDocxNativeRouteLines(
   if (!faces) return { lines: requests.map(() => null), faces: [] };
   let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   try {
-    if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, docxNativeRoutePrimaryAdmitted);
+    if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary);
   } catch { /* Declined: Canvas boxes remain. */ }
   if (retainSentinels) return { lines, faces };
-  unloadOfficeFontFallbacks(faces);
+  releaseFontFaces(faces);
   return { lines, faces: [] };
 }
 
 /** Project admitted measurements into resolver metrics for the layout realm.
  * The layout realm's sentinels must already be loaded (they judge ownership
- * during layout). The measured normal line follows the exact-local
- * projection (host-font-line-metrics.ts): leading above the baseline, the
- * Canvas descent below it. */
+ * during layout). The measured normal line keeps its leading above the
+ * baseline and the Canvas descent below it; the authored face's Office class
+ * is applied at selection. */
 export function admitDocxNativeRouteLines(
   lines: readonly (NativeRouteNormalLine | null)[],
   fontSet: FontFaceSet | null,
 ): Record<string, NativeRouteLineMetric> {
-  const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null
-    && docxNativeRoutePrimaryAdmitted(line.primaryFamily));
+  const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null);
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();
@@ -145,8 +139,6 @@ export function admitDocxNativeRouteLines(
       requestedFamily: line.primaryFamily,
       weight: line.weight,
       style: line.style,
-      // Admission above requires a catalogued non-Far-East class.
-      farEastCodePage: false,
       requiresGlyphCoverage: true,
       nativeRoutePrimaryFamily: line.primaryFamilyText,
       lineHeightRatio: ascent + descent,

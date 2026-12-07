@@ -38,7 +38,7 @@
 // code page is the playback system's locale), JOHAB (no decoder available),
 // bytes undefined in the selected code page, and malformed records.
 
-import { findReferenceFontMetrics } from '../fonts/reference-font-metrics.js';
+import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
@@ -51,7 +51,6 @@ import { getDefaultBidiEngine } from '../text/bidi/engine.js';
 import { buildVisualOrder, hasStrongRtl } from '../text/bidi/line-order.js';
 import { REMOVED_LEVEL } from '../text/bidi/types.js';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '../text/joining-type.js';
-import { referenceFontDecoration } from '../text/font-decoration.js';
 import { DECORATION_LINE_WIDTH_EM, STRIKE_RISE_EM } from '../text/underline.js';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -335,34 +334,13 @@ interface FaceMetrics {
   avgCharWidthEm: () => number;
 }
 
-// OpenType OS/2 xAvgCharWidth (versions 0–2): weighted lowercase + space.
-const AVG_WIDTH_WEIGHTS: ReadonlyArray<readonly [string, number]> = [
-  ['a', 64], ['b', 14], ['c', 27], ['d', 35], ['e', 100], ['f', 20], ['g', 14],
-  ['h', 42], ['i', 63], ['j', 3], ['k', 6], ['l', 35], ['m', 20], ['n', 56],
-  ['o', 56], ['p', 17], ['q', 4], ['r', 49], ['s', 56], ['t', 71], ['u', 31],
-  ['v', 10], ['w', 18], ['x', 3], ['y', 18], ['z', 2], [' ', 166],
-];
-
 const PROBE_EM = 1000;
 
 /** GDI realizes TrueType text metrics from OS/2 usWinAscent/usWinDescent and
- *  xAvgCharWidth. Use the catalogued values for the authored face; otherwise
- *  measure the face Canvas actually selects on this host. */
-function faceMetrics(ctx: AnyCtx, font: WmfFont, css: (px: number) => string, weight: number): FaceMetrics | null {
-  const style = font.italic ? 'italic' : 'normal';
-  const profile = findReferenceFontMetrics(font.face, { weight, style })[0]
-    ?? findReferenceFontMetrics(font.face, { style })[0]
-    ?? findReferenceFontMetrics(font.face)[0];
-  if (profile && profile.unitsPerEm > 0) {
-    const upm = profile.unitsPerEm;
-    const [ascent, descent] = profile.win ?? [profile.hhea[0], -profile.hhea[1]];
-    const avg = profile.xAvgCharWidth;
-    return {
-      ascentEm: ascent / upm,
-      descentEm: descent / upm,
-      avgCharWidthEm: () => (avg && avg > 0 ? avg / upm : measuredAverageWidth(ctx, css)),
-    };
-  }
+ *  xAvgCharWidth. Those tables are not observable from Canvas, so the face
+ *  Canvas actually selects on this host is measured: its font box, and the
+ *  OS/2 weighted average width (core measured-face.ts). */
+function faceMetrics(ctx: AnyCtx, css: (px: number) => string): FaceMetrics | null {
   ctx.font = css(PROBE_EM);
   const probe = ctx.measureText('Hg');
   const ascent = probe.fontBoundingBoxAscent;
@@ -371,15 +349,8 @@ function faceMetrics(ctx: AnyCtx, font: WmfFont, css: (px: number) => string, we
   return {
     ascentEm: ascent / PROBE_EM,
     descentEm: descent / PROBE_EM,
-    avgCharWidthEm: () => measuredAverageWidth(ctx, css),
+    avgCharWidthEm: () => measureWeightedAverageCharWidth(ctx, css(PROBE_EM), PROBE_EM) ?? 0,
   };
-}
-
-function measuredAverageWidth(ctx: AnyCtx, css: (px: number) => string): number {
-  ctx.font = css(PROBE_EM);
-  let total = 0;
-  for (const [char, weight] of AVG_WIDTH_WEIGHTS) total += ctx.measureText(char).width * weight;
-  return total / 1000 / PROBE_EM;
 }
 
 const ZWJ = '\u200d';
@@ -573,7 +544,7 @@ export function drawWmfText(
   const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
-  const metrics = faceMetrics(ctx, font, css(authored), weight);
+  const metrics = faceMetrics(ctx, css(authored));
   if (!metrics) return { problem: 'font metrics unavailable' };
   // Font height maps through the logical y scale (MS-WMF 2.2.1.2 Height).
   const emLogical = font.height < 0 ? -font.height : font.height / (metrics.ascentEm + metrics.descentEm);
@@ -581,7 +552,9 @@ export function drawWmfText(
   if (!(emPx > 0 && Number.isFinite(emPx))) return { problem: 'degenerate font size' };
   const ascentPx = metrics.ascentEm * emPx;
   const descentPx = metrics.descentEm * emPx;
-  const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (metrics.avgCharWidthEm() * emPx);
+  const averageEm = font.width === 0 ? 1 : metrics.avgCharWidthEm();
+  if (!(averageEm > 0)) return { problem: 'font metrics unavailable' };
+  const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (averageEm * emPx);
   if (!(hScale > 0 && Number.isFinite(hScale))) return { problem: 'degenerate font width' };
   const fontFor = (unit: TextUnit) =>
     css(unit.face === 'symbol' ? symbol : authored)(emPx);
@@ -752,9 +725,6 @@ export function drawWmfText(
   const x0 = shift * total;
   const y0 = shift * totalRise;
   const baseline = vertical === TA_BASELINE ? 0 : vertical === TA_BOTTOM ? -descentPx : ascentPx;
-  const decoration = (font.underline || font.strikeout)
-    ? referenceFontDecoration(font.face, weight, font.italic ? 'italic' : 'normal')
-    : null;
 
   let opaqued = false;
   ctx.save();
@@ -814,10 +784,10 @@ export function drawWmfText(
     }
     if (font.underline || font.strikeout) {
       ctx.fillStyle = s.textColor;
-      const thickness = decoration ? decoration.underlineThicknessEm * emPx : Math.max(1, emPx * DECORATION_LINE_WIDTH_EM);
-      const strike = decoration ? decoration.strikeThicknessEm * emPx : thickness;
-      const underlineTop = decoration ? decoration.underlineTopEm * emPx : Math.max(2, thickness);
-      const strikeTop = decoration ? decoration.strikeTopEm * emPx : -STRIKE_RISE_EM * emPx - strike / 2;
+      const thickness = Math.max(1, emPx * DECORATION_LINE_WIDTH_EM);
+      const strike = thickness;
+      const underlineTop = Math.max(2, thickness);
+      const strikeTop = -STRIKE_RISE_EM * emPx - strike / 2;
       // One rule per baseline height: adjacent cells sharing a rise merge.
       const visual = order.map((index) => groups[index]);
       let start = 0;

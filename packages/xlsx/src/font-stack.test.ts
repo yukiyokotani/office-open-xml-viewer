@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { cssTailFor, fontStackFor } from './renderer.js';
-import { xlsxOfficeFontRequests, xlsxWorksheetOfficeFontRequests } from './font-requests.js';
-import type { ParsedWorkbook, Worksheet } from './types.js';
+import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
+import type { Worksheet } from './types.js';
 
 /** The generic keyword of a CSS family list (script fallbacks follow it). */
 const keyword = (stack: string) => stack.split(', ').find((part) => /^(sans-serif|serif|monospace)$/u.test(part));
@@ -24,60 +24,26 @@ const HANGUL = { charset: 129 } as const;
 const GB2312 = { charset: 134 } as const;
 const BIG5 = { charset: 136 } as const;
 
-describe('XLSX exact Office face requests', () => {
-  it('retains the catalogued face tuples used in styled fonts and rich text', () => {
-    const workbook = { styles: { fonts: [
-      { name: null, bold: false, italic: false },
-      { name: 'Arial', bold: true, italic: false },
-      { name: 'Calibri', bold: true, italic: true },
-    ] }, sharedStrings: [{ runs: [
-      { text: 'x', font: { name: 'Calibri', bold: false, italic: true } },
-    ] }] } as unknown as ParsedWorkbook;
-    // An unnamed font requests nothing; every named face the metrics
-    // catalogue records is requested by its own name.
-    expect(xlsxOfficeFontRequests(workbook)).toEqual([
-      { family: 'Arial', weight: 700, style: 'normal' },
-      { family: 'Calibri', weight: 700, style: 'italic' },
-      { family: 'Calibri', weight: 400, style: 'italic' },
-    ]);
-  });
-
-  it('finds a styled inline run only after its worksheet is pulled', () => {
-    const worksheet = { rows: [{ cells: [
-      { value: { type: 'text', text: 'x', runs: [
-        { text: 'x', font: { name: 'Calibri', bold: true, italic: false } },
-        { text: 'y', font: { name: 'Arial', bold: false, italic: true } },
-      ] } },
-    ] }], shapeGroups: [{ shapes: [{ text: { paragraphs: [{ runs: [
+describe('XLSX shape-line face probes', () => {
+  it('collects each sole shape-run face once, only after its worksheet is pulled', () => {
+    const worksheet = { rows: [], shapeGroups: [{ shapes: [{ text: { paragraphs: [{ runs: [
       { type: 'text', text: 'z', fontFace: 'Calibri', bold: false, italic: true },
+      { type: 'text', text: 'w', fontFace: 'calibri ', bold: true, italic: false },
+      { type: 'text', text: 'v', fontFace: 'Arial', fontFaceEa: 'Meiryo', bold: false, italic: false },
+      { type: 'text', text: 'u', bold: false, italic: false },
     ] }] } }] }] } as unknown as Worksheet;
-    expect(xlsxWorksheetOfficeFontRequests(worksheet)).toEqual([
-      { family: 'Calibri', weight: 700, style: 'normal' },
-      { family: 'Arial', weight: 400, style: 'italic' },
-      { family: 'Calibri', weight: 400, style: 'italic' },
-    ]);
+    // A run routing East Asian text to another face, and a run naming no
+    // face, own no line box of their own (shape-office-line.ts).
+    expect(xlsxWorksheetShapeLineFamilies(worksheet)).toEqual(['Calibri']);
   });
 });
 
 describe('fontStackFor — default Latin chain (regression)', () => {
   it('uses a loaded same-family regular face after its authored full name', () => {
-    expect(fontStackFor('Lato Regular', undefined, '', undefined, LOADED,
-      undefined, 'Lato').startsWith('"Lato Regular", "Lato", "Noto Sans"')).toBe(true);
+    expect(fontStackFor('Lato Regular', undefined, '', LOADED, 'Lato').startsWith('"Lato Regular", "Lato", "Noto Sans"')).toBe(true);
     expect(fontStackFor('Lato Regular').startsWith('"Lato Regular", "Noto Sans"')).toBe(true);
   });
 
-  it('uses a retained tuple alias only for the requested Calibri face', () => {
-    const route = {
-      requestedFamily: 'Calibri' as const, family: '__pinned_regular',
-      source: 'local' as const, resourceIdentity: 'office-local:calibri:test',
-      weight: 400 as const, style: 'normal' as const,
-      metric: { family: '__pinned_regular' },
-    };
-    expect(fontStackFor('Calibri', undefined, 'text', route).startsWith('"__pinned_regular"')).toBe(true);
-    // An unnamed cell font names no face, so no face's route applies.
-    expect(fontStackFor(null, undefined, 'text', route)).not.toContain('__pinned_regular');
-    expect(fontStackFor('Arial', undefined, 'text', route)).not.toContain('__pinned_regular');
-  });
   it('names no face for an unnamed cell font and substitutes nothing by default', () => {
     const stack = fontStackFor(null);
     expect(stack.startsWith('"Noto Sans"')).toBe(true);
@@ -104,24 +70,24 @@ describe('fontStackFor — default Latin chain (regression)', () => {
     expect(fontStackFor('Calibri').startsWith('"Calibri", "Noto Sans"')).toBe(true);
     expect(fontStackFor('Calibri')).not.toContain('"Carlito"');
     const cambria = (subs?: typeof LOADED) =>
-      fontStackFor('Cambria', undefined, 'text', undefined, subs, undefined, undefined, ROMAN);
+      fontStackFor('Cambria', undefined, 'text', subs, undefined, ROMAN);
     expect(cambria().startsWith('"Cambria", "Noto Serif"')).toBe(true);
     expect(cambria()).not.toContain('"Caladea"');
-    expect(fontStackFor('Calibri', undefined, 'text', undefined, LOADED))
+    expect(fontStackFor('Calibri', undefined, 'text', LOADED))
       .toBe(`"Calibri", "Carlito", ${cssTailFor(null)}`);
     expect(cambria(LOADED)).toBe(`"Cambria", "Caladea", ${cssTailFor('x', undefined, undefined, '', ROMAN)}`);
-    expect(fontStackFor(null, undefined, 'text', undefined, LOADED)).not.toContain('"Carlito"');
+    expect(fontStackFor(null, undefined, 'text', LOADED)).not.toContain('"Carlito"');
     // Every authored family takes its own loaded substitute, keyed per family.
-    expect(fontStackFor('Franklin Gothic Book', undefined, 'text', undefined, LOADED))
+    expect(fontStackFor('Franklin Gothic Book', undefined, 'text', LOADED))
       .toBe(`"Franklin Gothic Book", "Libre Franklin", ${cssTailFor(null)}`);
-    expect(fontStackFor('Calibri Light', undefined, 'text', undefined, LOADED)).not.toContain('"Carlito"');
-    expect(fontStackFor('Cambria Math', undefined, 'text', undefined, LOADED)).not.toContain('"Caladea"');
-    expect(fontStackFor('Arial', undefined, 'text', undefined, LOADED)).not.toContain('"Carlito"');
+    expect(fontStackFor('Calibri Light', undefined, 'text', LOADED)).not.toContain('"Carlito"');
+    expect(fontStackFor('Cambria Math', undefined, 'text', LOADED)).not.toContain('"Caladea"');
+    expect(fontStackFor('Arial', undefined, 'text', LOADED)).not.toContain('"Carlito"');
   });
 
   it('inserts a script-scoped substitute only for text of its script', () => {
-    expect(fontStackFor('Sakkal Majalla', undefined, 'Latin', undefined, LOADED)).not.toContain('"Noto Naskh Arabic", Arial');
-    expect(fontStackFor('Sakkal Majalla', undefined, 'مرحبا', undefined, LOADED)
+    expect(fontStackFor('Sakkal Majalla', undefined, 'Latin', LOADED)).not.toContain('"Noto Naskh Arabic", Arial');
+    expect(fontStackFor('Sakkal Majalla', undefined, 'مرحبا', LOADED)
       .startsWith('"Sakkal Majalla", "Noto Naskh Arabic", ')).toBe(true);
   });
 
@@ -130,19 +96,19 @@ describe('fontStackFor — default Latin chain (regression)', () => {
     const sans = fontStackFor('Arial', undefined, 'العربية');
     expect(sans).toContain('"Noto Sans Arabic"');
     expect(sans).not.toContain('"Noto Naskh Arabic"');
-    const serif = fontStackFor('Cambria', undefined, 'العربية', undefined, undefined, undefined, undefined, ROMAN);
+    const serif = fontStackFor('Cambria', undefined, 'العربية', undefined, undefined, ROMAN);
     expect(serif).toContain('"Noto Naskh Arabic"');
     expect(keyword(serif)).toBe('serif');
     // Arabic text reaches the Arabic Notos before the keyword; Latin text in
     // the same face keeps every script fallback after it, so a host's Arabic
     // face never draws or sizes Latin text (docx-034 regression).
     expect(serif.indexOf('"Noto Naskh Arabic"')).toBeLessThan(serif.indexOf(', serif'));
-    const latin = fontStackFor('Cambria', 'jp', 'Latin', undefined, undefined, undefined, undefined, ROMAN);
+    const latin = fontStackFor('Cambria', 'jp', 'Latin', undefined, undefined, ROMAN);
     expect(latin.startsWith('"Cambria", "Noto Serif", serif')).toBe(true);
-    const han = fontStackFor('Cambria', 'jp', 'A一', undefined, undefined, undefined, undefined, ROMAN);
+    const han = fontStackFor('Cambria', 'jp', 'A一', undefined, undefined, ROMAN);
     expect(han.indexOf('"Noto Serif JP"')).toBeLessThan(han.indexOf(', serif'));
     for (const text of ['Aあ', 'A한']) {
-      const kana = fontStackFor('Cambria', 'jp', text, undefined, undefined, undefined, undefined, ROMAN);
+      const kana = fontStackFor('Cambria', 'jp', text, undefined, undefined, ROMAN);
       expect(kana.indexOf('"Noto Serif JP"'), text).toBeLessThan(kana.indexOf(', serif'));
     }
   });
@@ -151,12 +117,12 @@ describe('fontStackFor — default Latin chain (regression)', () => {
 describe('fontStackFor — CJK language-specific Noto ordering', () => {
   it('orders the CJK chain from the recorded charset and leads with a loaded distribution name', () => {
     const jis = (subs?: typeof LOADED) =>
-      fontStackFor(' Noto Sans CJK JP ', undefined, '', undefined, subs, undefined, undefined, JIS);
+      fontStackFor(' Noto Sans CJK JP ', undefined, '', subs, undefined, JIS);
     expect(jis().startsWith('"Noto Sans CJK JP", "Noto Sans JP", ')).toBe(true);
     expect(jis(LOADED)).toBe(jis());
     expect(jis().match(/"Noto Sans JP"/g)).toHaveLength(1);
     // A loaded naming substitution follows the authored face even without data.
-    expect(fontStackFor(' Noto Sans CJK JP ', undefined, '', undefined, LOADED)
+    expect(fontStackFor(' Noto Sans CJK JP ', undefined, '', LOADED)
       .startsWith('"Noto Sans CJK JP", "Noto Sans JP", ')).toBe(true);
     // No data: the face name chooses no CJK chain.
     expect(fontStackFor('Noto Sans CJK JP')).not.toContain('"Noto Sans JP"');
@@ -219,7 +185,7 @@ describe('cssTailFor / fontStackFor — Latin serif & mono (bug fix)', () => {
   });
 
   it('fontStackFor leads with the named serif face then a generic serif tail', () => {
-    const stack = fontStackFor('Century', undefined, '', undefined, undefined, undefined, undefined, ROMAN);
+    const stack = fontStackFor('Century', undefined, '', undefined, undefined, ROMAN);
     expect(stack).toBe(`"Century", ${cssTailFor('Century', undefined, undefined, '', ROMAN)}`);
     expect(stack.startsWith('"Century", "Noto Serif"')).toBe(true);
   });
@@ -234,11 +200,11 @@ describe('cssTailFor / fontStackFor — Latin serif & mono (bug fix)', () => {
   });
 
   it('adds the text\'s script fallbacks before a bare monospace keyword without malformed lists', () => {
-    const stack = fontStackFor('Consolas', 'sc', '漢', undefined, undefined, undefined, undefined, MODERN);
+    const stack = fontStackFor('Consolas', 'sc', '漢', undefined, undefined, MODERN);
     expect(stack).toBe('"Consolas", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", monospace');
-    const arabic = fontStackFor('Consolas', undefined, 'مرحبا', undefined, undefined, undefined, undefined, MODERN);
+    const arabic = fontStackFor('Consolas', undefined, 'مرحبا', undefined, undefined, MODERN);
     expect(arabic).toMatch(/^"Consolas", "Noto Sans Arabic".*, monospace$/u);
-    expect(fontStackFor('Consolas', 'sc', 'x', undefined, undefined, undefined, undefined, MODERN)).toBe('"Consolas", monospace');
+    expect(fontStackFor('Consolas', 'sc', 'x', undefined, undefined, MODERN)).toBe('"Consolas", monospace');
     for (const value of [stack, arabic]) {
       expect(value).not.toMatch(/,\s*,|^,|,$/u);
       expect(value.split(', ').filter((token) => !token.startsWith('"'))).toEqual(['monospace']);
@@ -268,7 +234,7 @@ it('uses per-workbook fallback only for Han while preserving authored regions', 
     const sc = fontStackFor(family, 'sc', '漢');
     expect(sc).not.toContain('"Carlito"');
     if (family !== 'Arial') {
-      const optedIn = fontStackFor(family, 'sc', '漢', undefined, LOADED);
+      const optedIn = fontStackFor(family, 'sc', '漢', LOADED);
       expect(optedIn.indexOf('"Carlito"')).toBeLessThan(optedIn.indexOf('"Noto Sans SC"'));
     }
     expect(sc.indexOf('"Noto Sans SC"')).toBeLessThan(sc.indexOf('"Noto Sans JP"'));
@@ -276,7 +242,7 @@ it('uses per-workbook fallback only for Han while preserving authored regions', 
     expect(tc.indexOf('"Noto Sans TC"')).toBeLessThan(tc.indexOf('"Noto Sans SC"'));
     expect(fontStackFor(family, 'sc', '→')).not.toContain('Noto Sans SC');
   }
-  const jp = fontStackFor('Meiryo', 'sc', '→', undefined, undefined, undefined, undefined, JIS);
+  const jp = fontStackFor('Meiryo', 'sc', '→', undefined, undefined, JIS);
   expect(jp.indexOf('"Noto Sans JP"')).toBeGreaterThan(-1);
   expect(jp.indexOf('"Noto Sans JP"')).toBeLessThan(jp.indexOf('"Noto Sans SC"'));
 });

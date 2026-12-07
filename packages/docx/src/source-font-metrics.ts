@@ -1,5 +1,4 @@
 import {
-  findReferenceFontMetrics,
   type LocalFontNormalLine,
   type OpenTypeLineMetrics,
   type ResolvedFontMetric,
@@ -26,9 +25,8 @@ export function appFontResourceIdentity(family: string): string {
 }
 
 /** Word's automatic single line for one face's own tables: the projection a
- * document-embedded face gets (embedded-fonts.ts) and the one the catalog
- * applies to an installed face with the same tables
- * (reference-font-line-metrics.ts). Undefined when the tables cannot support
+ * document-embedded face gets (embedded-fonts.ts). Undefined when the tables
+ * cannot support
  * it (no declared OS/2 code-page class, or a Far East face without usWin). */
 export function wordResourceLineMetric(openType: OpenTypeLineMetrics): {
   lineHeightRatio: number; designAscentRatio: number; designDescentRatio: number;
@@ -54,20 +52,16 @@ export const frozenRanges = (ranges: readonly Range[]) =>
 
 export const displayFamily = (family: string) => family.trim().replace(/^(['"])(.*)\1$/, '$2');
 
-/** The measured line of one tuple as resource geometry (the projection of
- * host-font-line-metrics.ts: leading above the baseline, Canvas descent
- * below), sized only where the measured face is proven to draw. A CSS normal
- * line shows neither the OS/2 code pages nor usWin, so the face's Far East
- * class is unknown and the metric carries no class. Keep the existing
- * decline for unrestricted Far East or unknown profiles. Format-specific
- * evidence describes the pinned font's tables and does not identify the
- * resource that a source or application registered under the same name. */
+/** The measured line of one tuple as resource geometry (leading above the
+ * baseline, Canvas descent below), sized only where the measured face is
+ * proven to draw. A CSS normal line shows neither the OS/2 code pages nor
+ * usWin, so the metric carries no class: the authored face's class from the
+ * document applies at selection (line-breaker/font-metrics.ts
+ * measuredMetricForAuthoredClass), as for a native route's line. */
 export function measuredMetric(
-  served: string,
   line: LocalFontNormalLine | null | undefined, ownership: ServedFaceLine,
 ): Omit<ResolvedFontMetric, 'family' | 'weight' | 'style' | 'sourceIdentity'> | undefined {
   if (!line) return undefined;
-  if (findReferenceFontMetrics(served).some((profile) => profile.farEastCodePage !== false)) return undefined;
   const ascent = line.ascentRatio + line.lineGapRatio;
   const descent = line.descentRatio;
   if (!(Number.isFinite(ascent) && Number.isFinite(descent) && ascent >= 0 && descent >= 0 && ascent + descent > 0)) return undefined;
@@ -112,8 +106,7 @@ export interface DocxSourceFonts {
  *   at the variable instance CSS selects for the tuple (`wght` = the weight
  *   clamped to the face's weight descriptor, `ital` = 1 for an italic face,
  *   other axes at their defaults), limited to declared unicode-range ∩ cmap.
- *   The projection is wordOpenTypeAutoLineRatios with the inputs the
- *   installed-face catalogue (reference-font-line-metrics.ts) and embedded
+ *   The projection is wordOpenTypeAutoLineRatios with the inputs embedded
  *   faces (embedded-fonts.ts) pass: hhea, usWin and the parsed code-page
  *   class. OS/2 USE_TYPO_METRICS and the typo values are an input of none of
  *   these paths.
@@ -155,7 +148,7 @@ export function sourceFontLineMetrics(
       ? [...fontSet].find((candidate) => fontFamilyKey(displayFamily(candidate.family)) === key) : undefined;
     const declared = parseUnicodeRange(face?.unicodeRange) ?? [[0, 0x10ffff] as const];
     for (const { weight, style } of WML_TUPLES) {
-      const measured = measuredMetric(family, ownership.lines[tupleKey(weight, style)], ownership);
+      const measured = measuredMetric(ownership.lines[tupleKey(weight, style)], ownership);
       if (!measured) continue;
       metrics[`${identity}\u0000${weight}\u0000${style}`] = Object.freeze({
         family, weight, style, sourceIdentity: identity, synthesized: false, ...measured, unicodeRanges: frozenRanges(declared),

@@ -34,14 +34,16 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
       requestedFamily: family, resolvedFamily: `${family} Loaded`, source: 'local',
-      resourceIdentity: `office-local:${family}`, weight: 400, style: 'normal',
-      coverageProbeFamily: `${family} Zero`,
+      resourceIdentity: `local:${family}`, weight: 400, style: 'normal',
     }))),
     measurer: {
       fingerprint: `closing-pair:${variant}`,
-      // Named families draw all text: run languages reach Canvas.
-      ...(variant === 'admitting' ? { namedFamiliesDraw: () => true } : {}),
-      ...(variant === 'missing-proof' ? {} : { ownsGlyphs: () => { proofs?.push('ownership'); return true; }, sameGlyphRaster: () => { proofs?.push('raster'); return true; } }),
+      // The pair face's named families draw all text (the closing-pair
+      // proof); `admitting` also lets run languages reach Canvas.
+      // A face no host has is never drawn by its name.
+      ...(variant === 'missing-proof' ? {} : { namedFamiliesDraw: (r: { fontRoute: { familyList: string } }) => {
+        proofs?.push('draw'); return !r.fontRoute.familyList.includes('Unavailable Face');
+      } }),
       measure(r) {
         measured?.push(r.text);
         let advancePt = [...r.text].reduce((sum, c) => sum + r.fontSizePt
@@ -302,7 +304,8 @@ describe('first-owner closing-pair allocation', () => {
     const measured: string[] = [], proofs: string[] = [], text = service('fixed', measured, proofs);
     const segments = buildSegments([run('。」', { fontFamilyEastAsia: 'Unavailable Face' })],
       { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never });
-    expect(measured).toEqual([]); expect(proofs).toEqual([]);
+    // Only the drawing proof of the planned route runs.
+    expect(measured).toEqual([]); expect(proofs).toEqual(['draw']);
     expect(segments.reduce((sum, seg) => sum + ('text' in seg ? segAdvanceWidth(seg, seg.text.length * 12, undefined, 1) : 0), 0)).toBe(24);
   });
 
