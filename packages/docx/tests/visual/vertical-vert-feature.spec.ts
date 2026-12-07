@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
+// The element font-feature-settings route these acceptance layers compare
+// against applies only in Chromium (HTML canvas text preparation leaves the
+// element's other font properties at their initial values; Firefox follows
+// it). The library-face alias case at the end runs in Chromium and Firefox.
+const ELEMENT_ROUTE_ONLY = 'the element font-feature-settings route applies only in Chromium';
+
 interface InkSignature {
   minX: number;
   maxX: number;
@@ -158,7 +164,8 @@ async function compareRendererWithFontVert(
   }, { family, repertoire });
 }
 
-test('layer A: the document font keeps Word-adjudicated vertical relationships', async ({ page }) => {
+test('layer A: the document font keeps Word-adjudicated vertical relationships', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', ELEMENT_ROUTE_ONLY);
   await page.goto('/tests/visual/vertical-vert-feature.html');
   const result = await page.evaluate(async () => {
     const family = 'Yu Mincho';
@@ -408,7 +415,8 @@ test('layer A: the document font keeps Word-adjudicated vertical relationships',
   }
 });
 
-test('negative vertical pitch changes cell advance without shifting punctuation across the column', async ({ page }) => {
+test('negative vertical pitch changes cell advance without shifting punctuation across the column', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', ELEMENT_ROUTE_ONLY);
   await page.goto('/tests/visual/vertical-vert-feature.html');
   const result = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -534,7 +542,8 @@ test('negative vertical pitch changes cell advance without shifting punctuation 
 
 const VERT_REPERTOIRE = 'ー〜～、。「」（）：；！';
 for (const family of ['Yu Mincho', 'Hiragino Mincho ProN']) {
-  test(`layer A/B: ${family} reachable glyphs reproduce the font own vert design`, async ({ page }) => {
+  test(`layer A/B: ${family} reachable glyphs reproduce the font own vert design`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', ELEMENT_ROUTE_ONLY);
     const comparisons = await compareRendererWithFontVert(page, family, VERT_REPERTOIRE);
     test.skip(comparisons === null, `${family} is required for this host layer`);
     if (comparisons === null) return;
@@ -566,7 +575,8 @@ for (const family of ['Yu Mincho', 'Hiragino Mincho ProN']) {
   });
 }
 
-test('public detached and Offscreen rendering reproduce layout-proven vert glyphs', async ({ page }) => {
+test('public detached and Offscreen rendering reproduce layout-proven vert glyphs', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', ELEMENT_ROUTE_ONLY);
   await page.goto('/tests/visual/vertical-vert-feature.html');
   const result = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -918,4 +928,90 @@ test('feature acquisition restores a detached caller canvas after failure', asyn
     cssRestored: true,
     featureRestored: '"kern"',
   });
+});
+
+test('library faces select vert through a FontFace alias without changing advances', async ({ page, browserName }) => {
+  await page.goto('/tests/visual/vertical-vert-feature.html');
+  const result = await page.evaluate(async () => {
+    const {
+      drawVerticalRun,
+      prepareVertFeatureAliases,
+      registerEmbeddedFonts,
+      unregisterEmbeddedFonts,
+      verticalVertGlyphReachable,
+    } = await import('/src/test-support/vert-feature-aliases.test-support.ts');
+    // One unicode-range subset of a public CJK face with vert alternates for
+    // 「」（） (U+300C-300D, U+FF08-FF09), registered as a document's embedded
+    // font would be.
+    const response = await fetch('/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-117-400-normal.woff2');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const family = 'Vert Alias Probe';
+    const held = await registerEmbeddedFonts([{ family, bytes, odttf: false, weight: 'normal', style: 'normal' }]);
+    if (held.length !== 1) throw new Error('probe face did not register');
+
+    const size = 240;
+    const fontPx = 160;
+    const canvas = document.querySelector('#subject') as HTMLCanvasElement;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('2D context unavailable');
+    ctx.font = `${fontPx}px "${family}"`;
+    const repertoire = '「」（）';
+    const draw = (): number[] => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = '#000';
+      ctx.translate(size / 2, 10);
+      ctx.rotate(Math.PI / 2);
+      drawVerticalRun(ctx, repertoire, 0, 0, fontPx, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const rgba = ctx.getImageData(0, 0, size, size).data;
+      return Array.from({ length: size * size }, (_, i) => rgba[i * 4 + 3]!);
+    };
+    const reachable = () => [...repertoire].map((ch) => verticalVertGlyphReachable(ctx, ch.codePointAt(0)!));
+    const advances = (font: string) => {
+      ctx.font = font;
+      const widths = [...repertoire].map((ch) => ctx.measureText(ch).width);
+      ctx.font = `${fontPx}px "${family}"`;
+      return widths;
+    };
+
+    const reachableBefore = reachable();
+    const before = draw();
+    const aliases = await prepareVertFeatureAliases(document.fonts);
+    const aliasFamilies = [...document.fonts].map((face) => face.family).filter((name) => name.includes('ooxml-vert-feature'));
+    const reachableAfter = reachable();
+    const after = draw();
+    const fontAfter = ctx.font;
+    const plainAdvances = advances(`${fontPx}px "${family}"`);
+    const aliasAdvances = advances(`${fontPx}px ${aliasFamilies[0] ? JSON.stringify(aliasFamilies[0]) : 'serif'}`);
+    aliases.release();
+    const aliasesLeft = [...document.fonts].filter((face) => face.family.includes('ooxml-vert-feature')).length;
+    unregisterEmbeddedFonts(held);
+    let changed = 0;
+    for (let i = 0; i < before.length; i += 1) if (before[i] !== after[i]) changed += 1;
+    return {
+      reachableBefore, reachableAfter, changed, fontAfter,
+      aliasFamilies: aliasFamilies.length, plainAdvances, aliasAdvances, aliasesLeft,
+    };
+  });
+
+  expect(result.aliasFamilies).toBe(1);
+  // The draw restores the caller's shorthand exactly.
+  expect(result.fontAfter).toBe('160px "Vert Alias Probe"');
+  // vert changes glyphs, never advances.
+  expect(result.aliasAdvances).toEqual(result.plainAdvances);
+  expect(result.reachableAfter).toEqual([true, true, true, true]);
+  if (browserName === 'chromium') {
+    // The element route already selected these glyphs: the alias selects the
+    // same glyph from the same data, so the paint is pixel-identical.
+    expect(result.reachableBefore).toEqual([true, true, true, true]);
+    expect(result.changed).toBe(0);
+  } else {
+    // Firefox ignores the element route; the alias is what selects vert.
+    expect(result.reachableBefore).toEqual([false, false, false, false]);
+    expect(result.changed).toBeGreaterThan(0);
+  }
+  expect(result.aliasesLeft).toBe(0);
 });

@@ -12,6 +12,8 @@ import {
   activeFontSet,
   probeFontFamilyPresence,
   releaseFontFaces,
+  prepareVertFeatureAliases,
+  type VertFeatureAliases,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -497,6 +499,8 @@ export class DocxDocument {
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
   /** Native route sentinels (native-route-line-metrics.ts), main mode. */
   private _nativeRouteFaces: FontFace[] = [];
+  /** `vert` aliases of the library faces (main mode, vertical layout only). */
+  private _vertFeatureAliases: VertFeatureAliases | null = null;
   private _nativeRouteFacesReleased = false;
   /** This document's font-source session (`LoadOptions.fonts`) in
    *  `document.fonts` (main mode only — in worker mode the worker owns its own
@@ -820,6 +824,20 @@ export class DocxDocument {
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
+        // Vertical layout selects OpenType `vert` glyphs. The library's own
+        // faces (embedded, font sources) carry it through a FontFace alias
+        // with the featureSettings descriptor, which Firefox applies as well
+        // as Chromium; every other face keeps the element route
+        // (core fonts/vert-feature-aliases.ts). Registered before layout so
+        // the vertical glyph probe and paint see the same faces.
+        if (doc._source.requiresDomVerticalGlyphLayout) {
+          const aliases = await prepareVertFeatureAliases(activeFontSet());
+          if (signal?.aborted || doc._nativeRouteFacesReleased) {
+            aliases.release();
+            throw new PaginationAbortError();
+          }
+          doc._vertFeatureAliases = aliases;
+        }
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
           servedFaceLines,
@@ -1621,6 +1639,8 @@ export class DocxDocument {
       this._embeddedFontFaces = [];
     }
     this._nativeRouteFacesReleased = true;
+    this._vertFeatureAliases?.release();
+    this._vertFeatureAliases = null;
     if (this._nativeRouteFaces?.length > 0) {
       releaseFontFaces(this._nativeRouteFaces);
       this._nativeRouteFaces = [];

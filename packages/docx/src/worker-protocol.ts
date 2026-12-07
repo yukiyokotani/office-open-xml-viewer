@@ -204,7 +204,8 @@ export type RenderWorkerResponse =
       showTrackedChanges?: boolean;
     }
   | { type: 'layoutViewSelected'; id: number; meta: DocumentLayoutMeta }
-  // OffscreenCanvas cannot select/probe the OpenType `vert` feature. A render
+  // OffscreenCanvas cannot select/probe the OpenType `vert` feature of faces
+  // the library did not register (vertical-render-capability.ts). A render
   // worker that parses vertical East-Asian content opens a bounded model stream
   // so the proxy can continue through main-thread rendering instead of silently
   // painting horizontal glyph forms or receiving one monolithic JSON value.

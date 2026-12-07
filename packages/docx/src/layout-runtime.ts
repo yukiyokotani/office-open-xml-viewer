@@ -152,8 +152,9 @@ export function createLayoutServices(
 ): LayoutServices {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
-  // OpenType `vert` is selected through the canvas element's CSS feature state,
-  // and an OffscreenCanvas cannot prove or paint that feature route. Workers
+  // OpenType `vert` of faces the library did not register (installed, generic,
+  // fallback) is selected only through the canvas element's CSS feature state,
+  // which an OffscreenCanvas lacks (vertical-render-capability.ts). Workers
   // have no `document`, so they retain the deterministic Offscreen fallback.
   const canvasContext = options.measureContext ?? (() => {
     if (typeof document !== 'undefined') {

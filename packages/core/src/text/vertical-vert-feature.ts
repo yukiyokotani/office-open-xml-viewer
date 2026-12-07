@@ -1,4 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '../internal/canvas-language.js';
+import { vertFeatureFont } from '../fonts/vert-feature-aliases.js';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -41,6 +42,12 @@ function canvasElementFor(ctx: Ctx2D): HTMLCanvasElement | null {
     && candidate instanceof HTMLCanvasElement
   ) return candidate;
   return null;
+}
+
+/** The FontFaceSet the canvas's text resolves against (its document's). */
+function canvasFontSet(canvas: HTMLCanvasElement): FontFaceSet | null {
+  const doc = canvas.ownerDocument ?? (typeof document === 'undefined' ? null : document);
+  return doc?.fonts ?? null;
 }
 
 function replaceFontSize(font: string, replacement: string): string {
@@ -234,10 +241,11 @@ function rasterizeProbe(
   ctx: CanvasRenderingContext2D,
   cp: number,
   featureSettings: string,
+  font: string,
 ): RasterSnapshot | null {
   const canvas = ctx.canvas;
   canvas.style.fontFeatureSettings = featureSettings;
-  ctx.font = ctx.font;
+  ctx.font = font;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const text = String.fromCodePoint(cp);
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -295,13 +303,17 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
   const doc = target.ownerDocument ?? document;
   const state = probeState(doc);
   const sourceFeature = sourceFeatureSettings(target);
+  // The feature-on draw also selects the library faces' `vert` aliases
+  // (fonts/vert-feature-aliases.ts), so the key names the aliased shorthand:
+  // the same font with or without usable aliases is a different probe.
+  const vertFont = vertFeatureFont(ctx.font, doc.fonts);
   // `lang` is the Canvas language the caller draws this text in (HTML canvas
   // text styles): it selects forms (locl) the probe must judge too. It is
   // passed, never read from `ctx`, so callers without languages (XLSX, PPTX,
   // untagged DOCX) probe and key exactly as before.
   const key = lang === undefined
-    ? `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`
-    : `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
+    ? `${state.epoch}:${replaceFontSize(vertFont, '<size>')}:${sourceFeature}:${cp}`
+    : `${state.epoch}:${replaceFontSize(vertFont, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
   const cache = lang === undefined ? state.cache : (state.languageCache ??= new Map());
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
@@ -317,15 +329,17 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
     const previousLang = lang === undefined ? undefined : selectCanvasLanguage(probe, lang);
     try {
       probe.font = replaceFontSize(ctx.font, `${PROBE_FONT_PX}px`);
+      const fontOff = probe.font;
+      const fontOn = replaceFontSize(vertFont, `${PROBE_FONT_PX}px`);
       probe.fillStyle = '#000';
       probe.textAlign = 'center';
       probe.textBaseline = 'middle';
       const vertOff = composeVertFeature(sourceFeature, false);
       const vertOn = composeVertFeature(sourceFeature, true);
-      const offFirst = rasterizeProbe(probe, cp, vertOff);
-      const offSecond = rasterizeProbe(probe, cp, vertOff);
-      const onFirst = rasterizeProbe(probe, cp, vertOn);
-      const onSecond = rasterizeProbe(probe, cp, vertOn);
+      const offFirst = rasterizeProbe(probe, cp, vertOff, fontOff);
+      const offSecond = rasterizeProbe(probe, cp, vertOff, fontOff);
+      const onFirst = rasterizeProbe(probe, cp, vertOn, fontOn);
+      const onSecond = rasterizeProbe(probe, cp, vertOn, fontOn);
       supported =
         offFirst !== null &&
         offSecond !== null &&
@@ -337,7 +351,7 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
     } finally {
       state.canvas.style.fontFeatureSettings = previousFeature;
       if (previousLang !== undefined) restoreCanvasLanguage(probe, previousLang);
-      probe.font = probe.font;
+      probe.font = replaceFontSize(ctx.font, `${PROBE_FONT_PX}px`);
       probe.clearRect(0, 0, state.canvas.width, state.canvas.height);
       if (!wasAttached) state.canvas.remove();
     }
@@ -352,7 +366,16 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string
   return supported;
 }
 
-/** Compose `vert` onto the element features, refont, draw, then restore exactly. */
+/**
+ * Compose `vert` onto the element features, select the library faces' `vert`
+ * aliases (fonts/vert-feature-aliases.ts), draw, then restore exactly.
+ *
+ * Both routes apply together. The element route reaches every face but only
+ * in Chromium; the alias route reaches only faces the library registered but
+ * is standard (Chromium 140+, Firefox). Where both apply they select the same
+ * glyph from the same font data. WebKit applies neither, so it keeps the
+ * fallbacks the probe ({@link verticalVertGlyphReachable}) selects.
+ */
 export function withVertFeature<T>(ctx: Ctx2D, draw: () => T): T {
   const canvas = ctx.canvas as HTMLCanvasElement;
   if (!canvas?.style) return draw();
@@ -360,13 +383,14 @@ export function withVertFeature<T>(ctx: Ctx2D, draw: () => T): T {
   const applyFeature = () => {
     const style = canvas.style;
     const previous = style.fontFeatureSettings;
+    const previousFont = ctx.font;
     style.fontFeatureSettings = composeVertFeature(sourceFeatureSettings(canvas));
-    ctx.font = ctx.font;
+    ctx.font = vertFeatureFont(previousFont, canvasFontSet(canvas));
     try {
       return draw();
     } finally {
       style.fontFeatureSettings = previous;
-      ctx.font = ctx.font;
+      ctx.font = previousFont;
     }
   };
   return withVertFeatureCanvasScope(ctx, applyFeature);

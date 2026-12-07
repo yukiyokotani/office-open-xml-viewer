@@ -26,6 +26,7 @@
  * measures/paints text).
  */
 import { activeFontSet, retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
+import { createLibraryFontFace } from './vert-feature-aliases.js';
 import { HARD_MAX_EMBEDDED_FONT_BYTES } from '../worker/resource-policy.generated.js';
 
 /** Shared admission check for work that must inspect an embedded font before
@@ -190,7 +191,9 @@ export async function registerEmbeddedFonts(
           data.byteOffset,
           data.byteOffset + data.byteLength,
         ) as ArrayBuffer;
-        const created = new FontFace(face.family, buf, {
+        // createLibraryFontFace keeps `buf` for a `vert` alias
+        // (vert-feature-aliases.ts): one copy of the face's bytes while it lives.
+        const created = createLibraryFontFace(face.family, buf, {
           weight: face.weight,
           style: face.style,
         });
