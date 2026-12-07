@@ -4359,6 +4359,12 @@ function openConcreteBodyLayoutSession(
     commitUprightBlocks: (registration) => commitBodyUprightBlocks(sessionDependencies, registration),
     uprightOccupiedBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.occupiedBlockEndPt ?? Number.NEGATIVE_INFINITY,
     uprightExclusionBlockEndPt: () => sessionDependencies.state.uprightBlockIndex?.exclusionBlockEndPt ?? Number.NEGATIVE_INFINITY,
+    uprightExclusionsAhead: (blockFromPt, inlineStartPt, inlineEndPt) => {
+      const index = sessionDependencies.state.uprightBlockIndex;
+      if (!index || !(index.exclusionBlockEndPt > blockFromPt)) return [];
+      return uprightBlockExclusionsAhead(index, blockFromPt, inlineStartPt, inlineEndPt)
+        .map((entry) => entry.exclusion.bounds);
+    },
     endnoteFlowsAroundUprightBlocks: (id) => !documentHoldsAnchoredItems(source)
       && endnoteSeparatorsFlowAroundUprightBlocks(source)
       && noteFlowsAroundUprightBlocks(bodyStoryRoot(source, { story: 'endnote', storyInstance: id, path: [] })),

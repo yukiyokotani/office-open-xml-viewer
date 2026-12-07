@@ -513,6 +513,11 @@ export interface BodyLayoutSession {
   /** The far block edge of the current page's upright text exclusions
    * (UprightBlockPageIndex.exclusionBlockEndPt): past it no text meets them. */
   uprightExclusionBlockEndPt?(): number;
+  /** `word-vertical-section-upright-footnote-band`: the current page's
+   * upright text exclusions whose far block edge lies past `blockFromPt` and
+   * whose inline extent touches [`inlineStartPt`, `inlineEndPt`]
+   * (uprightBlockExclusionsAhead), as section-logical rectangles. */
+  uprightExclusionsAhead?(blockFromPt: number, inlineStartPt: number, inlineEndPt: number): readonly LayoutRect[];
   /** `word-vertical-section-upright-block-table`: whether endnote `id` is
    * text that wraps around the page's upright blocks
    * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): plain text with text
