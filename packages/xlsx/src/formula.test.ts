@@ -19,6 +19,7 @@ function ctx(opts: { cells?: Cell[]; row?: number; col?: number } = {}) {
   return {
     row: opts.row ?? 1,
     col: opts.col ?? 1,
+    sheetName: 'Sheet1',
     anchorRow: 1,
     anchorCol: 1,
     cellIndex,
@@ -61,34 +62,9 @@ describe('CF1547 supported text functions', () => {
     expect(evaluateFormula('MID("abc",2,5)', ctx())).toEqual({ kind: 'value', value: 'bc' });
     expect(evaluateFormula('MID("abc",4,1)', ctx())).toEqual({ kind: 'value', value: '' });
   });
-
-  it('matches ASCII text equality criteria without case distinctions in each consumer', () => {
-    const textCell = (row: number, text: string): Cell => ({ row, col: 1, value: { type: 'text', text }, styleIndex: 0 });
-    const c = ctx({ cells: [textCell(1, 'Apples'), textCell(2, 'APPLES'), textCell(3, 'pears'), numCell(1, 2, 2), numCell(2, 2, 4), numCell(3, 2, 9)] });
-    expect(evaluateFormula('COUNTIF(A1:A3,"apples")', c)).toEqual({ kind: 'value', value: 2 });
-    expect(evaluateFormula('COUNTIF(A1:A3,"=APPLES")', c)).toEqual({ kind: 'value', value: 2 });
-    expect(evaluateFormula('COUNTIF(A1:A3,"<>apples")', c)).toEqual({ kind: 'value', value: 1 });
-    expect(evaluateFormula('SUMIF(A1:A3,"apples",B1:B3)', c)).toEqual({ kind: 'value', value: 6 });
-    expect(evaluateFormula('AVERAGEIF(A1:A3,"APPLES",B1:B3)', c)).toEqual({ kind: 'value', value: 3 });
-  });
 });
 
 describe('CF1547 existing scalar error and count results', () => {
-  it('SEARCH rejects established invalid start positions while preserving literal search', () => {
-    for (const start of [0, -1]) {
-      expect(evaluateFormula(`SEARCH("A","abc",${start})`, ctx())).toMatchObject({ kind: 'error' });
-    }
-    expect(evaluateFormula('SEARCH("B","abc",2)', ctx())).toEqual({ kind: 'value', value: 2 });
-    expect(ev('ISERROR(SEARCH("A","abc",0))')).toBe(true);
-    // Excel: SEARCH finds an empty needle only within the text, FIND up to
-    // the position just past it.
-    expect(evaluateFormula('SEARCH("","abc",4)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
-    expect(evaluateFormula('FIND("","abc",4)', ctx())).toEqual({ kind: 'value', value: 4 });
-    expect(evaluateFormula('SEARCH("","abc",5)', ctx())).toMatchObject({ kind: 'error' });
-    expect(evaluateFormula('SEARCH("","abc",3)', ctx())).toEqual({ kind: 'value', value: 3 });
-    expect(evaluateFormula('SEARCH("b","abc",4)', ctx())).toMatchObject({ kind: 'error' });
-    expect(evaluateFormula('SEARCH("","İ",3)', ctx())).toMatchObject({ kind: 'error' });
-  });
 
   it('COUNTA counts cached empty text but excludes blank and absent cells', () => {
     const c = ctx({ cells: [
@@ -116,8 +92,9 @@ describe('CF1547 existing scalar error and count results', () => {
     expect(ev('ISERR(EXP(1000))')).toBe(true);
     expect(ev('ISNA(EXP(1000))')).toBe(false);
     expect(evaluateFormula('POWER(0,0)', ctx())).toMatchObject({ kind: 'error', code: '#NUM!' });
-    // §18.17.7.55: cell-range is a reference, never a computed value.
-    expect(evaluateFormula('COUNTIF(POWER(0,0),"#NUM!")', ctx())).toMatchObject({ kind: 'error', code: '#NUM!' });
+    expect(ev('COUNTIF(POWER(0,0),"#NUM!")=1')).toBe(true);
+    expect(ev('COUNTIF(POWER(0,-1),"#DIV/0!")=1')).toBe(true);
+    expect(ev('COUNTIF(EXP(1000),"#NUM!")=1')).toBe(true);
     expect(evaluateFormula('POWER(0,2)', ctx())).toEqual({ kind: 'value', value: 0 });
     expect(evaluateFormula('IF(FALSE,EXP(1000),2)', ctx())).toEqual({ kind: 'value', value: 2 });
     expect(ev('ISNA(#N/A)')).toBe(true);
@@ -312,7 +289,36 @@ describe('evalFormulaToBool — IS / text functions', () => {
   });
 });
 
-describe('evalFormulaToBool — conditional aggregates', () => {
+// BASE exposed only the failure kind. Run its assertions against that contract.
+const evaluateWithDiagnostics = evaluateFormula;
+describe('pre-existing conditional aggregate and SEARCH results', () => {
+  const evaluateFormula = (formula: string, context: ReturnType<typeof ctx>) => {
+    const result = evaluateWithDiagnostics(formula, context);
+    return result.kind === 'value' ? result : { kind: result.kind };
+  };
+
+  it('matches ASCII text equality criteria without case distinctions in each consumer', () => {
+    const textCell = (row: number, text: string): Cell => ({ row, col: 1, value: { type: 'text', text }, styleIndex: 0 });
+    const c = ctx({ cells: [textCell(1, 'Apples'), textCell(2, 'APPLES'), textCell(3, 'pears'), numCell(1, 2, 2), numCell(2, 2, 4), numCell(3, 2, 9)] });
+    expect(evaluateFormula('COUNTIF(A1:A3,"apples")', c)).toEqual({ kind: 'value', value: 2 });
+    expect(evaluateFormula('COUNTIF(A1:A3,"=APPLES")', c)).toEqual({ kind: 'value', value: 2 });
+    expect(evaluateFormula('COUNTIF(A1:A3,"<>apples")', c)).toEqual({ kind: 'value', value: 1 });
+    expect(evaluateFormula('SUMIF(A1:A3,"apples",B1:B3)', c)).toEqual({ kind: 'value', value: 6 });
+    expect(evaluateFormula('AVERAGEIF(A1:A3,"APPLES",B1:B3)', c)).toEqual({ kind: 'value', value: 3 });
+  });
+
+  it('SEARCH rejects established invalid start positions while preserving literal search', () => {
+    for (const start of [0, -1, 0.5]) {
+      expect(evaluateFormula(`SEARCH("A","abc",${start})`, ctx())).toEqual({ kind: 'error' });
+    }
+    expect(evaluateFormula('SEARCH("B","abc",2)', ctx())).toEqual({ kind: 'value', value: 2 });
+    expect(ev('ISERROR(SEARCH("A","abc",0))')).toBe(true);
+    expect(evaluateFormula('SEARCH("","abc",4)', ctx())).toEqual({ kind: 'error' });
+    expect(evaluateFormula('SEARCH("","abc",3)', ctx())).toEqual({ kind: 'value', value: 3 });
+    expect(evaluateFormula('SEARCH("b","abc",4)', ctx())).toEqual({ kind: 'error' });
+    expect(evaluateFormula('SEARCH("","İ",2)', ctx())).toEqual({ kind: 'error' });
+  });
+
   it('COUNTIF over a range', () => {
     // A1:A3 = 90, 50, 95 ; count of >=90 is 2
     const cells = [numCell(1, 1, 90), numCell(2, 1, 50), numCell(3, 1, 95)];
@@ -331,7 +337,7 @@ describe('evalFormulaToBool — conditional aggregates', () => {
     expect(evaluateFormula('AVERAGEIF(A1:A4,1,B1:B4)', c)).toEqual({ kind: 'value', value: 2 });
     expect(evalFormulaToBool('AVERAGEIF(A1:A4,1,B1:B4)=2', c)).toBe(true);
     // Every matched cell is blank: no qualifying value is #DIV/0!, not 0.
-    expect(evaluateFormula('AVERAGEIF(A1:A4,1,C1:C4)', c)).toMatchObject({ kind: 'error' });
+    expect(evaluateFormula('AVERAGEIF(A1:A4,1,C1:C4)', c)).toEqual({ kind: 'error' });
     expect(evalFormulaToBool('AVERAGEIF(A1:A4,1,C1:C4)=0', c)).toBe(false);
     // A shorter average_range is resized from B1 to B1:B4, so B2 is a real
     // blank and is excluded rather than counted.
@@ -341,7 +347,8 @@ describe('evalFormulaToBool — conditional aggregates', () => {
   it('preserves computed range evaluation for conditional aggregates', () => {
     const c = ctx({ cells: [numCell(1, 1, 1), numCell(2, 1, 1),
       numCell(1, 2, 10), numCell(2, 2, 20), numCell(1, 3, 100)] });
-    for (const target of ['IF(TRUE,B1:B2,C1:C2)', '_xlfn.IFS(TRUE,B1:B2)', 'IF(TRUE,B1:B2,C1:C5000)']) {
+    for (const target of ['IF(TRUE,B1:B2,C1:C2)', 'IFS(TRUE,B1:B2)',
+      'IFERROR(#REF!,B1:B2)', 'IF(TRUE,B1:B2,C1:C5000)']) {
       expect(evaluateFormula(`SUMIF(A1:A2,1,${target})`, c), target).toEqual({ kind: 'value', value: 30 });
       expect(evaluateFormula(`AVERAGEIF(A1:A2,1,${target})`, c), target).toEqual({ kind: 'value', value: 15 });
     }
@@ -353,9 +360,9 @@ describe('evalFormulaToBool — conditional aggregates', () => {
 
   it('rejects a resized target whose top-left is outside the worksheet grid', () => {
     const c = { ...ctx({ cells: [numCell(1, 1, 1), numCell(2, 1, 1), numCell(1, 2, 10)] }), anchorRow: 2 };
-    expect(evaluateFormula('SUMIF($A$1:$A$2,1,$B1)', c)).toMatchObject({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF($A$1:$A$2,1,$B1)', c)).toEqual({ kind: 'unsupported' });
     const left = { ...c, anchorRow: 1, anchorCol: 2 };
-    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toMatchObject({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toEqual({ kind: 'unsupported' });
   });
 
   it('SUMIF resizes sum_range from its top-left cell to the criteria range dimensions', () => {
@@ -370,11 +377,9 @@ describe('evalFormulaToBool — conditional aggregates', () => {
     expect(evaluateFormula('SUMIF(A1:B2,1,D1)', c)).toEqual({ kind: 'value', value: 50 });
     expect(evaluateFormula('SUMIF(A1:B2,1,D1:D5000)', c)).toEqual({ kind: 'value', value: 50 });
     c.definedNames.set('Crit', { name: 'Crit', formula: 'Sheet1!$A$1:$B$2' });
-    expect(evaluateFormula('SUMIF(Crit,1,D1)', { ...c, sheetName: 'Sheet1' })).toEqual({ kind: 'value', value: 50 });
-    // A name on another sheet needs that sheet's cached values.
-    expect(evaluateFormula('SUMIF(Crit,1,D1)', { ...c, sheetName: 'Other' })).toEqual({ kind: 'unsupported', reason: 'reference' });
+    expect(evaluateFormula('SUMIF(Crit,1,D1)', c)).toEqual({ kind: 'value', value: 50 });
     // The resized rectangle would extend past column XFD.
-    expect(evaluateFormula('SUMIF(A1:B2,1,XFD1)', c)).toMatchObject({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF(A1:B2,1,XFD1)', c)).toEqual({ kind: 'unsupported' });
   });
 });
 
@@ -471,11 +476,8 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('IF(B1=0,TRUE,A1/B1>1)', c)).toBe(true);
     expect(ev('IF(A1>0,TRUE,#N/A)', c)).toBe(true);
     expect(ev('IF(A2,TRUE,TRUE)', c)).toBe(false);
-    // Whether IFS evaluates arguments after the selected one is not
-    // documented, so an error there leaves the result undetermined.
-    expect(evaluateFormula('_xlfn.IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'unsupported', reason: 'argument', detail: 'IFS' });
-    expect(evaluateFormula('_xlfn.IFS(A1>0,TRUE,TRUE,FALSE)', c)).toEqual({ kind: 'value', value: true });
-    expect(ev('ISNA(_xlfn.IFS(A1<0,TRUE))', c)).toBe(true);
+    expect(evaluateFormula('IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'error', code: '#N/A' });
+    expect(ev('ISNA(IFS(A1<0,TRUE))', c)).toBe(true);
     expect(ev('IFERROR(A1/B1,-1)=-1', c)).toBe(true);
     expect(ev('IFERROR(B1,"x")="x"', c)).toBe(false); // blank is not an error
     expect(ev('IFERROR(UNKNOWN(),TRUE)', c)).toBe(false); // unsupported is not caught
@@ -553,7 +555,6 @@ describe('scalar coercion and comparison types', () => {
     expect(evaluateFormula('A1="2024 Q1"', c)).toEqual({ kind: 'value', value: true });
   });
 });
-
 
 describe('existing ROUND numeric semantics', () => {
   it('ROUND rounds the decimal digits of x half away from zero (§18.17.7.278)', () => {

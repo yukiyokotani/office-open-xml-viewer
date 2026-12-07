@@ -19,7 +19,6 @@ import {
   type CanvasViewerRenderMode,
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import {
-  hasPreparedAutoRowHeights,
   HEADER_W,
   HEADER_H,
   invalidateAutoRowHeights,
@@ -543,6 +542,9 @@ class XlsxViewerEngine implements ZoomableViewer {
    */
   private initialAnchorWorkbook: XlsxWorkbook | null = null;
   private readonly initialAnchorReferences = new Map<number, InitialAnchorSizeReference | null>();
+  /** Whether the displayed projection's automatic row heights were measured
+   * on this thread, so the worker must not derive them again. */
+  private currentAutoRowHeightsPrepared = false;
   private opts: XlsxViewerOptions;
   private readonly _mountKind: XlsxViewerMount['kind'];
   /** Whether this mount delegates viewport movement to a native scroll host. */
@@ -1130,6 +1132,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     // #1713: reference captured by THIS request; installed only after the
     // generation check below, released if the request fails or is stale.
     let pendingReference: InitialAnchorSizeReference | null | undefined;
+    let heightsPrepared = false;
     try {
       if (!await this.ensureHostFonts(workbook)) return;
       if (!this.isCurrentSheetRequest(generation, workbook)) return;
@@ -1195,6 +1198,7 @@ class XlsxViewerEngine implements ZoomableViewer {
           const measureCtx = measureCanvas.getContext('2d');
           if (measureCtx) {
             prepareRowHeights.call(workbook, view, measureCtx);
+            heightsPrepared = true;
           }
         }
         // A superseded request must not write the current workbook's store.
@@ -1303,6 +1307,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (pendingReference !== undefined) {
       this.installInitialAnchorReference(workbook, index, pendingReference);
     }
+    this.currentAutoRowHeightsPrepared = heightsPrepared;
 
     this.releaseCurrentWorksheet?.();
     this.releaseCurrentWorksheet = releaseNewWorksheet ?? null;
@@ -1359,6 +1364,7 @@ class XlsxViewerEngine implements ZoomableViewer {
         const measureCtx = this.hostDocument.createElement('canvas').getContext('2d');
         if (measureCtx) {
           workbook[prepareXlsxViewerRowHeights](finalized, measureCtx);
+          this.currentAutoRowHeightsPrepared = true;
         }
         this.viewEdits.syncAutomaticRowOverrides(index, finalized);
         this.currentSourceComments = completed.comments ?? [];
@@ -2615,7 +2621,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       ? {
           id: this.projectionId,
           revision: this.viewEdits.sizeRevision(this.currentSheet),
-          autoRowHeightsPrepared: hasPreparedAutoRowHeights(ws),
+          autoRowHeightsPrepared: this.currentAutoRowHeightsPrepared,
           ...(initialAnchorSizes ? { initialAnchorSizes } : {}),
         }
       : undefined;

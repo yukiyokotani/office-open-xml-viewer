@@ -22,10 +22,12 @@ This file records only XLSX-specific facts.
   text).
 - Conditional-formatting formulas (`expression`, etc.) are evaluated by
   `src/formula.ts` over cached values. Its function and coercion domain is
-  closed: every supported function follows Excel completely, and anything
-  else returns a typed `unsupported` result instead of a guessed value (the
-  rule then neither formats nor stops lower rules). `TODAY()` / `NOW()`
-  read the clock when the rule is evaluated. Wider coverage is tracked in
+  closed: every Stage 1 function follows Excel completely, and anything else
+  returns a typed `unsupported` result instead of a guessed value (the rule
+  then neither formats nor stops lower rules). SEARCH, IFS, COUNTIF, SUMIF
+  and AVERAGEIF keep the earlier evaluator's case, wildcard and coercion
+  behavior until Stage 2. `TODAY()` / `NOW()` read the clock when the rule
+  is evaluated. Wider coverage is tracked in
   #1547.
 
 ## Directory Layout (main entries)

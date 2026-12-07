@@ -7,12 +7,7 @@ import type { Cell, DefinedName } from './types.js';
 // cached value. This module evaluates the formula of a `cfRule` (ECMA-376
 // §18.3.1.10) against those values.
 //
-// Boundary. A formula is evaluated only when every construct it uses has
-// semantics that ECMA-376 §18.17, the Microsoft function documentation or the
-// CF formula restrictions of [MS-XLSB] 2.5.98.6 determine. Anything else is a
-// typed `unsupported` result with a reason; it is never approximated. The
-// renderer treats `unsupported` as "neither formats nor stops"
-// (conditional-format.ts), the same as an invalid formula.
+// Unsupported and invalid formulas neither format nor stop lower rules.
 //
 //   Grammar: constants (§18.17.2.1), every operator of §18.17.2.2 a CF formula
 //     may contain, with its precedence (unary minus, %, ^, * /, + -, &,
@@ -25,9 +20,7 @@ import type { Cell, DefinedName } from './types.js';
 //     R1C1 is a runtime-only style (§18.17.2.3.2) and never stored.
 //   Values: number, text, logical, error and the empty cell, with the
 //     coercions below. Error values propagate left to right (§18.17.2.2).
-//   Functions: FUNCTIONS below. Each follows Excel's documented semantics;
-//     an input whose Excel result no document determines is `unsupported`
-//     (see the reason codes) instead of a guessed value.
+//   Functions: see FUNCTIONS and the compatibility policy below.
 //
 // Outside Stage 1 (typed `unsupported`): references to other sheets or
 // workbooks, a multi-cell range where Excel needs a single value (CF array
@@ -121,6 +114,7 @@ type Plain = FormulaScalar;
 /** An evaluated reference: a rectangle on the formula's own sheet. */
 interface Area {
   readonly t: 'area';
+  readonly range: boolean;
   readonly r1: number;
   readonly c1: number;
   readonly r2: number;
@@ -159,9 +153,9 @@ const isArea = (v: Value): v is Area => typeof v === 'object' && v !== null && !
 // ── Public entry points ─────────────────────────────────────────────────────
 
 export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluation {
-  // One wildcard-matching budget for the whole evaluation of a cell.
-  const outer = activeMatchBudget;
-  activeMatchBudget = { steps: MAX_MATCH_STEPS };
+  // Nested evaluations each own their work budget.
+  const outer = remainingWork;
+  remainingWork = MAX_EVALUATION_WORK;
   try {
     const node = parseCached(formula, ctx.definedNames, ctx.depth);
     const value = evaluate(node, ctx);
@@ -178,7 +172,7 @@ export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluatio
     }
     throw error;
   } finally {
-    activeMatchBudget = outer;
+    remainingWork = outer;
   }
 }
 
@@ -658,6 +652,7 @@ function parseCall(p: Parser, spelling: string): Node {
   // in an IF branch that is not taken.
   if (!fn) return unsupported('function', spelling.toUpperCase());
   if (args.length < fn.min || args.length > fn.max) invalid();
+  if (name === 'IFS' && args.length % 2 !== 0) invalid();
   if (!fn.missing && args.some(a => a.t === 'missing')) unsupported('syntax', name!);
   return { t: 'call', fn, name: name!, args };
 }
@@ -671,7 +666,8 @@ function functionName(spelling: string): string | null {
     const base = up.slice(6);
     return FUTURE_FUNCTIONS.has(base) ? base : null;
   }
-  return FUTURE_FUNCTIONS.has(up) ? null : up;
+  // The pre-existing evaluator also accepts the bare IFS spelling.
+  return up !== 'IFS' && FUTURE_FUNCTIONS.has(up) ? null : up;
 }
 
 // §18.17.2.5: defined names are case-insensitive. The caller keys its map by
@@ -699,9 +695,9 @@ function lookupDefinedName(names: ReadonlyMap<string, DefinedName>, spelling: st
 
 // ── Evaluation ──────────────────────────────────────────────────────────────
 
-function evaluate(n: Node, ctx: EvalCtx): Value {
+function evaluate(n: Node, ctx: EvalCtx, preserveReference = false): Value {
   try {
-    return evaluateNode(n, ctx);
+    return evaluateNode(n, ctx, preserveReference);
   } catch (error) {
     // Excel errors are values at every expression boundary, so IFERROR and
     // the IS functions can inspect an error produced inside their argument.
@@ -710,7 +706,7 @@ function evaluate(n: Node, ctx: EvalCtx): Value {
   }
 }
 
-function evaluateNode(n: Node, ctx: EvalCtx): Value {
+function evaluateNode(n: Node, ctx: EvalCtx, preserveReference: boolean): Value {
   switch (n.t) {
     case 'lit': return n.v;
     case 'ref': return resolveRef(n, ctx);
@@ -726,9 +722,9 @@ function evaluateNode(n: Node, ctx: EvalCtx): Value {
       for (const { op, r } of n.rest) acc = binary(op, acc, evaluate(r, ctx), ctx);
       return acc;
     }
-    case 'call': return n.fn.call(n.args, ctx, n.name);
+    case 'call': return n.fn.call(n.args, ctx, n.name, preserveReference);
     case 'missing': return unsupported('syntax');
-    case 'name': return evaluate(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
+    case 'name': return evaluate(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 }, preserveReference);
   }
 }
 
@@ -752,7 +748,7 @@ function resolveRef(n: Extract<Node, { t: 'ref' }>, ctx: EvalCtx): Area {
   const a = shift(n.a, ctx);
   const b = n.b ? shift(n.b, ctx) : a;
   return {
-    t: 'area',
+    t: 'area', range: n.b !== undefined,
     r1: Math.min(a.row, b.row), c1: Math.min(a.col, b.col),
     r2: Math.max(a.row, b.row), c2: Math.max(a.col, b.col),
   };
@@ -778,13 +774,16 @@ function cellScalar(cell: Cell | undefined): Scalar {
   }
 }
 
-function areaCells(a: Area, ctx: EvalCtx): Scalar[] {
+function areaCells(a: Area, ctx: EvalCtx, unresolvedAsBlank = false): Scalar[] {
   const size = (a.r2 - a.r1 + 1) * (a.c2 - a.c1 + 1);
   if (size > MAX_RANGE_CELLS) unsupported('rangeSize');
   chargeWork(size);
   const out: Scalar[] = [];
   for (let r = a.r1; r <= a.r2; r++) {
-    for (let c = a.c1; c <= a.c2; c++) out.push(cellScalar(ctx.cellIndex.get(`${r}:${c}`)));
+    for (let c = a.c1; c <= a.c2; c++) {
+      const cell = ctx.cellIndex.get(`${r}:${c}`);
+      out.push(unresolvedAsBlank && cell?.value.type === 'shared' ? null : cellScalar(cell));
+    }
   }
   return out;
 }
@@ -1096,12 +1095,12 @@ interface FunctionDef {
   max: number;
   /** Whether an omitted argument (`IF(A1,,1)`) has specified semantics. */
   missing?: boolean;
-  call(args: Node[], ctx: EvalCtx, name: string): Value;
+  call(args: Node[], ctx: EvalCtx, name: string, preserveReference: boolean): Value;
 }
 
 // §18.17.7 truncates a fractional argument toward zero where it says so
 // (DATE, EDATE, EOMONTH, ISEVEN, ISODD, WEEKDAY); Excel also truncates the
-// positions and counts of LEFT, RIGHT, MID, FIND and SEARCH.
+// positions and counts of LEFT, RIGHT, MID and FIND.
 const integer = (n: number): number => Math.trunc(n) || 0;
 
 /** A num_digits argument: truncated (observed); |digits| of 2^31 or more
@@ -1368,127 +1367,12 @@ const WEEK_START: ReadonlyMap<number, { first: number; base: number }> = new Map
   [17, { first: 0, base: 1 }],
 ]);
 
-// ── Criteria (COUNTIF family) ───────────────────────────────────────────────
-
-type CriteriaOp = '=' | '<>' | '<' | '<=' | '>' | '>=';
-
-/** Wildcard text pattern (§18.17.7.55): `?` one character, `*` any run,
- *  `~` escapes `?`, `*` and `~`. Another character after `~` is not
- *  documented. */
-interface Pattern { parts: ({ k: 'lit'; ch: string } | { k: '?' } | { k: '*' })[]; wild: boolean }
-
-function parsePattern(s: string): Pattern {
-  const parts: Pattern['parts'] = [];
-  let wild = false;
-  const chars = Array.from(s);
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i]!;
-    if (ch === '~') {
-      const next = chars[i + 1];
-      if (next === '?' || next === '*' || next === '~') { parts.push({ k: 'lit', ch: next }); i++; continue; }
-      // Excel treats an unpaired tilde as literal, including at the end.
-      parts.push({ k: 'lit', ch: '~' });
-      continue;
-    }
-    if (ch === '?' || ch === '*') { parts.push({ k: ch }); wild = true; continue; }
-    parts.push({ k: 'lit', ch });
-  }
-  return { parts, wild };
-}
-
-/** Library resource policy: one formula evaluation (one cell) gets a bounded
- *  number of work units: range cells read, criteria text scanned and wildcard
- *  matcher steps. Exhausting it is unsupported('resource'). */
-interface MatchBudget { steps: number }
-const MAX_MATCH_STEPS = 1 << 20;
-// Library resource policy: one render or query spends at most eight cell
-// budgets in total on range reads, criteria tests, text scans and wildcard
-// backtracking. That covers a viewport of ~2000 rule cells each scanning a
-// full 4096-cell range, while an adversarial file stalls a pass for well
-// under a second (about 30 ns per unit in Node) instead of per cell.
-const MAX_PASS_STEPS = 8 * MAX_MATCH_STEPS;
-let activePassBudget: MatchBudget | null = null;
-
-/** One render or query may resume after an await. Activate its budget only
- *  during synchronous work, and share the enclosing budget in nested passes. */
-export class FormulaPass {
-  private readonly budget = activePassBudget ?? { steps: MAX_PASS_STEPS };
-
-  get exhausted(): boolean {
-    return this.budget.steps < 0;
-  }
-
-  run<Args extends unknown[], Result>(work: (...args: Args) => Result, ...args: Args): Result {
-    if (activePassBudget) return work(...args);
-    activePassBudget = this.budget;
-    try {
-      return work(...args);
-    } finally {
-      activePassBudget = null;
-    }
-  }
-}
-
-let activeMatchBudget: MatchBudget | null = null;
-const matchBudget = (): MatchBudget => activeMatchBudget ?? { steps: MAX_MATCH_STEPS };
-function chargePassWork(units: number): void {
-  if (activePassBudget && (activePassBudget.steps -= units) < 0) unsupported('resource');
-}
-
-function chargeWork(units: number, budget = matchBudget()): void {
-  chargePassWork(units);
-  budget.steps -= units;
-  if (budget.steps < 0) unsupported('resource');
-}
-
-/** Case-insensitive wildcard match of `text` from `start` (anchored at the
- *  end when `whole`). Returns the matched start index or -1. Every literal
- *  comparison must be determined; see `charsEqual`. */
-function matchPattern(p: Pattern, text: string, from: number, whole: boolean, eq: (a: string, b: string) => boolean, budget: MatchBudget): boolean {
-  const parts = p.parts;
-  // Iterative wildcard matching with backtracking to the last '*'.
-  let ti = from;
-  let pi = 0;
-  let starP = -1;
-  let starT = -1;
-  while (ti < text.length || pi < parts.length) {
-    chargeWork(1, budget);
-    if (pi < parts.length) {
-      const part = parts[pi]!;
-      if (part.k === '*') { starP = pi++; starT = ti; continue; }
-      if (part.k === '?' && ti < text.length) {
-        // Whether `?` takes a whole surrogate pair is not documented.
-        if (/[\uD800-\uDFFF]/u.test(text[ti]!)) unsupported('textComparison');
-        pi++; ti++; continue;
-      }
-      if (part.k === 'lit' && ti + part.ch.length <= text.length && eq(part.ch, text.slice(ti, ti + part.ch.length))) {
-        pi++; ti += part.ch.length; continue;
-      }
-    } else if (!whole) {
-      return true;
-    }
-    if (starP >= 0 && starT < text.length) { pi = starP + 1; ti = ++starT; continue; }
-    return false;
-  }
-  return true;
-}
-
-/** Character equality for case-insensitive matching, in two foldings: the
- *  strict one-to-one case fold and the loose width/kana/case fold. */
-const strictCharEq = (a: string, b: string): boolean => {
-  if (a === b) return true;
-  const fa = caseFold(a);
-  const fb = caseFold(b);
-  return fa !== null && fa === fb;
-};
-const looseCharEq = (a: string, b: string): boolean => a === b || looseFold(a) === looseFold(b);
-
-/** A wildcard match that both foldings agree on, or unsupported. */
-function foldedMatch(p: Pattern, text: string, whole: boolean, budget: MatchBudget, name: string): boolean {
-  chargeWork(text.length, budget);
-  const strict = matchPattern(p, text, 0, whole, strictCharEq, budget);
-  if (strict !== matchPattern(p, text, 0, whole, looseCharEq, budget)) unsupported('textComparison');
-  return strict;
+// Each cell evaluation pays for range reads and text scans.
+const MAX_EVALUATION_WORK = 1 << 20;
+let remainingWork = MAX_EVALUATION_WORK;
+function chargeWork(units: number): void {
+  remainingWork -= units;
+  if (remainingWork < 0) unsupported('resource');
 }
 
 /** Words a locale-aware number, date or time spelling may contain: month and
@@ -1518,114 +1402,6 @@ function numericLooking(s: string): boolean {
   return true;
 }
 
-/**
- * A COUNTIF/SUMIF/AVERAGEIF criterion (§18.17.7.55, 307, 20 and the
- * Microsoft COUNTIF documentation). Determined:
- * - a number matches equal number cells; a logical matches equal logicals;
- * - "TRUE" and "FALSE", case-insensitive with optional "=", match equal logicals;
- * - text with an optional comparison operator; "=x"/"x" text compares case-
- *   insensitively with wildcards; "<>x" is its complement over every cell;
- * - "" matches empty cells and empty text; "=" adds nothing beyond empty
- *   cells for a non-empty-text cell; "<>" matches non-empty cells other
- *   than empty text;
- * - a numeric operand with <, <=, >, >= compares number cells only;
- * - an error spelling ("#N/A") matches cells holding that error.
- * Not documented, hence unsupported when the case occurs: a cell holding
- * numeric-looking text against a numeric criterion, a non-equality operator with a Boolean
- * text operand, an operand that Excel might parse as a date/percent/currency,
- * an empty-cell or error criterion, empty text under "=" or "<>", and relational text
- * requiring collation outside ASCII letters and digits.
- */
-function criterion(raw: Scalar, name: string): (cell: Scalar) => boolean {
-  if (raw instanceof FormulaErrorValue) return unsupported('argument', name);
-  if (raw === null) return unsupported('argument', name);
-  if (typeof raw === 'number') return numberCriterion('=', raw, name);
-  if (typeof raw === 'boolean') {
-    return (cell) => {
-      if (typeof cell === 'string' && /^(true|false)$/iu.test(cell)) unsupported('argument', name);
-      return cell === raw;
-    };
-  }
-  chargePassWork(raw.length);
-  const m = /^(<=|>=|<>|<|>|=)?(.*)$/su.exec(raw)!;
-  const op = (m[1] ?? '=') as CriteriaOp;
-  const operand = m[2]!;
-  const explicitEq = m[1] === '=';
-  if (/^(true|false)$/iu.test(operand)) {
-    const word = operand.toLowerCase();
-    if (op !== '=' || (word !== 'true' && word !== 'false')) return unsupported('argument', name);
-    const want = word === 'true';
-    return (cell) => cell === want;
-  }
-  const errorSpelling = operand.toUpperCase();
-  if (ERROR_LITERAL.test(errorSpelling) && ERROR_LITERAL.exec(errorSpelling)![0] === errorSpelling) {
-    if (op !== '=' && op !== '<>') return unsupported('argument', name);
-    // Observed: "#n/a" matches #N/A.
-    const want = errorSpelling;
-    return (cell) => (cell instanceof FormulaErrorValue && cell.code === want) === (op === '=');
-  }
-  if (PLAIN_NUMBER.test(operand) && operand.trim() !== '') {
-    const n = plainNumber(operand);
-    return n === null ? unsupported('argument', name) : numberCriterion(op, n, name);
-  }
-  if (numericLooking(operand)) return unsupported('argument', name);
-  if (op === '=' || op === '<>') {
-    // Whether "=" and "<>" treat empty text as empty is not documented.
-    const positive = equalityCriterion(operand, explicitEq || op === '<>', name);
-    return op === '=' ? positive : complement(positive);
-  }
-  if (operand === '') return unsupported('argument', name);
-  return (cell) => {
-    if (typeof cell !== 'string') return false;
-    const order = textOrder(cell, operand);
-    switch (op) {
-      case '<': return order < 0;
-      case '<=': return order <= 0;
-      case '>': return order > 0;
-      default: return order >= 0;
-    }
-  };
-}
-
-/** "<>x" matches every cell "=x" does not, error cells included (observed
- *  for a text operand). */
-function complement(positive: (cell: Scalar) => boolean): (cell: Scalar) => boolean {
-  return (cell) => !positive(cell);
-}
-
-function equalityCriterion(operand: string, explicitEq: boolean, name: string): (cell: Scalar) => boolean {
-  if (operand === '') {
-    // "" matches empty cells and empty text; "=" and "<>" are documented
-    // for empty cells only.
-    return (cell) => {
-      if (cell === null) return true;
-      if (cell === '') return explicitEq ? unsupported('argument', name) : true;
-      return false;
-    };
-  }
-  const pattern = parsePattern(operand);
-  const budget = matchBudget();
-  return (cell) => {
-    if (typeof cell !== 'string') return false;
-    return foldedMatch(pattern, cell, true, budget, name);
-  };
-}
-
-function numberCriterion(op: CriteriaOp, n: number, name: string): (cell: Scalar) => boolean {
-  return (cell) => {
-    // Observed: COUNTIF(A1,"<>1") counts an error cell.
-    if (cell instanceof FormulaErrorValue) return op === '<>';
-    if (typeof cell === 'string') {
-      if (numericLooking(cell)) unsupported('argument', name);
-      return op === '<>';
-    }
-    if (typeof cell !== 'number') return op === '<>';
-    return numberOp(op, cell, n);
-  };
-}
-
-/** A reference argument of a criteria function (§18.17.7.55: cell-range is a
- *  reference). */
 function areaArg(args: Node[], i: number, ctx: EvalCtx, name: string): Area {
   const v = arg(args, i, ctx);
   if (v instanceof FormulaErrorValue) fail(v.code);
@@ -1639,104 +1415,164 @@ function resized(target: Area, like: Area): Area {
   const r2 = target.r1 + (like.r2 - like.r1);
   const c2 = target.c1 + (like.c2 - like.c1);
   if (r2 > MAX_ROW || c2 > MAX_COL) unsupported('reference');
-  return { t: 'area', r1: target.r1, c1: target.c1, r2, c2 };
+  return { t: 'area', range: true, r1: target.r1, c1: target.c1, r2, c2 };
 }
 
-function sameShape(a: Area, b: Area): boolean {
-  return a.r2 - a.r1 === b.r2 - b.r1 && a.c2 - a.c1 === b.c2 - b.c1;
+// These functions keep the earlier evaluator's semantics, including its case,
+// wildcard and coercion heuristics. Aligning them with Excel and bounding their
+// worst case across a render are Stage 2 of #1547.
+function directReference(n: Node): boolean {
+  return n.t === 'name' ? directReference(n.body) : n.t === 'ref';
 }
 
-/** Indexes of cells meeting every (range, criterion) pair. Microsoft
- *  COUNTIFS/SUMIFS/AVERAGEIFS documentation: every criteria range has the
- *  first one's dimensions, or the result is #VALUE!. */
-function matchingIndexes(pairs: { area: Area; crit: Scalar }[], ctx: EvalCtx, name: string): { first: Area; hits: number[] } {
-  const first = pairs[0]!.area;
-  for (const pair of pairs) if (!sameShape(pair.area, first)) fail('#VALUE!');
-  let hits: number[] | null = null;
-  for (const pair of pairs) {
-    const test = criterion(pair.crit, name);
-    const cells = areaCells(pair.area, ctx);
-    const next: number[] = [];
-    const candidates = hits ?? cells.map((_, i) => i);
-    chargeWork(candidates.length);
-    for (const i of candidates) {
-      const cell = cells[i]!;
-      // The Microsoft AVERAGEIFS documentation reads an empty criteria cell
-      // as 0, the other criteria functions' documentation does not.
-      if (name === 'AVERAGEIFS' && cell === null && test(null) !== test(0)) unsupported('argument', name);
-      if (test(cell)) next.push(i);
+function legacyCells(value: Value, ctx: EvalCtx): Scalar[] {
+  return isArea(value) ? areaCells(value, ctx, true) : [value];
+}
+
+function legacyScalar(value: Value, ctx: EvalCtx): Scalar {
+  if (!isArea(value)) return value;
+  const first = legacyCells(value, ctx)[0];
+  return value.range ? first ?? 0 : first;
+}
+
+function conditionalAggregate(args: Node[], ctx: EvalCtx, name: string): number {
+  const range = evaluate(args[0], ctx, true);
+  const source = legacyCells(range, ctx);
+  const criteria = legacyScalar(evaluate(args[1], ctx, true), ctx);
+  if (name === 'COUNTIF') return countIf(source, criteria);
+  let target: Scalar[] | null = null;
+  if (args.length > 2) {
+    const value = evaluate(args[2], ctx, true);
+    const resize = directReference(args[0]) && directReference(args[2]);
+    target = legacyCells(resize && isArea(value) && isArea(range) ? resized(value, range) : value, ctx);
+  }
+  return name === 'SUMIF' ? sumIf(source, criteria, target) : averageIf(source, criteria, target);
+}
+
+function countIf(source: Scalar[], criteria: Scalar): number {
+  const pred = makeCriteriaPredicate(criteria);
+  let n = 0;
+  for (const v of source) if (pred(v)) n++;
+  return n;
+}
+
+function sumIf(source: Scalar[], criteria: Scalar, sumRange: Scalar[] | null): number {
+  const pred = makeCriteriaPredicate(criteria);
+  const target = sumRange ?? source;
+  let sum = 0;
+  for (let i = 0; i < source.length; i++) {
+    if (pred(source[i])) {
+      const t = target[i];
+      if (typeof t === 'number') sum += t;
     }
-    hits = next;
   }
-  return { first, hits: hits ?? [] };
+  return sum;
 }
 
-/** Sum and count of the numeric target cells at `hits`. A matched error is
- *  the result; matched empty cells are ignored, and so are matched text and
- *  logical cells for SUMIF (Microsoft SUMIF documentation). The averaging
- *  functions ignore matched text. */
-function targetNumbers(target: Area, hits: number[], ctx: EvalCtx, name: string): { total: number; count: number } {
-  const cells = areaCells(target, ctx);
-  let total = 0;
+// Microsoft AVERAGEIF documentation: an empty average_range cell is excluded,
+// so a matched blank (null) is not in the denominator while a matched 0 is,
+// and no remaining matched cell is #DIV/0!.
+// https://support.microsoft.com/en-us/excel/functions/averageif-function
+// A direct-reference average_range is resized to `source`'s dimensions;
+// computed expressions retain prior index pairing.
+// Unresolved, kept as before without Excel evidence: an index past a shorter
+// computed target is counted instead of treated as a blank. A matched text,
+// boolean or error target adds nothing to the SUMIF-style numerator but counts.
+function averageIf(source: Scalar[], criteria: Scalar, averageRange: Scalar[] | null): number {
+  const pred = makeCriteriaPredicate(criteria);
+  const target = averageRange ?? source;
+  let sum = 0;
   let count = 0;
-  for (const i of hits) {
-    const v = cells[i];
-    if (v instanceof FormulaErrorValue) fail(v.code);
-    if (typeof v === 'number') { total += v; count++; }
-    // Excel observations disagree with §18.17.7.308 for SUMIFS logicals.
-    // Logical targets in average ranges are likewise unsettled.
-    else if (name !== 'SUMIF' && typeof v === 'boolean') unsupported('argument', name);
+  for (let i = 0; i < source.length; i++) {
+    if (pred(source[i])) {
+      const t = target[i];
+      if (t === null) continue;
+      if (typeof t === 'number') sum += t;
+      count++;
+    }
   }
-  return { total: numericResult(total), count };
+  return count === 0 ? fail('#DIV/0!') : sum / count;
 }
 
-function criteriaPairs(args: Node[], from: number, ctx: EvalCtx, name: string): { area: Area; crit: Scalar }[] {
-  const pairs: { area: Area; crit: Scalar }[] = [];
-  for (let i = from; i < args.length; i += 2) {
-    pairs.push({ area: areaArg(args, i, ctx, name), crit: scalarOrError(arg(args, i + 1, ctx), ctx) });
+/** Build a predicate matching Excel's COUNTIF/SUMIF criteria syntax:
+ *  a bare value (exact match) or a string like ">5", "<>foo", "=100". */
+function makeCriteriaPredicate(raw: Scalar): (v: Scalar) => boolean {
+  // An error-valued criterion is not modeled.
+  if (raw instanceof FormulaErrorValue) unsupported('argument');
+  if (typeof raw !== 'string') {
+    const rn = typeof raw === 'number' ? raw : null;
+    return (v) => {
+      if (rn !== null && typeof v === 'number') return v === rn;
+      return v === raw;
+    };
   }
-  return pairs;
+  chargeWork(raw.length);
+  const m = raw.match(/^(<=|>=|<>|<|>|=)(.*)$/);
+  const op = m ? m[1] : '=';
+  const rhsStr = m ? m[2] : raw;
+  const rhsNum = rhsStr.trim() === '' ? NaN : parseFloat(rhsStr);
+  const rhsIsNum = !isNaN(rhsNum) && /^-?\d+(\.\d+)?$/.test(rhsStr.trim());
+  const foldedText = asciiFold(rhsStr);
+  return (v) => {
+    if (rhsIsNum && typeof v === 'number') {
+      switch (op) {
+        case '<':  return v <  rhsNum;
+        case '>':  return v >  rhsNum;
+        case '<=': return v <= rhsNum;
+        case '>=': return v >= rhsNum;
+        case '<>': return v !== rhsNum;
+        default:   return v === rhsNum;
+      }
+    }
+    // Microsoft COUNTIF documents case-insensitive text criteria. Correct its
+    // ASCII equality domain. SUMIF/AVERAGEIF inherit this shared predicate as
+    // library policy; their wiring tests are not separate Excel authority.
+    // Non-ASCII case folding and relational collation remain unresolved.
+    if (typeof v === 'string' && (op === '=' || op === '<>')) {
+      chargeWork(v.length);
+      const equal = asciiFold(v) === foldedText;
+      return op === '=' ? equal : !equal;
+    }
+    const sv = v == null ? '' : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE')
+      : v instanceof FormulaErrorValue ? v.code : String(v);
+    chargeWork(Math.min(sv.length, rhsStr.length));
+    switch (op) {
+      case '<>': return sv !== rhsStr;
+      case '<':  return sv <  rhsStr;
+      case '>':  return sv >  rhsStr;
+      case '<=': return sv <= rhsStr;
+      case '>=': return sv >= rhsStr;
+      default:   return sv === rhsStr;
+    }
+  };
 }
 
-// ── Text search ─────────────────────────────────────────────────────────────
+function search(args: Node[], ctx: EvalCtx): number {
+  const values = args.map(n => legacyScalar(evaluate(n, ctx, true), ctx));
+  const operand = (s: Scalar): Plain => s instanceof FormulaErrorValue ? fail(s.code) : s;
+  const text = (s: Plain): string => typeof s === 'boolean' ? (s ? 'TRUE' : 'FALSE') : String(s ?? '');
+  const needle = text(operand(values[0]));
+  const hay = text(operand(values[1]));
+  chargeWork(needle.length + hay.length);
+  const position = operand(values[2] ?? 1);
+  if (typeof position === 'string') {
+    chargeWork(position.length);
+    if (!PLAIN_NUMBER.test(position)) fail('#VALUE!');
+  }
+  const start = Number(position);
+  if (!Number.isFinite(start)) fail(typeof position === 'string' ? '#VALUE!' : '#NUM!');
+  if (start < 1 || (hay.length > 0 && Number.isInteger(start) && start > hay.length)) fail('#VALUE!');
+  const idx = hay.toLowerCase().indexOf(needle.toLowerCase(), start - 1);
+  return idx < 0 ? fail('#VALUE!') : idx + 1;
+}
 
-/** §18.17.7.119 FIND / 285 SEARCH. An empty needle is found at start-pos;
- *  a start past the text is #VALUE!. start-pos truncates, as Excel does. */
-function findText(needle: string, hay: string, startArg: number, insensitive: boolean): number {
+function findText(needle: string, hay: string, startArg: number): number {
   const start = integer(startArg);
   if (start < 1) fail('#VALUE!');
-  if (needle === '') {
-    // Observed in Excel: FIND finds an empty needle up to length + 1,
-    // SEARCH only within the text.
-    if (start <= hay.length + (insensitive ? 0 : 1)) return start;
-    fail('#VALUE!');
-  }
+  if (needle === '' && start <= hay.length + 1) return start;
   if (start > hay.length) fail('#VALUE!');
-  if (!insensitive) {
-    const idx = hay.indexOf(needle, start - 1);
-    return idx < 0 ? fail('#VALUE!') : idx + 1;
-  }
-  chargePassWork(needle.length);
-  const pattern = parsePattern(needle);
-  if (!/[~*?]/u.test(needle) && /^[\x20-\x7e]*$/u.test(needle) && /^[\x20-\x7e]*$/u.test(hay)) {
-    // ASCII literal: case-insensitive equality is ASCII case folding.
-    chargeWork(hay.length);
-    const idx = hay.toLowerCase().indexOf(needle.toLowerCase(), start - 1);
-    return idx < 0 ? fail('#VALUE!') : idx + 1;
-  }
-  const budget = matchBudget();
-  // A pattern that starts with `*` matches from start-pos if it matches from
-  // any later position, so start-pos is the only candidate.
-  const last = pattern.parts[0]?.k === '*' ? start : hay.length;
-  const at = (eq: (a: string, b: string) => boolean): number => {
-    for (let i = start - 1; i < last; i++) {
-      if (matchPattern(pattern, hay, i, false, eq, budget)) return i;
-    }
-    return -1;
-  };
-  const strict = at(strictCharEq);
-  if (strict !== at(looseCharEq)) unsupported('textComparison');
-  return strict < 0 ? fail('#VALUE!') : strict + 1;
+  const idx = hay.indexOf(needle, start - 1);
+  return idx < 0 ? fail('#VALUE!') : idx + 1;
 }
 
 /** UPPER/LOWER for characters with a one-to-one case mapping; a mapping that
@@ -1753,13 +1589,13 @@ function changeCase(s: string, upper: boolean): string {
 /** Functions Excel stores with the `_xlfn.` prefix. */
 const FUTURE_FUNCTIONS: ReadonlySet<string> = new Set(['IFNA', 'IFS', 'CONCAT']);
 
-const ifFunction: FunctionDef = fn(2, 3, (args, ctx) => {
+const ifFunction: FunctionDef = fn(2, 3, (args, ctx, _name, preserveReference) => {
   // §18.17.7.147: only the selected branch is evaluated; an omitted value is
   // 0, and an absent value-if-false is FALSE.
   const pick = toLogical(sArg(args, 0, ctx)) ? 1 : 2;
   if (pick >= args.length) return false;
   if (args[pick]!.t === 'missing') return 0;
-  return arg(args, pick, ctx);
+  return evaluate(args[pick], ctx, preserveReference);
 }, true);
 
 const isFunction = (test: (v: Scalar) => boolean): FunctionDef =>
@@ -1773,12 +1609,15 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
   ['NOT', fn(1, 1, (args, ctx) => !toLogical(sArg(args, 0, ctx)))],
   ['TRUE', fn(0, 0, () => true)],
   ['FALSE', fn(0, 0, () => false)],
-  ['IFERROR', fn(2, 2, (args, ctx) => {
+  ['IFERROR', fn(2, 2, (args, ctx, _name, preserveReference) => {
     // §18.17.7.148 says an empty-cell argument is an empty string, but Excel
     // passes the empty value on (observed: ISBLANK(IFERROR(A1,2)) is TRUE and
     // SUM(IFERROR(A1,0),3) is 3 for an empty A1).
-    const v = scalarOrError(arg(args, 0, ctx), ctx);
-    return v instanceof FormulaErrorValue ? scalarOrError(arg(args, 1, ctx), ctx) : v;
+    const input = evaluate(args[0], ctx, preserveReference);
+    const v = preserveReference ? legacyScalar(input, ctx) : scalarOrError(input, ctx);
+    if (!(v instanceof FormulaErrorValue)) return v;
+    const fallback = evaluate(args[1], ctx, preserveReference);
+    return preserveReference ? fallback : scalarOrError(fallback, ctx);
   })],
   ['IFNA', fn(2, 2, (args, ctx) => {
     // Microsoft IFNA documentation: as IFERROR, for #N/A only.
@@ -1786,27 +1625,26 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     return v instanceof FormulaErrorValue && v.code === '#N/A' ? scalarOrError(arg(args, 1, ctx), ctx) : v;
   })],
   ['IFS', fn(2, 254, (args, ctx) => {
-    if (args.length % 2 !== 0) invalid();
-    // Microsoft IFS documentation does not say whether arguments after the
-    // first TRUE condition are evaluated. The result is determined when no
-    // other argument holds an error (evaluating them cannot change it).
-    let result: Value | undefined;
-    let errorElsewhere = false;
-    for (let i = 0; i < args.length; i += 2) {
-      if (result !== undefined) {
-        for (const j of [i, i + 1]) {
-          if (scalarOrError(arg(args, j, ctx), ctx) instanceof FormulaErrorValue) errorElsewhere = true;
-        }
-        continue;
-      }
-      if (toLogical(sArg(args, i, ctx))) {
-        result = arg(args, i + 1, ctx);
-      } else if (scalarOrError(arg(args, i + 1, ctx), ctx) instanceof FormulaErrorValue) {
-        errorElsewhere = true;
+    const values = args.map(n => {
+      const value = evaluate(n, ctx, true);
+      const cells = legacyCells(value, ctx);
+      return { value, cells };
+    });
+    for (const { cells } of values) {
+      for (const cell of cells) if (cell instanceof FormulaErrorValue) fail(cell.code);
+    }
+    for (let i = 0; i < values.length; i += 2) {
+      const condition = values[i].cells[0];
+      if (typeof condition === 'string') chargeWork(condition.length);
+      const matches = typeof condition === 'string'
+        ? condition.length > 0 && condition.toUpperCase() !== 'FALSE'
+        : Boolean(condition);
+      if (matches) {
+        const { value, cells } = values[i + 1];
+        return isArea(value) && value.range ? value : cells[0];
       }
     }
-    if (errorElsewhere) unsupported('argument', 'IFS');
-    return result ?? new FormulaErrorValue('#N/A');
+    return fail('#N/A');
   })],
   // ── Information ──
   ['ISBLANK', fn(1, 1, (args, ctx) => {
@@ -1866,9 +1704,8 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
   })],
   ['EXACT', fn(2, 2, (args, ctx) => tArg(args, 0, ctx) === tArg(args, 1, ctx))],
   ['FIND', fn(2, 3, (args, ctx) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
-    args.length > 2 ? nArg(args, 2, ctx) : 1, false))],
-  ['SEARCH', fn(2, 3, (args, ctx) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
-    args.length > 2 ? nArg(args, 2, ctx) : 1, true))],
+    args.length > 2 ? nArg(args, 2, ctx) : 1))],
+  ['SEARCH', fn(2, 3, search)],
   ['CONCATENATE', fn(1, 255, (args, ctx) => {
     let out = '';
     for (let i = 0; i < args.length; i++) out += tArg(args, i, ctx);
@@ -2013,40 +1850,9 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     for (const cell of areaCells(area, ctx)) if (cell === null || cell === '') count++;
     return count;
   })],
-  ['COUNTIF', fn(2, 2, (args, ctx, name) => matchingIndexes(criteriaPairs(args, 0, ctx, name), ctx, name).hits.length)],
-  ['COUNTIFS', fn(2, 254, (args, ctx, name) => {
-    if (args.length % 2 !== 0) invalid();
-    return matchingIndexes(criteriaPairs(args, 0, ctx, name), ctx, name).hits.length;
-  })],
-  ['SUMIF', fn(2, 3, (args, ctx, name) => {
-    const pairs = criteriaPairs(args.slice(0, 2), 0, ctx, name);
-    const { first, hits } = matchingIndexes(pairs, ctx, name);
-    const target = args.length > 2 ? resized(areaArg(args, 2, ctx, name), first) : first;
-    return targetNumbers(target, hits, ctx, name).total;
-  })],
-  ['AVERAGEIF', fn(2, 3, (args, ctx, name) => {
-    const pairs = criteriaPairs(args.slice(0, 2), 0, ctx, name);
-    const { first, hits } = matchingIndexes(pairs, ctx, name);
-    const target = args.length > 2 ? resized(areaArg(args, 2, ctx, name), first) : first;
-    const { total, count } = targetNumbers(target, hits, ctx, name);
-    // Microsoft AVERAGEIF documentation: no qualifying cell is #DIV/0!.
-    return count === 0 ? fail('#DIV/0!') : numericResult(total / count);
-  })],
-  ['SUMIFS', fn(3, 255, (args, ctx, name) => {
-    if (args.length % 2 !== 1) invalid();
-    const target = areaArg(args, 0, ctx, name);
-    const pairs = criteriaPairs(args, 1, ctx, name);
-    if (!sameShape(target, pairs[0]!.area)) fail('#VALUE!');
-    return targetNumbers(target, matchingIndexes(pairs, ctx, name).hits, ctx, name).total;
-  })],
-  ['AVERAGEIFS', fn(3, 255, (args, ctx, name) => {
-    if (args.length % 2 !== 1) invalid();
-    const target = areaArg(args, 0, ctx, name);
-    const pairs = criteriaPairs(args, 1, ctx, name);
-    if (!sameShape(target, pairs[0]!.area)) fail('#VALUE!');
-    const { total, count } = targetNumbers(target, matchingIndexes(pairs, ctx, name).hits, ctx, name);
-    return count === 0 ? fail('#DIV/0!') : numericResult(total / count);
-  })],
+  ['COUNTIF', fn(2, 2, conditionalAggregate)],
+  ['SUMIF', fn(2, 3, conditionalAggregate)],
+  ['AVERAGEIF', fn(2, 3, conditionalAggregate)],
   // ── Date ──
   ['TODAY', fn(0, 0, (_args, ctx) => {
     const { y, m, d } = nowParts(ctx);

@@ -1,5 +1,4 @@
 import type { FindHighlightColors, FindMatch, FindMatchesOptions } from '@silurus/ooxml-core';
-import type { FormulaPass } from '../../formula.js';
 import type { Worksheet } from '../../types.js';
 import type { XlsxWorkbook } from '../../workbook.js';
 import { acquireXlsxWorksheet, xlsxCellDisplayTexts } from '../../workbook.js';
@@ -60,21 +59,21 @@ export class FindAdapter {
     this.controller = new XlsxFindController(
       () => host.sheetCount(),
       (sheet) => host.workbook()?.sheetNames[sheet] ?? '',
-      (sheet, pass) => this.collectSheetCells(sheet, pass),
+      (sheet) => this.collectSheetCells(sheet),
     );
   }
 
   /** Every non-empty cell of a sheet with its rendered display text (the find
    *  source). Reads the parsed worksheet model directly — no render — so search
    *  covers the whole sheet, not just the on-screen viewport. */
-  private async collectSheetCells(sheet: number, pass: FormulaPass): Promise<FindCell[]> {
+  private async collectSheetCells(sheet: number): Promise<FindCell[]> {
     const wb = this.host.workbook();
     if (!wb) return [];
     const lease = await acquireXlsxWorksheet(wb, sheet);
     try {
       const ws = lease.worksheet;
       const cells: FindCell[] = [];
-      const displayTexts = pass.run(() => wb[xlsxCellDisplayTexts](ws));
+      const displayTexts = wb[xlsxCellDisplayTexts](ws);
       for (const row of ws.rows) {
         for (const cell of row.cells) {
           // The unconstrained display text under the effective number format
