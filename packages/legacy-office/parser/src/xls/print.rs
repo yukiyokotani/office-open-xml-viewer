@@ -4,8 +4,9 @@
 //!
 //! The XLSX renderer model has no page setup, print options, headers,
 //! footers or page breaks (print areas and titles are defined names), so
-//! these records are only validated: a malformed one fails closed and the
-//! remaining facts are not retained.
+//! these records are only validated: a malformed one fails closed (except for
+//! zero-span `(index, 0, 0)` page breaks, which are ignored as full-sheet
+//! breaks) and the remaining facts are not retained.
 use super::{f64_at, parse_biff_string, u16_at, unsupported, Record};
 
 #[derive(Default)]
@@ -97,17 +98,30 @@ fn breaks(data: &[u8], horizontal: bool) -> Result<(), String> {
     }
     let mut previous = None;
     for entry in data[2..].as_chunks::<6>().0 {
-        let value = (u16_at(entry, 0)?, u16_at(entry, 2)?, u16_at(entry, 4)?);
-        if value.1 >= value.2
-            || (horizontal && value.2 > 16383)
-            || (!horizontal && value.0 > 255)
-            || previous.is_some_and(|(id, end)| value.0 < id || (value.0 == id && value.1 <= end))
+        let (id, start, mut end) = (u16_at(entry, 0)?, u16_at(entry, 2)?, u16_at(entry, 4)?);
+        // Some writers store a break across the whole sheet as (index, 0, 0),
+        // against MS-XLS 2.5.160/2.5.276 (end > start). Breaks are not
+        // retained, so the zero end is ignored as spanning the sheet while
+        // ordering, overlaps and record bounds are still checked.
+        let zero_span = start == 0 && end == 0;
+        if zero_span {
+            end = if horizontal { 16383 } else { u16::MAX };
+        }
+        if start >= end
+            || (horizontal && end > 16383)
+            || (!horizontal && id > 255)
+            || previous.is_some_and(|(prev_id, prev_end)| {
+                id < prev_id || (id == prev_id && start <= prev_end)
+            })
         {
             return Err(unsupported(
                 "invalid, unsorted or overlapping BIFF page break",
             ));
         }
-        previous = Some((value.0, value.2));
+        if zero_span {
+            crate::rejection::ignored_value("invalid, unsorted or overlapping BIFF page break");
+        }
+        previous = Some((id, end));
     }
     Ok(())
 }
@@ -158,15 +172,39 @@ mod tests {
         assert!(read(&mut value, 0xa1, &setup(4)[..33]).is_err());
     }
     #[test]
-    fn admits_full_span_manual_breaks_and_rejects_overlaps() {
+    fn admits_full_span_and_zero_span_breaks_and_rejects_overlaps() {
+        use crate::rejection::{take_best_effort, BestEffort};
+
+        take_best_effort();
         let mut value = PrintSettings::default();
         read(&mut value, 0x1a, &[1, 0, 2, 0, 0, 0, 255, 255]).unwrap();
-        assert!(read(
+        assert!(take_best_effort().is_empty());
+        // Zero-span breaks (index, 0, 0) are ignored as full-sheet breaks when sorted.
+        read(
             &mut value,
             0x1b,
-            &[2, 0, 5, 0, 0, 0, 2, 0, 5, 0, 2, 0, 3, 0]
+            &[2, 0, 5, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0],
         )
-        .is_err());
+        .unwrap();
+        read(&mut value, 0x1a, &[1, 0, 2, 0, 0, 0, 0, 0]).unwrap();
+        let note = (
+            BestEffort::IgnoredValue,
+            "invalid, unsorted or overlapping BIFF page break",
+        );
+        assert_eq!(take_best_effort(), [note, note, note]);
+        // Duplicate, unsorted, same-index mixed, non-zero empty, or out-of-range vertical breaks still reject.
+        for (kind, data) in [
+            (0x1b, &[2u8, 0, 5, 0, 0, 0, 2, 0, 5, 0, 2, 0, 3, 0][..]),
+            (0x1b, &[2, 0, 5, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0][..]),
+            (0x1b, &[2, 0, 5, 0, 0, 0, 0, 0, 5, 0, 1, 0, 10, 0][..]),
+            (0x1b, &[2, 0, 10, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0][..]),
+            (0x1b, &[1, 0, 5, 0, 1, 0, 1, 0][..]),
+            (0x1a, &[2, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0][..]),
+            (0x1a, &[1, 0, 0, 1, 0, 0, 0, 0][..]),
+        ] {
+            assert!(read(&mut value, kind, data).is_err());
+        }
+        take_best_effort();
         assert!(read(&mut value, 0x1a, &[0, 1]).is_err());
     }
     #[test]
