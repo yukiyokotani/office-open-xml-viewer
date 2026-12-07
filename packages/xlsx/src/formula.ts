@@ -213,8 +213,8 @@ const NUMBER_LITERAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/u;
 // non-ASCII letters in names, so letters are Unicode letters here.
 const IDENT = /^[\p{L}_\\][\p{L}\p{N}_.\\?]*/u;
 const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})$/u;
-const COLUMN_RANGE = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})(?![\p{L}\p{N}_.(])/u;
-const ROW_RANGE = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})(?![\p{L}\p{N}_.(:])/u;
+const COLUMN_RANGE = /^(\$?)([A-Za-z]{1,3})[ \t\r\n]*:[ \t\r\n]*(\$?)([A-Za-z]{1,3})(?![\p{L}\p{N}_.(])/u;
+const ROW_RANGE = /^(\$?)(\d{1,7})[ \t\r\n]*:[ \t\r\n]*(\$?)(\d{1,7})(?![\p{L}\p{N}_.(:])/u;
 const CELL_AT = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\p{L}\p{N}_.(])/u;
 
 function columnNumber(letters: string): number {
@@ -265,11 +265,13 @@ function readReference(s: string, i: number): { a: CellRef; b?: CellRef; end: nu
   if (!first) return null;
   const a = parseCell(first[0]);
   if (!a) return null;
-  let end = i + first[0].length;
-  if (s[end] === ':') {
-    const second = CELL_AT.exec(s.slice(end + 1));
+  const end = i + first[0].length;
+  const colon = /^[ \t\r\n]*:[ \t\r\n]*/u.exec(s.slice(end));
+  if (colon) {
+    const next = end + colon[0].length;
+    const second = CELL_AT.exec(s.slice(next));
     const b = second ? parseCell(second[0]) : null;
-    if (b) return { a, b, end: end + 1 + second![0].length };
+    if (b) return { a, b, end: next + second![0].length };
   }
   return { a, end };
 }
@@ -909,19 +911,16 @@ const MAX_TEXT = 32_767;
 
 // ── Text comparison ─────────────────────────────────────────────────────────
 
-/** Characters whose case mapping is one-to-one and stable, so ASCII-style
- *  case-insensitive comparison has one answer. */
-function caseFold(ch: string): string | null {
-  // Final sigma folds with sigma (observed: SEARCH("σ","ς") finds it).
-  if (ch === 'ς') return 'σ';
-  const lower = ch.toLowerCase();
-  if (lower === ch && ch.toUpperCase() === ch) return ch;
-  const upper = ch.toUpperCase();
-  if (lower.length !== ch.length || upper.length !== ch.length) return null;
-  // ı/i and similar pairs whose round trip differs do not fold (observed:
-  // SEARCH("i","ı") is #VALUE!).
-  if (upper.toLowerCase() !== lower) return null;
-  return lower;
+// Strict folding rejects exactly the code points whose uppercase or lowercase
+// changes UTF-16 length, or whose uppercase then lowercase differs from
+// lowercase. Final ς explicitly folds to σ. This class lets the native
+// engine validate even a long identical prefix without constructing its key.
+const NO_STRICT_FOLD = /[\u00b5\u00df\u0130-\u0131\u0149\u017f\u01f0\u0345\u0390\u03b0\u03d0-\u03d1\u03d5-\u03d6\u03f0-\u03f1\u03f5\u0587\u1c80-\u1c88\u1e96-\u1e9b\u1f50\u1f52\u1f54\u1f56\u1f80-\u1faf\u1fb2-\u1fb4\u1fb6-\u1fb7\u1fbc\u1fbe\u1fc2-\u1fc4\u1fc6-\u1fc7\u1fcc\u1fd2-\u1fd3\u1fd6-\u1fd7\u1fe2-\u1fe4\u1fe6-\u1fe7\u1ff2-\u1ff4\u1ff6-\u1ff7\u1ffc\ufb00-\ufb06\ufb13-\ufb17]/u;
+
+function strictFold(s: string): string | null {
+  if (NO_STRICT_FOLD.test(s)) return null;
+  // Whole-string lowercase can introduce final ς contextually.
+  return s.toLowerCase().replace(/ς/gu, 'σ');
 }
 
 const HIRAGANA = /[\u3041-\u3096]/gu;
@@ -950,22 +949,41 @@ function asciiOrder(a: string, b: string): number {
   return a.length - b.length;
 }
 
+/** Test character properties in native blocks. Repeated blocks share their
+ *  result within this prefix, without retaining workbook text between cells. */
+function prefixContains(prefix: string, chars: RegExp): boolean {
+  let previous = '';
+  for (let start = 0; start < prefix.length;) {
+    let end = Math.min(start + 1024, prefix.length);
+    if (prefix.codePointAt(end - 1)! > 0xffff) end++;
+    const block = prefix.slice(start, end);
+    if (block !== previous && chars.test(block)) return true;
+    previous = block;
+    start = end;
+  }
+  return false;
+}
+
 function equalUnderCaseFold(a: string, b: string, prefix = 0): boolean {
   if (a === b) return true;
   // Every accepted mapping preserves the original character's UTF-16 length.
   if (a.length !== b.length) return false;
-  for (let i = prefix; i < a.length;) {
-    const left = String.fromCodePoint(a.codePointAt(i)!);
-    const right = String.fromCodePoint(b.codePointAt(i)!);
-    const folded = caseFold(left);
-    if (folded === null || folded !== caseFold(right)) return false;
-    i += left.length;
+  // Grow the native fold in blocks so an early mismatch costs only the
+  // text examined so far. Strict mappings preserve code-point boundaries.
+  let start = prefix;
+  let size = 1;
+  while (start < a.length) {
+    let end = Math.min(start + size, a.length);
+    const splitLeft = a.codePointAt(end - 1)! > 0xffff;
+    if (splitLeft !== (b.codePointAt(end - 1)! > 0xffff)) return false;
+    if (splitLeft) end++;
+    const key = strictFold(a.slice(start, end));
+    if (key === null || key !== strictFold(b.slice(start, end))) return false;
+    start = end;
+    size *= 2;
   }
-  // Even identical characters in the prefix can lack a strict mapping (ß).
-  for (const ch of a.slice(0, prefix)) {
-    if (caseFold(ch) === null) return false;
-  }
-  return true;
+  // Identical prefix characters can still lack a strict mapping (ß).
+  return !prefixContains(a.slice(0, prefix), NO_STRICT_FOLD);
 }
 
 // NFKD can reorder combining marks across input characters, but all such
@@ -1001,10 +1019,17 @@ function textEquals(a: string, b: string): boolean {
   if (a === b) return true;
   let prefix = 0;
   const end = Math.min(a.length, b.length);
-  while (prefix < end && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
+  if (end && a.charCodeAt(0) === b.charCodeAt(0)) {
+    let high = end;
+    while (prefix < high) {
+      const mid = Math.ceil((prefix + high) / 2);
+      if (a.slice(prefix, mid) === b.slice(prefix, mid)) prefix = mid;
+      else high = mid - 1;
+    }
+  }
   // A lone surrogate in the common prefix (including a split pair at its
   // end) may combine with the suffix after ignored characters are removed.
-  if (/[\uD800-\uDFFF]/u.test(a.slice(0, prefix))) prefix = 0;
+  if (prefixContains(a.slice(0, prefix), /[\uD800-\uDFFF]/u)) prefix = 0;
   if (equalUnderCaseFold(a, b, prefix)) return true;
   if (equalUnderLooseFold(a.slice(prefix), b.slice(prefix))) return unsupported('textComparison');
   return false;

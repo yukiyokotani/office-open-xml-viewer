@@ -120,6 +120,17 @@ describe('references', () => {
     expect(v('SUM(A1:A2)', c)).toBe(50);
   });
 
+  it('allows whitespace around a range colon and keeps intersections invalid', () => {
+    const definedNames = new Map([['Block', { name: 'Block', formula: "'Sheet1'!$A$1 : $A$2" }]]);
+    const c = ctx({ A1: 2, A2: 3 }, { definedNames });
+    for (const formula of ['SUM($A$1 : $A$2)=5', 'COUNTIF($A$1 : $A$2,">0")=2',
+      'SUM($A$1 :$A$2)=5', 'SUM($A$1: $A$2)=5', 'SUM(Sheet1!$A$1 : $A$2)=5', 'SUM(Block)=5',
+      'COLUMNS($A : $B)=2', 'ROWS($1 : $2)=2']) {
+      expect(v(formula, c), formula).toBe(true);
+    }
+    expect(value('A1:A2 A2:A3', c)).toEqual({ kind: 'invalid' });
+  });
+
   it('reads whole columns and rows within the range bound', () => {
     const c = ctx({ A1: 1, B1: 2, A2: 3 });
     expect(v('ROWS(A:A)', c)).toBe(1_048_576);
@@ -284,21 +295,25 @@ describe('comparison', () => {
     expect(v('"a-b"="ab-c"')).toBe(false);
   });
 
-  it('distinguishes long accented cell values by their last character', () => {
-    const prefix = 'é'.repeat(32_766);
-    expect(v('$A$1<>$A$2', ctx({ A1: prefix + 'a', A2: prefix + 'b' }))).toBe(true);
-  });
-
-  it('stops at an early difference in full-length accented cells', () => {
-    const suffix = 'é'.repeat(32_766);
-    const c = ctx({ A1: 'B' + suffix, B1: 'C' + suffix });
-    let matches = 0;
-    const start = performance.now();
-    for (let row = 1; row <= 1000; row++) {
-      if (v('$A$1<>$B$1', { ...c, row }) === true) matches++;
+  it('bounds warm comparison cost for early and late differences in full-length cells', () => {
+    const accent = 'é'.repeat(32_766);
+    for (const [formula, a, b] of [
+      ['$A$1<>$B$1', 'B' + accent, 'C' + accent],
+      ['$A$1<>$B$1', 'aB' + 'Σ'.repeat(32_765), 'Ac' + 'Σ'.repeat(32_765)],
+      ['$A$1<>$B$1', accent + 'a', accent + 'b'],
+      ['$A$1=$B$1', accent + 'a', accent + 'A'],
+      ['$A$1=$B$1', 'Σ'.repeat(32_766) + 'a', 'Σ'.repeat(32_766) + 'A'],
+    ] as const) {
+      const c = ctx({ A1: a, B1: b });
+      expect(v(formula, c)).toBe(true);
+      let matches = 0;
+      const start = performance.now();
+      for (let row = 1; row <= 1000; row++) {
+        if (v(formula, { ...c, row }) === true) matches++;
+      }
+      expect(performance.now() - start, formula).toBeLessThan(200);
+      expect(matches).toBe(1000);
     }
-    expect(performance.now() - start).toBeLessThan(200);
-    expect(matches).toBe(1000);
   });
 
   it('preserves the previous pairwise comparison over mixed Unicode strings', () => {
@@ -329,6 +344,34 @@ describe('comparison', () => {
       return loose(a) === loose(b) ? { kind: 'unsupported', reason: 'textComparison' } : { kind: 'value', value: false };
     }
 
+    function check(a: string, b: string) {
+      expect(value('$A$1=$A$2', ctx({ A1: a, A2: b })), JSON.stringify([a, b])).toEqual(previousResult(a, b));
+    }
+    const accent = 'é'.repeat(32_766);
+    check(accent + 'a', accent + 'b');
+    check(accent + 'a', accent + 'A');
+    check(accent, accent.toUpperCase());
+    for (const ch of 'µßẞİıſΣσςﬃᾀ𐐀') {
+      for (const [before, after] of [['', 'éa'], ['é', 'a'], ['éa', '']]) {
+        const a = before + ch + after;
+        check(a, before.toUpperCase() + ch + after.toUpperCase());
+        check(a, before + ch.toLowerCase() + after);
+      }
+    }
+
+    // Verify the native strict-fold class against the previous mapping for
+    // every BMP character, including valid characters adjacent to its ranges.
+    let valid = '';
+    for (let code = 0; code <= 0xffff; code++) {
+      const ch = String.fromCharCode(code);
+      if (foldChar(ch) === null) check(ch + 'a', ch + 'A');
+      else valid += ch;
+      if (valid.length >= 4096 || code === 0xffff) {
+        check(valid + 'a', valid + 'A');
+        valid = '';
+      }
+    }
+
     let seed = 1547;
     const pick = (limit: number) => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -344,7 +387,7 @@ describe('comparison', () => {
         [base + 'あ', base + 'ア'], [base + 'A', base + 'Ａ'], [base + '-', base],
         [base + '\u0315\u0300', base + '\u0300\u0315'], [base + '\ud801-\udc00', base + '𐐨'],
       ][i % 12]!;
-      expect(value('$A$1=$A$2', ctx({ A1: a, A2: b })), JSON.stringify([a, b])).toEqual(previousResult(a, b));
+      check(a, b);
     }
   });
 
