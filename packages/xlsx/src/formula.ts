@@ -153,9 +153,6 @@ const isArea = (v: Value): v is Area => typeof v === 'object' && v !== null && !
 // ── Public entry points ─────────────────────────────────────────────────────
 
 export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluation {
-  // Nested evaluations each own their work budget.
-  const outer = remainingWork;
-  remainingWork = MAX_EVALUATION_WORK;
   try {
     const node = parseCached(formula, ctx.definedNames, ctx.depth);
     const value = evaluate(node, ctx);
@@ -171,8 +168,6 @@ export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluatio
           : { kind: 'unsupported', reason: error.reason!, detail: error.detail };
     }
     throw error;
-  } finally {
-    remainingWork = outer;
   }
 }
 
@@ -416,6 +411,8 @@ type Node =
   /** A defined name; its body anchors relative references at A1. */
   | { t: 'name'; body: Node };
 
+// Stage 1 keeps the previous evaluator’s worst-case cost for repeated range reads
+// and text scans. A render-wide budget is Stage 2 of #1547.
 const MAX_DEFINED_NAME_DEPTH = 8;
 // Library admission policy, not an Excel grammar limit: bound recursive
 // descent before an untrusted formula can exhaust the JS call stack. The
@@ -442,11 +439,9 @@ const parseCaches = new WeakMap<ReadonlyMap<string, DefinedName>, Map<string, No
 const MAX_CACHED_FORMULAS = 4096;
 // Library resource policy: the retained trees of one cache are bounded by
 // their source units (formula plus expanded names); past the bound the cache
-// starts over. Excel's own limit for formula contents is 8,192 characters
-// (Microsoft "Excel specifications and limits"), so a longer CF formula is
-// not one Excel wrote.
+// starts over. Formula length limits cache admission only: the previous
+// evaluator also evaluated expressions longer than Excel's 8,192 characters.
 const MAX_CACHED_UNITS = 1 << 18;
-const MAX_FORMULA_LENGTH = 8192;
 const cacheUnits = new WeakMap<Map<string, Node | Refusal>, number>();
 
 function parseCached(formula: string, names: ReadonlyMap<string, DefinedName>, depth: number): Node {
@@ -458,18 +453,17 @@ function parseCached(formula: string, names: ReadonlyMap<string, DefinedName>, d
   const key = depth === 0 ? formula : `${depth}\u0000${formula}`;
   let entry = cache.get(key);
   if (entry === undefined) {
-    let units = formula.length;
-    if (formula.length > MAX_FORMULA_LENGTH) {
-      entry = new Refusal('unsupported', 'resource');
-    } else {
-      const budget = freshBudget();
-      try {
-        entry = parseFormula(formula, names, depth, budget);
-      } catch (error) {
-        if (!(error instanceof Refusal)) throw error;
-        entry = error;
-      }
-      units += MAX_EXPANDED_NAME_SOURCE_UNITS - budget.nameUnits;
+    const budget = freshBudget();
+    try {
+      entry = parseFormula(formula, names, depth, budget);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      entry = error;
+    }
+    const units = formula.length + MAX_EXPANDED_NAME_SOURCE_UNITS - budget.nameUnits;
+    if (units > MAX_CACHED_UNITS) {
+      if (entry instanceof Refusal) throw entry;
+      return entry;
     }
     const total = (cacheUnits.get(cache) ?? 0) + units;
     if (cache.size >= MAX_CACHED_FORMULAS || total > MAX_CACHED_UNITS) {
@@ -776,7 +770,6 @@ function cellScalar(cell: Cell | undefined): Scalar {
 function areaCells(a: Area, ctx: EvalCtx, unresolvedAsBlank = false): Scalar[] {
   const size = (a.r2 - a.r1 + 1) * (a.c2 - a.c1 + 1);
   if (size > MAX_RANGE_CELLS) unsupported('rangeSize');
-  chargeWork(size);
   const out: Scalar[] = [];
   for (let r = a.r1; r <= a.r2; r++) {
     for (let c = a.c1; c <= a.c2; c++) {
@@ -937,31 +930,7 @@ function caseFold(ch: string): string | null {
 
 const HIRAGANA = /[\u3041-\u3096]/gu;
 
-// Absolute references reuse the same operands across CF cells. Each cache
-// admits both operands at the cell limit, including the 18-unit NFKD
-// expansion of U+FDFA, with room for other comparisons in the same rule.
-// Account for source and result in UTF-16 units.
-function memoizeFold<T extends string | null>(fold: (s: string) => T, maxUnits: number): (s: string) => T {
-  const cache = new Map<string, T>();
-  let used = 0;
-  return s => {
-    const cached = cache.get(s);
-    if (cached !== undefined) return cached;
-    const key = fold(s);
-    const units = s.length + (key?.length ?? 0);
-    if (units <= maxUnits) {
-      if (used + units > maxUnits || cache.size >= 256) {
-        cache.clear();
-        used = 0;
-      }
-      cache.set(s, key);
-      used += units;
-    }
-    return key;
-  };
-}
-
-const strictFold = memoizeFold((s: string) => {
+function strictFold(s: string): string | null {
   if (COLLATION_SAFE.test(s)) return s.toLowerCase();
   let key = '';
   for (const ch of s) {
@@ -970,18 +939,18 @@ const strictFold = memoizeFold((s: string) => {
     key += folded;
   }
   return key;
-}, MAX_CACHED_UNITS);
+}
 
 /** The loosest folding Excel's comparisons might apply: compatibility
  *  (width) normalisation, case and kana type. */
-const looseFold = memoizeFold((s: string) => {
+function looseFold(s: string): string {
   // Also drop diacritics, hyphens and apostrophes and expand ß/æ/œ, which
   // linguistic comparisons may ignore or expand. Looser folding only turns
   // a claimed answer into `unsupported`, never into a different answer.
   return s.normalize('NFKD').replace(/[\p{M}'\-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
     .replace(/ß/gu, 'ss').replace(/æ/gu, 'ae').replace(/œ/gu, 'oe')
     .replace(HIRAGANA, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
-}, 1 << 21);
+}
 
 function asciiLowerCode(code: number): number {
   return code >= 65 && code <= 90 ? code + 32 : code;
@@ -1008,7 +977,6 @@ function equalUnderCaseFold(a: string, b: string): boolean {
  *  when the strings are identical, equal under one-to-one case folding, or
  *  unequal even under width/kana/case folding; otherwise unsupported. */
 function textEquals(a: string, b: string): boolean {
-  chargeWork(a.length + b.length);
   if (equalUnderCaseFold(a, b)) return true;
   if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return false;
   if (looseFold(a) === looseFold(b)) return unsupported('textComparison');
@@ -1021,7 +989,6 @@ const COLLATION_SAFE = /^[A-Za-z0-9]*$/u;
  *  (digits before letters, case ignored); Excel's collation of punctuation,
  *  spaces and other scripts is not documented. */
 function textOrder(a: string, b: string): number {
-  chargeWork(a.length + b.length);
   if (a === b) return 0;
   if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return asciiOrder(a, b);
   if (equalUnderCaseFold(a, b)) return 0;
@@ -1254,17 +1221,23 @@ function logicalValues(args: Node[], ctx: EvalCtx): boolean[] {
 
 type RoundMode = 'half' | 'up' | 'down';
 
+/** Unsigned coefficient digits and power of ten of a finite double's shortest
+ * round-trip decimal spelling. */
+function decimalParts(x: number): { digits: string; exponent: number } {
+  if (!Number.isFinite(x)) fail('#NUM!');
+  const [mantissa, exponent] = Math.abs(x).toExponential().split('e');
+  const digits = mantissa.replace('.', '');
+  return { digits, exponent: Number(exponent) - digits.length + 1 };
+}
+
 /** Decimal rounding of x's shortest round-trip spelling (§18.17.7.278-280,
  * 332). Rounding the decimal digits directly keeps a written tie (1.005) a
  * tie, which a binary product loses. */
 function decimalRound(x: number, digits: number, mode: RoundMode): number {
   if (x === 0) return 0;
   const d = Math.max(-400, Math.min(400, digits));
-  const [mantissa, exponent = '0'] = String(Math.abs(x)).split('e');
-  const point = mantissa!.indexOf('.');
-  const decimalDigits = mantissa!.replace('.', '');
-  const integerPlaces = (point === -1 ? mantissa!.length : point) + Number(exponent);
-  const retainedPlaces = integerPlaces + d;
+  const { digits: decimalDigits, exponent } = decimalParts(x);
+  const retainedPlaces = decimalDigits.length + exponent + d;
   // Nothing to discard: x itself (observed: ROUND(EXP(-710),315)>0).
   if (retainedPlaces >= decimalDigits.length) return x;
   const discarded = retainedPlaces < 0 ? decimalDigits : decimalDigits.slice(retainedPlaces);
@@ -1286,7 +1259,11 @@ function decimalRound(x: number, digits: number, mode: RoundMode): number {
  *  choice is unsupported. */
 function stableRound(x: number, digits: number, mode: RoundMode): number {
   const exact = decimalRound(x, digits, mode);
-  const coarse = decimalRound(round15(x), digits, mode);
+  const coarseInput = round15(x);
+  // At the finite-double limit the 15-digit approximation can overflow
+  // even when the actual rounded result is representable (§18.17.3).
+  if (!Number.isFinite(coarseInput)) return exact;
+  const coarse = decimalRound(coarseInput, digits, mode);
   if (round15(exact) !== round15(coarse)) unsupported('numericTolerance');
   return exact;
 }
@@ -1405,14 +1382,6 @@ const WEEK_START: ReadonlyMap<number, { first: number; base: number }> = new Map
   [17, { first: 0, base: 1 }],
 ]);
 
-// Each cell evaluation pays for range reads and text scans.
-const MAX_EVALUATION_WORK = 1 << 20;
-let remainingWork = MAX_EVALUATION_WORK;
-function chargeWork(units: number): void {
-  remainingWork -= units;
-  if (remainingWork < 0) unsupported('resource');
-}
-
 /** Words a locale-aware number, date or time spelling may contain: month and
  *  weekday names, AM/PM, CJK date and time units and Japanese era names. */
 const NUMBER_WORDS = new Set([
@@ -1431,7 +1400,6 @@ const NUMBER_LETTERS = new Set(['e', 'a', 'p', 'm', 't', 's', 'h', 'r']);
  *  time, percent or currency: it has a decimal digit and no wildcard, and each run of letters
  *  is a NUMBER_LETTERS letter or a NUMBER_WORDS entry. Text such as "SKU123" is plain text. */
 function numericLooking(s: string): boolean {
-  chargeWork(s.length);
   if (!/[0-9\uFF10-\uFF19]/u.test(s) || /[*?]/u.test(s)) return false;
   for (const [run] of s.matchAll(/\p{L}+/gu)) {
     const word = run.toLowerCase();
@@ -1671,7 +1639,6 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     }
     for (let i = 0; i < values.length; i += 2) {
       const condition = values[i].cells[0];
-      if (typeof condition === 'string') chargeWork(condition.length);
       const matches = typeof condition === 'string'
         ? condition.length > 0 && condition.toUpperCase() !== 'FALSE'
         : Boolean(condition);
@@ -1929,9 +1896,15 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
 ]);
 
 function roundToMultiple(x: number, sig: number, kind: 'ceil' | 'floor'): number {
+  // Compare the decimal coefficients at a common scale. The binary remainder
+  // loses decimal multiples such as 1E16 / 0.1, even when x is already exact.
+  const value = decimalParts(x);
+  const step = decimalParts(sig);
+  const shift = value.exponent - step.exponent;
+  const dividend = BigInt(value.digits) * 10n ** BigInt(Math.max(0, shift));
+  const divisor = BigInt(step.digits) * 10n ** BigInt(Math.max(0, -shift));
+  if (dividend % divisor === 0n) return x;
   const q = x / sig;
-  // A rounded quotient can multiply back to x even for a non-multiple.
-  if (Number.isInteger(q) && x % sig === 0 && q * sig === x) return x;
   if (Math.abs(q) >= 2 ** 53) unsupported('numericTolerance');
   return numericResult(stableFloorQuotient(x, sig, kind) * sig);
 }

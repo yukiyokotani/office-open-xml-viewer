@@ -276,21 +276,9 @@ describe('comparison', () => {
     expect(v('"a-b"="ab-c"')).toBe(false);
   });
 
-  const longAccentedPair = { A1: 'é'.repeat(32_766) + 'a', A2: 'é'.repeat(32_766) + 'b' };
-  it.each([
-    ['expanded compatibility fold', '$A$1<>"x"', { A1: 'ﷺ'.repeat(32_767) }],
-    ['different suffix', '$A$1<>$A$2', longAccentedPair],
-    ['interleaved comparisons', 'AND($A$1<>$A$2,"X"<>"Y")', longAccentedPair],
-  ] as const)('compares long absolute references across 2,000 CF cells (%s)', (_, formula, cells) => {
-    const c = ctx(cells);
-    let matches = 0;
-    const start = performance.now();
-    for (let row = 1; row <= 2000; row++) {
-      if (v(formula, { ...c, row }) === true) matches++;
-    }
-    const elapsed = performance.now() - start;
-    expect(matches).toBe(2000);
-    expect(elapsed).toBeLessThan(500);
+  it('distinguishes long accented cell values by their last character', () => {
+    const prefix = 'é'.repeat(32_766);
+    expect(v('$A$1<>$A$2', ctx({ A1: prefix + 'a', A2: prefix + 'b' }))).toBe(true);
   });
 
   it('preserves the previous pairwise comparison over mixed Unicode strings', () => {
@@ -752,6 +740,25 @@ describe('review round 3 boundaries', () => {
     expect(reasonOf('Oversized=1', ctx({}, { definedNames: names }))).toBe('resource');
   });
 
+  it('evaluates repeated comparisons of full-length cells', () => {
+    const c = ctx({ A1: 'a'.repeat(32_767), B1: 'b'.repeat(32_767) });
+    expect(v(`AND(${Array(17).fill('$A$1<>$B$1').join(',')})`, c)).toBe(true);
+  });
+
+  it('folds compatibility characters on demand across comparisons', () => {
+    const prefix = '\uFDFA'.repeat(32_766);
+    const c = ctx({ A1: prefix + 'a', B1: prefix + 'b', C1: prefix + 'c', D1: prefix + 'd' });
+    expect(v('AND(A1<>"x",B1<>"x",C1<>"x",D1<>"x")', c)).toBe(true);
+  });
+
+  it('evaluates a full COUNTIF range 257 times through nested names', () => {
+    const names = new Map<string, DefinedName>();
+    names.set('Hits', { name: 'Hits', formula: 'COUNTIF($A$1:$A$4096,"x")' });
+    names.set('Batch', { name: 'Batch', formula: Array(16).fill('Hits').join('+') });
+    const c = ctx({ A4096: 'x' }, { definedNames: names });
+    expect(v(`${Array(16).fill('Batch').join('+')}+Hits=257`, c)).toBe(true);
+  });
+
   it('keeps legacy criteria results for long text within the range limit', () => {
     const cells: Record<string, Raw> = {};
     for (let r = 1; r <= 64; r++) cells[`A${r}`] = 'x'.repeat(32_767);
@@ -815,9 +822,33 @@ describe('review round 4 boundaries', () => {
   });
 
   it.each(['CEILING', 'FLOOR'])('%s preserves large exact multiples', fn => {
-    for (const sig of [1, 2, 4]) expect(v(`${fn}(1E16,${sig})=1E16`)).toBe(true);
-    expect(v(`${fn}(-1E16,-1)=-1E16`)).toBe(true);
+    for (const sig of [0.1, 0.5, 0.25, 1, 2, 4]) {
+      expect(v(`${fn}(1E16,${sig})=1E16`)).toBe(true);
+      expect(v(`${fn}(-1E16,${sig})=-1E16`)).toBe(true);
+      expect(v(`${fn}(-1E16,-${sig})=-1E16`)).toBe(true);
+      expect(errorOf(`${fn}(1E16,-${sig})`)).toBe('#NUM!');
+    }
   });
+
+  it('preserves a finite ROUND result when the 15-digit approximation overflows', () => {
+    const c = ctx({ A1: Number.MAX_VALUE });
+    expect(v('ROUND($A$1,-1)', c)).toBe(Number.MAX_VALUE);
+    expect(v('IFERROR(ROUND($A$1,-1)>0,TRUE)', c)).toBe(true);
+    expect(errorOf('ROUND($A$1,-308)', c)).toBe('#NUM!');
+  });
+
+  it.each(['ROUND', 'ROUNDUP', 'ROUNDDOWN', 'TRUNC', 'CEILING', 'FLOOR', 'MOD'])(
+    '%s returns a typed result throughout the decimal exponent range', fn => {
+      for (const x of [Number.MAX_VALUE, -Number.MAX_VALUE, Number.MIN_VALUE, -Number.MIN_VALUE]) {
+        const c = ctx({ A1: x });
+        for (let d = -400; d <= 400; d++) {
+          const result = evaluateFormula(`${fn}($A$1,${d})`, c);
+          if (result.kind === 'value') expect(Number.isFinite(result.value)).toBe(true);
+          else expect(['error', 'unsupported']).toContain(result.kind);
+        }
+      }
+    },
+  );
 
   it('refuses a non-exact CEILING/FLOOR quotient past 2^53', () => {
     expect(reasonOf('CEILING(1,3E-17)=1')).toBe('numericTolerance');

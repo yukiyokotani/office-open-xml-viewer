@@ -107,8 +107,7 @@ describe('CF valid math results beyond internal intermediate range', () => {
     // Both mathematical results are finite and >100. A blanket conversion of
     // legacy Math helper intermediates to errors must not make these rules false.
     expect(ev('ROUNDDOWN(1E307,2)>100')).toBe(true);
-    // A quotient past 2^53 (here infinite) has no established Excel result.
-    expect(evaluateFormula('CEILING(1E308,0.1)>100', ctx())).toMatchObject({ kind: 'unsupported', reason: 'numericTolerance' });
+    expect(ev('CEILING(1E308,0.1)>100')).toBe(true);
   });
 });
 
@@ -150,8 +149,7 @@ describe('CF formula evaluation boundary', () => {
     // A long left-associative operator chain is not nesting: evaluating it
     // must not recurse once per operator.
     expect(ev('1' + '+1'.repeat(4000) + '=4001', c)).toBe(true);
-    // Excel's formula contents end at 8,192 characters.
-    expect(evaluateFormula('1' + '+1'.repeat(5000), c)).toMatchObject({ kind: 'unsupported', reason: 'resource' });
+    expect(ev('1' + '+1'.repeat(5000) + '=5001', c)).toBe(true);
   });
 
   it('reads cell-like spellings outside the grid or before "(" as names, not cells', () => {
