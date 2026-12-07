@@ -760,6 +760,18 @@ function referenceRect(n: FormulaNode, ctx: EvalCtx): CellRect | null {
   }
 }
 
+function containsRange(n: FormulaNode): boolean {
+  switch (n.t) {
+    case 'range': return true;
+    case 'name': return containsRange(n.body);
+    case 'neg': case 'pos': return containsRange(n.e);
+    case 'bin': return containsRange(n.l) || containsRange(n.r);
+    case 'chain': return containsRange(n.first) || n.rest.some(part => containsRange(part.r));
+    case 'call': return n.args.some(containsRange);
+    default: return false;
+  }
+}
+
 // Preserve the selected rectangle for ROWS/COLUMNS only. A null shape is
 // a scalar. Cell contents matter only in a condition or scalar expression.
 function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorValue | null {
@@ -774,25 +786,22 @@ function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorVa
     if (n.name === 'IF' || n.name === 'IFS') {
       const isIf = n.name === 'IF';
       for (let i = 0; i < (isIf ? 1 : args.length); i += 2) {
-        const test = toScalar(evaluate(args[i], ctx));
+        // An array condition selects element-wise (an array result whose
+        // shape this flat value model does not keep).
+        const test = singleCellValue(evaluate(args[i], ctx));
         if (test instanceof FormulaErrorValue) return test;
         if (toBool(test)) return referenceShape(args[i + 1], ctx);
       }
       if (!isIf) return formulaError('#N/A');
       return args[2] ? referenceShape(args[2], ctx) : null;
     }
-    if (n.name === 'IFERROR' || n.name === 'IFNA' || n.name === '_XLFN.IFNA') {
-      const first = referenceShape(args[0], ctx);
-      // Only a single-cell reference needs a cached-value lookup to decide
-      // whether the error handler selects the alternative.
-      const test = first && !(first instanceof FormulaErrorValue) && first.r1 === first.r2 && first.c1 === first.c2
-        ? cellValueToEval(ctx.cellIndex.get(`${first.r1}:${first.c1}`)) : first;
-      if (test instanceof FormulaErrorValue) {
-        return n.name === 'IFERROR' || test.code === '#N/A' ? referenceShape(args[1], ctx) : test;
-      }
-      return first;
-    }
   }
+  // IFERROR/IFNA and other functions return values, not references: a
+  // scalar result counts as 1x1 and an error result propagates. A multi-cell
+  // range anywhere below can make the result an array, whose shape this
+  // evaluator collapses (e.g. IFERROR keeps the first cell), so it is
+  // unsupported rather than counted as 1.
+  if (containsRange(n)) throw new FormulaFailure('unsupported');
   const value = evaluate(n, ctx);
   if (Array.isArray(value)) throw new FormulaFailure('unsupported');
   return value instanceof FormulaErrorValue ? value : null;
@@ -1212,6 +1221,8 @@ function shiftMonths(start: EvalValue, offset: EvalValue, endOfMonth: boolean, d
   if (year < 1900 || year > 9999) return formulaError('#NUM!');
   // A February 1900 month end or a day clamped to its fictitious 29th
   // needs serial 60. Ordinary February days map directly in either direction.
+  // Observed in Excel for Mac: EDATE(31,1) and EOMONTH(1,1) are 59, not 60;
+  // one observation is not a documented rule, so these stay unsupported.
   if (!date1904 && year === 1900 && month === 1 && (endOfMonth || d >= 29)) {
     throw new FormulaFailure('unsupported');
   }

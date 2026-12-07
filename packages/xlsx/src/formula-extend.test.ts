@@ -298,7 +298,6 @@ it.each([
   ['EDATE(-0.5,1)', true, '#NUM!'],
   ['EDATE(2957004,0)', true, '#NUM!'],
   ['ISODD("abc")', false, '#VALUE!'],
-  ['ROWS(IFNA(1/0,Block))', false, '#DIV/0!'],
 ] as const)('reports the Excel error for %s', (formula, date1904, code) => {
   expect(evaluateFormula.withErrorCode(formula, { ...ctx, date1904 })).toEqual({ kind: 'error', code });
 });
@@ -309,13 +308,33 @@ it('leaves earlier 1904-system result months unsupported', () => {
 
 it.each([
   ['ROWS(IF(A1,Block,A6))', 3, ['1:1']],
-  ['COLUMNS(IFERROR(A6,Block))', 2, ['6:1']],
-  ['ROWS(IFNA(NA(),Block))', 3, []],
-  ['COLUMNS(_xlfn.IFNA(Block,NA()))', 2, []],
   ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576, []],
 ] as const)('%s reads only cells needed for branch selection', (formula, value, reads) => {
   const cellIndex = new Map(ctx.cellIndex);
   const get = vi.spyOn(cellIndex, 'get');
   expect(evaluateFormula(formula, { ...ctx, cellIndex })).toEqual({ kind: 'value', value });
   expect(get.mock.calls.map(([key]) => key)).toEqual(reads);
+});
+
+// IFERROR/IFNA return values, not references: a selected single cell's
+// error propagates (observed: ROWS(IFNA(NA(),H1)) with H1=#N/A is #N/A), and
+// an array result's shape is not kept by this value model (observed:
+// ROWS(IFNA(H4:H5,I1:I4)) is 4), nor is an array IF condition's.
+it.each([
+  ['ROWS(IFNA(NA(),A6))', '#N/A'],
+  ['ROWS(IFERROR(1/0,A6))', '#N/A'],
+] as const)('%s propagates the selected value error', (formula, code) => {
+  expect(evaluateFormula.withErrorCode(formula, ctx)).toEqual({ kind: 'error', code });
+});
+
+it.each([
+  'ROWS(IFNA(A1:A2,A1:A4))',
+  'ROWS(IFERROR(A1:A2,A1:A4))',
+  'COLUMNS(IFERROR(A6,Block))',
+  'ROWS(IFNA(NA(),Block))',
+  'COLUMNS(_xlfn.IFNA(Block,NA()))',
+  'ROWS(IF(A5:A6,A1,A2))',
+  'ROWS(IFNA(1/0,Block))',
+])('%s needs array shapes and is unsupported', (formula) => {
+  expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'unsupported' });
 });
