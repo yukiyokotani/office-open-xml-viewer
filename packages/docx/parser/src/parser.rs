@@ -24541,9 +24541,8 @@ mod cs_toggle_tests {
             </w:style>
         </w:styles>"#;
         let effects = |body: &str| run_of_with_styles(styles, body).effects.unwrap_or_default();
-        let para = |run: &str| {
-            format!(r#"<w:p><w:pPr><w:pStyle w:val="Effects"/></w:pPr>{run}</w:p>"#)
-        };
+        let para =
+            |run: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="Effects"/></w:pPr>{run}</w:p>"#);
         let plain = effects(&para(r#"<w:r><w:t>x</w:t></w:r>"#));
         assert_eq!(
             (plain.outline, plain.shadow, plain.emboss, plain.imprint),
@@ -24553,18 +24552,30 @@ mod cs_toggle_tests {
         let styled = effects(&para(
             r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/></w:rPr><w:t>x</w:t></w:r>"#,
         ));
-        assert!(!styled.outline, "a character style toggles the paragraph style's outline off");
+        assert!(
+            !styled.outline,
+            "a character style toggles the paragraph style's outline off"
+        );
         assert!(styled.shadow);
-        assert!(styled.imprint, "a level set on leaves a default-on toggle on");
+        assert!(
+            styled.imprint,
+            "a level set on leaves a default-on toggle on"
+        );
         let off = effects(&para(
             r#"<w:r><w:rPr><w:rStyle w:val="ImprintOff"/></w:rPr><w:t>x</w:t></w:r>"#,
         ));
-        assert!(!off.imprint, "one level set off toggles a default-on toggle off");
+        assert!(
+            !off.imprint,
+            "one level set off toggles a default-on toggle off"
+        );
         let direct = effects(&para(
             r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/><w:outline/><w:imprint w:val="0"/></w:rPr><w:t>x</w:t></w:r>"#,
         ));
         assert!(direct.outline, "direct formatting sets the value outright");
-        assert!(!direct.imprint, "direct formatting overrides even the document defaults");
+        assert!(
+            !direct.imprint,
+            "direct formatting overrides even the document defaults"
+        );
     }
 
     #[test]

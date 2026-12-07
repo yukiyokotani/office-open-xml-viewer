@@ -62,11 +62,7 @@ impl RunEffectToggles {
         }
     }
 
-    fn zip(
-        &mut self,
-        other: &Self,
-        mut f: impl FnMut(Option<bool>, Option<bool>) -> Option<bool>,
-    ) {
+    fn zip(&mut self, other: &Self, mut f: impl FnMut(Option<bool>, Option<bool>) -> Option<bool>) {
         self.outline = f(self.outline, other.outline);
         self.shadow = f(self.shadow, other.shadow);
         self.emboss = f(self.emboss, other.emboss);
@@ -95,7 +91,9 @@ impl RunEffectToggles {
             level.map(|level| level ^ (default == Some(true)))
         });
         self.zip(&relative, |below, toggle| {
-            toggle.map(|toggle| below.unwrap_or(false) ^ toggle).or(below)
+            toggle
+                .map(|toggle| below.unwrap_or(false) ^ toggle)
+                .or(below)
         });
     }
 
@@ -1321,7 +1319,11 @@ impl StyleMap {
 
     /// Lays a character style's run effects (`style`, resolved along its own
     /// chain) over the paragraph's (`fmt`) as the next §17.7.3 level.
-    pub(crate) fn apply_character_style_effects(&self, fmt: &mut RunEffectToggles, style: &RunEffectToggles) {
+    pub(crate) fn apply_character_style_effects(
+        &self,
+        fmt: &mut RunEffectToggles,
+        style: &RunEffectToggles,
+    ) {
         fmt.over_level(style, &self.defaults_run.effects);
     }
 
