@@ -246,6 +246,7 @@ export async function loadDocxModelSource(
                 hold: (session) => { loadingDocument._vertFeatureAliases = session; },
               })
             : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.

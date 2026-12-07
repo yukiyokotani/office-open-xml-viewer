@@ -770,6 +770,7 @@ export class DocxDocument {
                 hold: (session) => { loadingDocument._vertFeatureAliases = session; },
               })
             : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.

@@ -10,6 +10,7 @@ import {
   type EmbeddedFontFace,
   type ResolvedFontMetric,
 } from '@silurus/ooxml-core';
+import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import {
   parseResourceLimitError,
   scaleWasmByteCredit,
@@ -108,6 +109,10 @@ export async function loadEmbeddedFonts(
    * for its faces too. A rejection (a cancelled load) registers nothing. The
    * opener's owner holds the session; a failed load releases it. */
   openVertAliases?: () => Promise<import('@silurus/ooxml-core').VertAliasSession | null>,
+  /** True once the load is cancelled (abort or destroy()). Checked after the
+   * opener settles and before each registration batch, so a cancellation that
+   * lands while the session opens registers no face. */
+  cancelled?: () => boolean,
 ): Promise<LoadedEmbeddedFonts> {
   const refs = doc.embeddedFonts;
   if (!refs || refs.length === 0) return { faces: [], metrics: {}, routes: [] };
@@ -264,9 +269,10 @@ export async function loadEmbeddedFonts(
   // registration unexpectedly fails before the caller can own them.
   const loadedFaces: FontFace[] = [];
   const heldFaces = new Set<FontFace>();
-  const vertAliases = (await openVertAliases?.()) ?? undefined;
+  const vertAliases = openVertAliases ? ((await openVertAliases()) ?? undefined) : undefined;
   try {
     for (let start = 0; start < loadable.length; start += MAX_CONCURRENT_FONT_OPERATIONS) {
+      if (cancelled?.()) throw new PaginationAbortError();
       const batch = loadable.slice(start, start + MAX_CONCURRENT_FONT_OPERATIONS);
       for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes, { vertAliases })) {
         if (heldFaces.has(face)) unregisterEmbeddedFonts([face]);
