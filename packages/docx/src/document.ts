@@ -1,4 +1,3 @@
-import { measureHostFontLines, loadDocxOfficeFontFallbacks as loadOfficeFontFallbacks } from './host-font-line-metrics.js';
 import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
 import { documentRoutedFontFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
@@ -11,7 +10,8 @@ import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
-  unloadOfficeFontFallbacks,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -52,8 +52,7 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
 import { admitDocxNativeRouteLines, measureDocxNativeRouteLines } from './native-route-line-metrics.js';
 import { buildBookmarkPageMap } from './bookmark-nav';
-import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from './font-plan.js';
-import type { DocxOfficeFontPresence } from './font-demand-plan.js';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from './font-plan.js';
 import { chartFontSubstitutions, FontResolverBridge, normalizeFontOptions, optionFontSources, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from './embedded-fonts';
 import {
@@ -494,7 +493,6 @@ export class DocxDocument {
    *  core, so a font shared with another open document survives until both go). */
   private _embeddedFontFaces: FontFace[] = [];
   /** Library-owned exact-local or pinned substitute faces in main mode. */
-  private _officeFontFaces: FontFace[] = [];
   /** Why a worker-mode load continued on the main thread. */
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
   /** Native route sentinels (native-route-line-metrics.ts), main mode. */
@@ -741,7 +739,7 @@ export class DocxDocument {
             fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
           }), true).then((measured) => {
             if (measuringDocument._nativeRouteFacesReleased) {
-              unloadOfficeFontFallbacks(measured.faces);
+              releaseFontFaces(measured.faces);
               return null;
             }
             measuringDocument._nativeRouteFaces.push(...measured.faces);
@@ -766,17 +764,13 @@ export class DocxDocument {
         embeddedMetrics = loadedEmbedded.metrics;
         embeddedRoutes = loadedEmbedded.routes;
       }
-      const officeFonts = doc._mode === 'main' && doc._document
-        ? await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(doc._document, { fontDemand: !!opts.fonts, cjkFallback: cjkFallback }).filter((request) =>
-            request.presenceOnly || !embeddedRoutes?.some((route) => route.requestedFamily.toLowerCase() === request.family.toLowerCase()
-              && route.weight === (request.weight ?? 400) && route.style === (request.style ?? 'normal'))))
-        : { faces: [], routes: {} };
-      if (signal?.aborted) {
-        unloadOfficeFontFallbacks(officeFonts.faces);
-        throw new PaginationAbortError();
-      }
-      doc._officeFontFaces = officeFonts.faces;
-      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, officeFonts, signal);
+      // Which authored families the host has installed (they paint as
+      // themselves and are never demanded from a font source).
+      const presence: DocxFontPresence = doc._mode === 'main' && doc._document
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        : {};
+      if (signal?.aborted) throw new PaginationAbortError();
+      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, presence, signal);
       // Equations are converted + rasterized before pagination (which reads their
       // extents synchronously). Requires the opt-in `math` engine; without it,
       // equations are skipped (and the engine asset is never bundled). Worker
@@ -796,10 +790,9 @@ export class DocxDocument {
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
           cjkFallback,
           embeddedRoutes,
-          officeRoutes: Object.values(officeFonts.routes),
           sourceFonts,
           installedSubstituteFamilies,
-          installedFamilies: 'installed' in officeFonts ? officeFonts.installed : undefined,
+          installedFamilies: presence.installed,
           mathResources: preparedMath?.records,
           mathDrawables: preparedMath?.drawables,
         };
@@ -823,7 +816,7 @@ export class DocxDocument {
           if (doc._servedFaceProbe === probe) doc._servedFaceProbe = null;
         }
         if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          unloadOfficeFontFallbacks(servedFaceLines.faces);
+          releaseFontFaces(servedFaceLines.faces);
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
@@ -1099,7 +1092,7 @@ export class DocxDocument {
   private async _loadFontSources(
     fonts: readonly FontSourceDescriptor[] | undefined,
     cjkFallback: CjkLang | undefined,
-    officeFonts: DocxOfficeFontPresence,
+    hostPresence: DocxFontPresence,
     signal: AbortSignal | undefined,
   ): Promise<{
     installedSubstituteFamilies: readonly string[];
@@ -1109,9 +1102,9 @@ export class DocxDocument {
     const { completeDocxFontPresence, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     // An installed authored face is never displaced by a source face
-    // (docxFontFamilyPlan): every authored family is probed first, past the
-    // office-fallback probe's cap (completeDocxFontPresence).
-    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, officeFonts);
+    // (docxFontFamilyPlan): every demanded authored family is probed first
+    // (completeDocxFontPresence).
+    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence);
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence);
     const controller = new AbortController();
@@ -1244,13 +1237,6 @@ export class DocxDocument {
     // Any push proves the worker is alive and working, which is the only thing
     // the watchdog is asking about.
     this._rearmParseWatchdog();
-    if (res.type === 'measureHostFontLines') {
-      void measureHostFontLines(res.routes).catch(() => []).then(measurements => {
-        if (res.forId !== this._parseRequestId) return;
-        this._worker.postMessage({ type: 'hostFontLinesMeasured', forId: res.forId, measurements } satisfies RenderWorkerRequest);
-      });
-      return;
-    }
     if (res.type === 'measureServedFaceLines') {
       void measureServedFaceLines(res.requests, (this._probeLifetime ??= new AbortController()).signal).catch(() => []).then(measurements => {
         if (res.forId !== this._parseRequestId) return;
@@ -1634,13 +1620,9 @@ export class DocxDocument {
       unregisterEmbeddedFonts(this._embeddedFontFaces);
       this._embeddedFontFaces = [];
     }
-    if (this._officeFontFaces.length > 0) {
-      unloadOfficeFontFallbacks(this._officeFontFaces);
-      this._officeFontFaces = [];
-    }
     this._nativeRouteFacesReleased = true;
     if (this._nativeRouteFaces?.length > 0) {
-      unloadOfficeFontFallbacks(this._nativeRouteFaces);
+      releaseFontFaces(this._nativeRouteFaces);
       this._nativeRouteFaces = [];
     }
     // Release the font-source faces this document registered into the shared

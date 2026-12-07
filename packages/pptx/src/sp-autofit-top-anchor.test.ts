@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
 import { renderTextBodyWithPresentFaces as renderTextBody } from './test-support/present-faces.js';
+import { renderTextBody as renderTextBodyAsAuthored } from './renderer.js';
+import { hostFontBox } from './test-support/host-font-boxes.js';
 import type { Paragraph, TextBody } from './types.js';
 
 const SCALE = 1 / 12700; // 1 point => 1 canvas unit
@@ -27,8 +29,10 @@ function recordingContext(
       width: [...text].length * 20,
       actualBoundingBoxAscent: actualAscent,
       actualBoundingBoxDescent: actualDescent,
+      // A face of the test host reports its own box (host-font-boxes.ts);
+      // any other font reports the configured box.
       ...(exposeFontMetrics
-        ? { fontBoundingBoxAscent: fontAscent, fontBoundingBoxDescent: fontDescent }
+        ? { fontBoundingBoxAscent: fontAscent, fontBoundingBoxDescent: fontDescent, ...hostFontBox(font) }
         : {}),
     }),
     fillText: (text: string, _x: number, y: number) => draws.push({ text, y }),
@@ -109,8 +113,8 @@ function twoLineBody(fontFamily: string, fontFamilyEa: string, fontSize: number)
 }
 
 
-// PowerPoint's metric split (#1610, powerpoint-line-metrics.ts): usWin ascent
-// shares of a 1.2 × size line.
+// PowerPoint's metric split (#1610, powerpoint-line-metrics.ts): the ascent
+// shares of a 1.2 × size line, from the box the host reports (usWin here).
 const MEIRYO_SHARE = 2171 / (2171 + 901);
 const ARIAL_SHARE = 1854 / (1854 + 434);
 describe('pptx spAutoFit top anchoring', () => {
@@ -140,8 +144,8 @@ describe('pptx spAutoFit top anchoring', () => {
     renderTextBody(ctx, textBody, 0, 0, 400, 46, SCALE);
 
     expect(draws.map(({ text }) => text)).toEqual(['一行目', '二行目']);
-    // #1610 controls (spAutoFit and fixed boxes alike): the usWin split of the
-    // 1.2 × size line, independent of the Canvas font box and glyph ink.
+    // #1610 controls (spAutoFit and fixed boxes alike): the face box split of
+    // the 1.2 × size line, whose pitch ignores the taller box and glyph ink.
     expect(draws[0]!.y).toBeCloseTo((fontSize * 1.2 * MEIRYO_SHARE), 5);
     expect(draws[1]!.y).toBeCloseTo((fontSize * 1.2 * (1 + MEIRYO_SHARE)), 5);
     const neededHeight = renderTextBody(
@@ -193,7 +197,7 @@ describe('pptx spAutoFit top anchoring', () => {
   it('places Arial by its own split in fixed and spAutoFit shapes alike', () => {
     const fontSize = 32;
     for (const autoFit of ['none', 'sp'] as const) {
-      const { ctx, draws } = recordingContext(fontSize * 0.98, fontSize * 0.37, false);
+      const { ctx, draws } = recordingContext(fontSize * 0.98, fontSize * 0.37);
       renderTextBody(ctx, { ...body('Arial', 'Arial', fontSize), autoFit }, 0, 0, 400, 46, SCALE);
       expect(draws[0]!.y).toBeCloseTo((fontSize * 1.2 * ARIAL_SHARE), 5);
     }
@@ -214,7 +218,7 @@ describe('pptx spAutoFit top anchoring', () => {
     const textBody = body('Unavailable CJK face', 'Unavailable CJK face', fontSize);
     textBody.paragraphs[0]!.spaceLine = { type: 'pct', val: 120000 };
 
-    renderTextBody(ctx, textBody, 0, 0, 400, 46, SCALE);
+    renderTextBodyAsAuthored(ctx, textBody, 0, 0, 400, 46, SCALE);
 
     expect(draws).toHaveLength(1);
     const authoredLineHeight = fontSize * 1.2;
@@ -243,7 +247,7 @@ describe('pptx spAutoFit top anchoring', () => {
       textBody.paragraphs[0]!.spaceLine = { type: 'pct', val: 120000 };
       const lineHeight = fontSize * 1.2 * 1.2;
 
-      renderTextBody(ctx, textBody, 0, 0, 400, lineHeight, SCALE);
+      renderTextBodyAsAuthored(ctx, textBody, 0, 0, 400, lineHeight, SCALE);
 
       expect(draws).toHaveLength(1);
       const resolvedFontHeight = fontAscent + fontDescent;
@@ -269,7 +273,7 @@ describe('pptx spAutoFit top anchoring', () => {
     const textBody = body('Unavailable CJK face', 'Unavailable CJK face', fontSize);
     textBody.paragraphs[0]!.spaceLine = { type: 'pts', val: 36 };
 
-    renderTextBody(ctx, textBody, 0, 0, 400, 60, SCALE);
+    renderTextBodyAsAuthored(ctx, textBody, 0, 0, 400, 60, SCALE);
 
     expect(draws).toHaveLength(1);
     expect(draws[0]!.y).toBeCloseTo(actualAscent, 5);

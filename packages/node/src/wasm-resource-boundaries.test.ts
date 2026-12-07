@@ -257,12 +257,12 @@ describe.each<Format>(['pptx', 'docx', 'xlsx'])('%s direct-WASM archive boundari
   });
 });
 
-it.each(['parse', 'parseDelimitedText'])('XLSX %s awaits asynchronous fonts and recovers after load failure', async type => {
-  let rejectFont!: (error: Error) => void;
-  const pendingFont = new Promise<never>((_resolve, reject) => { rejectFont = reject; });
-  const load = vi.fn().mockReturnValueOnce(pendingFont).mockResolvedValue({ faces: [], routes: {}, checked: [] });
+it.each(['parse', 'parseDelimitedText'])('XLSX %s awaits the realm route sentinels and continues without them', async type => {
+  let rejectSentinels!: (error: Error) => void;
+  const pending = new Promise<never>((_resolve, reject) => { rejectSentinels = reject; });
+  const load = vi.fn().mockReturnValueOnce(pending).mockResolvedValue([]);
   vi.doMock('@silurus/ooxml-core', async importOriginal => ({
-    ...await importOriginal<typeof import('@silurus/ooxml-core')>(), loadOfficeFontFallbacks: load,
+    ...await importOriginal<typeof import('@silurus/ooxml-core')>(), loadNativeRouteSentinels: load,
   }));
   const { dispatch, messages } = await worker('xlsx');
   const request = type === 'parse' ? parse('xlsx', fixture('xlsx'), policy) : {
@@ -272,9 +272,11 @@ it.each(['parse', 'parseDelimitedText'])('XLSX %s awaits asynchronous fonts and 
   const loading = dispatch(request);
   await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
   expect(messages).toEqual([]);
-  rejectFont(new Error('font load failed'));
+  // The symbol-font oracle is optional: a realm that cannot register the
+  // sentinels still answers.
+  rejectSentinels(new Error('sentinels unavailable'));
   await loading;
-  expect(messages).toEqual([expect.objectContaining({ type: 'error', id: 1, message: 'font load failed' })]);
+  expect(messages.at(-1)).toMatchObject({ type: type === 'parse' ? 'parsed' : 'delimitedTextParsed', id: 1 });
   await dispatch({ ...request, id: 2 });
   expect(messages.at(-1)).toMatchObject({ type: type === 'parse' ? 'parsed' : 'delimitedTextParsed', id: 2 });
 });

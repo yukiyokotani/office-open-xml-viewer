@@ -153,10 +153,15 @@ describe('paintHighlight — paints the marker box behind the glyphs', () => {
 
   // Windows PowerPoint 16.0.20430 (#1896): Arial at 48 pt draws the marker
   // from baseline - 42.75 pt over 53.64 pt, the usWin extent ending at the
-  // bottom of the run's 1.2 x size line box.
+  // bottom of the run's 1.2 x size line box. The face box is the measured
+  // Canvas font box; this context reports Arial's usWin box (1854 / 434 of
+  // 2048 units), as Canvas does on Windows.
   it('uses the face glyph box ending at the run line box bottom', async () => {
     const { powerPointFaceMetrics } = await import('./powerpoint-line-metrics.js');
-    const arial = powerPointFaceMetrics('Arial', false, false)!;
+    const probe = { font: '', measureText: () => ({
+      fontBoundingBoxAscent: 1000 * 1854 / 2048, fontBoundingBoxDescent: 1000 * 434 / 2048,
+    }) as TextMetrics };
+    const arial = powerPointFaceMetrics(probe, '1000px "text-highlight usWin face"', false)!;
     const { ctx, ops } = mockCtx();
     paintHighlight(ctx, 0, 100, 30, 48, 'rgba(255,255,0,1)', 'rgba(0,0,0,1)', arial);
     const rect = ops[0]!;

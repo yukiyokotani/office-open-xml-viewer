@@ -412,29 +412,6 @@ jobs:
         env:
           OOXML_REQUIRE_SKIA: '1'
 
-  # Python regression for the font reference-metrics generator. uv supplies
-  # its pinned dependency.
-  python:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - uses: astral-sh/setup-uv@v6
-
-      - name: Python tool tests
-        run: pnpm test:python
-
   # The TypeScript packages import the generated WASM .d.ts/.js, so tsc needs
   # the `wasm-outputs` artifact.
   tsc:
@@ -545,7 +522,7 @@ jobs:
   # or cancelled dependency fails it.
   typecheck:
     if: ${{ always() }}
-    needs: [wasm, static, unit, python, tsc, build]
+    needs: [wasm, static, unit, tsc, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

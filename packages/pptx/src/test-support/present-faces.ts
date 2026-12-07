@@ -1,14 +1,13 @@
-import { normalizeLocalFontMetricFamily, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
+import { normalizeLocalFontMetricFamily } from '@silurus/ooxml-core';
 import { renderTextBody as renderTextBodyRaw } from '../renderer.js';
 import type { TextBody } from '../types.js';
 
 type RenderTextBodyArgs = Parameters<typeof renderTextBodyRaw>;
 
 /**
- * Line metrics admit a face's PowerPoint catalog geometry only when that face
- * is present (an exact local() office route was loaded). These controls model
- * PowerPoint with its authored faces installed, so declare every family the
- * body names as present, in each weight/style tuple, painting as itself.
+ * Line metrics are measured only for a face that paints (a deck-embedded face
+ * or an installed authored family). These controls model PowerPoint with its
+ * authored faces installed, so declare every family the body names installed.
  */
 export function presentFacesContext(body: TextBody): NonNullable<RenderTextBodyArgs[13]> {
   const families = new Set<string>();
@@ -21,21 +20,8 @@ export function presentFacesContext(body: TextBody): NonNullable<RenderTextBodyA
       }
     }
   }
-  const officeFontRoutes: Record<string, OfficeFontFallbackRoute> = {};
-  for (const family of families) {
-    for (const weight of [400, 700]) {
-      for (const style of ['normal', 'italic'] as const) {
-        const key = normalizeLocalFontMetricFamily(family);
-        const routeKey = weight === 400 && style === 'normal' ? key : `${key}:${weight}:${style}`;
-        officeFontRoutes[routeKey] = {
-          requestedFamily: family, family, source: 'local',
-          resourceIdentity: `office-local:local("${family}")`, weight, style,
-          metric: { family, weight, style },
-        } as OfficeFontFallbackRoute;
-      }
-    }
-  }
-  return { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeFontRoutes };
+  const officeInstalledFamilies = [...new Set([...families].map(normalizeLocalFontMetricFamily))].sort();
+  return { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies };
 }
 
 /** renderTextBody with the body's faces declared present unless a context is given. */

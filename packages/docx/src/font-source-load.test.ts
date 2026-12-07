@@ -217,7 +217,7 @@ describe('loadDocxFontSources', () => {
     const { faces, set, fetched } = install();
     // Latin text, CJK fallback demanded: the kanji subset never loads.
     const latin = docWith([text('Hello')]);
-    const plan = { ...docxFontFamilyPlan(latin, [SOURCE], undefined, { routes: {} }), fallbackFamilies: ['Noto Sans JP'] };
+    const plan = { ...docxFontFamilyPlan(latin, [SOURCE], undefined, {}), fallbackFamilies: ['Noto Sans JP'] };
     const loaded = await loadDocxFontSources(latin, plan, [SOURCE], { fontSet: set });
     // A demanded subset is registered from the bytes the library fetched;
     // the others are neither fetched nor registered.
@@ -246,7 +246,7 @@ describe('loadDocxFontSources', () => {
 
     // Mixed Latin + kanji: the kanji subset loads too.
     const mixed = docWith([text('Hello 本')]);
-    const mixedPlan = docxFontFamilyPlan(mixed, [SOURCE], undefined, { routes: {} });
+    const mixedPlan = docxFontFamilyPlan(mixed, [SOURCE], undefined, {});
     expect(mixedPlan.fallbackFamilies).toContain('Noto Sans JP');
     const second = await loadDocxFontSources(mixed, mixedPlan, [SOURCE], { fontSet: set });
     const jp = second.loaded.families.get('noto sans jp');
@@ -258,7 +258,7 @@ describe('loadDocxFontSources', () => {
     const { faces, set } = install();
     const doc = docWith([text('Hello')]);
     (doc.body[0] as { numbering?: object }).numbering = { text: '\uF0B7', fontFamily: 'Symbol' };
-    const plan = { ...docxFontFamilyPlan(doc, [SOURCE], undefined, { routes: {} }), fallbackFamilies: ['Noto Sans JP'] };
+    const plan = { ...docxFontFamilyPlan(doc, [SOURCE], undefined, {}), fallbackFamilies: ['Noto Sans JP'] };
     const loaded = await loadDocxFontSources(doc, plan, [SOURCE], { fontSet: set });
     const jp = loaded.loaded.families.get('noto sans jp');
     // The kanji subset holds no scalar the bullet or its conversion paints.
@@ -274,7 +274,7 @@ describe('loadDocxFontSources', () => {
     const bytes = new Uint8Array(12).buffer;
     const acquireResolverFaces = vi.fn(async (_request: { readonly sourceIndex: number }) => new Map([[url, { data: bytes }]]));
     const doc = docWith([text('Hello', { fontFamily: 'Brand' })]);
-    const plan = { ...docxFontFamilyPlan(doc, [source], undefined, { routes: {} }), families: ['Brand'] };
+    const plan = { ...docxFontFamilyPlan(doc, [source], undefined, {}), families: ['Brand'] };
     const loaded = await loadDocxFontSources(doc, plan, [source], {
       fontSet: set, acquireResolverFaces, acquiredFacesOwnedBySession: true,
     });
@@ -288,7 +288,7 @@ describe('loadDocxFontSources', () => {
   it('never demands an installed authored family', async () => {
     const { set, fetched } = install();
     const doc = docWith([text('Hello')]);
-    const plan = docxFontFamilyPlan(doc, [SOURCE], undefined, { routes: {}, installed: ['calibri'] });
+    const plan = docxFontFamilyPlan(doc, [SOURCE], undefined, { installed: ['calibri'] });
     expect(plan.families).toEqual([]);
     expect(plan.installedSubstituteFamilies).toEqual(['calibri']);
     const loaded = await loadDocxFontSources(doc, plan, [SOURCE], { fontSet: set });
@@ -307,7 +307,7 @@ describe('loadDocxFontSources', () => {
       substitutions: OFFICE_FONT_SUBSTITUTIONS,
     });
     for (const sources of [[own, naskh], [own]]) {
-      const plan = docxFontFamilyPlan(doc, sources, undefined, { routes: {} });
+      const plan = docxFontFamilyPlan(doc, sources, undefined, {});
       expect(plan.families).toContain('Sakkal Majalla');
       const loaded = await loadDocxFontSources(doc, plan, sources, { fontSet: set });
       expect(loaded.loaded.faces.map((face) => face.family)).toContain('Sakkal Majalla');
@@ -315,7 +315,7 @@ describe('loadDocxFontSources', () => {
     }
     // Without an own face, the Arabic-scoped substitute is not requested for
     // Latin-only text.
-    const plan = docxFontFamilyPlan(doc, [naskh], undefined, { routes: {} });
+    const plan = docxFontFamilyPlan(doc, [naskh], undefined, {});
     const loaded = await loadDocxFontSources(doc, plan, [naskh], { fontSet: set });
     expect(loaded.loaded.substitutions.size).toBe(0);
     expect(fetched).toEqual([]);

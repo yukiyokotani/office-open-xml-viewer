@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { tableFaceMetric } from './test-support/present-face.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
@@ -436,7 +437,10 @@ describe('review regressions', () => {
     // MS Mincho 9pt: an 11.7pt horizontal single line, 12.1pt vertically.
     const text = createTextLayoutService({
       fonts: createFontResolver([{ requestedFamily: 'MS Mincho', resolvedFamily: 'MS Mincho',
-        source: 'local' as const, resourceIdentity: 'office-local:local("MS Mincho")' }]),
+        source: 'local' as const, resourceIdentity: 'local:ms-mincho' }]),
+      // Fixture tables: 256 units, hhea and usWin 220/36, Far East.
+      fontMetrics: { 'ms mincho': tableFaceMetric('MS Mincho',
+        { unitsPerEm: 256, hhea: [220, -36, 0], win: [220, 36], farEast: true }, 'local:ms-mincho') },
       measurer: { fingerprint: 'vertical-mark-fixture',
         measure: (request) => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }) },
     });

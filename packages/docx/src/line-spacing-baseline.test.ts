@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { presentNativeRoutes } from './test-support/present-face.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import { renderDocumentToCanvas } from './renderer.js';
@@ -502,18 +503,18 @@ describe('Word for Mac uniform positioned text in an automatic line', () => {
     const { canvas, fillTextCalls } = makeRecordingCanvas(ratios);
     const model = docWith(...paragraphs) as Any;
     model.fontFamilyClasses = { [family]: 'swiss' };
-    // The recording Canvas models a loaded Office face. Make that identity
-    // explicit so its pinned hhea reference is not lent to a CSS fallback.
-    const exactLocal = testFontSnapshot([{ family }]);
-    const key = family.toLowerCase();
-    exactLocal[key] = {
-      ...exactLocal[key], sourceIdentity: `office-local:local("${family}")`,
-    };
+    // The recording Canvas models the installed face; its route carries the
+    // face's measured normal line.
+    const nativeRouteMetrics = presentNativeRoutes(model, {
+      [family]: family === 'Calibri'
+        ? { unitsPerEm: 2048, ascent: 1950, descent: 550, lineGap: 0 }
+        : { unitsPerEm: 2048, ascent: 1854, descent: 434, lineGap: 67 },
+    });
     await renderDocumentToCanvas(model, canvas, 0, {
       dpr: 1,
       width: 400,
       layoutServices: createLayoutServices(model, {
-        localMetrics: exactLocal,
+        nativeRouteMetrics,
         measureContext: canvas.getContext('2d'),
       }),
     });

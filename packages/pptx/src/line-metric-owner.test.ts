@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import type { TextRunData } from '@silurus/ooxml-core';
+import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
+import { layoutParagraph, type RenderContext } from './renderer.js';
+import type { Paragraph } from './types.js';
+
+// The line metric of a run is the box of the face that paints its text in the
+// stack the renderer builds, proven with the route sentinels; the Far East
+// class comes from the authored face's DrawingML charset.
+
+const SENTINEL_NAMES: readonly string[] = SENTINELS.map((s) => s.family);
+const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui']);
+
+/** A realm with an installed Latin-only face, a served face under a private
+ * family and library faces that draw everything. Boxes are distinct per face. */
+interface FakeFace { family: string; style: string; weight: string; unicodeRange: string }
+
+function realm(
+  installedLatin: string, served: string, libraryFaces = true, latinBox: [number, number] = [0.8, 0.2],
+  faces: FakeFace[] = [],
+) {
+  const covers = (family: string, ch: string) => {
+    if (SENTINEL_NAMES.includes(family)) return true;
+    if (family === installedLatin) return ch.codePointAt(0)! < 0x80;
+    if (family === served) return true;
+    // Generic faces, and library faces when the host has them, draw every
+    // character.
+    return GENERIC.has(family) || (libraryFaces && !family.startsWith('Absent'));
+  };
+  const box = (family: string) => family === installedLatin ? latinBox
+    : family === served ? [0.9, 0.3] : GENERIC.has(family) ? [0.7, 0.3] : [1.0, 0.25];
+  const ctx = {
+    font: '',
+    textBaseline: 'alphabetic',
+    // Each realm is its own document with its own font set.
+    canvas: { ownerDocument: { fonts: { forEach: (fn: (face: FakeFace) => void) => faces.forEach(fn) } } },
+    measureText(text: string) {
+      const split = /^(.*?)(\d*\.?\d+)px\s+(.+)$/su.exec(ctx.font)!;
+      const size = Number(split[2]);
+      const families = (parseFamilyList(split[3]!) ?? []).map((e) => e.name);
+      const lead = families.find((f) => SENTINEL_NAMES.includes(f) || f === served || f === installedLatin
+        || GENERIC.has(f) || (libraryFaces && !f.startsWith('Absent')))!;
+      const sentinelLead = SENTINELS.find((s) => s.family === lead);
+      let width = 0;
+      let up = 0;
+      let down = 0;
+      for (const ch of text) {
+        const family = families.find((f) => covers(f, ch));
+        const sentinel = SENTINELS.find((s) => s.family === family);
+        if (sentinel) {
+          width += sentinel.advance * size / SENTINEL_UPM;
+          up = Math.max(up, sentinel.inkUp * size / SENTINEL_UPM);
+          down = Math.max(down, sentinel.inkDown * size / SENTINEL_UPM);
+        } else {
+          width += (0.5 + (family ? families.indexOf(family) : 9) / 100) * size;
+          up = Math.max(up, 0.6 * size);
+        }
+      }
+      const [ascent, descent] = sentinelLead
+        ? [sentinelLead.ascent / SENTINEL_UPM, sentinelLead.descent / SENTINEL_UPM] : box(lead);
+      // Canvas reports the font box from the current textBaseline.
+      const shift = ctx.textBaseline === 'top' ? -ascent! * size
+        : ctx.textBaseline === 'middle' ? -(ascent! - descent!) * size / 2 : 0;
+      return {
+        width, actualBoundingBoxAscent: up, actualBoundingBoxDescent: down,
+        actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+        fontBoundingBoxAscent: ascent! * size + shift, fontBoundingBoxDescent: descent! * size - shift,
+      } as TextMetrics;
+    },
+  };
+  return new Proxy(ctx, {
+    get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
+    set: (target, key, value) => { (target as Record<string | symbol, unknown>)[key] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+function paragraph(text: string, font: string, charset?: string): Paragraph {
+  return {
+    alignment: 'l', marL: 0, marR: 0, indent: 0, spaceBefore: null, spaceAfter: null,
+    spaceLine: { type: 'pct', val: 100000 }, lvl: 0, bullet: { type: 'none' },
+    defFontSize: null, defColor: null, defBold: null, defItalic: null, defFontFamily: null,
+    tabStops: [], eaLnBrk: true,
+    runs: [{
+      type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 24, color: '000000', fontFamily: font,
+      characterChildAttributes: { latin: { typeface: font, ...(charset ? { charset } : {}) } },
+    } as TextRunData],
+  } as Paragraph;
+}
+
+const metricOf = (ctx: CanvasRenderingContext2D, para: Paragraph, rc: RenderContext, text: string) => {
+  const [line] = layoutParagraph(ctx, para, 1e6, 24, '#000', 1 / 12700, 0, false, false, 1, undefined, rc);
+  return line!.segments.find((segment) => segment.text.includes(text))?.lineMetric;
+};
+
+describe('PowerPoint line metric of the painting face', () => {
+  it('measures the fallback face that paints CJK after an installed Latin face', () => {
+    const ctx = realm('Latin Face', '__served');
+    const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'] };
+    const latin = metricOf(ctx, paragraph('Ab', 'Latin Face'), rc, 'A');
+    expect(latin?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+    // The installed Latin face lacks the ideograph: a library face of the
+    // stack paints it, and its box is the cluster's line metric.
+    const cjk = metricOf(ctx, paragraph('一', 'Latin Face'), rc, '一');
+    expect(cjk?.glyph).toEqual({ ascent: 1, descent: 0.25 });
+  });
+
+  it('measures a served face of an absent family and applies the authored Far East class', () => {
+    const ctx = realm('Latin Face', '__served');
+    const rc = {
+      themeMajorFont: null, themeMinorFont: null, dpr: 1,
+      fontSources: { substitutions: new Map(), families: new Map([['absent face', '__served']]) },
+    } as unknown as RenderContext;
+    const metric = metricOf(ctx, paragraph('Ab', 'Absent Face', '-128'), rc, 'A');
+    expect(metric?.glyph).toEqual({ ascent: 0.9, descent: 0.3 });
+    // Far East class from the authored charset: 1.3 × the box, centred.
+    expect(metric?.excel?.ascent).toBeCloseTo(0.9 + 0.18, 6);
+    expect(metric?.excel?.descent).toBeCloseTo(0.3 + 0.18, 6);
+    const latinClass = metricOf(ctx, paragraph('Ab', 'Absent Face', '0'), rc, 'A');
+    expect(latinClass?.excel).toEqual({ ascent: 0.9, descent: 0.3 });
+  });
+
+  it('reads an embedded face\'s charset under its authored typeface', () => {
+    const ctx = realm('Latin Face', '__served');
+    const rc = {
+      themeMajorFont: null, themeMinorFont: null, dpr: 1,
+      embeddedFontAliases: new Map([['embedded face', '__embedded_face']]),
+      embeddedFontAuthoredFamilies: new Map([['__embedded_face', 'Embedded Face']]),
+    } as unknown as RenderContext;
+    const metric = metricOf(ctx, paragraph('Ab', 'Embedded Face', '-128'), rc, 'A');
+    // The private alias paints; the authored record's SHIFTJIS charset gives
+    // the Far East box (1.3 × 1.25 em, centred).
+    expect(metric?.glyph).toEqual({ ascent: 1, descent: 0.25 });
+    expect(metric?.excel?.ascent).toBeCloseTo(1 + 0.1875, 6);
+    expect(metric?.excel?.descent).toBeCloseTo(0.25 + 0.1875, 6);
+  });
+
+  it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {
+    const render = (): RenderContext => ({
+      themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
+    });
+    const first = metricOf(realm('Latin Face', '__served'), paragraph('Ab', 'Latin Face'), render(), 'A');
+    // Same font string, another realm (a foreign canvas, or the same family
+    // replaced by a face of another box): the next render measures it.
+    const second = metricOf(realm('Latin Face', '__served', true, [0.75, 0.25]), paragraph('Ab', 'Latin Face'), render(), 'A');
+    expect(first?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+    expect(second?.glyph).toEqual({ ascent: 0.75, descent: 0.25 });
+  });
+
+  it('keeps the ordinary line model when the painting family is registered as several faces', () => {
+    const rc = (): RenderContext => ({
+      themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
+    });
+    const split: FakeFace[] = [
+      { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+0-7F' },
+      { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+3000-9FFF' },
+    ];
+    expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], split), paragraph('Ab', 'Latin Face'), rc(), 'A'))
+      .toBeUndefined();
+    // One registered face for the run's style and weight: its box is the run's.
+    const one: FakeFace[] = [split[0]!, { ...split[1]!, style: 'italic' }];
+    expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], one), paragraph('Ab', 'Latin Face'),
+      rc(), 'A')?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+  });
+
+  it('measures the box under the alphabetic baseline whatever the caller left set', () => {
+    for (const baseline of ['top', 'middle'] as const) {
+      const ctx = realm('Latin Face', '__served');
+      ctx.textBaseline = baseline;
+      const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'] };
+      expect(metricOf(ctx, paragraph('Ab', 'Latin Face'), rc, 'A')?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+      expect(ctx.textBaseline).toBe(baseline);
+    }
+  });
+
+  it('keeps the ordinary line model when only a generic face paints', () => {
+    const ctx = realm('Latin Face', '__served', false);
+    const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
+    expect(metricOf(ctx, paragraph('Ab', 'Absent Face'), rc, 'A')).toBeUndefined();
+  });
+});

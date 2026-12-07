@@ -10,10 +10,12 @@ import {
   canvasFontString,
   createSymbolFaceOracle,
   createNamedFamilyOracle,
-  fontFaceWeightCovers,
+  farEastFaceClass,
+  weightedAverageCharWidth,
 } from '@silurus/ooxml-core';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
-import type { FontSubstituteScript, OfficeFontFallbackRoute } from '@silurus/ooxml-core';
+import type { FontSubstituteScript } from '@silurus/ooxml-core';
+import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { scriptScopedSubstitutedFamilies } from '../font-substitution-scope.js';
 import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdentity } from '../source-font-metrics.js';
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
@@ -45,7 +47,6 @@ import {
   type TextLayoutService,
 } from './text.js';
 import type { LayoutServices } from './types.js';
-import { ownsGlyphs, sameGlyphRaster } from '../glyph-raster-proof.js';
 
 export interface LoadedFontFaceRecord {
   readonly family: string;
@@ -84,8 +85,6 @@ export interface ProductionLayoutServiceOptions {
   readonly textAdvancePlanner?: import('@silurus/ooxml-core').TextAdvancePlanner;
   /** Exact registrations returned by the DOCX loader. */
   readonly embeddedRoutes?: readonly LoadedEmbeddedFontRoute[];
-  /** Exact local registrations, scoped to this FontFaceSet. */
-  readonly officeRoutes?: readonly OfficeFontFallbackRoute[];
   /** Faces the font sources loaded for this document (`font-source-load.ts`):
    * the demanded names in demand order and the session snapshot. */
   readonly sourceFonts?: import('../source-font-metrics.js').DocxSourceFonts;
@@ -126,6 +125,39 @@ function docxScriptScopedFamilies(
         .filter((substitution) => substitution.script === script && fontFamilyKey(substitution.use) !== key)
         .map((substitution) => substitution.use))],
     }]));
+}
+
+/** Size the average character width is measured at: large enough that
+ * integer-rounded advances of a hinting backend stay below 0.1% of the em. */
+const AVERAGE_WIDTH_PROBE_PT = 1000;
+
+/** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)
+ * covers a WordprocessingML weight. */
+function fontFaceWeightCovers(descriptor: string, weight: number): boolean {
+  const normalized = descriptor.trim().toLowerCase();
+  if (normalized === 'normal') return weight === 400;
+  if (normalized === 'bold') return weight === 700;
+  const range = /^(\d+)(?:\s+(\d+))?$/u.exec(normalized);
+  if (!range) return false;
+  return Number(range[1]) <= weight && weight <= Number(range[2] ?? range[1]);
+}
+
+/** Normalized authored families whose document data (§17.8.3.20 `w:sig@csb0`
+ * code pages, else §17.8.3.2 `w:charset`) classes the authored face as Far
+ * East (core far-east-class.ts). The class is the authored face's, so it
+ * holds whichever face draws (font-metrics.ts measuredMetricForAuthoredClass). */
+export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
+  const codePages = source.fonts.familyCodePages ?? {};
+  const charsets = source.fontFamilyCharsets;
+  const names = new Set([...Object.keys(codePages), ...Object.keys(charsets)]);
+  return [...names].filter((name) => {
+    const charsetHex = ownValue(charsets, name);
+    const charset = charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16);
+    return farEastFaceClass({
+      codePages: ownValue(codePages, name),
+      charset: Number.isFinite(charset) ? charset : undefined,
+    });
+  }).map((name) => name.trim().toLowerCase()).sort();
 }
 
 /** Every family layout can route for this document (authored, classified,
@@ -200,21 +232,6 @@ export function createProductionTextLayoutService(
       !metric.sourceIdentity?.startsWith('provided-sfnt:')
       || !embeddedTuples.has(`${normalizedFaceFamily(metric.requestedFamily ?? key)}:${metric.weight ?? 400}:${metric.style ?? 'normal'}`)));
   const localMetrics = snapshotFontMetrics(unshadowed(options.localMetrics));
-  const localTuples = new Set(Object.entries(localMetrics).map(([key, metric]) =>
-    `${normalizedFaceFamily(metric.requestedFamily ?? key)}:${metric.weight ?? 400}:${metric.style ?? 'normal'}`));
-  // A document-embedded face and an application-provided exact resource outrank
-  // the library's offline fallback for the same authored tuple.
-  const officeRoutes = (options.officeRoutes ?? []).filter((route) => {
-    const tuple = `${normalizedFaceFamily(route.requestedFamily)}:${route.weight}:${route.style}`;
-    return !embeddedTuples.has(tuple) && !localTuples.has(tuple);
-  });
-  const officeMetrics = Object.fromEntries(officeRoutes.flatMap((route) => {
-    if (route.metric.lineHeightRatio == null) return [];
-    const requested = normalizedFaceFamily(route.requestedFamily);
-    const key = route.weight === 400 && route.style === 'normal'
-      ? requested : `${requested}:${route.weight}:${route.style}`;
-    return [[key, route.metric]];
-  }));
   const fontSet = options.fontSet === undefined ? activeFontSet() : options.fontSet;
   // Served faces are sized from their own tables (source-font-metrics.ts),
   // exactly as an installed or embedded face with the same tables.
@@ -226,20 +243,8 @@ export function createProductionTextLayoutService(
   const fontMetrics = snapshotFontMetrics({
     ...sourceMetrics,
     ...localMetrics,
-    ...officeMetrics,
     ...unshadowed(options.fontMetrics),
   });
-  for (const route of officeRoutes) {
-    inventory.push({
-      requestedFamily: route.requestedFamily,
-      resolvedFamily: route.family,
-      source: route.source,
-      resourceIdentity: route.resourceIdentity,
-      weight: route.weight,
-      style: route.style,
-      ...(route.coverageProbeFamily ? { coverageProbeFamily: route.coverageProbeFamily } : {}),
-    });
-  }
   for (const [requestedFamily, metric] of Object.entries(localMetrics)) {
     inventory.push({
       requestedFamily: metric.requestedFamily ?? requestedFamily,
@@ -460,6 +465,7 @@ export function createProductionTextLayoutService(
       ...(supportsDirectedContext ? { glyphContoursSupportDirection: true as const } : {}) } : {}),
     fonts: createFontResolver(inventory, {
       installedFamilies: options.installedFamilies,
+      farEastFamilies: documentFarEastFamilies(source),
       shadowedFamilies: [...shadowedFamilies],
       regionalFamilyLists: Object.fromEntries((['sc', 'tc', 'hk', 'jp', 'kr'] as const).map(region => [
         region,
@@ -526,20 +532,18 @@ export function createProductionTextLayoutService(
       // DOM-dependent vertical documents cannot retain worker mode, so folding
       // that unused capability into the general text snapshot would make equal
       // horizontal main/worker services advertise unequal cache identities.
-      // v2 proves synthesized faces; v4 additionally owns temporary projectable
+      // v4 owns temporary projectable
       // directed source bundles. Capability participates in the stable semantic
       // fingerprint, independently of source occurrence or cache history.
       // v6/v3: a shorthand the context grid-fits at its own size is measured
       // at the reference em (core reference-advances.ts).
       // +named-family-lang: run languages reach Canvas (named-family text, in
       // a font set that can prove it); untagged documents keep the identity.
-      fingerprint: (supportsDirectedContext ? 'canvas-projectable-directed-prefix-text-metrics-v6'
-        : context ? 'canvas-text-metrics-v3' : 'deterministic-text-metrics-v1')
+      // v7/v4: no synthesized-face raster proofs; the painting face's
+      // average character width is measured (averageCharWidthRatio).
+      fingerprint: (supportsDirectedContext ? 'canvas-projectable-directed-prefix-text-metrics-v7'
+        : context ? 'canvas-text-metrics-v4' : 'deterministic-text-metrics-v1')
         + (namedFamilyOracle?.available ? '+named-family-lang' : ''),
-      ...(context ? {
-        sameGlyphRaster,
-        ownsGlyphs,
-      } : {}),
       ...(namedFamilyOracle ? {
         // Judged in the font set of the canvas that measures and paints (the
         // symbol oracle's owner); results live with this service's snapshot.
@@ -547,7 +551,16 @@ export function createProductionTextLayoutService(
           namedFamilyOracle!.draws(request.fontRoute.familyList, request.weight, request.style, request.text),
       } : {}),
       measure,
-      ...(supportsDirectedContext ? { measureDirected: measure, supportsDirectedAuxiliaries: true as const } : {}),
+      ...(context ? {
+        // The OS/2 xAvgCharWidth definition over the face that paints the
+        // route (core weightedAverageCharWidth), for every face alike.
+        averageCharWidthRatio: (request: Readonly<import('./text.js').AverageCharWidthRequest>) =>
+          weightedAverageCharWidth((character) => measure({
+            text: character, fontRoute: request.fontRoute, fontSizePt: AVERAGE_WIDTH_PROBE_PT,
+            weight: request.weight, style: request.style, letterSpacingPt: 0, kerning: false,
+          }).advancePt, AVERAGE_WIDTH_PROBE_PT),
+      } : {}),
+      ...(supportsDirectedContext ? { measureDirected: measure } : {}),
     },
   });
 }

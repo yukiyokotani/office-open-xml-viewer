@@ -188,6 +188,17 @@ export function auditAwaitCase(file, name, previous, current) {
       candidate = [...candidate.slice(0, index), 'preloadGoogleFonts', ...candidate.slice(index + 1)];
     }
   }
+  // The per-family metric catalogue is gone: the exact local() office-face
+  // load barrier becomes the family presence probe at the same position.
+  // Accept exactly that one rename while the merge base still awaits the old
+  // callee; any other addition, removal or reordering still fails.
+  if (file === 'packages/docx/src/document.ts' && name === 'load') {
+    const index = baseline.indexOf('loadOfficeFontFallbacks');
+    if (index >= 0 && candidate[index] === 'probeFontFamilyPresence'
+      && candidate.filter((entry) => entry === 'probeFontFamilyPresence').length === 1) {
+      candidate = [...candidate.slice(0, index), 'loadOfficeFontFallbacks', ...candidate.slice(index + 1)];
+    }
+  }
   // PPTX font sources (LoadOptions.fonts) replace the Google-only presentation
   // lease barrier with the generic font-source barrier at the same position
   // (its opt-in gate is now `opts.fonts`, so the old callee normalization does

@@ -1,49 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { excelDrawingMlLineRatios } from './office-auto-line.js';
+import { excelMeasuredLineRatios } from './office-auto-line.js';
+import { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './far-east-class.js';
 
-const total = (r: ReturnType<typeof excelDrawingMlLineRatios>) => (r ? r.ascentRatio + r.descentRatio : NaN);
-
-describe('excelDrawingMlLineRatios (#1604 Excel controls)', () => {
-  it('uses the usWin box for bundled Far East faces (Yu Gothic 1.673 em, not hhea 1.433 em)', () => {
-    const r = excelDrawingMlLineRatios({
-      faceSource: 'office-bundle', unitsPerEm: 2048, hhea: [1802, -455, 1024], win: [2017, 619],
-      farEastCodePage: true,
-    })!;
-    const box = (2017 + 619) / 2048;
-    expect(r.ascentRatio).toBeCloseTo(2017 / 2048 + 0.15 * box, 10);
-    expect(r.descentRatio).toBeCloseTo(619 / 2048 + 0.15 * box, 10);
+describe('excelMeasuredLineRatios (#1604 Excel rule over the measured face box)', () => {
+  it('centres 1.3 × the box for the Far East class and keeps the box otherwise', () => {
+    const box = { ascent: 0.985, descent: 0.302 };
+    const far = excelMeasuredLineRatios(box, true)!;
+    expect(far.ascentRatio).toBeCloseTo(0.985 + 0.15 * 1.287, 12);
+    expect(far.descentRatio).toBeCloseTo(0.302 + 0.15 * 1.287, 12);
+    expect(excelMeasuredLineRatios(box, false)).toEqual({ ascentRatio: 0.985, descentRatio: 0.302 });
   });
 
-  it('uses usWin plus TEXTMETRIC external leading for other bundled faces', () => {
-    // Baskerville Old Face: Excel 1.141 em (hhea 1.0 em).
-    expect(total(excelDrawingMlLineRatios({
-      faceSource: 'office-bundle', unitsPerEm: 2048, hhea: [1536, -512, 0], win: [1805, 531],
-      farEastCodePage: false,
-    }))).toBeCloseTo(2336 / 2048, 10);
-    // A taller usWin box absorbs the hhea lineGap first.
-    const clamp = excelDrawingMlLineRatios({
-      faceSource: 'office-bundle', unitsPerEm: 1000, hhea: [900, -200, 150], win: [950, 250],
-      farEastCodePage: false,
-    })!;
-    expect(clamp.ascentRatio).toBeCloseTo(1, 10);
+  it('declines an empty or non-finite box', () => {
+    expect(excelMeasuredLineRatios({ ascent: 0, descent: 0 }, false)).toBeNull();
+    expect(excelMeasuredLineRatios({ ascent: Number.NaN, descent: 0.2 }, true)).toBeNull();
+  });
+});
+
+describe('farEastFaceClass (document record of the authored face)', () => {
+  it('reads OS/2 code-page bits 17–20 from w:sig@csb0 before the charset', () => {
+    expect(farEastClassFromCodePages('00020000')).toBe(true); // JIS/Japan
+    expect(farEastClassFromCodePages('00100000')).toBe(true); // Chinese Traditional
+    expect(farEastClassFromCodePages('200001FF')).toBe(false);
+    expect(farEastClassFromCodePages('00200000')).toBe(false); // Johab, bit 21
+    expect(farEastClassFromCodePages('zz')).toBeUndefined();
+    expect(farEastClassFromCodePages('00000000')).toBeUndefined();
+    expect(farEastFaceClass({ codePages: '000001FF', charset: 128 })).toBe(false);
   });
 
-  it('uses typo metrics for a bundled face that sets USE_TYPO_METRICS (Gabriola 1.700 em)', () => {
-    const r = excelDrawingMlLineRatios({
-      faceSource: 'office-bundle', unitsPerEm: 4096, hhea: [2800, -1296, 2867], win: [4880, 2660],
-      typoMetrics: [2800, -1296, 2867], farEastCodePage: false,
-    })!;
-    expect(r.ascentRatio).toBeCloseTo((2800 + 2867) / 4096, 10);
-    expect(total(r)).toBeCloseTo((2800 + 1296 + 2867) / 4096, 10);
-  });
-
-  it('uses hhea for macOS system faces and leaves their Far East class unmeasured', () => {
-    // Palatino: Excel 1.100 em (usWin 1.656 em).
-    expect(total(excelDrawingMlLineRatios({
-      faceSource: 'system', unitsPerEm: 2048, hhea: [1685, -568, 0], win: [2403, 989], farEastCodePage: false,
-    }))).toBeCloseTo(2253 / 2048, 10);
-    expect(excelDrawingMlLineRatios({
-      faceSource: 'system', unitsPerEm: 1000, hhea: [880, -120, 0], win: [880, 120], farEastCodePage: true,
-    })).toBeNull();
+  it('falls back to the charset (signed in DrawingML) and to false', () => {
+    expect(farEastClassFromCharset(-128)).toBe(true);
+    expect(farEastClassFromCharset(134)).toBe(true);
+    expect(farEastClassFromCharset(130)).toBe(false);
+    expect(farEastClassFromCharset(0)).toBe(false);
+    expect(farEastFaceClass({ charset: 0x88 })).toBe(true);
+    expect(farEastFaceClass({})).toBe(false);
   });
 });

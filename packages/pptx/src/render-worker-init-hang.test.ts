@@ -12,9 +12,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const initMock = vi.fn();
 const openSourceMock = vi.fn();
 const fontMocks = vi.hoisted(() => ({
-  load: vi.fn(),
-  unload: vi.fn(),
-  requests: vi.fn(),
+  probe: vi.fn(),
+  release: vi.fn(),
+  families: vi.fn(),
   render: vi.fn(),
 }));
 let bootstrapEmbeddedFonts: unknown[] = [];
@@ -100,8 +100,8 @@ vi.mock('./wasm/pptx_parser.js', () => ({
 }));
 vi.mock('@silurus/ooxml-core', async (importOriginal) => ({
   ...await importOriginal<typeof import('@silurus/ooxml-core')>(),
-  loadOfficeFontFallbacks: fontMocks.load,
-  unloadOfficeFontFallbacks: fontMocks.unload,
+  probeFontFamilyPresence: fontMocks.probe,
+  releaseFontFaces: fontMocks.release,
 }));
 // No family is installed on the test host: every presence probe completes
 // and finds nothing, without driving the fake FontFace through local() loads.
@@ -125,7 +125,7 @@ vi.mock('@silurus/ooxml-core/internal/model-source', async (importOriginal) => (
 }));
 vi.mock('./font-requests', async (importOriginal) => ({
   ...await importOriginal<typeof import('./font-requests')>(),
-  pptxSlideOfficeFontRequests: fontMocks.requests,
+  pptxSlideFaceFamilies: fontMocks.families,
 }));
 vi.mock('./renderer', () => ({ renderSlideWithEmbeddedFonts: fontMocks.render }));
 
@@ -166,9 +166,13 @@ async function loadRenderWorker(): Promise<FakeSelf> {
 beforeEach(() => {
   initMock.mockReset();
   openSourceMock.mockReset();
-  fontMocks.load.mockReset();
-  fontMocks.unload.mockReset();
-  fontMocks.requests.mockReset();
+  fontMocks.probe.mockReset();
+  fontMocks.release.mockReset();
+  fontMocks.families.mockReset();
+  fontMocks.probe.mockImplementation(async (families: readonly string[]) => ({
+    installed: new Set<string>(),
+    checked: new Set(families.map((family) => family.trim().toLowerCase())),
+  }));
   fontMocks.render.mockReset();
   bootstrapEmbeddedFonts = [];
   extractedFontCount = 0;
@@ -323,12 +327,10 @@ describe('pptx render-worker.ts — init failure never hangs a request (AR4)', S
     })));
   });
 
-  it('keeps the current slide and its Office font after rejecting a second parse', async () => {
+  it('keeps the current slide and its family presence after rejecting a second parse', async () => {
     initMock.mockResolvedValue(undefined);
-    const face = { family: 'active-deck-face' };
-    const route = { family: 'active-deck-face' };
-    fontMocks.requests.mockReturnValue([{ family: 'Calibri', weight: 400, style: 'normal' }]);
-    fontMocks.load.mockResolvedValue({ faces: [face], routes: { calibri: route } });
+    fontMocks.families.mockReturnValue(['Calibri']);
+    fontMocks.probe.mockResolvedValue({ installed: new Set(['calibri']), checked: new Set(['calibri']) });
     fontMocks.render.mockResolvedValue(undefined);
     vi.stubGlobal('OffscreenCanvas', class { constructor(_width: number, _height: number) {} });
     const fake = await loadRenderWorker();
@@ -343,7 +345,7 @@ describe('pptx render-worker.ts — init failure never hangs a request (AR4)', S
     await settle(() => expect(fake.posted).toContainEqual(expect.objectContaining({
       kind: 'runsCollected', id: 31,
     })));
-    expect(fontMocks.load).toHaveBeenCalledTimes(1);
+    expect(fontMocks.probe).toHaveBeenCalledTimes(1);
 
     send({ kind: 'parse', id: 32, buffer: new ArrayBuffer(4), resourcePolicy });
     await settle(() => expect(fake.posted).toContainEqual(expect.objectContaining({
@@ -354,11 +356,10 @@ describe('pptx render-worker.ts — init failure never hangs a request (AR4)', S
       kind: 'runsCollected', id: 33,
     })));
 
-    expect(fontMocks.unload).not.toHaveBeenCalled();
-    expect(fontMocks.load).toHaveBeenCalledTimes(1);
+    expect(fontMocks.probe).toHaveBeenCalledTimes(1);
     expect(fontMocks.render).toHaveBeenLastCalledWith(
       expect.anything(), expect.anything(), expect.any(Number), expect.any(Number),
-      expect.objectContaining({ officeFontRoutes: { calibri: route } }),
+      expect.objectContaining({ officeInstalledFamilies: ['calibri'] }),
       expect.any(Function),
     );
   });
@@ -416,7 +417,7 @@ describe('font-source subset readiness in progressive render owners', SUITE_OPTI
   it.each(['default', 'source'] as const)('a registered but unpainted renderer does not widen text-only subset loading (%s)', async (variant) => {
     subsetSlides = ['A'];
     initMock.mockResolvedValue(undefined);
-    fontMocks.requests.mockReturnValue([]);
+    fontMocks.families.mockReturnValue([]);
     fontMocks.render.mockResolvedValue(undefined);
     if (variant === 'source') openSourceMock.mockResolvedValue({ archive: new FakePptxArchive(new Uint8Array()), viewDefaults: {}, close: vi.fn() });
     const faces: Array<{ source: string; status: string }> = [];

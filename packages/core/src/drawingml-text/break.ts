@@ -10,8 +10,19 @@ export type DrawingMlInputRun<T> =
   | { type: 'break'; style?: T }
   | { type: 'object'; width: number; style: T; payload?: unknown; display?: boolean };
 
+/** A stretch of a text segment that one input run supplied: UTF-16 offsets
+ * [start, end) into the segment's text, and the run's input index. */
+export interface DrawingMlSegmentSource {
+  run: number;
+  start: number;
+  end: number;
+}
+
 export type DrawingMlLineSegment<T> =
-  | { type: 'text'; text: string; style: T; width: number }
+  /** `sources` (set on emitted lines) records which input runs a coalesced
+   * segment holds, so a caller can read per-run properties (vertical
+   * metrics, say) without splitting the shaped text. */
+  | { type: 'text'; text: string; style: T; width: number; sources?: DrawingMlSegmentSource[] }
   | { type: 'tab'; style: T; width: number }
   | { type: 'object'; style: T; width: number; payload?: unknown };
 
@@ -85,6 +96,16 @@ type Atom<T> =
 
 const latin = /^\p{Script_Extensions=Latin}$/u;
 const isSpace = <T>(atom: Atom<T>): boolean => atom.type === 'text' && atom.text === ' ';
+/** Append a text atom's stretch to a text segment's sources (contiguous:
+ * the stretch starts where the previous one ends). */
+function addSource<T>(segment: DrawingMlLineSegment<T>, atom: Atom<T>): void {
+  if (segment.type !== 'text' || atom.type !== 'text') return;
+  const sources = segment.sources ??= [];
+  const last = sources.at(-1);
+  const start = last?.end ?? 0;
+  if (last?.run === atom.run) last.end += atom.text.length;
+  else sources.push({ run: atom.run, start, end: start + atom.text.length });
+}
 const isCjk = <T>(atom: Atom<T>): boolean =>
   atom.type === 'text' && isCjkBreakChar(atom.text.codePointAt(0) ?? 0);
 
@@ -317,14 +338,18 @@ export function breakDrawingMlText<T>(
       return Math.max(start + 1, kinsokuSeamFloors[boundary - kinsokuSeamFloorsStart]);
     };
 
-    const appendAtom = (segments: DrawingMlLineSegment<T>[], atom: Atom<T>): void => {
+    const appendAtom = (segments: DrawingMlLineSegment<T>[], atom: Atom<T>, track: boolean): void => {
       if (atom.type === 'text') {
         const last = segments.at(-1);
         if (last?.type === 'text' && sameStyle(last.style, atom.style)) {
+          if (track) addSource(last, atom);
           last.text += atom.text;
           return;
         }
-        segments.push({ type: 'text', text: atom.text, style: atom.style, width: 0 });
+        segments.push({
+          type: 'text', text: atom.text, style: atom.style, width: 0,
+          ...(track ? { sources: [{ run: atom.run, start: 0, end: atom.text.length }] } : {}),
+        });
       } else if (atom.type === 'tab') {
         segments.push({ type: 'tab', style: atom.style, width: 0 });
       } else {
@@ -367,14 +392,21 @@ export function breakDrawingMlText<T>(
       return segments.reduce((sum, seg) => sum + seg.width, 0);
     };
 
-    const makeSegments = (start: number, stop: number, lineIndex: number): DrawingMlBrokenLine<T> => {
+    /** `track`: record each segment's source runs (emitted lines only; fit
+     * probes skip it). */
+    const makeSegments = (start: number, stop: number, lineIndex: number, track = false): DrawingMlBrokenLine<T> => {
       if (plainText !== null && plainOffsets && plainStyle !== undefined) {
         const text = plainText.slice(plainOffsets[start], plainOffsets[stop]);
         const width = options.measureText(text, plainStyle);
-        return { segments: [{ type: 'text', text, style: plainStyle, width }], width };
+        const segment: DrawingMlLineSegment<T> = { type: 'text', text, style: plainStyle, width };
+        if (track) {
+          segment.sources = [];
+          for (let i = start; i < stop; i++) addSource(segment, atoms[i]);
+        }
+        return { segments: [segment], width };
       }
       const segments: DrawingMlLineSegment<T>[] = [];
-      for (let i = start; i < stop; i++) appendAtom(segments, atoms[i]);
+      for (let i = start; i < stop; i++) appendAtom(segments, atoms[i], track);
       return { segments, width: measureSegments(segments, lineIndex) };
     };
 
@@ -775,7 +807,7 @@ export function breakDrawingMlText<T>(
         fit = lo;
       }
       if (fit >= end) {
-        const line = makeSegments(start, end, lineIndex);
+        const line = makeSegments(start, end, lineIndex, true);
         if (regionIndex + 1 < regions.length) line.endsWithBreak = true;
         lines.push(line);
         markLine(start, end);
@@ -868,7 +900,7 @@ export function breakDrawingMlText<T>(
       // Keep authored spaces on the closed line. The controlled PDFs establish
       // the visible word break, but cannot identify the advance of invisible
       // trailing spaces; retaining them preserves that unresolved paint detail.
-      lines.push(makeSegments(start, split, lineIndex));
+      lines.push(makeSegments(start, split, lineIndex, true));
       markLine(start, split);
       start = split;
       while (start < end && isSpace(atoms[start])) start++;

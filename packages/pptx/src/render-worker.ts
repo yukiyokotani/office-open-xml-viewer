@@ -3,10 +3,10 @@ import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
 import type { PptxTextRunInfo, TablePaintedExtent } from './renderer';
 import type { TableRowHeightRule } from './types';
-import { pptxSlideOfficeFontRequests } from './font-requests';
+import { pptxSlideFaceFamilies } from './font-requests';
 import { FontSourceSession, PptxInstalledFamilies, metafileFontDemand, pptxFontDemand } from './font-source-load.js';
 import { assertFontSourceDescriptors, WorkerFontResolverClient, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
-import { acquireOfficeRoutes, distinctOfficeRouteLoads, type AcquiredOfficeRoutes } from './office-route-acquisition.js';
+import { installedOfficeFamilies, type FamilyPresenceCache } from './office-family-presence.js';
 import {
   findPreflightMimeType,
   PresentationPreflightBuilder,
@@ -21,15 +21,15 @@ import {
   activeFontSet,
   createSymbolFaceOracleCache,
   loadNativeRouteSentinels,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   unregisterEmbeddedFonts,
   decodeDataUrl,
   WasmParserHost,
   dropDecodedBitmapCache,
   dropSvgImageCache,
 } from '@silurus/ooxml-core';
-import type { LoadedOfficeFontFallbacks, OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
+import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
   HARD_MAX_PPTX_CACHED_SLIDES,
@@ -55,7 +55,7 @@ import {
   findPptxElementBoundsByIds,
   hitTestPptxSlideContext,
 } from './element-selection';
-import { loadEmbeddedFonts, uncoveredOfficeFontRequests } from './embedded-fonts';
+import { loadEmbeddedFonts } from './embedded-fonts';
 import { ProgressivePreflightGate } from './progressive-preflight-gate';
 import type { WorkerPresentationSourceOwner, WorkerCursorArchive } from './internal/worker-presentation-source';
 
@@ -100,17 +100,15 @@ let nextOperationId = 1;
 type PresentationLifecycleState = 'empty' | 'opening' | 'ready' | 'failed';
 let presentationState: PresentationLifecycleState = 'empty';
 let fontsLoaded: Promise<unknown> = Promise.resolve();
-const officeFontLoads = new Map<string, Promise<LoadedOfficeFontFallbacks>>();
+/** Authored-family presence in this worker realm (office-family-presence.ts). */
+let familyPresence: FamilyPresenceCache = new Map();
 
-async function officeRoutesForRequests(
-  requests: readonly import('@silurus/ooxml-core').OfficeFontFallbackRequest[],
-): Promise<AcquiredOfficeRoutes> {
-  const uncovered = uncoveredOfficeFontRequests(requests, embeddedFontTuples);
+async function installedFamiliesFor(families: readonly string[]): Promise<string[]> {
   const fontSet = activeFontSet();
   // The symbol-font oracle of each render asks its painting context through
   // the route sentinels (core symbol-face.ts).
   if (fontSet) await (symbolSentinels ??= loadNativeRouteSentinels(fontSet).catch(() => null));
-  return acquireOfficeRoutes(officeFontLoads, uncovered, (fresh) => loadOfficeFontFallbacks(fresh, fontSet), fontSet);
+  return installedOfficeFamilies(familyPresence, families, (fresh) => probeFontFamilyPresence(fresh, fontSet), fontSet);
 }
 
 let symbolSentinels: Promise<FontFace[] | null> | null = null;
@@ -123,17 +121,13 @@ function releaseOfficeFonts(): void {
   // render context (core symbol-face-cache.ts).
   symbolFaces.dispose();
   symbolFaces = createSymbolFaceOracleCache();
-  void symbolSentinels?.then((faces) => { if (faces) unloadOfficeFontFallbacks(faces); });
+  void symbolSentinels?.then((faces) => { if (faces) releaseFontFaces(faces); });
   symbolSentinels = null;
-  for (const pending of distinctOfficeRouteLoads(officeFontLoads)) {
-    void pending.then((loaded) => unloadOfficeFontFallbacks(loaded.faces), () => undefined);
-  }
-  officeFontLoads.clear();
+  familyPresence = new Map();
 }
 let embeddedFontFaces: FontFace[] = [];
 let embeddedFontAliases: ReadonlyMap<string, string> = new Map();
 let embeddedFontAuthoredFamilies: ReadonlyMap<string, string> = new Map();
-let embeddedFontTuples: ReadonlySet<string> = new Set();
 let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
 let renderers: LoadedWorkerRenderers = {};
 let rawParts = BoundedRawPartCache.forPackage();
@@ -240,7 +234,6 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   fontsLoaded = Promise.resolve();
   embeddedFontAliases = new Map();
   embeddedFontAuthoredFamilies = new Map();
-  embeddedFontTuples = new Set();
   resourceUsage = undefined;
   // Descriptors crossed the realm boundary: validate them as strictly as the
   // factories did (TypeError / font-source-limit reject the parse).
@@ -260,7 +253,6 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   embeddedFontFaces = embedded.faces;
   embeddedFontAliases = embedded.aliases;
   embeddedFontAuthoredFamilies = embedded.authoredFamilies;
-  embeddedFontTuples = embedded.tuples;
   cjkFallback = request.cjkFallback;
   regionalFormat = request.regionalFormat;
   // Font-source subset loading is library policy keyed to the slide model
@@ -424,10 +416,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
 
     if (request.kind === 'renderSlide') {
-      const officeRequests = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
+      const officeFamilies = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        pptxSlideFaceFamilies(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
-      const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await officeRoutesForRequests(officeRequests);
+      const officeInstalledFamilies = await installedFamiliesFor(officeFamilies);
       // A completed paint sends its table extents with its bitmap; the
       // window side keeps them with whatever accepts the bitmap
       // (table-hit-extents.ts). Runs collection records nothing.
@@ -463,8 +455,6 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           hlinkColor: compact.hlinkColor,
           embeddedFontAliases,
           embeddedFontAuthoredFamilies,
-          embeddedFontTuples,
-          officeFontRoutes,
           officeInstalledFamilies,
           fontSources: fontSources?.loaded,
           symbolFaces,
@@ -491,10 +481,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     }
 
     if (request.kind === 'collectRuns') {
-      const officeRequests = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
+      const officeFamilies = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        pptxSlideFaceFamilies(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
-      const { routes: officeFontRoutes, installed: officeInstalledFamilies } = await officeRoutesForRequests(officeRequests);
+      const officeInstalledFamilies = await installedFamiliesFor(officeFamilies);
       const runs = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
         const { renderSlideWithEmbeddedFonts } = await rendererModule;
@@ -519,8 +509,6 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           hlinkColor: compact.hlinkColor,
           embeddedFontAliases,
           embeddedFontAuthoredFamilies,
-          embeddedFontTuples,
-          officeFontRoutes,
           officeInstalledFamilies,
           fontSources: fontSources?.loaded,
           symbolFaces,

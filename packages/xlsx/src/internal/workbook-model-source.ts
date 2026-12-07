@@ -153,7 +153,7 @@ function sourceWorker(
             (reply) => target.postMessage(reply), event.data,
             // Measured while the model source opens, before this workbook's font
             // sources load: no source substitution yet (as in worker mode).
-            (font) => computeMdw(font.family, font.sizePt, undefined, undefined,
+            (font) => computeMdw(font.family, font.sizePt, undefined,
               font.bold ? 700 : 400, font.italic ? 'italic' : 'normal',
               undefined, undefined, undefined, { family: font.fontFamily, charset: font.charset }),
           );

@@ -213,6 +213,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'Document(ts DocxDocumentModel).diagnostics: missing-in-ts': 'parser diagnostics read by parser-model.ts',
     'Document(ts DocxDocumentModel).fontFamilyCharsets: missing-in-ts': 'read by the layout source store and font services',
     'Document(ts DocxDocumentModel).fontFamilyPanoses: missing-in-ts': 'read by the layout source store and font services',
+    'Document(ts DocxDocumentModel).fontFamilyCodePages: missing-in-ts': 'read by the layout source store and font services',
     'FieldRun<type=field>.boldCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.cs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.fontFamilyCs: missing-in-ts': 'typography acquisition input',

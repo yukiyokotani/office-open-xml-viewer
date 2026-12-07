@@ -1,7 +1,7 @@
 import { compatProfile } from '../test-support/compat-environment.test-support.js';
 import { expect, it } from 'vitest';
 import { createLayoutServices } from '../layout-runtime.js';
-import { testFontSnapshot } from './test-font-snapshot.js';
+import { presentNativeRoutes } from '../test-support/present-face.test-support.js';
 import { buildSegments, layoutLines, lineBoxHeight } from '../line-layout.js';
 import type { DocRun, DocxDocumentModel } from '../types.js';
 
@@ -15,32 +15,29 @@ const context = {
 } as unknown as CanvasRenderingContext2D;
 
 function measuredLine(text: string, eastAsia: string | null, lineGridActive: boolean) {
-  const document = {
-    section: {
-      pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
-      marginBottom: 72, marginLeft: 72, headerDistance: 36,
-      footerDistance: 36, titlePage: false, evenAndOddHeaders: false,
-    },
-    body: [], headers: { default: null, first: null, even: null },
-    footers: { default: null, first: null, even: null },
-  } as DocxDocumentModel;
-  const exactLocal: ReturnType<typeof testFontSnapshot> = eastAsia
-    ? testFontSnapshot([{ family: eastAsia }]) : {};
-  if (eastAsia) {
-    const key = eastAsia.toLowerCase();
-    exactLocal[key] = {
-      ...exactLocal[key], sourceIdentity: `office-local:local("${eastAsia}")`,
-    };
-  }
-  const services = createLayoutServices(document, {
-    measureContext: context, localMetrics: exactLocal,
-  });
   const runs = [{
     type: 'text', text,
     fontFamily: 'Calibri', fontFamilyEastAsia: eastAsia,
     fontSize: 10, bold: false, italic: false, underline: false,
     strikethrough: false,
   }] as DocRun[];
+  const document = {
+    section: {
+      pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36,
+      footerDistance: 36, titlePage: false, evenAndOddHeaders: false,
+    },
+    body: [{ type: 'paragraph', runs }], headers: { default: null, first: null, even: null },
+    footers: { default: null, first: null, even: null },
+  } as unknown as DocxDocumentModel;
+  // The East Asian face is installed: its route carries the face's measured
+  // normal line (fixture: 1.34 em, taller than the stub Canvas box).
+  const services = createLayoutServices(document, {
+    measureContext: context,
+    ...(eastAsia ? { nativeRouteMetrics: presentNativeRoutes(document, {
+      [eastAsia]: { unitsPerEm: 2048, ascent: 2189, descent: 555, lineGap: 0 },
+    }) } : {}),
+  });
   const segments = buildSegments(runs, {
     pageIndex: 0, totalPages: 1, layoutServices: services,
     compat: compatProfile({ useFeLayout: true }), lineGridActive,

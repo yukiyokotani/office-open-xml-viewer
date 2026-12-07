@@ -65,9 +65,6 @@ export default defineConfig({
         '@silurus/ooxml-core/internal/office-auto-line': fileURLToPath(
           new URL('../packages/core/src/fonts/office-auto-line.ts', import.meta.url),
         ),
-        '@silurus/ooxml-core/internal/font-decoration': fileURLToPath(
-          new URL('../packages/core/src/text/font-decoration.ts', import.meta.url),
-        ),
         '@silurus/ooxml-core/internal/joining-type': fileURLToPath(
           new URL('../packages/core/src/text/joining-type.ts', import.meta.url),
         ),

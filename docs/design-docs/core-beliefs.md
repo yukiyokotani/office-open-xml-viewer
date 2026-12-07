@@ -76,14 +76,17 @@ it for removal.
 
 ## Fonts
 
-- Never fit logic to a particular font: no font-family name comparisons and no
-  per-font empirical constants. Metrics come from font data — the host face's
-  own tables, or the reference-font-metrics data in `packages/core/src/fonts/`.
-  A font-dependent Office behavior must be a general rule over font data,
-  measured across several fonts, sizes and scripts.
-- The reference-font-metrics data holds only font-wide values read from the
-  font files themselves (`hhea`, `OS/2`, `unitsPerEm`, code pages, aliases).
-  Never store per-font values measured from Office output (line pitches,
+- Never fit logic to a particular font: no font-family name comparisons, no
+  per-font empirical constants and no per-family metric tables. Metrics come
+  only from the face that actually draws on the viewing host (measured through
+  the canvas or parsed from a served or embedded font file) and from the
+  document's own font data (`w:font` family, pitch, charset, `w:sig` code
+  pages and PANOSE; DrawingML and SpreadsheetML pitch, family and charset).
+  A font-dependent Office behavior must be a general rule over that data,
+  measured across several fonts, sizes and scripts. The only name-keyed data
+  are the Symbol and Wingdings code-point tables and the font substitution
+  table.
+- Never store per-font values measured from Office output (line pitches,
   advances or positions taken from Word, Excel or PowerPoint renderings or
   PDFs); Office behavior is reproduced as a general rule over font data.
 - When the same font resolves in the browser and in Office, the result should

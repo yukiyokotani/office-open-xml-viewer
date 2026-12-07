@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
+import { stackedFontDrawsVerticalForm } from '../drawingml-text/stacked-faces';
+import { parseFamilyList } from '../internal/css-font-family';
+
+/**
+ * A realm whose faces cover the listed characters. Each character is drawn by
+ * the first family of the list that covers it (CSS Fonts 4 §5.4); a character
+ * no listed face covers is drawn by a system fallback face. The two route
+ * sentinels cover every character with their own geometry.
+ */
+function fakeRealm(coverage: Readonly<Record<string, string>>) {
+  const context = {
+    font: '',
+    textBaseline: 'alphabetic' as CanvasTextBaseline,
+    measureText(text: string) {
+      const split = /^(.*?)(\d*\.?\d+)px\s+(.+)$/su.exec(context.font)!;
+      const size = Number(split[2]);
+      const families = parseFamilyList(split[3]!)!.map((entry) => entry.name);
+      let width = 0;
+      let up = 0;
+      let down = 0;
+      const lead = SENTINELS.find((s) => s.family === families[0]);
+      const boxAscent = lead ? lead.ascent * size / SENTINEL_UPM : 0.9 * size;
+      const boxDescent = lead ? lead.descent * size / SENTINEL_UPM : 0.2 * size;
+      for (const ch of text) {
+        const family = families.find((name) => SENTINELS.some((s) => s.family === name) || coverage[name]?.includes(ch));
+        const sentinel = SENTINELS.find((s) => s.family === family);
+        const scale = size / SENTINEL_UPM;
+        if (sentinel) {
+          width += sentinel.advance * scale;
+          up = Math.max(up, sentinel.inkUp * scale);
+          down = Math.max(down, sentinel.inkDown * scale);
+        } else if (family) {
+          // A distinct advance per face, so the drawing face shows.
+          width += (0.5 + families.indexOf(family) / 100) * size;
+          up = Math.max(up, 0.7 * size);
+        } else {
+          width += 0.6 * size;
+          up = Math.max(up, 0.65 * size);
+        }
+      }
+      // The ink box is measured from the baseline the context selects.
+      const shift = context.textBaseline === 'alphabetic' ? 0 : 0.3 * size;
+      return {
+        width, actualBoundingBoxAscent: up - shift, actualBoundingBoxDescent: down + shift,
+        actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+        fontBoundingBoxAscent: boxAscent, fontBoundingBoxDescent: boxDescent,
+      } as TextMetrics;
+    },
+  };
+  return context;
+}
+
+describe('fontFamilyOwningText', () => {
+  it('names the first family of the list that draws the text', () => {
+    const realm = fakeRealm({ 'Latin Face': 'A(', 'Wide Face': 'A(︵一' });
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face", sans-serif', '一'))
+      .toMatchObject({ family: 'Wide Face', font: '12px "Wide Face"', generic: false });
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face"', 'A'))
+      .toMatchObject({ family: 'Latin Face' });
+    expect(fontFamilyOwningText(realm, '12px "Latin Face"', '一')).toBeNull();
+  });
+});
+
+describe('probe text state', () => {
+  it('judges ownership on a canvas whose baseline is middle, and restores it', () => {
+    const realm = fakeRealm({ 'Latin Face': 'A(', 'Wide Face': 'A(︵一' });
+    realm.textBaseline = 'middle';
+    realm.font = '9px serif';
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face"', '一'))
+      .toMatchObject({ family: 'Wide Face' });
+    expect(realm.textBaseline).toBe('middle');
+    expect(realm.font).toBe('9px serif');
+  });
+});
+
+describe('stackedFontDrawsVerticalForm', () => {
+  it('uses a vertical form only when the face that owns the character draws it', () => {
+    const realm = fakeRealm({ 'Latin Face': 'A(', 'Wide Face': 'A(︵一' });
+    // The Latin face owns "(" but lacks its vertical form: another face of the
+    // list would draw the form, so the character rotates.
+    expect(stackedFontDrawsVerticalForm(realm, '12px "Latin Face", "Wide Face"', '︵', '(')).toBe(false);
+    // The face that owns "(" also draws "︵".
+    expect(stackedFontDrawsVerticalForm(realm, '12px "Wide Face", "Latin Face"', '︵', '(')).toBe(true);
+    // No listed face owns the character: it rotates.
+    expect(stackedFontDrawsVerticalForm(realm, '12px "Other Face"', '︵', '(')).toBe(false);
+  });
+
+  describe('a family registered as several faces', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const faces = (...ranges: string[]) => {
+      const list = ranges.map((unicodeRange) => ({ family: 'Wide Face', style: 'normal', weight: '400', unicodeRange }));
+      vi.stubGlobal('document', { fonts: { forEach: (fn: (face: unknown) => void) => list.forEach(fn) } });
+    };
+    const font = '12px "Wide Face", "Latin Face"';
+
+    it('rotates when different subsets of the family supply the character and its form', () => {
+      faces('U+0-FF', 'U+FE00-FEFF, U+4E00-9FFF');
+      expect(stackedFontDrawsVerticalForm(fakeRealm({ 'Wide Face': 'A(︵一' }), font, '︵', '(')).toBe(false);
+    });
+
+    it('keeps the form when one subset supplies both', () => {
+      faces('U+0-FF, U+FE00-FEFF', 'U+4E00-9FFF');
+      expect(stackedFontDrawsVerticalForm(fakeRealm({ 'Wide Face': 'A(︵一' }), font, '︵', '(')).toBe(true);
+    });
+
+    it('rotates when overlapping subsets leave the drawing face unproven', () => {
+      faces('U+0-FFFF', 'U+0-FFFF');
+      expect(stackedFontDrawsVerticalForm(fakeRealm({ 'Wide Face': 'A(︵一' }), font, '︵', '(')).toBe(false);
+    });
+  });
+});

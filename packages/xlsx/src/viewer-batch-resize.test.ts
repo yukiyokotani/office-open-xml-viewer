@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { XlsxSheetViewer } from './viewer.js';
-import { colWidthToPx, rowHeightToPx, bindXlsxOfficeFontRoutes, getGridGeometryForWorksheet } from './renderer.js';
+import { colWidthToPx, rowHeightToPx, bindXlsxCanvasFonts, getGridGeometryForWorksheet } from './renderer.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import { WorksheetViewProjectionCache, type WireSizeOverrides } from './worker-protocol.js';
 import type { Worksheet } from './types.js';
@@ -260,9 +260,9 @@ describe('selected whole-band drag resizing', () => {
     engine.currentWorksheet.defaultFontSize = 11;
     let digit = 7;
     const ctx = { canvas: {}, font: '', save() {}, restore() {}, measureText: () => ({ width: digit }) } as unknown as CanvasRenderingContext2D;
-    bindXlsxOfficeFontRoutes(ctx, engine.currentWorksheet);
+    bindXlsxCanvasFonts(ctx, engine.currentWorksheet);
     drag('col', 2, 84);
-    digit = 8;bindXlsxOfficeFontRoutes(ctx, engine.currentWorksheet);
+    digit = 8;bindXlsxCanvasFonts(ctx, engine.currentWorksheet);
     const geometry = getGridGeometryForWorksheet(engine.currentWorksheet);
     expect([2, 4].map(index => geometry.col.sizeOf(index))).toEqual([84, 84]);
     expect(geometry.col.sizeOf(1)).toBe(80); // untouched authored width10 at MDW8

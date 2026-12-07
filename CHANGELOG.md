@@ -5,6 +5,31 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## Unreleased
+
+### Changed
+
+- **Font metrics come only from the drawn face and the document:** the
+  built-in catalogue of per-family font metrics is removed. Word, PowerPoint
+  and Excel now lay out and paint with the metrics of the face that actually
+  draws on the viewing host (measured through the canvas, or parsed from a
+  served or embedded font file) and with the document's own font data. Line
+  heights of locally installed fonts are measured for every family instead of
+  for catalogued families only. Whether Word and Excel apply the East Asian
+  line box (1.3 times the face height, centred) is decided from the authored
+  font's `w:sig` code pages, falling back to its `w:charset` (DOCX), or from
+  the run's DrawingML `charset` (PPTX and XLSX shapes), even when a substitute
+  face draws the text. Underline and strikethrough use one generic geometry
+  for every font, bold and italic faces are left to CSS font matching, the
+  average character width (`xAvgCharWidth`) is measured from the drawn face,
+  and stacked vertical text uses a face's vertical presentation forms only
+  when that face draws them, otherwise it rotates the character. Pages laid
+  out with a font that is not installed and not served may paginate
+  differently from 0.91. No migration is required: none of the removed
+  internals were exported from `@silurus/ooxml` or the companion packages.
+  Spreadsheet shape text runs gain an optional `fontCharset` field carrying
+  the run's `<a:latin charset>`.
+
 ## 0.91.0 — 2026-12-02
 
 Minor release. It adds the `regionalFormat` option, element enumeration for

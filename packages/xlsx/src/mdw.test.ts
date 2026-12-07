@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bindXlsxOfficeFontRoutes, bindXlsxWorksheetOfficeFontRoutes, computeMdw, getGridGeometryForWorksheet, getMdwForWorksheet } from './renderer.js';
+import { bindXlsxCanvasFonts, bindXlsxWorksheetFonts, computeMdw, getGridGeometryForWorksheet, getMdwForWorksheet } from './renderer.js';
 import { createSheetViewModel } from './internal/sheet-viewer-runtime.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -15,23 +15,20 @@ function measuringContext(width: number): CanvasRenderingContext2D {
 }
 
 describe('ECMA-376 maximum digit width authority', () => {
-  it('keeps the painted fallback face authoritative when Calibri is unavailable', () => {
+  it('keeps the painted fallback face authoritative when the authored face is unavailable', () => {
     vi.stubGlobal('OffscreenCanvas', undefined);
     vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Macintosh' });
     vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
       font: '', measureText: () => ({ width: 9 }),
     }) }) });
     const worksheet = { defaultFontFamily: 'Calibri', defaultFontSize: 12 };
-    // Canvas would measure the substituted 9px face; the Office Calibri hmtx
-    // maximum is 1038/2048 em, i.e. 8.109375 CSS px before integer CSS-pixel rounding.
+    // Canvas measures the face that paints (here a 9px fallback).
     expect(getMdwForWorksheet(worksheet)).toBe(9);
-    // A bound route map alone does not establish a paintable face.
-    bindXlsxWorksheetOfficeFontRoutes(worksheet as Parameters<typeof bindXlsxWorksheetOfficeFontRoutes>[0], {});
+    bindXlsxWorksheetFonts(worksheet as Parameters<typeof bindXlsxWorksheetFonts>[0]);
     expect(getMdwForWorksheet(worksheet)).toBe(9);
-    // A completed lookup cannot make the unavailable Calibri face paint text.
-    // Narrowing columns to its catalog digit width would newly clip fallback
-    // glyphs, so the same painted fallback remains authoritative.
-    bindXlsxOfficeFontRoutes(measuringContext(9), worksheet as Parameters<typeof bindXlsxOfficeFontRoutes>[1], {});
+    // The painted fallback is authoritative: columns sized for another face
+    // would clip the glyphs that actually paint.
+    bindXlsxCanvasFonts(measuringContext(9), worksheet as Parameters<typeof bindXlsxCanvasFonts>[1]);
     expect(getMdwForWorksheet(worksheet)).toBe(9);
   });
 
@@ -56,11 +53,11 @@ describe('ECMA-376 maximum digit width authority', () => {
       defaultFontFamily: 'Calibri', defaultFontSize: 12,
       defaultColWidth: 10, defaultRowHeight: 15, colWidths: {}, rowHeights: {},
     } as Parameters<typeof getGridGeometryForWorksheet>[0];
-    const routes = {};
+    const installed = new Set<string>();
     const ctx = measuringContext(9);
-    bindXlsxOfficeFontRoutes(ctx, worksheet, routes);
+    bindXlsxCanvasFonts(ctx, worksheet, installed);
     const before = getGridGeometryForWorksheet(worksheet);
-    bindXlsxOfficeFontRoutes(ctx, worksheet, routes);
+    bindXlsxCanvasFonts(ctx, worksheet, installed);
     const after = getGridGeometryForWorksheet(worksheet);
     expect(before.maximumDigitWidth).toBe(9);
     expect(after.maximumDigitWidth).toBe(9);
@@ -80,8 +77,8 @@ describe('ECMA-376 maximum digit width authority', () => {
     } as unknown as Parameters<typeof createSheetViewModel>[0];
     const first = createSheetViewModel(source);
     const second = createSheetViewModel(source);
-    bindXlsxOfficeFontRoutes(measuringContext(9), first, {});
-    bindXlsxOfficeFontRoutes(measuringContext(12), second, {});
+    bindXlsxCanvasFonts(measuringContext(9), first);
+    bindXlsxCanvasFonts(measuringContext(12), second);
     expect(getGridGeometryForWorksheet(first).maximumDigitWidth).toBe(9);
     expect(getGridGeometryForWorksheet(second).maximumDigitWidth).toBe(12);
     expect(getGridGeometryForWorksheet(first).maximumDigitWidth).toBe(9);
@@ -102,8 +99,8 @@ describe('ECMA-376 maximum digit width authority', () => {
       save(this: { font: string }) { savedFont = this.font; },
       restore(this: { font: string }) { this.font = savedFont; },
       measureText: () => ({ width: 12 }) } as unknown as CanvasRenderingContext2D;
-    const worksheet = { defaultFontFamily: 'Calibri', defaultFontSize: 12 } as Parameters<typeof bindXlsxOfficeFontRoutes>[1];
-    bindXlsxOfficeFontRoutes(ctx, worksheet, {});
+    const worksheet = { defaultFontFamily: 'Calibri', defaultFontSize: 12 } as Parameters<typeof bindXlsxCanvasFonts>[1];
+    bindXlsxCanvasFonts(ctx, worksheet);
     expect(getMdwForWorksheet(worksheet)).toBe(12);
     expect(ctx.font).toBe(initialFont);
   });
@@ -130,34 +127,13 @@ describe('ECMA-376 maximum digit width authority', () => {
         return { width: 9 };
       },
     } as unknown as CanvasRenderingContext2D;
-    const worksheet = { defaultFontFamily: 'Lato Regular', defaultFontSize: 11 } as Parameters<typeof bindXlsxOfficeFontRoutes>[1];
-    bindXlsxOfficeFontRoutes(ctx, worksheet, {}, {
+    const worksheet = { defaultFontFamily: 'Lato Regular', defaultFontSize: 11 } as Parameters<typeof bindXlsxCanvasFonts>[1];
+    bindXlsxCanvasFonts(ctx, worksheet, undefined, {
       substitutions: new Map(), regularAliases: new Map([['lato regular', 'Lato']]),
       families: new Map([['lato', 'ooxml-font-source-1-0']]),
     });
     // The served regular face paints through this workbook's private family.
     expect(observedFonts[0]).toContain('"Lato Regular", "ooxml-font-source-1-0", "Lato",');
-  });
-
-  it('keeps actual font measurements authoritative for exact and app faces', () => {
-    vi.stubGlobal('OffscreenCanvas', undefined);
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
-      font: '', measureText: () => ({ width: 9 }),
-    }) }) });
-    const worksheet = { defaultFontFamily: 'Calibri', defaultFontSize: 12 };
-    const route = {
-      requestedFamily: 'Calibri', family: '__local_calibri', source: 'local',
-      resourceIdentity: 'office-local:test', weight: 400, style: 'normal',
-      metric: { family: '__local_calibri' },
-    } as const;
-    bindXlsxWorksheetOfficeFontRoutes(worksheet as Parameters<typeof bindXlsxWorksheetOfficeFontRoutes>[0], { calibri: route });
-    expect(getMdwForWorksheet(worksheet)).toBe(9);
-    bindXlsxWorksheetOfficeFontRoutes(worksheet as Parameters<typeof bindXlsxWorksheetOfficeFontRoutes>[0]);
-    vi.stubGlobal('document', {
-      fonts: [{ family: 'Calibri' }],
-      createElement: () => ({ getContext: () => ({ font: '', measureText: () => ({ width: 9 }) }) }),
-    });
-    expect(getMdwForWorksheet(worksheet)).toBe(9);
   });
 
   it('uses the painted fallback rather than an authored bold Normal tuple that is unavailable', () => {
@@ -170,8 +146,7 @@ describe('ECMA-376 maximum digit width authority', () => {
       defaultFontFamily: 'Meiryo UI', defaultFontSize: 12,
       defaultFontBold: true,
     };
-    bindXlsxOfficeFontRoutes(measuringContext(9), worksheet as Parameters<typeof bindXlsxOfficeFontRoutes>[1], {});
-    // The catalogued bold face would quantize to 11px, but cannot paint.
+    bindXlsxCanvasFonts(measuringContext(9), worksheet as Parameters<typeof bindXlsxCanvasFonts>[1]);
     expect(getMdwForWorksheet(worksheet)).toBe(9);
   });
 
@@ -183,27 +158,11 @@ describe('ECMA-376 maximum digit width authority', () => {
         ctx.measureText = (digit) => ({
           width: digit === '7' ? maximum : Math.max(0, maximum - 0.2),
         } as TextMetrics);
-        expect(computeMdw('Example', 11, undefined, undefined, 400, 'normal', ctx)).toBe(expected);
+        expect(computeMdw('Example', 11, undefined, 400, 'normal', ctx)).toBe(expected);
       }
     }
   });
 
-  it('measures the retained Calibri resource when supplied by the worksheet', () => {
-    vi.stubGlobal('OffscreenCanvas', undefined);
-    let selected = '';
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
-      set font(value: string) { selected = value; },
-      measureText: () => ({ width: 7.6 }),
-    }) }) });
-    const route = {
-      requestedFamily: 'Calibri' as const, family: '__pinned_regular',
-      source: 'substitute' as const, resourceIdentity: 'bundled:carlito:test',
-      weight: 400 as const, style: 'normal' as const,
-      metric: { family: '__pinned_regular' },
-    };
-    expect(computeMdw('Calibri', 11, route)).toBe(8);
-    expect(selected).toContain('"__pinned_regular"');
-  });
   it('measures the resolved Normal-style face without family-specific overrides', () => {
     vi.stubGlobal('OffscreenCanvas', undefined);
     vi.stubGlobal('document', {
@@ -229,7 +188,7 @@ describe('ECMA-376 maximum digit width authority', () => {
       measureText: () => ({ width: / monospace$/u.test(font) ? 9 : 7 }),
     }) }) });
     expect(computeMdw('Courier New', 11)).toBe(7);
-    expect(computeMdw('Courier New', 11, undefined, undefined, 400, 'normal',
+    expect(computeMdw('Courier New', 11, undefined, 400, 'normal',
       undefined, undefined, undefined, { family: 3 })).toBe(9);
     expect(getMdwForWorksheet({ defaultFontFamily: 'Courier New', defaultFontSize: 11,
       defaultFontFamilyClass: 3 })).toBe(9);
@@ -254,9 +213,9 @@ describe('ECMA-376 maximum digit width authority', () => {
 
 });
 
-describe('Normal-font routes for face names that are prototype members', () => {
+describe('Normal fonts named like prototype members', () => {
   it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])(
-    'measures a Normal font named %s like any family without a loaded route',
+    'measures a Normal font named %s like any family',
     (name) => {
       vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Macintosh' });
       const fontsFor = (family: string) => {
@@ -267,28 +226,11 @@ describe('Normal-font routes for face names that are prototype members', () => {
           get font() { return observed.at(-1) ?? ''; },
           measureText: () => ({ width: 7 }),
         } as unknown as CanvasRenderingContext2D;
-        const worksheet = { defaultFontFamily: family, defaultFontSize: 11 } as Parameters<typeof bindXlsxOfficeFontRoutes>[1];
-        bindXlsxOfficeFontRoutes(ctx, worksheet, {});
+        const worksheet = { defaultFontFamily: family, defaultFontSize: 11 } as Parameters<typeof bindXlsxCanvasFonts>[1];
+        bindXlsxCanvasFonts(ctx, worksheet);
         return observed.map((font) => font.replaceAll(family, '<family>'));
       };
       expect(fontsFor(name)).toEqual(fontsFor('Ordinary Face'));
     },
   );
 });
-describe('worksheet default fonts named like Object.prototype members', () => {
-  it('measures with a structured-cloned empty route map without throwing', () => {
-    vi.stubGlobal('OffscreenCanvas', undefined);
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
-      font: '', measureText: () => ({ width: 7 }),
-    }) }) });
-    for (const family of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
-      const worksheet = { defaultFontFamily: family, defaultFontSize: 11 };
-      bindXlsxWorksheetOfficeFontRoutes(
-        worksheet as Parameters<typeof bindXlsxWorksheetOfficeFontRoutes>[0],
-        structuredClone({}),
-      );
-      expect(() => getMdwForWorksheet(worksheet)).not.toThrow();
-    }
-  });
-});
-

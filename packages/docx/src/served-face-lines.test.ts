@@ -8,7 +8,7 @@ vi.mock('@silurus/ooxml-core', async (original) => ({
 }));
 
 const { prepareServedFaceLines, servedFaceLineRequests, SERVED_FACE_PROBE_TIMEOUT_MS } = await import('./served-face-lines.js');
-const { unloadOfficeFontFallbacks } = await import('@silurus/ooxml-core');
+const { releaseFontFaces } = await import('@silurus/ooxml-core');
 
 const G = globalThis as { FontFace?: unknown };
 const ORIGINAL = G.FontFace;
@@ -114,9 +114,9 @@ describe('served-face probe registrations', () => {
     expect(second.faceLines.get(2)?.ownershipFamily).toBe(first.faceLines.get(2)?.ownershipFamily);
     // Releasing one document keeps the other's probes; the last release
     // removes them.
-    unloadOfficeFontFallbacks(first.faces);
+    releaseFontFaces(first.faces);
     expect(faces).toHaveLength(2);
-    unloadOfficeFontFallbacks(second.faces);
+    releaseFontFaces(second.faces);
     expect(faces).toHaveLength(0);
   });
 
@@ -131,7 +131,7 @@ describe('served-face probe registrations', () => {
     answer([0, 1, 2].map((index) => ({ index, lines: LINES })));
     const prepared = await pending;
     expect([...prepared.faceLines.keys()]).toEqual([0, 1, 2]);
-    unloadOfficeFontFallbacks(prepared.faces);
+    releaseFontFaces(prepared.faces);
     expect(faces).toHaveLength(0);
   });
 });
@@ -183,7 +183,7 @@ describe('subsets of a shared-metric style', () => {
     }
     expect(prepared.faceLines.get(3)?.ownershipFamily).toBe('ooxml-font-source-test-2');
     for (const index of [4, 5, 6, 7, 8]) expect(prepared.faceLines.get(index)?.ownershipFamily).toMatch(/^__ooxml_served_face_/);
-    unloadOfficeFontFallbacks(prepared.faces);
+    releaseFontFaces(prepared.faces);
     expect(faces).toHaveLength(0);
   });
 });
@@ -224,7 +224,7 @@ describe('served-face probe measurements', () => {
       hidden = true;
       const third = await prepareServedFaceLines(sources, set, []);
       expect(third.faceLines.get(0)?.lines['400:normal']).toBeNull();
-      for (const prepared of [first, second, third]) unloadOfficeFontFallbacks(prepared.faces);
+      for (const prepared of [first, second, third]) releaseFontFaces(prepared.faces);
     } finally {
       vi.unstubAllGlobals();
     }

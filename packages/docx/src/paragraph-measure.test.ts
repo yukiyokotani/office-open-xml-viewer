@@ -1,4 +1,5 @@
 import type { DocxCompatSettingsInput } from './layout/compat-profile.js';
+import { tableFaceMetric } from './test-support/present-face.test-support.js';
 import { withCompat } from './test-support/compat-environment.test-support.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
@@ -927,11 +928,11 @@ describe('measureParagraph', () => {
     const multiple = 259 / 240;
     const imageHeightPt = 360000 / 12700;
     const text = createTextLayoutService({
-      // The Word PDF comparison assumes a loaded Calibri paragraph-mark face.
-      // An authored CSS name alone cannot establish that face in Canvas.
+      // The Word PDF comparison assumes a loaded Calibri paragraph-mark face
+      // (fixture tables). An authored CSS name alone cannot establish it.
       fonts: createFontResolver([{
         requestedFamily: 'Calibri', resolvedFamily: 'Calibri', source: 'local',
-        resourceIdentity: 'office-local:local("Calibri")',
+        resourceIdentity: 'local:calibri',
       }]),
       measurer: {
         fingerprint: 'inline-picture-mark-face',
@@ -941,7 +942,9 @@ describe('measureParagraph', () => {
           descentPt: request.fontSizePt * 0.2,
         }),
       },
-      fontMetrics: {}, localMetrics: {},
+      fontMetrics: { calibri: tableFaceMetric('Calibri',
+        { unitsPerEm: 2048, hhea: [1950, -550, 0], win: [1950, 550], farEast: false }, 'local:calibri') },
+      localMetrics: {},
     });
     const source = paragraph({
       defaultFontFamily: 'Calibri', defaultFontSize: 11,
