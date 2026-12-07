@@ -511,13 +511,14 @@ function placementVisibleBlockEndPt(placement: ParagraphPlacement): number | nul
     return glyphs.length > 0 ? Math.max(...glyphs.map(glyphBlockEndPt)) : null;
   }
   const paintOps = placement.paintOps ?? [];
-  // Shadow and imprint copies, and an outline stroke, reach past the glyph.
+  // Shadow and imprint copies, and an outline stroke, reach past the glyphs
+  // of an operation that has ink; whitespace stays without ink.
   const effectReachPt = wordRunTextEffectsDropPt(placement.textEffects);
   const visibleEnds = paintOps.length > 0
     ? paintOps.map((operation) => placement.origin.yPt + operation.offset.yPt
       + (operation.blockAxisInkBounds?.endPt
         ?? operation.inkBounds?.descentPt
-        ?? 0) + effectReachPt)
+        ?? 0) + (effectReachPt > 0 && /\S/u.test(operation.text) ? effectReachPt : 0))
     : [placement.origin.yPt];
   for (const decoration of placement.decorations) {
     const strokeExtentPt = decoration.widthPt / 2;

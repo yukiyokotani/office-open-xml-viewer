@@ -1,7 +1,7 @@
 import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxRunEffects } from '../types.js';
-import type { RetainedTextEffects, TextDirection } from './types.js';
+import type { RetainedTextEffects } from './types.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
   id: 'word-drawingml-pattern-page-grid',
@@ -179,7 +179,16 @@ export const WORD_RUN_TEXT_EFFECTS = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows and macOS',
   },
-  description: 'ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow, §17.3.2.13 emboss and §17.3.2.18 imprint name an appearance only (a one pixel outline of each glyph; a shadow beneath and to the right, to the left for right-to-left text; text raised off or pressed into the page). Their geometry is taken from the glyph operations of the Windows and Mac Word PDF exports of public specimen docx-037 section E (black 9 pt text): outline strokes each glyph, never filled, with round joins, 0.14 pt wide on Windows (0.24 pt, one 1/300 in unit, on Mac); shadow paints a 0.753 grey (C0C0C0) copy 0.36 pt right and down (Mac 0.48 pt) and then the glyph in the run colour; emboss paints a 0.6 grey (999999) copy at the glyph origin, a run-colour copy two 0.96 pt steps up and left and then the glyph one step up and left; imprint paints a run-colour copy two 0.96 pt steps down and right, the grey copy at the origin and then the glyph one step down and right. Advances are unchanged. Windows is followed where the two differ. Library reading of a single observation: the lengths are kept proportional to the run em (one size measured), the grey copies are the run colour carried that share of the way towards white (Word greys for black text; coloured text unmeasured), the outline never paints thinner than one device pixel (the specification text), and the specification-forbidden combinations resolve as emboss or imprint alone, emboss winning over imprint (unmeasured).',
+  description: 'ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow, §17.3.2.13 emboss and §17.3.2.18 imprint name an appearance only (a one pixel outline of each glyph; a shadow beneath the text; text raised off or pressed into the page). Their geometry is taken from the glyph operations of the Windows and Mac Word PDF exports of public specimen docx-037 section E (black 9 pt text): outline strokes each glyph, never filled, with round joins, 0.14 pt wide on Windows (0.24 pt, one 1/300 in unit, on Mac); shadow paints a 0.753 grey (C0C0C0) copy 0.36 pt right and down (Mac 0.48 pt) and then the glyph in the run colour; emboss paints a 0.6 grey (999999) copy at the glyph origin, a run-colour copy two 0.96 pt steps up and left and then the glyph one step up and left; imprint paints a run-colour copy two 0.96 pt steps down and right, the grey copy at the origin and then the glyph one step down and right. Advances are unchanged. Windows is followed where the two differ. Library reading of a single observation: the lengths are kept proportional to the run em (one size measured), the grey copies are the run colour carried that share of the way towards white (Word greys for black text; coloured text unmeasured), the outline never paints thinner than one device pixel (the specification text), and the specification-forbidden combinations resolve as emboss or imprint alone, emboss winning over imprint (unmeasured).',
+});
+
+export const WORD_RUN_SHADOW_RIGHT = defineCompatibilityRule({
+  id: 'word-run-shadow-right',
+  evidence: {
+    kind: 'microsoft-note',
+    reference: '[MS-OI29500] §2.1.93',
+  },
+  description: 'ECMA-376 §17.3.2.31 casts a run shadow beneath the text and to its right for left-to-right text and to its left for right-to-left text; Word always casts it beneath and to the right, whatever the direction of the text ([MS-OI29500] §2.1.93(a)).',
 });
 
 const OUTLINE_WIDTH_EM = 0.14 / 9;
@@ -190,11 +199,11 @@ const RELIEF_TINT = 0.6;
 
 /** The retained geometry of a run's §17.3.2.13/.18/.23/.31 effects at
  * `fontSizePt` ({@link WORD_RUN_TEXT_EFFECTS}), or `undefined` when none is
- * on. Emboss or imprint excludes outline and shadow, and emboss imprint. */
+ * on. Emboss or imprint excludes outline and shadow, and emboss imprint. The
+ * shadow falls to the right in either direction ({@link WORD_RUN_SHADOW_RIGHT}). */
 export function wordRunTextEffects(
   effects: DocxRunEffects | undefined,
   fontSizePt: number,
-  direction: TextDirection,
 ): RetainedTextEffects | undefined {
   if (!effects) return undefined;
   if (effects.emboss || effects.imprint) {
@@ -206,7 +215,7 @@ export function wordRunTextEffects(
   return {
     ...(effects.outline ? { outlineWidthPt: OUTLINE_WIDTH_EM * fontSizePt } : {}),
     ...(effects.shadow ? { shadow: {
-      offset: { xPt: direction === 'rtl' ? -shadowPt : shadowPt, yPt: shadowPt },
+      offset: { xPt: shadowPt, yPt: shadowPt },
       tint: SHADOW_TINT,
     } } : {}),
   };

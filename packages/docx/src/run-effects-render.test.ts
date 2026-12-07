@@ -149,8 +149,10 @@ describe('run effects paint (§17.3.2.13/.18/.23/.31)', () => {
 });
 
 describe('wordRunTextEffects', () => {
-  it('casts the shadow to the left for right-to-left text (§17.3.2.31)', () => {
-    expect(wordRunTextEffects({ shadow: true }, 9, 'rtl')?.shadow?.offset).toEqual({ xPt: -0.36, yPt: 0.36 });
-    expect(wordRunTextEffects({ shadow: false }, 9, 'ltr')).toBeUndefined();
+  it('casts the shadow to the right for right-to-left text too ([MS-OI29500] §2.1.93)', async () => {
+    const all = await draws([{ ...run('rtl', { shadow: true }), rtl: true } as DocxTextRun]);
+    const [shadow, glyph] = of(all, 'rtl');
+    expect(shadow!.x - glyph!.x).toBeCloseTo(18 * 0.36 / 9);
+    expect(wordRunTextEffects({ shadow: false }, 9)).toBeUndefined();
   });
 });

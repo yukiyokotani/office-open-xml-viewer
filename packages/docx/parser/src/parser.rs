@@ -24519,8 +24519,9 @@ mod cs_toggle_tests {
 
     // §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 are §17.7.3 toggle
     // properties: nearest value along one level's basedOn chain, XOR across the
-    // table, paragraph and character levels, true whenever the document
-    // defaults say true, and direct formatting set outright.
+    // table, paragraph and character levels, and direct formatting set
+    // outright. With the document defaults on, Word ([MS-OI29500] §2.1.230)
+    // counts the levels that are off.
     #[test]
     fn run_effects_follow_toggle_property_combination() {
         let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -24534,6 +24535,9 @@ mod cs_toggle_tests {
             </w:style>
             <w:style w:type="character" w:styleId="Toggle">
                 <w:rPr><w:outline/><w:imprint/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="ImprintOff">
+                <w:rPr><w:imprint w:val="0"/></w:rPr>
             </w:style>
         </w:styles>"#;
         let effects = |body: &str| run_of_with_styles(styles, body).effects.unwrap_or_default();
@@ -24551,7 +24555,11 @@ mod cs_toggle_tests {
         ));
         assert!(!styled.outline, "a character style toggles the paragraph style's outline off");
         assert!(styled.shadow);
-        assert!(styled.imprint, "document defaults that turn a toggle on keep it on");
+        assert!(styled.imprint, "a level set on leaves a default-on toggle on");
+        let off = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="ImprintOff"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(!off.imprint, "one level set off toggles a default-on toggle off");
         let direct = effects(&para(
             r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/><w:outline/><w:imprint w:val="0"/></w:rPr><w:t>x</w:t></w:r>"#,
         ));

@@ -43,8 +43,7 @@ impl RunFmt {
 /// properties (§17.7.3): within one level of the style hierarchy the value
 /// nearest the style along `basedOn` wins (the set-wins merge of
 /// `apply_style_chain`), levels combine by XOR ([`RunEffectToggles::over_level`])
-/// unless the document defaults turn the property on, and direct formatting
-/// sets the value outright.
+/// and direct formatting sets the value outright.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunEffectToggles {
     pub outline: Option<bool>,
@@ -81,19 +80,22 @@ impl RunEffectToggles {
     }
 
     /// §17.7.3 combination of one style level (`level`, already resolved along
-    /// its own `basedOn` chain) with the levels beneath it (`self`): true when
-    /// the document defaults say true, otherwise the XOR of the levels. A level
-    /// that does not name the property leaves the value beneath it.
+    /// its own `basedOn` chain) with the levels beneath it (`self`, which starts
+    /// at the document defaults). §17.7.3 combines the levels by XOR and makes
+    /// the value true whenever the document defaults are true. Word, per
+    /// [MS-OI29500] §2.1.230 (a, b), instead lets a level that does not name the
+    /// property take the document default and makes the value true when an even
+    /// number of levels are false; this follows Word. With a false default both
+    /// readings are the plain XOR; with a true default a level set to false
+    /// toggles and a level set to true leaves the value. A level that does not
+    /// name the property leaves the value beneath it.
     pub(crate) fn over_level(&mut self, level: &Self, defaults: &Self) {
-        self.zip(level, |below, level| {
-            level.map(|level| below.unwrap_or(false) ^ level).or(below)
+        let mut relative = *level;
+        relative.zip(defaults, |level, default| {
+            level.map(|level| level ^ (default == Some(true)))
         });
-        self.zip(defaults, |combined, default| {
-            if default == Some(true) {
-                Some(true)
-            } else {
-                combined
-            }
+        self.zip(&relative, |below, toggle| {
+            toggle.map(|toggle| below.unwrap_or(false) ^ toggle).or(below)
         });
     }
 

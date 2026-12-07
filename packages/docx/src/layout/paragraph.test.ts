@@ -672,6 +672,22 @@ describe('layoutParagraph', () => {
     })).toBe(extent);
   });
 
+  it('extends vertical-rl final-line admission by run effects on inked operations only', () => {
+    const shadow = { shadow: { offset: { xPt: 10, yPt: 10 }, tint: 0.753 } } as const;
+    const extent = (placements: TextPlacement[]) => wordVerticalRlFinalLineAdmissionExtentPt({
+      paragraph: layoutParagraph(input({
+        lines: [{
+          range: { start: 0, end: 5 }, bounds: { xPt: 10, yPt: 10, widthPt: 25, heightPt: 12 },
+          baselinePt: 20, advancePt: 14, placements,
+        }],
+      })),
+      writingMode: 'vertical-rl', availableBlockExtentPt: 31, logicalLineBoxExtentPt: 39,
+    });
+    const plain = extent([text('next', 0, 10), text(' ', 4, 30)]);
+    expect(extent([text('next', 0, 10), { ...text(' ', 4, 30), textEffects: shadow }])).toBe(plain);
+    expect(extent([{ ...text('next', 0, 10), textEffects: shadow }, text(' ', 4, 30)])).toBe(plain + 10);
+  });
+
   it('preserves a literal backslash in a retained fallback font route', () => {
     const family = 'Family \\31';
     const segment = {

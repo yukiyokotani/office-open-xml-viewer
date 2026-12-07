@@ -2991,8 +2991,7 @@ function textPlacement(
     } } : {}),
     ...(segment.emphasisMark ? { emphasisMark: segment.emphasisMark } : {}),
     ...(segment.effects ? (() => {
-      const textEffects = wordRunTextEffects(
-        segment.effects, calcEffectiveFontPx(segment, 1), segment.rtl ? 'rtl' : 'ltr');
+      const textEffects = wordRunTextEffects(segment.effects, calcEffectiveFontPx(segment, 1));
       return textEffects ? { textEffects } : {};
     })() : {}),
     ...(segment.highlight ? {
