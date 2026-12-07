@@ -969,16 +969,19 @@ fn decompile_inner(
                     at += 9;
                 }
                 // PtgRefErr3d / PtgAreaErr3d (MS-XLS 2.5.198.87 / 2.5.198.30):
-                // #REF! for a deleted or invalid 3-D reference. Validate ixti
-                // as an in-range XTI entry or the 0xFFFF invalid sentinel; the
-                // value is #REF! whichever sheets ixti names, so it is not
-                // resolved, and the unused coordinate bytes must exist.
+                // #REF! for a deleted or invalid 3-D reference. The value is
+                // #REF! whichever sheets ixti names, so it is not resolved;
+                // an ixti that is neither an XTI entry nor the 0xFFFF
+                // sentinel is ignored rather than rejecting the formula, and
+                // the unused coordinate bytes must exist.
                 0x1c | 0x1d => {
                     let size = if token & 0x1f == 0x1c { 7 } else { 11 };
                     rgce.get(at + 1..at + size).ok_or_else(truncated)?;
                     let ixti = u16_at(rgce, at + 1)?;
                     if ixti != 0xffff && !externs.has_xti(ixti) {
-                        return Err(malformed());
+                        crate::rejection::ignored_value(
+                            "XLS 3-D error reference outside ExternSheet",
+                        );
                     }
                     stack.push(Item::Text(format!("{pending}#REF!")));
                     at += size;
@@ -1166,8 +1169,8 @@ mod tests {
                 decompile_cell(&rgce, &[], (0, 0), &with_xti).unwrap(),
                 "#REF!"
             );
-            // Out-of-range ixti and truncated operands reject.
-            assert!(decompile(&rgce, (0, 0), &empty).is_err());
+            // An out-of-range ixti is ignored; truncated operands reject.
+            assert_eq!(decompile(&rgce, (0, 0), &empty).unwrap(), "#REF!");
             assert!(decompile(&rgce[..6], (0, 0), &with_xti).is_err());
             // The 0xFFFF invalid XtiIndex sentinel is valid without an XTI table.
             let sentinel = [token, 0xff, 0xff, 0, 0, 0, 0];
@@ -1184,7 +1187,7 @@ mod tests {
                 decompile_cell(&rgce, &[], (0, 0), &with_xti).unwrap(),
                 "#REF!"
             );
-            assert!(decompile(&rgce, (0, 0), &empty).is_err());
+            assert_eq!(decompile(&rgce, (0, 0), &empty).unwrap(), "#REF!");
             assert!(decompile(&rgce[..10], (0, 0), &with_xti).is_err());
             let sentinel = [token, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
             assert_eq!(decompile(&sentinel, (0, 0), &empty).unwrap(), "#REF!");
