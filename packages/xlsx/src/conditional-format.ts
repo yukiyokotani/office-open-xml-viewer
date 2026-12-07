@@ -502,6 +502,7 @@ export function evaluateCf(
         row, col,
         anchorRow: anchor.top, anchorCol: anchor.left,
         cellIndex: cfCtx.cellIndex,
+        date1904: cfCtx.worksheet.date1904,
         definedNames: cfCtx.definedNames,
         depth: 0,
       });
