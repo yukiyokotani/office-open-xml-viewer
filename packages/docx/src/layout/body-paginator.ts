@@ -2815,6 +2815,23 @@ function* paginateBodyPassSteps(
       ? uprightFootnoteBandInlineSpan(met, column, location.section.grid.kind === 'none'
         ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT)
       : null;
+    /** Whether every line of `layouts` and of their separator stories, and
+     * the box of every other block, lies in `span` along the inline axis: a
+     * band below the tables clears them and stays on the page only if
+     * nothing of it reaches out of its strips (a line moved by a negative
+     * indent, a glyph wider than the strip). Ink is not tested: glyph ink and
+     * the border rules of a table in a note straddle their boxes as they do
+     * anywhere. */
+    const withinSpan = (layouts: readonly NoteLayout[], span: FootnoteInlineSpan): boolean => {
+      const inside = (bounds: LayoutRect) => atMostWithinLayoutPrecision(span.xPt, bounds.xPt)
+        && atMostWithinLayoutPrecision(bounds.xPt + bounds.widthPt, span.xPt + span.widthPt);
+      const paragraphInside = (paragraph: ParagraphLayout | undefined) => !paragraph
+        || paragraph.lines.every((line) => inside(line.bounds));
+      return layouts.every((note) => note.story.blocks.every((block) => block.kind === 'paragraph'
+          ? paragraphInside(block) : inside(block.flowBounds))
+        && [note.leading, note.trailing].every((story) => !story || (paragraphInside(story.paragraph)
+          && (story.followingParagraphs ?? []).every(paragraphInside))));
+    };
     /** The band laid out below the tables, or null where its strips
      * cannot hold it within the page. */
     const narrowedOrNull = <T, >(acquire: () => T): T | null => {
@@ -2833,7 +2850,7 @@ function* paginateBodyPassSteps(
       if (!footnoteReserveInvadesCommittedPageContent(intactReservePt)) return intact;
       const narrowed = narrowedSpan ? narrowedOrNull(() => footnoteAdmissionForIds(
         referenceIds, inlineExtentPt, undefined, undefined, undefined, narrowedSpan)) : null;
-      return narrowed && atMostWithinLayoutPrecision(
+      return narrowed && narrowedSpan && withinSpan(narrowed.layouts, narrowedSpan) && atMostWithinLayoutPrecision(
         narrowed.reservePt, activeBlockEndPt(state) - state.footnoteReservePt - flowEndPt,
       ) ? narrowed : footnoteAdmissionForIds(referenceIds, inlineExtentPt);
     }
@@ -3006,10 +3023,13 @@ function* paginateBodyPassSteps(
       // A first unit the strips below the tables cannot hold within the
       // page (an authored separator that rewraps into more strips than the
       // page has) leaves the band past the boxes.
+      // So does a band any part of which reaches out of its strips.
       const past = planner(undefined, pastStartPt, () => pastStartPt, true);
-      chosen = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? past
+      const below = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? null
         : narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
-          (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true)) ?? past;
+          (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true));
+      chosen = below && !below.unsized()
+        && withinSpan(below.planned.partitions.map((partition) => partition.fragment), narrowedSpan!) ? below : past;
     }
     const { heads, itemAt, itemCount, undivided, plan } = chosen;
     let { planned } = chosen;

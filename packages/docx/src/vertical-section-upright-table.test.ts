@@ -619,6 +619,36 @@ describe('upright block table of a vertical section', () => {
       }
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a note glyph wider than the strips below its table on the page (%s)', (direction) => {
+      // A 120 pt glyph does not fit the strips below two 340 pt rows: with
+      // continuation on or off the band is laid out as without a table to
+      // meet, and no line runs past the page's inline extent.
+      const note = '<w:p><w:r><w:rPr><w:sz w:val="240"/></w:rPr><w:t>あ</w:t></w:r></w:p>';
+      for (const continueFootnotes of [true, false]) {
+        const pages = layOutNoted(direction, [past440(340), P], 1, { footnote: note, continueFootnotes });
+        for (const page of pages) for (const line of page.noteLines) expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(1);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps an outdented note line off the table it lies below (%s)', (direction) => {
+      // The second paragraph of the note has a negative start indent: below
+      // the table it would reach into the table, so the band keeps past it.
+      const outdented = paragraph('hanging').replace('<w:pPr>', '<w:pPr><w:ind w:left="-1000"/>');
+      const pages = layOutNoted(direction, [past440(), P], 1,
+        { footnote: paragraph('first') + outdented + paragraph('third'), continueFootnotes: true });
+      for (const page of pages) {
+        for (const placed of page.tables) {
+          const start = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedRight : placed.paintedLeft - MARGIN.left;
+          const end = direction === 'tbRl' ? PAGE_W - MARGIN.right - placed.paintedLeft : placed.paintedRight - MARGIN.left;
+          for (const line of page.noteLines) {
+            if (line.blockEnd > start + 1e-6 && line.block < end - 1e-6) expect(line.inlineStart).toBeGreaterThanOrEqual(placed.bottom - 1e-6);
+          }
+        }
+      }
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(3);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {
       // The 420 pt-wide table is first on its page and cannot move, nor can
       // the table placed with it. The note the second table refers to takes
