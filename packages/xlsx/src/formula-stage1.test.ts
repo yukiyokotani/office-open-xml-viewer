@@ -59,7 +59,17 @@ describe('formula pass work budget', () => {
     expect(performance.now() - start).toBeLessThan(1500);
     expect(v(short)).toBe(2);
     expect(pass.run(reasonOf, short)).toBe('resource');
+    expect(pass.exhausted).toBe(true);
     expect(new FormulaPass().run(v, short)).toBe(2);
+  });
+
+  it('matches a 4096-cell SUM across 600 cells in one pass', () => {
+    const cells = ctx({ A1: 1 });
+    new FormulaPass().run(() => {
+      for (let row = 1; row <= 600; row++) {
+        expect(cfFormulaOutcome(value('SUM($A$1:$A$4096)>0', { ...cells, row }))).toBe('match');
+      }
+    });
   });
 
   it('evaluates ordinary wildcard SEARCH and COUNTIF throughout a pass', () => {
@@ -297,6 +307,10 @@ describe('comparison', () => {
     expect(v('"1"<"a"')).toBe(true);
     expect(v('"ab">"a"')).toBe(true);
     expect(v('"a"<="A"')).toBe(true);
+    expect(v('"A-1">="A-1"')).toBe(true);
+    expect(v('"Ä-1"<="ä-1"')).toBe(true);
+    expect(v('"A-1"<"A-1"')).toBe(false);
+    expect(v('"A-1">"a-1"')).toBe(false);
     expect(v('"完了"="完了"')).toBe(true);
     expect(v('"完了"="未完了"')).toBe(false);
     expect(v('"a-b"="ab-c"')).toBe(false);
@@ -431,6 +445,7 @@ describe('text functions', () => {
     expect(v('FIND("","abc",2)')).toBe(2);
     expect(v('SEARCH("de","abcdEF")')).toBe(4);
     expect(v('SEARCH("?c*e","abcdEF")')).toBe(2);
+    expect(v('SEARCH("x~","x~")')).toBe(1);
     expect(v('SEARCH("~*","a*b")')).toBe(2);
     expect(v('SEARCH("~?","a?b")')).toBe(2);
     expect(errorOf('SEARCH("x?","ax")')).toBe('#VALUE!');
@@ -574,10 +589,20 @@ describe('criteria functions', () => {
     expect(v('COUNTIF(A1:A5,"<>x")', c)).toBe(4); // the error cell counts
   });
 
+  it('matches quoted Boolean equality criteria only against the corresponding logical', () => {
+    const c = ctx({ B1: true, B2: false, B3: 'TRUE', B4: 'FALSE', B5: 1, B6: 0 });
+    for (const criterion of ['TRUE', 'true', '=TRUE', 'FALSE', '=false']) {
+      const row = criterion.toUpperCase().endsWith('TRUE') ? 1 : 2;
+      expect(v(`COUNTIF($B${row},"${criterion}")`, c)).toBe(1);
+      expect(v(`COUNTIF(B1:B6,"${criterion}")`, c)).toBe(1);
+    }
+  });
+
   it('refuses criteria and cells whose matching is not documented', () => {
     const c = ctx({ A1: '5', A2: 5, A3: true, B1: 1 });
     expect(reasonOf('COUNTIF(A1:A2,5)', c)).toBe('argument'); // numeric text cell
-    expect(reasonOf('COUNTIF(A2:A3,"TRUE")', c)).toBe('argument');
+    expect(reasonOf('COUNTIF(A2:A3,"<>TRUE")', c)).toBe('argument');
+    expect(reasonOf('COUNTIF(A2:A3,">FALSE")', c)).toBe('argument');
     expect(reasonOf('COUNTIF(A2:A3,">1/1/2024")', c)).toBe('argument');
     expect(reasonOf('COUNTIF(A2:A3,C1)', c)).toBe('argument'); // empty criteria cell
     expect(reasonOf('COUNTIF(A2:A3,#N/A)', c)).toBe('argument');
@@ -971,6 +996,7 @@ describe('review round 5 boundaries', () => {
 
   it('matches error criteria case-insensitively and a literal tilde', () => {
     expect(v('COUNTIF($D$1,"#n/a")', ctx({ D1: { error: '#N/A' } }))).toBe(1);
+    expect(v('COUNTIF($H$2,"x~")', ctx({ H2: 'x~' }))).toBe(1);
     expect(v('COUNTIF($C$3,"x~z")', ctx({ C3: 'x~z' }))).toBe(1);
   });
 

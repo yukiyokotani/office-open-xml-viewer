@@ -950,11 +950,7 @@ function looseFold(s: string): string {
     .replace(HIRAGANA, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
 }
 
-/** Case-insensitive text equality (Excel's `=` ignores case). Determined
- *  when the strings are identical, equal under one-to-one case folding, or
- *  unequal even under width/kana/case folding; otherwise unsupported. */
-function textEquals(a: string, b: string): boolean {
-  chargeWork(a.length + b.length);
+function equalUnderCaseFold(a: string, b: string): boolean {
   if (a === b) return true;
   const ca = Array.from(a);
   const cb = Array.from(b);
@@ -968,6 +964,15 @@ function textEquals(a: string, b: string): boolean {
     }
     if (equal) return true;
   }
+  return false;
+}
+
+/** Case-insensitive text equality (Excel's `=` ignores case). Determined
+ *  when the strings are identical, equal under one-to-one case folding, or
+ *  unequal even under width/kana/case folding; otherwise unsupported. */
+function textEquals(a: string, b: string): boolean {
+  chargeWork(a.length + b.length);
+  if (equalUnderCaseFold(a, b)) return true;
   if (looseFold(a) === looseFold(b)) return unsupported('textComparison');
   return false;
 }
@@ -979,6 +984,7 @@ const COLLATION_SAFE = /^[A-Za-z0-9]*$/u;
  *  spaces and other scripts is not documented. */
 function textOrder(a: string, b: string): number {
   chargeWork(a.length + b.length);
+  if (equalUnderCaseFold(a, b)) return 0;
   if (!COLLATION_SAFE.test(a) || !COLLATION_SAFE.test(b)) return unsupported('textComparison');
   const fa = asciiFold(a);
   const fb = asciiFold(b);
@@ -1371,7 +1377,7 @@ type CriteriaOp = '=' | '<>' | '<' | '<=' | '>' | '>=';
  *  documented. */
 interface Pattern { parts: ({ k: 'lit'; ch: string } | { k: '?' } | { k: '*' })[]; wild: boolean }
 
-function parsePattern(s: string, name: string): Pattern {
+function parsePattern(s: string): Pattern {
   const parts: Pattern['parts'] = [];
   let wild = false;
   const chars = Array.from(s);
@@ -1380,9 +1386,7 @@ function parsePattern(s: string, name: string): Pattern {
     if (ch === '~') {
       const next = chars[i + 1];
       if (next === '?' || next === '*' || next === '~') { parts.push({ k: 'lit', ch: next }); i++; continue; }
-      // Observed: "x~z" matches the text x~z; a tilde before another
-      // character is itself.
-      if (next === undefined) unsupported('argument', name);
+      // Excel treats an unpaired tilde as literal, including at the end.
       parts.push({ k: 'lit', ch: '~' });
       continue;
     }
@@ -1398,7 +1402,7 @@ function parsePattern(s: string, name: string): Pattern {
 interface MatchBudget { steps: number }
 const MAX_MATCH_STEPS = 1 << 20;
 // Library resource policy: a render or query can spend two full cell budgets
-// across all its formulas, including range reads, text scans and matcher steps.
+// on pattern scans and matcher steps across all its formulas.
 const MAX_PASS_STEPS = 2 * MAX_MATCH_STEPS;
 let activePassBudget: MatchBudget | null = null;
 
@@ -1406,6 +1410,10 @@ let activePassBudget: MatchBudget | null = null;
  *  during synchronous work, and share the enclosing budget in nested passes. */
 export class FormulaPass {
   private readonly budget = activePassBudget ?? { steps: MAX_PASS_STEPS };
+
+  get exhausted(): boolean {
+    return this.budget.steps < 0;
+  }
 
   run<Args extends unknown[], Result>(work: (...args: Args) => Result, ...args: Args): Result {
     if (activePassBudget) return work(...args);
@@ -1427,6 +1435,10 @@ function chargePassWork(units: number): void {
 function chargeWork(units: number, budget = matchBudget()): void {
   budget.steps -= units;
   if (budget.steps < 0) unsupported('resource');
+}
+
+function chargePatternWork(units: number, budget = matchBudget()): void {
+  chargeWork(units, budget);
   chargePassWork(units);
 }
 
@@ -1441,7 +1453,7 @@ function matchPattern(p: Pattern, text: string, from: number, whole: boolean, eq
   let starP = -1;
   let starT = -1;
   while (ti < text.length || pi < parts.length) {
-    chargeWork(1, budget);
+    chargePatternWork(1, budget);
     if (pi < parts.length) {
       const part = parts[pi]!;
       if (part.k === '*') { starP = pi++; starT = ti; continue; }
@@ -1474,7 +1486,7 @@ const looseCharEq = (a: string, b: string): boolean => a === b || looseFold(a) =
 
 /** A wildcard match that both foldings agree on, or unsupported. */
 function foldedMatch(p: Pattern, text: string, whole: boolean, budget: MatchBudget, name: string): boolean {
-  chargeWork(text.length);
+  chargePatternWork(text.length, budget);
   const strict = matchPattern(p, text, 0, whole, strictCharEq, budget);
   if (strict !== matchPattern(p, text, 0, whole, looseCharEq, budget)) unsupported('textComparison');
   return strict;
@@ -1511,6 +1523,7 @@ function numericLooking(s: string): boolean {
  * A COUNTIF/SUMIF/AVERAGEIF criterion (§18.17.7.55, 307, 20 and the
  * Microsoft COUNTIF documentation). Determined:
  * - a number matches equal number cells; a logical matches equal logicals;
+ * - "TRUE" and "FALSE", case-insensitive with optional "=", match equal logicals;
  * - text with an optional comparison operator; "=x"/"x" text compares case-
  *   insensitively with wildcards; "<>x" is its complement over every cell;
  * - "" matches empty cells and empty text; "=" adds nothing beyond empty
@@ -1519,10 +1532,10 @@ function numericLooking(s: string): boolean {
  * - a numeric operand with <, <=, >, >= compares number cells only;
  * - an error spelling ("#N/A") matches cells holding that error.
  * Not documented, hence unsupported when the case occurs: a cell holding
- * numeric-looking text against a numeric criterion, a "TRUE"/"FALSE" text
- * criterion, an operand that Excel might parse as a date/percent/currency,
+ * numeric-looking text against a numeric criterion, a non-equality operator with a Boolean
+ * text operand, an operand that Excel might parse as a date/percent/currency,
  * an empty-cell or error criterion, empty text under "=" or "<>", and relational text
- * outside ASCII letters and digits.
+ * requiring collation outside ASCII letters and digits.
  */
 function criterion(raw: Scalar, name: string): (cell: Scalar) => boolean {
   if (raw instanceof FormulaErrorValue) return unsupported('argument', name);
@@ -1539,7 +1552,12 @@ function criterion(raw: Scalar, name: string): (cell: Scalar) => boolean {
   const op = (m[1] ?? '=') as CriteriaOp;
   const operand = m[2]!;
   const explicitEq = m[1] === '=';
-  if (/^(true|false)$/iu.test(operand)) return unsupported('argument', name);
+  if (/^(true|false)$/iu.test(operand)) {
+    const word = operand.toLowerCase();
+    if (op !== '=' || (word !== 'true' && word !== 'false')) return unsupported('argument', name);
+    const want = word === 'true';
+    return (cell) => cell === want;
+  }
   const errorSpelling = operand.toUpperCase();
   if (ERROR_LITERAL.test(errorSpelling) && ERROR_LITERAL.exec(errorSpelling)![0] === errorSpelling) {
     if (op !== '=' && op !== '<>') return unsupported('argument', name);
@@ -1586,7 +1604,7 @@ function equalityCriterion(operand: string, explicitEq: boolean, name: string): 
       return false;
     };
   }
-  const pattern = parsePattern(operand, name);
+  const pattern = parsePattern(operand);
   const budget = matchBudget();
   return (cell) => {
     if (typeof cell !== 'string') return false;
@@ -1684,7 +1702,7 @@ function criteriaPairs(args: Node[], from: number, ctx: EvalCtx, name: string): 
 
 /** §18.17.7.119 FIND / 285 SEARCH. An empty needle is found at start-pos;
  *  a start past the text is #VALUE!. start-pos truncates, as Excel does. */
-function findText(needle: string, hay: string, startArg: number, insensitive: boolean, name: string): number {
+function findText(needle: string, hay: string, startArg: number, insensitive: boolean): number {
   const start = integer(startArg);
   if (start < 1) fail('#VALUE!');
   if (needle === '') {
@@ -1699,10 +1717,10 @@ function findText(needle: string, hay: string, startArg: number, insensitive: bo
     return idx < 0 ? fail('#VALUE!') : idx + 1;
   }
   chargePassWork(needle.length);
-  const pattern = parsePattern(needle, name);
+  const pattern = parsePattern(needle);
   if (!/[~*?]/u.test(needle) && /^[\x20-\x7e]*$/u.test(needle) && /^[\x20-\x7e]*$/u.test(hay)) {
     // ASCII literal: case-insensitive equality is ASCII case folding.
-    chargeWork(hay.length);
+    chargePatternWork(hay.length);
     const idx = hay.toLowerCase().indexOf(needle.toLowerCase(), start - 1);
     return idx < 0 ? fail('#VALUE!') : idx + 1;
   }
@@ -1847,10 +1865,10 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     return s.slice(s.startsWith(' ') ? 1 : 0, s.endsWith(' ') ? s.length - 1 : s.length);
   })],
   ['EXACT', fn(2, 2, (args, ctx) => tArg(args, 0, ctx) === tArg(args, 1, ctx))],
-  ['FIND', fn(2, 3, (args, ctx, name) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
-    args.length > 2 ? nArg(args, 2, ctx) : 1, false, name))],
-  ['SEARCH', fn(2, 3, (args, ctx, name) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
-    args.length > 2 ? nArg(args, 2, ctx) : 1, true, name))],
+  ['FIND', fn(2, 3, (args, ctx) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
+    args.length > 2 ? nArg(args, 2, ctx) : 1, false))],
+  ['SEARCH', fn(2, 3, (args, ctx) => findText(tArg(args, 0, ctx), tArg(args, 1, ctx),
+    args.length > 2 ? nArg(args, 2, ctx) : 1, true))],
   ['CONCATENATE', fn(1, 255, (args, ctx) => {
     let out = '';
     for (let i = 0; i < args.length; i++) out += tArg(args, i, ctx);

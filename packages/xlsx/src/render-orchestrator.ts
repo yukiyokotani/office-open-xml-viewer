@@ -931,12 +931,13 @@ export function worksheetWithAutoRowHeights(
   // so worker/direct auto-fit wraps at the exact same column pixels.
   const mdw = sourceGeometry.maximumDigitWidth;
   GridGeometry.forWorksheet(projection, mdw);
-  applyAutoRowHeights(ctx, projection, styles, cjkFallback, regionalFormat);
+  const formulaPass = new FormulaPass();
+  formulaPass.run(applyAutoRowHeights, ctx, projection, styles, cjkFallback, regionalFormat);
   // applyAutoRowHeights invalidates geometry after deriving row sizes; seed the
   // rebuilt row axis with the same authoritative MDW rather than remeasuring in
   // another Canvas realm.
   GridGeometry.forWorksheet(projection, mdw);
-  autoHeightProjectionCache.set(source, { projection, sourceGeometry });
+  if (!formulaPass.exhausted) autoHeightProjectionCache.set(source, { projection, sourceGeometry });
   return projection;
 }
 
