@@ -91,6 +91,9 @@ export type Stories = Readonly<{
   /** The content of each footnote (ids 1 up), in place of `footnoteCount`
    * copies of `footnote`, which must still be given. */
   footnotes?: readonly string[];
+  /** The content of the footnote separator story in place of the bare
+   * separator mark. */
+  footnoteSeparator?: string;
   /** The content of endnote 1, which `ENDNOTE_REFERENCE` refers to; endnotes
    * sit at the end of the document (the default w:endnotePr). */
   endnote?: string;
@@ -184,7 +187,7 @@ function docx(
     ] as Array<[string, Uint8Array]>),
     ...(stories.footnote === undefined ? [] : [
       ['word/footnotes.xml', xml(`<w:footnotes xmlns:w="${W}">`
-        + '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+        + `<w:footnote w:type="separator" w:id="-1">${stories.footnoteSeparator ?? '<w:p><w:r><w:separator/></w:r></w:p>'}</w:footnote>`
         + '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
         + (stories.footnotes ?? Array.from({ length: stories.footnoteCount ?? 1 }, () => stories.footnote))
           .map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')

@@ -592,6 +592,33 @@ describe('upright block table of a vertical section', () => {
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a whole note that strips below its table cannot hold within the page (%s)', (direction) => {
+      // Continuation off: a 60-character note does not fit the room past
+      // the table nor, rewrapped, the short strips below its two 340 pt
+      // rows. It is admitted as without a table to meet, within the page.
+      const pages = layOutNoted(direction, [past440(340), P], 1, { footnote: paragraph('あ'.repeat(60)) });
+      for (const page of pages) {
+        for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
+        if (page.noteEnd !== null) expect(page.noteEnd).toBeLessThanOrEqual(PAGE_W - MARGIN.left - MARGIN.right + 1e-6);
+      }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps past its table a band whose separator strips below it cannot hold (%s)', (direction) => {
+      // An authored separator story of 100 or 120 characters rewraps below
+      // the table into more strips than the page has: the band is planned
+      // past the table instead, and every note line stays on the page.
+      for (const count of [100, 120]) {
+        const separator = `<w:p><w:r><w:separator/></w:r><w:r><w:t>${'あ'.repeat(count)}</w:t></w:r></w:p>`;
+        const pages = layOutNoted(direction, [past440(340), P], 1, { continueFootnotes: true, footnoteSeparator: separator });
+        for (const page of pages) {
+          for (const start of page.noteStarts) expect(start).toBeGreaterThanOrEqual(-1e-6);
+          for (const line of page.separatorLines) expect(line.block).toBeGreaterThanOrEqual(-1e-6);
+          if (page.noteEnd !== null) expect(page.noteEnd).toBeLessThanOrEqual(PAGE_W - MARGIN.left - MARGIN.right + 1e-6);
+        }
+        expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
+      }
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {
       // The 420 pt-wide table is first on its page and cannot move, nor can
       // the table placed with it. The note the second table refers to takes

@@ -2815,12 +2815,27 @@ function* paginateBodyPassSteps(
       ? uprightFootnoteBandInlineSpan(met, column, location.section.grid.kind === 'none'
         ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT)
       : null;
+    /** The band laid out below the tables, or null where its strips
+     * cannot hold it within the page. */
+    const narrowedOrNull = <T, >(acquire: () => T): T | null => {
+      try {
+        return acquire();
+      } catch (error) {
+        if (error instanceof NoteCapacityExceededError) return null;
+        throw error;
+      }
+    };
     if (services.allowFootnoteContinuation !== true) {
       // Whole notes that do not fit past the boxes lie below the tables
-      // (library policy: a note that cannot continue stays whole).
+      // where the page holds them there (library policy: a note that
+      // cannot continue stays whole); otherwise they are admitted as
+      // without a table to meet.
       if (!footnoteReserveInvadesCommittedPageContent(intactReservePt)) return intact;
-      return footnoteAdmissionForIds(referenceIds, inlineExtentPt, undefined, undefined, undefined,
-        narrowedSpan ?? undefined);
+      const narrowed = narrowedSpan ? narrowedOrNull(() => footnoteAdmissionForIds(
+        referenceIds, inlineExtentPt, undefined, undefined, undefined, narrowedSpan)) : null;
+      return narrowed && atMostWithinLayoutPrecision(
+        narrowed.reservePt, activeBlockEndPt(state) - state.footnoteReservePt - flowEndPt,
+      ) ? narrowed : footnoteAdmissionForIds(referenceIds, inlineExtentPt);
     }
     const band = activeFootnoteBandId();
     const record = pageStartBand?.pageIndex === pageIndex && pageStartBand.band === band ? pageStartBand : null;
@@ -2967,16 +2982,20 @@ function* paginateBodyPassSteps(
       };
       return { span, heads, itemAt, itemCount, undivided, plan, planned: plan(null), unsized: () => unsized };
     };
-    // `word-vertical-section-upright-footnote-band`: where the first unit
-    // of the band's first note fits the room past the start's boxes, the
+    // `word-vertical-section-upright-footnote-band`: where the room past
+    // the start's boxes holds the first unit of every note of the band, the
     // band lies there, in its column, and holds as much as fits it. Where
     // it does not, the band lies over the tables' block range and below
     // them in every strip (uprightFootnoteBandInlineSpan): it takes the
     // first units of its notes where they are referred to, and when the
     // page closes the room its body left (growPageStartBand). With less
-    // room below the tables than a strip holds text in, no note starts on
-    // the page. Without a table the band can meet, it takes the room past
-    // the boxes, or as much more as its first units need.
+    // room below the tables than a strip holds text in, the band keeps to
+    // the room past the boxes, and the notes whose first units do not fit
+    // there start on the next page. Without a table the band can meet, it
+    // takes the room past the boxes, or as much more as its first units
+    // need. (Measured: bands of one note, and of two notes neither of
+    // which fits past the boxes; a band past the boxes holding only some
+    // of its first units goes below the tables by extension.)
     const wholeLine = (candidate: ReturnType<typeof planner>) => !candidate.unsized()
       && candidate.planned.onPage === candidate.itemCount && !candidate.planned.cutsNote;
     let chosen: ReturnType<typeof planner>;
@@ -2984,9 +3003,13 @@ function* paginateBodyPassSteps(
       chosen = closing ? planner(undefined, pageRoomPt, () => pageRoomPt, true)
         : planner(undefined, pageRoomPt, (firstUnitsPt) => Math.max(pastStartPt, firstUnitsPt), false);
     } else {
+      // A first unit the strips below the tables cannot hold within the
+      // page (an authored separator that rewraps into more strips than the
+      // page has) leaves the band past the boxes.
       const past = planner(undefined, pastStartPt, () => pastStartPt, true);
       chosen = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? past
-        : planner(narrowedSpan, pageRoomPt, (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, closing);
+        : narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
+          (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true)) ?? past;
     }
     const { heads, itemAt, itemCount, undivided, plan } = chosen;
     let { planned } = chosen;
