@@ -2,6 +2,7 @@ import { withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-f
 import { acquireDrawingMLTileBrush, acquireVmlImageBrush } from './browser-vml-image-brush.js';
 import {
   withBitmapCacheLease,
+  bindVertAliasSession,
   OoxmlError,
   clampCanvasSize,
   defaultDpr,
@@ -76,6 +77,10 @@ export interface CanvasDocumentPaintOptions<TTextRun> {
   readonly registry: PaintResourceRegistry;
   /** Layout measurement's reference-advance decisions for retained text. */
   readonly textAdvances?: import('@silurus/ooxml-core').TextAdvanceLookup;
+  /** The document's OpenType `vert` alias session (core
+   * fonts/vert-feature-aliases.ts), bound to the paint surface while the
+   * page paints. Absent for a document without one. */
+  readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
   /** Final retained raster/chart frames for this selected page. */
   readonly rasterPaintOccurrences: readonly DeepReadonly<RasterPaintOccurrence>[];
   readonly privateResources?: PrivatePaintResourceLookup;
@@ -673,6 +678,8 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
           )
         : canonicalCanvasPaintResourceHandlers,
     );
+    const unbindVertAliases = options.vertAliases
+      ? bindVertAliasSession(paintCanvas, options.vertAliases) : undefined;
     context.save();
     try {
       context.scale(scale, scale);
@@ -687,6 +694,7 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
       });
     } finally {
       context.restore();
+      unbindVertAliases?.();
     }
     if (paintCanvas !== canvas) {
       if (superseded()) return;

@@ -36,7 +36,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
-import { prepareDocumentVertAliases } from '../vert-feature-alias-load.js';
+import { openDocumentVertAliases } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
   load: AdmittedModelSourceLoad,
@@ -229,12 +229,21 @@ export async function loadDocxModelSource(
       let embeddedRoutes: Awaited<ReturnType<typeof loadEmbeddedFonts>>['routes'] | undefined;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        // The session opens before registration: each embedded face hands it
+        // the bytes it is registered from (vert-feature-alias-load.ts).
+        const vertAliases = doc._source ? await openDocumentVertAliases(doc._source, doc._document) : null;
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          vertAliases?.release();
+          throw new PaginationAbortError();
+        }
+        doc._vertFeatureAliases = vertAliases;
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
-          doc._source?.requiresDomVerticalGlyphLayout === true,
+          vertAliases ?? undefined,
         );
+        await vertAliases?.ready(loadedEmbedded.faces);
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
         if (signal?.aborted) {
@@ -289,14 +298,9 @@ export async function loadDocxModelSource(
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...nativeRoutes.faces);
-        const vertAliases = await prepareDocumentVertAliases(doc._source, doc._embeddedFontFaces);
-        if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          vertAliases?.release();
-          throw new PaginationAbortError();
-        }
-        doc._vertFeatureAliases = vertAliases;
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           nativeRouteMetrics: nativeRoutes.nativeRouteMetrics,
         });
         const services = runtime.services;

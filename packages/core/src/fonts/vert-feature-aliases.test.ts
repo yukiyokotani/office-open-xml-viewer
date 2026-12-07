@@ -1,151 +1,262 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { releaseFaces, retainFace } from './font-registry.js';
 import { fillTextAtReference } from '../text/reference-advances.js';
+import { sentinelFontBytes, SENTINELS } from './route-sentinels.js';
 import {
+  bindVertAliasSession,
+  createVertAliasSession,
   enterVertFeatureScope,
   exitVertFeatureScope,
-  prepareVertFeatureAliases,
-  recordVertAliasSource,
-  vertFeatureFont,
+  fontHasVertFeature,
+  vertAliasSessionOf,
   vertFeatureScopedFont,
 } from './vert-feature-aliases.js';
 
 class FakeFontFace {
-  status: FontFaceLoadStatus;
+  status: FontFaceLoadStatus = 'unloaded';
+  style: string;
+  weight: string;
+  stretch = 'normal';
+  unicodeRange = 'U+0-10FFFF';
+  featureSettings: string;
   constructor(
     public family: string,
     public source: unknown,
-    public descriptors: FontFaceDescriptors = {},
+    descriptors: FontFaceDescriptors = {},
   ) {
-    this.status = typeof source === 'string' ? 'unloaded' : 'loaded';
+    this.style = descriptors.style ?? 'normal';
+    this.weight = descriptors.weight ?? 'normal';
+    this.featureSettings = descriptors.featureSettings ?? 'normal';
   }
-  load() { return Promise.resolve(this); }
+  load() {
+    this.status = this.source === 'broken' ? 'error' : 'loaded';
+    return this.status === 'loaded' ? Promise.resolve(this) : Promise.reject(new Error('broken'));
+  }
 }
 
-class FakeFontSet extends Set<FakeFontFace> {
-  readonly listeners = new Map<string, () => void>();
-  addEventListener(name: string, listener: () => void) { this.listeners.set(name, listener); }
-  removeEventListener(name: string) { this.listeners.delete(name); }
-}
+class FakeFontSet extends Set<FakeFontFace> {}
 
 const asSet = (set: FakeFontSet) => set as unknown as FontFaceSet;
 const asFace = (face: FakeFontFace) => face as unknown as FontFace;
-const aliasesIn = (set: FakeFontSet) => [...set].filter((face) => face.family.startsWith('ooxml-vert-'));
-let serial = 0;
+const twinsIn = (set: FakeFontSet) => [...set].filter((face) => face.family.startsWith('ooxml-vert-'));
+const sentinel = SENTINELS[0];
+const font = (vert: boolean): Uint8Array => sentinelFontBytes(
+  sentinel.advance, sentinel.ascent, sentinel.descent, sentinel.inkUp, sentinel.inkDown, 'Probe',
+  vert ? 1024 : undefined,
+);
 
-/** An embedded face registered through the shared registry, its bytes kept. */
+/** A loaded embedded face in `set`, with the bytes it would be built from. */
 function embedded(set: FakeFontSet, family: string, descriptors: FontFaceDescriptors = {}): FakeFontFace {
-  const { face } = retainFace(`test:${++serial}`, asSet(set), () => {
-    const created = new FakeFontFace(family, new ArrayBuffer(4), descriptors);
-    set.add(created);
-    return asFace(created);
-  });
-  recordVertAliasSource(face, () => new ArrayBuffer(4), descriptors);
-  return face as unknown as FakeFontFace;
+  const face = new FakeFontFace(family, new ArrayBuffer(4), descriptors);
+  face.status = 'loaded';
+  set.add(face);
+  return face;
 }
 
-describe('vert feature aliases', () => {
+describe('fontHasVertFeature', () => {
+  it('reads the GSUB feature list of an sfnt', () => {
+    expect(fontHasVertFeature(font(true))).toBe(true);
+    expect(fontHasVertFeature(font(false))).toBe(false);
+  });
+
+  it('declines data that is not a single well-formed sfnt', () => {
+    const bytes = font(true);
+    expect(fontHasVertFeature(new Uint8Array(0))).toBe(false);
+    expect(fontHasVertFeature(bytes.subarray(0, 40))).toBe(false);
+    const collection = bytes.slice();
+    collection.set([0x74, 0x74, 0x63, 0x66]); // 'ttcf'
+    expect(fontHasVertFeature(collection)).toBe(false);
+    // A view into a larger buffer is read from its own offset.
+    const padded = new Uint8Array(bytes.length + 8);
+    padded.set(bytes, 8);
+    expect(fontHasVertFeature(padded.subarray(8))).toBe(true);
+  });
+});
+
+describe('vert alias session', () => {
   beforeEach(() => vi.stubGlobal('FontFace', FakeFontFace));
   afterEach(() => vi.unstubAllGlobals());
 
-  it('puts one private alias family before an exactly aliased family, face by face', async () => {
+  it('registers an off and an on twin per face with a vert feature, under private families', async () => {
     const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
     const regular = embedded(set, 'Doc Mincho', { weight: 'normal' });
     const bold = embedded(set, 'Doc Mincho', { weight: 'bold' });
-    const handle = await prepareVertFeatureAliases(asSet(set), [asFace(regular), asFace(bold)]);
+    session.add(asFace(regular), font(true), { weight: 'normal', style: 'normal' });
+    session.add(asFace(bold), font(true), { weight: 'bold', style: 'normal' });
+    // The same registration reported twice adds nothing.
+    session.add(asFace(bold), font(true), { weight: 'bold', style: 'normal' });
+    await session.ready([asFace(regular), asFace(bold)]);
 
-    const [alias] = aliasesIn(set);
-    expect(vertFeatureFont('bold 16px "Doc Mincho", "Host Mincho", serif', asSet(set)))
-      .toBe(`bold 16px "${alias!.family}", "Doc Mincho", "Host Mincho", serif`);
-    expect(vertFeatureFont('16px "Host Mincho", serif', asSet(set))).toBe('16px "Host Mincho", serif');
-    expect(aliasesIn(set).map((face) => [face.family, face.descriptors.weight, face.descriptors.featureSettings]))
-      .toEqual([[alias!.family, 'normal', '"vert" 1'], [alias!.family, 'bold', '"vert" 1']]);
-
-    handle.release();
-    expect(aliasesIn(set)).toHaveLength(0);
-    expect(vertFeatureFont('16px "Doc Mincho"', asSet(set))).toBe('16px "Doc Mincho"');
-    releaseFaces([asFace(regular), asFace(bold)]);
+    const twins = twinsIn(set);
+    const [off, on] = [twins[0]!.family, twins[1]!.family];
+    expect(twins.map((face) => [face.family, face.weight, face.featureSettings])).toEqual([
+      [off, 'normal', 'normal'], [on, 'normal', '"vert" 1'],
+      [off, 'bold', 'normal'], [on, 'bold', '"vert" 1'],
+    ]);
+    expect(off).not.toBe(on);
+    expect(session.probeFonts('bold 16px "Doc Mincho", "Host Mincho", serif')).toMatchObject({
+      off: `bold 16px "${off}", "Doc Mincho", "Host Mincho", serif`,
+      on: `bold 16px "${on}", "Doc Mincho", "Host Mincho", serif`,
+    });
+    expect(session.paintFont('16px "Doc Mincho"')).toBe(`16px "${on}", "Doc Mincho"`);
+    expect(session.probeFonts('16px "Host Mincho", serif')).toBeNull();
+    expect(session.paintFont('16px "Host Mincho", serif')).toBe('16px "Host Mincho", serif');
   });
 
-  it('leaves a family alone unless the alias reproduces every face of it', async () => {
+  it('registers nothing for a face without a vert feature', async () => {
     const set = new FakeFontSet();
-    const mixed = embedded(set, 'Mixed');
-    set.add(new FakeFontFace('Mixed', new ArrayBuffer(4), { weight: 'bold' }));
-    const partial = embedded(set, 'Partial');
-    // A face of the family the vertical document does not hold, or one still
-    // loading, has no alias, so its family keeps the original matching.
-    set.add(new FakeFontFace('Partial', 'url(https://fonts.test/bold.woff2)', { weight: 'bold' }));
-    const handle = await prepareVertFeatureAliases(asSet(set), [asFace(mixed), asFace(partial)]);
-    expect(vertFeatureFont('16px Mixed', asSet(set))).toBe('16px Mixed');
-    expect(vertFeatureFont('16px Partial', asSet(set))).toBe('16px Partial');
-    handle.release();
-    releaseFaces([asFace(mixed), asFace(partial)]);
+    const session = createVertAliasSession(asSet(set));
+    const plain = embedded(set, 'Plain');
+    session.add(asFace(plain), font(false), {});
+    await session.ready([asFace(plain)]);
+    expect(twinsIn(set)).toHaveLength(0);
+    expect(session.probeFonts('16px Plain')).toBeNull();
   });
 
-  it('allocates names no face uses, and drops a family whose alias name a host face takes', async () => {
+  it('gives every session its own families, untouched by another session', async () => {
     const set = new FakeFontSet();
-    const face = embedded(set, 'Doc');
-    const handle = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    const [alias] = aliasesIn(set);
-    expect(vertFeatureFont('16px Doc', asSet(set))).toBe(`16px "${alias!.family}", Doc`);
+    const face = embedded(set, 'Shared');
+    const first = createVertAliasSession(asSet(set));
+    const second = createVertAliasSession(asSet(set));
+    first.add(asFace(face), font(true), {});
+    second.add(asFace(face), font(true), {});
+    await Promise.all([first.ready([asFace(face)]), second.ready([asFace(face)])]);
+    const firstFont = first.paintFont('16px Shared');
+    const secondFont = second.paintFont('16px Shared');
+    expect(firstFont).not.toBe(secondFont);
+    expect(twinsIn(set)).toHaveLength(4);
 
-    set.add(new FakeFontFace(alias!.family, new ArrayBuffer(4), { weight: 'bold' }));
-    set.listeners.get('loadingdone')?.();
-    expect(vertFeatureFont('16px Doc', asSet(set))).toBe('16px Doc');
-    handle.release();
-    releaseFaces([asFace(face)]);
-  });
+    // Another document's face under the authored name does not unselect it.
+    embedded(set, 'Shared', { weight: 'bold' });
+    first.refresh();
+    expect(first.paintFont('16px Shared')).toBe(firstFont);
 
-  it('removes an alias as soon as its original registration is released', async () => {
-    const set = new FakeFontSet();
-    const face = embedded(set, 'Doc');
-    const first = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    const second = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    expect(vertFeatureFont('16px Doc', asSet(set))).not.toBe('16px Doc');
-    expect(aliasesIn(set)).toHaveLength(1);
-
-    // The last registry holder releases the original while a second document
-    // still holds its alias: the alias leaves with it, and a replacement face
-    // of the same family (same set size) is not aliased by the stale entry.
-    releaseFaces([asFace(face)]);
-    expect(aliasesIn(set)).toHaveLength(0);
-    set.add(new FakeFontFace('Doc', new ArrayBuffer(4)));
-    expect(vertFeatureFont('16px Doc', asSet(set))).toBe('16px Doc');
-    first.release();
     second.release();
+    expect(twinsIn(set)).toHaveLength(2);
+    first.refresh();
+    expect(first.paintFont('16px Shared')).toBe(firstFont);
+    expect(second.paintFont('16px Shared')).toBe('16px Shared');
+    expect(second.probeFonts('16px Shared')).toBeNull();
   });
 
-  it('keeps an alias until the last holder releases it', async () => {
+  it('stops using a private family that holds a face it did not register', async () => {
     const set = new FakeFontSet();
-    const face = embedded(set, 'Doc');
-    const first = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    const second = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    first.release();
-    first.release();
-    expect(aliasesIn(set)).toHaveLength(1);
-    second.release();
-    expect(aliasesIn(set)).toHaveLength(0);
-    releaseFaces([asFace(face)]);
+    const session = createVertAliasSession(asSet(set));
+    const doc = embedded(set, 'Doc');
+    session.add(asFace(doc), font(true), {});
+    await session.ready([asFace(doc)]);
+    const on = twinsIn(set)[1]!;
+    expect(session.probeFonts('16px Doc')).not.toBeNull();
+
+    // A loaded page face under the private name reports no event.
+    const intruder = embedded(set, on.family, { weight: 'bold' });
+    expect(session.probeFonts('16px Doc')).toBeNull();
+    // Paint reads the set when the session is bound to its surface.
+    const surface = {};
+    bindVertAliasSession(surface, session)();
+    expect(session.paintFont('16px Doc')).toBe('16px Doc');
+    set.delete(intruder);
+    expect(session.probeFonts('16px Doc')).not.toBeNull();
+
+    // A twin that left the set, or was renamed, is noticed the same way.
+    set.delete(on);
+    expect(session.probeFonts('16px Doc')).toBeNull();
+    set.add(on);
+    on.family = 'Renamed';
+    expect(session.probeFonts('16px Doc')).toBeNull();
   });
 
-  it('applies aliases to a shorthand assigned inside a vert feature scope', async () => {
+  it('keeps probe results only while the set holds the same faces', async () => {
     const set = new FakeFontSet();
-    const face = embedded(set, 'Doc');
-    const handle = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
-    const ctx = {};
-    expect(vertFeatureScopedFont(ctx, '8px Doc')).toBe('8px Doc');
-    const outer = enterVertFeatureScope(ctx, asSet(set));
-    expect(vertFeatureScopedFont(ctx, '8px Doc')).toBe(`8px "${aliasesIn(set)[0]!.family}", Doc`);
-    exitVertFeatureScope(ctx, outer);
-    expect(vertFeatureScopedFont(ctx, '8px Doc')).toBe('8px Doc');
-    handle.release();
-    releaseFaces([asFace(face)]);
+    const session = createVertAliasSession(asSet(set));
+    const doc = embedded(set, 'Doc');
+    session.add(asFace(doc), font(true), {});
+    await session.ready([asFace(doc)]);
+    const results = session.probeFonts('16px Doc')!.results;
+    results.set('probe', true);
+    expect(session.probeFonts('16px Doc')!.results.get('probe')).toBe(true);
+    // A loaded face reports no event when it is added; any one is seen (a
+    // family ahead of this one in a shorthand may now paint the text).
+    const unrelated = embedded(set, 'Other');
+    expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
+    results.set('probe', true);
+    // A loaded face under the authored name reports no event; it is seen.
+    const foreign = embedded(set, 'doc', { weight: 'bold' });
+    expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
+    results.set('probe', false);
+    foreign.weight = '900';
+    expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
+    results.set('probe', false);
+    set.delete(foreign);
+    expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
+    set.delete(unrelated);
+    session.release();
+    expect(results.size).toBe(0);
   });
 
-  it('keeps the alias when retained paint draws at the reference em inside the scope', async () => {
+  it('does not use a family whose twin failed to load', async () => {
     const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
+    const doc = embedded(set, 'Doc');
+    session.add(asFace(doc), font(true), {});
+    twinsIn(set)[1]!.source = 'broken';
+    await session.ready([asFace(doc)]);
+    expect(twinsIn(set)).toHaveLength(0);
+    expect(session.probeFonts('16px Doc')).toBeNull();
+  });
+
+  it('removes the twins of an embedded face that did not load', async () => {
+    const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
+    const kept = embedded(set, 'Kept');
+    const failed = embedded(set, 'Failed');
+    session.add(asFace(kept), font(true), {});
+    session.add(asFace(failed), font(true), {});
+    await session.ready([asFace(kept)]);
+    expect(twinsIn(set)).toHaveLength(2);
+    expect(session.probeFonts('16px Kept')).not.toBeNull();
+    expect(session.probeFonts('16px Failed')).toBeNull();
+  });
+
+  it('deletes every face and selects nothing after release', async () => {
+    const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
     const face = embedded(set, 'Doc');
-    const handle = await prepareVertFeatureAliases(asSet(set), [asFace(face)]);
+    session.add(asFace(face), font(true), {});
+    await session.ready([asFace(face)]);
+    session.release();
+    session.release();
+    expect([...set]).toEqual([face]);
+    expect(session.paintFont('16px Doc')).toBe('16px Doc');
+    // A registration that completes after release adds nothing.
+    const late = embedded(set, 'Late');
+    session.add(asFace(late), font(true), {});
+    await session.ready([asFace(late)]);
+    expect(twinsIn(set)).toHaveLength(0);
+  });
+
+  it('binds a session to a canvas and restores the previous binding', async () => {
+    const set = new FakeFontSet();
+    const outer = createVertAliasSession(asSet(set));
+    const inner = createVertAliasSession(asSet(set));
+    const canvas = {};
+    expect(vertAliasSessionOf(canvas)).toBeUndefined();
+    const unbindOuter = bindVertAliasSession(canvas, outer);
+    const unbindInner = bindVertAliasSession(canvas, inner);
+    expect(vertAliasSessionOf(canvas)).toBe(inner);
+    unbindInner();
+    expect(vertAliasSessionOf(canvas)).toBe(outer);
+    unbindOuter();
+    expect(vertAliasSessionOf(canvas)).toBeUndefined();
+  });
+
+  it('keeps the on twin when retained paint draws at the reference em inside the scope', async () => {
+    const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
+    const doc = embedded(set, 'Doc');
+    session.add(asFace(doc), font(true), {});
+    await session.ready([asFace(doc)]);
+    const on = twinsIn(set)[1]!.family;
     const fonts: string[] = [];
     const ctx = {
       font: '8px Doc',
@@ -157,12 +268,12 @@ describe('vert feature aliases', () => {
       fillText() { fonts.push(this.font); },
     };
     const reference = { font: '64px Doc', scale: 0.125 };
+    expect(vertFeatureScopedFont(ctx, '8px Doc')).toBe('8px Doc');
     fillTextAtReference(ctx as never, reference, '「', 0, 0);
-    const outer = enterVertFeatureScope(ctx, asSet(set));
+    const outer = enterVertFeatureScope(ctx, session);
     fillTextAtReference(ctx as never, reference, '「', 0, 0);
     exitVertFeatureScope(ctx, outer);
-    expect(fonts).toEqual(['64px Doc', `64px "${aliasesIn(set)[0]!.family}", Doc`]);
-    handle.release();
-    releaseFaces([asFace(face)]);
+    expect(vertFeatureScopedFont(ctx, '8px Doc')).toBe('8px Doc');
+    expect(fonts).toEqual(['64px Doc', `64px "${on}", Doc`]);
   });
 });

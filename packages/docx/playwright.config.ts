@@ -44,7 +44,7 @@ export default defineConfig({
     },
     {
       name: 'firefox',
-      testMatch: ['**/conformance.spec.ts', '**/vertical-vert-feature.spec.ts'],
+      testMatch: ['**/conformance.spec.ts', '**/vertical-vert-aliases.spec.ts'],
       use: {
         ...devices['Desktop Firefox'],
         deviceScaleFactor: 1,
@@ -53,7 +53,7 @@ export default defineConfig({
     },
     {
       name: 'webkit',
-      testMatch: '**/conformance.spec.ts',
+      testMatch: ['**/conformance.spec.ts', '**/vertical-vert-aliases.spec.ts'],
       use: {
         ...devices['Desktop Safari'],
         deviceScaleFactor: 1,

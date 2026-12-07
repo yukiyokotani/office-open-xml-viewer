@@ -102,9 +102,9 @@ export async function loadEmbeddedFonts(
   doc: DocxDocumentModel,
   fetchFontBytes: (partPath: string) => Promise<Uint8Array>,
   internalLimitScale = 1,
-  /** The document lays out vertical text on this thread: keep each face's
-   * bytes for its OpenType `vert` alias (core vert-feature-aliases.ts). */
-  vertAliasSources = false,
+  /** The document's OpenType `vert` alias session, where it has one (core
+   * vert-feature-aliases.ts): registration hands it each face's bytes. */
+  vertAliases?: import('@silurus/ooxml-core').VertAliasSession,
 ): Promise<LoadedEmbeddedFonts> {
   const refs = doc.embeddedFonts;
   if (!refs || refs.length === 0) return { faces: [], metrics: {}, routes: [] };
@@ -264,7 +264,7 @@ export async function loadEmbeddedFonts(
   try {
     for (let start = 0; start < loadable.length; start += MAX_CONCURRENT_FONT_OPERATIONS) {
       const batch = loadable.slice(start, start + MAX_CONCURRENT_FONT_OPERATIONS);
-      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes, { vertAliasSources })) {
+      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes, { vertAliases })) {
         if (heldFaces.has(face)) unregisterEmbeddedFonts([face]);
         else { heldFaces.add(face); loadedFaces.push(face); }
       }

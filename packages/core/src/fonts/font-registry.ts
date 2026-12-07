@@ -61,22 +61,6 @@ export interface RetainResult {
  * inseparable — the registry cannot know a loader's `set.add` semantics), then
  * return the face. It runs ONLY on the first-holder path.
  */
-/** Called when a registry face joins (`added`) or leaves (`removed`) its set. */
-export type FaceMembershipListener = (face: FontFace, set: FontFaceSet, change: 'added' | 'removed') => void;
-const membershipListeners = new Set<FaceMembershipListener>();
-
-/** Observe registry faces joining and leaving their sets (vert-feature-aliases.ts
- * removes an alias with its original). A FontFaceSet reports no such event. */
-export function addFaceMembershipListener(listener: FaceMembershipListener): void {
-  membershipListeners.add(listener);
-}
-
-function notifyMembership(face: FontFace, set: FontFaceSet, change: 'added' | 'removed'): void {
-  for (const listener of membershipListeners) {
-    try { listener(face, set, change); } catch { /* a listener never blocks registration */ }
-  }
-}
-
 export function retainFace(sig: string, set: FontFaceSet, create: () => FontFace): RetainResult {
   const registrations = registry.get(sig);
   const existing = registrations?.get(set);
@@ -88,7 +72,6 @@ export function retainFace(sig: string, set: FontFaceSet, create: () => FontFace
   const bySet = registrations ?? new Map<FontFaceSet, FontRegistration>();
   bySet.set(set, { face, set, refs: 1 });
   registry.set(sig, bySet);
-  notifyMembership(face, set, 'added');
   return { face, isNew: true };
 }
 
@@ -137,7 +120,6 @@ export function releaseFaces(faces: Iterable<FontFace>): void {
           }
           registrations.delete(set);
           if (registrations.size === 0) registry.delete(sig);
-          notifyMembership(face, set, 'removed');
         }
         break;
       }

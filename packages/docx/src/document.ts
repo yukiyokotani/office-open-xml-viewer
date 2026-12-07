@@ -6,14 +6,14 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { prepareDocumentVertAliases } from './vert-feature-alias-load.js';
+import { openDocumentVertAliases } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
   probeFontFamilyPresence,
   releaseFontFaces,
-  type VertFeatureAliases,
+  type VertAliasSession,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -499,8 +499,9 @@ export class DocxDocument {
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
   /** Native route sentinels (native-route-line-metrics.ts), main mode. */
   private _nativeRouteFaces: FontFace[] = [];
-  /** `vert` aliases of the library faces (main mode, vertical layout only). */
-  private _vertFeatureAliases: VertFeatureAliases | null = null;
+  /** `vert` alias session (core vert-feature-aliases.ts): main mode, where
+   * vertical text of embedded faces needs aliases. Released by destroy(). */
+  private _vertFeatureAliases: VertAliasSession | null = null;
   private _nativeRouteFacesReleased = false;
   /** This document's font-source session (`LoadOptions.fonts`) in
    *  `document.fonts` (main mode only — in worker mode the worker owns its own
@@ -752,12 +753,21 @@ export class DocxDocument {
         : null;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        // The session opens before registration: each embedded face hands it
+        // the bytes it is registered from (vert-feature-alias-load.ts).
+        const vertAliases = doc._source ? await openDocumentVertAliases(doc._source, doc._document) : null;
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          vertAliases?.release();
+          throw new PaginationAbortError();
+        }
+        doc._vertFeatureAliases = vertAliases;
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
-          doc._source?.requiresDomVerticalGlyphLayout === true,
+          vertAliases ?? undefined,
         );
+        await vertAliases?.ready(loadedEmbedded.faces);
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
         if (signal?.aborted) {
@@ -825,14 +835,9 @@ export class DocxDocument {
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
-        const vertAliases = await prepareDocumentVertAliases(doc._source, doc._embeddedFontFaces);
-        if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          vertAliases?.release();
-          throw new PaginationAbortError();
-        }
-        doc._vertFeatureAliases = vertAliases;
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           servedFaceLines,
           nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
             ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
@@ -1627,13 +1632,13 @@ export class DocxDocument {
     // (main mode). Refcounted in core: a font also used by another open document
     // stays until that one is destroyed too. Without this, every opened document
     // left its FontFace objects in `document.fonts` forever (SPA memory leak).
+    this._vertFeatureAliases?.release();
+    this._vertFeatureAliases = null;
     if (this._embeddedFontFaces.length > 0) {
       unregisterEmbeddedFonts(this._embeddedFontFaces);
       this._embeddedFontFaces = [];
     }
     this._nativeRouteFacesReleased = true;
-    this._vertFeatureAliases?.release();
-    this._vertFeatureAliases = null;
     if (this._nativeRouteFaces?.length > 0) {
       releaseFontFaces(this._nativeRouteFaces);
       this._nativeRouteFaces = [];

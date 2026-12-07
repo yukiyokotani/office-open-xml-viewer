@@ -26,7 +26,7 @@
  * measures/paints text).
  */
 import { activeFontSet, retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
-import { recordVertAliasSource } from './vert-feature-aliases.js';
+import type { VertAliasSession } from './vert-feature-aliases.js';
 import { HARD_MAX_EMBEDDED_FONT_BYTES } from '../worker/resource-policy.generated.js';
 
 /** Shared admission check for work that must inspect an embedded font before
@@ -158,10 +158,10 @@ export async function registerEmbeddedFonts(
   faces: Iterable<EmbeddedFontFace>,
   maxBytes = HARD_MAX_EMBEDDED_FONT_BYTES,
   options: {
-    /** Keep each face's bytes for an OpenType `vert` alias
-     * (vert-feature-aliases.ts). Only a caller laying out vertical text on
-     * the main thread asks; the bytes live as long as the face. */
-    readonly vertAliasSources?: boolean;
+    /** The session of a document that lays out vertical text where `vert`
+     * needs aliases (vert-feature-aliases.ts): each face is aliased from the
+     * bytes it is registered from, here, so none are kept. */
+    readonly vertAliases?: VertAliasSession;
   } = {},
 ): Promise<FontFace[]> {
   const set = activeFontSet();
@@ -190,7 +190,6 @@ export async function registerEmbeddedFonts(
 
       // Dedup + refcount via the shared registry: a byte-identical face already
       // in THIS set → reuse + bump refs; otherwise build + add it once.
-      let built: ArrayBuffer | undefined;
       const { face: ff } = retainFace(sig, set, () => {
         // Copy into a standalone ArrayBuffer: FontFace(source) reads the buffer,
         // and `data` may be a subarray view into a larger WASM/transfer buffer.
@@ -198,7 +197,6 @@ export async function registerEmbeddedFonts(
           data.byteOffset,
           data.byteOffset + data.byteLength,
         ) as ArrayBuffer;
-        built = buf;
         const created = new FontFace(face.family, buf, {
           weight: face.weight,
           style: face.style,
@@ -206,14 +204,7 @@ export async function registerEmbeddedFonts(
         set.add(created);
         return created;
       });
-      if (options.vertAliasSources) {
-        // The copy the face was built from, or one of the same bytes for a
-        // face another holder registered first.
-        const copy = built;
-        recordVertAliasSource(ff,
-          () => copy ?? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
-          { weight: face.weight, style: face.style });
-      }
+      options.vertAliases?.add(ff, data, { weight: face.weight, style: face.style });
       held.push(ff);
     } catch {
       // Malformed fontKey / unreadable part: skip this face, keep the document.
