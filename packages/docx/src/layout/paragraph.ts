@@ -82,7 +82,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -2990,6 +2990,10 @@ function textPlacement(
       paintOps: rubyPaintOps,
     } } : {}),
     ...(segment.emphasisMark ? { emphasisMark: segment.emphasisMark } : {}),
+    ...(segment.effects ? (() => {
+      const textEffects = wordRunTextEffects(segment.effects, calcEffectiveFontPx(segment, 1));
+      return textEffects ? { textEffects } : {};
+    })() : {}),
     ...(segment.highlight ? {
       highlight: retainedHighlightColor(segment.highlight),
     } : {}),

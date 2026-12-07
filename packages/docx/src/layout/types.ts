@@ -455,6 +455,21 @@ export interface RetainedRunTypographyFacts {
   }>;
 }
 
+/** Retained geometry of ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow and
+ * §17.3.2.13 / §17.3.2.18 emboss / imprint (`word-run-text-effects`). Paint
+ * takes every colour from the run's resolved colour. */
+export interface RetainedTextEffects {
+  /** Glyphs are stroked at this width instead of filled. */
+  readonly outlineWidthPt?: number;
+  /** A copy is painted first at `offset` from each glyph, in the run colour
+   * carried `tint` of the way towards white. */
+  readonly shadow?: Readonly<{ offset: PointPt; tint: number }>;
+  /** Emboss: copies at the origin (the run colour carried `tint` of the way
+   * towards white) and two steps up-left, the glyph one step up-left.
+   * Imprint: the same towards down-right. */
+  readonly relief?: Readonly<{ kind: 'emboss' | 'imprint'; stepPt: number; tint: number }>;
+}
+
 export interface TextPlacement {
   /** The kashida plan's tatweel insertions (code point index into `text`,
    * count) this piece paints: its one paint operation holds them while the
@@ -544,6 +559,7 @@ export interface TextPlacement {
   readonly runBorderFragments?: readonly BorderSegment[];
   readonly revision?: Readonly<{ kind: string; author?: string }>;
   readonly typography?: RetainedRunTypographyFacts;
+  readonly textEffects?: RetainedTextEffects;
   readonly unsupportedGeometry?: readonly (
     | 'underline'
     | 'strikethrough'

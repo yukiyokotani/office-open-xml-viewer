@@ -1509,6 +1509,12 @@ export interface DocxRunBorder {
     width: number;
     space: number;
 }
+export interface DocxRunEffects {
+    outline?: boolean;
+    shadow?: boolean;
+    emboss?: boolean;
+    imprint?: boolean;
+}
 export class DocxScrollViewer implements ZoomableViewer {
     static fromDocument(container: HTMLElement, document: DocxDocument, opts?: Omit<DocxScrollViewerOptions, keyof LoadOptions>): Omit<DocxScrollViewer, 'load'>;
     constructor(container: HTMLElement, opts?: DocxScrollViewerOptions);
@@ -1611,6 +1617,7 @@ export interface DocxTextRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
     ruby?: RubyAnnotation;
@@ -1779,6 +1786,7 @@ export interface FieldRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
 }

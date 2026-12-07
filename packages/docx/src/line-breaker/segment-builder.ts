@@ -2311,6 +2311,7 @@ function emitResolvedTextSegment(
     hardJoinPrev:
       emissionState.firstSeg && (r.noBreakBefore === true || joinPreviousRun) ? true : undefined,
     doubleStrikethrough: base.doubleStrikethrough ?? false,
+    ...(base.effects ? { effects: base.effects } : {}),
     highlight: base.highlight ?? null,
     // §17.3.2.12 w:em — carried on both DocxTextRun and FieldRun (a field's
     // resolved/fallback text stamps the mark the same as a plain run).

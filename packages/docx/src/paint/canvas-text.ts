@@ -4,7 +4,8 @@ import {
   withVertFeature,
 } from '@silurus/ooxml-core';
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { fillRetainedText } from './canvas-text-fill.js';
+import { fillRetainedText, strokeRetainedText } from './canvas-text-fill.js';
+import { paintTextEffects } from './canvas-text-effects.js';
 import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
@@ -349,7 +350,8 @@ function paintLineContents(
       ctx.fillStyle = placement.highlight ?? placement.background ?? '#000000';
       ctx.fillRect(placement.bounds.xPt, placement.bounds.yPt, placement.bounds.widthPt, placement.bounds.heightPt);
     }
-    ctx.fillStyle = textColor(placement, context);
+    const color = textColor(placement, context);
+    ctx.fillStyle = color;
     const font = canvasFontString(
       placement.fontRoute,
       placement.fontSizePt,
@@ -366,64 +368,71 @@ function paintLineContents(
     const lang = placement.fontRoute.lang;
     // An untagged route takes the direct path: no language helper is called.
     const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
-    for (const op of placement.paintOps) {
-      // §17.3.3.29: an unselected optional hyphen must not affect display.
-      // Strip only the paint string, preserving all retained UTF-16 source
-      // ranges for slicing, hit testing and selection. Keep one contextual
-      // draw even for cs runs containing literal U+00AD (Firefox otherwise
-      // gives it native letterSpacing). Selected breaks already contain '-'.
-      const text = op.text.replace(/\u00AD/gu, '');
-      if (text.length === 0) continue;
-      ctx.direction = op.direction;
-      ctx.fontKerning = op.kerning;
-      const originXPt = placement.origin.xPt + op.offset.xPt;
-      const originYPt = placement.origin.yPt + op.offset.yPt;
-      const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
-      const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
-      if (op.glyphOrientation === 'upright') {
-        if (lang === undefined) ctx.save();
-        else saveCanvasState(ctx, lang);
-        ctx.translate(originXPt, originYPt);
-        ctx.rotate(-Math.PI / 2);
-        // The enclosing vertical page transform maps the run's advance axis
-        // onto physical Y. After counter-rotation, w:w therefore scales the
-        // glyph-local Y axis, matching the acquisition-time cell advance.
-        if (op.scaleX !== 1 || op.scaleY !== undefined) {
-          if (op.writingMode === 'vertical-rl') ctx.scale(1, op.scaleX);
-          else ctx.scale(op.scaleX, op.scaleY ?? 1);
+    // One pass draws every operation, shifted by (shiftXPt, shiftYPt) and
+    // filled or stroked; run effects (§17.3.2.13/.18/.23/.31) draw several.
+    const paintPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {
+      const drawText = stroke ? strokeRetainedText : fillRetainedText;
+      for (const op of placement.paintOps) {
+        // §17.3.3.29: an unselected optional hyphen must not affect display.
+        // Strip only the paint string, preserving all retained UTF-16 source
+        // ranges for slicing, hit testing and selection. Keep one contextual
+        // draw even for cs runs containing literal U+00AD (Firefox otherwise
+        // gives it native letterSpacing). Selected breaks already contain '-'.
+        const text = op.text.replace(/\u00AD/gu, '');
+        if (text.length === 0) continue;
+        ctx.direction = op.direction;
+        ctx.fontKerning = op.kerning;
+        const originXPt = placement.origin.xPt + op.offset.xPt + shiftXPt;
+        const originYPt = placement.origin.yPt + op.offset.yPt + shiftYPt;
+        const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
+        const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
+        if (op.glyphOrientation === 'upright') {
+          if (lang === undefined) ctx.save();
+          else saveCanvasState(ctx, lang);
+          ctx.translate(originXPt, originYPt);
+          ctx.rotate(-Math.PI / 2);
+          // The enclosing vertical page transform maps the run's advance axis
+          // onto physical Y. After counter-rotation, w:w therefore scales the
+          // glyph-local Y axis, matching the acquisition-time cell advance.
+          if (op.scaleX !== 1 || op.scaleY !== undefined) {
+            if (op.writingMode === 'vertical-rl') ctx.scale(1, op.scaleX);
+            else ctx.scale(op.scaleX, op.scaleY ?? 1);
+          }
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.letterSpacing = `${op.letterSpacingPt}px`;
+          const draw = (): void => drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
+          if (op.verticalFeature) {
+            withVertFeature(ctx as CanvasRenderingContext2D, draw);
+          }
+          else draw();
+          ctx.restore();
+        } else if (op.glyphOrientation === 'rotate') {
+          if (lang === undefined) ctx.save();
+          else saveCanvasState(ctx, lang);
+          ctx.translate(originXPt, originYPt);
+          if (op.scaleX !== 1) ctx.scale(op.scaleX, 1);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
+          drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
+          ctx.restore();
+        } else if (op.scaleX !== 1) {
+          if (lang === undefined) ctx.save();
+          else saveCanvasState(ctx, lang);
+          ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
+          ctx.scale(op.scaleX, 1);
+          ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
+          drawText(context, font, text, 0, 0, lang);
+          ctx.restore();
+        } else {
+          ctx.letterSpacing = `${op.letterSpacingPt}px`;
+          drawText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
         }
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        const draw = (): void => fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
-        if (op.verticalFeature) {
-          withVertFeature(ctx as CanvasRenderingContext2D, draw);
-        }
-        else draw();
-        ctx.restore();
-      } else if (op.glyphOrientation === 'rotate') {
-        if (lang === undefined) ctx.save();
-        else saveCanvasState(ctx, lang);
-        ctx.translate(originXPt, originYPt);
-        if (op.scaleX !== 1) ctx.scale(op.scaleX, 1);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        fillRetainedText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
-        ctx.restore();
-      } else if (op.scaleX !== 1) {
-        if (lang === undefined) ctx.save();
-        else saveCanvasState(ctx, lang);
-        ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
-        ctx.scale(op.scaleX, 1);
-        ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        fillRetainedText(context, font, text, 0, 0, lang);
-        ctx.restore();
-      } else {
-        ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        fillRetainedText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
       }
-    }
+    };
+    if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
+    else paintPass(0, 0, false);
     ctx.letterSpacing = previousLetterSpacing;
     ctx.fontKerning = previousKerning;
     if (lang !== undefined) restoreCanvasLanguage(ctx, previousLang);

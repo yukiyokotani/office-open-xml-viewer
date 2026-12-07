@@ -1313,6 +1313,8 @@ export interface FieldRun {
   allCaps?: boolean;
   smallCaps?: boolean;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31); absent when none is on. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark, mirrors
    *  {@link DocxTextRun.emphasisMark} (§17.18.24 ST_Em). Absent (or the
@@ -1369,6 +1371,8 @@ export interface DocxTextRun {
   allCaps?: boolean;
   smallCaps?: boolean;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31); absent when none is on. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark drawn on
    *  every non-space character of the run (§17.18.24 ST_Em). `'dot'` = filled
@@ -1504,6 +1508,16 @@ export interface RubyAnnotation {
  *  `<w:em w:val>` (§17.3.2.12). `'none'` is filtered out by the parser, so the
  *  model only ever carries one of these four positive marks (or `undefined`). */
 export type EmphasisMark = 'dot' | 'comma' | 'circle' | 'underDot';
+
+/** ECMA-376 §17.3.2.23 `w:outline`, §17.3.2.31 `w:shadow`, §17.3.2.13
+ *  `w:emboss` and §17.3.2.18 `w:imprint` after the §17.7.3 toggle
+ *  combination. Only the effects that are on are present. */
+export interface DocxRunEffects {
+  outline?: boolean;
+  shadow?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+}
 
 export interface ImageRun {
   /** ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline picture, [left, top,
