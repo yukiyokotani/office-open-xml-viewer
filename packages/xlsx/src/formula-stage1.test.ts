@@ -154,6 +154,11 @@ describe('references', () => {
     expect(v('A1:A1+1', c)).toBe(2);
   });
 
+  it('resolves a defined name qualified with the current sheet in a different case', () => {
+    const definedNames = new Map([['Limit', { name: 'Limit', formula: "'équipe'!$A$1" }]]);
+    expect(v('Limit=7', ctx({ A1: 7 }, { sheetName: 'Équipe', definedNames }))).toBe(true);
+  });
+
   it('reads defined names, case-insensitively and anchored at A1', () => {
     const names = new Map<string, DefinedName>();
     const c = ctx({ A1: 1, B5: 9 }, { row: 5, col: 2, anchorRow: 5, anchorCol: 2, definedNames: names });
@@ -271,16 +276,57 @@ describe('comparison', () => {
     expect(v('"a-b"="ab-c"')).toBe(false);
   });
 
-  it('compares a long absolute-reference operand across 2,000 CF cells', () => {
-    const c = ctx({ A1: 'é'.repeat(32_767) });
+  const longAccentedPair = { A1: 'é'.repeat(32_766) + 'a', A2: 'é'.repeat(32_766) + 'b' };
+  it.each([
+    ['expanded compatibility fold', '$A$1<>"x"', { A1: 'ﷺ'.repeat(32_767) }],
+    ['different suffix', '$A$1<>$A$2', longAccentedPair],
+    ['interleaved comparisons', 'AND($A$1<>$A$2,"X"<>"Y")', longAccentedPair],
+  ] as const)('compares long absolute references across 2,000 CF cells (%s)', (_, formula, cells) => {
+    const c = ctx(cells);
     let matches = 0;
     const start = performance.now();
     for (let row = 1; row <= 2000; row++) {
-      if (v('=$A$1<>"x"', { ...c, row }) === true) matches++;
+      if (v(formula, { ...c, row }) === true) matches++;
     }
     const elapsed = performance.now() - start;
     expect(matches).toBe(2000);
     expect(elapsed).toBeLessThan(500);
+  });
+
+  it('preserves the previous pairwise comparison over mixed Unicode strings', () => {
+    function foldChar(ch: string): string | null {
+      if (ch === 'ς') return 'σ';
+      const lower = ch.toLowerCase();
+      const upper = ch.toUpperCase();
+      return lower.length === ch.length && upper.length === ch.length && upper.toLowerCase() === lower
+        ? lower : null;
+    }
+    function loose(s: string): string {
+      return s.normalize('NFKD').replace(/[\p{M}'-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
+        .replace(/ß/gu, 'ss').replace(/æ/gu, 'ae').replace(/œ/gu, 'oe')
+        .replace(/[ぁ-ゖ]/gu, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+    }
+    function previousResult(a: string, b: string) {
+      const right = [...b];
+      if (a === b || (a.length === b.length && [...a].every((ch, i) => {
+        const folded = foldChar(ch);
+        return folded !== null && right[i] !== undefined && folded === foldChar(right[i]);
+      }))) return { kind: 'value', value: true };
+      return loose(a) === loose(b) ? { kind: 'unsupported', reason: 'textComparison' } : { kind: 'value', value: false };
+    }
+
+    let seed = 1547;
+    const pick = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor(seed / 2 ** 32 * limit);
+    };
+    const chars = [..."abZ0-'ééあアｱＡßæœςσΣıiİ𐐀𐐨😀ﷺ"];
+    const sample = () => Array.from({ length: pick(9) }, () => chars[pick(chars.length)]).join('');
+    for (let i = 0; i < 4000; i++) {
+      const a = sample();
+      const b = [a, a.toUpperCase(), a.toLowerCase(), loose(a), a.normalize('NFKD'), sample()][pick(6)];
+      expect(value('$A$1=$A$2', ctx({ A1: a, A2: b })), JSON.stringify([a, b])).toEqual(previousResult(a, b));
+    }
   });
 
   it('refuses text whose equality or order depends on undocumented folding', () => {
@@ -768,7 +814,12 @@ describe('review round 4 boundaries', () => {
     expect(v('ROUNDUP(0,1.5)')).toBe(0);
   });
 
-  it('refuses a CEILING/FLOOR quotient past 2^53', () => {
+  it.each(['CEILING', 'FLOOR'])('%s preserves large exact multiples', fn => {
+    for (const sig of [1, 2, 4]) expect(v(`${fn}(1E16,${sig})=1E16`)).toBe(true);
+    expect(v(`${fn}(-1E16,-1)=-1E16`)).toBe(true);
+  });
+
+  it('refuses a non-exact CEILING/FLOOR quotient past 2^53', () => {
     expect(reasonOf('CEILING(1,3E-17)=1')).toBe('numericTolerance');
     expect(reasonOf('FLOOR(1,3E-17)<1')).toBe('numericTolerance');
   });
@@ -827,7 +878,14 @@ describe('compatibility with the c22169a68 evaluator', () => {
   const longRange = ctx(Object.fromEntries(Array.from({ length: 4096 }, (_, i) =>
     [`A${i + 1}`, i === 0 ? 'x' : 'Z'.repeat(300)])));
 
+  const searchNames = new Map([
+    ['P', { name: 'P', formula: 'SEARCH("x",DataText)' }],
+    ['DataText', { name: 'DataText', formula: '$A$1' }],
+  ]);
+  const longSearch = ctx({ A1: 'x' + 'z'.repeat(32_766) }, { definedNames: searchNames });
+
   it.each([
+    [`SUM(${Array(33).fill('P').join(',')})=33`, true, longSearch],
     ['SEARCH("p","aPple")', 2],
     ['SEARCH("*","Apple")', 'error'],
     ['SEARCH("?","a?b")', 2],

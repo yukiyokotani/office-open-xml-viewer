@@ -730,8 +730,7 @@ function evaluateNode(n: Node, ctx: EvalCtx, preserveReference: boolean): Value 
 
 function sameSheet(sheet: string | undefined, ctx: EvalCtx): boolean {
   if (sheet === undefined) return true;
-  // Sheet names compare case-insensitively in Excel; ASCII folding only.
-  return ctx.sheetName !== undefined && asciiFold(sheet) === asciiFold(ctx.sheetName);
+  return ctx.sheetName !== undefined && sheet.toLowerCase() === ctx.sheetName.toLowerCase();
 }
 
 function shift(ref: CellRef, ctx: EvalCtx): { row: number; col: number } {
@@ -938,33 +937,51 @@ function caseFold(ch: string): string | null {
 
 const HIRAGANA = /[\u3041-\u3096]/gu;
 
+// Absolute references reuse the same operands across CF cells. Each cache
+// admits both operands at the cell limit, including the 18-unit NFKD
+// expansion of U+FDFA, with room for other comparisons in the same rule.
+// Account for source and result in UTF-16 units.
+function memoizeFold<T extends string | null>(fold: (s: string) => T, maxUnits: number): (s: string) => T {
+  const cache = new Map<string, T>();
+  let used = 0;
+  return s => {
+    const cached = cache.get(s);
+    if (cached !== undefined) return cached;
+    const key = fold(s);
+    const units = s.length + (key?.length ?? 0);
+    if (units <= maxUnits) {
+      if (used + units > maxUnits || cache.size >= 256) {
+        cache.clear();
+        used = 0;
+      }
+      cache.set(s, key);
+      used += units;
+    }
+    return key;
+  };
+}
+
+const strictFold = memoizeFold((s: string) => {
+  if (COLLATION_SAFE.test(s)) return s.toLowerCase();
+  let key = '';
+  for (const ch of s) {
+    const folded = caseFold(ch);
+    if (folded === null) return null;
+    key += folded;
+  }
+  return key;
+}, MAX_CACHED_UNITS);
+
 /** The loosest folding Excel's comparisons might apply: compatibility
  *  (width) normalisation, case and kana type. */
-const looseFolds = new Map<string, string>();
-let looseFoldUnits = 0;
-
-function looseFold(s: string): string {
-  const cached = looseFolds.get(s);
-  if (cached !== undefined) return cached;
+const looseFold = memoizeFold((s: string) => {
   // Also drop diacritics, hyphens and apostrophes and expand ß/æ/œ, which
   // linguistic comparisons may ignore or expand. Looser folding only turns
   // a claimed answer into `unsupported`, never into a different answer.
-  const folded = s.normalize('NFKD').replace(/[\p{M}'\-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
+  return s.normalize('NFKD').replace(/[\p{M}'\-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
     .replace(/ß/gu, 'ss').replace(/æ/gu, 'ae').replace(/œ/gu, 'oe')
     .replace(HIRAGANA, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
-  // A single reference can supply the same operand to thousands of CF cells.
-  // Bound both the keys and the expanded normalization results in UTF-16 units.
-  const units = 1 + s.length + folded.length;
-  if (units <= MAX_CACHED_UNITS) {
-    if (looseFoldUnits + units > MAX_CACHED_UNITS || looseFolds.size >= 256) {
-      looseFolds.clear();
-      looseFoldUnits = 0;
-    }
-    looseFolds.set(s, folded);
-    looseFoldUnits += units;
-  }
-  return folded;
-}
+}, 1 << 21);
 
 function asciiLowerCode(code: number): number {
   return code >= 65 && code <= 90 ? code + 32 : code;
@@ -983,18 +1000,8 @@ function equalUnderCaseFold(a: string, b: string): boolean {
   if (a === b) return true;
   // Every accepted mapping preserves the original character's UTF-16 length.
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length;) {
-    const ac = a.codePointAt(i)!;
-    const bc = b.codePointAt(i)!;
-    if (ac < 128 && bc < 128) {
-      if (asciiLowerCode(ac) !== asciiLowerCode(bc)) return false;
-    } else {
-      const fa = caseFold(String.fromCodePoint(ac));
-      if (fa === null || fa !== caseFold(String.fromCodePoint(bc))) return false;
-    }
-    i += ac > 0xffff ? 2 : 1;
-  }
-  return true;
+  const key = strictFold(a);
+  return key !== null && key === strictFold(b);
 }
 
 /** Case-insensitive text equality (Excel's `=` ignores case). Determined
@@ -1582,12 +1589,8 @@ function search(args: Node[], ctx: EvalCtx): number {
   const text = (s: Plain): string => typeof s === 'boolean' ? (s ? 'TRUE' : 'FALSE') : String(s ?? '');
   const needle = text(operand(values[0]));
   const hay = text(operand(values[1]));
-  chargeWork(needle.length + hay.length);
   const position = operand(values[2] ?? 1);
-  if (typeof position === 'string') {
-    chargeWork(position.length);
-    if (!PLAIN_NUMBER.test(position)) fail('#VALUE!');
-  }
+  if (typeof position === 'string' && !PLAIN_NUMBER.test(position)) fail('#VALUE!');
   const start = Number(position);
   if (!Number.isFinite(start)) fail(typeof position === 'string' ? '#VALUE!' : '#NUM!');
   if (start < 1 || (hay.length > 0 && Number.isInteger(start) && start > hay.length)) fail('#VALUE!');
@@ -1812,8 +1815,7 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     // multiple of significance in the direction of significance's ceiling.
     if (sig === 0 || x === 0) return 0;
     if (x > 0 && sig! < 0) fail('#NUM!');
-    if (coarserThan(x, sig!)) unsupported('numericTolerance');
-    return numericResult(stableFloorQuotient(x, sig!, 'ceil') * sig!);
+    return roundToMultiple(x, sig!, 'ceil');
   })],
   ['FLOOR', numeric(2, (x, sig) => {
     // Microsoft FLOOR documentation: a positive number with a negative
@@ -1821,8 +1823,7 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     if (x === 0) return 0;
     if (sig === 0) unsupported('argument', 'FLOOR');
     if (x > 0 && sig! < 0) fail('#NUM!');
-    if (coarserThan(x, sig!)) unsupported('numericTolerance');
-    return numericResult(stableFloorQuotient(x, sig!, 'floor') * sig!);
+    return roundToMultiple(x, sig!, 'floor');
   })],
   // ── Aggregation ──
   ['SUM', fn(1, 255, (args, ctx) => sum(aggregateNumbers(args, ctx)))],
@@ -1927,11 +1928,12 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
   })],
 ]);
 
-/** Whether the quotient x / sig is too large for its integer part to be
- *  exact in a double (|x / sig| >= 2^53); Excel's result there is not
- *  established. */
-function coarserThan(x: number, sig: number): boolean {
-  return Math.abs(x / sig) >= 2 ** 53;
+function roundToMultiple(x: number, sig: number, kind: 'ceil' | 'floor'): number {
+  const q = x / sig;
+  // A rounded quotient can multiply back to x even for a non-multiple.
+  if (Number.isInteger(q) && x % sig === 0 && q * sig === x) return x;
+  if (Math.abs(q) >= 2 ** 53) unsupported('numericTolerance');
+  return numericResult(stableFloorQuotient(x, sig, kind) * sig);
 }
 
 /** §18.17.7.177/183: the value truncated to an integer; 0 even, 1 odd. */
