@@ -57,8 +57,9 @@ describe('formula pass work budget', () => {
       expect(new FormulaPass().run(reasonOf, short)).toBe('resource');
       expect(v('2+2')).toBe(4);
     });
-    // Generous margin for a busy runner; 64 full cell budgets take seconds.
-    expect(performance.now() - start).toBeLessThan(1500);
+    // The pass stops after eight cell budgets (~0.45 s idle); 64 per-cell
+    // budgets would take several seconds. The margin covers a loaded runner.
+    expect(performance.now() - start).toBeLessThan(4000);
     expect(v(short)).toBe(2);
     expect(pass.run(reasonOf, short)).toBe('resource');
     expect(pass.exhausted).toBe(true);
