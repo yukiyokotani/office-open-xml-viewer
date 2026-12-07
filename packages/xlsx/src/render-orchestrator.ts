@@ -1,4 +1,5 @@
 import { decodeSvgBlobOnMainThread } from '@silurus/ooxml-core/worker';
+import { FormulaPass } from './formula.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import { ERROR_PLACEHOLDER_TEXT_HOST, onDemandModule } from '@silurus/ooxml-core/internal/part-failures';
 import { XlsxErrorPlaceholderRequired } from './part-failures.js';
@@ -1002,9 +1003,10 @@ async function renderWorksheetViewportLeased(
   if (!measurementCtx) throw new Error('XLSX render target does not provide a 2-D canvas context');
   bindXlsxOfficeFontRoutes(measurementCtx, deps.ws, opts.officeFontRoutes, opts.fontSources, opts.symbolFaces);
   pinXlsxGridGeometry(deps.ws, opts.authoritativeMdw);
+  const formulaPass = new FormulaPass();
   const ws = deps.ws.isDialogSheet
     ? deps.ws
-    : worksheetWithAutoRowHeights(measurementCtx, deps.ws, styles, deps.cjkFallback, deps.regionalFormat);
+    : formulaPass.run(worksheetWithAutoRowHeights, measurementCtx, deps.ws, styles, deps.cjkFallback, deps.regionalFormat);
   const rawW = isHTMLCanvas(target) ? (target.clientWidth || 800) : target.width;
   const rawH = isHTMLCanvas(target) ? (target.clientHeight || 600) : target.height;
   const width = opts.width ?? rawW;
@@ -1129,7 +1131,7 @@ async function renderWorksheetViewportLeased(
     return;
   }
 
-  renderViewport(ctx, ws, styles, viewport, {
+  formulaPass.run(renderViewport, ctx, ws, styles, viewport, {
     ...opts,
     dpr: effectiveDpr,
     loadedImages: imageCache,

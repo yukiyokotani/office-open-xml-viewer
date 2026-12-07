@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cfFormulaOutcome, evaluateFormula, type EvalCtx } from './formula.js';
+import { cfFormulaOutcome, evaluateFormula, FormulaPass, type EvalCtx } from './formula.js';
 import type { Cell, CellValue, DefinedName } from './types.js';
 
 // Stage 1 of #1547: every rule below is fixed by ECMA-376 §18.17, the
@@ -40,6 +40,39 @@ const reasonOf = (formula: string, c = ctx()) => {
   const r = evaluateFormula(formula, c);
   return r.kind === 'unsupported' ? r.reason : `supported: ${JSON.stringify(r)}`;
 };
+
+describe('formula pass work budget', () => {
+  it('bounds wildcard backtracking across cells and nested passes', () => {
+    const cells = ctx({ A1: '*' + 'A'.repeat(255) + 'B', B1: 'a'.repeat(32767) });
+    const short = 'SEARCH("a?c","xabc")';
+    const pass = new FormulaPass();
+    const start = performance.now();
+    pass.run(() => {
+      for (let row = 1; row <= 64; row++) {
+        expect(reasonOf('SEARCH($A$1,$B$1)', { ...cells, row })).toBe('resource');
+        if (row === 1) expect(v(short)).toBe(2); // one refusal leaves work for later cells
+      }
+      expect(new FormulaPass().run(reasonOf, short)).toBe('resource');
+      expect(v('2+2')).toBe(4);
+    });
+    // Generous margin for a busy runner; 64 full cell budgets take seconds.
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(v(short)).toBe(2);
+    expect(pass.run(reasonOf, short)).toBe('resource');
+    expect(new FormulaPass().run(v, short)).toBe(2);
+  });
+
+  it('evaluates ordinary wildcard SEARCH and COUNTIF throughout a pass', () => {
+    const cells = ctx({ A1: 'apples', A2: 'pears', A3: 'grapes' });
+    new FormulaPass().run(() => {
+      for (let row = 1; row <= 100; row++) {
+        const cell = { ...cells, row };
+        expect(v('SEARCH("p?l",$A$1)', cell)).toBe(2);
+        expect(v('COUNTIF($A$1:$A$3,"*es")', cell)).toBe(2);
+      }
+    });
+  });
+});
 
 describe('grammar (§18.17.2)', () => {
   it('applies §18.17.2.2 precedence: unary minus, %, ^, * /, + -, &, comparison', () => {

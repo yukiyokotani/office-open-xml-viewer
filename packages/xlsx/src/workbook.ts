@@ -65,6 +65,7 @@ import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orche
 import { xlsxOfficeFontRequests, xlsxWorksheetOfficeFontRequests } from './font-requests.js';
 import { officeRequestKey } from './shape-office-line.js';
 import { cellDisplayTexts, formatCellValue } from './number-format.js';
+import { FormulaPass } from './formula.js';
 import { compileCf, evaluateCf } from './conditional-format.js';
 import {
   addWorksheetUsage,
@@ -1549,8 +1550,9 @@ export class XlsxWorkbook {
     if (!parsed) return () => [];
     const styles = parsed.styles;
     const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
+    const pass = new FormulaPass();
     return (cell) => {
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, styles.dxfs ?? []).numFmt : null;
+      const numFmt = cf ? pass.run(evaluateCf, cell, cell.row, cell.col, cf, styles.dxfs ?? []).numFmt : null;
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
     };
   }

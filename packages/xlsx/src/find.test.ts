@@ -225,6 +225,29 @@ describe('XlsxFindController cursor + highlights', () => {
     expect(plain).toEqual(['3.14']);
   });
 
+  it('shares formula work across the cells read by one display-text closure', () => {
+    const styles = makeStyles('0.00');
+    styles.dxfs = [{ font: null, fill: null, border: null, numFmt: { numFmtId: 1, formatCode: '0' } }];
+    const numberCell = { row: 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: 3 } };
+    const ws = {
+      name: 'S', rows: [{ index: 1, cells: [numberCell, {
+        row: 1, col: 2, styleIndex: 0, value: { type: 'text', text: 'a'.repeat(32767) },
+      }] }],
+      conditionalFormats: [{
+        sqref: [{ top: 1, left: 1, bottom: 100, right: 1 }],
+        rules: [{ type: 'expression', formula: 'SEARCH("a",$B$1)', dxfId: 0, priority: 1 }],
+      }],
+    } as unknown as Worksheet;
+    const displayTexts = () => XlsxWorkbook.prototype[xlsxCellDisplayTexts].call(
+      { parsedWorkbook: { styles } } as unknown as XlsxWorkbook, ws,
+    );
+    const read = displayTexts();
+    expect(read(numberCell)).toEqual(['3']);
+    for (let row = 2; row < 100; row++) read({ ...numberCell, row });
+    expect(read({ ...numberCell, row: 100 })).toEqual(['3.00']);
+    expect(displayTexts()(numberCell)).toEqual(['3']);
+  });
+
   it('invalidate clears matches + cursor', async () => {
     const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'a')] }]);
     await c.find('a');

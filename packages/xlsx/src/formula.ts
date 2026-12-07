@@ -1397,12 +1397,37 @@ function parsePattern(s: string, name: string): Pattern {
  *  matcher steps. Exhausting it is unsupported('resource'). */
 interface MatchBudget { steps: number }
 const MAX_MATCH_STEPS = 1 << 20;
+// Library resource policy: a render or query can spend two full cell budgets
+// across all its formulas, including range reads, text scans and matcher steps.
+const MAX_PASS_STEPS = 2 * MAX_MATCH_STEPS;
+let activePassBudget: MatchBudget | null = null;
+
+/** One render or query may resume after an await. Activate its budget only
+ *  during synchronous work, and share the enclosing budget in nested passes. */
+export class FormulaPass {
+  private readonly budget = activePassBudget ?? { steps: MAX_PASS_STEPS };
+
+  run<Args extends unknown[], Result>(work: (...args: Args) => Result, ...args: Args): Result {
+    if (activePassBudget) return work(...args);
+    activePassBudget = this.budget;
+    try {
+      return work(...args);
+    } finally {
+      activePassBudget = null;
+    }
+  }
+}
+
 let activeMatchBudget: MatchBudget | null = null;
 const matchBudget = (): MatchBudget => activeMatchBudget ?? { steps: MAX_MATCH_STEPS };
-function chargeWork(units: number): void {
-  const budget = matchBudget();
+function chargePassWork(units: number): void {
+  if (activePassBudget && (activePassBudget.steps -= units) < 0) unsupported('resource');
+}
+
+function chargeWork(units: number, budget = matchBudget()): void {
   budget.steps -= units;
   if (budget.steps < 0) unsupported('resource');
+  chargePassWork(units);
 }
 
 /** Case-insensitive wildcard match of `text` from `start` (anchored at the
@@ -1416,7 +1441,7 @@ function matchPattern(p: Pattern, text: string, from: number, whole: boolean, eq
   let starP = -1;
   let starT = -1;
   while (ti < text.length || pi < parts.length) {
-    if (--budget.steps < 0) unsupported('resource');
+    chargeWork(1, budget);
     if (pi < parts.length) {
       const part = parts[pi]!;
       if (part.k === '*') { starP = pi++; starT = ti; continue; }
@@ -1509,6 +1534,7 @@ function criterion(raw: Scalar, name: string): (cell: Scalar) => boolean {
       return cell === raw;
     };
   }
+  chargePassWork(raw.length);
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/su.exec(raw)!;
   const op = (m[1] ?? '=') as CriteriaOp;
   const operand = m[2]!;
@@ -1672,6 +1698,7 @@ function findText(needle: string, hay: string, startArg: number, insensitive: bo
     const idx = hay.indexOf(needle, start - 1);
     return idx < 0 ? fail('#VALUE!') : idx + 1;
   }
+  chargePassWork(needle.length);
   const pattern = parsePattern(needle, name);
   if (!/[~*?]/u.test(needle) && /^[\x20-\x7e]*$/u.test(needle) && /^[\x20-\x7e]*$/u.test(hay)) {
     // ASCII literal: case-insensitive equality is ASCII case folding.

@@ -23,6 +23,7 @@ import {
   type FindMatch,
   type FindMatchesOptions,
 } from '@silurus/ooxml-core';
+import { FormulaPass } from './formula.js';
 import { formatA1 } from './a1.js';
 
 /** One cell's searchable content (1-based row/col + its rendered text). */
@@ -68,7 +69,7 @@ export class XlsxFindController {
     private readonly _sheetCount: () => number,
     private readonly _sheetName: (sheet: number) => string,
     /** Return every non-empty cell of a sheet, with its rendered display text. */
-    private readonly _collectSheetCells: (sheet: number) => Promise<FindCell[]>,
+    private readonly _collectSheetCells: (sheet: number, pass: FormulaPass) => Promise<FindCell[]>,
   ) {}
 
   /** Drop matches + cursor (call on reload). */
@@ -124,12 +125,13 @@ export class XlsxFindController {
       return [];
     }
 
+    const pass = new FormulaPass();
     const sheets = this._sheetCount();
     const matches: XlsxResolvedMatch[] = [];
     for (let sheet = 0; sheet < sheets; sheet++) {
       let cells: FindCell[];
       try {
-        cells = await this._collectSheetCells(sheet);
+        cells = await this._collectSheetCells(sheet, pass);
       } catch (error) {
         if (generation !== this._generation) return [];
         throw error;

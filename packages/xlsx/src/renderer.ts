@@ -46,6 +46,7 @@ import {
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
+import { FormulaPass } from './formula.js';
 import { type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
 import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
@@ -3819,7 +3820,11 @@ function cellCanGrowAutomaticRow(
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
  */
-export function applyAutoRowHeights(
+export function applyAutoRowHeights(...args: Parameters<typeof measureAutoRowHeights>): boolean {
+  return new FormulaPass().run(measureAutoRowHeights, ...args);
+}
+
+function measureAutoRowHeights(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
   styles: Styles,
@@ -4121,7 +4126,11 @@ function mergeBlocksOverflow(
  * value right of the freeze line spills into the frozen pane, even after its
  * own column has scrolled out of view.
  */
-function virtualizedTextOverflowOverscan(
+function virtualizedTextOverflowOverscan(...args: Parameters<typeof measureTextOverflowOverscan>): OverflowColumnOverscan {
+  return new FormulaPass().run(measureTextOverflowOverscan, ...args);
+}
+
+function measureTextOverflowOverscan(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
   styles: Styles,
@@ -4293,7 +4302,11 @@ export function inheritSheetRenderCache(source: Worksheet, projection: Worksheet
   }
 }
 
-export function renderViewport(
+export function renderViewport(...args: Parameters<typeof paintViewport>): void {
+  return new FormulaPass().run(paintViewport, ...args);
+}
+
+function paintViewport(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
   styles: Styles,
