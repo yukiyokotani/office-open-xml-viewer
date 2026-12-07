@@ -6590,6 +6590,7 @@ export function acquireShapeTextBoxLayout(
       // by its shape rotation, a horizontal box's lines are turned: its ruby
       // guide stays as it was (WORD_RUBY_ALIGN_PLACEMENT is unmeasured there).
       ...(!verticalMode && (options.environment.nonHorizontalContainerFlow === true
+        || options.environment.withinRotatedFrame === true
         || options.environment.verticalFrameLines !== undefined
         || options.environment.verticalCJK === true
         || (options.environment.pageWritingMode !== undefined

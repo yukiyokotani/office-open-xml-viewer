@@ -124,6 +124,9 @@ export function paragraphMeasurementEnvironment(
     || state.storyContext?.containers.some((container) => container.nonHorizontalFlow)) {
     environment.nonHorizontalContainerFlow = true;
   }
+  // A box nested in a turned box keeps its lines turned too (the ruby column
+  // is not admitted there); no other layout reads this.
+  if (state.storyContext?.withinRotatedFrame) environment.withinRotatedFrame = true;
   if (state.storyContext?.story === 'body'
     && state.storyContext.containers.length === 0
     && state.storyContext.inlineObjectRunLeadingAdmitted === true) {

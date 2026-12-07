@@ -193,7 +193,7 @@ function symbolSegments(
 /** Whether every run of the ruby base starting at `index` (the run that
  * carries the guide and the w:rubyBase runs that continue it) lies inside the
  * rightVertical column's evidence: left-to-right text of no complex script
- * and no cursively joining or directional-control character. The cell is one
+ * and no cursively joining or right-to-left control character. The cell is one
  * geometry, so one outside run keeps the whole cell on the previous
  * placement. */
 function rubyBaseAdmitsColumn(runs: readonly ParagraphLayoutRun[], index: number): boolean {
