@@ -1,5 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
-import { rubyCellOf } from './ruby-cell.js';
+import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
@@ -15,6 +15,7 @@ import {
   lineBreakClass,
   containsSeaScript,
   graphemeClusterOffsets,
+  hasStrongRtl,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
@@ -43,6 +44,7 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
+  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -188,6 +190,22 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
+/** Whether every run of the ruby base starting at `index` (the run that
+ * carries the guide and the w:rubyBase runs that continue it) lies inside the
+ * rightVertical column's evidence: left-to-right text of no complex script
+ * and no cursively joining or right-to-left control character. The cell is one
+ * geometry, so one outside run keeps the whole cell on the previous
+ * placement. */
+function rubyBaseAdmitsColumn(runs: readonly ParagraphLayoutRun[], index: number): boolean {
+  for (let i = index; i < runs.length; i++) {
+    const run = runs[i]!;
+    if (i > index && !('rubyBaseContinuation' in run && run.rubyBaseContinuation)) break;
+    if (run.type !== 'text') continue;
+    if (run.rtl === true || run.cs === true || hasStrongRtl(run.text ?? '') || joinsCursively(run.text ?? '')) return false;
+  }
+  return true;
+}
+
 /** ECMA-376 §17.3.2.5/§17.3.2.33 change displayed case, not run ownership.
  * §17.3.3.30 symbol normalization may also expand a scalar to a surrogate
  * pair. Scope and offsets use the complete display string after both changes;
@@ -328,6 +346,17 @@ export function appendTextPiece(
       ruby,
       pieces: [],
       ...(environment.paragraphRtl === true ? { baseRtl: true } : {}),
+      // Outside the controls' evidence a base keeps the previous placement:
+      // a character-allocation grid (the column bypasses its cell
+      // allocation) and right-to-left or complex-script text (bidi cluster
+      // geometry would absorb the column's width, and joining scripts take
+      // no tracking).
+      // A guide of no size has no column to stand: the vertical glyph plan
+      // divides by the guide size.
+      ...(ruby.align === 'rightVertical' && ruby.fontSizePt > 0 && environment.horizontalLineFlow === true
+        && environment.characterGridActive !== true && environment.paragraphRtl !== true
+        && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
+        ? { rightVerticalColumn: true as const } : {}),
       guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
     }
     : previousSegment && 'text' in previousSegment
@@ -2354,7 +2383,11 @@ function emitResolvedTextSegment(
     // §17.3.2.24 position / §17.3.2.19 kern). Uniform across the run, so
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
-    charSpacing: effectiveCharacterSpacing,
+    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
+    // base under a rightVertical guide; the cell gives the last one back.
+    charSpacing: rubyGroup?.rightVerticalColumn === true
+      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
+      : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
     overflowPunctuationEastAsianRun,

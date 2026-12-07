@@ -137,6 +137,23 @@ describe('layout measurement environment', () => {
     expect(paragraphMeasurementEnvironment(upright).verticalCJK).toBe(true);
   });
 
+  it('carries a rotated host to the box nested in it and admits horizontal lines only outside one', () => {
+    const state = (storyContext: object) => ({
+      pageIndex: 0, totalPages: 1, noteNumbers: new Map(), verticalCJK: false,
+      sectionLayout: { textDirection: 'lrTb' }, docEastAsian: false,
+      layoutSettings: { characterSpacingControl: undefined, compat: compatProfile({}) },
+      resolvedLocalFonts: {}, layoutServices: { text: {}, images: {}, math: {} },
+      verticalGlyphMeasurement: { fingerprint: 'vertical:test', measureRunInkExtra: () => 0 },
+      storyContext,
+    }) as unknown as BodyMeasurementContext;
+    const plain = { story: 'textbox', containers: [], lineNumberingEligible: false } as const;
+    expect(paragraphMeasurementEnvironment(state(plain)).horizontalLineFlow).toBe(true);
+    const rotated = paragraphMeasurementEnvironment(state({ ...plain, withinRotatedFrame: true }));
+    expect(rotated.horizontalLineFlow).toBeUndefined();
+    expect(rotated.withinRotatedFrame).toBe(true);
+    expect(paragraphMeasurementEnvironment(state(plain)).withinRotatedFrame).toBeUndefined();
+  });
+
   it('projects active grid axes and snaps only a positive line pitch', () => {
     const state = {
       sectionLayout: { grid: { kind: 'linesAndChars' } },

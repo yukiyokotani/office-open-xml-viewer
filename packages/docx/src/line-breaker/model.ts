@@ -122,6 +122,11 @@ export interface RubyCellGeometry {
   readonly headPx: number;
   /** The guide units are planned as a vertical run. */
   readonly vertical: boolean;
+  /** A rightVertical guide in a horizontal line (WORD_RUBY_ALIGN_PLACEMENT):
+   * a vertical column right of the base. `axisPx` is the column's centre
+   * from the cell start; the units' `originPx` run down the column from its
+   * top, which is centred across the line on the base's font box. */
+  readonly column?: Readonly<{ axisPx: number; lengthPx: number }>;
 }
 
 /** Consecutive segments placed on one line as one unit. */
@@ -136,6 +141,9 @@ export interface RubyGroup {
   /** The paragraph's base direction is right to left (§17.3.1.6): the
    * embedding the cell's runs, and its guide's, are reordered in. */
   readonly baseRtl?: boolean;
+  /** A rightVertical guide in a horizontal line flow: set as a column right
+   * of a narrowed base (WORD_RUBY_ALIGN_PLACEMENT). */
+  readonly rightVerticalColumn?: true;
   /** The Far East single-line class of a face the guide selects for `text`,
    * from the same admitted face data as a base run's
    * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
@@ -953,6 +961,11 @@ export interface LineLayoutEnvironment {
    * story or a vertical table cell): its lines take the vertical single line
    * of WORD_VERTICAL_LINE_CENTRED_BOX in their own horizontal partition. */
   readonly verticalFrameLines?: 'rotated' | 'upright';
+  /** The paragraph's lines run in the physical horizontal direction: a
+   * horizontal section's body, header, footer, note or table cell, in no
+   * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
+   * guide stands as a column right of its base there). */
+  readonly horizontalLineFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

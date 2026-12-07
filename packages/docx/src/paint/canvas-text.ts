@@ -105,6 +105,19 @@ function paintRetainedGlyph(
   upright = false,
 ): void {
   const { ctx } = context;
+  if (operation.turnedColumn) {
+    // A rightVertical guide column: paint in a tbRl line's frame, whose
+    // inline axis runs down the page and block axis toward the left.
+    const lang = operation.fontRoute.lang;
+    if (lang === undefined) ctx.save();
+    else saveCanvasState(ctx, lang);
+    ctx.translate(operation.origin.xPt, operation.origin.yPt);
+    ctx.rotate(Math.PI / 2);
+    const { turnedColumn: _turned, ...unturned } = operation;
+    paintRetainedGlyph({ ...unturned, origin: { xPt: 0, yPt: 0 } }, context, false);
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = resolvedTextColor(operation.color, context);
   const font = canvasFontString(
     operation.fontRoute,

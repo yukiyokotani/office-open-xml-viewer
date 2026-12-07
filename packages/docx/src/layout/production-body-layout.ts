@@ -103,7 +103,7 @@ import {
   uprightPhysicalPageFrames,
 } from './context.js';
 import { isAllRotatedVerticalTextDirection, isVerticalTextDirection, physicalLayoutSection, verticalLayoutSection } from './section-orientation.js';
-import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment } from './measurement-environment.js';
+import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment, storyHoldsHorizontalLines } from './measurement-environment.js';
 import { createRevisionAuthorColorResolver } from './track-changes.js';
 import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
 import { applyNumberingBodyOffset, resolveNumberingMarkerGeometry } from './numbering-marker.js';
@@ -149,6 +149,7 @@ import {
   type RetainedTableAcquisition,
   type RetainedTableColumns,
   shareRotatedCellReacquisition,
+  verticalCellMode,
   retainedTableAcquisitionIsReusableAcrossPages,
 } from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
@@ -1147,6 +1148,7 @@ function layoutBodyStory(
       containers: [],
       lineNumberingEligible: false,
       ...(request.container.quarterTurned ? { quarterTurned: true } : {}),
+      ...(request.container.withinRotatedFrame ? { withinRotatedFrame: true } : {}),
       ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a
@@ -4697,6 +4699,22 @@ function acquireTableColumnInput(
     });
     return (cell, preferredWidth) => {
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
+      // A cell laid out in a rotated frame (verticalCellMode) holds no
+      // horizontal lines, which cell acquisition enters it with; the intrinsic
+      // measurement keeps the parent's other environment policies.
+      const cellRotated = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]) !== undefined;
+      const cellEnvironment = (): ReturnType<typeof paragraphMeasurementEnvironment> => {
+        const environment = paragraphMeasurementEnvironment(state, cellStory);
+        // An upright table of a vertical section holds horizontal lines
+        // (tableCellOwnerState), as its cells are laid out.
+        const flows = !cellRotated && (state.uprightPhysicalTable
+          ? storyHoldsHorizontalLines(cellStory)
+          : environment.horizontalLineFlow === true);
+        if (flows === (environment.horizontalLineFlow === true)) return environment;
+        if (flows) return { ...environment, horizontalLineFlow: true };
+        const { horizontalLineFlow: _horizontal, ...rotated } = environment;
+        return rotated;
+      };
       return measureTableCellIntrinsicWidths(
         cell,
         ownerMargins.get(cell as object) ?? effCellMargins(cell, owner),
@@ -4750,7 +4768,7 @@ function acquireTableColumnInput(
                 ? Number.MAX_SAFE_INTEGER
                 : contentWPt,
               { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
-              paragraphMeasurementEnvironment(state, cellStory),
+              cellEnvironment(),
               numbering,
               { preserveWhitespaceOnlyContent: true },
             );
@@ -4765,7 +4783,7 @@ function acquireTableColumnInput(
               { ...context, firstIndentPt: 0 },
               Number.MAX_SAFE_INTEGER,
               { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
-              paragraphMeasurementEnvironment(state, cellStory),
+              cellEnvironment(),
               numbering,
               { preserveWhitespaceOnlyContent: true },
             );

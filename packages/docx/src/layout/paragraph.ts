@@ -2908,10 +2908,23 @@ function textPlacement(
   // The vertical guide follows its positioned base. Horizontal guides
   // retain their placement relative to the line baseline.
   const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
+  // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column stands at its axis,
+  // its top half its length above the centre of the base's font box.
+  const rubyColumn = rubyCell?.column;
+  const rubyColumnBox = rubyColumn ? segment.selectedFaceFontBox : undefined;
+  if (rubyColumn && !rubyColumnBox) {
+    throw new Error('A rightVertical ruby column requires the base face font box');
+  }
+  const rubyColumnTopPt = rubyColumn && rubyColumnBox
+    ? baselineOffsetPt - (rubyColumnBox.ascentPt - rubyColumnBox.descentPt) / 2 - rubyColumn.lengthPx / rubyScale / 2
+    : 0;
   const rubyPaintOps: RetainedGlyphPaintOperation[] | undefined = rubyCell && rubyOriginsPx
     ? rubyCell.units.map((unit, index) => ({
         text: unit.text,
-        origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        origin: rubyColumn
+          ? { xPt: rubyColumn.axisPx / rubyScale, yPt: rubyColumnTopPt + rubyOriginsPx[index]! / rubyScale }
+          : { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        ...(rubyColumn ? { turnedColumn: true as const } : {}),
         advancePt: unit.advancePx / rubyScale,
         fontRoute: unit.fontRoute,
         fontSizePt: segment.ruby!.fontSizePt,
@@ -6577,6 +6590,18 @@ export function acquireShapeTextBoxLayout(
       bounds: innerBounds,
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
+      // Inside a turned host (a rotated text box or cell), or turned itself
+      // by its shape rotation, a horizontal box's lines are turned: its ruby
+      // guide stays as it was (WORD_RUBY_ALIGN_PLACEMENT is unmeasured there).
+      ...(!verticalMode && (options.environment.nonHorizontalContainerFlow === true
+        || options.environment.withinRotatedFrame === true
+        || options.environment.verticalFrameLines !== undefined
+        || options.environment.verticalCJK === true
+        || (options.environment.pageWritingMode !== undefined
+          && options.environment.pageWritingMode !== 'horizontal-tb')
+        || (!shape.textUpright && (shape.rotation ?? 0) % 360 !== 0)
+        || (stackedWordArt && shape.flipV))
+        ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
       ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
