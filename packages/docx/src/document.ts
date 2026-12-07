@@ -6,13 +6,13 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { prepareDocumentVertAliases } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
   probeFontFamilyPresence,
   releaseFontFaces,
-  prepareVertFeatureAliases,
   type VertFeatureAliases,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
@@ -756,6 +756,7 @@ export class DocxDocument {
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
+          doc._source?.requiresDomVerticalGlyphLayout === true,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
@@ -824,20 +825,12 @@ export class DocxDocument {
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
-        // Vertical layout selects OpenType `vert` glyphs. The library's own
-        // faces (embedded, font sources) carry it through a FontFace alias
-        // with the featureSettings descriptor, which Firefox applies as well
-        // as Chromium; every other face keeps the element route
-        // (core fonts/vert-feature-aliases.ts). Registered before layout so
-        // the vertical glyph probe and paint see the same faces.
-        if (doc._source.requiresDomVerticalGlyphLayout) {
-          const aliases = await prepareVertFeatureAliases(activeFontSet());
-          if (signal?.aborted || doc._nativeRouteFacesReleased) {
-            aliases.release();
-            throw new PaginationAbortError();
-          }
-          doc._vertFeatureAliases = aliases;
+        const vertAliases = await prepareDocumentVertAliases(doc._source, doc._embeddedFontFaces);
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          vertAliases?.release();
+          throw new PaginationAbortError();
         }
+        doc._vertFeatureAliases = vertAliases;
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
           servedFaceLines,

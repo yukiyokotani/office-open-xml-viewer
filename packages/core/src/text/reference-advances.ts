@@ -39,6 +39,7 @@
  */
 
 import { saveCanvasState } from '../internal/canvas-language.js';
+import { vertFeatureScopedFont } from '../fonts/vert-feature-aliases.js';
 
 /**
  * Reference em in CSS px. Embedded bitmap strikes are indexed by a uint8 ppem
@@ -466,7 +467,9 @@ function drawTextAtReference(
   try {
     ctx.translate(x, y);
     ctx.scale(reference.scale, reference.scale);
-    ctx.font = reference.font;
+    // Inside a vertical draw that selected `vert` aliases, the reference
+    // shorthand selects them too (fonts/vert-feature-aliases.ts).
+    ctx.font = vertFeatureScopedFont(ctx, reference.font);
     ctx.letterSpacing = scaledLetterSpacing(spacing, 1 / reference.scale);
     draw();
   } finally {

@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { storeZip } from '../../src/conformance/generate.js';
 
 // The element font-feature-settings route these acceptance layers compare
 // against applies only in Chromium (HTML canvas text preparation leaves the
@@ -930,9 +932,18 @@ test('feature acquisition restores a detached caller canvas after failure', asyn
   });
 });
 
-test('library faces select vert through a FontFace alias without changing advances', async ({ page, browserName }) => {
+// One unicode-range subset of a public CJK face (@fontsource/noto-sans-jp)
+// with vert alternates for 「」（） (U+300C-300D, U+FF08-FF09).
+const VERT_FACE = readFileSync(new URL(
+  '../../node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-117-400-normal.woff2', import.meta.url));
+const VERT_TEXT = '「」（）';
+
+test('embedded faces take vert through an alias only where the element route does not apply', async ({ page, browserName }) => {
+  // A host rule that switches the element route off must keep doing so: an
+  // engine that applies the element route never selects an alias.
   await page.goto('/tests/visual/vertical-vert-feature.html');
-  const result = await page.evaluate(async () => {
+  await page.addStyleTag({ content: 'canvas { font-feature-settings: normal !important; }' });
+  const result = await page.evaluate(async ({ bytes, text }) => {
     const {
       drawVerticalRun,
       prepareVertFeatureAliases,
@@ -940,78 +951,170 @@ test('library faces select vert through a FontFace alias without changing advanc
       unregisterEmbeddedFonts,
       verticalVertGlyphReachable,
     } = await import('/src/test-support/vert-feature-aliases.test-support.ts');
-    // One unicode-range subset of a public CJK face with vert alternates for
-    // 「」（） (U+300C-300D, U+FF08-FF09), registered as a document's embedded
-    // font would be.
-    const response = await fetch('/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-117-400-normal.woff2');
-    const bytes = new Uint8Array(await response.arrayBuffer());
     const family = 'Vert Alias Probe';
-    const held = await registerEmbeddedFonts([{ family, bytes, odttf: false, weight: 'normal', style: 'normal' }]);
+    const held = await registerEmbeddedFonts(
+      [{ family, bytes: new Uint8Array(bytes), odttf: false, weight: 'normal', style: 'normal' }],
+      undefined,
+      { vertAliasSources: true },
+    );
     if (held.length !== 1) throw new Error('probe face did not register');
-
     const size = 240;
     const fontPx = 160;
     const canvas = document.querySelector('#subject') as HTMLCanvasElement;
     canvas.width = size;
     canvas.height = size;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('2D context unavailable');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.font = `${fontPx}px "${family}"`;
-    const repertoire = '「」（）';
     const draw = (): number[] => {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, size, size);
       ctx.fillStyle = '#000';
       ctx.translate(size / 2, 10);
       ctx.rotate(Math.PI / 2);
-      drawVerticalRun(ctx, repertoire, 0, 0, fontPx, 0);
+      drawVerticalRun(ctx, text, 0, 0, fontPx, 0);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const rgba = ctx.getImageData(0, 0, size, size).data;
       return Array.from({ length: size * size }, (_, i) => rgba[i * 4 + 3]!);
     };
-    const reachable = () => [...repertoire].map((ch) => verticalVertGlyphReachable(ctx, ch.codePointAt(0)!));
-    const advances = (font: string) => {
-      ctx.font = font;
-      const widths = [...repertoire].map((ch) => ctx.measureText(ch).width);
-      ctx.font = `${fontPx}px "${family}"`;
-      return widths;
-    };
-
+    const reachable = () => [...text].map((ch) => verticalVertGlyphReachable(ctx, ch.codePointAt(0)!));
     const reachableBefore = reachable();
     const before = draw();
-    const aliases = await prepareVertFeatureAliases(document.fonts);
-    const aliasFamilies = [...document.fonts].map((face) => face.family).filter((name) => name.includes('ooxml-vert-feature'));
+    const aliases = await prepareVertFeatureAliases(document.fonts, held);
     const reachableAfter = reachable();
     const after = draw();
     const fontAfter = ctx.font;
-    const plainAdvances = advances(`${fontPx}px "${family}"`);
-    const aliasAdvances = advances(`${fontPx}px ${aliasFamilies[0] ? JSON.stringify(aliasFamilies[0]) : 'serif'}`);
+    const aliasFaces = [...document.fonts].filter((face) => face.family.startsWith('ooxml-vert-'));
+    const aliasFamily = aliasFaces[0]?.family ?? 'serif';
+    ctx.font = `${fontPx}px "${family}"`;
+    const plainAdvances = [...text].map((ch) => ctx.measureText(ch).width);
+    ctx.font = `${fontPx}px "${aliasFamily}"`;
+    const aliasAdvances = [...text].map((ch) => ctx.measureText(ch).width);
+    ctx.font = fontAfter;
     aliases.release();
-    const aliasesLeft = [...document.fonts].filter((face) => face.family.includes('ooxml-vert-feature')).length;
+    const aliasesAfterRelease = [...document.fonts].filter((face) => face.family.startsWith('ooxml-vert-')).length;
     unregisterEmbeddedFonts(held);
     let changed = 0;
     for (let i = 0; i < before.length; i += 1) if (before[i] !== after[i]) changed += 1;
     return {
-      reachableBefore, reachableAfter, changed, fontAfter,
-      aliasFamilies: aliasFamilies.length, plainAdvances, aliasAdvances, aliasesLeft,
+      reachableBefore, reachableAfter, changed, fontAfter, aliasFaces: aliasFaces.length,
+      plainAdvances, aliasAdvances, aliasesAfterRelease,
     };
-  });
+  }, { bytes: [...VERT_FACE], text: VERT_TEXT });
 
-  expect(result.aliasFamilies).toBe(1);
-  // The draw restores the caller's shorthand exactly.
+  expect(result.aliasFaces).toBe(1);
   expect(result.fontAfter).toBe('160px "Vert Alias Probe"');
   // vert changes glyphs, never advances.
   expect(result.aliasAdvances).toEqual(result.plainAdvances);
-  expect(result.reachableAfter).toEqual([true, true, true, true]);
+  expect(result.aliasesAfterRelease).toBe(0);
   if (browserName === 'chromium') {
-    // The element route already selected these glyphs: the alias selects the
-    // same glyph from the same data, so the paint is pixel-identical.
-    expect(result.reachableBefore).toEqual([true, true, true, true]);
+    // The element route applies in this engine, so it stays the only route:
+    // with the host rule it selects nothing, exactly as without aliases.
+    expect(result.reachableBefore).toEqual([false, false, false, false]);
+    expect(result.reachableAfter).toEqual([false, false, false, false]);
     expect(result.changed).toBe(0);
   } else {
-    // Firefox ignores the element route; the alias is what selects vert.
     expect(result.reachableBefore).toEqual([false, false, false, false]);
+    expect(result.reachableAfter).toEqual([true, true, true, true]);
     expect(result.changed).toBeGreaterThan(0);
   }
-  expect(result.aliasesLeft).toBe(0);
+});
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PKG_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const encoder = new TextEncoder();
+
+/** A tbRl section whose text uses one embedded face (§17.8.3.3). The part is
+ * stored as plain font data (`.ttf` name, so no §17.8.1 de-obfuscation). */
+function verticalEmbeddedDocx(): Uint8Array {
+  const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
+  const run = '<w:r><w:rPr><w:rFonts w:ascii="Vert Embedded" w:hAnsi="Vert Embedded" w:eastAsia="Vert Embedded"/>'
+    + `<w:sz w:val="72"/></w:rPr><w:t>${VERT_TEXT}${VERT_TEXT}</w:t></w:r>`;
+  return storeZip(new Map([
+    ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Default Extension="ttf" ContentType="application/x-font-ttf"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '<Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>'
+      + '</Types>')],
+    ['_rels/.rels', xml(`<Relationships xmlns="${PKG_RELS}">`
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '</Relationships>')],
+    ['word/_rels/document.xml.rels', xml(`<Relationships xmlns="${PKG_RELS}">`
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>'
+      + '</Relationships>')],
+    ['word/fontTable.xml', xml(`<w:fonts xmlns:w="${W}" xmlns:r="${R}"><w:font w:name="Vert Embedded">`
+      + '<w:embedRegular r:id="rId1" w:fontKey="{00000000-0000-0000-0000-000000000000}"/></w:font></w:fonts>')],
+    ['word/_rels/fontTable.xml.rels', xml(`<Relationships xmlns="${PKG_RELS}">`
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/font1.ttf"/>'
+      + '</Relationships>')],
+    ['word/fonts/font1.ttf', new Uint8Array(VERT_FACE)],
+    ['word/document.xml', xml(`<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>`
+      + `<w:p>${run}</w:p>`
+      + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+      + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+      + '<w:textDirection w:val="tbRl"/></w:sectPr></w:body></w:document>')],
+  ]));
+}
+
+test('a main-mode vertical DOCX paints its embedded face with vert through retained paint', async ({ page, browserName }) => {
+  const docx = verticalEmbeddedDocx();
+  await page.route('**/generated/vertical-embedded.docx', (route) => route.fulfill({
+    status: 200, contentType: 'application/octet-stream', body: Buffer.from(docx),
+  }));
+  await page.goto('/tests/visual/vertical-vert-feature.html');
+  const result = await page.evaluate(async (text) => {
+    const { DocxDocument } = await import('/src/index.ts');
+    // Every shorthand a bracket of the run is filled with, as the canvas saw
+    // it at the fill (reference-em paint included).
+    // (Only the page canvas: the vert probe draws on its own canvases.)
+    const canvas = document.querySelector('#subject') as HTMLCanvasElement;
+    const fills: string[] = [];
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, value: string, ...rest: [number, number, number?]) {
+      if (this.canvas === canvas && [...text].includes(value)) fills.push(this.font);
+      return fillText.call(this, value, ...rest);
+    };
+    const doc = await DocxDocument.load('/generated/vertical-embedded.docx', { mode: 'main' });
+    await doc.renderPage(canvas, 0, { width: 595, dpr: 1 });
+    CanvasRenderingContext2D.prototype.fillText = fillText;
+    const aliased = fills.filter((font) => font.includes('ooxml-vert-'));
+    // Draw a bracket with the shorthand paint selected and with the alias
+    // family taken out: the alias must be what changes the glyph.
+    const scratch = document.createElement('canvas');
+    scratch.width = 200;
+    scratch.height = 200;
+    const ctx = scratch.getContext('2d', { willReadFrequently: true })!;
+    const raster = (font: string) => {
+      ctx.clearRect(0, 0, 200, 200);
+      ctx.font = font.replace(/\d+(\.\d+)?px/, '120px');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('「', 100, 100);
+      return Array.from(ctx.getImageData(0, 0, 200, 200).data.filter((_, i) => i % 4 === 3));
+    };
+    let glyphChanged = false;
+    if (aliased[0]) {
+      const withAlias = raster(aliased[0]);
+      const withoutAlias = raster(aliased[0].replace(/"ooxml-vert-[^"]+",\s*/, ''));
+      glyphChanged = withAlias.some((value, index) => value !== withoutAlias[index]);
+    }
+    const aliasFaces = [...document.fonts].filter((face) => face.family.startsWith('ooxml-vert-')).length;
+    doc.destroy();
+    const aliasFacesAfterDestroy = [...document.fonts].filter((face) => face.family.startsWith('ooxml-vert-')).length;
+    return { fills: fills.length, aliased: aliased.length, glyphChanged, aliasFaces, aliasFacesAfterDestroy };
+  }, VERT_TEXT);
+
+  expect(result.fills).toBeGreaterThan(0);
+  expect(result.aliasFaces).toBe(1);
+  expect(result.aliasFacesAfterDestroy).toBe(0);
+  if (browserName === 'chromium') {
+    // The element route selects vert here; no alias is ever drawn.
+    expect(result.aliased).toBe(0);
+  } else {
+    // Every bracket fill selected the alias, and the alias selects the vert glyph.
+    expect(result.aliased).toBe(result.fills);
+    expect(result.glyphChanged).toBe(true);
+  }
 });

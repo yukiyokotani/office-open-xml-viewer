@@ -1,14 +1,14 @@
 /**
- * OpenType `vert` through `FontFace` aliases for faces the library registers.
+ * OpenType `vert` through `FontFace` aliases for embedded faces.
  *
  * HTML canvas text preparation applies only `font`, `direction`,
  * `font-kerning`, `font-stretch`, `font-variant-caps`, `letter-spacing`,
  * `word-spacing` and `text-rendering` to canvas text, so the element
  * `font-feature-settings` route in `text/vertical-vert-feature.ts` is a
- * Chromium-only behaviour (Firefox declines it, Mozilla bug 2024179). The
- * standard route is the `FontFace` `featureSettings` descriptor (CSS Fonts 4
- * §4.7): a second face from the same source, with `"vert" 1`, registered
- * under a private family that a vertical draw puts before the real one.
+ * Chromium behaviour (Firefox declines it, Mozilla bug 2024179). The standard
+ * route is the `FontFace` `featureSettings` descriptor (CSS Fonts 4 §4.7): a
+ * second face from the same bytes with `"vert" 1`, registered under a private
+ * family that a vertical draw puts before the real one.
  *
  * Measured 2026-12 (Playwright, macOS; element canvas, main-thread
  * OffscreenCanvas and Worker OffscreenCanvas), glyphs whose `vert` alternate
@@ -24,214 +24,294 @@
  * - WebKit 27.2 applies neither this descriptor nor the element route;
  * - Chromium before 140 accepts the descriptor without applying it.
  *
- * So only faces the library itself constructs (embedded fonts, font-source
- * bytes and URLs) are aliased, through {@link createLibraryFontFace}, and only
- * in a realm that enables it ({@link prepareVertFeatureAliases}; DOCX enables
- * it on the main thread for documents with vertical layout). Every other face
- * keeps the element route, which is why DOCX vertical layout still leaves the
- * worker (`packages/docx/src/vertical-render-capability.ts`). Where the
- * element route applies (Chromium), the alias selects the same `vert` glyph
- * from the same font data, so its output is unchanged; on Chromium before 140
- * the element route alone still selects it.
+ * Scope (library policy):
  *
- * A family is aliased only when every face the set holds under that family
- * is a library face: CSS font matching chooses weight and style among all
- * faces of a family before `unicode-range`, so an alias family missing a
- * face could match another weight or synthesize a style the real family
- * would not. A face's alias registers once its original has loaded, and a
- * family is used only while every loaded original has a loaded alias, so the
- * alias never trades a loaded glyph for a pending one.
+ * - Only embedded faces are aliased, and only those a vertical DOCX document
+ *   registers on the main thread, through {@link recordVertAliasSource}:
+ *   their bytes are the one snapshot both registrations are built from, kept
+ *   only while the face lives (bounded by the embedded-font resource
+ *   ceilings). Font-source faces are not aliased: a face registered from a
+ *   URL has no byte snapshot, and a second fetch could load other bytes.
+ * - The alias is used only where the element route does not apply
+ *   (`vertical-vert-feature.ts` decides that once per document), so Chromium
+ *   keeps exactly the element route.
+ * - A family is aliased only while the alias reproduces it exactly: every
+ *   face the set holds under that family name is a recorded original, loaded,
+ *   with a loaded alias. CSS font matching chooses weight and style among all
+ *   faces of a family before `unicode-range`, so a partial alias family could
+ *   match another face or synthesize a style the real family would not.
+ * - Alias family names carry a per-realm random token and are checked
+ *   against every face in the set, so a host `@font-face` cannot supply part
+ *   of an alias family.
  */
+import { addFaceMembershipListener, withFontCeiling } from './font-registry.js';
 import { parseFamilyList, quoteCssFontFamily } from '../internal/css-font-family.js';
-import { withFontCeiling } from './font-registry.js';
 
-type FaceSource = string | BufferSource;
-
-interface LibraryFaceRecord {
-  /** The source the face was built from (bytes or a CSS `url()`). */
-  readonly source: FaceSource;
+interface AliasSource {
+  readonly bytes: ArrayBuffer;
   readonly descriptors: FontFaceDescriptors;
 }
 
-const libraryFaces = new WeakMap<FontFace, LibraryFaceRecord>();
-const aliasFaces = new WeakSet<FontFace>();
+const sources = new WeakMap<FontFace, AliasSource>();
 
 /**
- * Build a `FontFace` the library registers, remembering its source and
- * descriptors so a `vert` alias can be built from the same data. The record
- * lives as long as the face (a byte source stays referenced with it).
+ * Keep `bytes` (a standalone copy of the data `face` was built from) so a
+ * `vert` alias of `face` can be built from the same data. Only a caller that
+ * lays out vertical text records a face.
  */
-export function createLibraryFontFace(
-  family: string,
-  source: FaceSource,
-  descriptors: FontFaceDescriptors = {},
-): FontFace {
-  const face = new FontFace(family, source, descriptors);
-  libraryFaces.set(face, { source, descriptors: { ...descriptors } });
-  return face;
+export function recordVertAliasSource(
+  face: FontFace,
+  bytes: () => ArrayBuffer,
+  descriptors: FontFaceDescriptors,
+): void {
+  if (!sources.has(face)) sources.set(face, { bytes: bytes(), descriptors: { ...descriptors } });
 }
 
 interface AliasEntry {
   readonly original: FontFace;
-  alias: FontFace | null;
+  readonly alias: FontFace;
+  readonly key: string;
+  holders: number;
+}
+
+interface ActiveFamily {
+  readonly family: string;
+  readonly quoted: string;
+  readonly entries: readonly AliasEntry[];
 }
 
 interface SetState {
-  holders: number;
   readonly entries: Map<FontFace, AliasEntry>;
-  /** Lower-cased family → its alias family, for families currently usable. */
-  active: Map<string, string>;
+  /** Real family key → its private alias family. */
+  readonly names: Map<string, string>;
+  /** Real family key → the alias family that reproduces it exactly. */
+  active: Map<string, ActiveFamily>;
   dirty: boolean;
-  size: number;
   readonly fonts: Map<string, string>;
   readonly onChange: () => void;
 }
 
 const states = new WeakMap<FontFaceSet, SetState>();
 const FONT_MEMO_LIMIT = 1024;
+const aliasFaces = new WeakSet<FontFace>();
+let aliasSerial = 0;
+const realmToken = (() => {
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+})();
 
 const familyKey = (family: string): string =>
   (parseFamilyList(family)?.[0]?.name ?? family).trim().toLocaleLowerCase('en-US');
 
-function aliasFamilyFor(family: string): string {
-  return `ooxml-vert-feature ${familyKey(family)}`;
+function allocateName(set: FontFaceSet): string {
+  const taken = new Set<string>();
+  for (const face of set) taken.add(familyKey(face.family));
+  let name: string;
+  do name = `ooxml-vert-${realmToken}-${++aliasSerial}`;
+  while (taken.has(name));
+  return name;
 }
 
-function buildAlias(set: FontFaceSet, entry: AliasEntry): void {
-  const record = libraryFaces.get(entry.original);
-  if (!record || entry.alias) return;
-  try {
-    const alias = new FontFace(aliasFamilyFor(entry.original.family), record.source, {
-      ...record.descriptors,
-      featureSettings: '"vert" 1',
-    });
-    aliasFaces.add(alias);
-    set.add(alias);
-    entry.alias = alias;
-    alias.load().catch(() => undefined);
-  } catch {
-    entry.alias = null;
-  }
+function removeEntry(set: FontFaceSet, state: SetState, entry: AliasEntry): void {
+  state.entries.delete(entry.original);
+  try { set.delete(entry.alias); } catch { /* a set without delete() */ }
+  state.dirty = true;
 }
 
-/** Rebuild the usable families from the set's current faces. */
+// Registry faces joining or leaving a set (font-registry.ts) invalidate its
+// lookups; an original leaving (its last holder released it) takes its alias
+// with it at once, whatever other document still holds aliases there.
+addFaceMembershipListener((face, set, change) => {
+  const state = states.get(set);
+  if (state) state.dirty = true;
+  if (change === 'added') return;
+  sources.delete(face);
+  const entry = state?.entries.get(face);
+  if (state && entry) removeEntry(set, state, entry);
+});
+
+/** Rebuild the families whose alias reproduces them exactly. */
 function refresh(set: FontFaceSet, state: SetState): void {
+  for (const entry of [...state.entries.values()]) {
+    if (!set.has(entry.original)) removeEntry(set, state, entry);
+  }
   state.dirty = false;
-  const byFamily = new Map<string, FontFace[]>();
+  state.fonts.clear();
+  const candidates = new Set([...state.entries.values()].map((entry) => entry.key));
+  const realByAlias = new Map([...state.names].map(([real, alias]) => [alias, real]));
+  const members = new Map<string, FontFace[]>();
+  const blocked = new Set<string>();
   for (const face of set) {
     if (aliasFaces.has(face)) continue;
     const key = familyKey(face.family);
-    const faces = byFamily.get(key);
-    if (faces) faces.push(face);
-    else byFamily.set(key, [face]);
+    // A foreign face under an alias name would join that alias family.
+    const shadowed = realByAlias.get(key);
+    if (shadowed !== undefined) blocked.add(shadowed);
+    if (!candidates.has(key)) continue;
+    const list = members.get(key);
+    if (list) list.push(face);
+    else members.set(key, [face]);
   }
-  // Originals that left the set take their aliases with them.
-  for (const [original, entry] of state.entries) {
-    if (set.has(original)) continue;
-    if (entry.alias) set.delete(entry.alias);
-    state.entries.delete(original);
-  }
-  const active = new Map<string, string>();
-  for (const [key, faces] of byFamily) {
-    if (!faces.every((face) => libraryFaces.has(face))) continue;
-    let usable = false;
-    let complete = true;
-    for (const face of faces) {
-      let entry = state.entries.get(face);
-      if (!entry) {
-        entry = { original: face, alias: null };
-        state.entries.set(face, entry);
-      }
-      if (face.status !== 'loaded') continue;
-      buildAlias(set, entry);
-      if (entry.alias?.status === 'loaded') usable = true;
-      else complete = false;
-    }
-    if (usable && complete) active.set(key, aliasFamilyFor(key));
+  const active = new Map<string, ActiveFamily>();
+  for (const [key, faces] of members) {
+    if (blocked.has(key)) continue;
+    const entries: AliasEntry[] = [];
+    const exact = faces.every((face) => {
+      const entry = state.entries.get(face);
+      if (!entry || face.status !== 'loaded' || entry.alias.status !== 'loaded' || !set.has(entry.alias)) return false;
+      entries.push(entry);
+      return true;
+    });
+    const family = state.names.get(key)!;
+    if (exact) active.set(key, { family, quoted: quoteCssFontFamily(family), entries });
   }
   state.active = active;
-  state.size = set.size;
-  state.fonts.clear();
 }
 
 export interface VertFeatureAliases {
-  /** Drop this holder; the last one removes every alias from the set. */
+  /** Drop this holder; aliases no other holder needs leave the set. */
   release(): void;
 }
 
 /**
- * Enable `vert` aliases in `set` for this holder and wait until the aliases
- * of the library faces loaded so far are usable. Faces loaded later get
- * their aliases when the set reports the load.
+ * Register `vert` aliases in `set` for the recorded `faces` of one vertical
+ * document and wait until they are usable. Faces without a recorded source,
+ * or not loaded, get none, and their whole family then stays unaliased.
  */
-export async function prepareVertFeatureAliases(set: FontFaceSet | null): Promise<VertFeatureAliases> {
-  if (!set || typeof FontFace === 'undefined') return { release() {} };
+export async function prepareVertFeatureAliases(
+  set: FontFaceSet | null,
+  faces: readonly FontFace[],
+): Promise<VertFeatureAliases> {
+  const none: VertFeatureAliases = { release() {} };
+  if (!set || typeof FontFace === 'undefined') return none;
   let state = states.get(set);
   if (!state) {
     const created: SetState = {
-      holders: 0,
       entries: new Map(),
+      names: new Map(),
       active: new Map(),
       dirty: true,
-      size: -1,
       fonts: new Map(),
       onChange: () => { created.dirty = true; },
     };
     state = created;
     states.set(set, state);
+    set.addEventListener?.('loading', state.onChange);
     set.addEventListener?.('loadingdone', state.onChange);
     set.addEventListener?.('loadingerror', state.onChange);
   }
-  state.holders += 1;
   const owned = state;
-  refresh(set, owned);
-  const pending = [...owned.entries.values()].flatMap((entry) => entry.alias ? [entry.alias.loaded] : []);
-  await withFontCeiling(Promise.allSettled(pending));
+  const held: AliasEntry[] = [];
+  for (const face of new Set(faces)) {
+    const source = sources.get(face);
+    if (!source || face.status !== 'loaded' || !set.has(face)) continue;
+    let entry = owned.entries.get(face);
+    if (!entry) {
+      const key = familyKey(face.family);
+      let name = owned.names.get(key);
+      if (!name) {
+        name = allocateName(set);
+        owned.names.set(key, name);
+      }
+      try {
+        const alias = new FontFace(name, source.bytes, { ...source.descriptors, featureSettings: '"vert" 1' });
+        aliasFaces.add(alias);
+        set.add(alias);
+        entry = { original: face, alias, key, holders: 0 };
+        owned.entries.set(face, entry);
+      } catch {
+        continue;
+      }
+    }
+    entry.holders += 1;
+    held.push(entry);
+  }
+  owned.dirty = true;
+  if (held.length === 0) return none;
+  await withFontCeiling(Promise.allSettled(held.map((entry) => entry.alias.load())));
   owned.dirty = true;
   let released = false;
   return {
     release() {
       if (released) return;
       released = true;
-      owned.holders -= 1;
-      if (owned.holders > 0) return;
-      for (const entry of owned.entries.values()) if (entry.alias) set.delete(entry.alias);
-      set.removeEventListener?.('loadingdone', owned.onChange);
-      set.removeEventListener?.('loadingerror', owned.onChange);
-      states.delete(set);
+      for (const entry of held) {
+        entry.holders -= 1;
+        if (entry.holders <= 0 && owned.entries.get(entry.original) === entry) removeEntry(set, owned, entry);
+      }
     },
   };
 }
 
 /**
- * `font` (a canvas font shorthand) with each aliased family preceded by its
- * `vert` alias, or `font` itself when `set` has no usable alias. A gap in the
- * alias (a code point outside its faces) falls to the real family next.
+ * `font` (a canvas font shorthand) with each exactly aliased family preceded
+ * by its `vert` alias, or `font` itself when `set` has none. A code point
+ * outside the alias faces falls to the real family next.
  */
 export function vertFeatureFont(font: string, set: FontFaceSet | null | undefined): string {
   const state = set ? states.get(set) : undefined;
-  if (!set || !state) return font;
-  // A face added or deleted without a load event still changes the size.
-  if (state.dirty || state.size !== set.size) refresh(set, state);
+  if (!set || !state || state.entries.size === 0) return font;
+  if (state.dirty) refresh(set, state);
   if (state.active.size === 0) return font;
-  const memo = state.fonts.get(font);
-  if (memo !== undefined) return memo;
-  let result = font;
-  const size = /(^|\s)\d*\.?\d+(?:px|pt|pc|in|cm|mm|q|em|rem|%)(?:\/[^\s]+)?\s/i.exec(font);
-  if (size) {
-    const head = font.slice(0, size.index + size[0].length);
-    const entries = parseFamilyList(font.slice(head.length));
-    if (entries) {
+  let result = state.fonts.get(font);
+  if (result === undefined) {
+    result = font;
+    const size = /(^|\s)\d*\.?\d+(?:px|pt|pc|in|cm|mm|q|em|rem|%)(?:\/[^\s]+)?\s/i.exec(font);
+    const entries = size ? parseFamilyList(font.slice(size.index + size[0].length)) : null;
+    if (size && entries) {
       const out: string[] = [];
       for (const entry of entries) {
         const alias = entry.generic ? undefined : state.active.get(entry.name.trim().toLocaleLowerCase('en-US'));
-        if (alias !== undefined) out.push(quoteCssFontFamily(alias));
+        if (alias !== undefined) out.push(alias.quoted);
         out.push(entry.text);
       }
-      if (out.length !== entries.length) result = head + out.join(', ');
+      if (out.length !== entries.length) result = font.slice(0, size.index + size[0].length) + out.join(', ');
+    }
+    if (state.fonts.size >= FONT_MEMO_LIMIT) state.fonts.clear();
+    state.fonts.set(font, result);
+  }
+  if (result !== font) {
+    // Library faces report membership through the registry and loads through
+    // the set's events. A face the host deletes reports neither, so the alias
+    // families this shorthand selects are checked here. A host face added
+    // already loaded under an aliased family reports nothing either; it is
+    // seen at the next load event or preparation.
+    for (const alias of state.active.values()) {
+      if (!result.includes(alias.quoted)) continue;
+      if (alias.entries.some((entry) => !set.has(entry.original) || !set.has(entry.alias))) {
+        state.dirty = true;
+        return vertFeatureFont(font, set);
+      }
     }
   }
-  if (state.fonts.size >= FONT_MEMO_LIMIT) state.fonts.clear();
-  state.fonts.set(font, result);
   return result;
+}
+
+// ---- paint scope ----------------------------------------------------------
+// A vertical draw that selected aliases (`withVertFeature`) may assign a
+// shorthand inside its callback (retained paint at a reference em,
+// reference-advances.ts drawTextAtReference); that assignment keeps the
+// draw's alias selection through this scope.
+
+const scopes = new WeakMap<object, FontFaceSet>();
+
+/** Mark `ctx` as drawing with the aliases of `set`; returns the outer scope. */
+export function enterVertFeatureScope(ctx: object, set: FontFaceSet): FontFaceSet | undefined {
+  const previous = scopes.get(ctx);
+  scopes.set(ctx, set);
+  return previous;
+}
+
+/** Restore the scope {@link enterVertFeatureScope} returned. */
+export function exitVertFeatureScope(ctx: object, previous: FontFaceSet | undefined): void {
+  if (previous) scopes.set(ctx, previous);
+  else scopes.delete(ctx);
+}
+
+/** `font` as a draw on `ctx` inside a vert feature scope selects it. */
+export function vertFeatureScopedFont(ctx: object, font: string): string {
+  const set = scopes.get(ctx);
+  return set ? vertFeatureFont(font, set) : font;
 }

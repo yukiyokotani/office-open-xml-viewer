@@ -124,7 +124,6 @@ import {
   type FontSourceCredentials,
 } from './source.js';
 import type { FontSubstituteScript } from './substitute-script.js';
-import { createLibraryFontFace } from './vert-feature-aliases.js';
 import {
   fontFamilyKey,
   loadedRegularAliases,
@@ -1284,7 +1283,7 @@ export class FontSourceSession {
         try {
           const url = registrationUrls.get(acquired);
           const start = this.now();
-          const face = createLibraryFontFace(`ooxml-font-source-${this.serial}-prepared`, url === undefined ? data : cssUrl(url),
+          const face = new FontFace(`ooxml-font-source-${this.serial}-prepared`, url === undefined ? data : cssUrl(url),
             faceDescriptors(acquired));
           if (url === undefined) {
             const took = this.now() - start;
@@ -1654,7 +1653,7 @@ export class FontSourceSession {
           face = prepared.face;
           face.family = alias;
         } else {
-          face = createLibraryFontFace(alias, registrationUrl !== undefined ? cssUrl(registrationUrl) : data ?? cssUrl(url),
+          face = new FontFace(alias, registrationUrl !== undefined ? cssUrl(registrationUrl) : data ?? cssUrl(url),
             faceDescriptors(declaration));
         }
         try { set.add(face); }
@@ -1784,7 +1783,7 @@ export class FontSourceSession {
    * {@link placeReplaced} puts it in the set. */
   private fallBackToBytes(entry: OwnedFace): void {
     if (entry.fromBytes) return;
-    const face = createLibraryFontFace(entry.face.family, entry.declaration.data as ArrayBuffer, faceDescriptors(entry.declaration));
+    const face = new FontFace(entry.face.family, entry.declaration.data as ArrayBuffer, faceDescriptors(entry.declaration));
     entry.fromBytes = true;
     entry.replaced = entry.face;
     entry.face = face;

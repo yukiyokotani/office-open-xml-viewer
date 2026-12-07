@@ -30,7 +30,10 @@ export interface DocumentRenderCapabilities {
    * `font-feature-settings` route, which needs a DOM canvas and applies in
    * Chromium alone. WebKit applies neither route. Chromium before 140
    * accepts the descriptor without applying it; the element route still
-   * covers it there.
+   * covers it there. On the main thread, an engine that ignores the element
+   * route (Firefox) selects `vert` of the document's embedded faces through
+   * such aliases (vert-feature-alias-load.ts); Chromium keeps the element
+   * route alone.
    */
   readonly requiresDomVerticalGlyphLayout: boolean;
   /** Whether any run names a language Canvas `lang` may take
