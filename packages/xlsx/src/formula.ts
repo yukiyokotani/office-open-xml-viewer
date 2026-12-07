@@ -1401,9 +1401,12 @@ function parsePattern(s: string): Pattern {
  *  matcher steps. Exhausting it is unsupported('resource'). */
 interface MatchBudget { steps: number }
 const MAX_MATCH_STEPS = 1 << 20;
-// Library resource policy: a render or query can spend two full cell budgets
-// on pattern scans and matcher steps across all its formulas.
-const MAX_PASS_STEPS = 2 * MAX_MATCH_STEPS;
+// Library resource policy: one render or query spends at most eight cell
+// budgets in total on range reads, criteria tests, text scans and wildcard
+// backtracking. That covers a viewport of ~2000 rule cells each scanning a
+// full 4096-cell range, while an adversarial file stalls a pass for well
+// under a second (about 30 ns per unit in Node) instead of per cell.
+const MAX_PASS_STEPS = 8 * MAX_MATCH_STEPS;
 let activePassBudget: MatchBudget | null = null;
 
 /** One render or query may resume after an await. Activate its budget only
@@ -1433,13 +1436,9 @@ function chargePassWork(units: number): void {
 }
 
 function chargeWork(units: number, budget = matchBudget()): void {
+  chargePassWork(units);
   budget.steps -= units;
   if (budget.steps < 0) unsupported('resource');
-}
-
-function chargePatternWork(units: number, budget = matchBudget()): void {
-  chargeWork(units, budget);
-  chargePassWork(units);
 }
 
 /** Case-insensitive wildcard match of `text` from `start` (anchored at the
@@ -1453,7 +1452,7 @@ function matchPattern(p: Pattern, text: string, from: number, whole: boolean, eq
   let starP = -1;
   let starT = -1;
   while (ti < text.length || pi < parts.length) {
-    chargePatternWork(1, budget);
+    chargeWork(1, budget);
     if (pi < parts.length) {
       const part = parts[pi]!;
       if (part.k === '*') { starP = pi++; starT = ti; continue; }
@@ -1486,7 +1485,7 @@ const looseCharEq = (a: string, b: string): boolean => a === b || looseFold(a) =
 
 /** A wildcard match that both foldings agree on, or unsupported. */
 function foldedMatch(p: Pattern, text: string, whole: boolean, budget: MatchBudget, name: string): boolean {
-  chargePatternWork(text.length, budget);
+  chargeWork(text.length, budget);
   const strict = matchPattern(p, text, 0, whole, strictCharEq, budget);
   if (strict !== matchPattern(p, text, 0, whole, looseCharEq, budget)) unsupported('textComparison');
   return strict;
@@ -1659,6 +1658,7 @@ function matchingIndexes(pairs: { area: Area; crit: Scalar }[], ctx: EvalCtx, na
     const cells = areaCells(pair.area, ctx);
     const next: number[] = [];
     const candidates = hits ?? cells.map((_, i) => i);
+    chargeWork(candidates.length);
     for (const i of candidates) {
       const cell = cells[i]!;
       // The Microsoft AVERAGEIFS documentation reads an empty criteria cell
@@ -1674,8 +1674,8 @@ function matchingIndexes(pairs: { area: Area; crit: Scalar }[], ctx: EvalCtx, na
 /** Sum and count of the numeric target cells at `hits`. A matched error is
  *  the result; matched empty cells are ignored, and so are matched text and
  *  logical cells for SUMIF (Microsoft SUMIF documentation). The averaging
- *  functions ignore matched text; a matched logical there is unsupported. */
-function targetNumbers(target: Area, hits: number[], ctx: EvalCtx, average: string | null): { total: number; count: number } {
+ *  functions ignore matched text. */
+function targetNumbers(target: Area, hits: number[], ctx: EvalCtx, name: string): { total: number; count: number } {
   const cells = areaCells(target, ctx);
   let total = 0;
   let count = 0;
@@ -1683,9 +1683,9 @@ function targetNumbers(target: Area, hits: number[], ctx: EvalCtx, average: stri
     const v = cells[i];
     if (v instanceof FormulaErrorValue) fail(v.code);
     if (typeof v === 'number') { total += v; count++; }
-    // Matched text is ignored (observed for AVERAGEIF); a matched logical in
-    // an average range is not established.
-    else if (average !== null && typeof v === 'boolean') unsupported('argument', average);
+    // Excel observations disagree with §18.17.7.308 for SUMIFS logicals.
+    // Logical targets in average ranges are likewise unsettled.
+    else if (name !== 'SUMIF' && typeof v === 'boolean') unsupported('argument', name);
   }
   return { total: numericResult(total), count };
 }
@@ -1720,7 +1720,7 @@ function findText(needle: string, hay: string, startArg: number, insensitive: bo
   const pattern = parsePattern(needle);
   if (!/[~*?]/u.test(needle) && /^[\x20-\x7e]*$/u.test(needle) && /^[\x20-\x7e]*$/u.test(hay)) {
     // ASCII literal: case-insensitive equality is ASCII case folding.
-    chargePatternWork(hay.length);
+    chargeWork(hay.length);
     const idx = hay.toLowerCase().indexOf(needle.toLowerCase(), start - 1);
     return idx < 0 ? fail('#VALUE!') : idx + 1;
   }
@@ -2022,7 +2022,7 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     const pairs = criteriaPairs(args.slice(0, 2), 0, ctx, name);
     const { first, hits } = matchingIndexes(pairs, ctx, name);
     const target = args.length > 2 ? resized(areaArg(args, 2, ctx, name), first) : first;
-    return targetNumbers(target, hits, ctx, null).total;
+    return targetNumbers(target, hits, ctx, name).total;
   })],
   ['AVERAGEIF', fn(2, 3, (args, ctx, name) => {
     const pairs = criteriaPairs(args.slice(0, 2), 0, ctx, name);
@@ -2037,7 +2037,7 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     const target = areaArg(args, 0, ctx, name);
     const pairs = criteriaPairs(args, 1, ctx, name);
     if (!sameShape(target, pairs[0]!.area)) fail('#VALUE!');
-    return targetNumbers(target, matchingIndexes(pairs, ctx, name).hits, ctx, null).total;
+    return targetNumbers(target, matchingIndexes(pairs, ctx, name).hits, ctx, name).total;
   })],
   ['AVERAGEIFS', fn(3, 255, (args, ctx, name) => {
     if (args.length % 2 !== 1) invalid();

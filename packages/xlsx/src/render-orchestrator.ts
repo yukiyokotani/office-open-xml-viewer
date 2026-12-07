@@ -69,6 +69,7 @@ import {
   getGridGeometryForWorksheet,
   applyAutoRowHeights,
   hasPreparedAutoRowHeights,
+  rowHeightsForAutoFit,
   inheritSheetRenderCache,
   HEADER_W,
   HEADER_H,
@@ -919,7 +920,7 @@ export function worksheetWithAutoRowHeights(
     && getWorksheetPolicy(cached.projection) === getWorksheetPolicy(source)) return cached.projection;
   const projection: Worksheet = {
     ...source,
-    rowHeights: { ...source.rowHeights },
+    rowHeights: rowHeightsForAutoFit(source),
   };
   // This is a fresh row-height projection: preserve view-only column pixel
   // intent before geometry/wrapping. Render-cache inheritance also runs after

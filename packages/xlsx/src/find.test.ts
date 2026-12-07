@@ -234,7 +234,7 @@ describe('XlsxFindController cursor + highlights', () => {
         row: 1, col: 2, styleIndex: 0, value: { type: 'text', text: 'a'.repeat(32767) },
       }] }],
       conditionalFormats: [{
-        sqref: [{ top: 1, left: 1, bottom: 100, right: 1 }],
+        sqref: [{ top: 1, left: 1, bottom: 400, right: 1 }],
         rules: [{ type: 'expression', formula: 'SEARCH("a",$B$1)', dxfId: 0, priority: 1 }],
       }],
     } as unknown as Worksheet;
@@ -243,8 +243,8 @@ describe('XlsxFindController cursor + highlights', () => {
     );
     const read = displayTexts();
     expect(read(numberCell)).toEqual(['3']);
-    for (let row = 2; row < 100; row++) read({ ...numberCell, row });
-    expect(read({ ...numberCell, row: 100 })).toEqual(['3.00']);
+    for (let row = 2; row < 400; row++) read({ ...numberCell, row });
+    expect(read({ ...numberCell, row: 400 })).toEqual(['3.00']);
     expect(displayTexts()(numberCell)).toEqual(['3']);
   });
 

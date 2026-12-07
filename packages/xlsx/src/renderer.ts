@@ -3596,6 +3596,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
  * model: parsed `row.height` / `rowHeights` continue to mean authored OOXML,
  * while viewer-owned projections may carry the derived display heights. */
 interface AutoRowHeightState {
+  prepared: boolean;
   /** Derived point heights keyed by 1-based row. Used to distinguish an
    * automatic value from a later user resize when column widths change. */
   derived: Map<number, number>;
@@ -3820,20 +3821,23 @@ function cellCanGrowAutomaticRow(
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
  */
-export function applyAutoRowHeights(...args: Parameters<typeof measureAutoRowHeights>): boolean {
-  return new FormulaPass().run(measureAutoRowHeights, ...args);
-}
-
-function measureAutoRowHeights(
+export function applyAutoRowHeights(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
   styles: Styles,
   cjkFallback?: CjkLang,
   regionalFormat = resolveRegionalFormat(),
 ): boolean {
-  if (autoRowHeightState.has(worksheet) || worksheet.isChartSheet) return false;
+  const pass = new FormulaPass();
+  return pass.run(measureAutoRowHeights, pass, ctx, worksheet, styles, cjkFallback, regionalFormat);
+}
+
+function measureAutoRowHeights(pass: FormulaPass, ...args: Parameters<typeof applyAutoRowHeights>): boolean {
+  const [ctx, worksheet, styles, cjkFallback, regionalFormat] = args;
+  if (hasPreparedAutoRowHeights(worksheet) || worksheet.isChartSheet) return false;
+  invalidateAutoRowHeights(worksheet);
   if (worksheet.defaultRowHeightCustom === true) {
-    autoRowHeightState.set(worksheet, { derived: new Map() });
+    autoRowHeightState.set(worksheet, { prepared: !pass.exhausted, derived: new Map() });
     return false;
   }
   // One numFmt index, built at the first formatted cell, for the rest of
@@ -3852,7 +3856,6 @@ function measureAutoRowHeights(
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
   const derived = new Map<number, number>();
-  let changed = false;
   ctx.save();
   try {
     for (const row of worksheet.rows) {
@@ -3958,33 +3961,35 @@ function measureAutoRowHeights(
         const pointHeight = pxToRowHeight(roundedPx);
         worksheet.rowHeights[row.index] = pointHeight;
         derived.set(row.index, pointHeight);
-        changed = true;
       }
     }
   } finally {
     ctx.restore();
   }
-  autoRowHeightState.set(worksheet, { derived });
-  if (changed) GridGeometry.invalidate(worksheet);
-  return changed;
+  // An exhausted measurement still sizes the current display. Track its
+  // derived heights so a fresh pass can remove them before measuring again.
+  autoRowHeightState.set(worksheet, { prepared: !pass.exhausted, derived });
+  if (derived.size) GridGeometry.invalidate(worksheet);
+  return derived.size > 0;
 }
 
 export function hasPreparedAutoRowHeights(worksheet: Worksheet): boolean {
-  return autoRowHeightState.has(worksheet);
+  return autoRowHeightState.get(worksheet)?.prepared === true;
 }
 
 /** @internal Viewer/worker transport of display-derived heights. The returned
  * map is immutable by convention; authored/manual row sizes are deliberately
  * absent so they remain a separate override class. */
 export function derivedAutoRowHeights(worksheet: Worksheet): ReadonlyMap<number, number> {
-  return autoRowHeightState.get(worksheet)?.derived ?? new Map();
+  const state = autoRowHeightState.get(worksheet);
+  return state?.prepared ? state.derived : new Map();
 }
 
 /** @internal Mark a render-local worker projection whose derived row heights
  * were already supplied by its owning viewer. */
 export function markAutoRowHeightsPrepared(worksheet: Worksheet): void {
-  if (!autoRowHeightState.has(worksheet)) {
-    autoRowHeightState.set(worksheet, { derived: new Map() });
+  if (!hasPreparedAutoRowHeights(worksheet)) {
+    autoRowHeightState.set(worksheet, { prepared: true, derived: new Map() });
   }
 }
 
@@ -3997,17 +4002,32 @@ export function invalidateAutoRowHeights(
 ): void {
   const state = autoRowHeightState.get(worksheet);
   if (!state) return;
-  const preserved = new Set(preserveRows);
+  const changed = clearDerivedHeights(worksheet, worksheet.rowHeights, state, new Set(preserveRows));
+  autoRowHeightState.delete(worksheet);
+  if (changed) GridGeometry.invalidate(worksheet);
+}
+
+/** Start a render-local projection with authored heights and view overrides. */
+export function rowHeightsForAutoFit(worksheet: Worksheet): Worksheet['rowHeights'] {
+  const heights = { ...worksheet.rowHeights };
+  const state = autoRowHeightState.get(worksheet);
+  if (state && !state.prepared) clearDerivedHeights(worksheet, heights, state);
+  return heights;
+}
+
+function clearDerivedHeights(
+  worksheet: Worksheet, heights: Worksheet['rowHeights'], state: AutoRowHeightState,
+  preserved?: ReadonlySet<number>,
+): boolean {
   let changed = false;
   for (const [row, derived] of state.derived) {
     if (rowResizeContains(rowResizeRanges(worksheet), row)) continue;
-    if (preserved.has(row)) continue;
-    if (worksheet.rowHeights[row] !== derived) continue;
-    delete worksheet.rowHeights[row];
+    if (preserved?.has(row)) continue;
+    if (heights[row] !== derived) continue;
+    delete heights[row];
     changed = true;
   }
-  autoRowHeightState.delete(worksheet);
-  if (changed) GridGeometry.invalidate(worksheet);
+  return changed;
 }
 
 interface OverflowColumnOverscan {

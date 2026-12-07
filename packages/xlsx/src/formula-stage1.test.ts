@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cfFormulaOutcome, evaluateFormula, FormulaPass, type EvalCtx } from './formula.js';
-import type { Cell, CellValue, DefinedName } from './types.js';
+import { applyAutoRowHeights, derivedAutoRowHeights, hasPreparedAutoRowHeights } from './renderer.js';
+import { worksheetWithAutoRowHeights } from './render-orchestrator.js';
+import type { Cell, CellValue, DefinedName, Styles, Worksheet } from './types.js';
 
 // Stage 1 of #1547: every rule below is fixed by ECMA-376 §18.17, the
 // Microsoft function documentation or [MS-XLSB] 2.5.98.6; inputs whose Excel
@@ -43,13 +45,13 @@ const reasonOf = (formula: string, c = ctx()) => {
 
 describe('formula pass work budget', () => {
   it('bounds wildcard backtracking across cells and nested passes', () => {
-    const cells = ctx({ A1: '*' + 'A'.repeat(255) + 'B', B1: 'a'.repeat(32767) });
+    const cells = ctx({ A1: 'a'.repeat(32767), B1: '*' + 'A'.repeat(255) + 'B' });
     const short = 'SEARCH("a?c","xabc")';
     const pass = new FormulaPass();
     const start = performance.now();
     pass.run(() => {
       for (let row = 1; row <= 64; row++) {
-        expect(reasonOf('SEARCH($A$1,$B$1)', { ...cells, row })).toBe('resource');
+        expect(reasonOf('ISERROR(SEARCH($B$1,$A$1))', { ...cells, row })).toBe('resource');
         if (row === 1) expect(v(short)).toBe(2); // one refusal leaves work for later cells
       }
       expect(new FormulaPass().run(reasonOf, short)).toBe('resource');
@@ -70,6 +72,65 @@ describe('formula pass work budget', () => {
         expect(cfFormulaOutcome(value('SUM($A$1:$A$4096)>0', { ...cells, row }))).toBe('match');
       }
     });
+  });
+
+  it('matches a full-length ASCII literal SEARCH across 100 cells in one pass', () => {
+    const cells = ctx({ A1: 'x' + 'a'.repeat(32766) });
+    new FormulaPass().run(() => {
+      for (let row = 1; row <= 100; row++) {
+        expect(cfFormulaOutcome(value('SEARCH("x",$A$1)=1', { ...cells, row }))).toBe('match');
+      }
+    });
+  });
+
+  it('bounds repeated COUNTIFS range reads across a viewport', () => {
+    const cells = ctx({ Z1: 0 });
+    const pairs = Array(127).fill('$Z$1:$Z$4096,0').join(',');
+    const formula = `COUNTIFS(${pairs})=1`;
+    const pass = new FormulaPass();
+    const start = performance.now();
+    pass.run(() => {
+      for (let row = 1; row <= 128; row++) {
+        const result = value(formula, { ...cells, row });
+        if (pass.exhausted) expect(result).toMatchObject({ kind: 'unsupported', reason: 'resource' });
+        else expect(cfFormulaOutcome(result)).toBe('match');
+        if (row === 1) expect(pass.exhausted).toBe(false);
+      }
+    });
+    expect(pass.exhausted).toBe(true);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it('refits provisional row heights when measurement exhausts the pass', () => {
+    const pairs = Array(127).fill('$Z$1:$Z$4096,0').join(',');
+    const sheet: Worksheet = {
+      name: 'CF', colWidths: {}, rowHeights: {}, defaultColWidth: 8, defaultRowHeight: 15,
+      mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
+      rows: Array.from({ length: 24 }, (_, i) => ({
+        index: i + 1, height: null,
+        cells: [{ row: i + 1, col: 1, styleIndex: 0, value: { type: 'text', text: 'one\ntwo' } }],
+      })),
+      conditionalFormats: [{
+        sqref: [{ top: 1, bottom: 24, left: 1, right: 1 }],
+        rules: [{ type: 'expression', formula: `COUNTIFS(${pairs})=0`, priority: 1, dxfId: null, stopIfTrue: false }],
+      }],
+    };
+    const styles: Styles = { fonts: [], fills: [], borders: [], cellXfs: [], numFmts: [], dxfs: [] };
+    const canvas = {
+      canvas: { width: 1, height: 1 }, save() {}, restore() {},
+      measureText: (text: string) => ({ width: text.length * 7 }),
+    } as unknown as CanvasRenderingContext2D;
+    const pass = new FormulaPass();
+    pass.run(applyAutoRowHeights, canvas, sheet, styles);
+    expect(pass.exhausted).toBe(true);
+    expect(sheet.rowHeights[24]).toBeGreaterThan(sheet.defaultRowHeight);
+    expect(derivedAutoRowHeights(sheet).size).toBe(0);
+    expect(hasPreparedAutoRowHeights(sheet)).toBe(false);
+    const projection = worksheetWithAutoRowHeights(canvas, sheet, styles);
+    expect(projection).not.toBe(sheet);
+    expect(projection.rowHeights[24]).toBeGreaterThan(sheet.defaultRowHeight);
+    expect(hasPreparedAutoRowHeights(projection)).toBe(false);
+    expect(worksheetWithAutoRowHeights(canvas, sheet, styles)).not.toBe(projection);
   });
 
   it('evaluates ordinary wildcard SEARCH and COUNTIF throughout a pass', () => {
@@ -855,6 +916,17 @@ describe('bounds and boundary cases', () => {
 
   it('reads a wildcard criterion with digits as text', () => {
     expect(v('COUNTIF($A$1:$A$2,"*123")', ctx({ A1: 'SKU123', A2: 123 }))).toBe(1);
+  });
+
+  it('refuses matched logical targets in SUMIFS and AVERAGEIFS', () => {
+    const cells = ctx({ A1: true, A2: false, A3: 7, B1: 1, B2: 2, B3: 3 });
+    for (const fn of ['SUMIFS', 'AVERAGEIFS']) {
+      for (const criterion of [1, 2]) {
+        expect(reasonOf(`${fn}(A1:A3,B1:B3,${criterion})`, cells)).toBe('argument');
+      }
+      expect(v(`${fn}(A1:A3,B1:B3,3)`, cells)).toBe(7);
+    }
+    expect(v('SUMIF(B1:B3,1,A1:A3)', cells)).toBe(0);
   });
 
   it('AVERAGEIFS refuses an empty criteria cell whose reading as 0 matters', () => {
