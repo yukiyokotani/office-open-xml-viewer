@@ -1251,8 +1251,9 @@ impl StyleMap {
         // and render ~3pt taller per line than Word. This step also folds in the
         // table style's whole-table rPr (e.g. Calendar 3's gray day-number
         // color) since table styles are indexed in `self.styles`.
+        let mut table_level = RunEffectToggles::default();
         if let Some(tid) = table_style_id {
-            self.apply_style_chain(tid, &mut merged_para, &mut merged_run);
+            table_level = self.apply_style_chain(tid, &mut merged_para, &mut merged_run);
         }
 
         // §17.7.2: the row/band conditional formatting sits one layer above the
@@ -1274,25 +1275,21 @@ impl StyleMap {
         let effective_id = style_id
             .map(str::to_string)
             .or_else(|| self.default_para_style_id.clone());
-        if let Some(id) = effective_id.as_deref() {
-            self.apply_style_chain(id, &mut merged_para, &mut merged_run);
-        }
+        let paragraph_level = effective_id
+            .as_deref()
+            .map(|id| self.apply_style_chain(id, &mut merged_para, &mut merged_run))
+            .unwrap_or_default();
 
         // §17.7.3: the run effects combine across the table level (whole-table
-        // style and its conditional formatting) and the paragraph level by XOR
-        // rather than by the set-wins merge above.
+        // style and its conditional formatting) and the paragraph level as
+        // toggles rather than by the set-wins merge above.
         let defaults = self.defaults_run.effects;
-        let mut table_level = table_style_id
-            .map(|tid| self.style_level_effects(tid))
-            .unwrap_or_default();
         if let Some(r) = cond.and_then(|c| c.run.as_ref()) {
             table_level.apply(&r.effects);
         }
         let mut effects = defaults;
         effects.over_level(&table_level, &defaults);
-        if let Some(id) = effective_id.as_deref() {
-            effects.over_level(&self.style_level_effects(id), &defaults);
-        }
+        effects.over_level(&paragraph_level, &defaults);
         merged_run.effects = effects;
 
         (merged_para, merged_run)
@@ -1322,27 +1319,26 @@ impl StyleMap {
         chain
     }
 
-    /// One style level's run effects (§17.7.3): along the `basedOn` chain the
-    /// value nearest the style wins, with the same layer order as
-    /// [`Self::apply_style_chain`].
-    fn style_level_effects(&self, id: &str) -> RunEffectToggles {
-        let mut effects = RunEffectToggles::default();
-        for def in self.style_chain(id).into_iter().rev() {
-            effects.apply(&def.run.effects);
-            effects.apply(&def.para.run.effects);
-        }
-        effects
-    }
-
     /// Lays a character style's run effects (`style`, resolved along its own
     /// chain) over the paragraph's (`fmt`) as the next §17.7.3 level.
     pub(crate) fn apply_character_style_effects(&self, fmt: &mut RunEffectToggles, style: &RunEffectToggles) {
         fmt.over_level(style, &self.defaults_run.effects);
     }
 
-    fn apply_style_chain(&self, id: &str, merged_para: &mut ParaFmt, merged_run: &mut RunFmt) {
+    /// Folds the style `id` and its `basedOn` ancestors into the merged
+    /// formatting and returns that one level's run effects (§17.7.3), merged
+    /// along the chain only, for the caller to combine across levels.
+    fn apply_style_chain(
+        &self,
+        id: &str,
+        merged_para: &mut ParaFmt,
+        merged_run: &mut RunFmt,
+    ) -> RunEffectToggles {
+        let mut level_effects = RunEffectToggles::default();
         // From the base-most entry to the requested style.
         for def in self.style_chain(id).into_iter().rev() {
+            level_effects.apply(&def.run.effects);
+            level_effects.apply(&def.para.run.effects);
             apply_para(merged_para, &def.para);
             apply_run(merged_run, &def.run);
             // pPr/rPr (paragraph mark run properties) also apply to runs
@@ -1356,6 +1352,7 @@ impl StyleMap {
                     .apply(&def.para.run.background_surface);
             }
         }
+        level_effects
     }
 
     /// ECMA-376 §17.9.23 (`<w:lvl><w:pStyle>`) — resolve each style's

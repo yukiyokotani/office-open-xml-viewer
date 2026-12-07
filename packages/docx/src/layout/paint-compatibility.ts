@@ -179,7 +179,7 @@ export const WORD_RUN_TEXT_EFFECTS = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows and macOS',
   },
-  description: 'ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow, §17.3.2.13 emboss and §17.3.2.18 imprint name an appearance only (a one pixel outline of each glyph; a shadow beneath the text; text raised off or pressed into the page). Their geometry is taken from the glyph operations of the Windows and Mac Word PDF exports of public specimen docx-037 section E (black 9 pt text): outline strokes each glyph, never filled, with round joins, 0.14 pt wide on Windows (0.24 pt, one 1/300 in unit, on Mac); shadow paints a 0.753 grey (C0C0C0) copy 0.36 pt right and down (Mac 0.48 pt) and then the glyph in the run colour; emboss paints a 0.6 grey (999999) copy at the glyph origin, a run-colour copy two 0.96 pt steps up and left and then the glyph one step up and left; imprint paints a run-colour copy two 0.96 pt steps down and right, the grey copy at the origin and then the glyph one step down and right. Advances are unchanged. Windows is followed where the two differ. Library reading of a single observation: the lengths are kept proportional to the run em (one size measured), the grey copies are the run colour carried that share of the way towards white (Word greys for black text; coloured text unmeasured), the outline never paints thinner than one device pixel (the specification text), and the specification-forbidden combinations resolve as emboss or imprint alone, emboss winning over imprint (unmeasured).',
+  description: 'ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow, §17.3.2.13 emboss and §17.3.2.18 imprint name an appearance only (a one pixel outline of each glyph; a shadow beneath the text; text raised off or pressed into the page). Their geometry is taken from the glyph operations of the Windows and Mac Word PDF exports of public specimen docx-037 section E (black 9 pt text): outline strokes each glyph, never filled, with round joins, 0.14 pt wide on Windows (0.24 pt, one 1/300 in unit, on Mac); shadow paints a 0.753 grey (C0C0C0) copy 0.36 pt right and down (Mac 0.48 pt) and then the glyph in the run colour; emboss paints a 0.6 grey (999999) copy at the glyph origin, a run-colour copy two 0.96 pt steps up and left and then the glyph one step up and left; imprint paints a run-colour copy two 0.96 pt steps down and right, the grey copy at the origin and then the glyph one step down and right. Glyph advances are unchanged; a run boundary where only the effects change delimits shaping as any other paint difference does (text-sequence formattingKey). Windows is followed where the two differ. Library reading of a single observation: the lengths are kept proportional to the run em (one size measured), the grey copies are the run colour carried that share of the way towards white (Word greys for black text; coloured text unmeasured), the outline never paints thinner than one device pixel (the specification text), and the specification-forbidden combinations resolve as emboss or imprint alone, emboss winning over imprint (unmeasured).',
 });
 
 export const WORD_RUN_SHADOW_RIGHT = defineCompatibilityRule({
@@ -219,12 +219,4 @@ export function wordRunTextEffects(
       tint: SHADOW_TINT,
     } } : {}),
   };
-}
-
-/** How far below its glyph a run's {@link WORD_RUN_TEXT_EFFECTS} paint: the
- * shadow and imprint copies, and half an outline stroke. */
-export function wordRunTextEffectsDropPt(effects: RetainedTextEffects | undefined): number {
-  if (!effects) return 0;
-  if (effects.relief) return effects.relief.kind === 'imprint' ? 2 * effects.relief.stepPt : 0;
-  return Math.max((effects.outlineWidthPt ?? 0) / 2, effects.shadow?.offset.yPt ?? 0);
 }
