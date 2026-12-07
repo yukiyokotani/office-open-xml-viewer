@@ -788,6 +788,9 @@ function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorVa
       for (let i = 0; i < (isIf ? 1 : args.length); i += 2) {
         // An array condition selects element-wise (an array result whose
         // shape this flat value model does not keep).
+        // A computed condition over a range (A1:A2>0) is an array too, even
+        // though the comparison collapses it to one value here.
+        if (containsRange(args[i])) throw new FormulaFailure('unsupported');
         const test = singleCellValue(evaluate(args[i], ctx));
         if (test instanceof FormulaErrorValue) return test;
         if (toBool(test)) return referenceShape(args[i + 1], ctx);

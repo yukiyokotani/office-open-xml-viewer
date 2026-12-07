@@ -334,6 +334,9 @@ it.each([
   'ROWS(IFNA(NA(),Block))',
   'COLUMNS(_xlfn.IFNA(Block,NA()))',
   'ROWS(IF(A5:A6,A1,A2))',
+  'ROWS(IF($A$1:$A$2>0,1,0))',
+  'ROWS(IF($A$1:$A$2+0,1,0))',
+  'COLUMNS(IF($A$1:$B$1>0,1,0))',
   'ROWS(IFNA(1/0,Block))',
 ])('%s needs array shapes and is unsupported', (formula) => {
   expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'unsupported' });
