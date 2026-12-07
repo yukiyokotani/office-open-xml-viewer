@@ -256,6 +256,8 @@ describe('comparison', () => {
   it('compares text case-insensitively', () => {
     expect(v('"abc"="ABC"')).toBe(true);
     expect(v('"Ä"="ä"')).toBe(true);
+    expect(v('"𐐀A"="𐐨a"')).toBe(true);
+    expect(v('"K"="k"')).toBe(true);
     expect(v('"a"<"B"')).toBe(true);
     expect(v('"1"<"a"')).toBe(true);
     expect(v('"ab">"a"')).toBe(true);
@@ -269,8 +271,20 @@ describe('comparison', () => {
     expect(v('"a-b"="ab-c"')).toBe(false);
   });
 
+  it('compares a long absolute-reference operand across 2,000 CF cells', () => {
+    const c = ctx({ A1: 'é'.repeat(32_767) });
+    let matches = 0;
+    const start = performance.now();
+    for (let row = 1; row <= 2000; row++) {
+      if (v('=$A$1<>"x"', { ...c, row }) === true) matches++;
+    }
+    const elapsed = performance.now() - start;
+    expect(matches).toBe(2000);
+    expect(elapsed).toBeLessThan(500);
+  });
+
   it('refuses text whose equality or order depends on undocumented folding', () => {
-    for (const f of ['"Ａ"="A"', '"ｱ"="ア"', '"あ"="ア"', '"é"="e"', '"a-b"="ab"', '"ß"="ss"']) {
+    for (const f of ['"Ａ"="A"', '"ｱ"="ア"', '"あ"="ア"', '"é"="e"', '"a-b"="ab"', '"ß"="ss"', '"ßA"="ßa"']) {
       expect(reasonOf(f), f).toBe('textComparison');
     }
     for (const f of ['"a b"<"ab"', '"a-b"<"ab"', '"é"<"f"', '"あ"<"い"']) {
@@ -692,13 +706,13 @@ describe('review round 3 boundaries', () => {
     expect(reasonOf('Oversized=1', ctx({}, { definedNames: names }))).toBe('resource');
   });
 
-  it('bounds repeated criteria scans of long text', () => {
+  it('keeps legacy criteria results for long text within the range limit', () => {
     const cells: Record<string, Raw> = {};
     for (let r = 1; r <= 64; r++) cells[`A${r}`] = 'x'.repeat(32_767);
     const c = ctx(cells);
     for (const criteria of ['<>1', '>' + 'x'.repeat(32_766)]) {
       const withCriterion = ctx({ ...cells, B1: criteria });
-      expect(reasonOf('COUNTIF(A1:A64,B1)', withCriterion)).toBe('resource');
+      expect(v('COUNTIF(A1:A64,B1)', withCriterion)).toBe(64);
     }
     expect(v('COUNTIF(A1,"x")', c)).toBe(0);
     expect(v(`COUNTIF(B1:B4096,"${'x'.repeat(300)}")`, c)).toBe(0);
@@ -808,8 +822,10 @@ describe('compatibility with the c22169a68 evaluator', () => {
     A1: 'Apple', A2: 'APPLE', A3: '*', A4: '~?', A5: 2, A6: '2', A7: true,
     A8: null, A9: '', A10: { error: '#N/A' }, A11: 'Ä', A12: '02', A13: '?',
     B1: 10, B2: '5', B3: 2, B4: true, B5: { error: '#REF!' }, B6: 12,
-    B8: 0, B9: 8, B10: 11,
+    B8: 0, B9: 8, B10: 11, C2: '',
   });
+  const longRange = ctx(Object.fromEntries(Array.from({ length: 4096 }, (_, i) =>
+    [`A${i + 1}`, i === 0 ? 'x' : 'Z'.repeat(300)])));
 
   it.each([
     ['SEARCH("p","aPple")', 2],
@@ -849,6 +865,9 @@ describe('compatibility with the c22169a68 evaluator', () => {
     ['COUNTIF(A1:A13,"=")', 2],
     ['COUNTIF(A1:A13,"<>")', 11],
     ['COUNTIF(A1:A13,A8)', 1],
+    ['COUNTIF($A$1:$A$4096,"x")=1', true, longRange],
+    ['COUNTIF($C$1:$C$2,IFERROR($D$1,"x"))=2', true],
+    ['COUNTIF($C$1:$C$2,IFERROR(#N/A,$D$1))', 2],
     ['COUNTIF(A1:A13,A8:A9)', 0],
     ['COUNTIF(A1:A13,"#N/A")', 1],
     ['COUNTIF(A1:A13,"#n/a")', 0],
@@ -880,8 +899,8 @@ describe('compatibility with the c22169a68 evaluator', () => {
     ['IFS(FALSE,B1:B6,TRUE,9)', 'error'],
     ['IFS(TRUE,#N/A,FALSE,A1:A5000)', 'unsupported'],
     ['COUNTIF(IFERROR(A1:A2,8),"apple")', 1],
-  ] as const)('%s', (formula, expected) => {
-    const result = evaluateFormula(formula, cells);
+  ] as const)('%s', (formula, expected, context = cells) => {
+    const result = evaluateFormula(formula, context);
     expect(result.kind === 'value' ? result.value : result.kind).toBe(expected);
   });
 });

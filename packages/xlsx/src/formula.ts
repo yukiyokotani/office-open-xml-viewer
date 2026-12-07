@@ -940,30 +940,61 @@ const HIRAGANA = /[\u3041-\u3096]/gu;
 
 /** The loosest folding Excel's comparisons might apply: compatibility
  *  (width) normalisation, case and kana type. */
+const looseFolds = new Map<string, string>();
+let looseFoldUnits = 0;
+
 function looseFold(s: string): string {
+  const cached = looseFolds.get(s);
+  if (cached !== undefined) return cached;
   // Also drop diacritics, hyphens and apostrophes and expand ß/æ/œ, which
   // linguistic comparisons may ignore or expand. Looser folding only turns
   // a claimed answer into `unsupported`, never into a different answer.
-  return s.normalize('NFKD').replace(/[\p{M}'\-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
+  const folded = s.normalize('NFKD').replace(/[\p{M}'\-]/gu, '').toLowerCase().replace(/ς/gu, 'σ')
     .replace(/ß/gu, 'ss').replace(/æ/gu, 'ae').replace(/œ/gu, 'oe')
     .replace(HIRAGANA, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+  // A single reference can supply the same operand to thousands of CF cells.
+  // Bound both the keys and the expanded normalization results in UTF-16 units.
+  const units = 1 + s.length + folded.length;
+  if (units <= MAX_CACHED_UNITS) {
+    if (looseFoldUnits + units > MAX_CACHED_UNITS || looseFolds.size >= 256) {
+      looseFolds.clear();
+      looseFoldUnits = 0;
+    }
+    looseFolds.set(s, folded);
+    looseFoldUnits += units;
+  }
+  return folded;
+}
+
+function asciiLowerCode(code: number): number {
+  return code >= 65 && code <= 90 ? code + 32 : code;
+}
+
+function asciiOrder(a: string, b: string): number {
+  const end = Math.min(a.length, b.length);
+  for (let i = 0; i < end; i++) {
+    const diff = asciiLowerCode(a.charCodeAt(i)) - asciiLowerCode(b.charCodeAt(i));
+    if (diff !== 0) return diff;
+  }
+  return a.length - b.length;
 }
 
 function equalUnderCaseFold(a: string, b: string): boolean {
   if (a === b) return true;
-  const ca = Array.from(a);
-  const cb = Array.from(b);
-  if (ca.length === cb.length) {
-    let equal = true;
-    for (let i = 0; i < ca.length && equal; i++) {
-      const fa = caseFold(ca[i]!);
-      const fb = caseFold(cb[i]!);
-      if (fa === null || fb === null) { equal = false; break; }
-      if (fa !== fb) equal = false;
+  // Every accepted mapping preserves the original character's UTF-16 length.
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length;) {
+    const ac = a.codePointAt(i)!;
+    const bc = b.codePointAt(i)!;
+    if (ac < 128 && bc < 128) {
+      if (asciiLowerCode(ac) !== asciiLowerCode(bc)) return false;
+    } else {
+      const fa = caseFold(String.fromCodePoint(ac));
+      if (fa === null || fa !== caseFold(String.fromCodePoint(bc))) return false;
     }
-    if (equal) return true;
+    i += ac > 0xffff ? 2 : 1;
   }
-  return false;
+  return true;
 }
 
 /** Case-insensitive text equality (Excel's `=` ignores case). Determined
@@ -972,6 +1003,7 @@ function equalUnderCaseFold(a: string, b: string): boolean {
 function textEquals(a: string, b: string): boolean {
   chargeWork(a.length + b.length);
   if (equalUnderCaseFold(a, b)) return true;
+  if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return false;
   if (looseFold(a) === looseFold(b)) return unsupported('textComparison');
   return false;
 }
@@ -983,11 +1015,10 @@ const COLLATION_SAFE = /^[A-Za-z0-9]*$/u;
  *  spaces and other scripts is not documented. */
 function textOrder(a: string, b: string): number {
   chargeWork(a.length + b.length);
+  if (a === b) return 0;
+  if (COLLATION_SAFE.test(a) && COLLATION_SAFE.test(b)) return asciiOrder(a, b);
   if (equalUnderCaseFold(a, b)) return 0;
-  if (!COLLATION_SAFE.test(a) || !COLLATION_SAFE.test(b)) return unsupported('textComparison');
-  const fa = asciiFold(a);
-  const fb = asciiFold(b);
-  return fa < fb ? -1 : fa > fb ? 1 : 0;
+  return unsupported('textComparison');
 }
 
 /** 15-significant-digit form used to detect results that depend on Excel's
@@ -1506,13 +1537,13 @@ function makeCriteriaPredicate(raw: Scalar): (v: Scalar) => boolean {
       return v === raw;
     };
   }
-  chargeWork(raw.length);
   const m = raw.match(/^(<=|>=|<>|<|>|=)(.*)$/);
   const op = m ? m[1] : '=';
   const rhsStr = m ? m[2] : raw;
   const rhsNum = rhsStr.trim() === '' ? NaN : parseFloat(rhsStr);
   const rhsIsNum = !isNaN(rhsNum) && /^-?\d+(\.\d+)?$/.test(rhsStr.trim());
-  const foldedText = asciiFold(rhsStr);
+  // areaCells charges each range cell. Legacy criteria admit the full range
+  // regardless of text lengths, including when every comparison scans to the end.
   return (v) => {
     if (rhsIsNum && typeof v === 'number') {
       switch (op) {
@@ -1529,13 +1560,11 @@ function makeCriteriaPredicate(raw: Scalar): (v: Scalar) => boolean {
     // library policy; their wiring tests are not separate Excel authority.
     // Non-ASCII case folding and relational collation remain unresolved.
     if (typeof v === 'string' && (op === '=' || op === '<>')) {
-      chargeWork(v.length);
-      const equal = asciiFold(v) === foldedText;
+      const equal = v.length === rhsStr.length && (v === rhsStr || asciiOrder(v, rhsStr) === 0);
       return op === '=' ? equal : !equal;
     }
     const sv = v == null ? '' : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE')
       : v instanceof FormulaErrorValue ? v.code : String(v);
-    chargeWork(Math.min(sv.length, rhsStr.length));
     switch (op) {
       case '<>': return sv !== rhsStr;
       case '<':  return sv <  rhsStr;
@@ -1615,9 +1644,13 @@ const FUNCTIONS: ReadonlyMap<string, FunctionDef> = new Map<string, FunctionDef>
     // SUM(IFERROR(A1,0),3) is 3 for an empty A1).
     const input = evaluate(args[0], ctx, preserveReference);
     const v = preserveReference ? legacyScalar(input, ctx) : scalarOrError(input, ctx);
-    if (!(v instanceof FormulaErrorValue)) return v;
+    if (!(v instanceof FormulaErrorValue)) return preserveReference ? v ?? '' : v;
     const fallback = evaluate(args[1], ctx, preserveReference);
-    return preserveReference ? fallback : scalarOrError(fallback, ctx);
+    if (!preserveReference) return scalarOrError(fallback, ctx);
+    // The legacy evaluator passed ranges through but converted a blank scalar
+    // from either IFERROR branch to empty text.
+    if (isArea(fallback) && !fallback.range) return legacyScalar(fallback, ctx) ?? '';
+    return fallback ?? '';
   })],
   ['IFNA', fn(2, 2, (args, ctx) => {
     // Microsoft IFNA documentation: as IFERROR, for #N/A only.
