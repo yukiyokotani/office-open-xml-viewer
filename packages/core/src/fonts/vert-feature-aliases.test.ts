@@ -33,7 +33,16 @@ class FakeFontFace {
   }
 }
 
-class FakeFontSet extends Set<FakeFontFace> {}
+class FakeFontSet extends Set<FakeFontFace> {
+  reads = 0;
+  override [Symbol.iterator]() {
+    this.reads += 1;
+    return super[Symbol.iterator]();
+  }
+}
+
+/** End the synchronous unit of work: the next probe reads the set again. */
+const nextUnit = () => Promise.resolve();
 
 const asSet = (set: FakeFontSet) => set as unknown as FontFaceSet;
 const asFace = (face: FakeFontFace) => face as unknown as FontFace;
@@ -128,10 +137,12 @@ describe('vert alias session', () => {
 
     // Another document's face under the authored name does not unselect it.
     embedded(set, 'Shared', { weight: 'bold' });
+    await nextUnit();
     first.refresh();
     expect(first.paintFont('16px Shared')).toBe(firstFont);
 
     second.release();
+    await nextUnit();
     expect(twinsIn(set)).toHaveLength(2);
     first.refresh();
     expect(first.paintFont('16px Shared')).toBe(firstFont);
@@ -150,19 +161,24 @@ describe('vert alias session', () => {
 
     // A loaded page face under the private name reports no event.
     const intruder = embedded(set, on.family, { weight: 'bold' });
+    await nextUnit();
     expect(session.probeFonts('16px Doc')).toBeNull();
     // Paint reads the set when the session is bound to its surface.
     const surface = {};
     bindVertAliasSession(surface, session)();
     expect(session.paintFont('16px Doc')).toBe('16px Doc');
     set.delete(intruder);
+    await nextUnit();
     expect(session.probeFonts('16px Doc')).not.toBeNull();
 
     // A twin that left the set, or was renamed, is noticed the same way.
     set.delete(on);
+    await nextUnit();
     expect(session.probeFonts('16px Doc')).toBeNull();
     set.add(on);
+    await nextUnit();
     on.family = 'Renamed';
+    await nextUnit();
     expect(session.probeFonts('16px Doc')).toBeNull();
   });
 
@@ -178,20 +194,47 @@ describe('vert alias session', () => {
     // A loaded face reports no event when it is added; any one is seen (a
     // family ahead of this one in a shorthand may now paint the text).
     const unrelated = embedded(set, 'Other');
+    await nextUnit();
     expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
     results.set('probe', true);
     // A loaded face under the authored name reports no event; it is seen.
     const foreign = embedded(set, 'doc', { weight: 'bold' });
+    await nextUnit();
     expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
     results.set('probe', false);
     foreign.weight = '900';
+    await nextUnit();
     expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
     results.set('probe', false);
     set.delete(foreign);
+    await nextUnit();
     expect(session.probeFonts('16px Doc')!.results.size).toBe(0);
     set.delete(unrelated);
+    await nextUnit();
     session.release();
     expect(results.size).toBe(0);
+  });
+
+  it('reads the set once per synchronous unit of work, however many glyphs are probed', async () => {
+    const set = new FakeFontSet();
+    const session = createVertAliasSession(asSet(set));
+    const doc = embedded(set, 'Doc');
+    session.add(asFace(doc), font(true), {});
+    await session.ready([asFace(doc)]);
+    for (let face = 0; face < 512; face += 1) embedded(set, `Unrelated ${face}`);
+    await nextUnit();
+    set.reads = 0;
+    for (let glyph = 0; glyph < 4000; glyph += 1) {
+      expect(session.probeFonts('16px Doc')).not.toBeNull();
+      session.paintFont('16px Doc');
+    }
+    expect(set.reads).toBe(1);
+    // The next unit reads again, and so does a paint that binds the session.
+    await nextUnit();
+    session.probeFonts('16px Doc');
+    expect(set.reads).toBe(2);
+    bindVertAliasSession({}, session)();
+    expect(set.reads).toBe(3);
   });
 
   it('does not use a family whose twin failed to load', async () => {
@@ -230,6 +273,7 @@ describe('vert alias session', () => {
     expect(session.paintFont('16px Doc')).toBe('16px Doc');
     // A registration that completes after release adds nothing.
     const late = embedded(set, 'Late');
+    await nextUnit();
     session.add(asFace(late), font(true), {});
     await session.ready([asFace(late)]);
     expect(twinsIn(set)).toHaveLength(0);

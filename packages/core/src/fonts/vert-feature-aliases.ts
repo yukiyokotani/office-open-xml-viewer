@@ -53,9 +53,11 @@
  * - **Stable for retained paint.** Paint selects the `on` twins of its own
  *   session, so faces that another document or the page adds under the
  *   authored name later do not change text that is already laid out.
- * - **Private names are checked.** Before every probe and every page paint
- *   the session reads the FontFaceSet; a twin family that holds anything but
- *   its own loaded faces is not used.
+ * - **Private names are checked.** Once per synchronous unit of probing and
+ *   before every page paint the session reads the FontFaceSet; a twin family
+ *   that holds anything but its own loaded faces is not used. A page that
+ *   registers faces under these names or under the embedded family name on
+ *   purpose is outside what this defends against (see `read` below).
  * - **Advance.** A vertical cell takes the advance measured under the same
  *   `vert` state as paint (`measureVerticalVertGlyph`). The element route
  *   reports the alternate's advance there (Chromium 156 with the probe face:
@@ -219,7 +221,8 @@ export interface VertAliasSession {
   probeFonts(font: string): VertAliasProbe | null;
   /** `font` with each family that has usable twins led by its `on` twins. */
   paintFont(font: string): string;
-  /** Re-read the FontFaceSet (before a paint; a probe does so itself). */
+  /** Re-read the FontFaceSet now (before a paint). A probe reads it once per
+   * synchronous unit of work. */
   refresh(): void;
   /** Delete this session's faces. The session then selects nothing. */
   release(): void;
@@ -244,6 +247,8 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
   const keys = new Map<string, string>();
   const results = new Map<string, boolean>();
   let signature = '';
+  /** The set was read in the current synchronous unit of work. */
+  let fresh = false;
   let released = false;
 
   const familyKey = (family: string): string => {
@@ -263,6 +268,7 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
       try { set.delete(face); } catch { /* a set without delete() */ }
     }
     family.intact = false;
+    fresh = false;
   };
 
   /** Read the set once: a private family is usable while it holds exactly
@@ -298,6 +304,29 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
         && present.get(family) === family.faces.length
         && family.faces.every((face) => face.status === 'loaded');
     }
+  };
+
+  /**
+   * {@link scan}, at most once per synchronous unit of work. No page code
+   * runs inside one (a layout slice, a page paint), so the set cannot change
+   * there, and a probe answered from `results` reads no face at all: one
+   * scan serves every glyph of the unit. The next unit reads the set again.
+   * (Measured before this, Firefox 157: 4,000 cached probes against a set of
+   * 512 unrelated faces took 1.0-1.3 s; they now share one scan.)
+   *
+   * What the check covers: a page face that happens to sit under a private
+   * name, and a twin that left the set. A page that registers faces under
+   * this document's embedded family name or under the private names on
+   * purpose is misconfigured, and is outside what the library defends
+   * against: such a face can make the pixel proof accept a twin for text the
+   * page's face would paint, or make a retained page repaint without its
+   * twins.
+   */
+  const read = (): void => {
+    if (fresh) return;
+    scan();
+    fresh = true;
+    queueMicrotask(() => { fresh = false; });
   };
 
   const led = (font: string, lead: 'quotedOff' | 'quotedOn'): string => {
@@ -344,6 +373,7 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
           owners.set(twin, family);
           family.faces.push(twin);
         }
+        fresh = false;
         seen.set(original, twins);
       } catch {
         drop(family, twins);
@@ -362,11 +392,14 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
       for (const family of new Set(owners.values())) {
         if (family.faces.some((face) => face.status !== 'loaded')) drop(family, [...family.faces]);
       }
-      if (!released) scan();
+      if (!released) {
+        fresh = false;
+        read();
+      }
     },
     probeFonts(font) {
       if (released || owners.size === 0) return null;
-      scan();
+      read();
       const on = led(font, 'quotedOn');
       if (on === font) return null;
       if (results.size >= RESULT_LIMIT) results.clear();
@@ -376,7 +409,9 @@ export function createVertAliasSession(set: FontFaceSet): VertAliasSession {
       return released || owners.size === 0 ? font : led(font, 'quotedOn');
     },
     refresh() {
-      if (!released && owners.size > 0) scan();
+      if (released || owners.size === 0) return;
+      fresh = false;
+      read();
     },
     release() {
       if (released) return;

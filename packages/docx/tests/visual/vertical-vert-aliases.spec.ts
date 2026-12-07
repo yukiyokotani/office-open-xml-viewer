@@ -29,9 +29,11 @@ function embeddedDocx(options: {
   readonly text: string;
   readonly vertical: boolean;
   readonly slot?: 'embedRegular' | 'embedBold';
+  readonly family?: string;
 }): Uint8Array {
   const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
-  const run = '<w:r><w:rPr><w:rFonts w:ascii="Vert Embedded" w:hAnsi="Vert Embedded" w:eastAsia="Vert Embedded"/>'
+  const family = options.family ?? 'Vert Embedded';
+  const run = `<w:r><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:eastAsia="${family}"/>`
     + `<w:sz w:val="72"/></w:rPr><w:t>${options.text}</w:t></w:r>`;
   return storeZip(new Map([
     ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -47,7 +49,7 @@ function embeddedDocx(options: {
     ['word/_rels/document.xml.rels', xml(`<Relationships xmlns="${PKG_RELS}">`
       + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>'
       + '</Relationships>')],
-    ['word/fontTable.xml', xml(`<w:fonts xmlns:w="${W}" xmlns:r="${R}"><w:font w:name="Vert Embedded">`
+    ['word/fontTable.xml', xml(`<w:fonts xmlns:w="${W}" xmlns:r="${R}"><w:font w:name="${family}">`
       + `<w:${options.slot ?? 'embedRegular'} r:id="rId1" w:fontKey="{00000000-0000-0000-0000-000000000000}"/></w:font></w:fonts>`)],
     ['word/_rels/fontTable.xml.rels', xml(`<Relationships xmlns="${PKG_RELS}">`
       + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/font1.ttf"/>'
@@ -189,13 +191,16 @@ test('no face is registered for a document whose vertical text cannot use one', 
     'no-feature.docx': embeddedDocx({ font: NO_VERT, text: BRACKETS, vertical: true }),
     // No vertical layout.
     'horizontal.docx': embeddedDocx({ font: VERT, text: BRACKETS, vertical: false }),
+    // A vertical section without text; only the embedded family's name, in
+    // the font table and the run properties, holds a bracket.
+    'name-only.docx': embeddedDocx({ font: VERT, text: '', vertical: true, family: 'Actual「Metadata' }),
   });
   await page.goto(PAGE);
   await installHelpers(page);
   const result = await page.evaluate(async () => {
     const t = (window as never as { vertTest: any }).vertTest;
     const counts: Record<string, number> = {};
-    for (const name of ['no-candidate.docx', 'no-feature.docx', 'horizontal.docx']) {
+    for (const name of ['no-candidate.docx', 'no-feature.docx', 'horizontal.docx', 'name-only.docx']) {
       const doc = await t.load(name);
       await t.render(doc);
       counts[name] = t.privateFaces().length;
@@ -203,7 +208,7 @@ test('no face is registered for a document whose vertical text cannot use one', 
     }
     return counts;
   });
-  expect(result).toEqual({ 'no-candidate.docx': 0, 'no-feature.docx': 0, 'horizontal.docx': 0 });
+  expect(result).toEqual({ 'no-candidate.docx': 0, 'no-feature.docx': 0, 'horizontal.docx': 0, 'name-only.docx': 0 });
 });
 
 test('another document under the same authored family leaves a laid-out vertical document unchanged', async ({ page, browserName }) => {
@@ -273,6 +278,9 @@ test('a face that only shares a name is never taken for a vert alternate', async
       return verticalVertGlyphReachable(ctx, cp);
     };
     const report: Record<string, boolean> = {};
+    // The session reads the set once per synchronous unit of work; a page
+    // changes its fonts in a task of its own.
+    const nextUnit = () => Promise.resolve();
 
     // A session forced in every engine, so each one judges the same faces.
     const session = createVertAliasSession(document.fonts);
@@ -288,18 +296,22 @@ test('a face that only shares a name is never taken for a vert alternate', async
     // A loaded page face under the private `on` name reports no event.
     const intruder = await loaded(on.family, wide, { weight: 'bold' });
     document.fonts.add(intruder);
+    await nextUnit();
     report.intruderRegular = reachable('100px Named');
     report.intruderBold = reachable('bold 100px Named');
     document.fonts.delete(intruder);
+    await nextUnit();
     report.afterIntruder = reachable('100px Named');
 
     // A loaded page face under the authored name takes bold text: the twins
     // no longer stand for the face that text uses.
     const foreign = await loaded('Named', wide, { weight: 'bold' });
     document.fonts.add(foreign);
+    await nextUnit();
     report.foreignRegular = reachable('100px Named');
     report.foreignBold = reachable('bold 100px Named');
     document.fonts.delete(foreign);
+    await nextUnit();
     report.afterForeign = reachable('bold 100px Named');
 
     session.release();
