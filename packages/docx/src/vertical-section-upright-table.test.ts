@@ -616,6 +616,8 @@ describe('upright block table of a vertical section', () => {
           if (page.noteEnd !== null) expect(page.noteEnd).toBeLessThanOrEqual(PAGE_W - MARGIN.left - MARGIN.right + 1e-6);
         }
         expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(4);
+        // As without a table to meet: the note starts on its reference page.
+        expect(pages[0]!.noteParagraphs).toBeGreaterThan(0);
       }
     });
 

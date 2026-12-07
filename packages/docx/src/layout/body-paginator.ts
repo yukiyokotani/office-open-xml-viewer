@@ -3037,12 +3037,12 @@ function* paginateBodyPassSteps(
         : planner(undefined, pageRoomPt, (firstUnitsPt) => Math.max(pastStartPt, firstUnitsPt), false);
     } else {
       const past = planner(undefined, pastStartPt, () => pastStartPt, true);
-      const below = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? null
-        : narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
-          (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true));
-      if (!below) {
+      const tried = !(past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan);
+      const below = tried ? narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
+        (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true)) : null;
+      if (!tried) {
         chosen = past;
-      } else if (!below.unsized() && below.planned.onPage > 0 && below.planned.onPage >= past.planned.onPage
+      } else if (below && !below.unsized() && below.planned.onPage > 0 && below.planned.onPage >= past.planned.onPage
         && withinSpan(below.planned.partitions.map((partition) => partition.fragment), narrowedSpan!)) {
         chosen = below;
       } else {
