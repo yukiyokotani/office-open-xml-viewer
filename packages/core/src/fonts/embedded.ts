@@ -26,6 +26,7 @@
  * measures/paints text).
  */
 import { activeFontSet, retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
+import type { VertAliasSession } from './vert-feature-aliases.js';
 import { HARD_MAX_EMBEDDED_FONT_BYTES } from '../worker/resource-policy.generated.js';
 
 /** Shared admission check for work that must inspect an embedded font before
@@ -156,6 +157,12 @@ function contentSignature(family: string, weight: string, style: string, bytes: 
 export async function registerEmbeddedFonts(
   faces: Iterable<EmbeddedFontFace>,
   maxBytes = HARD_MAX_EMBEDDED_FONT_BYTES,
+  options: {
+    /** The session of a document that lays out vertical text where `vert`
+     * needs aliases (vert-feature-aliases.ts): each face is aliased from the
+     * bytes it is registered from, here, so none are kept. */
+    readonly vertAliases?: VertAliasSession;
+  } = {},
 ): Promise<FontFace[]> {
   const set = activeFontSet();
   if (!set || typeof FontFace === 'undefined') return [];
@@ -197,6 +204,7 @@ export async function registerEmbeddedFonts(
         set.add(created);
         return created;
       });
+      options.vertAliases?.add(ff, data, { weight: face.weight, style: face.style });
       held.push(ff);
     } catch {
       // Malformed fontKey / unreadable part: skip this face, keep the document.

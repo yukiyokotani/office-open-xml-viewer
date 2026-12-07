@@ -2,7 +2,7 @@ import type { FootnoteNumberingFeedback } from './note-reference-ownership.js';
 import { attachNoteOverflowPolicy, noteOverflowPolicyOf, attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import type { LayoutServices } from './types.js';
 import type { PaintResourceRegistry } from './types.js';
-import type { KinsokuRules, NumberFormat, TextAdvanceLookup } from '@silurus/ooxml-core';
+import type { KinsokuRules, NumberFormat, TextAdvanceLookup, VertAliasSession } from '@silurus/ooxml-core';
 import type { BodyLayoutKernel } from './body-layout-kernel.js';
 import type { LayoutVariantStore } from './variant-store.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
@@ -87,6 +87,7 @@ const verticalGlyphMeasurementServices = new WeakMap<
 >();
 const layoutVariantStores = new WeakMap<LayoutServices, LayoutVariantStore>();
 const textAdvancePlanners = new WeakMap<LayoutServicesRuntimeOwner, TextAdvanceLookup>();
+const vertAliasSessions = new WeakMap<LayoutServicesRuntimeOwner, VertAliasSession>();
 
 /** One paginateBodySteps execution owns this memo, whether a synchronous or
  * progressive driver consumes it. It never enters LayoutServices or
@@ -371,6 +372,19 @@ export function attachTextAdvancePlanner(
 export function textAdvanceLookupOf(services: LayoutServices): TextAdvanceLookup | undefined {
   const owner = layoutServicesRuntimeOwner(services, false);
   return owner ? textAdvancePlanners.get(owner) : undefined;
+}
+
+/** The document's OpenType `vert` alias session (core
+ * fonts/vert-feature-aliases.ts), for retained paint: a page paint binds it
+ * to its surface so the glyphs layout selected through it are painted. */
+export function attachVertAliasSession(services: LayoutServices, session: VertAliasSession): void {
+  vertAliasSessions.set(layoutServicesRuntimeOwner(services, true)!, session);
+}
+
+/** Absent for a document without a session. */
+export function vertAliasSessionOf(services: LayoutServices): VertAliasSession | undefined {
+  const owner = layoutServicesRuntimeOwner(services, false);
+  return owner ? vertAliasSessions.get(owner) : undefined;
 }
 
 export function attachLayoutVariantStore(

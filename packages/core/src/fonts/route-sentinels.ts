@@ -56,9 +56,17 @@ export const SENTINEL_FAMILIES = SENTINELS.map((sentinel) => sentinel.family);
  * all. */
 export const PROBE_EM = 1024;
 
-/** Minimal TrueType face: .notdef plus one box glyph that every scalar maps to. */
-function sentinelFontBytes(
+/**
+ * Minimal TrueType face: .notdef plus one box glyph that every scalar maps to.
+ *
+ * With `vertAdvance`, a third glyph (the same box, that advance) and a GSUB
+ * table whose only feature, `vert` (DFLT script), substitutes it for the box
+ * glyph: the advance then reports whether a route applied `vert`
+ * (vert-feature-aliases.ts).
+ */
+export function sentinelFontBytes(
   advance: number, ascent: number, descent: number, inkUp: number, inkDown: number, name: string,
+  vertAdvance?: number,
 ): Uint8Array {
   const u16 = (value: number) => [(value >> 8) & 255, value & 255];
   const i16 = (value: number) => u16(value & 0xffff);
@@ -90,6 +98,8 @@ function sentinelFontBytes(
   const groups = [[0x0000, 0xd7ff], [0xe000, 0x10ffff]] as const;
   const cmap13 = [...u16(13), ...u16(0), ...u32(16 + 12 * groups.length), ...u32(0), ...u32(groups.length)];
   for (const [start, end] of groups) cmap13.push(...u32(start), ...u32(end), ...u32(1));
+  const vert = vertAdvance !== undefined;
+  const glyphCount = vert ? 3 : 2;
   const tables: Record<string, number[]> = {
     'OS/2': [
       ...u16(4), ...i16(advance), ...u16(400), ...u16(5), ...u16(0), ...zeros(16),
@@ -99,22 +109,36 @@ function sentinelFontBytes(
       ...u32(1), ...u32(0), ...i16(inkTop), ...i16(inkTop), ...u16(0), ...u16(0x20), ...u16(1),
     ],
     cmap: [...u16(0), ...u16(1), ...u16(3), ...u16(10), ...u32(12), ...cmap13],
-    glyf: glyph,
+    glyf: vert ? [...glyph, ...glyph] : glyph,
     head: [
       ...u32(0x00010000), ...u32(0x00010000), ...u32(0), ...u32(0x5f0f3cf5), ...u16(0x000b),
       ...u16(SENTINEL_UPM), ...zeros(16), ...i16(0), ...i16(-inkDown), ...i16(advance), ...i16(inkTop),
       ...u16(0), ...u16(8), ...i16(2), ...i16(0), ...i16(0),
     ],
     hhea: [
-      ...u32(0x00010000), ...i16(ascent), ...i16(-descent), ...i16(0), ...u16(advance),
-      ...i16(0), ...i16(0), ...i16(advance), ...i16(1), ...i16(0), ...i16(0), ...zeros(8), ...i16(0), ...u16(2),
+      ...u32(0x00010000), ...i16(ascent), ...i16(-descent), ...i16(0), ...u16(Math.max(advance, vertAdvance ?? 0)),
+      ...i16(0), ...i16(0), ...i16(advance), ...i16(1), ...i16(0), ...i16(0), ...zeros(8), ...i16(0), ...u16(glyphCount),
     ],
-    hmtx: [...u16(advance), ...i16(0), ...u16(advance), ...i16(0)],
-    loca: [...u16(0), ...u16(0), ...u16(glyph.length / 2)],
-    maxp: [...u32(0x00010000), ...u16(2), ...u16(4), ...u16(1), ...zeros(4), ...u16(2), ...zeros(16)],
+    hmtx: [...u16(advance), ...i16(0), ...u16(advance), ...i16(0), ...(vert ? [...u16(vertAdvance!), ...i16(0)] : [])],
+    loca: [...u16(0), ...u16(0), ...u16(glyph.length / 2), ...(vert ? u16(glyph.length) : [])],
+    maxp: [...u32(0x00010000), ...u16(glyphCount), ...u16(4), ...u16(1), ...zeros(4), ...u16(2), ...zeros(16)],
     name: [...u16(0), ...u16(4), ...u16(6 + nameRecords.length), ...nameRecords, ...nameStorage],
     post: [...u32(0x00030000), ...zeros(4), ...i16(-100), ...i16(50), ...zeros(20)],
   };
+  if (vert) {
+    tables.GSUB = [
+      // Header: ScriptList at 10, FeatureList at 30, LookupList at 44.
+      ...u16(1), ...u16(0), ...u16(10), ...u16(30), ...u16(44),
+      // ScriptList: DFLT, whose default LangSys lists feature 0.
+      ...u16(1), 0x44, 0x46, 0x4c, 0x54, ...u16(8), ...u16(4), ...u16(0),
+      ...u16(0), ...u16(0xffff), ...u16(1), ...u16(0),
+      // FeatureList: `vert` with lookup 0.
+      ...u16(1), 0x76, 0x65, 0x72, 0x74, ...u16(8), ...u16(0), ...u16(1), ...u16(0),
+      // LookupList: one single substitution (format 1, delta +1) of glyph 1.
+      ...u16(1), ...u16(4), ...u16(1), ...u16(0), ...u16(1), ...u16(8),
+      ...u16(1), ...u16(6), ...i16(1), ...u16(1), ...u16(1), ...u16(1),
+    ];
+  }
   const tags = Object.keys(tables).sort();
   let selector = 0;
   while ((1 << (selector + 1)) <= tags.length) selector += 1;

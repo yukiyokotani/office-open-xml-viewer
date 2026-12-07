@@ -6,12 +6,14 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
   probeFontFamilyPresence,
   releaseFontFaces,
+  type VertAliasSession,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -497,6 +499,9 @@ export class DocxDocument {
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
   /** Native route sentinels (native-route-line-metrics.ts), main mode. */
   private _nativeRouteFaces: FontFace[] = [];
+  /** `vert` alias session (core vert-feature-aliases.ts): main mode, where
+   * vertical text of embedded faces needs aliases. Released by destroy(). */
+  private _vertFeatureAliases: VertAliasSession | null = null;
   private _nativeRouteFacesReleased = false;
   /** This document's font-source session (`LoadOptions.fonts`) in
    *  `document.fonts` (main mode only — in worker mode the worker owns its own
@@ -748,14 +753,30 @@ export class DocxDocument {
         : null;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
+          // (vert-feature-alias-load.ts).
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
@@ -822,6 +843,7 @@ export class DocxDocument {
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           servedFaceLines,
           nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
             ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
@@ -1616,6 +1638,8 @@ export class DocxDocument {
     // (main mode). Refcounted in core: a font also used by another open document
     // stays until that one is destroyed too. Without this, every opened document
     // left its FontFace objects in `document.fonts` forever (SPA memory leak).
+    this._vertFeatureAliases?.release();
+    this._vertFeatureAliases = null;
     if (this._embeddedFontFaces.length > 0) {
       unregisterEmbeddedFonts(this._embeddedFontFaces);
       this._embeddedFontFaces = [];

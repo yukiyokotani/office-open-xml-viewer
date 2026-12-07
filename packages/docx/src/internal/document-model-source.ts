@@ -36,6 +36,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
   load: AdmittedModelSourceLoad,
@@ -53,7 +54,7 @@ function modelSourceFields(
 
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
-  '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_nativeRouteFaces' |
+  '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_nativeRouteFaces' | '_vertFeatureAliases' | '_nativeRouteFacesReleased' |
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
@@ -228,14 +229,30 @@ export async function loadDocxModelSource(
       let embeddedRoutes: Awaited<ReturnType<typeof loadEmbeddedFonts>>['routes'] | undefined;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
+          // (vert-feature-alias-load.ts).
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
@@ -289,6 +306,7 @@ export async function loadDocxModelSource(
         doc._nativeRouteFaces.push(...nativeRoutes.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           nativeRouteMetrics: nativeRoutes.nativeRouteMetrics,
         });
         const services = runtime.services;

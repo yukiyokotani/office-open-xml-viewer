@@ -190,6 +190,12 @@ export {
 // Release faces a loader retained (route sentinels, font sources) once their
 // document closes.
 export { releaseFaces as releaseFontFaces } from './fonts/font-registry';
+export {
+  bindVertAliasSession,
+  createVertAliasSession,
+  vertAliasRouteApplies,
+  type VertAliasSession,
+} from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
 export { fontDrawsText, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';

@@ -7,6 +7,7 @@ import {
   isHTMLCanvas,
   withReferenceAdvances,
   withVertFeatureCanvasScope,
+  bindVertAliasSession,
   type ReferenceFontState,
 } from '@silurus/ooxml-core';
 import { fontTableFact as fontTableCharset } from './line-breaker/font-routes.js';
@@ -47,6 +48,7 @@ import {
   attachLayoutSourceStore,
   attachLayoutLimitScale,
   attachTextAdvancePlanner,
+  attachVertAliasSession,
 } from './layout/runtime-state.js';
 
 /** Reference-advance probe clusters (core reference-advances.ts): Latin
@@ -148,12 +150,17 @@ export function createLayoutServices(
     readonly allowFootnoteContinuation?: boolean;
     /** Admitted native route lines (native-route-line-metrics.ts). */
     readonly nativeRouteMetrics?: Readonly<Record<string, NativeRouteLineMetric>>;
+    /** The document's OpenType `vert` alias session, where it has one
+     * (vert-feature-alias-load.ts). It is bound to the measuring canvas, and
+     * retained paint binds it to each page's paint surface. */
+    readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
   } = {},
 ): LayoutServices {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
-  // OpenType `vert` is selected through the canvas element's CSS feature state,
-  // and an OffscreenCanvas cannot prove or paint that feature route. Workers
+  // OpenType `vert` of faces the library did not register (installed, generic,
+  // fallback) is selected only through the canvas element's CSS feature state,
+  // which an OffscreenCanvas lacks (vertical-render-capability.ts). Workers
   // have no `document`, so they retain the deterministic Offscreen fallback.
   const canvasContext = options.measureContext ?? (() => {
     if (typeof document !== 'undefined') {
@@ -164,6 +171,9 @@ export function createLayoutServices(
       ? new OffscreenCanvas(1, 1).getContext('2d')
       : null;
   })();
+  if (options.vertAliases && canvasContext?.canvas) {
+    bindVertAliasSession(canvasContext.canvas, options.vertAliases);
+  }
   // Canvas may grid-fit small sizes (core reference-advances.ts): one planner
   // per measuring context decides, per font shorthand, whether text is
   // measured at its own size or at the reference em under a linear scale.
@@ -345,6 +355,7 @@ export function createLayoutServices(
   attachLayoutSourceStore(services, source);
   attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
   if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
+  if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
   attachBodyLayoutKernel(
     services,
     createConcreteBodyLayoutKernel(
