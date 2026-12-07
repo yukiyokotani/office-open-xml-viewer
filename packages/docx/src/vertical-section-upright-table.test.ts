@@ -688,6 +688,23 @@ describe('upright block table of a vertical section', () => {
       expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(8);
     });
 
+    it.each(['tbRl', 'tbLrV'] as const)('keeps a note table whose cell line the strips below its table cannot hold as without a table (%s)', (direction) => {
+      // A 440 pt-wide table of two 340 pt rows refers to a note holding a
+      // 24 pt-wide one-cell table whose 130 pt character does not fit the
+      // strips below the table: the band is planned as without a table to
+      // meet, and no cell line runs past the page's inline extent.
+      const wideTable = (width: number, rows: number, height: number) =>
+        table(rows, height).replace(/w:w="1440"|w:w="2160"/g, `w:w="${width * 10}"`);
+      const noteTable = wideTable(24, 1, 25)
+        .replace('<w:spacing', '<w:ind w:left="0"/><w:spacing')
+        .replace('w:val="21"/', 'w:val="260"/')
+        .replace('A1', '字');
+      const pages = layOutNoted(direction, [noted(wideTable(440, 2, 340)), P], 1,
+        { footnote: paragraph('start') + noteTable + paragraph('finish'), continueFootnotes: true });
+      expect(pages.flatMap((page) => page.noteCellLines).length).toBeGreaterThan(0);
+      for (const page of pages) for (const line of page.noteCellLines) expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
+    });
+
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {
       // The 420 pt-wide table is first on its page and cannot move, nor can
       // the table placed with it. The note the second table refers to takes

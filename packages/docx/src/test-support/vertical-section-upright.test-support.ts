@@ -7,6 +7,8 @@ import { normalizeInternalDocumentModel } from '../parser-model.js';
 import { createLayoutServices } from '../layout-runtime.js';
 import { layoutDocument } from '../document-layout.js';
 import { storeZip } from '../conformance/generate.js';
+import { tableCellBlockPlacement } from '../layout/table-cell-placement.js';
+import type { TableLayout } from '../layout/types.js';
 
 // Synthetic vertical sections for `word-vertical-section-upright-block-table`,
 // in the geometry of its Word controls: A4, margins left 40, right 90, top 60,
@@ -288,6 +290,9 @@ export interface Page {
   /** The lines of the page's continuation notice paragraphs, like
    * `separatorLines`. */
   readonly noticeLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
+  /** The lines in the cells of the page's note tables, placed as layout
+   * projects them (tableCellBlockPlacement), like `noteLines`. */
+  readonly noteCellLines: Array<Readonly<{ block: number; blockEnd: number; inlineStart: number; inlineEnd: number }>>;
   /** The page's body nodes in order. */
   readonly order: Array<'table' | 'paragraph'>;
 }
@@ -358,7 +363,7 @@ export function layOutPages(
   // Each column's strips restart at the block origin.
   return layout.pages.map((laidOut) => {
   const page: Page = {
-    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], noticeLines: [], order: [],
+    tables: [], strips: [], drawings: [], drawingParagraphs: [], drawingBoxes: [], noteDrawings: 0, noteStart: null, noteStarts: [], noteIds: [], noteParagraphs: 0, notices: 0, noteEnd: null, noteLines: [], noteRules: [], separatorLines: [], noticeLines: [], noteCellLines: [], order: [],
   };
   for (const note of laidOut.layers.notes) {
     if (note.kind === 'note') page.noteIds.push(note.source.storyInstance);
@@ -385,6 +390,21 @@ export function layOutPages(
           inlineStart: line.bounds.xPt, inlineEnd: line.bounds.xPt + line.bounds.widthPt });
       }
     }
+    const cellLines = (placed: TableLayout, dx: number, dy: number): void => {
+      for (const row of placed.rows) for (const cell of row.cells) {
+        if (cell.verticalText) continue;
+        for (const block of cell.blocks) {
+          const at = tableCellBlockPlacement(cell, block);
+          const [ox, oy] = [dx + at.xPt - block.layout.flowBounds.xPt, dy + at.yPt - block.layout.flowBounds.yPt];
+          if (block.layout.kind === 'table') { cellLines(block.layout, ox, oy); continue; }
+          for (const line of block.layout.lines) {
+            page.noteCellLines.push({ block: line.bounds.yPt + oy - blockOrigin, inlineStart: line.bounds.xPt + ox,
+              blockEnd: line.bounds.yPt + oy + line.bounds.heightPt - blockOrigin, inlineEnd: line.bounds.xPt + ox + line.bounds.widthPt });
+          }
+        }
+      }
+    };
+    for (const block of note.story.blocks) if (block.kind === 'table') cellLines(block, 0, 0);
     for (const block of note.story.blocks) {
       if (block.kind !== 'paragraph') continue;
       page.noteDrawings += block.drawings.length;

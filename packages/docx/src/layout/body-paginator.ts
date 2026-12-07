@@ -26,6 +26,7 @@ import type {
 } from './body-layout-kernel.js';
 import { NoteCapacityExceededError, noteBandKey } from './body-layout-kernel.js';
 import { FlowCapacityExceededError } from './flow.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import { PendingNoteQueue, type PendingNoteQueueSnapshot } from './pending-note-queue.js';
 import {
   uprightDrawingFrames,
@@ -2817,8 +2818,9 @@ function* paginateBodyPassSteps(
       ? uprightFootnoteBandInlineSpan(met, column, location.section.grid.kind === 'none'
         ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT)
       : null;
-    /** Whether every line of `layouts` and of their separator stories, and
-     * the box of every other block, lies in `span` along the inline axis: a
+    /** Whether every line of `layouts`, of their separator stories and of
+     * the cells of their tables, and the box of every other block, lies in
+     * `span` along the inline axis: a
      * band below the tables clears them and stays on the page only if
      * nothing of it reaches out of its strips (a line moved by a negative
      * indent, a glyph wider than the strip). Ink is not tested: glyph ink and
@@ -2829,8 +2831,19 @@ function* paginateBodyPassSteps(
         && atMostWithinLayoutPrecision(bounds.xPt + bounds.widthPt, span.xPt + span.widthPt);
       const paragraphInside = (paragraph: ParagraphLayout | undefined) => !paragraph
         || paragraph.lines.every((line) => inside(line.bounds));
+      /** A table of a note story, its cell lines placed as layout projects
+       * them (tableCellBlockPlacement), `dx` along the inline axis from the
+       * table's own coordinates. A rotated cell is tested by its box. */
+      const tableInside = (table: TableLayout, dx: number): boolean => inside({ ...table.flowBounds, xPt: table.flowBounds.xPt + dx })
+        && table.rows.every((row) => row.cells.every((cell) => cell.verticalText
+          ? inside({ ...cell.flowBounds, xPt: cell.flowBounds.xPt + dx })
+          : cell.blocks.every((block) => {
+            const offset = dx + tableCellBlockPlacement(cell, block).xPt - block.layout.flowBounds.xPt;
+            return block.layout.kind === 'table' ? tableInside(block.layout, offset)
+              : block.layout.lines.every((line) => inside({ ...line.bounds, xPt: line.bounds.xPt + offset }));
+          })));
       return layouts.every((note) => note.story.blocks.every((block) => block.kind === 'paragraph'
-          ? paragraphInside(block) : inside(block.flowBounds))
+          ? paragraphInside(block) : block.kind === 'table' ? tableInside(block, 0) : inside(block.flowBounds))
         && [note.leading, note.trailing].every((story) => !story || (paragraphInside(story.paragraph)
           && (story.followingParagraphs ?? []).every(paragraphInside))));
     };
@@ -3023,18 +3036,27 @@ function* paginateBodyPassSteps(
       chosen = closing ? planner(undefined, pageRoomPt, () => pageRoomPt, true)
         : planner(undefined, pageRoomPt, (firstUnitsPt) => Math.max(pastStartPt, firstUnitsPt), false);
     } else {
-      // A first unit the strips below the tables cannot hold within the
-      // page (an authored separator that rewraps into more strips than the
-      // page has) leaves the band past the boxes.
-      // So does a band any part of which reaches out of its strips.
       const past = planner(undefined, pastStartPt, () => pastStartPt, true);
       const below = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? null
         : narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
           (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true));
-      // A band below the tables that starts fewer notes than the room past
-      // the boxes does is not taken either.
-      chosen = below && !below.unsized() && below.planned.onPage > 0 && below.planned.onPage >= past.planned.onPage
-        && withinSpan(below.planned.partitions.map((partition) => partition.fragment), narrowedSpan!) ? below : past;
+      if (!below) {
+        chosen = past;
+      } else if (!below.unsized() && below.planned.onPage > 0 && below.planned.onPage >= past.planned.onPage
+        && withinSpan(below.planned.partitions.map((partition) => partition.fragment), narrowedSpan!)) {
+        chosen = below;
+      } else {
+        // The strips below the tables do not take this band: a first unit
+        // they cannot hold within the page (an authored separator or notice
+        // that rewraps into more strips than the page has), a line of it
+        // that would reach out of them (in a cell of a note's table too), or
+        // fewer notes started than the room past the boxes starts. The band
+        // is then planned as without a table to meet: past the boxes, or
+        // over them as far as its first units need; a closing page keeps
+        // the band it has.
+        if (closing) return intact;
+        chosen = planner(undefined, pageRoomPt, (firstUnitsPt) => Math.max(pastStartPt, firstUnitsPt), false);
+      }
     }
     const { heads, itemAt, itemCount, undivided, plan } = chosen;
     let { planned } = chosen;
