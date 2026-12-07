@@ -753,27 +753,23 @@ export class DocxDocument {
         : null;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
-        // The session opens before registration: each embedded face hands it
-        // the bytes it is registered from (vert-feature-alias-load.ts).
-        const vertAliases = doc._source ? await openDocumentVertAliases(doc._source, doc._document) : null;
-        if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          vertAliases?.release();
-          throw new PaginationAbortError();
-        }
-        doc._vertFeatureAliases = vertAliases;
+        const openingSource = doc._source;
         const loadedEmbedded = await loadEmbeddedFonts(
           doc._document,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
-          vertAliases ?? undefined,
+          // Opened inside this load, which also waits for its faces
+          // (vert-feature-alias-load.ts).
+          openingSource ? () => openDocumentVertAliases(openingSource, loadingDocument._document!) : undefined,
         );
-        await vertAliases?.ready(loadedEmbedded.faces);
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          loadedEmbedded.vertAliases?.release();
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
+        doc._vertFeatureAliases = loadedEmbedded.vertAliases ?? null;
         recordResourceDiagnostics(doc, loadedEmbedded.diagnostics);
         doc._embeddedFontFaces = loadedEmbedded.faces;
         embeddedMetrics = loadedEmbedded.metrics;
