@@ -144,6 +144,20 @@ export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluatio
   }
 }
 
+// Inspect an Excel error code directly without changing the CF matcher's result
+// contract or doing any additional work on its evaluation path.
+evaluateFormula.withErrorCode = (formula: string, ctx: EvalCtx) => {
+  try {
+    const value = evalFormula(formula, ctx);
+    return value instanceof FormulaErrorValue
+      ? { kind: 'error', code: value.code } as const
+      : { kind: 'value', value } as const;
+  } catch (error) {
+    if (error instanceof FormulaFailure) return { kind: error.kind, code: error.code } as const;
+    throw error;
+  }
+};
+
 function toBool(v: EvalValue): boolean {
   const s = operand(v);
   if (typeof s === 'boolean') return s;
@@ -186,6 +200,24 @@ function parseNumericText(s: string): number | null {
   if (!/^ *[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)? *$/u.test(s)) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+// Excel also accepts a trailing percent for these four functions. Formatted
+// numeric text outside this grammar can depend on the workbook locale.
+function extendedNumber(value: EvalValue, parity = false): number {
+  const v = operand(singleCellValue(value));
+  if (typeof v === 'boolean') throw new FormulaFailure('unsupported');
+  if (typeof v !== 'string') return toNum(v);
+  let end = v.length;
+  while (end > 0 && v[end - 1] === ' ') end--;
+  const percent = v[end - 1] === '%';
+  if (percent && v[end - 2] === ' ') throw new FormulaFailure('unsupported');
+  const number = parseNumericText(percent ? v.slice(0, end - 1) : v);
+  if (number !== null) return percent ? number / 100 : number;
+  // ISEVEN/ISODD document #VALUE! for nonnumeric text. Leave possible
+  // dates, currencies and localized number formats to Excel.
+  if (parity && /^ *[A-Za-z]+ *$/u.test(v)) throw new FormulaFailure('error', '#VALUE!');
+  throw new FormulaFailure('unsupported');
 }
 
 function toStr(v: EvalValue): string {
@@ -728,6 +760,44 @@ function referenceRect(n: FormulaNode, ctx: EvalCtx): CellRect | null {
   }
 }
 
+// Preserve the selected rectangle for ROWS/COLUMNS only. A null shape is
+// a scalar. Cell contents matter only in a condition or scalar expression.
+function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorValue | null {
+  if (n.t === 'name') return referenceShape(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
+  const rect = referenceRect(n, ctx);
+  if (rect) {
+    return rect.r1 < 1 || rect.c1 < 1 || rect.r2 > MAX_WORKSHEET_ROW || rect.c2 > MAX_WORKSHEET_COL
+      ? formulaError('#REF!') : rect;
+  }
+  if (n.t === 'call') {
+    const args = n.args;
+    if (n.name === 'IF' || n.name === 'IFS') {
+      const isIf = n.name === 'IF';
+      for (let i = 0; i < (isIf ? 1 : args.length); i += 2) {
+        const test = toScalar(evaluate(args[i], ctx));
+        if (test instanceof FormulaErrorValue) return test;
+        if (toBool(test)) return referenceShape(args[i + 1], ctx);
+      }
+      if (!isIf) return formulaError('#N/A');
+      return args[2] ? referenceShape(args[2], ctx) : null;
+    }
+    if (n.name === 'IFERROR' || n.name === 'IFNA' || n.name === '_XLFN.IFNA') {
+      const first = referenceShape(args[0], ctx);
+      // Only a single-cell reference needs a cached-value lookup to decide
+      // whether the error handler selects the alternative.
+      const test = first && !(first instanceof FormulaErrorValue) && first.r1 === first.r2 && first.c1 === first.c2
+        ? cellValueToEval(ctx.cellIndex.get(`${first.r1}:${first.c1}`)) : first;
+      if (test instanceof FormulaErrorValue) {
+        return n.name === 'IFERROR' || test.code === '#N/A' ? referenceShape(args[1], ctx) : test;
+      }
+      return first;
+    }
+  }
+  const value = evaluate(n, ctx);
+  if (Array.isArray(value)) throw new FormulaFailure('unsupported');
+  return value instanceof FormulaErrorValue ? value : null;
+}
+
 /** SUMIF sum_range / AVERAGEIF average_range. Microsoft's SUMIF and
  * AVERAGEIF documentation: the supplied range need not match `range` in size
  * or shape; the cells used start at its top-left cell and take `range`'s
@@ -795,20 +865,12 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
       const v = singleCellValue(arg(0));
       return (v instanceof FormulaErrorValue && v.code === '#N/A' ? singleCellValue(arg(1)) : v) ?? '';
     }
-    // §18.17.7: a reference's shape is independent of its cached values.
-    // A computed range loses its dimensions in the flat value model.
     case 'ROWS':
     case 'COLUMNS': {
-      const rect = referenceRect(argNodes[0], ctx);
-      if (!rect) {
-        const v = arg(0);
-        if (v instanceof FormulaErrorValue) return v;
-        throw new FormulaFailure('unsupported');
-      }
-      if (rect.r1 < 1 || rect.c1 < 1 || rect.r2 > MAX_WORKSHEET_ROW || rect.c2 > MAX_WORKSHEET_COL) {
-        return formulaError('#REF!');
-      }
-      return name === 'ROWS' ? rect.r2 - rect.r1 + 1 : rect.c2 - rect.c1 + 1;
+      const shape = referenceShape(argNodes[0], ctx);
+      if (shape instanceof FormulaErrorValue) return shape;
+      if (!shape) return 1;
+      return name === 'ROWS' ? shape.r2 - shape.r1 + 1 : shape.c2 - shape.c1 + 1;
     }
     case 'ISERROR':    return toScalar(arg(0)) instanceof FormulaErrorValue;
     case 'ISERR':      { const v = toScalar(arg(0)); return v instanceof FormulaErrorValue && v.code !== '#N/A'; }
@@ -953,13 +1015,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     case 'NA':         return formulaError('#N/A');
     case 'ISEVEN':
     case 'ISODD': {
-      const v = operand(singleCellValue(args[0]));
-      // Analysis ToolPak coercion of logical values and numeric text is
-      // unspecified. Microsoft documents #VALUE! for nonnumeric arguments.
-      if (typeof v === 'boolean' || (typeof v === 'string' && parseNumericText(v) !== null)) {
-        throw new FormulaFailure('unsupported');
-      }
-      return (Math.trunc(toNum(v)) % 2 === 0) === (name === 'ISEVEN');
+      return (Math.trunc(extendedNumber(args[0], true)) % 2 === 0) === (name === 'ISEVEN');
     }
     case 'EOMONTH':
     case 'EDATE':      return shiftMonths(args[0], args[1], name === 'EOMONTH', ctx.date1904);
@@ -1140,24 +1196,25 @@ function serialToDate(serial: number, date1904?: boolean): { y: number; m: numbe
 }
 
 // §18.17.7.105/107: shift whole months and clamp the day to the target month.
-// Around Excel's fictitious leap day the functions' month arithmetic is
-// undocumented. Leave January/February 1900 inputs and targets unsupported.
 function shiftMonths(start: EvalValue, offset: EvalValue, endOfMonth: boolean, date1904 = false): EvalScalar {
-  const date = operand(singleCellValue(start));
-  if (typeof date === 'boolean' || typeof date === 'string') throw new FormulaFailure('unsupported');
-  const serial = toNum(date);
+  const serial = extendedNumber(start);
   if (!isExcelDisplayDateSerial(serial, date1904)) return formulaError('#NUM!');
-  const months = operand(singleCellValue(offset));
-  if (typeof months === 'boolean') throw new FormulaFailure('unsupported');
-  const shift = Math.trunc(toNum(months));
-  if (!date1904 && serial < 61) throw new FormulaFailure('unsupported');
-
+  const shift = Math.trunc(extendedNumber(offset));
+  // Serial zero in 1900 has no ordinary start day; serial 60 is fictitious.
+  if (!date1904 && (serial < 1 || Math.floor(serial) === 60)) throw new FormulaFailure('unsupported');
   const { y, m, d } = serialToDate(serial, date1904);
   const target = y * 12 + m - 1 + shift;
   const year = Math.floor(target / 12);
-  if (year < (date1904 ? 1904 : 1900) || year > 9999) return formulaError('#NUM!');
   const month = target % 12;
-  if (!date1904 && year === 1900 && month < 2) throw new FormulaFailure('unsupported');
+  // In 1904 workbooks Excel accepts December 1903 results (-31 through -1).
+  // Earlier result months have no established lower bound.
+  if (date1904 && target < 1903 * 12 + 11) throw new FormulaFailure('unsupported');
+  if (year < 1900 || year > 9999) return formulaError('#NUM!');
+  // A February 1900 month end or a day clamped to its fictitious 29th
+  // needs serial 60. Ordinary February days map directly in either direction.
+  if (!date1904 && year === 1900 && month === 1 && (endOfMonth || d >= 29)) {
+    throw new FormulaFailure('unsupported');
+  }
   const last = new Date(Date.UTC(year, month + 1, 0));
   if (!endOfMonth) last.setUTCDate(Math.min(d, last.getUTCDate()));
   return utcDateToExcelSerial(last, date1904);

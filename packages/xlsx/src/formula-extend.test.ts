@@ -238,10 +238,22 @@ it.each([
   ['COLUMNS(Block)', 2],
   ['ROWS(A1:XFD1048576)', 1048576],
   ['ISNA(ROWS(NA()))', true],
-  ['COUNTIF(EDATE(-1,1),"#NUM!")', 1],
-  ['COUNTIF(EDATE(DATE(2000,1,1),-1300),"#NUM!")', 1],
-  ['COUNTIF(EOMONTH(2958466,0),"#NUM!")', 1],
-  ['COUNTIF(EOMONTH(2958465,1),"#NUM!")', 1],
+  ['ISEVEN("200%")', true],
+  ['ISODD("3")', true],
+  ['ISEVEN("2.5")', true],
+  ['ISEVEN("-1E2")', true],
+  ['EDATE("45000","100%")', 45031],
+  ['EOMONTH("4500000%","0")', 45016],
+  ['EOMONTH(1,0)', 31],
+  ['EDATE(1,1)', 32],
+  ['EOMONTH(31,0)', 31],
+  ['EDATE(61,-1)', 32],
+  ['EDATE(59,1)', 88],
+  ['COLUMNS(5)', 1],
+  ['COLUMNS("abc")', 1],
+  ['ROWS(FALSE)', 1],
+  ['ROWS(1+2)', 1],
+  ['ROWS(IF(TRUE,A1:B2,A1))', 2],
 ] as const)('%s', (formula, value) => {
   expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'value', value });
 });
@@ -254,8 +266,8 @@ it.each([
   ['WEEKDAY(0)', 6],
   ['EDATE(0,0)', 0],
   ['EOMONTH(0,0)', 30],
-  ['COUNTIF(EDATE(0,-1),"#NUM!")', 1],
-  ['COUNTIF(EDATE(2957004,0),"#NUM!")', 1],
+  ['EDATE(0,-1)', -31],
+  ['EOMONTH(0,-1)', -1],
 ] as const)('evaluates %s in the 1904 system', (formula, value) => {
   expect(evaluateFormula(formula, { ...ctx, date1904: true })).toEqual({ kind: 'value', value });
 });
@@ -269,9 +281,41 @@ it('preserves the local calendar day and the clock fraction across epochs', () =
 });
 
 it.each([
-  'EOMONTH(1,0)', 'EDATE(61,-1)', 'EDATE(TRUE,1)', 'EDATE("1/2/24",0)',
+  'EDATE(60,1)', 'EOMONTH(60.5,1)', 'EOMONTH(1,1)', 'EDATE(31,1)',
+  'EDATE(TRUE,1)', 'EDATE("1/2/24",0)', 'EOMONTH(45000,"1,000")',
+  'ISODD("1/2/24")', 'ISEVEN("$42")', 'ISODD("1,5")', 'ISEVEN("2%%")', 'ISEVEN("2 %")',
   'ISEVEN(A1:A2)', 'IFNA(A6,A1:A2)', 'EDATE(A1:A2,1)', 'EOMONTH(45000,A1:A2)',
-  'ISEVEN(TRUE)', 'ISODD("3")', 'ROWS(IF(TRUE,A1:B2,A1))', '_xlfn.SUM(2)',
+  'ISEVEN(TRUE)', '_xlfn.SUM(2)',
 ])('leaves %s unsupported', formula => {
   expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'unsupported' });
+});
+
+it.each([
+  ['EDATE(-1,1)', false, '#NUM!'],
+  ['EDATE(DATE(2000,1,1),-1300)', false, '#NUM!'],
+  ['EOMONTH(2958466,0)', false, '#NUM!'],
+  ['EOMONTH(2958465,1)', false, '#NUM!'],
+  ['EDATE(-0.5,1)', true, '#NUM!'],
+  ['EDATE(2957004,0)', true, '#NUM!'],
+  ['ISODD("abc")', false, '#VALUE!'],
+  ['ROWS(IFNA(1/0,Block))', false, '#DIV/0!'],
+] as const)('reports the Excel error for %s', (formula, date1904, code) => {
+  expect(evaluateFormula.withErrorCode(formula, { ...ctx, date1904 })).toEqual({ kind: 'error', code });
+});
+
+it('leaves earlier 1904-system result months unsupported', () => {
+  expect(evaluateFormula('EDATE(0,-2)', { ...ctx, date1904: true })).toEqual({ kind: 'unsupported' });
+});
+
+it.each([
+  ['ROWS(IF(A1,Block,A6))', 3, ['1:1']],
+  ['COLUMNS(IFERROR(A6,Block))', 2, ['6:1']],
+  ['ROWS(IFNA(NA(),Block))', 3, []],
+  ['COLUMNS(_xlfn.IFNA(Block,NA()))', 2, []],
+  ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576, []],
+] as const)('%s reads only cells needed for branch selection', (formula, value, reads) => {
+  const cellIndex = new Map(ctx.cellIndex);
+  const get = vi.spyOn(cellIndex, 'get');
+  expect(evaluateFormula(formula, { ...ctx, cellIndex })).toEqual({ kind: 'value', value });
+  expect(get.mock.calls.map(([key]) => key)).toEqual(reads);
 });
