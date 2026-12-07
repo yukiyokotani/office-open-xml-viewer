@@ -465,20 +465,6 @@ function verticalGuideCells(
   return { cells, spanPenPx };
 }
 
-/** The length in pt of the column a rightVertical guide stands as: its
- * planned vertical cells, sideways letters at their own advances. Undefined
- * where the guide cannot be planned (no shaping or measurement service). */
-export function rightVerticalColumnLengthPt(
-  first: Pick<LayoutTextSeg, 'textLayoutService' | 'textShapeRequest'>,
-  ruby: NonNullable<LayoutTextSeg['ruby']>,
-  service: VerticalGlyphMeasurementService | undefined,
-): number | undefined {
-  if (!service) return undefined;
-  const shapes = guideShapes(first, ruby, ruby.fontSizePt, true);
-  if (!shapes || shapes.some(({ shape }) => shape.spans.length === 0)) return undefined;
-  return verticalGuideCells(shapes, ruby, ruby.fontSizePt, service).spanPenPx;
-}
-
 /** WORD_RUBY_ALIGN_PLACEMENT: the one geometry of the ruby run that `s` is a
  * piece of, computed once per ruby (and layout scale) and shared by every
  * piece: the base box, the guide units, the widened cell and the raise. */

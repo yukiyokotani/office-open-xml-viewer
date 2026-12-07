@@ -1,5 +1,5 @@
 import { compatOf } from '../layout/compat-profile.js';
-import { joinsCursively, rightVerticalColumnLengthPt, rubyCellOf } from './ruby-cell.js';
+import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
@@ -2266,20 +2266,6 @@ function emitResolvedTextSegment(
   // (Read once and cleared: only the first emission of a reshaped unit.)
   const unitContinuesPrevious = emissionState.unitContinuesPrevious === true;
   if (unitContinuesPrevious) emissionState.unitContinuesPrevious = false;
-  // An exact line (§17.3.1.33) does not grow: a column taller than the line
-  // would overlap its neighbours, so it keeps the previous placement (Word's
-  // is unmeasured). The column is measured from the guide's planned cells,
-  // before any base piece takes the narrowing. Whether a column that fits
-  // by length still reaches into the adjacent exact line is unmeasured.
-  if (rubyGroup?.rightVerticalColumn === true && rubyGroup.pieces.length === 0
-    && environment.lineSpacing?.rule === 'exact') {
-    const lengthPt = rightVerticalColumnLengthPt(
-      { textLayoutService: environment.layoutServices?.text, textShapeRequest },
-      rubyGroup.ruby, environment.verticalGlyphMeasurement);
-    if (lengthPt === undefined || lengthPt > environment.lineSpacing.value + 1e-6) {
-      delete (rubyGroup as { rightVerticalColumn?: true }).rightVerticalColumn;
-    }
-  }
   segs.push({
     text,
     script: resolvedScript,

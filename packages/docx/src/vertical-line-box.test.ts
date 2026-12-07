@@ -28,8 +28,6 @@ let longVowelInkHalfEm: number | null = null;
 
 /** Advance of U+0020 in the stub contexts, in ems. */
 let spaceEm = 1;
-/** The advance of a 'W' in em (1 for every other character). */
-let wideEm = 1;
 
 /** Whether the stub contexts carry Canvas `lang`, so a run's \u00a717.3.2.20
  * language is applied and a segment splits into its language stretches. */
@@ -52,8 +50,7 @@ function makeCtx(): CanvasRenderingContext2D {
         // the rest of an emoji joiner sequence have no advance); the pair
         // "AV" kerns 0.2 em tighter.
         width: [...text.replace(JOINED_RE, '')].length * size - (text.match(/AV/g)?.length ?? 0) * size * 0.2
-          - (spaceEm === 1 ? 0 : (text.match(/ /g)?.length ?? 0) * size * (1 - spaceEm))
-          + (wideEm === 1 ? 0 : (text.match(/W/g)?.length ?? 0) * size * (wideEm - 1)),
+          - (spaceEm === 1 ? 0 : (text.match(/ /g)?.length ?? 0) * size * (1 - spaceEm)),
         fontBoundingBoxAscent: size * 0.8 * box, fontBoundingBoxDescent: size * 0.2 * box,
         actualBoundingBoxAscent: size * 0.8 * box, actualBoundingBoxDescent: size * 0.2 * box,
         ...(longVowelInkHalfEm !== null && text === '\u30FC' ? {
@@ -2236,35 +2233,18 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
 
   describe('on an exact line', () => {
     const exact = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
-    it('keeps the guide above the base when the column is taller than the line', () => {
-      // Seven 5pt letters stack 35pt high on an 18pt line.
-      const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'さみだれしきよ') }], undefined, exact(18)).lines[0]!;
-      const placement = guideOf(line);
-      expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
-      expect(placement.paintOps[0]!.letterSpacingPt ?? 0).toBe(0);
-    });
-
-    it('measures a sideways Latin guide by its own advances, not one em a letter', () => {
-      // か is upright (5pt); three 1.3 em W turned on their side stand 19.5pt: 24.5pt on a 20pt line.
-      wideEm = 1.3;
-      try {
-        const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'かWWW') }], undefined, exact(20)).lines[0]!;
+    // Word keeps the column centred on the base font box and lets it reach
+    // into the adjacent lines (exactoverflow / exactfit controls).
+    it.each([[18, 'さみだれしきよい'], [20, 'あじさい']])(
+      'keeps the column centred on the base box on a %ipt exact line (%s)', (value, guide) => {
+        const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', guide) }], undefined, exact(value)).lines[0]!;
         const placement = guideOf(line);
-        expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
-        expect(placement.paintOps[0]!.letterSpacingPt ?? 0).toBe(0);
-        // The same guide on a line that holds its 24.5pt column takes it.
-        const tall = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'かWWW') }], undefined, exact(25)).lines[0]!;
-        expect(guideOf(tall).ruby!.paintOps.some((op) => op.turnedColumn)).toBe(true);
-      } finally {
-        wideEm = 1;
-      }
-    });
-
-    it('takes the column when it is exactly as tall as the line (docx-022: four letters on four letter heights)', () => {
-      const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical', 'あじさい') }], undefined, exact(20)).lines[0]!;
-      const placement = guideOf(line);
-      expect(placement.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(true);
-    });
+        const ops = placement.ruby!.paintOps;
+        expect(ops.every((op) => op.turnedColumn === true)).toBe(true);
+        const boxCentreY = line.baselinePt - (8 - 2) / 2;
+        const centre = (ops[0]!.origin.yPt - 2.5 + ops.at(-1)!.origin.yPt + 2.5) / 2;
+        expect(centre).toBeCloseTo(boxCentreY, 4);
+      });
   });
 
   it('stacks the guide upright and turned in a column centred on the base font box', () => {
