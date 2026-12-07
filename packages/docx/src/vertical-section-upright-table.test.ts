@@ -661,7 +661,9 @@ describe('upright block table of a vertical section', () => {
           .replace('</w:p>', `${footnoteReference(2)}</w:p>`);
         const pages = layOutNoted(direction, [referring, P], 1,
           { footnote: paragraph('note').repeat(35), continueFootnotes: true, footnoteContinuationNotice: notice });
-        expect(pages.some((page) => page.noteIds.length > 0)).toBe(true);
+        expect(pages[0]!.noteIds).toEqual(['2']);
+        expect(pages[0]!.notices).toBe(0);
+        expectBandBelowTables(pages[0]!);
         for (const page of pages) {
           for (const line of [...page.noteLines, ...page.separatorLines, ...page.noticeLines]) {
             expect(line.inlineEnd).toBeLessThanOrEqual(COLUMN_END + 1e-6);
@@ -669,6 +671,21 @@ describe('upright block table of a vertical section', () => {
         }
         expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(35);
       }
+    });
+
+    it.each(['tbRl', 'tbLrV'] as const)('keeps past its table a note the band below it would not start (%s)', (direction) => {
+      // A 300 pt-wide table of two 341 pt rows, two one-paragraph notes and
+      // an authored separator of 42 characters: below the table the
+      // separator leaves no strip for a note, past it note 1 fits. Note 1
+      // stays on page 1 past the table.
+      const separator = `<w:p><w:r><w:separator/></w:r><w:r><w:t>${'あ'.repeat(42)}</w:t></w:r></w:p>`;
+      const referring = table(2, 341).replace(/w:w="1440"/g, 'w:w="3000"').replace(/w:w="2160"/g, 'w:w="3000"')
+        .replace('</w:p>', `${footnoteReference(1)}${footnoteReference(2)}</w:p>`);
+      const pages = layOutNoted(direction, [referring, P], 1,
+        { footnote: paragraph('note').repeat(4), footnoteCount: 2, continueFootnotes: true, footnoteSeparator: separator });
+      expect(pages[0]!.noteIds).toContain('1');
+      expect(pages[0]!.noteStart!).toBeGreaterThanOrEqual(tablesEnd(direction, pages[0]!) - 1e-6);
+      expect(pages.reduce((sum, page) => sum + page.noteParagraphs, 0)).toBe(8);
     });
 
     it.each(['tbRl', 'tbLrV'] as const)('keeps a page-start run whose second table refers to a continued note (%s)', (direction) => {

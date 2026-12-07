@@ -3031,7 +3031,9 @@ function* paginateBodyPassSteps(
       const below = past.planned.onPage === past.itemCount || past.unsized() || !narrowedSpan ? null
         : narrowedOrNull(() => planner(narrowedSpan, pageRoomPt,
           (firstUnitsPt) => closing ? pageRoomPt : firstUnitsPt, true));
-      chosen = below && !below.unsized()
+      // A band below the tables that starts fewer notes than the room past
+      // the boxes does is not taken either.
+      chosen = below && !below.unsized() && below.planned.onPage > 0 && below.planned.onPage >= past.planned.onPage
         && withinSpan(below.planned.partitions.map((partition) => partition.fragment), narrowedSpan!) ? below : past;
     }
     const { heads, itemAt, itemCount, undivided, plan } = chosen;
