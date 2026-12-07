@@ -6,6 +6,7 @@ import type {
 import { defineCompatibilityRule } from './compatibility.js';
 import { paragraphBorderSegmentHalfExtentPt } from './paragraph-border-adjacency.js';
 import type { DocxCompatProfile } from './compat-profile.js';
+import { wordRunTextEffectsDropPt } from './paint-compatibility.js';
 import type {
   LineLayout,
   ParagraphLayout,
@@ -510,11 +511,13 @@ function placementVisibleBlockEndPt(placement: ParagraphPlacement): number | nul
     return glyphs.length > 0 ? Math.max(...glyphs.map(glyphBlockEndPt)) : null;
   }
   const paintOps = placement.paintOps ?? [];
+  // Shadow and imprint copies, and an outline stroke, reach past the glyph.
+  const effectReachPt = wordRunTextEffectsDropPt(placement.textEffects);
   const visibleEnds = paintOps.length > 0
     ? paintOps.map((operation) => placement.origin.yPt + operation.offset.yPt
       + (operation.blockAxisInkBounds?.endPt
         ?? operation.inkBounds?.descentPt
-        ?? 0))
+        ?? 0) + effectReachPt)
     : [placement.origin.yPt];
   for (const decoration of placement.decorations) {
     const strokeExtentPt = decoration.widthPt / 2;

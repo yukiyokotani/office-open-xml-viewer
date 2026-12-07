@@ -1,5 +1,7 @@
 import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
+import type { DocxRunEffects } from '../types.js';
+import type { RetainedTextEffects, TextDirection } from './types.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
   id: 'word-drawingml-pattern-page-grid',
@@ -166,4 +168,54 @@ export function wordTextBoxContentClipBounds<Rect extends Readonly<{ xPt: number
 ): Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }> {
   void WORD_TEXT_BOX_CONTENT_CLIP;
   return { xPt: shapeBounds.xPt, yPt: innerBounds.yPt, widthPt: shapeBounds.widthPt, heightPt: innerBounds.heightPt };
+}
+
+export const WORD_RUN_TEXT_EFFECTS = defineCompatibilityRule({
+  id: 'word-run-text-effects',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-037-run-decoration',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows and macOS',
+  },
+  description: 'ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow, §17.3.2.13 emboss and §17.3.2.18 imprint name an appearance only (a one pixel outline of each glyph; a shadow beneath and to the right, to the left for right-to-left text; text raised off or pressed into the page). Their geometry is taken from the glyph operations of the Windows and Mac Word PDF exports of public specimen docx-037 section E (black 9 pt text): outline strokes each glyph, never filled, with round joins, 0.14 pt wide on Windows (0.24 pt, one 1/300 in unit, on Mac); shadow paints a 0.753 grey (C0C0C0) copy 0.36 pt right and down (Mac 0.48 pt) and then the glyph in the run colour; emboss paints a 0.6 grey (999999) copy at the glyph origin, a run-colour copy two 0.96 pt steps up and left and then the glyph one step up and left; imprint paints a run-colour copy two 0.96 pt steps down and right, the grey copy at the origin and then the glyph one step down and right. Advances are unchanged. Windows is followed where the two differ. Library reading of a single observation: the lengths are kept proportional to the run em (one size measured), the grey copies are the run colour carried that share of the way towards white (Word greys for black text; coloured text unmeasured), the outline never paints thinner than one device pixel (the specification text), and the specification-forbidden combinations resolve as emboss or imprint alone, emboss winning over imprint (unmeasured).',
+});
+
+const OUTLINE_WIDTH_EM = 0.14 / 9;
+const SHADOW_OFFSET_EM = 0.36 / 9;
+const RELIEF_STEP_EM = 0.96 / 9;
+const SHADOW_TINT = 0.753;
+const RELIEF_TINT = 0.6;
+
+/** The retained geometry of a run's §17.3.2.13/.18/.23/.31 effects at
+ * `fontSizePt` ({@link WORD_RUN_TEXT_EFFECTS}), or `undefined` when none is
+ * on. Emboss or imprint excludes outline and shadow, and emboss imprint. */
+export function wordRunTextEffects(
+  effects: DocxRunEffects | undefined,
+  fontSizePt: number,
+  direction: TextDirection,
+): RetainedTextEffects | undefined {
+  if (!effects) return undefined;
+  if (effects.emboss || effects.imprint) {
+    const stepPt = RELIEF_STEP_EM * fontSizePt;
+    return { relief: { kind: effects.emboss ? 'emboss' : 'imprint', stepPt, tint: RELIEF_TINT } };
+  }
+  if (!effects.outline && !effects.shadow) return undefined;
+  const shadowPt = SHADOW_OFFSET_EM * fontSizePt;
+  return {
+    ...(effects.outline ? { outlineWidthPt: OUTLINE_WIDTH_EM * fontSizePt } : {}),
+    ...(effects.shadow ? { shadow: {
+      offset: { xPt: direction === 'rtl' ? -shadowPt : shadowPt, yPt: shadowPt },
+      tint: SHADOW_TINT,
+    } } : {}),
+  };
+}
+
+/** How far below its glyph a run's {@link WORD_RUN_TEXT_EFFECTS} paint: the
+ * shadow and imprint copies, and half an outline stroke. */
+export function wordRunTextEffectsDropPt(effects: RetainedTextEffects | undefined): number {
+  if (!effects) return 0;
+  if (effects.relief) return effects.relief.kind === 'imprint' ? 2 * effects.relief.stepPt : 0;
+  return Math.max((effects.outlineWidthPt ?? 0) / 2, effects.shadow?.offset.yPt ?? 0);
 }

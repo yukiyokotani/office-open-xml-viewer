@@ -1,4 +1,4 @@
-import { fillTextAtReference } from '@silurus/ooxml-core';
+import { fillTextAtReference, strokeTextAtReference } from '@silurus/ooxml-core';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import type { TextPlacement } from '../layout/types.js';
 import type { CanvasPaintContext } from './types.js';
@@ -20,6 +20,20 @@ export function fillRetainedText(
   const reference = context.textAdvances?.planned(font);
   if (reference) fillTextAtReference(context.ctx, reference, text, x, y, lang);
   else context.ctx.fillText(text, x, y);
+}
+
+/** {@link fillRetainedText} with `strokeText`, at the caller's `lineWidth`. */
+export function strokeRetainedText(
+  context: CanvasPaintContext,
+  font: string,
+  text: string,
+  x: number,
+  y: number,
+  lang?: string,
+): void {
+  const reference = context.textAdvances?.planned(font);
+  if (reference) strokeTextAtReference(context.ctx, reference, text, x, y, lang);
+  else context.ctx.strokeText(text, x, y);
 }
 
 /** {@link fillRetainedText} of one string painted through `route`, in the

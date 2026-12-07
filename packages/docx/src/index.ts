@@ -297,6 +297,7 @@ export type {
   ParagraphBorders,
   ParaBorderEdge,
   DocxRunBorder,
+  DocxRunEffects,
   // Table model (reachable via BodyElement table variant).
   DocTable,
   TblpPr,

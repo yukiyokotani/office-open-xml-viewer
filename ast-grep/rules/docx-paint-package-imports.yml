@@ -117,8 +117,10 @@ utils:
       - regex: "^withVertFeature$"
       # Draws retained text at the reference em layout planned for it (core
       # reference-advances.ts): save/translate/scale/fillText only, never
-      # measureText, so paint stays measurement-free.
+      # measureText, so paint stays measurement-free. The stroke form draws
+      # §17.3.2.23 outlined text the same way.
       - regex: "^fillTextAtReference$"
+      - regex: "^strokeTextAtReference$"
       - regex: "^preferVectorBlip$"
       - regex: "^releaseOwnedBitmap$"
       - regex: "^resolvedCachedBitmapVariantKey$"
