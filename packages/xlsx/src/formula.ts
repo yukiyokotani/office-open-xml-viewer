@@ -1,4 +1,4 @@
-import { excelSerialToUtcDate, utcDateToExcelSerial } from '@silurus/ooxml-core';
+import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import type { Cell, DefinedName } from './types.js';
 // OOXML's fixed address grammar bounds belong to lexical reference parsing,
@@ -23,6 +23,7 @@ const MAX_WORKSHEET_COL = 16_384;
 // ────────────────────────────────────────────────────────────────
 
 interface EvalCtx {
+  date1904?: boolean;
   row: number;
   col: number;
   anchorRow: number;
@@ -75,6 +76,15 @@ function flatten(v: EvalValue): EvalScalar[] {
  *  scalar is required). */
 function toScalar(v: EvalValue): EvalScalar {
   return Array.isArray(v) ? (v[0] ?? 0) : v;
+}
+
+/** A scalar argument of the extended CF functions. An area with one cell
+ * retains its blank or error. A larger area needs intersection/array
+ * semantics that this evaluator does not model (§18.17.2.4). */
+function singleCellValue(v: EvalValue): EvalScalar {
+  if (!Array.isArray(v)) return v;
+  if (v.length !== 1) throw new FormulaFailure('unsupported');
+  return v[0];
 }
 
 /** Scalar value of an operand, propagating an error value (the operators
@@ -640,7 +650,9 @@ const FUNCTION_ARITY: Readonly<Record<string, readonly [min: number, max: number
   CONCAT: [1, 253], T: [1, 1], N: [1, 1], VALUE: [1, 1],
   ROW: [0, 1], COLUMN: [0, 1],
   TODAY: [0, 0], NOW: [0, 0], DATE: [3, 3], YEAR: [1, 1], MONTH: [1, 1], DAY: [1, 1],
-  WEEKDAY: [1, 2],
+  WEEKDAY: [1, 2], EDATE: [2, 2], EOMONTH: [2, 2],
+  IFNA: [2, 2], '_XLFN.IFNA': [2, 2], NA: [0, 0],
+  ISEVEN: [1, 1], ISODD: [1, 1], ROWS: [1, 1], COLUMNS: [1, 1],
 };
 
 function checkArity(name: string, count: number): void {
@@ -777,6 +789,26 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
       // §18.17.7.148: an empty-cell argument is treated as empty text,
       // rather than remaining an empty-cell value for ISBLANK to observe.
       return (v instanceof FormulaErrorValue ? arg(1) : v) ?? '';
+    }
+    case '_XLFN.IFNA':
+    case 'IFNA': {
+      const v = singleCellValue(arg(0));
+      return (v instanceof FormulaErrorValue && v.code === '#N/A' ? singleCellValue(arg(1)) : v) ?? '';
+    }
+    // §18.17.7: a reference's shape is independent of its cached values.
+    // A computed range loses its dimensions in the flat value model.
+    case 'ROWS':
+    case 'COLUMNS': {
+      const rect = referenceRect(argNodes[0], ctx);
+      if (!rect) {
+        const v = arg(0);
+        if (v instanceof FormulaErrorValue) return v;
+        throw new FormulaFailure('unsupported');
+      }
+      if (rect.r1 < 1 || rect.c1 < 1 || rect.r2 > MAX_WORKSHEET_ROW || rect.c2 > MAX_WORKSHEET_COL) {
+        return formulaError('#REF!');
+      }
+      return name === 'ROWS' ? rect.r2 - rect.r1 + 1 : rect.c2 - rect.c1 + 1;
     }
     case 'ISERROR':    return toScalar(arg(0)) instanceof FormulaErrorValue;
     case 'ISERR':      { const v = toScalar(arg(0)); return v instanceof FormulaErrorValue && v.code !== '#N/A'; }
@@ -918,15 +950,28 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     case 'N':          { const s = operand(args[0]); return typeof s === 'number' ? s : typeof s === 'boolean' ? (s ? 1 : 0) : 0; }
     case 'VALUE':      return toNum(args[0]);
     // ── Date / time ─────────────────────────────────────────────────────────
-    case 'TODAY':      return todaySerial();
-    case 'NOW':        return nowSerial();
-    case 'DATE':       return dateToSerial(toNum(args[0]), toNum(args[1]), toNum(args[2]));
-    case 'YEAR':       return serialToDate(toNum(args[0])).y;
-    case 'MONTH':      return serialToDate(toNum(args[0])).m;
-    case 'DAY':        return serialToDate(toNum(args[0])).d;
+    case 'NA':         return formulaError('#N/A');
+    case 'ISEVEN':
+    case 'ISODD': {
+      const v = operand(singleCellValue(args[0]));
+      // Analysis ToolPak coercion of logical values and numeric text is
+      // unspecified. Microsoft documents #VALUE! for nonnumeric arguments.
+      if (typeof v === 'boolean' || (typeof v === 'string' && parseNumericText(v) !== null)) {
+        throw new FormulaFailure('unsupported');
+      }
+      return (Math.trunc(toNum(v)) % 2 === 0) === (name === 'ISEVEN');
+    }
+    case 'EOMONTH':
+    case 'EDATE':      return shiftMonths(args[0], args[1], name === 'EOMONTH', ctx.date1904);
+    case 'TODAY':      return todaySerial(ctx.date1904);
+    case 'NOW':        return nowSerial(ctx.date1904);
+    case 'DATE':       return dateToSerial(toNum(args[0]), toNum(args[1]), toNum(args[2]), ctx.date1904);
+    case 'YEAR':       return serialToDate(toNum(args[0]), ctx.date1904).y;
+    case 'MONTH':      return serialToDate(toNum(args[0]), ctx.date1904).m;
+    case 'DAY':        return serialToDate(toNum(args[0]), ctx.date1904).d;
     case 'WEEKDAY':    {
       // return type 1 (Sun=1..Sat=7) default; type 2 = Mon=1..Sun=7; type 3 = Mon=0..Sun=6.
-      const d = serialToJsDate(toNum(args[0]));
+      const d = serialToJsDate(toNum(args[0]), ctx.date1904);
       const jsDow = d.getUTCDay(); // Sun=0..Sat=6
       const rt = toNum(args[1] ?? 1);
       if (rt === 2) return jsDow === 0 ? 7 : jsDow;
@@ -1065,42 +1110,55 @@ function makeCriteriaPredicate(criteria: EvalValue): (v: EvalScalar) => boolean 
   };
 }
 
-// Serial ↔ calendar-date conversions are delegated to the shared core
-// `excel-date` module (ECMA-376 §18.17.4.1) so the 1900 Lotus leap-year-bug
-// compensation and 1900/1904 epoch selection live in one place. Before this
-// the formula engine carried its own `EXCEL_EPOCH_OFFSET = 25569` arithmetic,
-// which had no leap-bug correction (serials < 60 read the wrong calendar day)
-// and no 1904 support.
-//
-// This evaluator exists only for conditional-formatting formulas (see
-// conditional-format.ts); cell values are never recalculated and are rendered
-// from their cached `<v>` (number-format.ts). It always operates in the 1900
-// date system, so TODAY()/NOW() inside a CF formula yield 1900-system serials
-// and every core call below passes date1904=false. Threading the workbook's
-// date system into CF evaluation is part of completing that evaluator (#1547).
+// CF date functions use the workbook epoch (§18.17.4.1), including its
+// default of 1900. Cell formulas continue to display their cached values.
 
-function todaySerial(): number {
+function todaySerial(date1904?: boolean): number {
   const d = new Date();
   const utcMid = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  return utcDateToExcelSerial(utcMid, false);
+  return utcDateToExcelSerial(utcMid, date1904);
 }
 
-function nowSerial(): number {
-  return utcDateToExcelSerial(new Date(Date.now()), false);
+function nowSerial(date1904?: boolean): number {
+  return utcDateToExcelSerial(new Date(Date.now()), date1904);
 }
 
-function dateToSerial(y: number, m: number, d: number): number {
+function dateToSerial(y: number, m: number, d: number, date1904?: boolean): number {
   // Excel rolls over out-of-range months/days (e.g. DATE(2019, 13, 1) = Jan 2020).
   // `Date.UTC` performs the same normalization. Whole days only (no time), so
   // floor to drop any sub-day residue the leap-bug boundary could introduce.
-  return Math.floor(utcDateToExcelSerial(new Date(Date.UTC(y, m - 1, d)), false));
+  return Math.floor(utcDateToExcelSerial(new Date(Date.UTC(y, m - 1, d)), date1904));
 }
 
-function serialToJsDate(serial: number): Date {
-  return excelSerialToUtcDate(Math.floor(serial), false);
+function serialToJsDate(serial: number, date1904?: boolean): Date {
+  return excelSerialToUtcDate(Math.floor(serial), date1904);
 }
 
-function serialToDate(serial: number): { y: number; m: number; d: number } {
-  const d = serialToJsDate(serial);
+function serialToDate(serial: number, date1904?: boolean): { y: number; m: number; d: number } {
+  const d = serialToJsDate(serial, date1904);
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
+}
+
+// §18.17.7.105/107: shift whole months and clamp the day to the target month.
+// Around Excel's fictitious leap day the functions' month arithmetic is
+// undocumented. Leave January/February 1900 inputs and targets unsupported.
+function shiftMonths(start: EvalValue, offset: EvalValue, endOfMonth: boolean, date1904 = false): EvalScalar {
+  const date = operand(singleCellValue(start));
+  if (typeof date === 'boolean' || typeof date === 'string') throw new FormulaFailure('unsupported');
+  const serial = toNum(date);
+  if (!isExcelDisplayDateSerial(serial, date1904)) return formulaError('#NUM!');
+  const months = operand(singleCellValue(offset));
+  if (typeof months === 'boolean') throw new FormulaFailure('unsupported');
+  const shift = Math.trunc(toNum(months));
+  if (!date1904 && serial < 61) throw new FormulaFailure('unsupported');
+
+  const { y, m, d } = serialToDate(serial, date1904);
+  const target = y * 12 + m - 1 + shift;
+  const year = Math.floor(target / 12);
+  if (year < (date1904 ? 1904 : 1900) || year > 9999) return formulaError('#NUM!');
+  const month = target % 12;
+  if (!date1904 && year === 1900 && month < 2) throw new FormulaFailure('unsupported');
+  const last = new Date(Date.UTC(year, month + 1, 0));
+  if (!endOfMonth) last.setUTCDate(Math.min(d, last.getUTCDate()));
+  return utcDateToExcelSerial(last, date1904);
 }
