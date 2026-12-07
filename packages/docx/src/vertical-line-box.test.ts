@@ -73,6 +73,8 @@ type GuideRun = Readonly<{
   text: string; fonts: Readonly<Record<string, string>>; rtl?: boolean; cs?: boolean; fontHint?: string;
   bold?: boolean; italic?: boolean; boldCs?: boolean; italicCs?: boolean;
 }>;
+const exactLineSpacing = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
+
 type Ruby = Readonly<{ text: string; fontSizePt: number; hpsRaisePt: number; align?: string; guideRuns?: readonly GuideRun[] }>;
 type Run = Readonly<{ text: string; ruby?: Ruby; position?: number; fontFamily?: string; eastAsianVert?: boolean; fontSize?: number; extra?: Record<string, unknown> }>;
 
@@ -2231,8 +2233,14 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     for (const entry of placements) expect(entry.paintOps.every((op) => (op.letterSpacingPt ?? 0) === 0)).toBe(true);
   });
 
+  it.each([[undefined], [exactLineSpacing(18)]])('keeps the previous placement for a guide of no size (%#)', (spacing) => {
+    const run = { text: '漢字', ruby: { text: 'かん', fontSizePt: 0, hpsRaisePt: 0, align: 'rightVertical' } };
+    const line = layoutParagraph([run], undefined, spacing).lines[0]!;
+    expect(guideOf(line).ruby!.paintOps.some((op) => op.turnedColumn === true)).toBe(false);
+  });
+
   describe('on an exact line', () => {
-    const exact = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
+    const exact = exactLineSpacing;
     // Word keeps the column centred on the base font box and lets it reach
     // into the adjacent lines (exactoverflow / exactfit controls).
     it.each([[18, 'さみだれしきよい'], [20, 'あじさい']])(

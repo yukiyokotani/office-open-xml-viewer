@@ -351,7 +351,9 @@ export function appendTextPiece(
       // allocation) and right-to-left or complex-script text (bidi cluster
       // geometry would absorb the column's width, and joining scripts take
       // no tracking).
-      ...(ruby.align === 'rightVertical' && environment.horizontalLineFlow === true
+      // A guide of no size has no column to stand: the vertical glyph plan
+      // divides by the guide size.
+      ...(ruby.align === 'rightVertical' && ruby.fontSizePt > 0 && environment.horizontalLineFlow === true
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
         ? { rightVerticalColumn: true as const } : {}),
