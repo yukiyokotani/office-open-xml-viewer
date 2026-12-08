@@ -294,6 +294,10 @@ impl Externs {
         self.xti_sheets.get(usize::from(xti))?.as_deref()
     }
 
+    fn has_xti(&self, xti: u16) -> bool {
+        usize::from(xti) < self.xti_sheets.len()
+    }
+
     /// A one-based Lbl index as the name the model defines it under.
     fn name(&self, index: u32) -> Option<(&str, bool)> {
         let index = usize::try_from(index).ok()?.checked_sub(1)?;
@@ -964,6 +968,24 @@ fn decompile_inner(
                     stack.push(Item::Text(format!("{pending}#REF!")));
                     at += 9;
                 }
+                // PtgRefErr3d / PtgAreaErr3d (MS-XLS 2.5.198.87 / 2.5.198.30):
+                // #REF! for a deleted or invalid 3-D reference. The value is
+                // #REF! whichever sheets ixti names, so it is not resolved;
+                // an ixti that is neither an XTI entry nor the 0xFFFF
+                // sentinel is ignored rather than rejecting the formula, and
+                // the unused coordinate bytes must exist.
+                0x1c | 0x1d => {
+                    let size = if token & 0x1f == 0x1c { 7 } else { 11 };
+                    rgce.get(at + 1..at + size).ok_or_else(truncated)?;
+                    let ixti = u16_at(rgce, at + 1)?;
+                    if ixti != 0xffff && !externs.has_xti(ixti) {
+                        crate::rejection::ignored_value(
+                            "XLS 3-D error reference outside ExternSheet",
+                        );
+                    }
+                    stack.push(Item::Text(format!("{pending}#REF!")));
+                    at += size;
+                }
                 // PtgNameX: CFParsedFormulaNoCCE excludes it, yet Excel
                 // stores Analysis ToolPak calls in CF formulas this way
                 // (sample corpus: EOMONTH, written as EOMONTH(...) in the
@@ -1125,5 +1147,55 @@ mod tests {
         assert_eq!(number(9.99e307).unwrap(), "9.99E+307");
         assert_eq!(number(1e-10).unwrap(), "1E-10");
         assert_eq!(number(35.3).unwrap(), "35.3");
+    }
+
+    #[test]
+    fn decompiles_3d_error_references_and_rejects_invalid_ixti_or_truncation() {
+        let empty = Externs::default();
+        // An in-range XTI whose sheet was deleted (None) is still valid for
+        // PtgRefErr3d and PtgAreaErr3d.
+        let with_xti = Externs {
+            xti_sheets: vec![None],
+            ..Externs::default()
+        };
+        for token in [0x3c, 0x5c, 0x7c] {
+            let rgce = [token, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+            assert_eq!(decompile(&rgce, (0, 0), &with_xti).unwrap(), "#REF!");
+            assert_eq!(
+                decompile_name(&rgce, &[], &with_xti).unwrap(),
+                ("#REF!".to_string(), 0)
+            );
+            assert_eq!(
+                decompile_cell(&rgce, &[], (0, 0), &with_xti).unwrap(),
+                "#REF!"
+            );
+            // An out-of-range ixti is ignored; truncated operands reject.
+            assert_eq!(decompile(&rgce, (0, 0), &empty).unwrap(), "#REF!");
+            assert!(decompile(&rgce[..6], (0, 0), &with_xti).is_err());
+            // The 0xFFFF invalid XtiIndex sentinel is valid without an XTI table.
+            let sentinel = [token, 0xff, 0xff, 0, 0, 0, 0];
+            assert_eq!(decompile(&sentinel, (0, 0), &empty).unwrap(), "#REF!");
+        }
+        for token in [0x3d, 0x5d, 0x7d] {
+            let rgce = [token, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(decompile(&rgce, (0, 0), &with_xti).unwrap(), "#REF!");
+            assert_eq!(
+                decompile_name(&rgce, &[], &with_xti).unwrap(),
+                ("#REF!".to_string(), 0)
+            );
+            assert_eq!(
+                decompile_cell(&rgce, &[], (0, 0), &with_xti).unwrap(),
+                "#REF!"
+            );
+            assert_eq!(decompile(&rgce, (0, 0), &empty).unwrap(), "#REF!");
+            assert!(decompile(&rgce[..10], (0, 0), &with_xti).is_err());
+            let sentinel = [token, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(decompile(&sentinel, (0, 0), &empty).unwrap(), "#REF!");
+        }
+        // Inside an expression (PtgRefErr3d + 1) and with leading space.
+        let sum = [0x3c, 0, 0, 0, 0, 0, 0, 0x1e, 1, 0, 0x03];
+        assert_eq!(decompile(&sum, (0, 0), &with_xti).unwrap(), "#REF!+1");
+        let spaced = [0x19, 0x40, 0x00, 0x02, 0x3d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(decompile(&spaced, (0, 0), &with_xti).unwrap(), "  #REF!");
     }
 }
