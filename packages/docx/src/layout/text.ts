@@ -1695,8 +1695,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    * punctuation, spaces) have no script of their own: like letters, they
    * take the box of the face that draws them. A cluster without ink (a space)
    * draws nothing to size, so it counts only in a span of such clusters
-   * alone. When a face draws some of the clusters still to place and not all
-   * (or a cluster's base but not every mark of it), its box is kept and
+   * alone. When a face draws some of the clusters still to place and not all,
+   * its box is kept and
    * joined with the boxes of the faces that draw the rest (`union`). The
    * demotion moves a script's other faces too; when one of them, which
    * paints before the generic family, draws any of the rest, the current
@@ -1723,20 +1723,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     let scripts = sequenceScripts;
     let pending: readonly string[] | undefined;
     const kept: FontResolution[] = [];
-    // Whether a face (judged by `judge`) draws all of a cluster, part of it
-    // (a base, but not every mark of it), none of it, or cannot be judged.
+    // Whether a face (judged by `judge`) draws all of a cluster, none of it,
+    // or cannot be judged. When a later face draws part of a cluster of
+    // several scalars, it may draw all of it (CSS Fonts 4 §5.4.2, cluster
+    // matching) or only a mark over this face's base; the proof cannot tell
+    // which, unless this face draws none of the scalars even alone.
     type Ownership = ReturnType<typeof localFontMetricClusterOwnership>;
     const participation = (judge: (part: string) => Ownership, cluster: string, owned: boolean | undefined) => {
       if (owned !== false) return owned === true ? 'all' as const : undefined;
       const scalars = [...cluster];
       if (scalars.length === 1) return 'none' as const;
-      let part = false;
-      for (const scalar of scalars) {
-        const alone = judge(scalar)?.[0]?.owned;
-        if (alone === undefined) return undefined;
-        part ||= alone;
-      }
-      return part ? 'part' as const : 'none' as const;
+      for (const scalar of scalars) if (judge(scalar)?.[0]?.owned !== false) return undefined;
+      return 'none' as const;
     };
     // At most one step per script the span lacks.
     while (lacking.length > 0) {
@@ -1754,8 +1752,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const owners = new Map(ownership.map(({ cluster, owned }) => [cluster, owned]));
       const judged = pending.map((cluster) => participation(judgeFirst, cluster, owners.get(cluster)));
       if (judged.includes(undefined)) break;
-      // A cluster the face draws only in part still needs the faces that
-      // draw the rest of it.
       const rest = pending.filter((_, index) => judged[index] !== 'all');
       if (rest.length === 0) break;
       // The script whose faces include the first available face: undoing its

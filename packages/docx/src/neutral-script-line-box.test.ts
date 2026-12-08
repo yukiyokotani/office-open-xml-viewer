@@ -23,14 +23,18 @@ const PRESENT_AUTHORED = 'Present Sans 1843';
 const NEUTRAL = /^[\s\p{Script=Common}]$/u;
 /** The script-neutral characters the library faces draw (Noto Naskh
  * Arabic: `naskhNeutrals`). */
-const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as RegExp | null, naskh: false };
+const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as RegExp | null, naskh: false,
+  /** Further scalars Noto Sans Hebrew draws. */
+  hebrewExtra: null as RegExp | null };
 const ownedBy = (family: string | undefined, cluster: string): boolean => {
   if (family === PRESENT_AUTHORED) return true;
   // An absent face draws nothing.
   if (family === 'Noto Naskh Arabic' && !host.naskh) return false;
   const script = family ? FACES[family]?.script : undefined;
   const neutrals = family === 'Noto Naskh Arabic' ? host.naskhNeutrals : host.neutrals;
-  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!neutrals?.test(scalar));
+  const extra = family === 'Noto Sans Hebrew' ? host.hebrewExtra : null;
+  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!neutrals?.test(scalar)
+    || !!extra?.test(scalar));
 };
 const ownershipOf = (family: string | undefined, text: string) =>
   Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
@@ -213,10 +217,21 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     }
   });
 
-  it('keeps the face that draws the base of a cluster', () => {
-    // The Arabic face draws the digit, not the combining acute above it.
-    const result = lines([run(fill('مرحبا ') + fill('1\u0301 ') + fill('مرحبا '))]);
-    expect(lineOf(result, /^[1\u0301 ]+$/u)).toEqual([ARABIC_GENERIC]);
+  it('keeps the box of a cluster a later face draws only in part', () => {
+    // In a sequence of Hebrew and Arabic the Hebrew face comes first; here
+    // it draws the Arabic letter alone, not the shadda on it. A later face
+    // may draw the whole cluster or only the mark: unsettled.
+    const runs = [run(fill('שלום ') + fill('\u0628\u0651 ') + fill('שלום '))];
+    const arabic = /^[\u0628\u0651 ]+$/u;
+    try {
+      host.hebrewExtra = /\u0628/u;
+      expect(lineOf(lines(runs), arabic)).toEqual([HEBREW]);
+      // It draws neither alone: the Arabic face draws the cluster.
+      host.hebrewExtra = null;
+      expect(lineOf(lines(runs), arabic)).toEqual([ARABIC]);
+    } finally {
+      host.hebrewExtra = null;
+    }
   });
 
   describe('with both faces of the Arabic stack installed', () => {
@@ -284,5 +299,16 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     }
     expect(boxes.size).toBeGreaterThan(0);
     for (const key of boxes) expect(enumerated).toContain(key);
+    // Independently of what layout reached: the list of every subset of the
+    // sequence's complex scripts, in either text slot.
+    const probes = ['ب', 'א', 'ก', 'क'];
+    for (let subset = 1; subset < 1 << probes.length; subset += 1) {
+      const probe = probes.filter((_, bit) => subset & (1 << bit)).join('');
+      for (const slot of ['ascii', 'complexScript'] as const) {
+        const resolved = services.text.resolve({ text: probe, fonts: { ascii: 'Absent Sans 1843',
+          complexScript: 'Absent Sans 1843' }, slot, weight: 400, style: 'normal' });
+        expect(enumerated).toContain(nativeRouteMetricKey(resolved.route.familyList, 400, 'normal'));
+      }
+    }
   });
 });
