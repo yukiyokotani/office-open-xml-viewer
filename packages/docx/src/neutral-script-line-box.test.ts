@@ -27,11 +27,13 @@ const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as Reg
   /** Further scalars Noto Sans Hebrew draws. */
   hebrewExtra: null as RegExp | null,
   /** Family lists without an admitted measured line. */
-  declined: null as RegExp | null };
+  declined: null as RegExp | null,
+  /** Library faces the host lacks. */
+  absent: new Set<string>() };
 const ownedBy = (family: string | undefined, cluster: string): boolean => {
   if (family === PRESENT_AUTHORED) return true;
   // An absent face draws nothing.
-  if (family === 'Noto Naskh Arabic' && !host.naskh) return false;
+  if (family === 'Noto Naskh Arabic' && !host.naskh || family && host.absent.has(family)) return false;
   const script = family ? FACES[family]?.script : undefined;
   const neutrals = family === 'Noto Naskh Arabic' ? host.naskhNeutrals : host.neutrals;
   const extra = family === 'Noto Sans Hebrew' ? host.hebrewExtra : null;
@@ -45,8 +47,11 @@ const ownershipOf = (family: string | undefined, text: string) =>
     ({ cluster: segment, owned: segment === '#' ? undefined : ownedBy(family, segment) }));
 
 const familiesOf = (list: string) => list.split(',').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'));
-const primaryOf = (list: string): string | undefined => familiesOf(list)
-  .find((family) => family in FACES && (host.naskh || family !== 'Noto Naskh Arabic'));
+/** The first host face of a list; `lacking` names further faces a realm's
+ * Canvas does not see. */
+const primaryOf = (list: string, lacking: ReadonlySet<string> = new Set()): string | undefined => familiesOf(list)
+  .find((family) => family in FACES && (host.naskh || family !== 'Noto Naskh Arabic')
+    && !host.absent.has(family) && !lacking.has(family));
 
 // The sentinel ownership proof runs only in a browser: here a face owns a
 // cluster when it is its script's or a script-neutral character.
@@ -65,7 +70,7 @@ vi.mock('@silurus/ooxml-core', async (load) => {
 
 const { createLayoutServices, nativeRouteLineRequests } = await import('./layout-runtime.js');
 const { layoutDocument } = await import('./document-layout.js');
-const { nativeRouteMetricKey } = await import('./layout/font-service.js');
+const { nativeRouteGenericFirstKey, nativeRouteMetricKey } = await import('./layout/font-service.js');
 const { sliceTextShapeRequest } = await import('./layout/text.js');
 type ParagraphLayout = import('./layout/types.js').ParagraphLayout;
 type DocxDocumentModel = import('./types.js').DocxDocumentModel;
@@ -73,7 +78,7 @@ type DocRun = import('./types.js').DocRun;
 
 /** Canvas: every scalar advances half an em; the font box is the first host
  * face of the font string's family list. */
-function hostContext(): CanvasRenderingContext2D {
+function hostContext(lacking?: ReadonlySet<string>): CanvasRenderingContext2D {
   let font = '10px serif';
   const ctx = {
     get font() { return font; }, set font(value: string) { font = value; },
@@ -81,7 +86,7 @@ function hostContext(): CanvasRenderingContext2D {
     measureText(text: string) {
       const px = Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '10');
       const list = font.slice(font.indexOf('px') + 2).trim();
-      const face = FACES[primaryOf(list) ?? 'sans-serif']!;
+      const face = FACES[primaryOf(list, lacking) ?? 'sans-serif']!;
       return { width: [...text].length * px / 2,
         actualBoundingBoxAscent: px * face.ascent, actualBoundingBoxDescent: px * face.descent,
         fontBoundingBoxAscent: px * face.ascent, fontBoundingBoxDescent: px * face.descent } as TextMetrics;
@@ -104,14 +109,21 @@ function modelOf(runs: DocRun[]): DocxDocumentModel {
 }
 
 /** The measured normal line of every enumerated list whose first host face
- * is a named face, as admitDocxNativeRouteLines records it. */
+ * is a named face, and the generic-first identification of every list whose
+ * generic keyword draws first, as admitDocxNativeRouteLines records them. */
 function measuredRoutes(model: DocxDocumentModel) {
   const metrics: Record<string, unknown> = {};
   for (const request of nativeRouteLineRequests(model, model)) {
     const primary = primaryOf(request.familyList);
-    if (!primary || primary === 'sans-serif') continue;
     // A list this realm did not admit (its measurement declined).
-    if (host.declined?.test(request.familyList)) continue;
+    if (!primary || host.declined?.test(request.familyList)) continue;
+    if (primary === 'sans-serif') {
+      metrics[nativeRouteGenericFirstKey(request.familyList, request.weight, request.style)] = Object.freeze({
+        family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
+        nativeRoutePrimaryFamily: primary,
+      });
+      continue;
+    }
     const face = FACES[primary]!;
     metrics[nativeRouteMetricKey(request.familyList, request.weight, request.style)] = Object.freeze({
       family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
@@ -127,10 +139,12 @@ function measuredRoutes(model: DocxDocumentModel) {
 const run = (text: string, family = 'Absent Sans 1843'): DocRun => ({ type: 'text', text, fontFamily: family,
   fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false, color: null } as DocRun);
 
-function lines(runs: DocRun[]) {
+/** `lacking`: faces this layout realm's Canvas does not see, beside an
+ * admitted table measured where they are seen. */
+function lines(runs: DocRun[], lacking?: ReadonlySet<string>) {
   const model = modelOf(runs);
   const layout = layoutDocument(model, createLayoutServices(model, {
-    measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+    measureContext: hostContext(lacking), nativeRouteMetrics: measuredRoutes(model) as never,
   }));
   const paragraph = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph') as ParagraphLayout;
   const text = runs.map((authored) => (authored as { text?: string }).text ?? '').join('');
@@ -259,6 +273,21 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     }
   });
 
+  it('passes over the Arabic face only installed one before the generic family', () => {
+    // Noto Naskh Arabic installed, Noto Sans Arabic absent: the list Noto
+    // Sans Arabic heads draws its generic keyword first.
+    host.naskh = true;
+    host.absent.add('Noto Sans Arabic');
+    try {
+      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
+      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+      expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([18.5]);
+    } finally {
+      host.naskh = false;
+      host.absent.clear();
+    }
+  });
+
   describe('with both faces of the Arabic stack installed', () => {
     const NASKH = 18.5;
     beforeEach(() => { host.naskh = true; });
@@ -304,6 +333,33 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     expect(lineOf(result, /^[\p{Script=Hebrew} ]+$/u)).toEqual([HEBREW]);
     expect(lineOf(result, /^[\p{Script=Thai} ]+$/u)).toEqual([THAI]);
     expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+  });
+
+  it('keeps the box where the demoted route has no shared first face', () => {
+    // The list without the Hebrew promotion, whose first face is the Thai
+    // face, has no admitted line; a realm whose Canvas lacks the Thai face
+    // would otherwise size the Latin line from the generic face, and one
+    // that has it from the Thai face.
+    host.declined = /^(?:(?!Hebrew)[^])*"Noto Sans Thai"(?:(?!Hebrew)[^])*, sans-serif/;
+    try {
+      const runs = [run(fill('שלום ') + fill(LATIN) + fill('สวัสดี '))];
+      expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([HEBREW]);
+      expect(lineOf(lines(runs, new Set(['Noto Sans Thai'])), LATIN_ONLY)).toEqual([HEBREW]);
+    } finally {
+      host.declined = null;
+    }
+  });
+
+  it('demotes to the generic face only where the shared table records it first', () => {
+    const runs = [run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))];
+    // Without the generic-first record a realm may not measure the route.
+    host.declined = /^(?:(?!Arabic)[^])*, sans-serif/;
+    try {
+      expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([ARABIC]);
+    } finally {
+      host.declined = null;
+    }
+    expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([GENERIC]);
   });
 
   it('keeps the box of an authored face present on the host', () => {

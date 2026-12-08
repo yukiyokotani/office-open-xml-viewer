@@ -86,6 +86,9 @@ export interface FontResolver {
   /** The admitted measured line of a native family list (as
    * {@link FontResolution.routeLineMetric}), if any. */
   nativeRouteLineMetric?(familyList: string, weight: number, style: FontStyle): NativeRouteLineMetric | undefined;
+  /** Whether the admitted table records the list's generic keyword as its
+   * first available family ({@link nativeRouteGenericFirstKey}). */
+  nativeRouteGenericFirst?(familyList: string, weight: number, style: FontStyle): boolean;
   /** Registry scope used only to delimit the shared run-context proof rule.
    * It does not authorize changing a scalar's slot or selected face. */
   configuredSubstituteScript?(requestedFamily: string | null | undefined): FontSubstituteScript | undefined;
@@ -154,6 +157,13 @@ export interface FontResolverOptions {
  * and the normalized tuple. */
 export function nativeRouteMetricKey(familyList: string, weight: number, style: FontStyle): string {
   return JSON.stringify([familyList, weight, style]);
+}
+
+/** The admitted-table key recording that a list's first available family is
+ * its generic keyword (core NativeRouteGenericLine). It never equals a
+ * {@link nativeRouteMetricKey}, so no resolution takes it for a line. */
+export function nativeRouteGenericFirstKey(familyList: string, weight: number, style: FontStyle): string {
+  return JSON.stringify(['generic', familyList, weight, style]);
 }
 
 // DOCX family keys use the locale-independent Unicode lowercase mapping. It is
@@ -428,6 +438,10 @@ export function createFontResolver(
     },
     nativeRouteLineMetric(familyList: string, weight: number, style: FontStyle): NativeRouteLineMetric | undefined {
       return ownValue(nativeRouteMetrics, nativeRouteMetricKey(familyList, normalizedWeight(weight), style));
+    },
+    nativeRouteGenericFirst(familyList: string, weight: number, style: FontStyle): boolean {
+      return ownValue(nativeRouteMetrics, nativeRouteGenericFirstKey(familyList, normalizedWeight(weight), style))
+        !== undefined;
     },
     resolve(request: Readonly<FontRequest>): FontResolution {
       const key = JSON.stringify([

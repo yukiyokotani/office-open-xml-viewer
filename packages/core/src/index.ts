@@ -886,6 +886,8 @@ export {
   type NamedFamilyOracle,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
+  type NativeRouteGenericLine,
+  type NativeRouteLine,
   type NativeRouteNormalLine,
   type NativeRoutePrimaryAdmission,
 } from './fonts/native-route-line-metrics';

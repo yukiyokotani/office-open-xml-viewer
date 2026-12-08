@@ -1798,15 +1798,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // them is read from the admitted measured lines of the lists they head
       // (nativeRouteTailLists), which every layout realm shares: a list whose
       // verified first available face is a later family shows that this one
-      // is absent; one this family heads judges its clusters. A list without
-      // an admitted line settles nothing, and the box stays.
+      // is absent; one this family heads judges its clusters; one whose
+      // generic keyword draws first (nativeRouteGenericFirst) shows that
+      // every family it names is absent. A list without an admitted result
+      // settles nothing, and the box stays.
       const stillAhead = new Set(nextEntries ? aheadOfGeneric(nextEntries) : []);
       const weight = primary.weight ?? 400;
       const style = primary.style === 'italic' ? 'italic' as const : 'normal' as const;
       const drawsRest = nativeRouteTailLists(route.familyList).slice(head.length - 1).some(({ family, list }) => {
         if (stillAhead.has(family)) return false;
         const tail = input.fonts.nativeRouteLineMetric?.(list, weight, style);
-        if (!tail?.requiresGlyphCoverage) return true;
+        if (!tail) return input.fonts.nativeRouteGenericFirst?.(list, weight, style) !== true;
+        if (!tail.requiresGlyphCoverage) return true;
         if (tail.nativeRoutePrimaryFamily !== family) return false;
         const judgeTail = (part: string) => localFontMetricClusterOwnership(tail as ResolvedFontMetric, part, route);
         const owned = judgeTail(rest.join(''));
@@ -1815,6 +1818,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         return rest.some((cluster) => participation(judgeTail, cluster, byCluster.get(cluster)) !== 'none');
       });
       if (drawsRest) break;
+      // The demoted route's first available face must be known from the
+      // same shared table: an admitted line names it, or the table records
+      // that its generic keyword draws first. Otherwise each realm would
+      // measure the route against its own fonts, and main-thread and worker
+      // layout could reserve different boxes; the current box stays.
+      if (next.routeLineMetric === undefined
+        && input.fonts.nativeRouteGenericFirst?.(next.route.familyList, next.weight, next.style) !== true) break;
       if (judged.some((state) => state !== 'none')) kept.push(current);
       pending = rest;
       current = next;

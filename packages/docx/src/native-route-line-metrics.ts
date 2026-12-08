@@ -4,12 +4,14 @@ import {
   releaseFontFaces,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
-  type NativeRouteNormalLine,
+  type NativeRouteLine,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { docxRenderedTextUsages, type DocxRenderedTextUsage } from './document-content.js';
-import { nativeRouteMetricKey, nativeRouteTailLists, type NativeRouteLineMetric } from './layout/font-service.js';
+import {
+  nativeRouteGenericFirstKey, nativeRouteMetricKey, nativeRouteTailLists, type NativeRouteLineMetric,
+} from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
 
@@ -203,12 +205,12 @@ export function docxNativeRouteRequests(
 export async function measureDocxNativeRouteLines(
   requests: readonly NativeRouteLineRequest[],
   retainSentinels: boolean,
-): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
+): Promise<{ lines: (NativeRouteLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
   const faces = await loadNativeRouteSentinels(owner.fonts);
   if (!faces) return { lines: requests.map(() => null), faces: [] };
-  let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
+  let lines: (NativeRouteLine | null)[] = requests.map(() => null);
   try {
     if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary);
   } catch { /* Declined: Canvas boxes remain. */ }
@@ -223,15 +225,26 @@ export async function measureDocxNativeRouteLines(
  * baseline and the Canvas descent below it; the authored face's Office class
  * is applied at selection. */
 export function admitDocxNativeRouteLines(
-  lines: readonly (NativeRouteNormalLine | null)[],
+  lines: readonly (NativeRouteLine | null)[],
   fontSet: FontFaceSet | null,
 ): Record<string, NativeRouteLineMetric> {
-  const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null);
+  const measured = lines.filter((line): line is NativeRouteLine => line !== null);
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();
   measured.forEach((line, index) => {
     if (!verified[index]) return;
+    if (line.generic) {
+      // A list whose generic keyword draws first: no line (the unnamed face
+      // keeps its Canvas box), only the shared fact, under its own key so no
+      // resolution reads it as a measured line (font-service.ts
+      // nativeRouteGenericFirst; text.ts lineBoxFaces).
+      metrics[nativeRouteGenericFirstKey(line.familyList, line.weight, line.style)] = Object.freeze({
+        family: line.primaryFamily, requestedFamily: line.primaryFamily,
+        weight: line.weight, style: line.style, nativeRoutePrimaryFamily: line.primaryFamilyText,
+      });
+      return;
+    }
     const ascent = line.ascentRatio + line.lineGapRatio;
     const descent = line.descentRatio;
     if (!(Number.isFinite(ascent) && Number.isFinite(descent) && ascent >= 0 && descent >= 0

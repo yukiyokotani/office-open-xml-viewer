@@ -32,7 +32,26 @@ export interface NativeRouteNormalLine extends NativeRouteLineRequest {
   readonly descentRatio: number;
   /** CSS normal line minus the Canvas font box; signed. */
   readonly lineGapRatio: number;
+  readonly generic?: never;
 }
+
+/** A native route whose first available family is its generic keyword:
+ * every named family before it resolves to no face in the DOM realm. An
+ * unnamed face has no normal line to measure (it keeps its Canvas box), but
+ * the identification itself is shared data like a measured line: the layout
+ * realm re-identifies it ({@link verifyNativeRouteNormalLines}) before
+ * admitting it, so every realm reads the same answer to which face draws
+ * first. */
+export interface NativeRouteGenericLine extends NativeRouteLineRequest {
+  /** Index in the family list of the generic keyword. */
+  readonly primaryIndex: number;
+  readonly primaryFamily: string;
+  readonly primaryFamilyText: string;
+  readonly generic: true;
+}
+
+/** One route's result of the DOM-realm measurement. */
+export type NativeRouteLine = NativeRouteNormalLine | NativeRouteGenericLine;
 
 /** Format policy: whether an identified first available family may be
  * measured and admitted. */
@@ -105,22 +124,34 @@ function primaryIndex(
   return undefined;
 }
 
-/** First available family of a route in this realm, or undefined when the
- * route cannot be judged: a generic keyword (an unnamed face), or a registered
+/** First available family of a route in this realm (a named family or the
+ * generic keyword), or undefined when the route cannot be judged: a registered
  * FontFace at or before it (an application or web resource whose unicode-range
  * coverage, not installation, decides which clusters it draws). */
-function identifiedPrimary(
+function routePrimary(
   context: CanvasFontBoxProbeContext,
   entries: readonly FamilyEntry[],
   registered: ReadonlySet<string>,
   memo: Map<string, boolean>,
 ): number | undefined {
   const index = primaryIndex(context, entries, memo);
-  if (index === undefined || entries[index]!.generic) return undefined;
+  if (index === undefined) return undefined;
   for (let entry = 0; entry <= index; entry += 1) {
-    if (registered.has(entries[entry]!.name.toLowerCase())) return undefined;
+    if (!entries[entry]!.generic && registered.has(entries[entry]!.name.toLowerCase())) return undefined;
   }
   return index;
+}
+
+/** The named first available family of a route ({@link routePrimary}); a
+ * generic keyword (an unnamed face) has no line to measure. */
+function identifiedPrimary(
+  context: CanvasFontBoxProbeContext,
+  entries: readonly FamilyEntry[],
+  registered: ReadonlySet<string>,
+  memo: Map<string, boolean>,
+): number | undefined {
+  const index = routePrimary(context, entries, registered, memo);
+  return index === undefined || entries[index]!.generic ? undefined : index;
 }
 
 interface NormalBox { readonly height: number; readonly ascent: number; readonly descent: number }
@@ -145,15 +176,17 @@ const LINEAR_PROBE_ATTEMPTS = 4;
  * linear-scale attempt, never one per route or per segment.
  *
  * Requires the sentinels to be loaded in `owner.fonts`. A request whose first
- * available family cannot be identified, that `admitted` declines, whose
- * computed list differs, or whose box does not scale linearly yields null.
+ * available family is its generic keyword yields that identification
+ * ({@link NativeRouteGenericLine}). A request whose first available family
+ * cannot be identified, that `admitted` declines, whose computed list
+ * differs, or whose box does not scale linearly yields null.
  */
 export function measureNativeRouteNormalLines(
   requests: readonly NativeRouteLineRequest[],
   owner: Document,
   admitted: NativeRoutePrimaryAdmission,
-): (NativeRouteNormalLine | null)[] {
-  const results: (NativeRouteNormalLine | null)[] = requests.map(() => null);
+): (NativeRouteLine | null)[] {
+  const results: (NativeRouteLine | null)[] = requests.map(() => null);
   const context = owner.body ? newProbeContext(owner) : null;
   const view = owner.defaultView;
   if (!context || !view || !sentinelsWork(context)) return results;
@@ -180,8 +213,16 @@ export function measureNativeRouteNormalLines(
   requests.forEach((request, index) => {
     const entries = parseFamilyList(request.familyList);
     if (!entries) return;
-    const primary = identifiedPrimary(context, entries, registered, memo);
+    const primary = routePrimary(context, entries, registered, memo);
     if (primary === undefined) return;
+    if (entries[primary]!.generic) {
+      results[index] = Object.freeze({
+        familyList: request.familyList, weight: request.weight, style: request.style,
+        primaryIndex: primary, primaryFamily: entries[primary]!.name,
+        primaryFamilyText: entries[primary]!.text, generic: true as const,
+      });
+      return;
+    }
     if (!admitted(entries[primary]!.name, request.weight, request.style)) return;
     primaries.set(index, primary);
     const key = JSON.stringify([entries[primary]!.text, request.weight, request.style]);
@@ -260,7 +301,7 @@ export function measureNativeRouteNormalLines(
  * Canvas font box at the measured em; otherwise this realm draws with a
  * different face and the measurement does not describe it. */
 export function verifyNativeRouteNormalLines(
-  lines: readonly NativeRouteNormalLine[],
+  lines: readonly NativeRouteLine[],
   fontSet: FontFaceSet | null,
 ): boolean[] {
   const context = newProbeContext();
@@ -271,9 +312,12 @@ export function verifyNativeRouteNormalLines(
     const entries = parseFamilyList(line.familyList);
     if (!entries || entries[line.primaryIndex]?.name !== line.primaryFamily) return false;
     if (entries[line.primaryIndex]!.text !== line.primaryFamilyText
-      || identifiedPrimary(context, entries, registered, memo) !== line.primaryIndex) {
+      || entries[line.primaryIndex]!.generic !== (line.generic === true)
+      || routePrimary(context, entries, registered, memo) !== line.primaryIndex) {
       return false;
     }
+    // An unnamed face: the identification is the whole result.
+    if (line.generic) return true;
     context.font = `${line.style} ${line.weight} ${line.emPx}px ${line.primaryFamilyText}`;
     const box = context.measureText('');
     return Math.abs(box.fontBoundingBoxAscent - line.ascentRatio * line.emPx) < 1e-3
