@@ -1118,6 +1118,16 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(16 / 12, 9);
   });
 
+  it('measures the last character with the variation selector that shapes it', () => {
+    const m = makeRecordingCtx();
+    const measured: string[] = [];
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => { measured.push(t); return measure(t); };
+    playEmf(symbolTextFile('Arial', 0, 'i\u25aa\ufe0f', 0, [45, 24, 0]), m.ctx, 100, 100);
+    expect(measured).toContain('i\u25aa\ufe0f');
+    expect(measured).not.toContain('i\u25aa');
+  });
+
   it('judges a trailing space by the converted symbol text', () => {
     const m = makeRecordingCtx(() => false);
     const report = vi.fn();

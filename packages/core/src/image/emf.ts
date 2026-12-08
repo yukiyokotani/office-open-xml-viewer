@@ -2023,7 +2023,8 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // points (spaces, bidi marks, joiners paint nothing, so their advances
   // place nothing visible; a visible format character such as U+06DD
   // counts), judged by what it draws as. The fit spans the string through
-  // that character.
+  // that character and the ignorable code points right after it (a
+  // variation selector, a joiner: they shape it).
   let lastIndex = advances ? pieces.length - 1 : -1;
   while (lastIndex > 0 && /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]*$/u.test(pieces[lastIndex]!)) lastIndex--;
   if (advances && lastIndex > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
@@ -2041,7 +2042,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // The drawn frame is the device escapement; an unequal axis scale (or a
     // transform) turning the mapped baseline off it cannot carry the extent.
     const frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
-    const painted = ctx.measureText(pieces.slice(0, lastIndex + 1).join('')).width;
+    let paintedEnd = lastIndex + 1;
+    while (paintedEnd < pieces.length && /^\p{Default_Ignorable_Code_Point}*$/u.test(pieces[paintedEnd]!)) paintedEnd++;
+    const painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
     if (painted > 0) {
       const lastStart = Array.from(authored).slice(0, lastIndex).join('').length;
       let lead = 0;
