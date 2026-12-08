@@ -2714,7 +2714,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // measures the span here, and every later consumer compares, caches and
       // paints by that route.
       const lang = appliedLanguage?.(resolved);
-      const { substituteScript, font, applied: _applied, range: _range, faceBasis, ...group } = resolved;
+      const { substituteScript, font, applied: _applied, range: _range, faceBasis: _basis, ...group } = resolved;
       const fontRoute = lang === undefined ? font.route : canvasFontRouteWithLanguage(font.route, lang);
       const measurement = request.measure === false ? {
         advancePt: 0,
@@ -2735,7 +2735,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // table every layout realm reads records it, never a measurement of
       // this realm. It is the span's line box only: advance, ink and
       // ascentPt/descentPt stay the paint route's.
-      const boxFont = lineBoxFont(font, group.text, group.script, faceBasis, complexScripts);
+      // Decided for the span's whole slot, the text as it is without language
+      // seams: an applied Canvas language may partition paint, never the box.
+      const slot = !crossing ? resolved
+        : slots.find((candidate) => candidate.start <= resolved.start && resolved.end <= candidate.end);
+      const boxFont = slot && lineBoxFont(slot.font, slot.text, slot.script, slot.faceBasis, complexScripts);
       const boxMetric = request.measure === false ? undefined : boxFont?.routeLineMetric;
       return Object.freeze({
         ...group, ...measurement, font, fontRoute,

@@ -82,7 +82,10 @@ type DocRun = import('./types.js').DocRun;
  * face of the font string's family list. `realm` describes a layout realm
  * whose Canvas differs where the admitted table does not bind it: faces it
  * does not see (`lacking`), and another box for the generic family. */
-interface Realm { readonly lacking?: ReadonlySet<string>; readonly generic?: { ascent: number; descent: number } }
+interface Realm {
+  readonly lacking?: ReadonlySet<string>;
+  readonly generic?: { ascent: number; descent: number };
+}
 function hostContext(realm: Realm = {}): CanvasRenderingContext2D {
   let font = '10px serif';
   const ctx = {
@@ -261,6 +264,25 @@ describe('line box of the face that paints a span in a mixed-script sequence (#2
       { lacking: new Set([ARABIC_FACE]) }, { lacking: new Set(['Noto Sans Thai', 'Noto Sans Devanagari']) },
       { generic: { ascent: 0.9, descent: 0.2 } },
     ]) expect(lines(runs, realm)).toEqual(everywhere);
+  });
+
+  it('decides the box for the text without its language seams', () => {
+    // Stretches of one slot naming different §17.3.2.20 languages: a realm
+    // that applies them paints two spans, one that cannot paints one. The
+    // slot holds both scripts in either, so no span's box leaves the paint
+    // route's.
+    const text = 'אבمرحبا';
+    const model = modelOf([{ ...run('אב'), langBidi: 'he-il' }, { ...run('مرحبا'), langBidi: 'ar-sa' }] as DocRun[]);
+    const spans = [false, true].map((languages) => createLayoutServices(model, {
+      measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+      ...(languages ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true } } : {}),
+    }).text.shape({ text, fontSizePt: 10, measure: true, complexScript: true, substituteContext: { text, offset: 0 },
+      languageRanges: [{ end: 2, complexScriptLanguage: 'he-il' }, { end: 7, complexScriptLanguage: 'ar-sa' }],
+      fonts: { ascii: 'Absent Sans 1843', highAnsi: 'Absent Sans 1843', complexScript: 'Absent Sans 1843' } }).spans);
+    expect(spans.map((realm) => realm.map((span) => [span.text, span.fontRoute.lang]))).toEqual([
+      [[text, undefined]], [['אב', 'he-il'], ['مرحبا', 'ar-sa']],
+    ]);
+    for (const realm of spans) for (const span of realm) expect(span.lineBoxFont ?? span.lineBox).toBeUndefined();
   });
 
   it('keeps the box where the list without the promotion draws its generic keyword first', () => {
