@@ -7,6 +7,7 @@ import {
   type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
+import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { docxRenderedTextUsages } from './document-content.js';
 import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
@@ -57,13 +58,22 @@ export function docxNativeRouteRequests(
   const visited = new Set<string>();
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,
-    eastAsiaLanguage: string | undefined,
+    eastAsiaLanguage: string | undefined, usageText?: string,
   ) => {
     const name = family?.trim();
     if (!name) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' as const : 'normal' as const;
-    const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null]);
+    // A text that mixes scripts resolves to a family list no single-script
+    // probe produces: layout gives every fragment the complex scripts of its
+    // whole sequence (text.ts slotFallbackScripts) and the CJK fallback of
+    // its Han. Such a text is resolved as itself, once per script combination
+    // (the scripts, never the text, name the list). The East Asian slot reads
+    // only Han and the CJK scripts, which the probes already cover.
+    const complex = usageText ? fallbackScriptsOf(usageText).filter((script) => script !== 'cjk') : [];
+    const han = usageText ? containsHanScript(usageText) : false;
+    const mixed = complex.length + (han ? 1 : 0) >= 2 ? `${han ? 'H' : ''}${complex.join(',')}` : null;
+    const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null, mixed]);
     if (visited.has(key)) return;
     visited.add(key);
     const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
@@ -72,7 +82,9 @@ export function docxNativeRouteRequests(
     // generated field results (number formats, dates) can produce text that
     // the cached text lacks.
     for (const slot of ['ascii', 'eastAsia', 'complexScript'] as const) {
-      for (const probe of ENUMERATION_PROBES) {
+      const probes: readonly string[] = mixed !== null && slot !== 'eastAsia'
+        ? [...ENUMERATION_PROBES, usageText!] : ENUMERATION_PROBES;
+      for (const probe of probes) {
         const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
         if (resolved.source !== 'native') continue;
         const request = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
@@ -85,10 +97,10 @@ export function docxNativeRouteRequests(
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
     const bold = usage.bold === true;
     const italic = usage.italic === true;
-    for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage);
+    for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, usage.text);
     if (usage.text && (usage.latinFontFamily === null
       || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
-      visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage);
+      visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, usage.text);
     }
   }
   return [...requests.values()];

@@ -53,6 +53,45 @@ describe('native route enumeration', () => {
   });
 });
 
+describe('native route enumeration of mixed-script text', () => {
+  const empty = { default: null, first: null, even: null };
+  const modelOf = (texts: string[]) => ({
+    section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+    body: [{ type: 'paragraph', runs: texts.map((text) => run(text)), defaultFontFamily: 'Absent Serif 1843' }],
+    headers: empty, footers: empty,
+    // No class: the sans-serif stack, which has library faces for every script.
+    fontFamilyClasses: {},
+  }) as unknown as DocxDocumentModel;
+  const keysOf = (model: DocxDocumentModel) => nativeRouteLineRequests(model, model, {})
+    .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style));
+
+  it('requests the combined fallback list of a text with two complex scripts', () => {
+    const text = 'مرحبا สวัสดี';
+    const model = modelOf([text]);
+    const layoutServices = createLayoutServices(model, {});
+    const keys = keysOf(model);
+    for (const slot of ['ascii', 'complexScript'] as const) {
+      const resolved = layoutServices.text.resolve({ text, fonts: { ascii: 'Absent Serif 1843',
+        complexScript: 'Absent Serif 1843' }, slot, weight: 400, style: 'normal' });
+      expect(resolved.source).toBe('native');
+      if (resolved.source !== 'native') continue;
+      expect(keys).toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+      // The single-script probes alone never produce this list.
+      const single = keysOf(modelOf(['مرحبا', 'สวัสดี']));
+      expect(single).not.toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+    }
+  });
+
+  it('requests the same lists for single-script text as before, once per combination', () => {
+    const base = new Set(keysOf(modelOf(['Latin text'])));
+    expect(new Set(keysOf(modelOf(['Latin text', 'مرحبا', 'สวัสดี', 'שלום'])))).toEqual(
+      new Set(keysOf(modelOf(['مرحبا'])).concat(keysOf(modelOf(['สวัสดี'])), keysOf(modelOf(['שלום'])), [...base])));
+    // Two runs of the same combination add no further request.
+    expect(keysOf(modelOf(['مرحبا สวัสดี', 'سلام ภาษา']))).toEqual(keysOf(modelOf(['مرحبا สวัสดี'])));
+  });
+});
+
 const EMPTY_STORIES = { default: null, first: null, even: null };
 
 function documentWith(runs: DocRun[], fonts: Readonly<{
