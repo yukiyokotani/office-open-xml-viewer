@@ -1,10 +1,14 @@
 import {
+  formatOrdinalNumber,
   loadNativeRouteSentinels,
   measureNativeRouteNormalLines,
+  parseDateTimePictureSwitch,
+  parseFieldFormatSwitch,
   releaseFontFaces,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
   type NativeRouteNormalLine,
+  type NumberFormat,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
@@ -65,35 +69,116 @@ function scriptMaskOf(text: string): number {
   return mask;
 }
 
+/** One displayed text of a candidate text sequence, by its scripts
+ * ({@link scriptMaskOf} bits): `required` it always shows; `optional` it may
+ * show in some layout and not in another, any subset of them (a run the final
+ * view omits, a generated field result whose script depends on the page). */
+interface SequenceItem { readonly required: number; readonly optional: number }
+
 /** The probe texts of a mixed-script text sequence (text.ts, face resolution
  * for a fragment): layout resolves every fragment of a sequence with the
  * complex scripts of the WHOLE sequence, and with the Han presence of the
  * fragment itself. A sequence spans adjacent runs of one formatting, so the
- * candidates are every contiguous stretch `masks[i..j]` of such runs, each
- * with Han absent (a fragment without Han) and, when the stretch holds Han,
- * present. Stretches of one script and no Han are the single-script probes.
- * Per start the union grows at most once per script, so the scan is linear. */
-function sequenceProbes(masks: readonly number[], into: Set<string>): void {
-  const next: number[] = new Array(HAN_BIT * 2).fill(-1);
-  const bits = [...COMPLEX_SCRIPT_PROBES.keys(), COMPLEX_SCRIPT_PROBES.length].map((bit) => 1 << bit);
-  for (let start = masks.length - 1; start >= 0; start -= 1) {
-    for (const bit of bits) if (masks[start]! & bit) next[bit] = start;
-    const ahead = bits.filter((bit) => next[bit]! >= 0).sort((a, b) => next[a]! - next[b]!);
+ * candidates are every contiguous stretch `items[i..j]` of such runs, with
+ * its required scripts and each subset of its optional ones, each with Han
+ * absent (a fragment without Han) and, when the stretch holds Han, present.
+ * A fragment's line box may drop any of the complex scripts, so every subset
+ * of them is a candidate too. Stretches of one script and no Han are the
+ * single-script probes. Per start the required and the optional union each
+ * grow at most once per script, and a union has at most 2^5 subsets (each
+ * with at most 2^4 subsets of its complex scripts), so the scan is linear in
+ * the items. */
+function sequenceProbes(items: readonly SequenceItem[], into: Set<string>): void {
+  const scripts = COMPLEX_SCRIPT_PROBES.length + 1;
+  // Index b < scripts: next item from `start` requiring script b; index
+  // scripts + b: next item that may show it.
+  const next: number[] = new Array(scripts * 2).fill(-1);
+  // The (required, optional) states already expanded: at most 2^10, so the
+  // subset expansion is bounded however many stretches reach one state.
+  const expanded = new Set<number>();
+  for (let start = items.length - 1; start >= 0; start -= 1) {
+    const { required, optional } = items[start]!;
+    for (let bit = 0; bit < scripts; bit += 1) {
+      if (required & (1 << bit)) next[bit] = start;
+      if (optional & (1 << bit)) next[scripts + bit] = start;
+    }
+    const ahead = next.map((at, index) => [at, index] as const).filter(([at]) => at >= 0)
+      .sort(([a], [b]) => a - b);
     let union = 0;
-    for (const bit of ahead) {
-      union |= bit;
-      const complex = union & (HAN_BIT - 1);
-      if (complex === 0) continue;
-      // The line box of a fragment lacking some of those scripts reads the
-      // list without their promotion (text.ts lineBoxFont): every subset of
-      // the complex scripts, with the same Han fact.
-      for (const han of union & HAN_BIT ? [false, true] : [false]) {
-        for (let kept = complex; kept > 0; kept = (kept - 1) & complex) {
-          if (han || (kept & (kept - 1)) !== 0) into.add(`${kept}:${han ? 1 : 0}`);
+    let maybe = 0;
+    for (const [index, [at, slot]] of ahead.entries()) {
+      if (slot < scripts) union |= 1 << slot;
+      else maybe |= 1 << (slot - scripts);
+      // Every item up to `at` is in the stretch: emit once per end position.
+      if (ahead[index + 1]?.[0] === at) continue;
+      const free = maybe & ~union;
+      const state = (union << scripts) | free;
+      if (expanded.has(state)) continue;
+      expanded.add(state);
+      // Each subset of the optional scripts the required ones do not hold.
+      for (let subset = free; ; subset = (subset - 1) & free) {
+        const shown = union | subset;
+        const complex = shown & (HAN_BIT - 1);
+        // The line box of a fragment lacking some of those scripts reads the
+        // list without their promotion (text.ts lineBoxFont): every subset
+        // of the complex scripts, with the same Han fact.
+        for (const han of shown & HAN_BIT ? [false, true] : [false]) {
+          for (let kept = complex; kept > 0; kept = (kept - 1) & complex) {
+            if (han || (kept & (kept - 1)) !== 0) into.add(`${kept}:${han ? 1 : 0}`);
+          }
         }
+        if (subset === 0) break;
       }
     }
   }
+}
+
+/** The scripts a page number in `format` can show: for a value of at least
+ * one up to the format's largest displayed value, every core converter draws from one
+ * table of one script (formatOrdinalNumber); otherwise it shows ASCII decimal
+ * digits or nothing, which show none. */
+function pageNumberScripts(format: string): number {
+  return scriptMaskOf(formatOrdinalNumber(1, format as NumberFormat));
+}
+
+/** The scripts of the displayed result of a field whose cached result is
+ * `cached`, as layout generates it (line-breaker/text-runs.ts
+ * resolveFieldText). A PAGE result shows the scripts of its own `\*` format
+ * or of any section's page-number format, and of none for page zero; a
+ * NUMPAGES result those of its format. A DATE or TIME picture copies its
+ * literals and spells ASCII items (core date-time-picture.ts), so its result
+ * shows the picture's scripts at any instant, or, when the formatter declines
+ * the picture, the cached result's. */
+function fieldItem(
+  field: Readonly<{ fieldType: string; instruction: string }>,
+  cached: string,
+  sectionPageScripts: number,
+): SequenceItem {
+  if (field.fieldType === 'page' || field.fieldType === 'numPages') {
+    const own = parseFieldFormatSwitch(field.instruction);
+    const optional = own !== null ? pageNumberScripts(own)
+      : field.fieldType === 'page' ? sectionPageScripts : 0;
+    return { required: 0, optional };
+  }
+  if (field.fieldType === 'date' || field.fieldType === 'time') {
+    // A picture the formatter supports shows a subset of its own scripts,
+    // one it does not the cached result's: either is a subset of both, so
+    // the picture is never formatted here (linear in the instruction).
+    // (An empty picture is no picture.)
+    const picture = parseDateTimePictureSwitch(field.instruction);
+    if (picture) return { required: 0, optional: scriptMaskOf(picture) | scriptMaskOf(cached) };
+  }
+  return { required: scriptMaskOf(cached), optional: 0 };
+}
+
+/** The scripts of every page-number format a section names (§17.6.12
+ * pgNumType fmt; absent is decimal). */
+function sectionPageNumberScripts(doc: DocxDocumentModel): number {
+  let scripts = pageNumberScripts(doc.section?.pageNumType?.fmt ?? 'decimal');
+  for (const element of doc.body ?? []) {
+    if (element.type === 'sectionBreak') scripts |= pageNumberScripts(element.pageNumType?.fmt ?? 'decimal');
+  }
+  return scripts;
 }
 
 const probeOf = (code: string): string => {
@@ -156,32 +241,48 @@ export function docxNativeRouteRequests(
   // the candidate text sequences of layout (line-breaker/text-sequence.ts).
   // A run's complex-script usage interleaves with its other usage (document-
   // content.ts textResultUsages), so usages are grouped by formatting, not
-  // by adjacency. An empty-text usage (paragraph start, inline object, mark)
-  // is a boundary: layout never joins text across one.
-  let groups = new Map<string, Array<{ usage: DocxRenderedTextUsage; mask: number }>>();
+  // by adjacency. An empty-text usage of no text or field run (paragraph
+  // start, inline object, mark) is a boundary: layout never joins text
+  // across one. An empty text or field run (an unselected optional hyphen
+  // among them) and a run the final view omits are no boundary; the omitted
+  // run shows its scripts only in the markup view, so they are optional.
+  const sectionPageScripts = sectionPageNumberScripts(doc);
+  let groups = new Map<string, Array<{ usage: DocxRenderedTextUsage; item: SequenceItem }>>();
   const flush = () => {
     for (const group of groups.values()) {
       const sequences = new Set<string>();
-      sequenceProbes(group.map((entry) => entry.mask), sequences);
+      sequenceProbes(group.map((entry) => entry.item), sequences);
+      // Each face tuple of the group once: its sequences are the group's.
+      const tuples = new Set<string>();
+      const once = (family: string | null | undefined, bold: boolean, italic: boolean,
+        eastAsiaLanguage: string | undefined) => {
+        const tuple = JSON.stringify([family ?? null, bold, italic, eastAsiaLanguage ?? null]);
+        if (tuples.has(tuple)) return;
+        tuples.add(tuple);
+        visit(family, bold, italic, eastAsiaLanguage, sequences);
+      };
       for (const { usage } of group) {
         const bold = usage.bold === true;
         const italic = usage.italic === true;
-        for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, sequences);
+        for (const family of usage.fontFamilies) once(family, bold, italic, usage.eastAsiaLanguage);
         if (usage.text && (usage.latinFontFamily === null
           || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
-          visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, sequences);
+          once(doc.minorFont, bold, italic, usage.eastAsiaLanguage);
         }
       }
     }
     groups = new Map();
   };
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
-    if (!usage.text) flush();
+    if (!usage.text && !usage.sequenceText && !usage.finalViewOmitted) flush();
     const key = JSON.stringify([usage.fontFamilies, usage.latinFontFamily ?? null,
       usage.bold === true, usage.italic === true]);
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);
-    group.push({ usage, mask: scriptMaskOf(usage.text) });
+    const shown = usage.field ? fieldItem(usage.field, usage.text, sectionPageScripts)
+      : { required: scriptMaskOf(usage.text), optional: 0 };
+    group.push({ usage, item: usage.finalViewOmitted
+      ? { required: 0, optional: shown.required | shown.optional } : shown });
   }
   flush();
   return [...requests.values()];
