@@ -90,6 +90,9 @@ function sequenceProbes(items: readonly SequenceItem[], into: Set<string>): void
   // Index b < scripts: next item from `start` requiring script b; index
   // scripts + b: next item that may show it.
   const next: number[] = new Array(scripts * 2).fill(-1);
+  // The (required, optional) states already expanded: at most 2^10, so the
+  // subset expansion is bounded however many stretches reach one state.
+  const expanded = new Set<number>();
   for (let start = items.length - 1; start >= 0; start -= 1) {
     const { required, optional } = items[start]!;
     for (let bit = 0; bit < scripts; bit += 1) {
@@ -106,6 +109,9 @@ function sequenceProbes(items: readonly SequenceItem[], into: Set<string>): void
       // Every item up to `at` is in the stretch: emit once per end position.
       if (ahead[index + 1]?.[0] === at) continue;
       const free = maybe & ~union;
+      const state = (union << scripts) | free;
+      if (expanded.has(state)) continue;
+      expanded.add(state);
       // Each subset of the optional scripts the required ones do not hold.
       for (let subset = free; ; subset = (subset - 1) & free) {
         const shown = union | subset;
@@ -240,13 +246,22 @@ export function docxNativeRouteRequests(
     for (const group of groups.values()) {
       const sequences = new Set<string>();
       sequenceProbes(group.map((entry) => entry.item), sequences);
+      // Each face tuple of the group once: its sequences are the group's.
+      const tuples = new Set<string>();
+      const once = (family: string | null | undefined, bold: boolean, italic: boolean,
+        eastAsiaLanguage: string | undefined) => {
+        const tuple = JSON.stringify([family ?? null, bold, italic, eastAsiaLanguage ?? null]);
+        if (tuples.has(tuple)) return;
+        tuples.add(tuple);
+        visit(family, bold, italic, eastAsiaLanguage, sequences);
+      };
       for (const { usage } of group) {
         const bold = usage.bold === true;
         const italic = usage.italic === true;
-        for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, sequences);
+        for (const family of usage.fontFamilies) once(family, bold, italic, usage.eastAsiaLanguage);
         if (usage.text && (usage.latinFontFamily === null
           || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
-          visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, sequences);
+          once(doc.minorFont, bold, italic, usage.eastAsiaLanguage);
         }
       }
     }

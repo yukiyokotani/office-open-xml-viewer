@@ -307,6 +307,9 @@ describe('native route enumeration across sequence seams (#2499)', () => {
       // the markup view).
       expect(covered([run('مرحبا '), run('שלום ', { ...revision, fontFamily: 'Absent Other 1843' }),
         run('สวัสดี')], views)).toEqual([]);
+      // Adjacent omitted runs of one markup formatting join in the markup view.
+      expect(covered([run('hello '), run('مرحبا ', revision), run('สวัสดี', revision), run(' world')], views))
+        .toEqual([]);
       expect(covered([run('مرحبا '), { type: 'anchorHost', fontFamily: 'Absent Serif 1843', ...revision } as unknown as DocRun,
         run('สวัสดี')], views)).toEqual([]);
     }
