@@ -1817,11 +1817,28 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 
 // ── text — EMR_EXTTEXTOUTW(84) ([MS-EMF] 2.3.5.8) ────────────────────────────
 
+// ExtTextOutOptions ([MS-EMF] 2.1.11).
+const ETO_CLIPPED = 0x0004;
+const ETO_GLYPH_INDEX = 0x0010;
+const ETO_PDY = 0x2000;
+// GraphicsMode ([MS-EMF] 2.1.16).
+const GM_ADVANCED = 2;
+// Largest stretch or squeeze that fitting a record to its Dx extent applies
+// (see drawText).
+const FIT_LIMIT = 4;
+
+/** A logical (world) vector → target px: the linear part of {@link toPx}. */
+function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
+  const px = (s.wt.m11 * vx + s.wt.m21 * vy) * pageScaleX(s);
+  const py = (s.wt.m12 * vx + s.wt.m22 * vy) * pageScaleY(s);
+  return [(px * s.W) / s.boundsW, (py * s.H) / s.boundsH];
+}
+
 function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): void {
   const recEnd = c.pos + c.remaining;
   if (c.remaining < 48) throw new RangeError('Truncated EMF text record');
   c.skip(16); // RECTL rclBounds (record offset 8..24)
-  c.u32(); // iGraphicsMode
+  const graphicsMode = c.u32(); // iGraphicsMode (GM_ADVANCED = 2)
   c.f32(); // exScale
   c.f32(); // eyScale
   // EMRTEXT at record offset 36:
@@ -1854,9 +1871,54 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     str += String.fromCharCode(dv.getUint16(o, true));
   }
   if (str.length === 0) return;
+  // MS-EMF 2.2.5 offDx (the last EMRTEXT field): nChars character advances
+  // in logical units, or with ETO_PDY nChars (x, y) pairs. MS-EMF calls the
+  // values unsigned, but the recording API takes `const INT *lpDx`
+  // (ExtTextOutW) and MS-WMF defines its Dx signed: they are read signed,
+  // as GDI plays them back. Like the string, the array must lie inside this
+  // record (its 32-bit alignment is not required for reading) and apart
+  // from the string. offDx 0 means none.
+  // GDI places character i at the sum of the advances before it, so the
+  // last character's own advance (and its Dy) only moves the current
+  // position: what the record paints spans the advances up to the last
+  // character plus that character itself. Only that leading sum is used (see
+  // the fit below).
+  const offDx = dv.getUint32(recStart + headerSize - 4, true);
+  // The string as stored: Dx index i belongs to its UTF-16 unit i.
+  const authored = str;
+  let advances: Int32Array | null = null;
+  let offsets: Int32Array | null = null;
+  // Glyph indices name glyphs of the recording font program, which playback
+  // does not have, but for a bitmap or vector face Windows treats the values
+  // as characters, and this player cannot tell the face's technology: such
+  // a record plays back whole as stored and unfitted, its Dx unread, as it
+  // did before Dx was read.
+  if (offDx !== 0 && !(options & ETO_GLYPH_INDEX)) {
+    const pdy = (options & ETO_PDY) !== 0;
+    const entries = nChars * (pdy ? 2 : 1);
+    // The string itself was validated above and is independent of the
+    // advances: an array outside the record or over the string is not read,
+    // and the text plays at its natural layout, as it did before Dx was read.
+    if (offDx >= headerSize && recStart + offDx + entries * 4 <= recEnd
+      && !(offDx < offString + nChars * 2 && offString < offDx + entries * 4)) {
+      advances = new Int32Array(nChars);
+      if (pdy) offsets = new Int32Array(nChars);
+      for (let i = 0; i < nChars; i++) {
+        const at = recStart + offDx + i * (pdy ? 8 : 4);
+        advances[i] = dv.getInt32(at, true);
+        if (offsets) offsets[i] = dv.getInt32(at + 4, true);
+      }
+    }
+  }
 
   const font = s.curFont;
   let symbolConverted = false;
+  let symbolAdvances = false;
+  // Symbol text this player could not resolve plays as stored, unfitted.
+  let symbolUnresolved = false;
+  // What each authored character (code point) draws as: itself, or its
+  // conversion below (which may add a variation selector).
+  let pieces = Array.from(str);
   if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
@@ -1869,8 +1931,14 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // every other symbol text. A code neither drawn nor mapped keeps the
     // record as stored with an explicit incompleteness report, enabling
     // strict callers to refuse.
-    if (options !== 0) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-    else {
+    if (options !== 0) {
+      unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+      symbolUnresolved = true;
+    } else {
+      // Symbol text with advances has always been reported: this player
+      // cannot place each symbol at its advance. The report stands unless
+      // the fit below honours the record's extent.
+      symbolAdvances = nChars > 1 && offDx !== 0;
       const styleWeight = `${font.italic ? 'italic ' : ''}${font.weight >= 700 ? 'bold ' : ''}`;
       const drawn = symbolCodeCoverage(s.ctx, font.face, styleWeight, s.fontFamilies);
       const symbolCode = (char: string): number | null => {
@@ -1884,21 +1952,17 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       }
       if (!allDrawn) {
         let gap = false;
-        const converted = Array.from(str, (char) => {
+        const converted = pieces.map((char) => {
           const code = symbolCode(char);
           const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
           if (mapped === undefined) gap = true;
           return mapped ?? char;
-        }).join('');
-        if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-        else { str = converted; symbolConverted = true; }
-      }
-      // MS-EMF 2.2.5 Dx advances position each character of symbol text,
-      // whichever face draws it, and this player draws the whole string in
-      // one Canvas call; preserve compatibility drawing but expose that
-      // remaining gap.
-      if (nChars > 1 && dv.getUint32(recStart + headerSize - 4, true) !== 0) {
-        unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
+        });
+        if (gap) {
+          unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+          symbolUnresolved = true;
+        }
+        else { pieces = converted; str = converted.join(''); symbolConverted = true; }
       }
     }
   }
@@ -1909,7 +1973,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     worldScaleY(s) *
     Math.abs(pageScaleY(s)) *
     deviceScaleY(s);
-  if (!Number.isFinite(px) || px < 1) return;
+  if (!Number.isFinite(px) || px < 1) {
+    if (symbolAdvances) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
+    return;
+  }
 
   const { ctx } = s;
   const [dx, dy] = toPx(s, refX, refY);
@@ -1933,12 +2000,113 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // counterclockwise from the device x-axis). Canvas angles are clockwise on a
   // y-down surface, so negate. Used for vertical axis labels (e.g. 900 = 90°).
   const escTenths = font?.escapement ?? 0;
-  try {
-    if (escTenths !== 0) {
+  const theta = (escTenths / 10) * (Math.PI / 180);
+  // Dx advances (MS-EMF 2.2.5) place each glyph in GDI. Canvas shapes the
+  // string itself (joining, conjuncts, marks, bidi) and offers no way to set
+  // the advance of the glyphs it produced, so placing glyphs one by one
+  // breaks the shaping it does. The authored extent is honoured instead:
+  // the record is drawn as one string, as without Dx, and scaled along its
+  // baseline about the reference point so its extent is the Dx sum (TA_LEFT,
+  // TA_RIGHT and TA_CENTER keep their anchor). Per-glyph positions within
+  // the record are an accepted web-platform limit. The sum maps to px as
+  // GDI maps an advance (Wine win32u font.c NtGdiExtTextOutW): the logical
+  // vector along the escapement baseline through the world → page → device
+  // → target transform; its length is the same in GM_COMPATIBLE, which only
+  // flips the vector's axes back. Only the linear part of the transform maps
+  // a vector (translations would cancel in floating point). This player
+  // draws the unmirrored, unsheared frame at the device escapement, so a
+  // mapped baseline that leaves that frame (a GM_ADVANCED reflection, shear
+  // or rotation; an escaped baseline under unequal axis scales) cannot carry
+  // the extent. A scale past FIT_LIMIT either way is not a face metric
+  // difference but spacing (tracking, a large advance) that a uniform
+  // stretch cannot represent: stretched or squeezed that far, the glyphs
+  // leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
+  // glyphs off the baseline, a negative advance moving one back and an
+  // extent ≤ 0 leave the record at its natural layout. A single character
+  // has no advance that places another, and a string with no width paints
+  // nothing a fit could change: both play as without Dx. Every fallback
+  // draws what playback drew before Dx was read, so none is reported: the
+  // record's content is all drawn, only its spacing is approximate.
+  let fit = 1;
+  // A non-finite reference point paints nothing, as without Dx (Canvas
+  // would drop a non-finite translate and draw at the origin instead).
+  // The last character is the last authored code point (a surrogate pair is
+  // one character) past any trailing white space and default-ignorable code
+  // points (spaces, bidi marks, joiners paint nothing, so their advances
+  // place nothing visible; a visible format character such as U+06DD and
+  // U+1680 OGHAM SPACE MARK, the one space with a glyph, count), judged by
+  // what it draws as. The fit spans the string through
+  // that character and the ignorable code points right after it (a
+  // variation selector, a joiner: they shape it).
+  let lastIndex = advances ? pieces.length - 1 : -1;
+  while (lastIndex > 0 && /^(?:(?!\u1680)[\p{Default_Ignorable_Code_Point}\p{White_Space}])*$/u.test(pieces[lastIndex]!)) lastIndex--;
+  // ETO_CLIPPED (MS-EMF 2.1.11) clips the text to the EMRTEXT rectangle,
+  // which this player does not apply (its reference point handling for
+  // TA_BOTTOM and TA_UPDATECP is approximate, so an applied clip could hide
+  // the whole run): a clipped record is left unfitted, so it never paints
+  // past what it painted before Dx was read.
+  if (advances && lastIndex > 0 && !(options & ETO_CLIPPED) && !symbolUnresolved
+    && Number.isFinite(dx) && Number.isFinite(dy)) {
+    const ux = Math.cos(theta);
+    const uy = -Math.sin(theta);
+    const flipX = graphicsMode !== GM_ADVANCED && toPxVector(s, 1, 0)[0] < 0;
+    const flipY = graphicsMode !== GM_ADVANCED && toPxVector(s, 0, 1)[1] < 0;
+    // GM_COMPATIBLE reverses the escapement when exactly one axis is
+    // reflected, maps the advance, then flips the reflected axes back (Wine
+    // win32u font.c NtGdiExtTextOutW): compare that baseline with the drawn one.
+    let [vx, vy] = toPxVector(s, ux, flipX !== flipY ? -uy : uy);
+    const length = Math.hypot(vx, vy);
+    if (flipX) vx = -vx;
+    if (flipY) vy = -vy;
+    // The drawn frame is the device escapement; an unequal axis scale (or a
+    // transform) turning the mapped baseline off it cannot carry the extent.
+    let frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
+    if (frameKept && graphicsMode === GM_ADVANCED) {
+      // GM_ADVANCED also carries the glyphs' ascent direction through the
+      // world transform: one it reflects or shears leaves the upright frame
+      // this player draws (and the clip below) as well.
+      const [wx, wy] = toPxVector(s, -uy, ux);
+      const across = Math.hypot(wx, wy);
+      frameKept = wx * -uy + wy * ux > 0 && Math.abs(wx * ux + wy * uy) <= across * 1e-9;
+    }
+    let paintedEnd = lastIndex + 1;
+    while (paintedEnd < pieces.length && /^\p{Default_Ignorable_Code_Point}*$/u.test(pieces[paintedEnd]!)) paintedEnd++;
+    // Measuring is optional: a context that cannot measure leaves the record
+    // as without Dx.
+    let painted = 0;
+    let before = 0;
+    try {
+      painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
+      if (painted > 0) before = ctx.measureText(pieces.slice(0, lastIndex).join('')).width;
+    } catch {
+      painted = 0;
+    }
+    if (painted > 0) {
+      const lastStart = Array.from(authored).slice(0, lastIndex).join('').length;
+      let lead = 0;
+      // A glyph moved off the baseline (ETO_PDY) or back along it (a
+      // negative advance) leaves the last character's end short of the
+      // painted extent.
+      let unordered = false;
+      for (let i = 0; i < lastStart; i++) {
+        lead += advances[i]!;
+        if (advances[i]! < 0 || (offsets && offsets[i] !== 0)) unordered = true;
+      }
+      const lastWidth = painted - before;
+      const extent = lead * length + lastWidth;
+      fit = extent / painted;
+      if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
+        fit = 1;
+      }
+    }
+  }
+  const draw = (scale: number): void => {
+    if (escTenths !== 0 || scale !== 1) {
       ctx.save();
       try {
         ctx.translate(dx, dy);
-        ctx.rotate((-escTenths / 10) * (Math.PI / 180));
+        if (escTenths !== 0) ctx.rotate(-theta);
+        if (scale !== 1) ctx.scale(scale, 1);
         ctx.fillText(str, 0, 0);
       } finally {
         ctx.restore(); // always unwind the save, even if fillText throws
@@ -1947,9 +2115,19 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       ctx.fillText(str, dx, dy);
     }
     s.drew = true;
+  };
+  let fitted = false;
+  try {
+    draw(fit);
+    fitted = fit !== 1;
   } catch {
-    // Some ctx mocks lack fillText; a missing fillText must not abort the render.
+    // Some ctx mocks lack fillText; a missing fillText must not abort the
+    // render. A fitted draw that fails falls back to the natural one.
+    if (fit !== 1) {
+      try { draw(1); } catch { /* as above */ }
+    }
   }
+  if (symbolAdvances && !fitted) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
 }
 
 // ── bitmaps — EMR_BITBLT(76) / EMR_STRETCHDIBITS(81) ([MS-EMF] 2.3.1) ─────────
@@ -2838,8 +3016,8 @@ function replayRecordStream(
  * once each, the content the player could not reproduce: unimplemented drawing
  * records, EMF+ content of an EMF+-only file that failed validation, and
  * damaged or malformed records. An empty list means no omission was detected;
- * it does not prove full fidelity (ordinary text advances, for example, are
- * still drawn with Canvas spacing).
+ * it does not prove full fidelity (the glyphs of text with authored Dx
+ * advances, for example, keep Canvas spacing within the authored extent).
  * The bitmap is what playback drew around those gaps (`null` when nothing
  * drew); a caller decides whether that partial picture is acceptable.
  */

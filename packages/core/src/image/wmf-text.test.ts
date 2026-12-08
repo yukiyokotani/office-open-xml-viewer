@@ -338,23 +338,24 @@ describe('WMF text: Font object and DC state records', () => {
   });
 
   it('aligns and advances by the whole ETO_PDY advance vector', () => {
-    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8).
+    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8), a
+    // positive Dy being up the glyphs (GDI-compatible playback), so 8 down.
     const pdy = (x: number, y: number) => extText(x, y, ascii('AB'), { options: 0x2000, dx: [10, -5, 10, -3] });
     const right = play(picture(font(), textAlign(0x1a), pdy(40, 50)));
-    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53]]);
+    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47]]);
     const centre = play(picture(font(), textAlign(0x1e), pdy(40, 50)));
-    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 54], ['B', 40, 49]]);
-    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 58).
+    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 46], ['B', 40, 51]]);
+    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 42).
     const cp = play(picture(font(), moveTo(40, 50), textAlign(0x1b), pdy(0, 0), textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53], ['C', 20, 58]]);
+    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47], ['C', 20, 42]]);
     // Rotated 90° counterclockwise: the same local shift, and the current
-    // position moves by the rotated start vector (+8, +20).
+    // position moves by the rotated start vector (-8, +20).
     const rotated = play(picture(font({ escapement: 900 }), moveTo(40, 50), textAlign(0x1b), pdy(0, 0),
       textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, 8], ['B', -10, 3], ['C', 0, 0]]);
+    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, -8], ['B', -10, -3], ['C', 0, 0]]);
     const origins = rotated.ops.filter((op) => op.op === 'translate').map((op) => op.args as number[]);
     expect(origins[0]).toEqual([40, 50]);
-    expect(origins[1][0]).toBeCloseTo(48);
+    expect(origins[1][0]).toBeCloseTo(32);
     expect(origins[1][1]).toBeCloseTo(70);
   });
 
@@ -396,8 +397,8 @@ describe('WMF text: META_EXTTEXTOUT options and Dx', () => {
   it('applies interleaved vertical advances with ETO_PDY to glyphs and background cells', () => {
     const run = play(join(header(), windowExt(), record(0x0201, u32(0x00ff00)), bkMode(2), font(), select(0), textAlign(0x18),
       extText(0, 50, ascii('AB'), { options: 0x2000, dx: [10, -5, 12, 0] }), eof()));
-    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 45]]);
-    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 27, 12, 24]]);
+    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 55]]);
+    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 37, 12, 24]]);
   });
 
   it('fills the ETO_OPAQUE rectangle with the background color and clips to ETO_CLIPPED', () => {
