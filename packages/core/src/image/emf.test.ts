@@ -1229,6 +1229,17 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('reports symbol text with advances even when its font is too small to draw', () => {
+    const file = symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTCREATEFONTINDIRECTW) pos += view.getUint32(pos + 4, true);
+    view.setInt32(pos + 12, 0, true); // lfHeight 0
+    const report = vi.fn();
+    playEmf(file, makeRecordingCtx().ctx, 100, 100, { onUnsupported: report });
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
   it('still reports symbol text whose advances are not honoured, as before Dx was fitted', () => {
     const file = symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [10, 10]);
     const view = new DataView(file.buffer);

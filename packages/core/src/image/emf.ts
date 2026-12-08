@@ -1966,7 +1966,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     worldScaleY(s) *
     Math.abs(pageScaleY(s)) *
     deviceScaleY(s);
-  if (!Number.isFinite(px) || px < 1) return;
+  if (!Number.isFinite(px) || px < 1) {
+    if (symbolAdvances) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
+    return;
+  }
 
   const { ctx } = s;
   const [dx, dy] = toPx(s, refX, refY);
