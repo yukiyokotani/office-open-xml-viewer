@@ -6,7 +6,8 @@ import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { measuredMetricForAuthoredClass, projectedResourceMetric } from './line-breaker/font-metrics.js';
-import type { ResolvedFontMetric } from '@silurus/ooxml-core';
+import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
+import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
 
 function run(text: string, fields: Partial<Record<string, unknown>> = {}): DocRun {
@@ -254,5 +255,117 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     });
     const text = segments.find((segment) => 'text' in segment) as LayoutTextSeg | undefined;
     expect(text?.latinSpaceAverageWidthRatio).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('native route enumeration across sequence seams (#2499)', () => {
+  const empty = { default: null, first: null, even: null };
+  const field = (fieldType: string, instruction: string, fallbackText: string): DocRun => ({
+    type: 'field', fieldType, instruction, fallbackText, fontFamily: 'Absent Serif 1843', fontSize: 11,
+    bold: false, italic: false, underline: false, strikethrough: false, color: null, background: null,
+    vertAlign: null,
+  } as unknown as DocRun);
+  const deleted = { revision: { kind: 'deletion', author: 'A', id: '1' } };
+  // Layout's lists for these runs in every environment given, against the
+  // enumeration of the one document (whose sections name `formats`).
+  const covered = (runs: DocRun[], environments: Array<Record<string, unknown>>, formats: string[] = []) => {
+    const model = {
+      section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+        marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36,
+        ...(formats[0] ? { pageNumType: { fmt: formats[0] } } : {}) },
+      body: [
+        ...formats.slice(1).map((fmt) => ({ type: 'sectionBreak', pageNumType: { fmt } })),
+        { type: 'paragraph', runs, defaultFontFamily: 'Absent Serif 1843' },
+      ],
+      headers: empty, footers: empty, fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const layoutServices = createLayoutServices(model, {});
+    const requested = new Set<string>();
+    for (const environment of environments) {
+      for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices, ...environment })) {
+        const text = segment as LayoutTextSeg;
+        if (text.fontSource !== 'native' || !text.fontRoute) continue;
+        requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
+          text.italic ? 'italic' : 'normal'));
+      }
+    }
+    const enumerated = new Set(nativeRouteLineRequests(model, model, {})
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    expect(requested.size).toBeGreaterThan(0);
+    return [...requested].filter((key) => !enumerated.has(key));
+  };
+  const views = [{}, { showTrackedChanges: true }];
+
+  it('joins a sequence across a run the final view omits', () => {
+    for (const kind of ['deletion', 'moveFrom']) {
+      const revision = { revision: { ...deleted.revision, kind } };
+      expect(covered([run('مرحبا '), run('שלום ', revision), run('สวัสดี')], views)).toEqual([]);
+      // A deleted run of another face, and a deleted anchor (a boundary in
+      // the markup view).
+      expect(covered([run('مرحبا '), run('שלום ', { ...revision, fontFamily: 'Absent Other 1843' }),
+        run('สวัสดี')], views)).toEqual([]);
+      expect(covered([run('مرحبا '), { type: 'anchorHost', fontFamily: 'Absent Serif 1843', ...revision } as unknown as DocRun,
+        run('สวัสดี')], views)).toEqual([]);
+    }
+    expect(covered([run('مرحبا '), field('page', 'PAGE', '1'), run('สวัสดี')].map((r, i) =>
+      i === 1 ? { ...r, ...deleted } as unknown as DocRun : r), views, ['hebrew1'])).toEqual([]);
+  });
+
+  it('joins a sequence across an unselected optional hyphen and an empty run', () => {
+    expect(covered([run('مرحبا'), run('', { optionalHyphen: true }), run('สวัสดี')], views)).toEqual([]);
+    expect(covered([run('مرحبا '), run(''), run('สวัสดี')], views)).toEqual([]);
+    expect(covered([run('مرحبا '), field('other', 'REF x', ''), run('สวัสดี')], views)).toEqual([]);
+  });
+
+  it('probes the scripts of a generated PAGE or NUMPAGES result', () => {
+    const pages = (format: string) => [{ pageNumberFormat: format }, { pageNumberFormat: format, displayPageNumber: 0 }];
+    // The section format, and the field's own switch, select the script.
+    for (const format of ['hebrew1', 'thaiNumbers', 'hindiNumbers', 'arabicAbjad', 'chineseCounting', 'decimal']) {
+      expect(covered([run('مرحبا '), field('page', 'PAGE', '1'), run(' สวัสดี')], pages(format),
+        ['decimal', format])).toEqual([]);
+    }
+    expect(covered([run('مرحبا '), field('page', 'PAGE \\* HEBREW1', '1'), run(' สวัสดี')], pages('decimal')))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('numPages', 'NUMPAGES \\* THAIARABIC', '1'), run(' שלום')],
+      [{ totalPages: 3 }])).toEqual([]);
+    // The cached result is never displayed: its script does not join.
+    expect(covered([run('مرحبا '), field('page', 'PAGE', 'א'), run(' สวัสดี')], pages('decimal')))
+      .toEqual([]);
+  });
+
+  it('shows in a page number of any value only scripts the number one shows', () => {
+    // native-route-line-metrics.ts pageNumberScripts: every ST_NumberFormat
+    // the core converter renders, and an unknown one (decimal).
+    const formats = ['decimal', 'upperRoman', 'lowerRoman', 'upperLetter', 'lowerLetter', 'decimalFullWidth',
+      'decimalHalfWidth', 'decimalZero', 'thaiNumbers', 'hindiNumbers', 'ideographDigital',
+      'japaneseDigitalTenThousand', 'koreanDigital', 'koreanDigital2', 'taiwaneseDigital', 'chineseCounting',
+      'taiwaneseCounting', 'chineseCountingThousand', 'chineseLegalSimplified', 'japaneseCounting',
+      'japaneseLegal', 'koreanCounting', 'koreanLegal', 'taiwaneseCountingThousand', 'ideographLegalTraditional',
+      'arabicAlpha', 'arabicAbjad', 'russianLower', 'russianUpper', 'thaiLetters', 'chosung', 'ganada',
+      'chicago', 'hindiVowels', 'hindiConsonants', 'decimalEnclosedCircle', 'decimalEnclosedCircleChinese',
+      'aiueoFullWidth', 'aiueo', 'hebrew1', 'hebrew2', 'hex', 'numberInDash', 'none', 'cardinalText',
+      'ordinalText', 'ordinal', 'unknownFormat'];
+    const values = [...Array.from({ length: 3001 }, (_, n) => n - 1),
+      ...Array.from({ length: 10 }, (_, k) => [10 ** k - 1, 10 ** k, 10 ** k + 1]).flat(), 2147483647];
+    for (const format of formats) {
+      const one = formatOrdinalNumber(1, format);
+      const scripts = new Set(fallbackScriptsOf(one));
+      for (const n of values) {
+        let text: string;
+        try { text = formatOrdinalNumber(n, format); } catch { continue; }
+        expect(fallbackScriptsOf(text).filter((script) => !scripts.has(script)), `${format} ${n}`).toEqual([]);
+        if (containsHanScript(text)) expect(containsHanScript(one), `${format} ${n}`).toBe(true);
+      }
+    }
+  });
+
+  it('probes the scripts of a generated DATE or TIME result', () => {
+    const now = [{ currentDateMs: Date.UTC(2026, 0, 2) }];
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "yyyy \'שנה\'"', '2020'), run(' สวัสดี')], now))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('time', 'TIME \\@ "H:mm"', 'א'), run(' สวัสดี')], now)).toEqual([]);
+    // An unsupported picture keeps the cached result.
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "ggg"', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ ""', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
   });
 });
