@@ -9,6 +9,7 @@ import {
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
+  familyClusterOwnership,
   localFontMetricClusterOwnership,
   normalizeFontMetricFamily,
   isSymbolFontFamily,
@@ -43,7 +44,7 @@ import type {
 } from './types.js';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import { parseFamilyList } from '@silurus/ooxml-core/internal/css-font-family';
+import { parseFamilyList, type FamilyEntry } from '@silurus/ooxml-core/internal/css-font-family';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
@@ -1690,11 +1691,14 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    * punctuation, spaces) have no script of their own: like letters, they
    * take the box of the face that draws them. A cluster without ink (a space)
    * draws nothing to size, so it counts only in a span of such clusters
-   * alone. When a face draws some of the clusters still to place and not all,
-   * its box is kept and joined with the boxes of the faces that draw the
-   * rest (`union`). Unknown ownership (no measured line, a cluster the proof
-   * cannot settle, a realm that cannot judge) keeps the current face's box,
-   * as does a face that is not a promoted face of a script the span lacks
+   * alone. When a face draws some of the clusters still to place and not all
+   * (or a cluster's base but not every mark of it), its box is kept and
+   * joined with the boxes of the faces that draw the rest (`union`). The
+   * demotion moves a script's other faces too; when one of them, which
+   * paints before the generic family, draws any of the rest, the current
+   * face's box is kept. Unknown ownership (no measured line, a cluster the
+   * proof cannot settle, a realm that cannot judge) keeps the current face's
+   * box, as does a face that is not a promoted face of a script the span lacks
    * (an authored face present on the host, the face of the span's own
    * script). East Asian slot routes never promote complex-script faces. The
    * routes reached are those of subsets of the sequence's scripts, which the
@@ -1715,39 +1719,80 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     let scripts = sequenceScripts;
     let pending: readonly string[] | undefined;
     const kept: FontResolution[] = [];
+    // Whether a face (judged by `judge`) draws all of a cluster, part of it
+    // (a base, but not every mark of it), none of it, or cannot be judged.
+    type Ownership = ReturnType<typeof localFontMetricClusterOwnership>;
+    const participation = (judge: (part: string) => Ownership, cluster: string, owned: boolean | undefined) => {
+      if (owned !== false) return owned === true ? 'all' as const : undefined;
+      const scalars = [...cluster];
+      if (scalars.length === 1) return 'none' as const;
+      let part = false;
+      for (const scalar of scalars) {
+        const alone = judge(scalar)?.[0]?.owned;
+        if (alone === undefined) return undefined;
+        part ||= alone;
+      }
+      return part ? 'part' as const : 'none' as const;
+    };
     // At most one step per script the span lacks.
     while (lacking.length > 0) {
       const primary = current.routeLineMetric;
       // A measured line that needs no ownership proof draws every cluster.
       if (!primary?.requiresGlyphCoverage) break;
-      const ownership = localFontMetricClusterOwnership(primary as ResolvedFontMetric, text, current.route);
+      const route = current.route;
+      const judgeFirst = (part: string) => localFontMetricClusterOwnership(primary as ResolvedFontMetric, part, route);
+      const ownership = judgeFirst(text);
       if (!ownership) break;
       if (pending === undefined) {
         const inked = ownership.filter(({ cluster }) => !INKLESS_CLUSTER.test(cluster));
         pending = (inked.length > 0 ? inked : ownership).map(({ cluster }) => cluster);
       }
       const owners = new Map(ownership.map(({ cluster, owned }) => [cluster, owned]));
-      const judged = pending.map((cluster) => owners.get(cluster));
-      if (judged.some((owned) => owned !== false && owned !== true)) break;
-      const rest = pending.filter((_, index) => judged[index] === false);
+      const judged = pending.map((cluster) => participation(judgeFirst, cluster, owners.get(cluster)));
+      if (judged.includes(undefined)) break;
+      // A cluster the face draws only in part still needs the faces that
+      // draw the rest of it.
+      const rest = pending.filter((_, index) => judged[index] !== 'all');
       if (rest.length === 0) break;
       // The script whose faces include the first available face: undoing its
       // promotion is the one change to the list up to that face.
-      const head = familyHead(current.route.familyList, primary.nativeRoutePrimaryFamily);
+      const head = familyHead(route.familyList, primary.nativeRoutePrimaryFamily);
       if (head === undefined) break;
       let next: FontResolution | undefined;
       let demoted: FallbackScript | undefined;
+      let nextEntries: readonly FamilyEntry[] | undefined;
       for (const script of lacking) {
         const resolved = resolve(basis.request, basis.han, scripts.filter((candidate) => candidate !== script));
-        const entries = parseFamilyList(resolved.route.familyList)?.map((entry) => entry.text);
-        if (!entries || head.some((entry, index) => entries[index] !== entry)) {
+        const entries = parseFamilyList(resolved.route.familyList) ?? undefined;
+        if (!entries || head.some((entry, index) => entries[index]?.text !== entry)) {
           next = resolved;
           demoted = script;
+          nextEntries = entries;
           break;
         }
       }
       if (!next) break;
-      if (rest.length < pending.length) kept.push(current);
+      // The demotion also moves the later faces of that script behind the
+      // generic family. They come before it in paint order, so they must
+      // draw none of the clusters still to place; otherwise the faces that
+      // paint them are not those of the demoted route.
+      const currentEntries = parseFamilyList(route.familyList) ?? [];
+      const ahead = (entries: readonly FamilyEntry[]) => {
+        const generic = entries.findIndex((entry) => entry.generic);
+        return entries.slice(0, generic < 0 ? entries.length : generic).map((entry) => entry.text);
+      };
+      const stillAhead = new Set(nextEntries ? ahead(nextEntries) : []);
+      const skipped = ahead(currentEntries).slice(head.length).filter((entry) => !stillAhead.has(entry));
+      const drawsRest = skipped.some((family) => {
+        const judgeFamily = (part: string) => familyClusterOwnership(family, primary.weight ?? 400,
+          primary.style === 'italic' ? 'italic' : 'normal', part);
+        const owned = judgeFamily(rest.join(''));
+        if (!owned) return true;
+        const byCluster = new Map(owned.map((entry) => [entry.cluster, entry.owned]));
+        return rest.some((cluster) => participation(judgeFamily, cluster, byCluster.get(cluster)) !== 'none');
+      });
+      if (drawsRest) break;
+      if (judged.some((state) => state !== 'none')) kept.push(current);
       pending = rest;
       current = next;
       scripts = scripts.filter((candidate) => candidate !== demoted);

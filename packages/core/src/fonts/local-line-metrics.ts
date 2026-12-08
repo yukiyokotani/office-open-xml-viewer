@@ -246,7 +246,34 @@ export function localFontMetricClusterOwnership(
   const nativeList = metric.nativeRoutePrimaryFamily;
   if (!nativeList || !route) return undefined;
   const prepared = preparedCoverage(metric, nativeList, route);
-  if (!prepared) return undefined;
+  return prepared && clusterOwnership(prepared, text);
+}
+
+const familyCoverage = new Map<string, CoverageRoute>();
+
+/** {@link localFontMetricClusterOwnership} for one family of a route's list
+ * (its CSS text) that has no measured line: whether that family draws each
+ * cluster, an absent family drawing none. Probes are retained per family
+ * and tuple (bounded). */
+export function familyClusterOwnership(
+  familyText: string, weight: number, style: 'normal' | 'italic', text: string,
+): { readonly cluster: string; readonly owned: boolean | undefined }[] | undefined {
+  const key = `${weight}\0${style}\0${familyText}`;
+  let prepared = familyCoverage.get(key);
+  if (!prepared) {
+    if (!nativeRouteSentinelsWork()) return undefined;
+    const fonts = nativeRouteOwnershipFonts(familyText, weight, style);
+    prepared = { measure: (cluster) => nativeRouteClusterOwned(fonts, cluster), results: new Map(), clusters: new Map() };
+    // Resource-governance bound, unrelated to layout or coverage decisions.
+    if (familyCoverage.size >= 64) familyCoverage.delete(familyCoverage.keys().next().value!);
+    familyCoverage.set(key, prepared);
+  }
+  return clusterOwnership(prepared, text);
+}
+
+function clusterOwnership(
+  prepared: CoverageRoute, text: string,
+): { cluster: string; owned: boolean | undefined }[] | undefined {
   const result: { cluster: string; owned: boolean | undefined }[] = [];
   for (const cluster of clustersOf(text)) {
     if (!nativeRouteClusterJudged(cluster)) {

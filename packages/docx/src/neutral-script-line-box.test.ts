@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 
 // Host faces of this fixture: the library fallback face of each complex
@@ -7,6 +7,9 @@ import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 // ASCII digits and punctuation); the generic face draws everything else.
 const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: number; script?: RegExp }>> = {
   'Noto Sans Arabic': { ascent: 1.1, descent: 0.6, gap: 0, script: /\p{Script=Arabic}/u },
+  // The Arabic face before Noto Sans Arabic in the stack; installed only
+  // where a test says so (`host.naskh`).
+  'Noto Naskh Arabic': { ascent: 1.2, descent: 0.65, gap: 0, script: /\p{Script=Arabic}/u },
   'Noto Sans Hebrew': { ascent: 0.95, descent: 0.45, gap: 0, script: /\p{Script=Hebrew}/u },
   'Noto Sans Thai': { ascent: 1.05, descent: 0.5, gap: 0, script: /\p{Script=Thai}/u },
   'Noto Sans Devanagari': { ascent: 1.2, descent: 0.4, gap: 0, script: /\p{Script=Devanagari}/u },
@@ -18,16 +21,26 @@ const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: num
 };
 const PRESENT_AUTHORED = 'Present Sans 1843';
 const NEUTRAL = /^[\s\p{Script=Common}]$/u;
-/** The script-neutral characters the library faces draw. */
-const host = { neutrals: NEUTRAL as RegExp | null };
+/** The script-neutral characters the library faces draw (Noto Naskh
+ * Arabic: `naskhNeutrals`). */
+const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as RegExp | null, naskh: false };
 const ownedBy = (family: string | undefined, cluster: string): boolean => {
   if (family === PRESENT_AUTHORED) return true;
+  // An absent face draws nothing.
+  if (family === 'Noto Naskh Arabic' && !host.naskh) return false;
   const script = family ? FACES[family]?.script : undefined;
-  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!host.neutrals?.test(scalar));
+  const neutrals = family === 'Noto Naskh Arabic' ? host.naskhNeutrals : host.neutrals;
+  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!neutrals?.test(scalar));
 };
+const ownershipOf = (family: string | undefined, text: string) =>
+  Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
+    // A cluster whose face the proof cannot settle (core
+    // nativeRouteClusterJudged): '#' here.
+    ({ cluster: segment, owned: segment === '#' ? undefined : ownedBy(family, segment) }));
 
 const familiesOf = (list: string) => list.split(',').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'));
-const primaryOf = (list: string): string | undefined => familiesOf(list).find((family) => family in FACES);
+const primaryOf = (list: string): string | undefined => familiesOf(list)
+  .find((family) => family in FACES && (host.naskh || family !== 'Noto Naskh Arabic'));
 
 // The sentinel ownership proof runs only in a browser: here a face owns a
 // cluster when it is its script's or a script-neutral character.
@@ -37,13 +50,10 @@ vi.mock('@silurus/ooxml-core', async (load) => {
     ...core,
     localFontMetricCoversText: (metric: ResolvedFontMetric, text: string) =>
       ownedBy(metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1'), text),
-    localFontMetricClusterOwnership: (metric: ResolvedFontMetric, text: string) => {
-      const family = metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1');
-      return Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
-        // A cluster whose face the proof cannot settle (core
-        // nativeRouteClusterJudged): '#' here.
-        ({ cluster: segment, owned: segment === '#' ? undefined : ownedBy(family, segment) }));
-    },
+    localFontMetricClusterOwnership: (metric: ResolvedFontMetric, text: string) =>
+      ownershipOf(metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1'), text),
+    familyClusterOwnership: (family: string, _weight: number, _style: string, text: string) =>
+      ownershipOf(family.replace(/^"(.*)"$/, '$1'), text),
   };
 });
 
@@ -201,6 +211,35 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     } finally {
       host.neutrals = NEUTRAL;
     }
+  });
+
+  it('keeps the face that draws the base of a cluster', () => {
+    // The Arabic face draws the digit, not the combining acute above it.
+    const result = lines([run(fill('مرحبا ') + fill('1\u0301 ') + fill('مرحبا '))]);
+    expect(lineOf(result, /^[1\u0301 ]+$/u)).toEqual([ARABIC_GENERIC]);
+  });
+
+  describe('with both faces of the Arabic stack installed', () => {
+    const NASKH = 18.5;
+    beforeEach(() => { host.naskh = true; });
+    afterEach(() => {
+      host.naskh = false;
+      host.neutrals = NEUTRAL;
+      host.naskhNeutrals = NEUTRAL;
+    });
+    it('sizes a Latin-only line by the face that paints it', () => {
+      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
+      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+      expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([NASKH]);
+    });
+    it('keeps the box when the second face draws what the first does not', () => {
+      const runs = [run(fill('مرحبا ') + fill('1234, ') + fill('مرحبا '))];
+      host.naskhNeutrals = / /;
+      expect(lineOf(lines(runs), /^[0-9, ]+$/)).toEqual([NASKH]);
+      // Neither Arabic face draws them: the generic face's box.
+      host.neutrals = / /;
+      expect(lineOf(lines(runs), /^[0-9, ]+$/)).toEqual([GENERIC]);
+    });
   });
 
   it('keeps the box where ownership is unknown', () => {
