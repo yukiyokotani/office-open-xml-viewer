@@ -7,8 +7,8 @@ import {
   type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
-import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
-import { docxRenderedTextUsages } from './document-content.js';
+import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { docxRenderedTextUsages, type DocxRenderedTextUsage } from './document-content.js';
 import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
@@ -47,6 +47,57 @@ const ENUMERATION_HAN_PROBE = '漢';
  * its generic (core fallbackFamilyList); Kana stands for non-Han CJK. */
 const ENUMERATION_PROBES = ['', ENUMERATION_HAN_PROBE, 'あ', 'ب', 'א', 'ก', 'क'] as const;
 
+/** One probe character per complex fallback script, in the order of core
+ * fallbackScriptsOf, which layout (text.ts complexFallbackScriptsOf) also
+ * uses; a probe of several scripts joins their characters. */
+const COMPLEX_SCRIPT_PROBES: ReadonlyArray<readonly [FallbackScript, string]> = [
+  ['arabic', 'ب'], ['hebrew', 'א'], ['thai', 'ก'], ['devanagari', 'क'],
+];
+const HAN_BIT = 1 << COMPLEX_SCRIPT_PROBES.length;
+
+/** The complex scripts (low bits) and Han (HAN_BIT) of a text, by the same
+ * script collection layout reads. */
+function scriptMaskOf(text: string): number {
+  if (!text) return 0;
+  const present = new Set(fallbackScriptsOf(text));
+  let mask = containsHanScript(text) ? HAN_BIT : 0;
+  COMPLEX_SCRIPT_PROBES.forEach(([script], bit) => { if (present.has(script)) mask |= 1 << bit; });
+  return mask;
+}
+
+/** The probe texts of a mixed-script text sequence (text.ts, face resolution
+ * for a fragment): layout resolves every fragment of a sequence with the
+ * complex scripts of the WHOLE sequence, and with the Han presence of the
+ * fragment itself. A sequence spans adjacent runs of one formatting, so the
+ * candidates are every contiguous stretch `masks[i..j]` of such runs, each
+ * with Han absent (a fragment without Han) and, when the stretch holds Han,
+ * present. Stretches of one script and no Han are the single-script probes.
+ * Per start the union grows at most once per script, so the scan is linear. */
+function sequenceProbes(masks: readonly number[], into: Set<string>): void {
+  const next: number[] = new Array(HAN_BIT * 2).fill(-1);
+  const bits = [...COMPLEX_SCRIPT_PROBES.keys(), COMPLEX_SCRIPT_PROBES.length].map((bit) => 1 << bit);
+  for (let start = masks.length - 1; start >= 0; start -= 1) {
+    for (const bit of bits) if (masks[start]! & bit) next[bit] = start;
+    const ahead = bits.filter((bit) => next[bit]! >= 0).sort((a, b) => next[a]! - next[b]!);
+    let union = 0;
+    for (const bit of ahead) {
+      union |= bit;
+      const complex = union & (HAN_BIT - 1);
+      if (complex === 0) continue;
+      for (const han of union & HAN_BIT ? [false, true] : [false]) {
+        if (!han && (complex & (complex - 1)) === 0) continue;
+        into.add(`${complex}:${han ? 1 : 0}`);
+      }
+    }
+  }
+}
+
+const probeOf = (code: string): string => {
+  const [complex, han] = code.split(':').map(Number) as [number, number];
+  return COMPLEX_SCRIPT_PROBES.filter((_, bit) => complex & (1 << bit)).map(([, probe]) => probe).join('')
+    + (han ? ENUMERATION_HAN_PROBE : '');
+};
+
 /** Every native route family list (with its tuple) that layout can request
  * for this document. A list missing here is only ever declined (Canvas box),
  * identically in every realm, because admission reads one shared table. */
@@ -56,53 +107,73 @@ export function docxNativeRouteRequests(
 ): NativeRouteLineRequest[] {
   const requests = new Map<string, NativeRouteLineRequest>();
   const visited = new Set<string>();
+  const request = (name: string, weight: number, style: 'italic' | 'normal',
+    eastAsiaLanguage: string | undefined, slot: 'ascii' | 'eastAsia' | 'complexScript', probe: string) => {
+    const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
+    const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
+    if (resolved.source !== 'native') return;
+    const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
+    requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
+  };
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,
-    eastAsiaLanguage: string | undefined, usageText?: string,
+    eastAsiaLanguage: string | undefined, sequences?: ReadonlySet<string>,
   ) => {
     const name = family?.trim();
     if (!name) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' as const : 'normal' as const;
-    // A text that mixes scripts resolves to a family list no single-script
-    // probe produces: layout gives every fragment the complex scripts of its
-    // whole sequence (text.ts slotFallbackScripts) and the CJK fallback of
-    // its Han. Such a text is resolved as itself, once per script combination
-    // (the scripts, never the text, name the list). The East Asian slot reads
-    // only Han and the CJK scripts, which the probes already cover.
-    const complex = usageText ? fallbackScriptsOf(usageText).filter((script) => script !== 'cjk') : [];
-    const han = usageText ? containsHanScript(usageText) : false;
-    const mixed = complex.length + (han ? 1 : 0) >= 2 ? `${han ? 'H' : ''}${complex.join(',')}` : null;
-    const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null, mixed]);
-    if (visited.has(key)) return;
-    visited.add(key);
-    const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
-    // Regional lists apply only to Han spans (language only in the eastAsia
-    // slot). Every usage is also resolved as Han and as each fallback script:
-    // generated field results (number formats, dates) can produce text that
-    // the cached text lacks.
-    for (const slot of ['ascii', 'eastAsia', 'complexScript'] as const) {
-      const probes: readonly string[] = mixed !== null && slot !== 'eastAsia'
-        ? [...ENUMERATION_PROBES, usageText!] : ENUMERATION_PROBES;
-      for (const probe of probes) {
-        const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
-        if (resolved.source !== 'native') continue;
-        const request = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
-        requests.set(nativeRouteMetricKey(request.familyList, request.weight, request.style), request);
+    const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null]);
+    if (!visited.has(key)) {
+      visited.add(key);
+      // Regional lists apply only to Han spans (language only in the eastAsia
+      // slot). Every usage is also resolved as Han and as each fallback script:
+      // generated field results (number formats, dates) can produce text that
+      // the cached text lacks.
+      for (const slot of ['ascii', 'eastAsia', 'complexScript'] as const) {
+        for (const probe of ENUMERATION_PROBES) request(name, weight, style, eastAsiaLanguage, slot, probe);
+      }
+    }
+    // Mixed-script sequences: the East Asian slot reads only Han and the CJK
+    // scripts, which the probes above cover; the language reaches only it.
+    for (const code of sequences ?? []) {
+      const sequenceKey = JSON.stringify([name, weight, style, code]);
+      if (visited.has(sequenceKey)) continue;
+      visited.add(sequenceKey);
+      for (const slot of ['ascii', 'complexScript'] as const) {
+        request(name, weight, style, undefined, slot, probeOf(code));
       }
     }
   };
   visit(doc.majorFont, false, false, undefined);
   visit(doc.minorFont, false, false, undefined);
-  for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
-    const bold = usage.bold === true;
-    const italic = usage.italic === true;
-    for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, usage.text);
-    if (usage.text && (usage.latinFontFamily === null
-      || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
-      visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, usage.text);
+  // Adjacent usages of one formatting (every slot's face, weight and style;
+  // never the language, which is no sequence boundary) form the candidate
+  // text sequences of layout (line-breaker/text-sequence.ts).
+  let windowKey: string | undefined;
+  let window: Array<{ usage: DocxRenderedTextUsage; mask: number }> = [];
+  const flush = () => {
+    if (window.length === 0) return;
+    const sequences = new Set<string>();
+    sequenceProbes(window.map((entry) => entry.mask), sequences);
+    for (const { usage } of window) {
+      const bold = usage.bold === true;
+      const italic = usage.italic === true;
+      for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, sequences);
+      if (usage.text && (usage.latinFontFamily === null
+        || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
+        visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, sequences);
+      }
     }
+    window = [];
+  };
+  for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
+    const nextKey = JSON.stringify([usage.fontFamilies, usage.latinFontFamily ?? null,
+      usage.bold === true, usage.italic === true]);
+    if (nextKey !== windowKey) { flush(); windowKey = nextKey; }
+    window.push({ usage, mask: scriptMaskOf(usage.text) });
   }
+  flush();
   return [...requests.values()];
 }
 

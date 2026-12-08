@@ -78,17 +78,63 @@ describe('native route enumeration of mixed-script text', () => {
       if (resolved.source !== 'native') continue;
       expect(keys).toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
       // The single-script probes alone never produce this list.
-      const single = keysOf(modelOf(['مرحبا', 'สวัสดี']));
+      const single = keysOf(modelOf(['مرحبا']));
       expect(single).not.toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
     }
   });
 
-  it('requests the same lists for single-script text as before, once per combination', () => {
-    const base = new Set(keysOf(modelOf(['Latin text'])));
-    expect(new Set(keysOf(modelOf(['Latin text', 'مرحبا', 'สวัสดี', 'שלום'])))).toEqual(
-      new Set(keysOf(modelOf(['مرحبا'])).concat(keysOf(modelOf(['สวัสดี'])), keysOf(modelOf(['שלום'])), [...base])));
-    // Two runs of the same combination add no further request.
-    expect(keysOf(modelOf(['مرحبا สวัสดี', 'سلام ภาษา']))).toEqual(keysOf(modelOf(['مرحبا สวัสดี'])));
+  // The lists layout really looks up for these runs: every native text
+  // segment's route, taken from the production segment builder.
+  const layoutKeys = (runs: DocRun[], options: { cjkFallback?: 'kr' } = {}) => {
+    const model = modelOf([]);
+    (model.body[0] as { runs: DocRun[] }).runs = runs;
+    const layoutServices = createLayoutServices(model, options);
+    const requested = new Set<string>();
+    for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
+        text.italic ? 'italic' : 'normal'));
+    }
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    return { requested, enumerated };
+  };
+
+  it('requests the list layout looks up for adjacent runs of one sequence', () => {
+    for (const runs of [
+      [run('مرحبا '), run('สวัสดี')],
+      // A language-only seam is no sequence boundary.
+      [run('مرحبا ', { lang: 'ar-SA' }), run('สวัสดี', { lang: 'th-TH' })],
+      [run('مرحبا '), run('hello '), run('שלום '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs);
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+    // The cross-run list is one the single-run probes alone never produce.
+    const joined = layoutKeys([run('مرحبا '), run('สวัสดี')]).requested;
+    const alone = layoutKeys([run('مرحبا ')]).enumerated;
+    expect([...joined].some((key) => !alone.has(key))).toBe(true);
+  });
+
+  it('requests the list of a fragment with its own Han presence and the sequence scripts', () => {
+    for (const runs of [
+      [run('漢 مرحبا สวัสดี')],
+      [run('漢 '), run('مرحبا '), run('สวัสดี')],
+      [run('مرحبا 漢 '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs, { cjkFallback: 'kr' });
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+  });
+
+  it('requests the same lists for any single-script document', () => {
+    const latin = new Set(keysOf(modelOf(['Latin text'])));
+    for (const text of ['مرحبا', 'สวัสดี', 'שלום', '漢字']) {
+      expect(new Set(keysOf(modelOf([text])))).toEqual(latin);
+    }
   });
 });
 
