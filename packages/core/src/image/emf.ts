@@ -1818,7 +1818,9 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 // ── text — EMR_EXTTEXTOUTW(84) ([MS-EMF] 2.3.5.8) ────────────────────────────
 
 // ExtTextOutOptions ([MS-EMF] 2.1.11).
+const ETO_CLIPPED = 0x0004;
 const ETO_GLYPH_INDEX = 0x0010;
+const ETO_NO_RECT = 0x0100;
 const ETO_PDY = 0x2000;
 // GraphicsMode ([MS-EMF] 2.1.16).
 const GM_ADVANCED = 2;
@@ -1908,11 +1910,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   }
   if (options & ETO_GLYPH_INDEX) {
     // Glyph indices name glyphs of the recording font program, which
-    // playback does not have (for a bitmap or vector face Windows treats the
-    // values as characters, and this player cannot tell the face's
-    // technology): the record plays back whole as stored, unfitted, and is
-    // reported.
-    unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (glyph index string)');
+    // playback does not have, but for a bitmap or vector face Windows treats
+    // the values as characters, and this player cannot tell the face's
+    // technology: the record plays back whole as stored and unfitted, as it
+    // did before Dx was read.
     advances = null;
   }
 
@@ -2070,6 +2071,23 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     if (escTenths !== 0 || fit !== 1) {
       ctx.save();
       try {
+        if (fit !== 1 && (options & ETO_CLIPPED) && !(options & ETO_NO_RECT)) {
+          // ETO_CLIPPED (MS-EMF 2.1.11) clips the text to the EMRTEXT
+          // rectangle. Unfitted text keeps its earlier unclipped playback;
+          // a fitted run is widened, so it is held inside the rectangle the
+          // record authors (its corners mapped like any logical point).
+          const l = dv.getInt32(recStart + 56, true);
+          const t = dv.getInt32(recStart + 60, true);
+          const r = dv.getInt32(recStart + 64, true);
+          const b = dv.getInt32(recStart + 68, true);
+          ctx.beginPath();
+          ctx.moveTo(...toPx(s, l, t));
+          ctx.lineTo(...toPx(s, r, t));
+          ctx.lineTo(...toPx(s, r, b));
+          ctx.lineTo(...toPx(s, l, b));
+          ctx.closePath();
+          ctx.clip();
+        }
         ctx.translate(dx, dy);
         if (escTenths !== 0) ctx.rotate(-theta);
         if (fit !== 1) ctx.scale(fit, 1);

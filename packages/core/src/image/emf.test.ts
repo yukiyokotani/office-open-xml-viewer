@@ -917,14 +917,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   });
 
   it.each([
-    ['SymbolMT', '\uf0ae', 0, ['EMR_EXTTEXTOUTW (unsupported symbol encoding)']],
-    ['Symbol', '\uf0ae', 0x10, ['EMR_EXTTEXTOUTW (glyph index string)', 'EMR_EXTTEXTOUTW (unsupported symbol encoding)']],
-  ])('does not decode faces without a table or glyph-index options (%s)', (face, text, options, reported) => {
+    ['SymbolMT', '\uf0ae', 0],
+    ['Symbol', '\uf0ae', 0x10],
+  ])('does not decode faces without a table or glyph-index options (%s)', (face, text, options) => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile(face, 2, text, options), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
-    expect(report).toHaveBeenCalledWith(reported);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
   });
 
   it('keeps a record its authored face fully draws as stored, and converts one it partly lacks whole', () => {
@@ -1207,12 +1207,24 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMF record 84 (malformed)']);
   });
 
-  it('plays a glyph-index string back whole as stored and unfitted, and reports it', () => {
+  it('plays a glyph-index string back whole as stored and unfitted, as before Dx was read', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 178, '\u0628\u0628(', 0x10 | 0x80, [5, 6, 7]), m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', '\u0628\u0628(', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (glyph index string)']);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('clips a fitted ETO_CLIPPED record to its rectangle', () => {
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6]), m.ctx, 100, 100);
+    const ops = m.calls.map((c) => c.op);
+    expect(ops.indexOf('clip')).toBeGreaterThan(-1);
+    expect(ops.indexOf('clip')).toBeLessThan(ops.indexOf('fillText'));
+    // Unfitted, the record keeps its earlier unclipped playback.
+    const plain = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4), plain.ctx, 100, 100);
+    expect(plain.calls.some((c) => c.op === 'clip')).toBe(false);
   });
 
   it('reports a record whose Dx array runs past the record, and draws its text at natural layout', () => {
