@@ -917,7 +917,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
   });
 
-  it('keeps a record its authored face fully draws as stored, and converts one it partly lacks whole', () => {
+  it('keeps the codes its authored face draws as stored and converts the others, in one draw', () => {
     // The served Symbol draws U+F0AE and U+F061 but not U+F062.
     const served = new Map([['symbol', 'served-symbol']]);
     const draws = (font: string, text: string) => font.includes('"served-symbol"') && ['\uf0ae', '\uf061'].includes(text);
@@ -927,11 +927,20 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(full.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061\uf0ae', 20, 30]]);
     expect(full.ctx.font).toBe('12px "served-symbol", "Symbol"');
     expect(report).not.toHaveBeenCalled();
-    // One draw per record: a record with an undrawn code converts every code.
+    // Per code, still one draw: the drawn code stays font-coded, the undrawn
+    // one converts, and the stack ends in the converted text's generic.
     const partial = makeRecordingCtx(draws);
-    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
-    expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
-    expect(partial.ctx.font).toBe('12px sans-serif');
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
+    expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061β', 20, 30]]);
+    expect(partial.ctx.font).toBe('12px "served-symbol", "Symbol", sans-serif');
+    expect(report).not.toHaveBeenCalled();
+    // A code neither drawn nor mapped (0x80) stays as stored alone; its
+    // neighbour still converts, and the record is reported.
+    const gap = makeRecordingCtx();
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf080'), gap.ctx, 100, 100, { onUnsupported: report });
+    expect(gap.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['α\uf080', 20, 30]]);
+    expect(gap.ctx.font).toBe('12px "Symbol", sans-serif');
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
   });
 
   it('measures coverage once per distinct code of a long record and draws it once', () => {

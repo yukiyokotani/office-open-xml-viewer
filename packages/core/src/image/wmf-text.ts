@@ -562,8 +562,16 @@ export function drawWmfText(
   if (!(averageEm > 0)) return { problem: 'font metrics unavailable' };
   const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (averageEm * emPx);
   if (!(hScale > 0 && Number.isFinite(hScale))) return { problem: 'degenerate font width' };
+  // A symbol record that keeps some codes in the authored face and converts
+  // others paints every unit with the authored stack, which ends in the
+  // generic the converted text uses: Canvas's per-character fallback draws
+  // each kept code with the authored face and each converted character with
+  // that face where it has the Unicode character, else the generic. The
+  // record then stays in the runs it would have in one face, so its bidi
+  // context and cost are those of a single-face record.
+  const mixed = units.some((unit) => unit.face === 'symbol') && units.some((unit) => unit.face === 'authored');
   const fontFor = (unit: TextUnit) =>
-    css(unit.face === 'symbol' ? symbol : authored)(emPx);
+    css(unit.face === 'symbol' && !mixed ? symbol : authored)(emPx);
 
   // Baseline direction: escapement in tenths of a degree (sense below).
   // Logical lengths along / across it scale with the mapping.

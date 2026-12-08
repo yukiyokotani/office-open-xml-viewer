@@ -1856,43 +1856,41 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   if (str.length === 0) return;
 
   const font = s.curFont;
-  let symbolConverted = false;
+  // Which faces the record paints with: the authored face (codes it draws,
+  // ordinary Unicode, codes nothing can draw) and/or the Unicode face of
+  // converted symbol codes.
+  let keptAuthored = true;
+  let converted = false;
   if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
     // entries are symbol codes, never ordinary Unicode text under an ANSI
-    // font. This player draws a record in one Canvas call, so the record
-    // takes one disposition: the authored face draws it as stored when that
-    // face draws every one of its codes on this host (an installed or served
-    // symbol face keeps its own glyphs); otherwise each code converts through
-    // the face's published repertoire (metafile-symbol-encoding.ts), as for
-    // every other symbol text. A code neither drawn nor mapped keeps the
-    // record as stored with an explicit incompleteness report, enabling
-    // strict callers to refuse.
+    // font. Each code is decided on its own, as every other symbol text is
+    // (the WMF player does the same): a code the authored face draws on this
+    // host stays as stored (an installed or served symbol face keeps its own
+    // glyphs); a code it does not draw converts through the face's published
+    // repertoire (metafile-symbol-encoding.ts); and a code neither drawn nor
+    // mapped stays as stored alone, with an explicit incompleteness report
+    // enabling strict callers to refuse.
     if (options !== 0) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
     else {
       const styleWeight = `${font.italic ? 'italic ' : ''}${font.weight >= 700 ? 'bold ' : ''}`;
       const drawn = symbolCodeCoverage(s.ctx, font.face, styleWeight, s.fontFamilies);
-      const symbolCode = (char: string): number | null => {
+      let gap = false;
+      keptAuthored = false;
+      str = Array.from(str, (char) => {
         const code = char.charCodeAt(0) - 0xf000;
-        return code >= 0 && code <= 0xff ? code : null;
-      };
-      let allDrawn = true;
-      for (let i = 0; i < str.length && allDrawn; i++) {
-        const code = symbolCode(str[i]!);
-        allDrawn = code === null || drawn(code);
-      }
-      if (!allDrawn) {
-        let gap = false;
-        const converted = Array.from(str, (char) => {
-          const code = symbolCode(char);
-          const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
-          if (mapped === undefined) gap = true;
-          return mapped ?? char;
-        }).join('');
-        if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-        else { str = converted; symbolConverted = true; }
-      }
+        if (code < 0 || code > 0xff || drawn(code)) {
+          keptAuthored ||= code >= 0 && code <= 0xff;
+          return char;
+        }
+        const mapped = metafileSymbolCodeToUnicode(code, font.face);
+        if (mapped === undefined) { gap = true; keptAuthored = true; return char; }
+        converted = true;
+        return mapped;
+      }).join('');
+      if (!converted) keptAuthored = true;
+      if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
       // MS-EMF 2.2.5 Dx advances position each character of symbol text,
       // whichever face draws it, and this player draws the whole string in
       // one Canvas call; preserve compatibility drawing but expose that
@@ -1918,10 +1916,17 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   const italic = font?.italic ? 'italic ' : '';
   // Converted symbol text has left the face's private encoding: it paints in
   // the generic of the authored family class (LOGFONT PitchAndFamily), like
-  // any face without font data.
-  ctx.font = `${italic}${weight}${px}px ${symbolConverted
-    ? cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily))
-    : font?.face ? scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies) : 'sans-serif'}`;
+  // any face without font data. A record that keeps some codes in the
+  // authored face and converts others is still one Canvas call, so bidi,
+  // alignment, escapement and cost stay those of the whole record: its
+  // stack is the authored face followed by that generic, and Canvas's
+  // per-character fallback draws each kept code with the authored face
+  // (which draws it on this host, or nothing does) and each converted
+  // character with the authored face where that face has the Unicode
+  // character, else the generic.
+  const generic = cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily));
+  const authored = font?.face ? scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies) : 'sans-serif';
+  ctx.font = `${italic}${weight}${px}px ${!keptAuthored ? generic : converted ? `${authored}, ${generic}` : authored}`;
 
   // SETTEXTALIGN: low 2 bits horizontal. TA_LEFT(0), TA_RIGHT(2), TA_CENTER(6).
   const horiz = s.textAlign & 0x6;

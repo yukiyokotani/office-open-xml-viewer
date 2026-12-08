@@ -592,11 +592,11 @@ describe('WMF text: SYMBOL_CHARSET', () => {
 
   it('keeps only a code without a standard Unicode target font-coded in the authored face, and reports it', () => {
     // 0x80 is unassigned in the Symbol encoding: it paints as stored; its
-    // convertible neighbour still converts.
+    // convertible neighbour still converts. The mixed record paints in one
+    // run with the authored stack, which ends in the converted text's generic.
     const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x80])));
     expect(run.texts().map((op) => [op.args[0], op.args[1], op.font])).toEqual([
-      ['α', 0, '400 20px sans-serif'],
-      ['\uf080', 10, '400 20px "Symbol", sans-serif'],
+      ['α\uf080', 0, '400 20px "Symbol", sans-serif'],
     ]);
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
   });
