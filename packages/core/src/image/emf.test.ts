@@ -1095,6 +1095,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(Number.isNaN(m.calls.find((c) => c.op === 'fillText')?.args[1])).toBe(true);
   });
 
+  it('does not stretch text whose only placed character is a trailing space', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'A ', 0, [24, 4]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'A ', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('ends the fitted extent at the last character that paints, past trailing format controls', () => {
     const m = makeRecordingCtx();
     const measure = m.ctx.measureText.bind(m.ctx);
