@@ -1215,6 +1215,19 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('does not read the Dx of a glyph-index string, so a malformed one is not reported', () => {
+    const file = symbolTextFile('Arial', 0, 'AB', 0x10, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 48, true), true); // offDx = offString
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('clips a fitted ETO_CLIPPED record to its rectangle', () => {
     const m = makeRecordingCtx();
     playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6]), m.ctx, 100, 100);

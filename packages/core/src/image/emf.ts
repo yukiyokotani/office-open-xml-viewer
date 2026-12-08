@@ -1889,7 +1889,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   const authored = str;
   let advances: Int32Array | null = null;
   let offsets: Int32Array | null = null;
-  if (offDx !== 0) {
+  // Glyph indices name glyphs of the recording font program, which playback
+  // does not have, but for a bitmap or vector face Windows treats the values
+  // as characters, and this player cannot tell the face's technology: such
+  // a record plays back whole as stored and unfitted, its Dx unread, as it
+  // did before Dx was read.
+  if (offDx !== 0 && !(options & ETO_GLYPH_INDEX)) {
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
     if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd
@@ -1907,14 +1912,6 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
         if (offsets) offsets[i] = dv.getInt32(at + 4, true);
       }
     }
-  }
-  if (options & ETO_GLYPH_INDEX) {
-    // Glyph indices name glyphs of the recording font program, which
-    // playback does not have, but for a bitmap or vector face Windows treats
-    // the values as characters, and this player cannot tell the face's
-    // technology: the record plays back whole as stored and unfitted, as it
-    // did before Dx was read.
-    advances = null;
   }
 
   const font = s.curFont;
