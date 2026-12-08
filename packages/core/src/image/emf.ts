@@ -1881,20 +1881,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // last character's own advance (and its Dy) only moves the current
   // position: what the record paints spans the advances up to the last
   // character plus that character itself. Only that leading sum is used (see
-  // the fit below); the last character is its last code point (a surrogate
-  // pair is one character), past any trailing white space and
-  // default-ignorable code points (spaces, bidi marks, joiners: they paint
-  // nothing, so their advances place nothing visible; a visible format
-  // character such as U+06DD counts).
+  // the fit below).
   const offDx = dv.getUint32(recStart + headerSize - 4, true);
-  const codePoints = Array.from(str);
-  let lastIndex = codePoints.length - 1;
-  while (lastIndex > 0 && /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]$/u.test(codePoints[lastIndex]!)) lastIndex--;
-  const lastStart = codePoints.slice(0, lastIndex).join('').length;
-  let dxLead: number | null = null;
-  // A glyph moved off the baseline (ETO_PDY) or back along it (a negative
-  // advance) leaves the last character's end short of the painted extent.
-  let unordered = false;
+  // The string as stored: Dx index i belongs to its UTF-16 unit i.
+  const authored = str;
+  let advances: Int32Array | null = null;
+  let offsets: Int32Array | null = null;
   if (offDx !== 0) {
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
@@ -1905,12 +1897,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       // at its natural layout, as it did before Dx was read.
       s.unsupported.add(`EMF record ${EMR.EXTTEXTOUTW} (malformed)`);
     } else {
-      dxLead = 0;
-      for (let i = 0; i < lastStart; i++) {
+      advances = new Int32Array(nChars);
+      if (pdy) offsets = new Int32Array(nChars);
+      for (let i = 0; i < nChars; i++) {
         const at = recStart + offDx + i * (pdy ? 8 : 4);
-        const advance = dv.getInt32(at, true);
-        dxLead += advance;
-        if (advance < 0 || (pdy && dv.getInt32(at + 4, true) !== 0)) unordered = true;
+        advances[i] = dv.getInt32(at, true);
+        if (offsets) offsets[i] = dv.getInt32(at + 4, true);
       }
     }
   }
@@ -1921,11 +1913,14 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // technology): the record plays back whole as stored, unfitted, and is
     // reported.
     unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (glyph index string)');
-    dxLead = null;
+    advances = null;
   }
 
   const font = s.curFont;
   let symbolConverted = false;
+  // What each authored character (code point) draws as: itself, or its
+  // conversion below (which may add a variation selector).
+  let pieces = Array.from(str);
   if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
@@ -1953,14 +1948,14 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       }
       if (!allDrawn) {
         let gap = false;
-        const converted = Array.from(str, (char) => {
+        const converted = pieces.map((char) => {
           const code = symbolCode(char);
           const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
           if (mapped === undefined) gap = true;
           return mapped ?? char;
-        }).join('');
+        });
         if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-        else { str = converted; symbolConverted = true; }
+        else { pieces = converted; str = converted.join(''); symbolConverted = true; }
       }
     }
   }
@@ -2023,7 +2018,15 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   let fit = 1;
   // A non-finite reference point paints nothing, as without Dx (Canvas
   // would drop a non-finite translate and draw at the origin instead).
-  if (dxLead !== null && lastStart > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
+  // The last character is the last authored code point (a surrogate pair is
+  // one character) past any trailing white space and default-ignorable code
+  // points (spaces, bidi marks, joiners paint nothing, so their advances
+  // place nothing visible; a visible format character such as U+06DD
+  // counts), judged by what it draws as. The fit spans the string through
+  // that character.
+  let lastIndex = advances ? pieces.length - 1 : -1;
+  while (lastIndex > 0 && /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]*$/u.test(pieces[lastIndex]!)) lastIndex--;
+  if (advances && lastIndex > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
     const flipX = graphicsMode !== GM_ADVANCED && toPxVector(s, 1, 0)[0] < 0;
@@ -2038,15 +2041,21 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // The drawn frame is the device escapement; an unequal axis scale (or a
     // transform) turning the mapped baseline off it cannot carry the extent.
     const frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
-    const natural = ctx.measureText(str).width;
-    if (natural > 0) {
-      // The symbol conversion above maps each character to one code point,
-      // so the last character is still code point lastIndex of the drawn
-      // string; its width runs to the string's end (trailing controls have
-      // none).
-      const lastWidth = natural - ctx.measureText(Array.from(str).slice(0, lastIndex).join('')).width;
-      const extent = dxLead * length + lastWidth;
-      fit = extent / natural;
+    const painted = ctx.measureText(pieces.slice(0, lastIndex + 1).join('')).width;
+    if (painted > 0) {
+      const lastStart = Array.from(authored).slice(0, lastIndex).join('').length;
+      let lead = 0;
+      // A glyph moved off the baseline (ETO_PDY) or back along it (a
+      // negative advance) leaves the last character's end short of the
+      // painted extent.
+      let unordered = false;
+      for (let i = 0; i < lastStart; i++) {
+        lead += advances[i]!;
+        if (advances[i]! < 0 || (offsets && offsets[i] !== 0)) unordered = true;
+      }
+      const lastWidth = painted - ctx.measureText(pieces.slice(0, lastIndex).join('')).width;
+      const extent = lead * length + lastWidth;
+      fit = extent / painted;
       if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
         unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
         fit = 1;

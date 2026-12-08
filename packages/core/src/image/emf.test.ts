@@ -1103,6 +1103,41 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('fits only the text through its last painted character, so trailing spaces cannot dilute the fit', () => {
+    // 45 / 12 is past the fit limit with or without trailing spaces.
+    for (const text of ['AB', 'AB          ']) {
+      const m = makeRecordingCtx();
+      const report = vi.fn();
+      playEmf(symbolTextFile('Arial', 0, text, 0, [45, ...Array(text.length - 1).fill(3)]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+      expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    }
+    // In range: the visible 'AB' spans 10 + 6 = 16 of its natural 12.
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB   ', 0, [10, 3, 3, 3, 3]), m.ctx, 100, 100);
+    expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(16 / 12, 9);
+  });
+
+  it('judges a trailing space by the converted symbol text', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, 'A\uf020', 0, [24, 4]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A ', 20, 30]);
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('keeps each converted symbol a single character when its conversion adds a variation selector', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf0a7\uf0a7', 0, [10, 10]), m.ctx, 100, 100, { onUnsupported: report });
+    const text = m.calls.find((c) => c.op === 'fillText')?.args[0] as string;
+    expect(Array.from(text)).toHaveLength(4);
+    // Lead 10, last piece '♣︎' measures 12 (6 per unit): 22 / 24.
+    expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(22 / 24, 9);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('ends the fitted extent at the last character that paints, past trailing format controls', () => {
     const m = makeRecordingCtx();
     const measure = m.ctx.measureText.bind(m.ctx);
