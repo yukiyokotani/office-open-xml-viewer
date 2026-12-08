@@ -16,6 +16,7 @@ import {
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
   type CjkLang,
+  type FamilyOwnershipCache,
   type FontSubstituteScript,
   type ResolvedFontMetric,
 } from '@silurus/ooxml-core';
@@ -1667,6 +1668,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       style: request.style,
     });
   };
+  /** Ownership probes of the later faces of a demoted script (lineBoxFaces),
+   * scoped to this service and so to its font snapshot. */
+  const familyOwnership: FamilyOwnershipCache = new Map();
   /** The entries of a family list up to and including `primary` (the CSS
    * text of its first available family), or undefined if it holds none. */
   const familyHead = (list: string, primary: string | undefined): string[] | undefined => {
@@ -1785,7 +1789,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const skipped = ahead(currentEntries).slice(head.length).filter((entry) => !stillAhead.has(entry));
       const drawsRest = skipped.some((family) => {
         const judgeFamily = (part: string) => familyClusterOwnership(family, primary.weight ?? 400,
-          primary.style === 'italic' ? 'italic' : 'normal', part);
+          primary.style === 'italic' ? 'italic' : 'normal', part, familyOwnership);
         const owned = judgeFamily(rest.join(''));
         if (!owned) return true;
         const byCluster = new Map(owned.map((entry) => [entry.cluster, entry.owned]));

@@ -240,7 +240,7 @@ describe('named-family oracle (Canvas lang admission)', () => {
         { cluster: 'a', owned: true }, { cluster: 'ж', owned: false }, { cluster: '\u{1F600}', owned: undefined },
       ]);
       // The same judgement for a family of a list that has no measured line.
-      expect(familyClusterOwnership('"Covering"', 400, 'normal', 'aж')).toEqual([
+      expect(familyClusterOwnership('"Covering"', 400, 'normal', 'aж', new Map())).toEqual([
         { cluster: 'a', owned: true }, { cluster: 'ж', owned: false },
       ]);
       // Not a measured route line, or no route: nothing to judge.

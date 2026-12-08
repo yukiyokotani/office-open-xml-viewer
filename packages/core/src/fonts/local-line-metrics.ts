@@ -3,7 +3,7 @@ import type { ResolvedFontMetric } from './resource-metrics.js';
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { getGraphemeSegmenter } from '../text/sea-break.js';
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
-import { nativeRouteClusterJudged, nativeRouteClusterOwned, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
+import { nativeRouteClusterEvidence, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
 
 export interface LocalFontNormalLine {
   readonly ascentRatio: number;
@@ -149,12 +149,31 @@ function scalesLinearly(full: NormalBox, half: NormalBox): boolean {
     && Math.abs(full.descent - 2 * half.descent) <= 1;
 }
 
+type ClusterEvidence = 'owned' | 'fallback' | 'unsettled';
+
 interface CoverageRoute {
-  /** Native judgement of one cluster; undefined when the realm cannot judge. */
-  readonly measure: (cluster: string) => boolean | undefined;
-  /** Text results (bounded) and the per-cluster answers they are built from. */
+  /** Native evidence for one cluster; undefined when the realm cannot judge. */
+  readonly measure: (cluster: string) => ClusterEvidence | undefined;
+  /** Text results (bounded) and the per-cluster evidence they are built from. */
   readonly results: Map<string, boolean>;
-  readonly clusters: Map<string, boolean>;
+  readonly clusters: Map<string, ClusterEvidence>;
+}
+
+const coverageRouteOf = (fonts: readonly [string, string]): CoverageRoute => ({
+  measure: (cluster) => nativeRouteClusterEvidence(fonts, cluster),
+  results: new Map(),
+  clusters: new Map(),
+});
+
+/** The evidence for one cluster, measured once per prepared route. */
+function clusterEvidence(prepared: CoverageRoute, cluster: string): ClusterEvidence | undefined {
+  let evidence = prepared.clusters.get(cluster);
+  if (evidence === undefined) {
+    evidence = prepared.measure(cluster);
+    if (evidence === undefined) return undefined;
+    rememberCluster(prepared, cluster, evidence);
+  }
+  return evidence;
 }
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
@@ -197,14 +216,9 @@ export function localFontMetricCoversText(
   // unsupported combining mark).
   let covered = true;
   for (const cluster of clustersOf(text)) {
-    let owned = prepared.clusters.get(cluster);
-    if (owned === undefined) {
-      const measured = prepared.measure(cluster);
-      if (measured === undefined) return false;
-      owned = measured;
-      rememberCluster(prepared, cluster, owned);
-    }
-    if (!owned) { covered = false; break; }
+    const evidence = clusterEvidence(prepared, cluster);
+    if (evidence === undefined) return false;
+    if (evidence !== 'owned') { covered = false; break; }
   }
   if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
   cache.set(text, covered);
@@ -223,23 +237,19 @@ function preparedCoverage(
     // The metric is attached to exactly this route (by its family list and
     // tuple); this realm's sentinels must work.
     if (!nativeRouteSentinelsWork()) return undefined;
-    const fonts = nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal');
-    prepared = {
-      measure: (cluster) => nativeRouteClusterOwned(fonts, cluster),
-      results: new Map(),
-      clusters: new Map(),
-    };
+    prepared = coverageRouteOf(nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal'));
     byRoute.set(route, prepared);
   }
   return prepared;
 }
 
 /** Each grapheme cluster of `text` with whether the face a measured metric
- * describes draws it (see {@link localFontMetricCoversText}): `undefined`
- * for a cluster whose face the proof cannot establish (a presentation-
- * selected cluster). The whole result is undefined when the metric is not a
- * measured route line or this realm cannot judge. Same caches and cost as
- * the whole-text judgement. */
+ * describes draws it (see {@link localFontMetricCoversText}): true when it
+ * draws every part of it, false when a later face demonstrably draws some
+ * part of it, `undefined` when the proof settles neither (core
+ * nativeRouteClusterEvidence). The whole result is undefined when the metric
+ * is not a measured route line or this realm cannot judge. Same caches and
+ * cost as the whole-text judgement. */
 export function localFontMetricClusterOwnership(
   metric: ResolvedFontMetric, text: string, route: CanvasFontRoute | undefined,
 ): { readonly cluster: string; readonly owned: boolean | undefined }[] | undefined {
@@ -249,24 +259,27 @@ export function localFontMetricClusterOwnership(
   return prepared && clusterOwnership(prepared, text);
 }
 
-const familyCoverage = new Map<string, CoverageRoute>();
+/** Per-family probes of {@link familyClusterOwnership}, owned by the caller
+ * so that their results live no longer than the font snapshot they judged. */
+export type FamilyOwnershipCache = Map<string, object>;
 
 /** {@link localFontMetricClusterOwnership} for one family of a route's list
  * (its CSS text) that has no measured line: whether that family draws each
- * cluster, an absent family drawing none. Probes are retained per family
- * and tuple (bounded). */
+ * cluster, an absent family drawing none. Probes are retained in `cache`
+ * per family and tuple (bounded); the caller scopes `cache` to one font
+ * snapshot. */
 export function familyClusterOwnership(
   familyText: string, weight: number, style: 'normal' | 'italic', text: string,
+  cache: FamilyOwnershipCache,
 ): { readonly cluster: string; readonly owned: boolean | undefined }[] | undefined {
   const key = `${weight}\0${style}\0${familyText}`;
-  let prepared = familyCoverage.get(key);
+  let prepared = cache.get(key) as CoverageRoute | undefined;
   if (!prepared) {
     if (!nativeRouteSentinelsWork()) return undefined;
-    const fonts = nativeRouteOwnershipFonts(familyText, weight, style);
-    prepared = { measure: (cluster) => nativeRouteClusterOwned(fonts, cluster), results: new Map(), clusters: new Map() };
+    prepared = coverageRouteOf(nativeRouteOwnershipFonts(familyText, weight, style));
     // Resource-governance bound, unrelated to layout or coverage decisions.
-    if (familyCoverage.size >= 64) familyCoverage.delete(familyCoverage.keys().next().value!);
-    familyCoverage.set(key, prepared);
+    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+    cache.set(key, prepared);
   }
   return clusterOwnership(prepared, text);
 }
@@ -276,24 +289,15 @@ function clusterOwnership(
 ): { cluster: string; owned: boolean | undefined }[] | undefined {
   const result: { cluster: string; owned: boolean | undefined }[] = [];
   for (const cluster of clustersOf(text)) {
-    if (!nativeRouteClusterJudged(cluster)) {
-      result.push({ cluster, owned: undefined });
-      continue;
-    }
-    let owned = prepared.clusters.get(cluster);
-    if (owned === undefined) {
-      const measured = prepared.measure(cluster);
-      if (measured === undefined) return undefined;
-      owned = measured;
-      rememberCluster(prepared, cluster, owned);
-    }
-    result.push({ cluster, owned });
+    const evidence = clusterEvidence(prepared, cluster);
+    if (evidence === undefined) return undefined;
+    result.push({ cluster, owned: evidence === 'unsettled' ? undefined : evidence === 'owned' });
   }
   return result;
 }
 
-function rememberCluster(prepared: CoverageRoute, cluster: string, owned: boolean): void {
+function rememberCluster(prepared: CoverageRoute, cluster: string, evidence: ClusterEvidence): void {
   // Resource-governance bound, unrelated to layout or coverage decisions.
   if (prepared.clusters.size >= 4096) prepared.clusters.delete(prepared.clusters.keys().next().value!);
-  prepared.clusters.set(cluster, owned);
+  prepared.clusters.set(cluster, evidence);
 }

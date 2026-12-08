@@ -361,13 +361,6 @@ const PRESENTATION_SELECTED =
 const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
-/** Whether {@link nativeRouteClusterOwned} judges which face draws
- * `cluster`: a presentation-selected cluster is never owned by a route's
- * face, but that is no evidence that a later face of the route draws it. */
-export function nativeRouteClusterJudged(cluster: string): boolean {
-  return !PRESENTATION_SELECTED.test(cluster);
-}
-
 /** Whether the route's first available family (or an absent family before
  * it) draws every part of `cluster`; undefined when the realm cannot judge.
  *
@@ -386,7 +379,20 @@ export function nativeRouteClusterJudged(cluster: string): boolean {
 export function nativeRouteClusterOwned(
   fonts: readonly [string, string], cluster: string,
 ): boolean | undefined {
-  if (PRESENTATION_SELECTED.test(cluster)) return false;
+  const evidence = nativeRouteClusterEvidence(fonts, cluster);
+  return evidence === undefined ? undefined : evidence === 'owned';
+}
+
+/** The evidence behind {@link nativeRouteClusterOwned}: `owned` (the route's
+ * first available family draws every part of `cluster`), `fallback` (a
+ * sentinel demonstrably draws some part of it, so a later family of the
+ * route does), or `unsettled` (a presentation-selected cluster, a cluster
+ * no sentinel can draw distinguishably, or one whose ink could mask a
+ * sentinel: no evidence either way); undefined when the realm cannot judge. */
+export function nativeRouteClusterEvidence(
+  fonts: readonly [string, string], cluster: string,
+): 'owned' | 'fallback' | 'unsettled' | undefined {
+  if (PRESENTATION_SELECTED.test(cluster)) return 'unsettled';
   let routed = sentinelControls.get(cluster);
   if (routed === undefined) {
     const control = measurePair(SENTINEL_ONLY_FONTS, cluster);
@@ -395,14 +401,15 @@ export function nativeRouteClusterOwned(
     if (sentinelControls.size >= 4096) sentinelControls.delete(sentinelControls.keys().next().value!);
     sentinelControls.set(cluster, routed);
   }
-  if (!routed) return false;
+  if (!routed) return 'unsettled';
   const measured = measurePair(fonts, cluster);
   if (!measured) return undefined;
+  if (!sameGeometry(measured[0]!, measured[1]!)) return 'fallback';
   // Equal geometry proves no sentinel glyph only while the cluster's own ink
   // could not mask one: an ink box at least as tall as sentinel A's bar
   // (stacked marks) may contain it, so such a cluster is not owned.
   const [, , , ascent, descent] = measured[0]!;
-  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+  return ascent! + descent! < SENTINEL_A_INK_PX ? 'owned' : 'unsettled';
 }
 
 /** UTF-16 units of the longest grapheme cluster a language-admission cache
