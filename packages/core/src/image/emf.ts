@@ -1875,24 +1875,33 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // values unsigned, but the recording API takes `const INT *lpDx`
   // (ExtTextOutW) and MS-WMF defines its Dx signed: they are read signed,
   // as GDI plays them back. Like the string, the array must lie inside this
-  // record (its 32-bit alignment is not required for reading). offDx 0
-  // means none. Only their sum is used (see the fit below).
+  // record (its 32-bit alignment is not required for reading) and apart
+  // from the string. offDx 0 means none.
+  // GDI places character i at the sum of the advances before it, so the
+  // last character's own advance (and its Dy) only moves the current
+  // position: what the record paints spans the advances up to the last
+  // character plus that character itself. Only that leading sum is used (see
+  // the fit below); the last character is its last code point (a surrogate
+  // pair is one character).
   const offDx = dv.getUint32(recStart + headerSize - 4, true);
-  let dxTotal: number | null = null;
+  const lastStart = str.length > 1 && /[\udc00-\udfff]/.test(str[str.length - 1]!)
+    && /[\ud800-\udbff]/.test(str[str.length - 2]!) ? str.length - 2 : str.length - 1;
+  let dxLead: number | null = null;
   let dyMoves = false;
   if (offDx !== 0) {
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
-    if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd) {
+    if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd
+      || (offDx < offString + nChars * 2 && offString < offDx + entries * 4)) {
       // The string itself was validated above and is independent of the
       // advances: the record is reported malformed and its text still plays
       // at its natural layout, as it did before Dx was read.
       s.unsupported.add(`EMF record ${EMR.EXTTEXTOUTW} (malformed)`);
     } else {
-      dxTotal = 0;
-      for (let i = 0; i < nChars; i++) {
+      dxLead = 0;
+      for (let i = 0; i < lastStart; i++) {
         const at = recStart + offDx + i * (pdy ? 8 : 4);
-        dxTotal += dv.getInt32(at, true);
+        dxLead += dv.getInt32(at, true);
         if (pdy && dv.getInt32(at + 4, true) !== 0) dyMoves = true;
       }
     }
@@ -1904,7 +1913,7 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // technology): the record plays back whole as stored, unfitted, and is
     // reported.
     unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (glyph index string)');
-    dxTotal = null;
+    dxLead = null;
   }
 
   const font = s.curFont;
@@ -1996,23 +2005,28 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // unmirrored, unsheared frame at the device escapement, so a transformed
   // baseline that is not that frame's (a reflection, a shear) cannot carry
   // the extent. A scale past FIT_LIMIT either way is not a face metric
-  // difference but spacing (tracking, a large trailing advance) that a
-  // uniform stretch cannot represent: stretched or squeezed that far, the
-  // glyphs leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
-  // glyphs off the baseline, a sum ≤ 0 and an empty measurement leave the
-  // record at its natural layout, reported.
+  // difference but spacing (tracking, a large advance) that a uniform
+  // stretch cannot represent: stretched or squeezed that far, the glyphs
+  // leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
+  // glyphs off the baseline, an extent ≤ 0 and an empty measurement leave
+  // the record at its natural layout, reported. A single character has no
+  // advance that places another and plays as without Dx.
   let fit = 1;
-  if (dxTotal !== null && nChars > 0) {
+  if (dxLead !== null && lastStart > 0) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
     const [vx, vy] = toPxVector(s, ux, uy);
     const length = Math.hypot(vx, vy);
     const frameKept = graphicsMode !== GM_ADVANCED
       || (vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9);
-    const extent = dxTotal * length;
     const natural = dyMoves || !frameKept ? 0 : ctx.measureText(str).width;
+    // The symbol conversion above maps each character to one code point, so
+    // the drawn string still ends in the last character.
+    const last = Array.from(str).at(-1) ?? '';
+    const lastWidth = natural > 0 ? natural - ctx.measureText(str.slice(0, str.length - last.length)).width : 0;
+    const extent = dxLead * length + lastWidth;
     fit = extent / natural;
-    if (!(dxTotal > 0 && natural > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
+    if (!(extent > 0 && natural > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
       unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
       fit = 1;
     }
