@@ -221,20 +221,26 @@ export function decodeWmfTextBytes(
   const units: TextUnit[] = [];
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their
-    // symbol cmap. The record takes one disposition and paints in one face,
-    // as it did as stored (the EMF player does the same): when the host's
-    // authored face draws every code, the codes stay font-coded in it (an
-    // installed or served symbol face keeps its own glyphs); otherwise, when
-    // the face's published repertoire (metafile-symbol-encoding.ts) maps
-    // every code, they all convert, as for every other symbol text; and when
-    // it does not, the record stays font-coded and is reported
-    // (`incomplete`). No other face is substituted for the authored one.
-    const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte));
-    const authored = (): TextUnit[] => fontCoded.map((text, index) => ({ text, start: index, count: 1, face: 'authored' }));
-    if (bytes.every((byte) => faceDrawsCode(byte))) return { units: authored() };
-    const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, face));
-    if (mapped.some((text) => text === undefined)) return { units: authored(), incomplete: 'unsupported symbol encoding' };
-    return { units: mapped.map((text, index) => ({ text: text!, start: index, count: 1, face: 'symbol' })) };
+    // symbol cmap. Each code is decided on its own, as every other symbol
+    // text is (units already carry their own face, so a record may mix
+    // them; the EMF player does the same): a code the host's authored face
+    // draws stays font-coded in it (an installed or served symbol face keeps
+    // its own glyphs); a code it does not draw converts through the face's
+    // published repertoire (metafile-symbol-encoding.ts); and a code neither
+    // drawn nor mapped stays font-coded alone and is reported (`incomplete`)
+    // without holding back its convertible neighbours. No other face is
+    // substituted for the authored one.
+    let incomplete = false;
+    bytes.forEach((byte, index) => {
+      const drawn = faceDrawsCode(byte);
+      const mapped = drawn ? undefined : metafileSymbolCodeToUnicode(byte, face);
+      if (mapped !== undefined) units.push({ text: mapped, start: index, count: 1, face: 'symbol' });
+      else {
+        incomplete ||= !drawn;
+        units.push({ text: String.fromCharCode(0xf000 + byte), start: index, count: 1, face: 'authored' });
+      }
+    });
+    return incomplete ? { units, incomplete: 'unsupported symbol encoding' } : { units };
   }
   if (charset === ANSI_CHARSET) {
     bytes.forEach((byte, index) => units.push({

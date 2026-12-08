@@ -590,20 +590,15 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.unsupported).toEqual([]);
   });
 
-  it('keeps a record with a code without a standard Unicode target font-coded in the authored face, and reports it', () => {
-    // 0x80 is unassigned in the Symbol encoding: the record paints as stored.
+  it('keeps only a code without a standard Unicode target font-coded in the authored face, and reports it', () => {
+    // 0x80 is unassigned in the Symbol encoding: it paints as stored; its
+    // convertible neighbour still converts.
     const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x80])));
-    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['\uf061\uf080', '400 20px "Symbol", sans-serif'],
+    expect(run.texts().map((op) => [op.args[0], op.args[1], op.font])).toEqual([
+      ['α', 0, '400 20px sans-serif'],
+      ['\uf080', 10, '400 20px "Symbol", sans-serif'],
     ]);
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
-  });
-
-  it('never splits a record between faces, whatever codes the face draws or the table maps', () => {
-    const bytes = new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x80 : 0x61)));
-    const decoded = decodeWmfTextBytes(bytes, 2, 'Symbol', (code) => code === 0x80);
-    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'authored')).toBe(true);
-    expect('units' in decoded && decoded.incomplete).toBe('unsupported symbol encoding');
   });
 
   it('measures host coverage once per distinct symbol code of a record', () => {
@@ -625,12 +620,12 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
   });
 
-  it('gives a record one disposition: a face drawing only some codes converts them all', () => {
-    // Half the codes would stay font-coded and half convert if decided per
-    // code, splitting the record into thousands of draws.
-    const decoded = decodeWmfTextBytes(new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x62 : 0x61))),
-      2, 'Symbol', (code) => code === 0x61);
-    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'symbol')).toBe(true);
+  it('decides each code on its own: a code the face draws stays font-coded, the others convert', () => {
+    const decoded = decodeWmfTextBytes(new Uint8Array([0x61, 0x62]), 2, 'Symbol', (code) => code === 0x61);
+    expect(decoded).toEqual({ units: [
+      { text: '\uf061', start: 0, count: 1, face: 'authored' },
+      { text: 'β', start: 1, count: 1, face: 'symbol' },
+    ] });
   });
 
   it('draws a table face the host has through its own symbol cmap', () => {
