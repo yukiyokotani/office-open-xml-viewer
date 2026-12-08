@@ -37,16 +37,20 @@ export interface NativeRouteNormalLine extends NativeRouteLineRequest {
 
 /** A native route whose first available family is its generic keyword:
  * every named family before it resolves to no face in the DOM realm. An
- * unnamed face has no normal line to measure (it keeps its Canvas box), but
- * the identification itself is shared data like a measured line: the layout
- * realm re-identifies it ({@link verifyNativeRouteNormalLines}) before
- * admitting it, so every realm reads the same answer to which face draws
- * first. */
+ * unnamed face keeps its Canvas box (no normal line is measured), but the
+ * identification and that box are shared data like a measured line: the
+ * layout realm re-identifies the keyword and compares its Canvas box
+ * ({@link verifyNativeRouteNormalLines}) before admitting it, so every realm
+ * that admits it reads the same face and box. */
 export interface NativeRouteGenericLine extends NativeRouteLineRequest {
   /** Index in the family list of the generic keyword. */
   readonly primaryIndex: number;
   readonly primaryFamily: string;
   readonly primaryFamilyText: string;
+  /** Em of the Canvas box measurement. */
+  readonly emPx: number;
+  readonly ascentRatio: number;
+  readonly descentRatio: number;
   readonly generic: true;
 }
 
@@ -216,10 +220,18 @@ export function measureNativeRouteNormalLines(
     const primary = routePrimary(context, entries, registered, memo);
     if (primary === undefined) return;
     if (entries[primary]!.generic) {
+      // The families before the keyword resolve to no face: the keyword
+      // alone selects the same face and box.
+      context.font = `${request.style} ${request.weight} ${STRUT_EM}px ${entries[primary]!.text}`;
+      const box = context.measureText('');
+      if (!(Number.isFinite(box.fontBoundingBoxAscent) && box.fontBoundingBoxAscent >= 0
+        && Number.isFinite(box.fontBoundingBoxDescent) && box.fontBoundingBoxDescent >= 0)) return;
       results[index] = Object.freeze({
         familyList: request.familyList, weight: request.weight, style: request.style,
         primaryIndex: primary, primaryFamily: entries[primary]!.name,
-        primaryFamilyText: entries[primary]!.text, generic: true as const,
+        primaryFamilyText: entries[primary]!.text, emPx: STRUT_EM,
+        ascentRatio: box.fontBoundingBoxAscent / STRUT_EM, descentRatio: box.fontBoundingBoxDescent / STRUT_EM,
+        generic: true as const,
       });
       return;
     }
@@ -316,8 +328,6 @@ export function verifyNativeRouteNormalLines(
       || routePrimary(context, entries, registered, memo) !== line.primaryIndex) {
       return false;
     }
-    // An unnamed face: the identification is the whole result.
-    if (line.generic) return true;
     context.font = `${line.style} ${line.weight} ${line.emPx}px ${line.primaryFamilyText}`;
     const box = context.measureText('');
     return Math.abs(box.fontBoundingBoxAscent - line.ascentRatio * line.emPx) < 1e-3

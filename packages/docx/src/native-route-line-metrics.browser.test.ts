@@ -99,7 +99,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
     expect(combining![0].owned.every(value => value.resource)).toBe(true);
   });
 
-  it('records a list whose generic keyword draws first, and verifies it in the layout realm', async () => {
+  it('records a list whose generic keyword draws first with its box, and verifies both in the layout realm', async () => {
     const result = await page.evaluate(async (absent) => {
       const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
       const familyList = `"${absent}", sans-serif`;
@@ -107,10 +107,13 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       const admitted = api.admitDocxNativeRouteLines(prepared.lines, document.fonts);
       // The same record verified against a list whose first face differs.
       const forged = prepared.lines.map(line => line && { ...line, familyList: `"${absent}", serif` });
+      // The same list with a Canvas box this realm does not reproduce.
+      const otherBox = prepared.lines.map(line => line && { ...line, ascentRatio: line.ascentRatio + 0.1 });
       const result = {
         line: prepared.lines[0],
         keys: Object.keys(admitted),
         forged: Object.keys(api.admitDocxNativeRouteLines(forged, document.fonts)).length,
+        otherBox: Object.keys(api.admitDocxNativeRouteLines(otherBox, document.fonts)).length,
       };
       api.releaseFontFaces(prepared.faces);
       return result;
@@ -118,6 +121,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
     expect(result.line).toMatchObject({ generic: true, primaryIndex: 1, primaryFamily: 'sans-serif' });
     expect(result.keys).toEqual([JSON.stringify(['generic', `"${ABSENT}", sans-serif`, 400, 'normal'])]);
     expect(result.forged).toBe(0);
+    expect(result.otherBox).toBe(0);
   });
 
   it('paginates identically in main and worker mode with the measured line', async (test) => {
