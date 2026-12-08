@@ -1047,6 +1047,24 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(flatReport).not.toHaveBeenCalled();
   });
 
+  it('draws as without Dx, reported, when a negative advance moves a glyph back', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'ABC', 0, [12, -12, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'ABC', 20, 30]]);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+  });
+
+  it('plays a string with no width as without Dx, unreported', () => {
+    const m = makeRecordingCtx();
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => ({ ...measure(t), width: 0 });
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, '\u200e\u200e', 0, [0, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', '\u200e\u200e', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('plays a single character as without Dx: its advance places no other glyph', () => {
     for (const [options, advances] of [[0, [2]], [0x2000, [8, 5]]] as const) {
       const m = makeRecordingCtx();

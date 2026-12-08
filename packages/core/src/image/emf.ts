@@ -1887,7 +1887,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   const lastStart = str.length > 1 && /[\udc00-\udfff]/.test(str[str.length - 1]!)
     && /[\ud800-\udbff]/.test(str[str.length - 2]!) ? str.length - 2 : str.length - 1;
   let dxLead: number | null = null;
-  let dyMoves = false;
+  // A glyph moved off the baseline (ETO_PDY) or back along it (a negative
+  // advance) leaves the last character's end short of the painted extent.
+  let unordered = false;
   if (offDx !== 0) {
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
@@ -1901,8 +1903,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       dxLead = 0;
       for (let i = 0; i < lastStart; i++) {
         const at = recStart + offDx + i * (pdy ? 8 : 4);
-        dxLead += dv.getInt32(at, true);
-        if (pdy && dv.getInt32(at + 4, true) !== 0) dyMoves = true;
+        const advance = dv.getInt32(at, true);
+        dxLead += advance;
+        if (advance < 0 || (pdy && dv.getInt32(at + 4, true) !== 0)) unordered = true;
       }
     }
   }
@@ -2008,9 +2011,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // difference but spacing (tracking, a large advance) that a uniform
   // stretch cannot represent: stretched or squeezed that far, the glyphs
   // leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
-  // glyphs off the baseline, an extent ≤ 0 and an empty measurement leave
-  // the record at its natural layout, reported. A single character has no
-  // advance that places another and plays as without Dx.
+  // glyphs off the baseline, a negative advance moving one back and an
+  // extent ≤ 0 leave the record at its natural layout, reported. A single
+  // character has no advance that places another, and a string with no
+  // width paints nothing a fit could change: both play as without Dx.
   let fit = 1;
   if (dxLead !== null && lastStart > 0) {
     const ux = Math.cos(theta);
@@ -2019,16 +2023,18 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     const length = Math.hypot(vx, vy);
     const frameKept = graphicsMode !== GM_ADVANCED
       || (vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9);
-    const natural = dyMoves || !frameKept ? 0 : ctx.measureText(str).width;
-    // The symbol conversion above maps each character to one code point, so
-    // the drawn string still ends in the last character.
-    const last = Array.from(str).at(-1) ?? '';
-    const lastWidth = natural > 0 ? natural - ctx.measureText(str.slice(0, str.length - last.length)).width : 0;
-    const extent = dxLead * length + lastWidth;
-    fit = extent / natural;
-    if (!(extent > 0 && natural > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
-      unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
-      fit = 1;
+    const natural = ctx.measureText(str).width;
+    if (natural > 0) {
+      // The symbol conversion above maps each character to one code point,
+      // so the drawn string still ends in the last character.
+      const last = Array.from(str).at(-1) ?? '';
+      const lastWidth = natural - ctx.measureText(str.slice(0, str.length - last.length)).width;
+      const extent = dxLead * length + lastWidth;
+      fit = extent / natural;
+      if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
+        unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
+        fit = 1;
+      }
     }
   }
   try {
