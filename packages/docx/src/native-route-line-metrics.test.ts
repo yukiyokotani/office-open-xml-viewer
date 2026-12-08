@@ -130,6 +130,34 @@ describe('native route enumeration of mixed-script text', () => {
     }
   });
 
+  it('keeps language probes apart from mixed-script probes of the same face', () => {
+    // A language tag that spells a mixed-script key must not stand for it.
+    const arabicHebrew = run('ب א', { langEastAsia: 'ja-JP' });
+    const han = run('漢', { langEastAsia: '3:0' });
+    const model = modelOf([]);
+    const paragraph = (runs: DocRun[], defaultFontFamily: string) => ({ type: 'paragraph', runs, defaultFontFamily });
+    (model as { body: unknown[] }).body = [paragraph([arabicHebrew], 'Absent Serif 1843'), paragraph([han], 'Absent Other 1843')];
+    const options = { cjkFallback: 'kr' as const };
+    const layoutServices = createLayoutServices(model, options);
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const requested = new Set<string>();
+    for (const segment of buildSegments([han], { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, 400, 'normal'));
+    }
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
+  it('joins the runs of a sequence whose complex-script usages interleave', () => {
+    const cs = { cs: true, fontFamilyCs: 'Absent CS 1843' };
+    const { requested, enumerated } = layoutKeys([run('مرحبا ', cs), run('สวัสดี', cs)]);
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
   it('requests the same lists for any single-script document', () => {
     const latin = new Set(keysOf(modelOf(['Latin text'])));
     for (const text of ['مرحبا', 'สวัสดี', 'שלום', '漢字']) {

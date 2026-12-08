@@ -123,7 +123,7 @@ export function docxNativeRouteRequests(
     if (!name) return;
     const weight = bold ? 700 : 400;
     const style = italic ? 'italic' as const : 'normal' as const;
-    const key = JSON.stringify([name, weight, style, eastAsiaLanguage ?? null]);
+    const key = JSON.stringify(['probes', name, weight, style, eastAsiaLanguage ?? null]);
     if (!visited.has(key)) {
       visited.add(key);
       // Regional lists apply only to Han spans (language only in the eastAsia
@@ -137,7 +137,7 @@ export function docxNativeRouteRequests(
     // Mixed-script sequences: the East Asian slot reads only Han and the CJK
     // scripts, which the probes above cover; the language reaches only it.
     for (const code of sequences ?? []) {
-      const sequenceKey = JSON.stringify([name, weight, style, code]);
+      const sequenceKey = JSON.stringify(['sequence', name, weight, style, code]);
       if (visited.has(sequenceKey)) continue;
       visited.add(sequenceKey);
       for (const slot of ['ascii', 'complexScript'] as const) {
@@ -147,31 +147,37 @@ export function docxNativeRouteRequests(
   };
   visit(doc.majorFont, false, false, undefined);
   visit(doc.minorFont, false, false, undefined);
-  // Adjacent usages of one formatting (every slot's face, weight and style;
-  // never the language, which is no sequence boundary) form the candidate
-  // text sequences of layout (line-breaker/text-sequence.ts).
-  let windowKey: string | undefined;
-  let window: Array<{ usage: DocxRenderedTextUsage; mask: number }> = [];
+  // The usages of one formatting (every slot's face, weight and style; never
+  // the language, which is no sequence boundary) between two boundaries form
+  // the candidate text sequences of layout (line-breaker/text-sequence.ts).
+  // A run's complex-script usage interleaves with its other usage (document-
+  // content.ts textResultUsages), so usages are grouped by formatting, not
+  // by adjacency. An empty-text usage (paragraph start, inline object, mark)
+  // is a boundary: layout never joins text across one.
+  let groups = new Map<string, Array<{ usage: DocxRenderedTextUsage; mask: number }>>();
   const flush = () => {
-    if (window.length === 0) return;
-    const sequences = new Set<string>();
-    sequenceProbes(window.map((entry) => entry.mask), sequences);
-    for (const { usage } of window) {
-      const bold = usage.bold === true;
-      const italic = usage.italic === true;
-      for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, sequences);
-      if (usage.text && (usage.latinFontFamily === null
-        || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
-        visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, sequences);
+    for (const group of groups.values()) {
+      const sequences = new Set<string>();
+      sequenceProbes(group.map((entry) => entry.mask), sequences);
+      for (const { usage } of group) {
+        const bold = usage.bold === true;
+        const italic = usage.italic === true;
+        for (const family of usage.fontFamilies) visit(family, bold, italic, usage.eastAsiaLanguage, sequences);
+        if (usage.text && (usage.latinFontFamily === null
+          || (usage.latinFontFamily === undefined && !usage.fontFamilies.some(Boolean)))) {
+          visit(doc.minorFont, bold, italic, usage.eastAsiaLanguage, sequences);
+        }
       }
     }
-    window = [];
+    groups = new Map();
   };
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
-    const nextKey = JSON.stringify([usage.fontFamilies, usage.latinFontFamily ?? null,
+    if (!usage.text) flush();
+    const key = JSON.stringify([usage.fontFamilies, usage.latinFontFamily ?? null,
       usage.bold === true, usage.italic === true]);
-    if (nextKey !== windowKey) { flush(); windowKey = nextKey; }
-    window.push({ usage, mask: scriptMaskOf(usage.text) });
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = []);
+    group.push({ usage, mask: scriptMaskOf(usage.text) });
   }
   flush();
   return [...requests.values()];
