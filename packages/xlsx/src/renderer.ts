@@ -6921,7 +6921,7 @@ export function drawSlicerFrame(
   }
   ctx.fillStyle = style?.header?.fontColor ?? SLICER_HEADER_FG;
   ctx.font = slicerFont(ctx, style?.header, SLICER_HEADER_FONT, cs, caption, cjkFallback);
-  const captionPaint = slicerSymbolPaint(ctx, style?.header, cs, caption);
+  const captionPaint = slicerSymbolPaint(ctx, style?.header, SLICER_HEADER_FONT, cs, caption);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const headerPad = 6 * cs;
@@ -6978,7 +6978,7 @@ export function drawSlicerFrame(
       }
     }
     ctx.font = slicerFont(ctx, itemStyle, SLICER_ITEM_FONT, cs, item.name, cjkFallback);
-    const itemPaint = slicerSymbolPaint(ctx, itemStyle, cs, item.name);
+    const itemPaint = slicerSymbolPaint(ctx, itemStyle, SLICER_ITEM_FONT, cs, item.name);
     ctx.fillStyle = itemStyle?.fontColor ??
       (selected ? SLICER_ITEM_SEL_FG : SLICER_ITEM_OFF_FG);
     drawClippedText(ctx, item.name, listX + itemPad, iy + itemH / 2 + 1, listW - 2 * itemPad, itemPaint);
@@ -7017,7 +7017,8 @@ interface SlicerPaint {
 }
 
 function slicerSymbolPaint(
-  ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined, cs: number, text: string,
+  ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined,
+  fallback: typeof SLICER_HEADER_FONT | typeof SLICER_ITEM_FONT, cs: number, text: string,
 ): SlicerPaint {
   const kept = ctx.font;
   // The face the label paints with (slicerFont): the authored one, or with
@@ -7027,8 +7028,8 @@ function slicerSymbolPaint(
     return { paint: (value) => value, segments: [{ authored: text, font: kept }] };
   }
   const painted = symbolPaint(symbolOracle(ctx), text, family, kept,
-    () => slicerFont(ctx, { ...style, fontSize: 24 }, SLICER_ITEM_FONT, 1, '', undefined, true));
-  const unicode = slicerFont(ctx, style, SLICER_ITEM_FONT, cs, text, undefined, true);
+    () => slicerFont(ctx, { ...style, fontSize: 24 }, fallback, 1, '', undefined, true));
+  const unicode = slicerFont(ctx, style, fallback, cs, text, undefined, true);
   return {
     paint: painted.paint,
     segments: painted.segments.map((segment) => ({ authored: segment.authored, font: segment.unicode ? unicode : kept })),

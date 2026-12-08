@@ -288,5 +288,9 @@ describe('XLSX symbol-font shape and slicer text', () => {
     drawSlicerFrame(realm.ctx, 'J', [{ name: 'J', selected: true }], 0, 0, 200, 150, 1, undefined);
     expect(painted(realm, '☺').length).toBeGreaterThan(0);
     expect(realm.fills.some((fill) => fill.text === 'J')).toBe(false);
+    // The converted header glyphs keep the header's own size and weight
+    // (600 12px), the converted item glyphs the item's (11px).
+    expect(painted(realm, '☺')[0]?.font).toMatch(/^600 12px /u);
+    expect(painted(realm, '✓')).toHaveLength(0);
   });
 });
