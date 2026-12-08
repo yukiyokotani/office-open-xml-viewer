@@ -1055,6 +1055,31 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
   });
 
+  it('fits escaped GM_COMPATIBLE text through a flipped axis but not under unequal axis scales', () => {
+    // MM_ANISOTROPIC with the y axis flipped: the vertical baseline maps back onto itself.
+    const flipped = [
+      record(EMR.SETMAPMODE, (w) => w.u32(8)),
+      record(EMR.SETWINDOWEXTEX, (w) => w.i32(100).i32(100)),
+      record(EMR.SETVIEWPORTEXTEX, (w) => w.i32(100).i32(-100)),
+    ];
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
+    expect(report).not.toHaveBeenCalled();
+    // x scaled 4x against y: a 45° baseline leaves the drawn frame.
+    const wide = [
+      record(EMR.SETMAPMODE, (w) => w.u32(8)),
+      record(EMR.SETWINDOWEXTEX, (w) => w.i32(100).i32(100)),
+      record(EMR.SETVIEWPORTEXTEX, (w) => w.i32(400).i32(100)),
+    ];
+    const skewed = makeRecordingCtx();
+    const skewReport = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 450, prefix: wide }), skewed.ctx, 100, 100, { onUnsupported: skewReport });
+    expect(skewed.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(skewReport).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+  });
+
   it('does not fit text whose reference point maps to a non-finite position', () => {
     const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(1).f32(NaN).f32(0).u32(4));
     const m = makeRecordingCtx();

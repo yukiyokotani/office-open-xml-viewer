@@ -2003,10 +2003,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // vector along the escapement baseline through the world → page → device
   // → target transform; its length is the same in GM_COMPATIBLE, which only
   // flips the vector's axes back. Only the linear part of the transform maps
-  // a vector (translations would cancel in floating point). In GM_ADVANCED
-  // the text frame follows the world transform; this player draws the
-  // unmirrored, unsheared frame at the device escapement, so a transformed
-  // baseline that is not that frame's (a reflection, a shear) cannot carry
+  // a vector (translations would cancel in floating point). This player
+  // draws the unmirrored, unsheared frame at the device escapement, so a
+  // mapped baseline that leaves that frame (a GM_ADVANCED reflection, shear
+  // or rotation; an escaped baseline under unequal axis scales) cannot carry
   // the extent. A scale past FIT_LIMIT either way is not a face metric
   // difference but spacing (tracking, a large advance) that a uniform
   // stretch cannot represent: stretched or squeezed that far, the glyphs
@@ -2021,10 +2021,17 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   if (dxLead !== null && lastStart > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
-    const [vx, vy] = toPxVector(s, ux, uy);
+    let [vx, vy] = toPxVector(s, ux, uy);
     const length = Math.hypot(vx, vy);
-    const frameKept = graphicsMode !== GM_ADVANCED
-      || (vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9);
+    if (graphicsMode !== GM_ADVANCED) {
+      // GM_COMPATIBLE flips mirrored axes back: compare the baseline with
+      // each axis's reflection undone.
+      if (toPxVector(s, 1, 0)[0] < 0) vx = -vx;
+      if (toPxVector(s, 0, 1)[1] < 0) vy = -vy;
+    }
+    // The drawn frame is the device escapement; an unequal axis scale (or a
+    // transform) turning the mapped baseline off it cannot carry the extent.
+    const frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
     const natural = ctx.measureText(str).width;
     if (natural > 0) {
       // The symbol conversion above maps each character to one code point,
