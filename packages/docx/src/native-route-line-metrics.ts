@@ -128,7 +128,7 @@ function sequenceProbes(items: readonly SequenceItem[], into: Set<string>): void
 }
 
 /** The scripts a page number in `format` can show: for a value of at least
- * one below the format's Office maximum, every core converter draws from one
+ * one up to the format's largest displayed value, every core converter draws from one
  * table of one script (formatOrdinalNumber); otherwise it shows ASCII decimal
  * digits or nothing, which show none. */
 function pageNumberScripts(format: string): number {
