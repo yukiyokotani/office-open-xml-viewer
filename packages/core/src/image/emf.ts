@@ -1882,12 +1882,13 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // position: what the record paints spans the advances up to the last
   // character plus that character itself. Only that leading sum is used (see
   // the fit below); the last character is its last code point (a surrogate
-  // pair is one character), past any trailing format controls (bidi marks
-  // and the like paint nothing, so their advances place nothing visible).
+  // pair is one character), past any trailing default-ignorable code points
+  // (bidi marks, joiners: they paint nothing, so their advances place
+  // nothing visible; a visible format character such as U+06DD counts).
   const offDx = dv.getUint32(recStart + headerSize - 4, true);
   const codePoints = Array.from(str);
   let lastIndex = codePoints.length - 1;
-  while (lastIndex > 0 && /^\p{Cf}$/u.test(codePoints[lastIndex]!)) lastIndex--;
+  while (lastIndex > 0 && /^\p{Default_Ignorable_Code_Point}$/u.test(codePoints[lastIndex]!)) lastIndex--;
   const lastStart = codePoints.slice(0, lastIndex).join('').length;
   let dxLead: number | null = null;
   // A glyph moved off the baseline (ETO_PDY) or back along it (a negative

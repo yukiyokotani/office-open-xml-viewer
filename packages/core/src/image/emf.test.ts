@@ -1106,6 +1106,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('keeps a visible format character as the last character of the fitted extent', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB\u06dd', 0x2000, [18, 0, 12, 10, 8, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB\u06dd', 20, 30]]);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+  });
+
   it('plays a string with no width as without Dx, unreported', () => {
     const m = makeRecordingCtx();
     const measure = m.ctx.measureText.bind(m.ctx);
