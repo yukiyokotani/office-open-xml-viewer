@@ -1261,6 +1261,13 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('does not fit GM_ADVANCED text whose world transform flips it upside down', () => {
+    const flip = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(-1).f32(0).f32(100).u32(4));
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6], 0, 400, { graphicsMode: 2, prefix: [flip] }), m.ctx, 100, 100);
+    expect(m.calls.some((c) => c.op === 'scale' || c.op === 'clip')).toBe(false);
+  });
+
   it('does not fit GM_ADVANCED text whose world transform mirrors the baseline', () => {
     const mirror = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(-1).f32(0).f32(0).f32(1).f32(40).f32(0).u32(4));
     const m = makeRecordingCtx();

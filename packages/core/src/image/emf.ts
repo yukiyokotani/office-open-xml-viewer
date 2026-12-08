@@ -2040,7 +2040,15 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     if (flipY) vy = -vy;
     // The drawn frame is the device escapement; an unequal axis scale (or a
     // transform) turning the mapped baseline off it cannot carry the extent.
-    const frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
+    let frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
+    if (frameKept && graphicsMode === GM_ADVANCED) {
+      // GM_ADVANCED also carries the glyphs' ascent direction through the
+      // world transform: one it reflects or shears leaves the upright frame
+      // this player draws (and the clip below) as well.
+      const [wx, wy] = toPxVector(s, -uy, ux);
+      const across = Math.hypot(wx, wy);
+      frameKept = wx * -uy + wy * ux > 0 && Math.abs(wx * ux + wy * uy) <= across * 1e-9;
+    }
     let paintedEnd = lastIndex + 1;
     while (paintedEnd < pieces.length && /^\p{Default_Ignorable_Code_Point}*$/u.test(pieces[paintedEnd]!)) paintedEnd++;
     const painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
