@@ -1228,16 +1228,13 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it('clips a fitted ETO_CLIPPED record to its rectangle', () => {
+  it('leaves an ETO_CLIPPED record unfitted and unclipped', () => {
     const m = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6]), m.ctx, 100, 100);
-    const ops = m.calls.map((c) => c.op);
-    expect(ops.indexOf('clip')).toBeGreaterThan(-1);
-    expect(ops.indexOf('clip')).toBeLessThan(ops.indexOf('fillText'));
-    // Unfitted, the record keeps its earlier unclipped playback.
-    const plain = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4), plain.ctx, 100, 100);
-    expect(plain.calls.some((c) => c.op === 'clip')).toBe(false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AA', 20, 30]]);
+    expect(m.calls.some((c) => c.op === 'clip')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('does not read a Dx array that runs past the record, drawing the text at natural layout', () => {
@@ -1264,7 +1261,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   it('does not fit GM_ADVANCED text whose world transform flips it upside down', () => {
     const flip = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(-1).f32(0).f32(100).u32(4));
     const m = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6], 0, 400, { graphicsMode: 2, prefix: [flip] }), m.ctx, 100, 100);
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0, [18, 6], 0, 400, { graphicsMode: 2, prefix: [flip] }), m.ctx, 100, 100);
     expect(m.calls.some((c) => c.op === 'scale' || c.op === 'clip')).toBe(false);
   });
 

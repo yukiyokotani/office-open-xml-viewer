@@ -1820,7 +1820,6 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 // ExtTextOutOptions ([MS-EMF] 2.1.11).
 const ETO_CLIPPED = 0x0004;
 const ETO_GLYPH_INDEX = 0x0010;
-const ETO_NO_RECT = 0x0100;
 const ETO_PDY = 0x2000;
 // GraphicsMode ([MS-EMF] 2.1.16).
 const GM_ADVANCED = 2;
@@ -2026,7 +2025,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // variation selector, a joiner: they shape it).
   let lastIndex = advances ? pieces.length - 1 : -1;
   while (lastIndex > 0 && /^(?:(?!\u1680)[\p{Default_Ignorable_Code_Point}\p{White_Space}])*$/u.test(pieces[lastIndex]!)) lastIndex--;
-  if (advances && lastIndex > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
+  // ETO_CLIPPED (MS-EMF 2.1.11) clips the text to the EMRTEXT rectangle,
+  // which this player does not apply (its reference point handling for
+  // TA_BOTTOM and TA_UPDATECP is approximate, so an applied clip could hide
+  // the whole run): a clipped record is left unfitted, so it never paints
+  // past what it painted before Dx was read.
+  if (advances && lastIndex > 0 && !(options & ETO_CLIPPED) && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
     const flipX = graphicsMode !== GM_ADVANCED && toPxVector(s, 1, 0)[0] < 0;
@@ -2075,23 +2079,6 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     if (escTenths !== 0 || fit !== 1) {
       ctx.save();
       try {
-        if (fit !== 1 && (options & ETO_CLIPPED) && !(options & ETO_NO_RECT)) {
-          // ETO_CLIPPED (MS-EMF 2.1.11) clips the text to the EMRTEXT
-          // rectangle. Unfitted text keeps its earlier unclipped playback;
-          // a fitted run is widened, so it is held inside the rectangle the
-          // record authors (its corners mapped like any logical point).
-          const l = dv.getInt32(recStart + 56, true);
-          const t = dv.getInt32(recStart + 60, true);
-          const r = dv.getInt32(recStart + 64, true);
-          const b = dv.getInt32(recStart + 68, true);
-          ctx.beginPath();
-          ctx.moveTo(...toPx(s, l, t));
-          ctx.lineTo(...toPx(s, r, t));
-          ctx.lineTo(...toPx(s, r, b));
-          ctx.lineTo(...toPx(s, l, b));
-          ctx.closePath();
-          ctx.clip();
-        }
         ctx.translate(dx, dy);
         if (escTenths !== 0) ctx.rotate(-theta);
         if (fit !== 1) ctx.scale(fit, 1);
