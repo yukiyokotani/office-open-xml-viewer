@@ -1820,12 +1820,24 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 // ExtTextOutOptions ([MS-EMF] 2.1.11).
 const ETO_GLYPH_INDEX = 0x0010;
 const ETO_PDY = 0x2000;
+// GraphicsMode ([MS-EMF] 2.1.16).
+const GM_ADVANCED = 2;
+// Largest stretch or squeeze that fitting a record to its Dx extent applies
+// (see drawText).
+const FIT_LIMIT = 4;
+
+/** A logical (world) vector → target px: the linear part of {@link toPx}. */
+function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
+  const px = (s.wt.m11 * vx + s.wt.m21 * vy) * pageScaleX(s);
+  const py = (s.wt.m12 * vx + s.wt.m22 * vy) * pageScaleY(s);
+  return [(px * s.W) / s.boundsW, (py * s.H) / s.boundsH];
+}
 
 function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): void {
   const recEnd = c.pos + c.remaining;
   if (c.remaining < 48) throw new RangeError('Truncated EMF text record');
   c.skip(16); // RECTL rclBounds (record offset 8..24)
-  c.u32(); // iGraphicsMode
+  const graphicsMode = c.u32(); // iGraphicsMode (GM_ADVANCED = 2)
   c.f32(); // exScale
   c.f32(); // eyScale
   // EMRTEXT at record offset 36:
@@ -1872,13 +1884,17 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
     if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd) {
-      throw new RangeError('Truncated EMF text advances');
-    }
-    dxTotal = 0;
-    for (let i = 0; i < nChars; i++) {
-      const at = recStart + offDx + i * (pdy ? 8 : 4);
-      dxTotal += dv.getInt32(at, true);
-      if (pdy && dv.getInt32(at + 4, true) !== 0) dyMoves = true;
+      // The string itself was validated above and is independent of the
+      // advances: the record is reported malformed and its text still plays
+      // at its natural layout, as it did before Dx was read.
+      s.unsupported.add(`EMF record ${EMR.EXTTEXTOUTW} (malformed)`);
+    } else {
+      dxTotal = 0;
+      for (let i = 0; i < nChars; i++) {
+        const at = recStart + offDx + i * (pdy ? 8 : 4);
+        dxTotal += dv.getInt32(at, true);
+        if (pdy && dv.getInt32(at + 4, true) !== 0) dyMoves = true;
+      }
     }
   }
   if (options & ETO_GLYPH_INDEX) {
@@ -1974,16 +1990,29 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // GDI maps an advance (Wine win32u font.c NtGdiExtTextOutW): the logical
   // vector along the escapement baseline through the world → page → device
   // → target transform; its length is the same in GM_COMPATIBLE, which only
-  // flips the vector's axes back. A Dy (ETO_PDY) moving glyphs off the
-  // baseline, a sum ≤ 0 or an empty measurement leaves the record at its
-  // natural layout, reported.
+  // flips the vector's axes back. Only the linear part of the transform maps
+  // a vector (translations would cancel in floating point). In GM_ADVANCED
+  // the text frame follows the world transform; this player draws the
+  // unmirrored, unsheared frame at the device escapement, so a transformed
+  // baseline that is not that frame's (a reflection, a shear) cannot carry
+  // the extent. A scale past FIT_LIMIT either way is not a face metric
+  // difference but spacing (tracking, a large trailing advance) that a
+  // uniform stretch cannot represent: stretched or squeezed that far, the
+  // glyphs leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
+  // glyphs off the baseline, a sum ≤ 0 and an empty measurement leave the
+  // record at its natural layout, reported.
   let fit = 1;
   if (dxTotal !== null && nChars > 0) {
-    const [ax, ay] = toPx(s, refX + Math.cos(theta), refY - Math.sin(theta));
-    const extent = dxTotal * Math.hypot(ax - dx, ay - dy);
-    const natural = dyMoves ? 0 : ctx.measureText(str).width;
+    const ux = Math.cos(theta);
+    const uy = -Math.sin(theta);
+    const [vx, vy] = toPxVector(s, ux, uy);
+    const length = Math.hypot(vx, vy);
+    const frameKept = graphicsMode !== GM_ADVANCED
+      || (vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9);
+    const extent = dxTotal * length;
+    const natural = dyMoves || !frameKept ? 0 : ctx.measureText(str).width;
     fit = extent / natural;
-    if (!(dxTotal > 0 && natural > 0 && fit > 0 && Number.isFinite(fit))) {
+    if (!(dxTotal > 0 && natural > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
       unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
       fit = 1;
     }

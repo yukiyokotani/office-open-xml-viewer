@@ -1015,12 +1015,19 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const rotated = makeRecordingCtx();
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 20], 0, 400, { escapement: 900 }), rotated.ctx, 100, 100);
     expect(drawOps(rotated)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6], ['scale', 2.5, 1], ['fillText', 'AB', 0, 0]]);
-    // x' = x, y' = x + y: the reference (20, 30) is at (20, 50), and one unit
-    // along the baseline is sqrt(2) px.
+    // GM_ADVANCED, x' = 2x, y' = 2y: one unit along the baseline is 2 px.
+    const doubled = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(2).f32(0).f32(0).f32(2).f32(0).f32(0));
+    const scaled = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [doubled] }), scaled.ctx, 100, 100);
+    expect(drawOps(scaled).find(([op]) => op === 'scale')).toEqual(['scale', Math.round((40 / scaled.ctx.measureText('AB').width) * 1e6) / 1e6, 1]);
+    // x' = x, y' = x + y shears the baseline off the frame this player
+    // draws: natural layout, reported.
     const shear = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(1).f32(1).f32(0).f32(1).f32(0).f32(0));
     const sheared = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100);
-    expect(drawOps(sheared)).toEqual([['translate', 20, 50], ['scale', Math.round((20 * Math.SQRT2 / 12) * 1e6) / 1e6, 1], ['fillText', 'AB', 0, 0]]);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(sheared)).toEqual([['fillText', 'AB', 20, 50]]);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
   });
 
   it('draws as without Dx, reported, when the Dx sum is not positive or ETO_PDY moves glyphs off the baseline', () => {
@@ -1045,7 +1052,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (glyph index string)']);
   });
 
-  it('reports a record whose Dx array runs past the record, drawing none of it', () => {
+  it('reports a record whose Dx array runs past the record, and draws its text at natural layout', () => {
     const file = symbolTextFile('Arial', 0, 'AB', 0, [10, 10]);
     const view = new DataView(file.buffer);
     let pos = view.getUint32(4, true);
@@ -1054,8 +1061,35 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.filter((c) => c.op === 'fillText')).toEqual([]);
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
     expect(report).toHaveBeenCalledWith(['EMF record 84 (malformed)']);
+  });
+
+  it('leaves a record at natural layout, reported, when its Dx asks for a stretch past the fit limit', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'I ', 0, [10, 2147483637]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'I ', 20, 30]]);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+  });
+
+  it('does not fit GM_ADVANCED text whose world transform mirrors the baseline', () => {
+    const mirror = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(-1).f32(0).f32(0).f32(1).f32(40).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [20, 20], 0, 400, { graphicsMode: 2, prefix: [mirror] }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+  });
+
+  it('maps the Dx sum with the linear part of the transform, so a large translation cannot cancel it', () => {
+    const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(2 ** -27).f32(0).f32(0).f32(1).f32(2 ** 30).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'A', 0, [2 ** 30], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).not.toHaveBeenCalled();
+    const scale = m.calls.find((c) => c.op === 'scale');
+    expect(scale?.args[0]).toBeCloseTo(8 / m.ctx.measureText('A').width);
   });
 
   it('does not decode Symbol text from following records when offString crosses the record boundary', () => {
