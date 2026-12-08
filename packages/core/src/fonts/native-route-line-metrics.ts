@@ -361,6 +361,13 @@ const PRESENTATION_SELECTED =
 const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
+/** Whether {@link nativeRouteClusterOwned} judges which face draws
+ * `cluster`: a presentation-selected cluster is never owned by a route's
+ * face, but that is no evidence that a later face of the route draws it. */
+export function nativeRouteClusterJudged(cluster: string): boolean {
+  return !PRESENTATION_SELECTED.test(cluster);
+}
+
 /** Whether the route's first available family (or an absent family before
  * it) draws every part of `cluster`; undefined when the realm cannot judge.
  *

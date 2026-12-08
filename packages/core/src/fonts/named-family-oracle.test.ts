@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createNamedFamilyOracle } from './native-route-line-metrics.js';
-import { localFontMetricCoversText } from './local-line-metrics.js';
+import { localFontMetricClusterOwnership, localFontMetricCoversText } from './local-line-metrics.js';
 import type { ResolvedFontMetric } from './resource-metrics.js';
 import type { CanvasFontRoute } from './canvas-route.js';
 import { PROBE_EM, SENTINELS, SENTINEL_UPM } from './route-sentinels.js';
@@ -224,6 +224,24 @@ describe('named-family oracle (Canvas lang admission)', () => {
       const oracle = createNamedFamilyOracle(owner, factory);
       expect(oracle.draws('"Covering"', 400, 'normal', '\u1820')).toBe(true);
       expect(oracle.draws('"Covering"', 400, 'normal', '\u1820\u180b')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('reports the owner of each cluster, and leaves presentation-selected clusters unsettled', () => {
+    const { factory } = fakeOwner();
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return factory().getContext('2d'); } });
+    try {
+      const metric = {
+        family: 'Covering', requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"Covering"',
+      } as ResolvedFontMetric;
+      const route = { familyList: '"Covering", serif' } as CanvasFontRoute;
+      expect(localFontMetricClusterOwnership(metric, 'aж\u{1F600}', route)).toEqual([
+        { cluster: 'a', owned: true }, { cluster: 'ж', owned: false }, { cluster: '\u{1F600}', owned: undefined },
+      ]);
+      // Not a measured route line, or no route: nothing to judge.
+      expect(localFontMetricClusterOwnership({ family: 'Covering' } as ResolvedFontMetric, 'a', route)).toBeUndefined();
+      expect(localFontMetricClusterOwnership(metric, 'a', undefined)).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }

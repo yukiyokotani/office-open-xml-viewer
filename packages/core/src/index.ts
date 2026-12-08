@@ -874,6 +874,7 @@ export {
 } from './fonts/resource-metrics';
 export {
   measureFontFaceNormalLines,
+  localFontMetricClusterOwnership,
   localFontMetricCoversText,
   type FontFaceNormalLineRequest,
   type LocalFontNormalLine,

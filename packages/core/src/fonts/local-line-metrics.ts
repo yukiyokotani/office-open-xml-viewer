@@ -3,7 +3,7 @@ import type { ResolvedFontMetric } from './resource-metrics.js';
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { getGraphemeSegmenter } from '../text/sea-break.js';
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
-import { nativeRouteClusterOwned, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
+import { nativeRouteClusterJudged, nativeRouteClusterOwned, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
 
 export interface LocalFontNormalLine {
   readonly ascentRatio: number;
@@ -185,21 +185,8 @@ export function localFontMetricCoversText(
   const nativeList = metric.nativeRoutePrimaryFamily;
   if (!nativeList || !text) return !metric.requiresGlyphCoverage || text.length === 0;
   if (!route) return false;
-  let byRoute = coverageResults.get(metric);
-  if (!byRoute) { byRoute = new WeakMap(); coverageResults.set(metric, byRoute); }
-  let prepared = byRoute.get(route);
-  if (!prepared) {
-    // The metric is attached to exactly this route (by its family list and
-    // tuple); this realm's sentinels must work.
-    if (!nativeRouteSentinelsWork()) return false;
-    const fonts = nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal');
-    prepared = {
-      measure: (cluster) => nativeRouteClusterOwned(fonts, cluster),
-      results: new Map(),
-      clusters: new Map(),
-    };
-    byRoute.set(route, prepared);
-  }
+  const prepared = preparedCoverage(metric, nativeList, route);
+  if (!prepared) return false;
   const cache = prepared.results;
   const cached = cache.get(text);
   if (cached !== undefined) return cached;
@@ -222,6 +209,60 @@ export function localFontMetricCoversText(
   if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
   cache.set(text, covered);
   return covered;
+}
+
+/** The ownership probe of a measured metric on its route, created once per
+ * metric and route; undefined when this realm's sentinels do not work. */
+function preparedCoverage(
+  metric: ResolvedFontMetric, nativeList: string, route: CanvasFontRoute,
+): CoverageRoute | undefined {
+  let byRoute = coverageResults.get(metric);
+  if (!byRoute) { byRoute = new WeakMap(); coverageResults.set(metric, byRoute); }
+  let prepared = byRoute.get(route);
+  if (!prepared) {
+    // The metric is attached to exactly this route (by its family list and
+    // tuple); this realm's sentinels must work.
+    if (!nativeRouteSentinelsWork()) return undefined;
+    const fonts = nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal');
+    prepared = {
+      measure: (cluster) => nativeRouteClusterOwned(fonts, cluster),
+      results: new Map(),
+      clusters: new Map(),
+    };
+    byRoute.set(route, prepared);
+  }
+  return prepared;
+}
+
+/** Each grapheme cluster of `text` with whether the face a measured metric
+ * describes draws it (see {@link localFontMetricCoversText}): `undefined`
+ * for a cluster whose face the proof cannot establish (a presentation-
+ * selected cluster). The whole result is undefined when the metric is not a
+ * measured route line or this realm cannot judge. Same caches and cost as
+ * the whole-text judgement. */
+export function localFontMetricClusterOwnership(
+  metric: ResolvedFontMetric, text: string, route: CanvasFontRoute | undefined,
+): { readonly cluster: string; readonly owned: boolean | undefined }[] | undefined {
+  const nativeList = metric.nativeRoutePrimaryFamily;
+  if (!nativeList || !route) return undefined;
+  const prepared = preparedCoverage(metric, nativeList, route);
+  if (!prepared) return undefined;
+  const result: { cluster: string; owned: boolean | undefined }[] = [];
+  for (const cluster of clustersOf(text)) {
+    if (!nativeRouteClusterJudged(cluster)) {
+      result.push({ cluster, owned: undefined });
+      continue;
+    }
+    let owned = prepared.clusters.get(cluster);
+    if (owned === undefined) {
+      const measured = prepared.measure(cluster);
+      if (measured === undefined) return undefined;
+      owned = measured;
+      rememberCluster(prepared, cluster, owned);
+    }
+    result.push({ cluster, owned });
+  }
+  return result;
 }
 
 function rememberCluster(prepared: CoverageRoute, cluster: string, owned: boolean): void {

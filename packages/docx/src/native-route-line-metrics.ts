@@ -85,7 +85,7 @@ function sequenceProbes(masks: readonly number[], into: Set<string>): void {
       const complex = union & (HAN_BIT - 1);
       if (complex === 0) continue;
       // The line box of a fragment lacking some of those scripts takes the
-      // list without their promotion (text.ts lineBoxFont): every subset of
+      // list without their promotion (text.ts lineBoxFaces): every subset of
       // the complex scripts, with the same Han fact.
       for (const han of union & HAN_BIT ? [false, true] : [false]) {
         for (let subset = complex; subset > 0; subset = (subset - 1) & complex) {

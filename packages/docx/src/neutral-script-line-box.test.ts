@@ -16,8 +16,13 @@ const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: num
 };
 const PRESENT_AUTHORED = 'Present Sans 1843';
 const NEUTRAL = /^[\s\p{Script=Common}]$/u;
-/** Whether the library faces draw the script-neutral characters. */
-const host = { neutralsDrawn: true };
+/** The script-neutral characters the library faces draw. */
+const host = { neutrals: NEUTRAL as RegExp | null };
+const ownedBy = (family: string | undefined, cluster: string): boolean => {
+  if (family === PRESENT_AUTHORED) return true;
+  const script = family ? FACES[family]?.script : undefined;
+  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!host.neutrals?.test(scalar));
+};
 
 const familiesOf = (list: string) => list.split(',').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'));
 const primaryOf = (list: string): string | undefined => familiesOf(list).find((family) => family in FACES);
@@ -28,12 +33,14 @@ vi.mock('@silurus/ooxml-core', async (load) => {
   const core = await load<typeof import('@silurus/ooxml-core')>();
   return {
     ...core,
-    localFontMetricCoversText: (metric: ResolvedFontMetric, text: string) => {
+    localFontMetricCoversText: (metric: ResolvedFontMetric, text: string) =>
+      ownedBy(metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1'), text),
+    localFontMetricClusterOwnership: (metric: ResolvedFontMetric, text: string) => {
       const family = metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1');
-      if (family === PRESENT_AUTHORED) return true;
-      const script = family ? FACES[family]?.script : undefined;
-      return !!script && [...text].every((scalar) => script.test(scalar)
-        || (host.neutralsDrawn && NEUTRAL.test(scalar)));
+      return Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
+        // The proof cannot settle which face draws a presentation-selected
+        // cluster (core nativeRouteClusterJudged).
+        ({ cluster: segment, owned: /\p{Extended_Pictographic}/u.test(segment) ? undefined : ownedBy(family, segment) }));
     },
   };
 });
@@ -163,14 +170,22 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
     const neutral = /^[0-9, ]+$/;
     try {
       // The Arabic face draws the digits and punctuation: its box.
-      host.neutralsDrawn = true;
       expect(lineOf(lines(runs), neutral)).toEqual([ARABIC]);
       // They fall through to the generic face: its box.
-      host.neutralsDrawn = false;
+      host.neutrals = null;
       expect(lineOf(lines(runs), neutral)).toEqual([GENERIC]);
+      // The Arabic face draws the digits, the generic face the comma: the
+      // union of both boxes.
+      host.neutrals = /[0-9 ]/;
+      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC]);
     } finally {
-      host.neutralsDrawn = true;
+      host.neutrals = NEUTRAL;
     }
+  });
+
+  it('keeps the box where ownership is unknown', () => {
+    const result = lines([run(fill('مرحبا ') + fill('😀 ') + fill('مرحبا '))]);
+    expect(lineOf(result, /^[😀 ]+$/u)).toEqual([ARABIC]);
   });
 
   it('demotes each promoted script the span lacks', () => {

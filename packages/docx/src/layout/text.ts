@@ -1,7 +1,6 @@
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from '../line-breaker/prefix-work-budget.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
 import { wordArabicTextKerned } from './line-compatibility.js';
-import { metricCoversText } from '../line-breaker/font-metrics.js';
 import { canvasLanguageTag } from './language-tag.js';
 import type { LayoutDiagnostic } from './types.js';
 import {
@@ -10,6 +9,7 @@ import {
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
+  localFontMetricClusterOwnership,
   normalizeFontMetricFamily,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
@@ -904,10 +904,12 @@ export interface TextShapeSpan extends GlyphMeasurement {
    * §17.3.2.20 language was admitted; `font.route` is the same route without
    * one (the identity of the resolved faces and their line metrics). */
   readonly fontRoute: CanvasFontRoute;
-  /** The resolution whose route's faces paint this span's clusters, when it
-   * differs from {@link font} (see lineBoxFont in createTextLayoutService):
-   * the span's line box (ascentPt/descentPt and the selected line metric)
-   * comes from it, while advances, ink and paint keep `font`. */
+  /** The resolution whose route's first available face paints this span's
+   * clusters, when it differs from {@link font} (see lineBoxFaces in
+   * createTextLayoutService): the span's line box (ascentPt/descentPt and
+   * the selected line metric) comes from it, while advances, ink and paint
+   * keep `font`. A span drawn by several faces carries none; its
+   * ascentPt/descentPt are then the union of their boxes. */
   readonly lineBoxFont?: FontResolution;
 }
 
@@ -1305,6 +1307,9 @@ const slotFallbackScripts = (
   slot === 'eastAsia' ? EAST_ASIAN_FALLBACK_SCRIPTS : complexScripts;
 const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['cjk']);
 /** The complex script fallbacks of a text: its scripts other than CJK. */
+/** A grapheme cluster of script-neutral characters (Unicode Script=Common
+ * or Inherited), which no script's face is promoted for (lineBoxFaces). */
+const NEUTRAL_CLUSTER = /^[\p{Script=Common}\p{Script=Inherited}]*$/u;
 const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
   fallbackScriptsOf(text).filter((script) => script !== 'cjk');
 
@@ -1661,31 +1666,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       style: request.style,
     });
   };
-  /**
-   * The resolution whose faces paint a span, for its line box
-   * (TextShapeSpan.lineBoxFont), when it differs from the paint resolution
-   * `font`. Every fragment of a text sequence paints and measures advances
-   * through one route that promotes the library faces of the WHOLE
-   * sequence's complex scripts (slotFallbackScripts), so the first available
-   * face of that route can be a library face of a script the span does not
-   * hold. Its line box belongs to the span only when that face draws every
-   * cluster of it (glyph ownership, metricCoversText). Otherwise the span's
-   * letters fall through to later faces of the route, and the box is that of
-   * the route without the promoted faces of that script: the promotion of
-   * each script the span lacks is undone, one script at a time, while the
-   * first available face is one of its faces and does not draw the span.
-   * Script-neutral characters (spaces, digits, punctuation; Unicode
-   * Script=Common) have no script of their own: in a span with letters they
-   * take the letters' box, and a span of them alone keeps the box of the
-   * face that draws them all. Ownership is judged with the measured line of a
-   * route's first available face (native-route-line-metrics.ts); a route
-   * without one cannot be judged and keeps its box. A face that is not a
-   * promoted face of a script the span lacks (an authored face present on the
-   * host, the face of the span's own script) is never passed over. East Asian
-   * slot routes never promote complex-script faces. The routes reached are
-   * those of subsets of the sequence's scripts, which the native route
-   * enumeration requests.
-   */
   /** The entries of a family list up to and including `primary` (the CSS
    * text of its first available family), or undefined if it holds none. */
   const familyHead = (list: string, primary: string | undefined): string[] | undefined => {
@@ -1693,22 +1673,64 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     const at = primary === undefined ? -1 : entries?.indexOf(primary) ?? -1;
     return at < 0 ? undefined : entries!.slice(0, at + 1);
   };
-  const lineBoxFont = (
+  /**
+   * The faces that paint a span, for its line box (TextShapeSpan.lineBoxFont
+   * and the span's ascentPt/descentPt), when they differ from the first
+   * available face of the paint resolution `font`. Every fragment of a text
+   * sequence paints and measures advances through one route that promotes
+   * the library faces of the WHOLE sequence's complex scripts
+   * (slotFallbackScripts), so the first available face of that route can be
+   * a library face of a script the span does not hold. Its box belongs to the
+   * span only while it draws the span's clusters (glyph ownership of the
+   * measured line of a route's first available face,
+   * native-route-line-metrics.ts). The clusters it does not draw fall through
+   * to later faces of the route: those of the route without the promotion of
+   * that face's script, so that promotion is undone, one script at a time,
+   * for the clusters still to place. Script-neutral clusters (Unicode
+   * Script=Common or Inherited: spaces, digits, punctuation) have no script
+   * of their own: in a span with letters they take the box of the letters'
+   * faces, and a span of them alone takes the boxes of the faces that draw
+   * them. When a face draws some of the clusters still to place and not all,
+   * its box is kept and joined with the boxes of the faces that draw the
+   * rest (`union`). Unknown ownership (no measured line, a cluster the proof
+   * cannot settle, a realm that cannot judge) keeps the current face's box,
+   * as does a face that is not a promoted face of a script the span lacks
+   * (an authored face present on the host, the face of the span's own
+   * script). East Asian slot routes never promote complex-script faces. The
+   * routes reached are those of subsets of the sequence's scripts, which the
+   * native route enumeration requests.
+   */
+  const lineBoxFaces = (
     font: FontResolution,
     text: string,
     slot: FontScriptSlot,
     basis: Readonly<{ request: Readonly<TextFontResolveRequest>; han: boolean | undefined }>,
     sequenceScripts: readonly FallbackScript[],
-  ): FontResolution | undefined => {
+  ): Readonly<{ font?: FontResolution; union?: readonly FontResolution[] }> | undefined => {
     if (font.source !== 'native' || slot === 'eastAsia' || !text || sequenceScripts.length === 0) return undefined;
     const own = complexFallbackScriptsOf(text);
     let lacking = sequenceScripts.filter((script) => !own.includes(script));
+    if (lacking.length === 0) return undefined;
     let current = font;
     let scripts = sequenceScripts;
+    let pending: readonly string[] | undefined;
+    const kept: FontResolution[] = [];
     // At most one step per script the span lacks.
     while (lacking.length > 0) {
       const primary = current.routeLineMetric;
-      if (!primary || metricCoversText(primary as ResolvedFontMetric, text, current.route)) break;
+      // A measured line that needs no ownership proof draws every cluster.
+      if (!primary?.requiresGlyphCoverage) break;
+      const ownership = localFontMetricClusterOwnership(primary as ResolvedFontMetric, text, current.route);
+      if (!ownership) break;
+      if (pending === undefined) {
+        const letters = ownership.filter(({ cluster }) => !NEUTRAL_CLUSTER.test(cluster));
+        pending = (letters.length > 0 ? letters : ownership).map(({ cluster }) => cluster);
+      }
+      const owners = new Map(ownership.map(({ cluster, owned }) => [cluster, owned]));
+      const judged = pending.map((cluster) => owners.get(cluster));
+      if (judged.some((owned) => owned !== false && owned !== true)) break;
+      const rest = pending.filter((_, index) => judged[index] === false);
+      if (rest.length === 0) break;
       // The script whose faces include the first available face: undoing its
       // promotion is the one change to the list up to that face.
       const head = familyHead(current.route.familyList, primary.nativeRoutePrimaryFamily);
@@ -1725,11 +1747,14 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         }
       }
       if (!next) break;
+      if (rest.length < pending.length) kept.push(current);
+      pending = rest;
       current = next;
       scripts = scripts.filter((candidate) => candidate !== demoted);
       lacking = lacking.filter((candidate) => candidate !== demoted);
     }
-    return current === font ? undefined : current;
+    if (current === font) return undefined;
+    return kept.length === 0 ? { font: current } : { union: [...kept, current] };
   };
   // Pagination convergence and later view variants revisit text under the same
   // service fingerprint. Keep recent pure results for those passes, but cap
@@ -2377,7 +2402,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       return {
         ...group,
         font: resolve(resolveRequest, han, complexScripts),
-        // The inputs of that resolution, for its line box (lineBoxFont).
+        // The inputs of that resolution, for its line box (lineBoxFaces).
         faceBasis: { request: resolveRequest, han },
       };
     });
@@ -2671,7 +2696,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const lang = appliedLanguage?.(resolved);
       const { substituteScript, font, applied: _applied, range: _range, faceBasis, ...group } = resolved;
       const fontRoute = lang === undefined ? font.route : canvasFontRouteWithLanguage(font.route, lang);
-      const boxFont = lineBoxFont(font, group.text, group.script, faceBasis, complexScripts);
+      const boxFaces = lineBoxFaces(font, group.text, group.script, faceBasis, complexScripts);
       const glyphRequest = {
         text: group.text,
         fontRoute,
@@ -2687,17 +2712,27 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         ascentPt: 0,
         descentPt: 0,
       } : measureGlyph(glyphRequest);
-      // The font box of the faces that paint the span (lineBoxFont); its
-      // advance and ink stay those of the paint route.
-      const box = boxFont && request.measure !== false ? measureGlyph({
-        ...glyphRequest,
-        fontRoute: lang === undefined ? boxFont.route : canvasFontRouteWithLanguage(boxFont.route, lang),
-      }) : undefined;
+      // The font box of the faces that paint the span (lineBoxFaces): one
+      // face's, or the union of several; its advance and ink stay those of
+      // the paint route. A union lends no line metric (no one face draws the
+      // whole span), so the span keeps the paint resolution's, which then
+      // declines for want of coverage and leaves this measured box.
+      let box: { ascentPt: number; descentPt: number } | undefined;
+      if (boxFaces && request.measure !== false) {
+        for (const face of boxFaces.union ?? [boxFaces.font!]) {
+          const measured = face === font ? measurement : measureGlyph({
+            ...glyphRequest,
+            fontRoute: lang === undefined ? face.route : canvasFontRouteWithLanguage(face.route, lang),
+          });
+          box = { ascentPt: Math.max(box?.ascentPt ?? measured.ascentPt, measured.ascentPt),
+            descentPt: Math.max(box?.descentPt ?? measured.descentPt, measured.descentPt) };
+        }
+      }
       return Object.freeze({
         ...group, ...measurement,
-        ...(box ? { ascentPt: box.ascentPt, descentPt: box.descentPt } : {}),
+        ...(box ?? {}),
         font, fontRoute,
-        ...(boxFont ? { lineBoxFont: boxFont } : {}),
+        ...(boxFaces?.font ? { lineBoxFont: boxFaces.font } : {}),
         // Excluded spans also depend on the full run: a mark attached to a
         // Latin base must not become Arabic proof when measured in isolation.
         ...(scopeDescriptor !== undefined ? { substituteScope: substituteScript } : {}),
