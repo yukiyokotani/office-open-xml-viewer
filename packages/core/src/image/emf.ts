@@ -2021,12 +2021,13 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // The last character is the last authored code point (a surrogate pair is
   // one character) past any trailing white space and default-ignorable code
   // points (spaces, bidi marks, joiners paint nothing, so their advances
-  // place nothing visible; a visible format character such as U+06DD
-  // counts), judged by what it draws as. The fit spans the string through
+  // place nothing visible; a visible format character such as U+06DD and
+  // U+1680 OGHAM SPACE MARK, the one space with a glyph, count), judged by
+  // what it draws as. The fit spans the string through
   // that character and the ignorable code points right after it (a
   // variation selector, a joiner: they shape it).
   let lastIndex = advances ? pieces.length - 1 : -1;
-  while (lastIndex > 0 && /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]*$/u.test(pieces[lastIndex]!)) lastIndex--;
+  while (lastIndex > 0 && /^(?:(?!\u1680)[\p{Default_Ignorable_Code_Point}\p{White_Space}])*$/u.test(pieces[lastIndex]!)) lastIndex--;
   if (advances && lastIndex > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);

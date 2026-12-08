@@ -1128,6 +1128,13 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(measured).not.toContain('i\u25aa');
   });
 
+  it('keeps the Ogham space mark, which draws a stem, as the last character', () => {
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, '\u1681\u1682\u1680', 0, [10, 2, 6]), m.ctx, 100, 100);
+    // Lead 12 + last 6 over natural 18.
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+  });
+
   it('judges a trailing space by the converted symbol text', () => {
     const m = makeRecordingCtx(() => false);
     const report = vi.fn();
