@@ -1055,8 +1055,10 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
   });
 
-  it('fits escaped GM_COMPATIBLE text through a flipped axis but not under unequal axis scales', () => {
-    // MM_ANISOTROPIC with the y axis flipped: the vertical baseline maps back onto itself.
+  it('fits GM_COMPATIBLE text through a flipped axis only along the baseline GDI maps', () => {
+    // MM_ANISOTROPIC with the y axis flipped: a horizontal baseline maps back
+    // onto itself; GDI reverses an escaped one, which this player draws the
+    // other way.
     const flipped = [
       record(EMR.SETMAPMODE, (w) => w.u32(8)),
       record(EMR.SETWINDOWEXTEX, (w) => w.i32(100).i32(100)),
@@ -1064,9 +1066,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     ];
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
     expect(report).not.toHaveBeenCalled();
+    const escaped = makeRecordingCtx();
+    const escapedReport = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), escaped.ctx, 100, 100, { onUnsupported: escapedReport });
+    expect(escaped.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(escapedReport).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
     // x scaled 4x against y: a 45° baseline leaves the drawn frame.
     const wide = [
       record(EMR.SETMAPMODE, (w) => w.u32(8)),
@@ -1086,6 +1093,17 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100);
     expect(m.calls.some((c) => c.op === 'translate' || c.op === 'scale')).toBe(false);
     expect(Number.isNaN(m.calls.find((c) => c.op === 'fillText')?.args[1])).toBe(true);
+  });
+
+  it('ends the fitted extent at the last character that paints, past trailing format controls', () => {
+    const m = makeRecordingCtx();
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => ({ ...measure(t), width: t.replace(/\u200e/g, '').length * 6 });
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB\u200e', 0, [6, 15, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(drawOps(m)).toEqual([['fillText', 'AB\u200e', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('plays a string with no width as without Dx, unreported', () => {

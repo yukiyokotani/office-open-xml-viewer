@@ -1882,10 +1882,13 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // position: what the record paints spans the advances up to the last
   // character plus that character itself. Only that leading sum is used (see
   // the fit below); the last character is its last code point (a surrogate
-  // pair is one character).
+  // pair is one character), past any trailing format controls (bidi marks
+  // and the like paint nothing, so their advances place nothing visible).
   const offDx = dv.getUint32(recStart + headerSize - 4, true);
-  const lastStart = str.length > 1 && /[\udc00-\udfff]/.test(str[str.length - 1]!)
-    && /[\ud800-\udbff]/.test(str[str.length - 2]!) ? str.length - 2 : str.length - 1;
+  const codePoints = Array.from(str);
+  let lastIndex = codePoints.length - 1;
+  while (lastIndex > 0 && /^\p{Cf}$/u.test(codePoints[lastIndex]!)) lastIndex--;
+  const lastStart = codePoints.slice(0, lastIndex).join('').length;
   let dxLead: number | null = null;
   // A glyph moved off the baseline (ETO_PDY) or back along it (a negative
   // advance) leaves the last character's end short of the painted extent.
@@ -2021,23 +2024,25 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   if (dxLead !== null && lastStart > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
-    let [vx, vy] = toPxVector(s, ux, uy);
+    const flipX = graphicsMode !== GM_ADVANCED && toPxVector(s, 1, 0)[0] < 0;
+    const flipY = graphicsMode !== GM_ADVANCED && toPxVector(s, 0, 1)[1] < 0;
+    // GM_COMPATIBLE reverses the escapement when exactly one axis is
+    // reflected, maps the advance, then flips the reflected axes back (Wine
+    // win32u font.c NtGdiExtTextOutW): compare that baseline with the drawn one.
+    let [vx, vy] = toPxVector(s, ux, flipX !== flipY ? -uy : uy);
     const length = Math.hypot(vx, vy);
-    if (graphicsMode !== GM_ADVANCED) {
-      // GM_COMPATIBLE flips mirrored axes back: compare the baseline with
-      // each axis's reflection undone.
-      if (toPxVector(s, 1, 0)[0] < 0) vx = -vx;
-      if (toPxVector(s, 0, 1)[1] < 0) vy = -vy;
-    }
+    if (flipX) vx = -vx;
+    if (flipY) vy = -vy;
     // The drawn frame is the device escapement; an unequal axis scale (or a
     // transform) turning the mapped baseline off it cannot carry the extent.
     const frameKept = vx * ux + vy * uy > 0 && Math.abs(vx * uy - vy * ux) <= length * 1e-9;
     const natural = ctx.measureText(str).width;
     if (natural > 0) {
       // The symbol conversion above maps each character to one code point,
-      // so the drawn string still ends in the last character.
-      const last = Array.from(str).at(-1) ?? '';
-      const lastWidth = natural - ctx.measureText(str.slice(0, str.length - last.length)).width;
+      // so the last character is still code point lastIndex of the drawn
+      // string; its width runs to the string's end (trailing controls have
+      // none).
+      const lastWidth = natural - ctx.measureText(Array.from(str).slice(0, lastIndex).join('')).width;
       const extent = dxLead * length + lastWidth;
       fit = extent / natural;
       if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
