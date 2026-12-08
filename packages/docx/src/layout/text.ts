@@ -907,11 +907,17 @@ export interface TextShapeSpan extends GlyphMeasurement {
   readonly fontRoute: CanvasFontRoute;
   /** The resolution whose route's first available face paints this span's
    * clusters, when it differs from {@link font} (see lineBoxFaces in
-   * createTextLayoutService): the span's line box (ascentPt/descentPt and
-   * the selected line metric) comes from it, while advances, ink and paint
-   * keep `font`. A span drawn by several faces carries none; its
-   * ascentPt/descentPt are then the union of their boxes. */
+   * createTextLayoutService): the span's line box ({@link lineBox} and the
+   * selected line metric) comes from it, while advances, ink and paint keep
+   * `font`. A span drawn by several faces carries none; its lineBox is then
+   * the union of their boxes. */
   readonly lineBoxFont?: FontResolution;
+  /** The font box of the faces that paint the span, when they differ from
+   * the paint route's first face. Only line layout reads it (see
+   * {@link textShapeLineBox}); ascentPt/descentPt stay the paint route's
+   * measurement, which paint-space consumers (VML text path source
+   * rectangle, tate-chu-yoko compression, highlight and ruby boxes) keep. */
+  readonly lineBox?: Readonly<{ ascentPt: number; descentPt: number }>;
 }
 
 export interface TextShapeResult extends GlyphMeasurement {
@@ -927,6 +933,19 @@ export interface TextShapeResult extends GlyphMeasurement {
     advancePt: number;
   }>[];
   readonly diagnostics: readonly LayoutDiagnostic[];
+  /** The line box of the shaped text, when a span's differs from its paint
+   * measurement ({@link TextShapeSpan.lineBox}): the maximum over spans of
+   * each span's line box, or its paint box where it has none. */
+  readonly lineBox?: Readonly<{ ascentPt: number; descentPt: number }>;
+}
+
+/** The ascent and descent a line reserves for shaped text: the faces that
+ * paint it, which can differ from the paint route's first face
+ * ({@link TextShapeSpan.lineBox}). Paint-space geometry keeps the shape's own
+ * ascentPt/descentPt. */
+export function textShapeLineBox(shape: Pick<TextShapeResult, 'ascentPt' | 'descentPt' | 'lineBox'>):
+  Readonly<{ ascentPt: number; descentPt: number }> {
+  return shape.lineBox ?? shape;
 }
 
 /** Native font authority acquires glyph contours before layout paint. The
@@ -1676,7 +1695,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   };
   /**
    * The faces that paint a span, for its line box (TextShapeSpan.lineBoxFont
-   * and the span's ascentPt/descentPt), when they differ from the first
+   * and TextShapeSpan.lineBox), when they differ from the first
    * available face of the paint resolution `font`. Every fragment of a text
    * sequence paints and measures advances through one route that promotes
    * the library faces of the WHOLE sequence's complex scripts
@@ -2762,10 +2781,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         descentPt: 0,
       } : measureGlyph(glyphRequest);
       // The font box of the faces that paint the span (lineBoxFaces): one
-      // face's, or the union of several; its advance and ink stay those of
-      // the paint route. A union lends no line metric (no one face draws the
-      // whole span), so the span keeps the paint resolution's, which then
-      // declines for want of coverage and leaves this measured box.
+      // face's, or the union of several. It is the span's line box only:
+      // advance, ink and ascentPt/descentPt stay the paint route's. A union
+      // lends no line metric (no one face draws the whole span), so the span
+      // keeps the paint resolution's, which then declines for want of
+      // coverage and leaves this measured box.
       let box: { ascentPt: number; descentPt: number } | undefined;
       if (boxFaces && request.measure !== false) {
         for (const face of boxFaces.union ?? [boxFaces.font!]) {
@@ -2779,9 +2799,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       }
       return Object.freeze({
         ...group, ...measurement,
-        ...(box ?? {}),
         font, fontRoute,
         ...(boxFaces?.font ? { lineBoxFont: boxFaces.font } : {}),
+        ...(box ? { lineBox: Object.freeze(box) } : {}),
         // Excluded spans also depend on the full run: a mark attached to a
         // Latin base must not become Arabic proof when measured in isolation.
         ...(scopeDescriptor !== undefined ? { substituteScope: substituteScript } : {}),
@@ -2811,11 +2831,17 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // metric aggregation independent of the engine's call-argument limit;
     // spreading those spans into Math.max would throw before layout starts.
     let totalAdvancePt = 0, ascentPt = 0, descentPt = 0;
+    let lineBoxAscentPt = 0, lineBoxDescentPt = 0;
     for (const span of spans) {
       totalAdvancePt += span.advancePt;
       ascentPt = Math.max(ascentPt, span.ascentPt);
       descentPt = Math.max(descentPt, span.descentPt);
+      const spanLineBox = span.lineBox ?? span;
+      lineBoxAscentPt = Math.max(lineBoxAscentPt, spanLineBox.ascentPt);
+      lineBoxDescentPt = Math.max(lineBoxDescentPt, spanLineBox.descentPt);
     }
+    const lineBox = spans.some(span => span.lineBox !== undefined)
+      ? Object.freeze({ ascentPt: lineBoxAscentPt, descentPt: lineBoxDescentPt }) : undefined;
     let nativeVisiblePrefix: NativeVisiblePrefixAuthority | undefined;
     let nativePrefixEnd: number | undefined;
     if (request.baseDirection === 'rtl' && request.measure !== false
@@ -2892,6 +2918,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         ? { horizontalInkBoundsAreTight: true }
         : {}),
       spans: Object.freeze(spans),
+      ...(lineBox ? { lineBox } : {}),
       graphemeBoundaries,
       ...(clusters ? { clusters } : {}),
       diagnostics: Object.freeze(diagnostics),

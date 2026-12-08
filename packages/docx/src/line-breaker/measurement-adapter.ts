@@ -5,7 +5,7 @@ import { wordArabicTextKerned, wordKerningApplies } from '../layout/line-compati
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { LayoutTextSeg } from '../line-layout.js';
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
-import { calcEffectiveFontPx, semanticSlotStartIndex, type TextShapeResult } from '../layout/text.js';
+import { calcEffectiveFontPx, semanticSlotStartIndex, textShapeLineBox, type TextShapeResult } from '../layout/text.js';
 import {
   charScaleFactor,
   CONDENSED_CONTEXT_GRAPHEMES,
@@ -189,12 +189,15 @@ export class LineMeasurementAdapter {
           };
         }
       }
+      // The line box follows the faces that paint the text (textShapeLineBox);
+      // the selected face box above stays the paint route's.
+      const lineBox = textShapeLineBox(shaped);
       return {
         width: shaped.advancePt,
-        actualBoundingBoxAscent: shaped.ascentPt,
-        actualBoundingBoxDescent: shaped.descentPt,
-        fontBoundingBoxAscent: shaped.ascentPt,
-        fontBoundingBoxDescent: shaped.descentPt,
+        actualBoundingBoxAscent: lineBox.ascentPt,
+        actualBoundingBoxDescent: lineBox.descentPt,
+        fontBoundingBoxAscent: lineBox.ascentPt,
+        fontBoundingBoxDescent: lineBox.descentPt,
       } as TextMetrics;
     }
     this.selectSegmentFont(segment);

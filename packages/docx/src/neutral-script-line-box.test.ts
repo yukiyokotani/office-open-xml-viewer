@@ -66,6 +66,7 @@ vi.mock('@silurus/ooxml-core', async (load) => {
 const { createLayoutServices, nativeRouteLineRequests } = await import('./layout-runtime.js');
 const { layoutDocument } = await import('./document-layout.js');
 const { nativeRouteMetricKey } = await import('./layout/font-service.js');
+const { sliceTextShapeRequest } = await import('./layout/text.js');
 type ParagraphLayout = import('./layout/types.js').ParagraphLayout;
 type DocxDocumentModel = import('./types.js').DocxDocumentModel;
 type DocRun = import('./types.js').DocRun;
@@ -176,6 +177,26 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
       // A line holding both takes the taller box of the two.
       expect(Math.max(...result.map((line) => line.advance))).toBe(mixed);
     }
+  });
+
+  it('keeps the paint measurement of a span whose line box differs', () => {
+    const text = 'Latin مرحبا';
+    const model = modelOf([run(text)]);
+    const services = createLayoutServices(model, {
+      measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+    });
+    // The Latin fragment of the sequence, as the line breaker shapes it.
+    const shape = services.text.shape(sliceTextShapeRequest({ text, fontSizePt: 10, measure: true,
+      fonts: { ascii: 'Absent Sans 1843', highAnsi: 'Absent Sans 1843', complexScript: 'Absent Sans 1843' } }, 0, 5));
+    const [latin] = shape.spans;
+    // The sequence route paints it: its first host face, the Arabic face,
+    // gives ascentPt/descentPt, which paint-space geometry (VML text path,
+    // tate-chu-yoko compression) reads.
+    expect([latin!.ascentPt, latin!.descentPt]).toEqual([11, 6]);
+    expect([shape.ascentPt, shape.descentPt]).toEqual([11, 6]);
+    // The face that draws its clusters gives the box a line reserves.
+    expect(latin!.lineBox).toEqual({ ascentPt: 6, descentPt: 7 });
+    expect(shape.lineBox).toEqual({ ascentPt: 6, descentPt: 7 });
   });
 
   it('matches the Latin line of a Latin-only sequence', () => {
