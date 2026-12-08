@@ -573,7 +573,12 @@ export function drawWmfText(
   const handedness = Math.sign(sx * sy) || 1;
   const phi = theta === 0 ? 0 : -theta * handedness;
   const along = Math.hypot(cos * sx, sin * sy);
-  const across = Math.hypot(sin * sx, cos * sy) * Math.sign(sy);
+  // An ETO_PDY Dy is a font-relative offset whose positive sense is up the
+  // glyphs (ExtTextOutW leaves the sign implicit; GDI-compatible playback
+  // negates it before mapping and, in GM_COMPATIBLE, undoes an axis flip, so
+  // positive Dy always moves toward the glyph tops: Wine win32u/font.c
+  // NtGdiExtTextOutW, ReactOS freetype.c). `rise` is down the local frame.
+  const across = Math.hypot(sin * sx, cos * sy);
 
   // Advances along the baseline (device px) and perpendicular offsets.
   // CharExtra (MS-WMF 2.3.5.25) is transformed to device units and rounded;
@@ -657,7 +662,7 @@ export function drawWmfText(
         if (out.dx) {
           for (let b = unit.start; b < unit.start + unit.count; b++) {
             advance += out.dx[pdy ? b * 2 : b] * along;
-            if (pdy) cellRise += out.dx[b * 2 + 1] * across;
+            if (pdy) cellRise -= out.dx[b * 2 + 1] * across;
           }
         }
       }
