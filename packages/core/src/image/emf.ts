@@ -1817,6 +1817,10 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 
 // ── text — EMR_EXTTEXTOUTW(84) ([MS-EMF] 2.3.5.8) ────────────────────────────
 
+// ExtTextOutOptions ([MS-EMF] 2.1.11).
+const ETO_GLYPH_INDEX = 0x0010;
+const ETO_PDY = 0x2000;
+
 function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): void {
   const recEnd = c.pos + c.remaining;
   if (c.remaining < 48) throw new RangeError('Truncated EMF text record');
@@ -1854,6 +1858,38 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     str += String.fromCharCode(dv.getUint16(o, true));
   }
   if (str.length === 0) return;
+  // MS-EMF 2.2.5 offDx (the last EMRTEXT field): nChars character advances
+  // in logical units, or with ETO_PDY nChars (x, y) pairs. MS-EMF calls the
+  // values unsigned, but the recording API takes `const INT *lpDx`
+  // (ExtTextOutW) and MS-WMF defines its Dx signed: they are read signed,
+  // as GDI plays them back. Like the string, the array must lie inside this
+  // record (its 32-bit alignment is not required for reading). offDx 0
+  // means none. Only their sum is used (see the fit below).
+  const offDx = dv.getUint32(recStart + headerSize - 4, true);
+  let dxTotal: number | null = null;
+  let dyMoves = false;
+  if (offDx !== 0) {
+    const pdy = (options & ETO_PDY) !== 0;
+    const entries = nChars * (pdy ? 2 : 1);
+    if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd) {
+      throw new RangeError('Truncated EMF text advances');
+    }
+    dxTotal = 0;
+    for (let i = 0; i < nChars; i++) {
+      const at = recStart + offDx + i * (pdy ? 8 : 4);
+      dxTotal += dv.getInt32(at, true);
+      if (pdy && dv.getInt32(at + 4, true) !== 0) dyMoves = true;
+    }
+  }
+  if (options & ETO_GLYPH_INDEX) {
+    // Glyph indices name glyphs of the recording font program, which
+    // playback does not have (for a bitmap or vector face Windows treats the
+    // values as characters, and this player cannot tell the face's
+    // technology): the record plays back whole as stored, unfitted, and is
+    // reported.
+    unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (glyph index string)');
+    dxTotal = null;
+  }
 
   const font = s.curFont;
   let symbolConverted = false;
@@ -1893,13 +1929,6 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
         if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
         else { str = converted; symbolConverted = true; }
       }
-      // MS-EMF 2.2.5 Dx advances position each character of symbol text,
-      // whichever face draws it, and this player draws the whole string in
-      // one Canvas call; preserve compatibility drawing but expose that
-      // remaining gap.
-      if (nChars > 1 && dv.getUint32(recStart + headerSize - 4, true) !== 0) {
-        unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
-      }
     }
   }
   // Font height is in logical units: world→page (worldScaleY), page→device
@@ -1933,12 +1962,39 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // counterclockwise from the device x-axis). Canvas angles are clockwise on a
   // y-down surface, so negate. Used for vertical axis labels (e.g. 900 = 90°).
   const escTenths = font?.escapement ?? 0;
+  const theta = (escTenths / 10) * (Math.PI / 180);
+  // Dx advances (MS-EMF 2.2.5) place each glyph in GDI. Canvas shapes the
+  // string itself (joining, conjuncts, marks, bidi) and offers no way to set
+  // the advance of the glyphs it produced, so placing glyphs one by one
+  // breaks the shaping it does. The authored extent is honoured instead:
+  // the record is drawn as one string, as without Dx, and scaled along its
+  // baseline about the reference point so its extent is the Dx sum (TA_LEFT,
+  // TA_RIGHT and TA_CENTER keep their anchor). Per-glyph positions within
+  // the record are an accepted web-platform limit. The sum maps to px as
+  // GDI maps an advance (Wine win32u font.c NtGdiExtTextOutW): the logical
+  // vector along the escapement baseline through the world → page → device
+  // → target transform; its length is the same in GM_COMPATIBLE, which only
+  // flips the vector's axes back. A Dy (ETO_PDY) moving glyphs off the
+  // baseline, a sum ≤ 0 or an empty measurement leaves the record at its
+  // natural layout, reported.
+  let fit = 1;
+  if (dxTotal !== null && nChars > 0) {
+    const [ax, ay] = toPx(s, refX + Math.cos(theta), refY - Math.sin(theta));
+    const extent = dxTotal * Math.hypot(ax - dx, ay - dy);
+    const natural = dyMoves ? 0 : ctx.measureText(str).width;
+    fit = extent / natural;
+    if (!(dxTotal > 0 && natural > 0 && fit > 0 && Number.isFinite(fit))) {
+      unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
+      fit = 1;
+    }
+  }
   try {
-    if (escTenths !== 0) {
+    if (escTenths !== 0 || fit !== 1) {
       ctx.save();
       try {
         ctx.translate(dx, dy);
-        ctx.rotate((-escTenths / 10) * (Math.PI / 180));
+        if (escTenths !== 0) ctx.rotate(-theta);
+        if (fit !== 1) ctx.scale(fit, 1);
         ctx.fillText(str, 0, 0);
       } finally {
         ctx.restore(); // always unwind the save, even if fillText throws
@@ -2838,8 +2894,8 @@ function replayRecordStream(
  * once each, the content the player could not reproduce: unimplemented drawing
  * records, EMF+ content of an EMF+-only file that failed validation, and
  * damaged or malformed records. An empty list means no omission was detected;
- * it does not prove full fidelity (ordinary text advances, for example, are
- * still drawn with Canvas spacing).
+ * it does not prove full fidelity (the glyphs of text with authored Dx
+ * advances, for example, keep Canvas spacing within the authored extent).
  * The bitmap is what playback drew around those gaps (`null` when nothing
  * drew); a caller decides whether that partial picture is acceptable.
  */
