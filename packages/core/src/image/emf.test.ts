@@ -1055,6 +1055,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
   });
 
+  it('does not fit text whose reference point maps to a non-finite position', () => {
+    const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(1).f32(NaN).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100);
+    expect(m.calls.some((c) => c.op === 'translate' || c.op === 'scale')).toBe(false);
+    expect(Number.isNaN(m.calls.find((c) => c.op === 'fillText')?.args[1])).toBe(true);
+  });
+
   it('plays a string with no width as without Dx, unreported', () => {
     const m = makeRecordingCtx();
     const measure = m.ctx.measureText.bind(m.ctx);

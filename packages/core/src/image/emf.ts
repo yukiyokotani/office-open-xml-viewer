@@ -2016,7 +2016,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // character has no advance that places another, and a string with no
   // width paints nothing a fit could change: both play as without Dx.
   let fit = 1;
-  if (dxLead !== null && lastStart > 0) {
+  // A non-finite reference point paints nothing, as without Dx (Canvas
+  // would drop a non-finite translate and draw at the origin instead).
+  if (dxLead !== null && lastStart > 0 && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
     const [vx, vy] = toPxVector(s, ux, uy);
