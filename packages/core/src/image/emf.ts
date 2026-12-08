@@ -1913,6 +1913,7 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
 
   const font = s.curFont;
   let symbolConverted = false;
+  let symbolAdvances = false;
   // What each authored character (code point) draws as: itself, or its
   // conversion below (which may add a variation selector).
   let pieces = Array.from(str);
@@ -1930,6 +1931,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // strict callers to refuse.
     if (options !== 0) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
     else {
+      // Symbol text with advances has always been reported: this player
+      // cannot place each symbol at its advance. The report stands unless
+      // the fit below honours the record's extent.
+      symbolAdvances = nChars > 1 && offDx !== 0;
       const styleWeight = `${font.italic ? 'italic ' : ''}${font.weight >= 700 ? 'bold ' : ''}`;
       const drawn = symbolCodeCoverage(s.ctx, font.face, styleWeight, s.fontFamilies);
       const symbolCode = (char: string): number | null => {
@@ -2072,9 +2077,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       fit = extent / painted;
       if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
         fit = 1;
+      } else {
+        symbolAdvances = false;
       }
     }
   }
+  if (symbolAdvances) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
   try {
     if (escTenths !== 0 || fit !== 1) {
       ctx.save();

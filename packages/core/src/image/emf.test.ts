@@ -1141,7 +1141,8 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     playEmf(symbolTextFile('Symbol', 2, 'A\uf020', 0, [24, 4]), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A ', 20, 30]);
     expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
-    expect(report).not.toHaveBeenCalled();
+    // Unfitted symbol text with advances keeps its earlier report.
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
   });
 
   it('keeps each converted symbol a single character when its conversion adds a variation selector', () => {
@@ -1226,6 +1227,18 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
     expect(report).not.toHaveBeenCalled();
+  });
+
+  it('still reports symbol text whose advances are not honoured, as before Dx was fitted', () => {
+    const file = symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 4, true), true); // offDx at the record end
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
   });
 
   it('leaves an ETO_CLIPPED record unfitted and unclipped', () => {
