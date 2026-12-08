@@ -1897,13 +1897,11 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   if (offDx !== 0 && !(options & ETO_GLYPH_INDEX)) {
     const pdy = (options & ETO_PDY) !== 0;
     const entries = nChars * (pdy ? 2 : 1);
-    if (offDx < headerSize || recStart + offDx + entries * 4 > recEnd
-      || (offDx < offString + nChars * 2 && offString < offDx + entries * 4)) {
-      // The string itself was validated above and is independent of the
-      // advances: the record is reported malformed and its text still plays
-      // at its natural layout, as it did before Dx was read.
-      s.unsupported.add(`EMF record ${EMR.EXTTEXTOUTW} (malformed)`);
-    } else {
+    // The string itself was validated above and is independent of the
+    // advances: an array outside the record or over the string is not read,
+    // and the text plays at its natural layout, as it did before Dx was read.
+    if (offDx >= headerSize && recStart + offDx + entries * 4 <= recEnd
+      && !(offDx < offString + nChars * 2 && offString < offDx + entries * 4)) {
       advances = new Int32Array(nChars);
       if (pdy) offsets = new Int32Array(nChars);
       for (let i = 0; i < nChars; i++) {
@@ -2010,9 +2008,11 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // stretch cannot represent: stretched or squeezed that far, the glyphs
   // leave the picture or collapse. Those cases, a Dy (ETO_PDY) moving
   // glyphs off the baseline, a negative advance moving one back and an
-  // extent ≤ 0 leave the record at its natural layout, reported. A single
-  // character has no advance that places another, and a string with no
-  // width paints nothing a fit could change: both play as without Dx.
+  // extent ≤ 0 leave the record at its natural layout. A single character
+  // has no advance that places another, and a string with no width paints
+  // nothing a fit could change: both play as without Dx. Every fallback
+  // draws what playback drew before Dx was read, so none is reported: the
+  // record's content is all drawn, only its spacing is approximate.
   let fit = 1;
   // A non-finite reference point paints nothing, as without Dx (Canvas
   // would drop a non-finite translate and draw at the origin instead).
@@ -2059,7 +2059,6 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       const extent = lead * length + lastWidth;
       fit = extent / painted;
       if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
-        unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (character advances)');
         fit = 1;
       }
     }

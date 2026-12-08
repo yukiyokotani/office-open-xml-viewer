@@ -1021,22 +1021,22 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [doubled] }), scaled.ctx, 100, 100);
     expect(drawOps(scaled).find(([op]) => op === 'scale')).toEqual(['scale', Math.round(((20 + 6) / 12) * 1e6) / 1e6, 1]);
     // x' = x, y' = x + y shears the baseline off the frame this player
-    // draws: natural layout, reported.
+    // draws: natural layout.
     const shear = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(1).f32(1).f32(0).f32(1).f32(0).f32(0));
     const sheared = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(sheared)).toEqual([['fillText', 'AB', 20, 50]]);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
-  it('draws as without Dx, reported, when the extent is not positive or ETO_PDY moves glyphs off the baseline', () => {
+  it('draws as without Dx when the extent is not positive or ETO_PDY moves glyphs off the baseline', () => {
     for (const [options, advances] of [[0, [-6, 0]], [0, [-10, 5]], [0x2000, [10, 5, 10, -5]]] as const) {
       const m = makeRecordingCtx();
       const report = vi.fn();
       playEmf(symbolTextFile('Arial', 0, 'AB', options, [...advances]), m.ctx, 100, 100, { onUnsupported: report });
       expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
-      expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+      expect(report).not.toHaveBeenCalled();
     }
     // ETO_PDY pairs that move no following glyph still fit: the last Dy
     // only moves the current position.
@@ -1047,12 +1047,12 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(flatReport).not.toHaveBeenCalled();
   });
 
-  it('draws as without Dx, reported, when a negative advance moves a glyph back', () => {
+  it('draws as without Dx when a negative advance moves a glyph back', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'ABC', 0, [12, -12, 6]), m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'ABC', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('fits GM_COMPATIBLE text through a flipped axis only along the baseline GDI maps', () => {
@@ -1073,7 +1073,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const escapedReport = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), escaped.ctx, 100, 100, { onUnsupported: escapedReport });
     expect(escaped.calls.some((c) => c.op === 'scale')).toBe(false);
-    expect(escapedReport).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(escapedReport).not.toHaveBeenCalled();
     // x scaled 4x against y: a 45° baseline leaves the drawn frame.
     const wide = [
       record(EMR.SETMAPMODE, (w) => w.u32(8)),
@@ -1084,7 +1084,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const skewReport = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 450, prefix: wide }), skewed.ctx, 100, 100, { onUnsupported: skewReport });
     expect(skewed.calls.some((c) => c.op === 'scale')).toBe(false);
-    expect(skewReport).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(skewReport).not.toHaveBeenCalled();
   });
 
   it('does not fit text whose reference point maps to a non-finite position', () => {
@@ -1110,7 +1110,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
       const report = vi.fn();
       playEmf(symbolTextFile('Arial', 0, text, 0, [45, ...Array(text.length - 1).fill(3)]), m.ctx, 100, 100, { onUnsupported: report });
       expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
-      expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+      expect(report).not.toHaveBeenCalled();
     }
     // In range: the visible 'AB' spans 10 + 6 = 16 of its natural 12.
     const m = makeRecordingCtx();
@@ -1171,7 +1171,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'AB\u06dd', 0x2000, [18, 0, 12, 10, 8, 0]), m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'AB\u06dd', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('plays a string with no width as without Dx, unreported', () => {
@@ -1194,7 +1194,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     }
   });
 
-  it('reports a Dx array that overlaps the string as malformed and draws the text at natural layout', () => {
+  it('does not read a Dx array that overlaps the string, drawing the text at natural layout', () => {
     const file = symbolTextFile('Arial', 0, 'AB', 0, [10, 10]);
     const view = new DataView(file.buffer);
     let pos = view.getUint32(4, true);
@@ -1204,7 +1204,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMF record 84 (malformed)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('plays a glyph-index string back whole as stored and unfitted, as before Dx was read', () => {
@@ -1240,7 +1240,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(plain.calls.some((c) => c.op === 'clip')).toBe(false);
   });
 
-  it('reports a record whose Dx array runs past the record, and draws its text at natural layout', () => {
+  it('does not read a Dx array that runs past the record, drawing the text at natural layout', () => {
     const file = symbolTextFile('Arial', 0, 'AB', 0, [10, 10]);
     const view = new DataView(file.buffer);
     let pos = view.getUint32(4, true);
@@ -1250,15 +1250,15 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMF record 84 (malformed)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
-  it('leaves a record at natural layout, reported, when its Dx asks for a stretch past the fit limit', () => {
+  it('leaves a record at natural layout when its Dx asks for a stretch past the fit limit', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'IJ', 0, [2147483637, 10]), m.ctx, 100, 100, { onUnsupported: report });
     expect(drawOps(m)).toEqual([['fillText', 'IJ', 20, 30]]);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('does not fit GM_ADVANCED text whose world transform mirrors the baseline', () => {
@@ -1267,7 +1267,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(symbolTextFile('Arial', 0, 'AB', 0, [20, 20], 0, 400, { graphicsMode: 2, prefix: [mirror] }), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
-    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (character advances)']);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('maps the Dx sum with the linear part of the transform, so a large translation cannot cancel it', () => {
