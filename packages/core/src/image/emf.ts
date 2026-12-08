@@ -1914,6 +1914,8 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   const font = s.curFont;
   let symbolConverted = false;
   let symbolAdvances = false;
+  // Symbol text this player could not resolve plays as stored, unfitted.
+  let symbolUnresolved = false;
   // What each authored character (code point) draws as: itself, or its
   // conversion below (which may add a variation selector).
   let pieces = Array.from(str);
@@ -1929,8 +1931,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // every other symbol text. A code neither drawn nor mapped keeps the
     // record as stored with an explicit incompleteness report, enabling
     // strict callers to refuse.
-    if (options !== 0) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
-    else {
+    if (options !== 0) {
+      unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+      symbolUnresolved = true;
+    } else {
       // Symbol text with advances has always been reported: this player
       // cannot place each symbol at its advance. The report stands unless
       // the fit below honours the record's extent.
@@ -1954,7 +1958,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
           if (mapped === undefined) gap = true;
           return mapped ?? char;
         });
-        if (gap) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+        if (gap) {
+          unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
+          symbolUnresolved = true;
+        }
         else { pieces = converted; str = converted.join(''); symbolConverted = true; }
       }
     }
@@ -2038,7 +2045,8 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // TA_BOTTOM and TA_UPDATECP is approximate, so an applied clip could hide
   // the whole run): a clipped record is left unfitted, so it never paints
   // past what it painted before Dx was read.
-  if (advances && lastIndex > 0 && !(options & ETO_CLIPPED) && Number.isFinite(dx) && Number.isFinite(dy)) {
+  if (advances && lastIndex > 0 && !(options & ETO_CLIPPED) && !symbolUnresolved
+    && Number.isFinite(dx) && Number.isFinite(dy)) {
     const ux = Math.cos(theta);
     const uy = -Math.sin(theta);
     const flipX = graphicsMode !== GM_ADVANCED && toPxVector(s, 1, 0)[0] < 0;
@@ -2063,7 +2071,16 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     }
     let paintedEnd = lastIndex + 1;
     while (paintedEnd < pieces.length && /^\p{Default_Ignorable_Code_Point}*$/u.test(pieces[paintedEnd]!)) paintedEnd++;
-    const painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
+    // Measuring is optional: a context that cannot measure leaves the record
+    // as without Dx.
+    let painted = 0;
+    let before = 0;
+    try {
+      painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
+      if (painted > 0) before = ctx.measureText(pieces.slice(0, lastIndex).join('')).width;
+    } catch {
+      painted = 0;
+    }
     if (painted > 0) {
       const lastStart = Array.from(authored).slice(0, lastIndex).join('').length;
       let lead = 0;
@@ -2075,24 +2092,21 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
         lead += advances[i]!;
         if (advances[i]! < 0 || (offsets && offsets[i] !== 0)) unordered = true;
       }
-      const lastWidth = painted - ctx.measureText(pieces.slice(0, lastIndex).join('')).width;
+      const lastWidth = painted - before;
       const extent = lead * length + lastWidth;
       fit = extent / painted;
       if (unordered || !frameKept || !(extent > 0 && fit >= 1 / FIT_LIMIT && fit <= FIT_LIMIT)) {
         fit = 1;
-      } else {
-        symbolAdvances = false;
       }
     }
   }
-  if (symbolAdvances) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
-  try {
-    if (escTenths !== 0 || fit !== 1) {
+  const draw = (scale: number): void => {
+    if (escTenths !== 0 || scale !== 1) {
       ctx.save();
       try {
         ctx.translate(dx, dy);
         if (escTenths !== 0) ctx.rotate(-theta);
-        if (fit !== 1) ctx.scale(fit, 1);
+        if (scale !== 1) ctx.scale(scale, 1);
         ctx.fillText(str, 0, 0);
       } finally {
         ctx.restore(); // always unwind the save, even if fillText throws
@@ -2101,9 +2115,19 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       ctx.fillText(str, dx, dy);
     }
     s.drew = true;
+  };
+  let fitted = false;
+  try {
+    draw(fit);
+    fitted = fit !== 1;
   } catch {
-    // Some ctx mocks lack fillText; a missing fillText must not abort the render.
+    // Some ctx mocks lack fillText; a missing fillText must not abort the
+    // render. A fitted draw that fails falls back to the natural one.
+    if (fit !== 1) {
+      try { draw(1); } catch { /* as above */ }
+    }
   }
+  if (symbolAdvances && !fitted) unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (symbol character advances)');
 }
 
 // ── bitmaps — EMR_BITBLT(76) / EMR_STRETCHDIBITS(81) ([MS-EMF] 2.3.1) ─────────

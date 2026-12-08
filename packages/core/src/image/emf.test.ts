@@ -1252,6 +1252,30 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
   });
 
+  it('falls back to the natural draw, keeping the symbol report, when measuring or scaling fails', () => {
+    for (const broken of ['measureText', 'scale'] as const) {
+      const m = makeRecordingCtx(() => false);
+      const original = (m.ctx as unknown as Record<string, (...args: unknown[]) => unknown>)[broken]!.bind(m.ctx);
+      // Only the fit's own call fails: the symbol coverage probe still measures.
+      (m.ctx as unknown as Record<string, unknown>)[broken] = (...args: unknown[]) => {
+        if (broken === 'scale' || args[0] === 'αα') throw new Error('broken');
+        return original(...args);
+      };
+      const report = vi.fn();
+      playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αα', 20, 30]]);
+      expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+    }
+  });
+
+  it('leaves symbol text it cannot resolve unfitted', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('SymbolMT', 2, '\uf0ae\uf0ae', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)', 'EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
   it('leaves an ETO_CLIPPED record unfitted and unclipped', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
