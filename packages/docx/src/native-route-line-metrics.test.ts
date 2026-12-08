@@ -280,19 +280,22 @@ describe('native route enumeration across sequence seams (#2499)', () => {
       headers: empty, footers: empty, fontFamilyClasses: {},
     } as unknown as DocxDocumentModel;
     const layoutServices = createLayoutServices(model, {});
-    const requested = new Set<string>();
+    const enumerated = new Set(nativeRouteLineRequests(model, model, {})
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const missing = new Set<string>();
     for (const environment of environments) {
+      const requested = new Set<string>();
       for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices, ...environment })) {
         const text = segment as LayoutTextSeg;
         if (text.fontSource !== 'native' || !text.fontRoute) continue;
         requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
           text.italic ? 'italic' : 'normal'));
       }
+      // Every environment lays out native text.
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) if (!enumerated.has(key)) missing.add(key);
     }
-    const enumerated = new Set(nativeRouteLineRequests(model, model, {})
-      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
-    expect(requested.size).toBeGreaterThan(0);
-    return [...requested].filter((key) => !enumerated.has(key));
+    return [...missing];
   };
   const views = [{}, { showTrackedChanges: true }];
 
@@ -352,7 +355,13 @@ describe('native route enumeration across sequence seams (#2499)', () => {
       const scripts = new Set(fallbackScriptsOf(one));
       for (const n of values) {
         let text: string;
-        try { text = formatOrdinalNumber(n, format); } catch { continue; }
+        try {
+          text = formatOrdinalNumber(n, format);
+        } catch (error) {
+          // Only the converter's output budget declines a value.
+          expect(error, `${format} ${n}`).toBeInstanceOf(RangeError);
+          continue;
+        }
         expect(fallbackScriptsOf(text).filter((script) => !scripts.has(script)), `${format} ${n}`).toEqual([]);
         if (containsHanScript(text)) expect(containsHanScript(one), `${format} ${n}`).toBe(true);
       }
@@ -367,5 +376,10 @@ describe('native route enumeration across sequence seams (#2499)', () => {
     // An unsupported picture keeps the cached result.
     expect(covered([run('مرحبا '), field('date', 'DATE \\@ "ggg"', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
     expect(covered([run('مرحبا '), field('date', 'DATE \\@ ""', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
+    // Supported and declined pictures whose literals and cache differ.
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "yyyy \'ก\'"', 'שנה'), run(' हिन्दी')], now))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "ggg \'ก\'"', 'שנה'), run(' हिन्दी')], now))
+      .toEqual([]);
   });
 });

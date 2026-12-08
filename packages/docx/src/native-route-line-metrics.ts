@@ -1,5 +1,4 @@
 import {
-  formatDateTimePicture,
   formatOrdinalNumber,
   loadNativeRouteSentinels,
   measureNativeRouteNormalLines,
@@ -135,8 +134,9 @@ function pageNumberScripts(format: string): number {
  * resolveFieldText). A PAGE result shows the scripts of its own `\*` format
  * or of any section's page-number format, and of none for page zero; a
  * NUMPAGES result those of its format. A DATE or TIME picture copies its
- * literals and spells ASCII items (core date-time-picture.ts), so its scripts
- * are those of the result at any instant. */
+ * literals and spells ASCII items (core date-time-picture.ts), so its result
+ * shows the picture's scripts at any instant, or, when the formatter declines
+ * the picture, the cached result's. */
 function fieldItem(
   field: Readonly<{ fieldType: string; instruction: string }>,
   cached: string,
@@ -149,10 +149,12 @@ function fieldItem(
     return { required: 0, optional };
   }
   if (field.fieldType === 'date' || field.fieldType === 'time') {
-    const picture = parseDateTimePictureSwitch(field.instruction);
+    // A picture the formatter supports shows a subset of its own scripts,
+    // one it does not the cached result's: either is a subset of both, so
+    // the picture is never formatted here (linear in the instruction).
     // (An empty picture is no picture.)
-    const generated = picture ? formatDateTimePicture(picture, new Date(0)) : null;
-    return { required: scriptMaskOf(generated ?? cached), optional: 0 };
+    const picture = parseDateTimePictureSwitch(field.instruction);
+    if (picture) return { required: 0, optional: scriptMaskOf(picture) | scriptMaskOf(cached) };
   }
   return { required: scriptMaskOf(cached), optional: 0 };
 }
