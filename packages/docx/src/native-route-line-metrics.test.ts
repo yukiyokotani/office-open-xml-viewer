@@ -136,7 +136,7 @@ describe('native route enumeration of mixed-script text', () => {
     const han = run('漢', { langEastAsia: '3:0' });
     const model = modelOf([]);
     const paragraph = (runs: DocRun[], defaultFontFamily: string) => ({ type: 'paragraph', runs, defaultFontFamily });
-    (model as { body: unknown[] }).body = [paragraph([arabicHebrew], 'Absent Serif 1843'), paragraph([han], 'Absent Other 1843')];
+    (model as { body: unknown[] }).body = [paragraph([arabicHebrew], 'Absent Other 1843'), paragraph([han], 'Absent Other 1843')];
     const options = { cjkFallback: 'kr' as const };
     const layoutServices = createLayoutServices(model, options);
     const enumerated = new Set(nativeRouteLineRequests(model, model, options)
