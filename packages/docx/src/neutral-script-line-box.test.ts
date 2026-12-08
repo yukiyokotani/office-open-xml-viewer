@@ -10,7 +10,9 @@ const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: num
   'Noto Sans Hebrew': { ascent: 0.95, descent: 0.45, gap: 0, script: /\p{Script=Hebrew}/u },
   'Noto Sans Thai': { ascent: 1.05, descent: 0.5, gap: 0, script: /\p{Script=Thai}/u },
   'Noto Sans Devanagari': { ascent: 1.2, descent: 0.4, gap: 0, script: /\p{Script=Devanagari}/u },
-  'sans-serif': { ascent: 0.75, descent: 0.25, gap: 0 },
+  // Shallower than the library faces above the baseline, deeper below it,
+  // so a union of its box and one of theirs is taller than either.
+  'sans-serif': { ascent: 0.6, descent: 0.7, gap: 0 },
   // An authored face the host has installed; it draws every cluster.
   'Present Sans 1843': { ascent: 0.85, descent: 0.3, gap: 0 },
 };
@@ -38,9 +40,9 @@ vi.mock('@silurus/ooxml-core', async (load) => {
     localFontMetricClusterOwnership: (metric: ResolvedFontMetric, text: string) => {
       const family = metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1');
       return Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
-        // The proof cannot settle which face draws a presentation-selected
-        // cluster (core nativeRouteClusterJudged).
-        ({ cluster: segment, owned: /\p{Extended_Pictographic}/u.test(segment) ? undefined : ownedBy(family, segment) }));
+        // A cluster whose face the proof cannot settle (core
+        // nativeRouteClusterJudged): '#' here.
+        ({ cluster: segment, owned: segment === '#' ? undefined : ownedBy(family, segment) }));
     },
   };
 });
@@ -117,8 +119,10 @@ function lines(runs: DocRun[]) {
 }
 
 // Advances in points of one 10pt line in each face's box.
-const GENERIC = 10;
+const GENERIC = 13;
 const ARABIC = 17;
+/** The Arabic face's ascent over the generic face's descent. */
+const ARABIC_GENERIC = 18;
 const HEBREW = 14;
 const THAI = 15.5;
 const DEVANAGARI = 16;
@@ -136,11 +140,12 @@ const LATIN_ONLY = /^[A-Za-z ]+$/;
 
 describe('line box of the faces that paint a span in a mixed-script sequence (#2499)', () => {
   it.each([
-    { name: 'Arabic', word: 'مرحبا ', box: ARABIC, only: /^[\p{Script=Arabic} ]+$/u },
-    { name: 'Hebrew', word: 'שלום ', box: HEBREW, only: /^[\p{Script=Hebrew} ]+$/u },
-    { name: 'Thai', word: 'สวัสดี ', box: THAI, only: /^[\p{Script=Thai} ]+$/u },
-    { name: 'Devanagari', word: 'नमस्ते ', box: DEVANAGARI, only: /^[\p{Script=Devanagari} ]+$/u },
-  ])('sizes a Latin-only line by the face that paints it, beside $name', ({ word, box, only }) => {
+    // `mixed`: the face's ascent over the generic face's descent.
+    { name: 'Arabic', word: 'مرحبا ', box: ARABIC, mixed: ARABIC_GENERIC, only: /^[\p{Script=Arabic} ]+$/u },
+    { name: 'Hebrew', word: 'שלום ', box: HEBREW, mixed: 16.5, only: /^[\p{Script=Hebrew} ]+$/u },
+    { name: 'Thai', word: 'สวัสดี ', box: THAI, mixed: 17.5, only: /^[\p{Script=Thai} ]+$/u },
+    { name: 'Devanagari', word: 'नमस्ते ', box: DEVANAGARI, mixed: 19, only: /^[\p{Script=Devanagari} ]+$/u },
+  ])('sizes a Latin-only line by the face that paints it, beside $name', ({ word, box, mixed, only }) => {
     for (const runs of [
       [run(fill(LATIN) + fill(word) + fill(LATIN))],
       // The same sequence across adjacent runs of one formatting.
@@ -151,7 +156,7 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
       // A line of the script keeps the face of the script.
       expect(lineOf(result, only)).toEqual([box]);
       // A line holding both takes the taller box of the two.
-      expect(Math.max(...result.map((line) => line.advance))).toBe(box);
+      expect(Math.max(...result.map((line) => line.advance))).toBe(mixed);
     }
   });
 
@@ -161,7 +166,7 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
 
   it('sizes a mixed line by its taller face', () => {
     const result = lines([run(fill(LATIN) + 'Latin words مرحبا '.repeat(8) + fill(LATIN))]);
-    expect(lineOf(result, /Latin.*مرحبا|مرحبا.*Latin/su)).toEqual([ARABIC]);
+    expect(lineOf(result, /Latin.*مرحبا|مرحبا.*Latin/su)).toEqual([ARABIC_GENERIC]);
     expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
   });
 
@@ -177,15 +182,32 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
       // The Arabic face draws the digits, the generic face the comma: the
       // union of both boxes.
       host.neutrals = /[0-9 ]/;
-      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC]);
+      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC_GENERIC]);
+    } finally {
+      host.neutrals = NEUTRAL;
+    }
+  });
+
+  it('gives digits beside Latin letters the box of the face that draws them', () => {
+    const runs = [run(fill('مرحبا ') + fill('A1 B2 ') + fill('مرحبا '))];
+    const lettered = /^[A-Z0-9 ]+$/;
+    try {
+      // The Arabic face draws the digits, the generic face the letters.
+      expect(lineOf(lines(runs), lettered)).toEqual([ARABIC_GENERIC]);
+      // The generic face draws all of them; the spaces the Arabic face
+      // draws have no ink to size.
+      host.neutrals = / /;
+      expect(lineOf(lines(runs), lettered)).toEqual([GENERIC]);
     } finally {
       host.neutrals = NEUTRAL;
     }
   });
 
   it('keeps the box where ownership is unknown', () => {
-    const result = lines([run(fill('مرحبا ') + fill('😀 ') + fill('مرحبا '))]);
-    expect(lineOf(result, /^[😀 ]+$/u)).toEqual([ARABIC]);
+    // The fixture's proof cannot settle '#' (as for a presentation-selected
+    // cluster in a browser).
+    const result = lines([run(fill('مرحبا ') + fill('# ') + fill('مرحبا '))]);
+    expect(lineOf(result, /^[# ]+$/u)).toEqual([ARABIC]);
   });
 
   it('demotes each promoted script the span lacks', () => {

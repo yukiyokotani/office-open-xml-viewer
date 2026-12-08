@@ -1306,10 +1306,10 @@ const slotFallbackScripts = (
 ): readonly FallbackScript[] =>
   slot === 'eastAsia' ? EAST_ASIAN_FALLBACK_SCRIPTS : complexScripts;
 const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['cjk']);
+/** A grapheme cluster that draws no ink: white space, controls and default
+ * ignorable characters (lineBoxFaces). */
+const INKLESS_CLUSTER = /^[\p{White_Space}\p{Cc}\p{Default_Ignorable_Code_Point}]+$/u;
 /** The complex script fallbacks of a text: its scripts other than CJK. */
-/** A grapheme cluster of script-neutral characters (Unicode Script=Common
- * or Inherited), which no script's face is promoted for (lineBoxFaces). */
-const NEUTRAL_CLUSTER = /^[\p{Script=Common}\p{Script=Inherited}]*$/u;
 const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
   fallbackScriptsOf(text).filter((script) => script !== 'cjk');
 
@@ -1686,11 +1686,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    * native-route-line-metrics.ts). The clusters it does not draw fall through
    * to later faces of the route: those of the route without the promotion of
    * that face's script, so that promotion is undone, one script at a time,
-   * for the clusters still to place. Script-neutral clusters (Unicode
-   * Script=Common or Inherited: spaces, digits, punctuation) have no script
-   * of their own: in a span with letters they take the box of the letters'
-   * faces, and a span of them alone takes the boxes of the faces that draw
-   * them. When a face draws some of the clusters still to place and not all,
+   * for the clusters still to place. Script-neutral characters (digits,
+   * punctuation, spaces) have no script of their own: like letters, they
+   * take the box of the face that draws them. A cluster without ink (a space)
+   * draws nothing to size, so it counts only in a span of such clusters
+   * alone. When a face draws some of the clusters still to place and not all,
    * its box is kept and joined with the boxes of the faces that draw the
    * rest (`union`). Unknown ownership (no measured line, a cluster the proof
    * cannot settle, a realm that cannot judge) keeps the current face's box,
@@ -1723,8 +1723,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const ownership = localFontMetricClusterOwnership(primary as ResolvedFontMetric, text, current.route);
       if (!ownership) break;
       if (pending === undefined) {
-        const letters = ownership.filter(({ cluster }) => !NEUTRAL_CLUSTER.test(cluster));
-        pending = (letters.length > 0 ? letters : ownership).map(({ cluster }) => cluster);
+        const inked = ownership.filter(({ cluster }) => !INKLESS_CLUSTER.test(cluster));
+        pending = (inked.length > 0 ? inked : ownership).map(({ cluster }) => cluster);
       }
       const owners = new Map(ownership.map(({ cluster, owned }) => [cluster, owned]));
       const judged = pending.map((cluster) => owners.get(cluster));
