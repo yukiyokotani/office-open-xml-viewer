@@ -142,7 +142,7 @@ export function shapeNumberingMarkerText(
   let intendedSinglePt = 0;
   for (const span of shape.spans) {
     const { resourceMetric, lineMetric } = selectedFontLineMetric(
-      selectResourceMetric(metrics, span.font, span.text), true, 'word',
+      selectResourceMetric(metrics, span.lineBoxFont ?? span.font, span.text), true, 'word',
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes

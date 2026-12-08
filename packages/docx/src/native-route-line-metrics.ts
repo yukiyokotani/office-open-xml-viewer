@@ -68,7 +68,7 @@ function scriptMaskOf(text: string): number {
 /** The probe texts of a mixed-script text sequence (text.ts, face resolution
  * for a fragment): layout resolves every fragment of a sequence with the
  * complex scripts of the WHOLE sequence, and with the Han presence of the
- * fragment itself. A sequence spans adjacent runs of one formatting, so the
+ * fragment itself; a fragment's line box may drop any of those scripts. A sequence spans adjacent runs of one formatting, so the
  * candidates are every contiguous stretch `masks[i..j]` of such runs, each
  * with Han absent (a fragment without Han) and, when the stretch holds Han,
  * present. Stretches of one script and no Han are the single-script probes.
@@ -84,9 +84,14 @@ function sequenceProbes(masks: readonly number[], into: Set<string>): void {
       union |= bit;
       const complex = union & (HAN_BIT - 1);
       if (complex === 0) continue;
+      // The line box of a fragment lacking some of those scripts takes the
+      // list without their promotion (text.ts lineBoxFont): every subset of
+      // the complex scripts, with the same Han fact.
       for (const han of union & HAN_BIT ? [false, true] : [false]) {
-        if (!han && (complex & (complex - 1)) === 0) continue;
-        into.add(`${complex}:${han ? 1 : 0}`);
+        for (let subset = complex; subset > 0; subset = (subset - 1) & complex) {
+          if (!han && (subset & (subset - 1)) === 0) continue;
+          into.add(`${subset}:${han ? 1 : 0}`);
+        }
       }
     }
   }

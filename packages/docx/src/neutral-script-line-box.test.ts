@@ -1,0 +1,212 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ResolvedFontMetric } from '@silurus/ooxml-core';
+
+// Host faces of this fixture: the library fallback face of each complex
+// script and the browser's generic family. The authored face is absent.
+// Each face draws its own script and the script-neutral characters (spaces,
+// ASCII digits and punctuation); the generic face draws everything else.
+const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: number; script?: RegExp }>> = {
+  'Noto Sans Arabic': { ascent: 1.1, descent: 0.6, gap: 0, script: /\p{Script=Arabic}/u },
+  'Noto Sans Hebrew': { ascent: 0.95, descent: 0.45, gap: 0, script: /\p{Script=Hebrew}/u },
+  'Noto Sans Thai': { ascent: 1.05, descent: 0.5, gap: 0, script: /\p{Script=Thai}/u },
+  'Noto Sans Devanagari': { ascent: 1.2, descent: 0.4, gap: 0, script: /\p{Script=Devanagari}/u },
+  'sans-serif': { ascent: 0.75, descent: 0.25, gap: 0 },
+  // An authored face the host has installed; it draws every cluster.
+  'Present Sans 1843': { ascent: 0.85, descent: 0.3, gap: 0 },
+};
+const PRESENT_AUTHORED = 'Present Sans 1843';
+const NEUTRAL = /^[\s\p{Script=Common}]$/u;
+/** Whether the library faces draw the script-neutral characters. */
+const host = { neutralsDrawn: true };
+
+const familiesOf = (list: string) => list.split(',').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'));
+const primaryOf = (list: string): string | undefined => familiesOf(list).find((family) => family in FACES);
+
+// The sentinel ownership proof runs only in a browser: here a face owns a
+// cluster when it is its script's or a script-neutral character.
+vi.mock('@silurus/ooxml-core', async (load) => {
+  const core = await load<typeof import('@silurus/ooxml-core')>();
+  return {
+    ...core,
+    localFontMetricCoversText: (metric: ResolvedFontMetric, text: string) => {
+      const family = metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1');
+      if (family === PRESENT_AUTHORED) return true;
+      const script = family ? FACES[family]?.script : undefined;
+      return !!script && [...text].every((scalar) => script.test(scalar)
+        || (host.neutralsDrawn && NEUTRAL.test(scalar)));
+    },
+  };
+});
+
+const { createLayoutServices, nativeRouteLineRequests } = await import('./layout-runtime.js');
+const { layoutDocument } = await import('./document-layout.js');
+const { nativeRouteMetricKey } = await import('./layout/font-service.js');
+type ParagraphLayout = import('./layout/types.js').ParagraphLayout;
+type DocxDocumentModel = import('./types.js').DocxDocumentModel;
+type DocRun = import('./types.js').DocRun;
+
+/** Canvas: every scalar advances half an em; the font box is the first host
+ * face of the font string's family list. */
+function hostContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const ctx = {
+    get font() { return font; }, set font(value: string) { font = value; },
+    letterSpacing: '0px', fontKerning: 'auto',
+    measureText(text: string) {
+      const px = Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '10');
+      const list = font.slice(font.indexOf('px') + 2).trim();
+      const face = FACES[primaryOf(list) ?? 'sans-serif']!;
+      return { width: [...text].length * px / 2,
+        actualBoundingBoxAscent: px * face.ascent, actualBoundingBoxDescent: px * face.descent,
+        fontBoundingBoxAscent: px * face.ascent, fontBoundingBoxDescent: px * face.descent } as TextMetrics;
+    },
+  };
+  return ctx as unknown as CanvasRenderingContext2D;
+}
+
+function modelOf(runs: DocRun[]): DocxDocumentModel {
+  const empty = { default: null, first: null, even: null };
+  return {
+    section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+    body: [{ type: 'paragraph', runs, alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: { rule: 'auto', value: 1 }, tabStops: [],
+      defaultFontFamily: runs[0]?.type === 'text' ? (runs[0] as { fontFamily?: string }).fontFamily : undefined,
+      defaultFontSize: 10, widowControl: false }],
+    headers: empty, footers: empty, fontFamilyClasses: {},
+  } as unknown as DocxDocumentModel;
+}
+
+/** The measured normal line of every enumerated list whose first host face
+ * is a named face, as admitDocxNativeRouteLines records it. */
+function measuredRoutes(model: DocxDocumentModel) {
+  const metrics: Record<string, unknown> = {};
+  for (const request of nativeRouteLineRequests(model, model)) {
+    const primary = primaryOf(request.familyList);
+    if (!primary || primary === 'sans-serif') continue;
+    const face = FACES[primary]!;
+    metrics[nativeRouteMetricKey(request.familyList, request.weight, request.style)] = Object.freeze({
+      family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
+      requiresGlyphCoverage: true, nativeRoutePrimaryFamily: JSON.stringify(primary),
+      lineHeightRatio: face.ascent + face.gap + face.descent,
+      designAscentRatio: face.ascent + face.gap, designDescentRatio: face.descent, lineGapRatio: face.gap,
+      normalAscentRatio: face.ascent, normalDescentRatio: face.descent, normalLineGapRatio: face.gap,
+    });
+  }
+  return metrics;
+}
+
+const run = (text: string, family = 'Absent Sans 1843'): DocRun => ({ type: 'text', text, fontFamily: family,
+  fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false, color: null } as DocRun);
+
+function lines(runs: DocRun[]) {
+  const model = modelOf(runs);
+  const layout = layoutDocument(model, createLayoutServices(model, {
+    measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+  }));
+  const paragraph = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph') as ParagraphLayout;
+  const text = runs.map((authored) => (authored as { text?: string }).text ?? '').join('');
+  return paragraph.lines.map((line) => ({ advance: line.advancePt, text: text.slice(line.range.start, line.range.end) }));
+}
+
+// Advances in points of one 10pt line in each face's box.
+const GENERIC = 10;
+const ARABIC = 17;
+const HEBREW = 14;
+const THAI = 15.5;
+const DEVANAGARI = 16;
+const PRESENT = 11.5;
+
+/** At least one whole line (93 scalars at half an em in 468pt) of `word`. */
+const fill = (word: string) => word.repeat(Math.ceil(200 / [...word].length));
+const LATIN = 'Latin words ';
+const lineOf = (result: ReturnType<typeof lines>, pattern: RegExp) => {
+  const matching = result.filter((line) => pattern.test(line.text.trim()));
+  expect(matching.length).toBeGreaterThan(0);
+  return [...new Set(matching.map((line) => line.advance))];
+};
+const LATIN_ONLY = /^[A-Za-z ]+$/;
+
+describe('line box of the faces that paint a span in a mixed-script sequence (#2499)', () => {
+  it.each([
+    { name: 'Arabic', word: 'مرحبا ', box: ARABIC, only: /^[\p{Script=Arabic} ]+$/u },
+    { name: 'Hebrew', word: 'שלום ', box: HEBREW, only: /^[\p{Script=Hebrew} ]+$/u },
+    { name: 'Thai', word: 'สวัสดี ', box: THAI, only: /^[\p{Script=Thai} ]+$/u },
+    { name: 'Devanagari', word: 'नमस्ते ', box: DEVANAGARI, only: /^[\p{Script=Devanagari} ]+$/u },
+  ])('sizes a Latin-only line by the face that paints it, beside $name', ({ word, box, only }) => {
+    for (const runs of [
+      [run(fill(LATIN) + fill(word) + fill(LATIN))],
+      // The same sequence across adjacent runs of one formatting.
+      [run(fill(LATIN)), run(fill(word)), run(fill(LATIN))],
+    ]) {
+      const result = lines(runs);
+      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+      // A line of the script keeps the face of the script.
+      expect(lineOf(result, only)).toEqual([box]);
+      // A line holding both takes the taller box of the two.
+      expect(Math.max(...result.map((line) => line.advance))).toBe(box);
+    }
+  });
+
+  it('matches the Latin line of a Latin-only sequence', () => {
+    expect(new Set(lines([run(fill(LATIN))]).map((line) => line.advance))).toEqual(new Set([GENERIC]));
+  });
+
+  it('sizes a mixed line by its taller face', () => {
+    const result = lines([run(fill(LATIN) + 'Latin words مرحبا '.repeat(8) + fill(LATIN))]);
+    expect(lineOf(result, /Latin.*مرحبا|مرحبا.*Latin/su)).toEqual([ARABIC]);
+    expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+  });
+
+  it('gives script-neutral text the box of the face that draws it', () => {
+    const runs = [run(fill('مرحبا ') + fill('1234, ') + fill('مرحبا '))];
+    const neutral = /^[0-9, ]+$/;
+    try {
+      // The Arabic face draws the digits and punctuation: its box.
+      host.neutralsDrawn = true;
+      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC]);
+      // They fall through to the generic face: its box.
+      host.neutralsDrawn = false;
+      expect(lineOf(lines(runs), neutral)).toEqual([GENERIC]);
+    } finally {
+      host.neutralsDrawn = true;
+    }
+  });
+
+  it('demotes each promoted script the span lacks', () => {
+    const runs = [run(fill('مرحبا ') + fill('שלום ') + fill(LATIN) + fill('สวัสดี '))];
+    const result = lines(runs);
+    expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([ARABIC]);
+    expect(lineOf(result, /^[\p{Script=Hebrew} ]+$/u)).toEqual([HEBREW]);
+    expect(lineOf(result, /^[\p{Script=Thai} ]+$/u)).toEqual([THAI]);
+    expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+  });
+
+  it('keeps the box of an authored face present on the host', () => {
+    const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill('123 ') + fill(LATIN), PRESENT_AUTHORED)]);
+    expect([...new Set(result.map((line) => line.advance))]).toEqual([PRESENT]);
+  });
+
+  it('requests every list a line box takes', () => {
+    const runs = [run(fill('مرحبا ') + fill('שלום ') + fill(LATIN) + fill('สวัสดี ') + fill('नमस्ते '))];
+    const model = modelOf(runs);
+    const enumerated = new Set(nativeRouteLineRequests(model, model)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const services = createLayoutServices(model, {
+      measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+    });
+    const text = (runs[0] as { text: string }).text;
+    const boxes = new Set<string>();
+    for (const word of text.split(' ').filter(Boolean)) {
+      const shaped = services.text.shape({ text: word, fontSizePt: 10,
+        fonts: { ascii: 'Absent Sans 1843', highAnsi: 'Absent Sans 1843', eastAsia: 'Absent Sans 1843',
+          complexScript: 'Absent Sans 1843' },
+        weight: 400, style: 'normal', substituteContext: { text, offset: text.indexOf(word) } } as never);
+      for (const span of shaped.spans) {
+        if (span.lineBoxFont) boxes.add(nativeRouteMetricKey(span.lineBoxFont.route.familyList, 400, 'normal'));
+      }
+    }
+    expect(boxes.size).toBeGreaterThan(0);
+    for (const key of boxes) expect(enumerated).toContain(key);
+  });
+});

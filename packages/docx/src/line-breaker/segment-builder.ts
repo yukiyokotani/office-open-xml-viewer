@@ -2178,7 +2178,8 @@ function emitResolvedTextSegment(
     return;
   }
   const resolvedSpan = shaped?.spans[0];
-  const localFont = resolvedSpan ? selectedMetric(resolvedSpan.font, text) : undefined;
+  // The line box follows the faces that paint the span (lineBoxFont).
+  const localFont = resolvedSpan ? selectedMetric(resolvedSpan.lineBoxFont ?? resolvedSpan.font, text) : undefined;
   const eaResolution = environment.layoutServices?.text.resolve({
     fonts: textShapeRequest.fonts,
     themeFonts: textShapeRequest.themeFonts,
