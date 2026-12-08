@@ -314,7 +314,7 @@ describe('native route enumeration across sequence seams (#2499)', () => {
         run('สวัสดี')], views)).toEqual([]);
     }
     expect(covered([run('مرحبا '), field('page', 'PAGE', '1'), run('สวัสดี')].map((r, i) =>
-      i === 1 ? { ...r, ...deleted } as unknown as DocRun : r), views, ['hebrew1'])).toEqual([]);
+      i === 1 ? { ...r, ...deleted } as unknown as DocRun : r), views.map((view) => ({ ...view, pageNumberFormat: 'hebrew1' })), ['hebrew1'])).toEqual([]);
   });
 
   it('joins a sequence across an unselected optional hyphen and an empty run', () => {
