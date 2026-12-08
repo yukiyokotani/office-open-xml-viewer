@@ -53,6 +53,119 @@ describe('native route enumeration', () => {
   });
 });
 
+describe('native route enumeration of mixed-script text', () => {
+  const empty = { default: null, first: null, even: null };
+  const modelOf = (texts: string[]) => ({
+    section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+    body: [{ type: 'paragraph', runs: texts.map((text) => run(text)), defaultFontFamily: 'Absent Serif 1843' }],
+    headers: empty, footers: empty,
+    // No class: the sans-serif stack, which has library faces for every script.
+    fontFamilyClasses: {},
+  }) as unknown as DocxDocumentModel;
+  const keysOf = (model: DocxDocumentModel) => nativeRouteLineRequests(model, model, {})
+    .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style));
+
+  it('requests the combined fallback list of a text with two complex scripts', () => {
+    const text = 'مرحبا สวัสดี';
+    const model = modelOf([text]);
+    const layoutServices = createLayoutServices(model, {});
+    const keys = keysOf(model);
+    for (const slot of ['ascii', 'complexScript'] as const) {
+      const resolved = layoutServices.text.resolve({ text, fonts: { ascii: 'Absent Serif 1843',
+        complexScript: 'Absent Serif 1843' }, slot, weight: 400, style: 'normal' });
+      expect(resolved.source).toBe('native');
+      if (resolved.source !== 'native') continue;
+      expect(keys).toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+      // The single-script probes alone never produce this list.
+      const single = keysOf(modelOf(['مرحبا']));
+      expect(single).not.toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+    }
+  });
+
+  // The lists layout really looks up for these runs: every native text
+  // segment's route, taken from the production segment builder.
+  const layoutKeys = (runs: DocRun[], options: { cjkFallback?: 'kr' } = {}) => {
+    const model = modelOf([]);
+    (model.body[0] as { runs: DocRun[] }).runs = runs;
+    const layoutServices = createLayoutServices(model, options);
+    const requested = new Set<string>();
+    for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
+        text.italic ? 'italic' : 'normal'));
+    }
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    return { requested, enumerated };
+  };
+
+  it('requests the list layout looks up for adjacent runs of one sequence', () => {
+    for (const runs of [
+      [run('مرحبا '), run('สวัสดี')],
+      // A language-only seam is no sequence boundary.
+      [run('مرحبا ', { lang: 'ar-SA' }), run('สวัสดี', { lang: 'th-TH' })],
+      [run('مرحبا '), run('hello '), run('שלום '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs);
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+    // The cross-run list is one the single-run probes alone never produce.
+    const joined = layoutKeys([run('مرحبا '), run('สวัสดี')]).requested;
+    const alone = layoutKeys([run('مرحبا ')]).enumerated;
+    expect([...joined].some((key) => !alone.has(key))).toBe(true);
+  });
+
+  it('requests the list of a fragment with its own Han presence and the sequence scripts', () => {
+    for (const runs of [
+      [run('漢 مرحبا สวัสดี')],
+      [run('漢 '), run('مرحبا '), run('สวัสดี')],
+      [run('مرحبا 漢 '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs, { cjkFallback: 'kr' });
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+  });
+
+  it('keeps language probes apart from mixed-script probes of the same face', () => {
+    // A language tag that spells a mixed-script key must not stand for it.
+    const arabicHebrew = run('ب א', { langEastAsia: 'ja-JP' });
+    const han = run('漢', { langEastAsia: '3:0' });
+    const model = modelOf([]);
+    const paragraph = (runs: DocRun[], defaultFontFamily: string) => ({ type: 'paragraph', runs, defaultFontFamily });
+    (model as { body: unknown[] }).body = [paragraph([arabicHebrew], 'Absent Other 1843'), paragraph([han], 'Absent Other 1843')];
+    const options = { cjkFallback: 'kr' as const };
+    const layoutServices = createLayoutServices(model, options);
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const requested = new Set<string>();
+    for (const segment of buildSegments([han], { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, 400, 'normal'));
+    }
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
+  it('joins the runs of a sequence whose complex-script usages interleave', () => {
+    const cs = { cs: true, fontFamilyCs: 'Absent CS 1843' };
+    const { requested, enumerated } = layoutKeys([run('مرحبا ', cs), run('สวัสดี', cs)]);
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
+  it('requests the same lists for any single-script document', () => {
+    const latin = new Set(keysOf(modelOf(['Latin text'])));
+    for (const text of ['مرحبا', 'สวัสดี', 'שלום', '漢字']) {
+      expect(new Set(keysOf(modelOf([text])))).toEqual(latin);
+    }
+  });
+});
+
 const EMPTY_STORIES = { default: null, first: null, even: null };
 
 function documentWith(runs: DocRun[], fonts: Readonly<{
