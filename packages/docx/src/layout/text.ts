@@ -18,11 +18,10 @@ import {
   type FontSubstituteScript,
   type ResolvedFontMetric,
 } from '@silurus/ooxml-core';
-import {
-  nativeRouteTailLists,
-  type FontResolution,
-  type FontResolver,
-  type FontStyle,
+import type {
+  FontResolution,
+  FontResolver,
+  FontStyle,
 } from './font-service.js';
 import {
   canvasFontRouteWithLanguage, verticalBracketFormSubstitute, verticalFormSubstitute, type CanvasFontRoute,
@@ -906,13 +905,12 @@ export interface TextShapeSpan extends GlyphMeasurement {
    * one (the identity of the resolved faces and their line metrics). */
   readonly fontRoute: CanvasFontRoute;
   /** The resolution whose route's first available face paints this span's
-   * clusters, when it differs from {@link font} (see lineBoxFaces in
+   * clusters, when it differs from {@link font} (see lineBoxFont in
    * createTextLayoutService): the span's line box ({@link lineBox} and the
    * selected line metric) comes from it, while advances, ink and paint keep
-   * `font`. A span drawn by several faces carries none; its lineBox is then
-   * the union of their boxes. */
+   * `font`. */
   readonly lineBoxFont?: FontResolution;
-  /** The font box of the faces that paint the span, when they differ from
+  /** The font box of the face that paints the span, when it differs from
    * the paint route's first face. Only line layout reads it (see
    * {@link textShapeLineBox}); ascentPt/descentPt stay the paint route's
    * measurement, which paint-space consumers (VML text path source
@@ -1327,7 +1325,7 @@ const slotFallbackScripts = (
   slot === 'eastAsia' ? EAST_ASIAN_FALLBACK_SCRIPTS : complexScripts;
 const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['cjk']);
 /** A grapheme cluster that draws no ink: white space, controls and default
- * ignorable characters (lineBoxFaces). */
+ * ignorable characters (lineBoxFont). */
 const INKLESS_CLUSTER = /^[\p{White_Space}\p{Cc}\p{Default_Ignorable_Code_Point}]+$/u;
 /** The complex script fallbacks of a text: its scripts other than CJK. */
 const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
@@ -1686,153 +1684,97 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       style: request.style,
     });
   };
-  /** The entries of a family list up to and including `primary` (the CSS
-   * text of its first available family), or undefined if it holds none. */
-  const familyHead = (list: string, primary: string | undefined): string[] | undefined => {
-    const entries = parseFamilyList(list)?.map((entry) => entry.text);
-    const at = primary === undefined ? -1 : entries?.indexOf(primary) ?? -1;
-    return at < 0 ? undefined : entries!.slice(0, at + 1);
-  };
   /**
-   * The faces that paint a span, for its line box (TextShapeSpan.lineBoxFont
-   * and TextShapeSpan.lineBox), when they differ from the first
-   * available face of the paint resolution `font`. Every fragment of a text
-   * sequence paints and measures advances through one route that promotes
-   * the library faces of the WHOLE sequence's complex scripts
-   * (slotFallbackScripts), so the first available face of that route can be
-   * a library face of a script the span does not hold. Its box belongs to the
-   * span only while it draws the span's clusters (glyph ownership of the
-   * measured line of a route's first available face,
-   * native-route-line-metrics.ts). The clusters it does not draw fall through
-   * to later faces of the route: those of the route without the promotion of
-   * that face's script, so that promotion is undone, one script at a time,
-   * for the clusters still to place. Script-neutral characters (digits,
-   * punctuation, spaces) have no script of their own: like letters, they
-   * take the box of the face that draws them. A cluster without ink (a space)
-   * draws nothing to size, so it counts only in a span of such clusters
-   * alone. When a face draws some of the clusters still to place and not all,
-   * its box is kept and
-   * joined with the boxes of the faces that draw the rest (`union`). The
-   * demotion moves a script's other faces too; when one of them, which
-   * paints before the generic family, draws any of the rest, the current
-   * face's box is kept. Unknown ownership (no measured line, a cluster the
-   * proof cannot settle, a realm that cannot judge) keeps the current face's
-   * box, as does a face that is not a promoted face of a script the span lacks
-   * (an authored face present on the host, the face of the span's own
-   * script). East Asian slot routes never promote complex-script faces. The
-   * routes reached are those of subsets of the sequence's scripts, which the
-   * native route enumeration requests.
+   * The resolution whose first available face paints a span, for its line
+   * box (TextShapeSpan.lineBoxFont and TextShapeSpan.lineBox), when that is
+   * not the first available face of the paint resolution `font`. Every
+   * fragment of a text sequence paints and measures advances through one
+   * route that promotes the library faces of the WHOLE sequence's complex
+   * scripts (slotFallbackScripts), so the first available face of that route
+   * can be a library face of a script the span does not hold. Its box belongs
+   * to the span only while it draws the span's clusters.
+   *
+   * Every step reads the admitted measured lines alone (the table every
+   * layout realm is given, native-route-line-metrics.ts) and the glyph
+   * ownership proof of such a line, as the selection of a line metric does;
+   * nothing is measured against this realm's Canvas. While the measured first
+   * face of the current list demonstrably draws none of the span's inked
+   * clusters, the promotion of the script that put it first is undone. The
+   * list that results must have an admitted line too: its first available
+   * face is then known, every family before it is known absent, and it
+   * paints the clusters it owns. The span takes that resolution once its
+   * face owns every inked cluster. Script-neutral characters (digits,
+   * punctuation) have no script of their own: like letters, they follow the
+   * face that draws them. A cluster without ink (a space) sizes nothing.
+   *
+   * Anything else keeps the paint resolution's box: a list without an
+   * admitted line (its generic keyword draws first, a registered face comes
+   * first, the measurement declined), a face that draws some of the clusters
+   * and not all, a cluster the proof cannot settle, a script whose other
+   * faces follow the face passed over ahead of the generic keyword and could
+   * draw the clusters, and a face that is not a promoted face of a script
+   * the span lacks. East Asian slot
+   * routes never promote complex-script faces. The lists reached are those
+   * of subsets of the sequence's scripts, which the native route enumeration
+   * requests.
    */
-  const lineBoxFaces = (
+  const lineBoxFont = (
     font: FontResolution,
     text: string,
     slot: FontScriptSlot,
     basis: Readonly<{ request: Readonly<TextFontResolveRequest>; han: boolean | undefined }>,
     sequenceScripts: readonly FallbackScript[],
-  ): Readonly<{ font?: FontResolution; union?: readonly FontResolution[] }> | undefined => {
+  ): FontResolution | undefined => {
     if (font.source !== 'native' || slot === 'eastAsia' || !text || sequenceScripts.length === 0) return undefined;
     const own = complexFallbackScriptsOf(text);
     let lacking = sequenceScripts.filter((script) => !own.includes(script));
     if (lacking.length === 0) return undefined;
-    let current = font;
     let scripts = sequenceScripts;
-    let pending: readonly string[] | undefined;
-    const kept: FontResolution[] = [];
-    // Whether a face (judged by `judge`) draws all of a cluster, none of it,
-    // or cannot be judged. When a later face draws part of a cluster of
-    // several scalars, it may draw all of it (CSS Fonts 4 §5.4.2, cluster
-    // matching) or only a mark over this face's base; the proof cannot tell
-    // which, unless this face draws none of the scalars even alone.
-    type Ownership = ReturnType<typeof localFontMetricClusterOwnership>;
-    const participation = (judge: (part: string) => Ownership, cluster: string, owned: boolean | undefined) => {
-      if (owned !== false) return owned === true ? 'all' as const : undefined;
-      const scalars = [...cluster];
-      if (scalars.length === 1) return 'none' as const;
-      for (const scalar of scalars) if (judge(scalar)?.[0]?.owned !== false) return undefined;
-      return 'none' as const;
+    let current = font;
+    const aheadOfGeneric = (entries: readonly FamilyEntry[]) => {
+      const generic = entries.findIndex((entry) => entry.generic);
+      return entries.slice(0, generic < 0 ? entries.length : generic).map((entry) => entry.text);
     };
     // At most one step per script the span lacks.
-    while (lacking.length > 0) {
+    for (;;) {
       const primary = current.routeLineMetric;
-      // A measured line that needs no ownership proof draws every cluster.
-      if (!primary?.requiresGlyphCoverage) break;
+      if (!primary?.requiresGlyphCoverage || primary.normalAscentRatio === undefined
+        || primary.normalDescentRatio === undefined) return undefined;
       const route = current.route;
-      const judgeFirst = (part: string) => localFontMetricClusterOwnership(primary as ResolvedFontMetric, part, route);
-      const ownership = judgeFirst(text);
-      if (!ownership) break;
-      if (pending === undefined) {
-        const inked = ownership.filter(({ cluster }) => !INKLESS_CLUSTER.test(cluster));
-        pending = (inked.length > 0 ? inked : ownership).map(({ cluster }) => cluster);
-      }
-      const owners = new Map(ownership.map(({ cluster, owned }) => [cluster, owned]));
-      const judged = pending.map((cluster) => participation(judgeFirst, cluster, owners.get(cluster)));
-      if (judged.includes(undefined)) break;
-      const rest = pending.filter((_, index) => judged[index] !== 'all');
-      if (rest.length === 0) break;
-      // The script whose faces include the first available face: undoing its
-      // promotion is the one change to the list up to that face.
-      const head = familyHead(route.familyList, primary.nativeRoutePrimaryFamily);
-      if (head === undefined) break;
+      const judge = (part: string) => localFontMetricClusterOwnership(primary as ResolvedFontMetric, part, route);
+      const inked = judge(text)?.filter(({ cluster }) => !INKLESS_CLUSTER.test(cluster));
+      if (!inked || inked.length === 0) return undefined;
+      if (inked.every(({ owned }) => owned === true)) return current === font ? undefined : current;
+      // The face must draw no inked cluster. When a later face draws part of
+      // a cluster of several scalars, this face may still draw its base (CSS
+      // Fonts 4 §5.4.2 matches a cluster as a whole only where one face has
+      // all of it), unless it draws none of the scalars even alone.
+      if (!inked.every(({ cluster, owned }) => owned === false && (cluster.length === 1
+        || [...cluster].every((scalar) => judge(scalar)?.[0]?.owned === false)))) return undefined;
+      // The script whose promotion put that face first: undoing it changes
+      // the list at or before the face.
+      const entries = parseFamilyList(route.familyList) ?? [];
+      const at = entries.findIndex((entry) => entry.text === primary.nativeRoutePrimaryFamily);
+      if (at < 0) return undefined;
       let next: FontResolution | undefined;
-      let demoted: FallbackScript | undefined;
-      let nextEntries: readonly FamilyEntry[] | undefined;
-      const aheadOfGeneric = (entries: readonly FamilyEntry[]) => {
-        const generic = entries.findIndex((entry) => entry.generic);
-        return entries.slice(0, generic < 0 ? entries.length : generic).map((entry) => entry.text);
-      };
       for (const script of lacking) {
-        const resolved = resolve(basis.request, basis.han, scripts.filter((candidate) => candidate !== script));
-        const entries = parseFamilyList(resolved.route.familyList) ?? undefined;
-        if (!entries || head.some((entry, index) => entries[index]?.text !== entry)) {
-          next = resolved;
-          demoted = script;
-          nextEntries = entries;
-          break;
-        }
+        const remaining = scripts.filter((candidate) => candidate !== script);
+        const resolved = resolve(basis.request, basis.han, remaining);
+        const without = parseFamilyList(resolved.route.familyList);
+        if (!without || entries.every((entry, index) => index > at || without[index]?.text === entry.text)) continue;
+        // The script's faces after the one passed over would leave their
+        // place ahead of the generic keyword, where they may draw the
+        // clusters: nothing shared says whether they do.
+        const ahead = new Set(aheadOfGeneric(without));
+        if (!aheadOfGeneric(entries).slice(at + 1).every((family) => ahead.has(family))) return undefined;
+        next = resolved;
+        scripts = remaining;
+        lacking = lacking.filter((candidate) => candidate !== script);
+        break;
       }
-      if (!next) break;
-      // The demotion also moves the later faces of that script behind the
-      // generic family. They come before it in paint order, so they must
-      // draw none of the clusters still to place; otherwise the faces that
-      // paint them are not those of the demoted route. What the host has of
-      // them is read from the admitted measured lines of the lists they head
-      // (nativeRouteTailLists), which every layout realm shares: a list whose
-      // verified first available face is a later family shows that this one
-      // is absent; one this family heads judges its clusters; one whose
-      // generic keyword draws first (nativeRouteGenericFirst) shows that
-      // every family it names is absent. A list without an admitted result
-      // settles nothing, and the box stays.
-      const stillAhead = new Set(nextEntries ? aheadOfGeneric(nextEntries) : []);
-      const weight = primary.weight ?? 400;
-      const style = primary.style === 'italic' ? 'italic' as const : 'normal' as const;
-      const drawsRest = nativeRouteTailLists(route.familyList).slice(head.length - 1).some(({ family, list }) => {
-        if (stillAhead.has(family)) return false;
-        const tail = input.fonts.nativeRouteLineMetric?.(list, weight, style);
-        if (!tail) return input.fonts.nativeRouteGenericFirst?.(list, weight, style) !== true;
-        if (!tail.requiresGlyphCoverage) return true;
-        if (tail.nativeRoutePrimaryFamily !== family) return false;
-        const judgeTail = (part: string) => localFontMetricClusterOwnership(tail as ResolvedFontMetric, part, route);
-        const owned = judgeTail(rest.join(''));
-        if (!owned) return true;
-        const byCluster = new Map(owned.map((entry) => [entry.cluster, entry.owned]));
-        return rest.some((cluster) => participation(judgeTail, cluster, byCluster.get(cluster)) !== 'none');
-      });
-      if (drawsRest) break;
-      // The demoted route's first available face must be known from the
-      // same shared table: an admitted line names it, or the table records
-      // that its generic keyword draws first. Otherwise each realm would
-      // measure the route against its own fonts, and main-thread and worker
-      // layout could reserve different boxes; the current box stays.
-      if (next.routeLineMetric === undefined
-        && input.fonts.nativeRouteGenericFirst?.(next.route.familyList, next.weight, next.style) !== true) break;
-      if (judged.some((state) => state !== 'none')) kept.push(current);
-      pending = rest;
+      if (!next) return undefined;
       current = next;
-      scripts = scripts.filter((candidate) => candidate !== demoted);
-      lacking = lacking.filter((candidate) => candidate !== demoted);
     }
-    if (current === font) return undefined;
-    return kept.length === 0 ? { font: current } : { union: [...kept, current] };
   };
   // Pagination convergence and later view variants revisit text under the same
   // service fingerprint. Keep recent pure results for those passes, but cap
@@ -2480,7 +2422,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       return {
         ...group,
         font: resolve(resolveRequest, han, complexScripts),
-        // The inputs of that resolution, for its line box (lineBoxFaces).
+        // The inputs of that resolution, for its line box (lineBoxFont).
         faceBasis: { request: resolveRequest, han },
       };
     });
@@ -2774,8 +2716,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const lang = appliedLanguage?.(resolved);
       const { substituteScript, font, applied: _applied, range: _range, faceBasis, ...group } = resolved;
       const fontRoute = lang === undefined ? font.route : canvasFontRouteWithLanguage(font.route, lang);
-      const boxFaces = lineBoxFaces(font, group.text, group.script, faceBasis, complexScripts);
-      const glyphRequest = {
+      const measurement = request.measure === false ? {
+        advancePt: 0,
+        ascentPt: 0,
+        descentPt: 0,
+      } : measureGlyph({
         text: group.text,
         fontRoute,
         fontSizePt: request.fontSizePt,
@@ -2784,34 +2729,21 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         letterSpacingPt: request.letterSpacingPt ?? 0,
         kerning: wordArabicTextKerned(group.text) ? true : request.kerning,
         ...(request.baseDirection !== undefined ? { baseDirection: request.baseDirection } : {}),
-      };
-      const measurement = request.measure === false ? {
-        advancePt: 0,
-        ascentPt: 0,
-        descentPt: 0,
-      } : measureGlyph(glyphRequest);
-      // The font box of the faces that paint the span (lineBoxFaces): one
-      // face's, or the union of several. It is the span's line box only:
-      // advance, ink and ascentPt/descentPt stay the paint route's. A union
-      // lends no line metric (no one face draws the whole span), so the span
-      // keeps the paint resolution's, which then declines for want of
-      // coverage and leaves this measured box.
-      let box: { ascentPt: number; descentPt: number } | undefined;
-      if (boxFaces && request.measure !== false) {
-        for (const face of boxFaces.union ?? [boxFaces.font!]) {
-          const measured = face === font ? measurement : measureGlyph({
-            ...glyphRequest,
-            fontRoute: lang === undefined ? face.route : canvasFontRouteWithLanguage(face.route, lang),
-          });
-          box = { ascentPt: Math.max(box?.ascentPt ?? measured.ascentPt, measured.ascentPt),
-            descentPt: Math.max(box?.descentPt ?? measured.descentPt, measured.descentPt) };
-        }
-      }
+      });
+      // The font box of the face that paints the span (lineBoxFont), from
+      // its admitted measured line: the Canvas font box of that face as the
+      // table every layout realm reads records it, never a measurement of
+      // this realm. It is the span's line box only: advance, ink and
+      // ascentPt/descentPt stay the paint route's.
+      const boxFont = lineBoxFont(font, group.text, group.script, faceBasis, complexScripts);
+      const boxMetric = request.measure === false ? undefined : boxFont?.routeLineMetric;
       return Object.freeze({
-        ...group, ...measurement,
-        font, fontRoute,
-        ...(boxFaces?.font ? { lineBoxFont: boxFaces.font } : {}),
-        ...(box ? { lineBox: Object.freeze(box) } : {}),
+        ...group, ...measurement, font, fontRoute,
+        ...(boxFont ? { lineBoxFont: boxFont } : {}),
+        ...(boxMetric ? { lineBox: Object.freeze({
+          ascentPt: boxMetric.normalAscentRatio! * request.fontSizePt,
+          descentPt: boxMetric.normalDescentRatio! * request.fontSizePt,
+        }) } : {}),
         // Excluded spans also depend on the full run: a mark attached to a
         // Latin base must not become Arabic proof when measured in isolation.
         ...(scopeDescriptor !== undefined ? { substituteScope: substituteScript } : {}),

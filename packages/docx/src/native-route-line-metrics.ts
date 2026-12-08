@@ -4,14 +4,12 @@ import {
   releaseFontFaces,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
-  type NativeRouteLine,
+  type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { docxRenderedTextUsages, type DocxRenderedTextUsage } from './document-content.js';
-import {
-  nativeRouteGenericFirstKey, nativeRouteMetricKey, nativeRouteTailLists, type NativeRouteLineMetric,
-} from './layout/font-service.js';
+import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
 
@@ -70,7 +68,7 @@ function scriptMaskOf(text: string): number {
 /** The probe texts of a mixed-script text sequence (text.ts, face resolution
  * for a fragment): layout resolves every fragment of a sequence with the
  * complex scripts of the WHOLE sequence, and with the Han presence of the
- * fragment itself; a fragment's line box may drop any of those scripts. A sequence spans adjacent runs of one formatting, so the
+ * fragment itself. A sequence spans adjacent runs of one formatting, so the
  * candidates are every contiguous stretch `masks[i..j]` of such runs, each
  * with Han absent (a fragment without Han) and, when the stretch holds Han,
  * present. Stretches of one script and no Han are the single-script probes.
@@ -86,13 +84,12 @@ function sequenceProbes(masks: readonly number[], into: Set<string>): void {
       union |= bit;
       const complex = union & (HAN_BIT - 1);
       if (complex === 0) continue;
-      // The line box of a fragment lacking some of those scripts takes the
-      // list without their promotion (text.ts lineBoxFaces): every subset of
+      // The line box of a fragment lacking some of those scripts reads the
+      // list without their promotion (text.ts lineBoxFont): every subset of
       // the complex scripts, with the same Han fact.
       for (const han of union & HAN_BIT ? [false, true] : [false]) {
-        for (let subset = complex; subset > 0; subset = (subset - 1) & complex) {
-          if (!han && (subset & (subset - 1)) === 0) continue;
-          into.add(`${subset}:${han ? 1 : 0}`);
+        for (let kept = complex; kept > 0; kept = (kept - 1) & complex) {
+          if (han || (kept & (kept - 1)) !== 0) into.add(`${kept}:${han ? 1 : 0}`);
         }
       }
     }
@@ -121,14 +118,6 @@ export function docxNativeRouteRequests(
     if (resolved.source !== 'native') return;
     const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
     requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
-    // A list that promotes complex-script faces: the rest of it each later
-    // family before the generic heads, from which a span's line box reads
-    // which of those faces the host has (text.ts lineBoxFaces).
-    if ((scriptMaskOf(probe) & (HAN_BIT - 1)) === 0) return;
-    for (const { list } of nativeRouteTailLists(entry.familyList)) {
-      requests.set(nativeRouteMetricKey(list, entry.weight, entry.style),
-        { familyList: list, weight: entry.weight, style: entry.style });
-    }
   };
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,
@@ -205,12 +194,12 @@ export function docxNativeRouteRequests(
 export async function measureDocxNativeRouteLines(
   requests: readonly NativeRouteLineRequest[],
   retainSentinels: boolean,
-): Promise<{ lines: (NativeRouteLine | null)[]; faces: FontFace[] }> {
+): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
   const faces = await loadNativeRouteSentinels(owner.fonts);
   if (!faces) return { lines: requests.map(() => null), faces: [] };
-  let lines: (NativeRouteLine | null)[] = requests.map(() => null);
+  let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   try {
     if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary);
   } catch { /* Declined: Canvas boxes remain. */ }
@@ -225,26 +214,15 @@ export async function measureDocxNativeRouteLines(
  * baseline and the Canvas descent below it; the authored face's Office class
  * is applied at selection. */
 export function admitDocxNativeRouteLines(
-  lines: readonly (NativeRouteLine | null)[],
+  lines: readonly (NativeRouteNormalLine | null)[],
   fontSet: FontFaceSet | null,
 ): Record<string, NativeRouteLineMetric> {
-  const measured = lines.filter((line): line is NativeRouteLine => line !== null);
+  const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null);
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();
   measured.forEach((line, index) => {
     if (!verified[index]) return;
-    if (line.generic) {
-      // A list whose generic keyword draws first: no line (the unnamed face
-      // keeps its Canvas box), only the shared fact, under its own key so no
-      // resolution reads it as a measured line (font-service.ts
-      // nativeRouteGenericFirst; text.ts lineBoxFaces).
-      metrics[nativeRouteGenericFirstKey(line.familyList, line.weight, line.style)] = Object.freeze({
-        family: line.primaryFamily, requestedFamily: line.primaryFamily,
-        weight: line.weight, style: line.style, nativeRoutePrimaryFamily: line.primaryFamilyText,
-      });
-      return;
-    }
     const ascent = line.ascentRatio + line.lineGapRatio;
     const descent = line.descentRatio;
     if (!(Number.isFinite(ascent) && Number.isFinite(descent) && ascent >= 0 && descent >= 0

@@ -1,60 +1,64 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 
 // Host faces of this fixture: the library fallback face of each complex
-// script and the browser's generic family. The authored face is absent.
-// Each face draws its own script and the script-neutral characters (spaces,
-// ASCII digits and punctuation); the generic face draws everything else.
+// script and the browser's generic family. The authored face and the library
+// Latin face are absent. Each face draws its own script and the
+// script-neutral characters (spaces, ASCII digits and punctuation); the
+// generic face draws everything else.
 const FACES: Readonly<Record<string, { ascent: number; descent: number; gap: number; script?: RegExp }>> = {
   'Noto Sans Arabic': { ascent: 1.1, descent: 0.6, gap: 0, script: /\p{Script=Arabic}/u },
-  // The Arabic face before Noto Sans Arabic in the stack; installed only
+  // The Arabic face before Noto Sans Arabic in its group; installed only
   // where a test says so (`host.naskh`).
   'Noto Naskh Arabic': { ascent: 1.2, descent: 0.65, gap: 0, script: /\p{Script=Arabic}/u },
   'Noto Sans Hebrew': { ascent: 0.95, descent: 0.45, gap: 0, script: /\p{Script=Hebrew}/u },
   'Noto Sans Thai': { ascent: 1.05, descent: 0.5, gap: 0, script: /\p{Script=Thai}/u },
   'Noto Sans Devanagari': { ascent: 1.2, descent: 0.4, gap: 0, script: /\p{Script=Devanagari}/u },
-  // Shallower than the library faces above the baseline, deeper below it,
-  // so a union of its box and one of theirs is taller than either.
   'sans-serif': { ascent: 0.6, descent: 0.7, gap: 0 },
   // An authored face the host has installed; it draws every cluster.
   'Present Sans 1843': { ascent: 0.85, descent: 0.3, gap: 0 },
 };
 const PRESENT_AUTHORED = 'Present Sans 1843';
+const HEBREW_FACE = 'Noto Sans Hebrew';
+const ARABIC_FACE = 'Noto Sans Arabic';
 const NEUTRAL = /^[\s\p{Script=Common}]$/u;
-/** The script-neutral characters the library faces draw (Noto Naskh
- * Arabic: `naskhNeutrals`). */
-const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as RegExp | null, naskh: false,
+const host = {
+  /** The script-neutral characters a face draws, where not all of them. */
+  neutrals: new Map<string, RegExp | null>(),
   /** Further scalars Noto Sans Hebrew draws. */
   hebrewExtra: null as RegExp | null,
+  naskh: false,
   /** Family lists without an admitted measured line. */
-  declined: null as RegExp | null,
-  /** Library faces the host lacks. */
-  absent: new Set<string>() };
+  declined: null as ((list: string) => boolean) | null,
+};
 const ownedBy = (family: string | undefined, cluster: string): boolean => {
   if (family === PRESENT_AUTHORED) return true;
-  // An absent face draws nothing.
-  if (family === 'Noto Naskh Arabic' && !host.naskh || family && host.absent.has(family)) return false;
   const script = family ? FACES[family]?.script : undefined;
-  const neutrals = family === 'Noto Naskh Arabic' ? host.naskhNeutrals : host.neutrals;
-  const extra = family === 'Noto Sans Hebrew' ? host.hebrewExtra : null;
-  return !!script && [...cluster].every((scalar) => script.test(scalar) || !!neutrals?.test(scalar)
-    || !!extra?.test(scalar));
+  const neutrals = family && host.neutrals.has(family) ? host.neutrals.get(family) : NEUTRAL;
+  const extra = family === HEBREW_FACE ? host.hebrewExtra : null;
+  if (!script) return false;
+  // A script's face draws the combining marks on its own letters.
+  const lettered = [...cluster].some((scalar) => script.test(scalar));
+  return [...cluster].every((scalar) => script.test(scalar) || (lettered && /\p{Script=Inherited}/u.test(scalar))
+    || !!neutrals?.test(scalar) || !!extra?.test(scalar));
 };
 const ownershipOf = (family: string | undefined, text: string) =>
   Array.from(new Intl.Segmenter().segment(text), ({ segment }) =>
     // A cluster whose face the proof cannot settle (core
-    // nativeRouteClusterJudged): '#' here.
+    // nativeRouteClusterEvidence): '#' here.
     ({ cluster: segment, owned: segment === '#' ? undefined : ownedBy(family, segment) }));
 
 const familiesOf = (list: string) => list.split(',').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'));
-/** The first host face of a list; `lacking` names further faces a realm's
- * Canvas does not see. */
+/** The first host face of a list; `lacking` names faces a realm's Canvas
+ * does not see. */
 const primaryOf = (list: string, lacking: ReadonlySet<string> = new Set()): string | undefined => familiesOf(list)
-  .find((family) => family in FACES && (host.naskh || family !== 'Noto Naskh Arabic')
-    && !host.absent.has(family) && !lacking.has(family));
+  .find((family) => family in FACES && (host.naskh || family !== 'Noto Naskh Arabic') && !lacking.has(family));
+/** The families a list names ahead of its generic keyword. */
+const aheadOfGeneric = (list: string) => familiesOf(list).slice(0, familiesOf(list).indexOf('sans-serif'));
 
 // The sentinel ownership proof runs only in a browser: here a face owns a
-// cluster when it is its script's or a script-neutral character.
+// cluster when it is its script's or a script-neutral character. Every
+// layout realm of a test reads the same proof.
 vi.mock('@silurus/ooxml-core', async (load) => {
   const core = await load<typeof import('@silurus/ooxml-core')>();
   return {
@@ -63,22 +67,23 @@ vi.mock('@silurus/ooxml-core', async (load) => {
       ownedBy(metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1'), text),
     localFontMetricClusterOwnership: (metric: ResolvedFontMetric, text: string) =>
       ownershipOf(metric.nativeRoutePrimaryFamily?.replace(/^"(.*)"$/, '$1'), text),
-    familyClusterOwnership: (family: string, _weight: number, _style: string, text: string) =>
-      ownershipOf(family.replace(/^"(.*)"$/, '$1'), text),
   };
 });
 
 const { createLayoutServices, nativeRouteLineRequests } = await import('./layout-runtime.js');
 const { layoutDocument } = await import('./document-layout.js');
-const { nativeRouteGenericFirstKey, nativeRouteMetricKey } = await import('./layout/font-service.js');
+const { nativeRouteMetricKey } = await import('./layout/font-service.js');
 const { sliceTextShapeRequest } = await import('./layout/text.js');
 type ParagraphLayout = import('./layout/types.js').ParagraphLayout;
 type DocxDocumentModel = import('./types.js').DocxDocumentModel;
 type DocRun = import('./types.js').DocRun;
 
 /** Canvas: every scalar advances half an em; the font box is the first host
- * face of the font string's family list. */
-function hostContext(lacking?: ReadonlySet<string>): CanvasRenderingContext2D {
+ * face of the font string's family list. `realm` describes a layout realm
+ * whose Canvas differs where the admitted table does not bind it: faces it
+ * does not see (`lacking`), and another box for the generic family. */
+interface Realm { readonly lacking?: ReadonlySet<string>; readonly generic?: { ascent: number; descent: number } }
+function hostContext(realm: Realm = {}): CanvasRenderingContext2D {
   let font = '10px serif';
   const ctx = {
     get font() { return font; }, set font(value: string) { font = value; },
@@ -86,7 +91,8 @@ function hostContext(lacking?: ReadonlySet<string>): CanvasRenderingContext2D {
     measureText(text: string) {
       const px = Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '10');
       const list = font.slice(font.indexOf('px') + 2).trim();
-      const face = FACES[primaryOf(list, lacking) ?? 'sans-serif']!;
+      const primary = primaryOf(list, realm.lacking) ?? 'sans-serif';
+      const face = primary === 'sans-serif' && realm.generic ? realm.generic : FACES[primary]!;
       return { width: [...text].length * px / 2,
         actualBoundingBoxAscent: px * face.ascent, actualBoundingBoxDescent: px * face.descent,
         fontBoundingBoxAscent: px * face.ascent, fontBoundingBoxDescent: px * face.descent } as TextMetrics;
@@ -94,6 +100,10 @@ function hostContext(lacking?: ReadonlySet<string>): CanvasRenderingContext2D {
   };
   return ctx as unknown as CanvasRenderingContext2D;
 }
+
+/** An absent authored face the font table records with a Japanese charset:
+ * its stack promotes the Arabic faces ahead of the other scripts' faces. */
+const ABSENT_JAPANESE = 'Absent Mincho 1843';
 
 function modelOf(runs: DocRun[]): DocxDocumentModel {
   const empty = { default: null, first: null, even: null };
@@ -104,26 +114,18 @@ function modelOf(runs: DocRun[]): DocxDocumentModel {
       spaceBefore: 0, spaceAfter: 0, lineSpacing: { rule: 'auto', value: 1 }, tabStops: [],
       defaultFontFamily: runs[0]?.type === 'text' ? (runs[0] as { fontFamily?: string }).fontFamily : undefined,
       defaultFontSize: 10, widowControl: false }],
-    headers: empty, footers: empty, fontFamilyClasses: {},
+    headers: empty, footers: empty, fontFamilyClasses: {}, fontFamilyCharsets: { [ABSENT_JAPANESE]: '80' },
   } as unknown as DocxDocumentModel;
 }
 
-/** The measured normal line of every enumerated list whose first host face
- * is a named face, and the generic-first identification of every list whose
- * generic keyword draws first, as admitDocxNativeRouteLines records them. */
+/** The admitted table: the measured normal line of every enumerated list
+ * whose first host face is a named face (admitDocxNativeRouteLines). A list
+ * whose generic keyword draws first has none. */
 function measuredRoutes(model: DocxDocumentModel) {
   const metrics: Record<string, unknown> = {};
   for (const request of nativeRouteLineRequests(model, model)) {
     const primary = primaryOf(request.familyList);
-    // A list this realm did not admit (its measurement declined).
-    if (!primary || host.declined?.test(request.familyList)) continue;
-    if (primary === 'sans-serif') {
-      metrics[nativeRouteGenericFirstKey(request.familyList, request.weight, request.style)] = Object.freeze({
-        family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
-        nativeRoutePrimaryFamily: primary,
-      });
-      continue;
-    }
+    if (!primary || primary === 'sans-serif' || host.declined?.(request.familyList)) continue;
     const face = FACES[primary]!;
     metrics[nativeRouteMetricKey(request.familyList, request.weight, request.style)] = Object.freeze({
       family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
@@ -139,12 +141,10 @@ function measuredRoutes(model: DocxDocumentModel) {
 const run = (text: string, family = 'Absent Sans 1843'): DocRun => ({ type: 'text', text, fontFamily: family,
   fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false, color: null } as DocRun);
 
-/** `lacking`: faces this layout realm's Canvas does not see, beside an
- * admitted table measured where they are seen. */
-function lines(runs: DocRun[], lacking?: ReadonlySet<string>) {
+function lines(runs: DocRun[], realm?: Realm) {
   const model = modelOf(runs);
   const layout = layoutDocument(model, createLayoutServices(model, {
-    measureContext: hostContext(lacking), nativeRouteMetrics: measuredRoutes(model) as never,
+    measureContext: hostContext(realm), nativeRouteMetrics: measuredRoutes(model) as never,
   }));
   const paragraph = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph') as ParagraphLayout;
   const text = runs.map((authored) => (authored as { text?: string }).text ?? '').join('');
@@ -152,13 +152,8 @@ function lines(runs: DocRun[], lacking?: ReadonlySet<string>) {
 }
 
 // Advances in points of one 10pt line in each face's box.
-const GENERIC = 13;
 const ARABIC = 17;
-/** The Arabic face's ascent over the generic face's descent. */
-const ARABIC_GENERIC = 18;
 const HEBREW = 14;
-const THAI = 15.5;
-const DEVANAGARI = 16;
 const PRESENT = 11.5;
 
 /** At least one whole line (93 scalars at half an em in 468pt) of `word`. */
@@ -170,200 +165,189 @@ const lineOf = (result: ReturnType<typeof lines>, pattern: RegExp) => {
   return [...new Set(matching.map((line) => line.advance))];
 };
 const LATIN_ONLY = /^[A-Za-z ]+$/;
+const ARABIC_ONLY = /^[\p{Script=Arabic} ]+$/u;
+const HEBREW_ONLY = /^[\p{Script=Hebrew} ]+$/u;
+const NEUTRAL_ONLY = /^[0-9, ]+$/;
+const SCRIPTS = {
+  arabic: { word: 'مرحبا ', face: ARABIC_FACE, only: ARABIC_ONLY },
+  hebrew: { word: 'שלום ', face: HEBREW_FACE, only: HEBREW_ONLY },
+  thai: { word: 'สวัสดี ', face: 'Noto Sans Thai', only: /^[\p{Script=Thai} ]+$/u },
+  devanagari: { word: 'नमस्ते ', face: 'Noto Sans Devanagari', only: /^[\p{Script=Devanagari} ]+$/u },
+} as const;
+/** The advance of a 10pt line of `script` in a sequence whose paint route's
+ * first host face is that of `first`: the script's words take their own
+ * face's box; the spaces between left-to-right words are another span (the
+ * ASCII slot), which the first face draws and sizes. */
+const lineIn = (first: keyof typeof SCRIPTS, script: keyof typeof SCRIPTS) => {
+  const [a, b] = [FACES[SCRIPTS[first].face]!, FACES[SCRIPTS[script].face]!];
+  // A space between right-to-left words belongs to their span.
+  if (script === 'arabic' || script === 'hebrew') return 10 * (b.ascent + b.descent);
+  return 10 * (Math.max(a.ascent, b.ascent) + Math.max(a.descent, b.descent));
+};
+/** A sequence of Hebrew and Arabic with lines of `word` between them: the
+ * Hebrew face is the first host face of its paint route. */
+const besideHebrewAndArabic = (word: string) =>
+  [run(fill(SCRIPTS.hebrew.word) + fill(word) + fill(SCRIPTS.arabic.word))];
 
-describe('line box of the faces that paint a span in a mixed-script sequence (#2499)', () => {
+describe('line box of the face that paints a span in a mixed-script sequence (#2499)', () => {
+  afterEach(() => {
+    host.neutrals.clear();
+    host.naskh = false;
+    host.hebrewExtra = null;
+    host.declined = null;
+  });
+
+  // The route of a sequence promotes its scripts' faces in the stack's
+  // order: the first of each pair below is the first host face.
   it.each([
-    // `mixed`: the face's ascent over the generic face's descent.
-    { name: 'Arabic', word: 'مرحبا ', box: ARABIC, mixed: ARABIC_GENERIC, only: /^[\p{Script=Arabic} ]+$/u },
-    { name: 'Hebrew', word: 'שלום ', box: HEBREW, mixed: 16.5, only: /^[\p{Script=Hebrew} ]+$/u },
-    { name: 'Thai', word: 'สวัสดี ', box: THAI, mixed: 17.5, only: /^[\p{Script=Thai} ]+$/u },
-    { name: 'Devanagari', word: 'नमस्ते ', box: DEVANAGARI, mixed: 19, only: /^[\p{Script=Devanagari} ]+$/u },
-  ])('sizes a Latin-only line by the face that paints it, beside $name', ({ word, box, mixed, only }) => {
+    ['hebrew', 'arabic'], ['hebrew', 'thai'], ['hebrew', 'devanagari'], ['thai', 'devanagari'],
+    ['thai', 'arabic'], ['devanagari', 'arabic'],
+  ] as const)('sizes the words of the later script by their own face (%s, %s)', (first, later) => {
     for (const runs of [
-      [run(fill(LATIN) + fill(word) + fill(LATIN))],
+      [run(fill(SCRIPTS[first].word) + fill(SCRIPTS[later].word) + fill(SCRIPTS[first].word))],
       // The same sequence across adjacent runs of one formatting.
-      [run(fill(LATIN)), run(fill(word)), run(fill(LATIN))],
+      [run(fill(SCRIPTS[first].word)), run(fill(SCRIPTS[later].word)), run(fill(SCRIPTS[first].word))],
     ]) {
       const result = lines(runs);
-      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
-      // A line of the script keeps the face of the script.
-      expect(lineOf(result, only)).toEqual([box]);
-      // A line holding both takes the taller box of the two.
-      expect(Math.max(...result.map((line) => line.advance))).toBe(mixed);
+      expect(lineIn(first, later)).not.toBe(lineIn(first, first));
+      expect(lineOf(result, SCRIPTS[later].only)).toEqual([lineIn(first, later)]);
+      expect(lineOf(result, SCRIPTS[first].only)).toEqual([lineIn(first, first)]);
     }
   });
 
-  it('keeps the paint measurement of a span whose line box differs', () => {
-    const text = 'Latin مرحبا';
+  it('undoes one promotion at a time until a face draws the words', () => {
+    const result = lines([run(Object.values(SCRIPTS).map(({ word }) => fill(word)).join(''))]);
+    for (const script of ['hebrew', 'thai', 'devanagari', 'arabic'] as const) {
+      expect(lineOf(result, SCRIPTS[script].only)).toEqual([lineIn('hebrew', script)]);
+    }
+  });
+
+  it('matches the line of a sequence of that script alone', () => {
+    expect(new Set(lines([run(fill(SCRIPTS.arabic.word))]).map((line) => line.advance))).toEqual(new Set([ARABIC]));
+  });
+
+  it('keeps the paint measurement of a span whose line box differs, in every realm', () => {
+    const text = 'שלום مرحبا';
     const model = modelOf([run(text)]);
-    const services = createLayoutServices(model, {
-      measureContext: hostContext(), nativeRouteMetrics: measuredRoutes(model) as never,
+    const table = measuredRoutes(model);
+    // Two layout realms given one admitted table; the Canvas of the second
+    // does not see the Arabic face.
+    const [seen, unseen] = [{}, { lacking: new Set([ARABIC_FACE]) }].map((realm) => {
+      const services = createLayoutServices(model, { measureContext: hostContext(realm), nativeRouteMetrics: table as never });
+      // The Arabic fragment of the sequence, as the line breaker shapes it.
+      return services.text.shape(sliceTextShapeRequest({ text, fontSizePt: 10, measure: true,
+        fonts: { ascii: 'Absent Sans 1843', highAnsi: 'Absent Sans 1843', complexScript: 'Absent Sans 1843' } }, 5, 10));
     });
-    // The Latin fragment of the sequence, as the line breaker shapes it.
-    const shape = services.text.shape(sliceTextShapeRequest({ text, fontSizePt: 10, measure: true,
-      fonts: { ascii: 'Absent Sans 1843', highAnsi: 'Absent Sans 1843', complexScript: 'Absent Sans 1843' } }, 0, 5));
-    const [latin] = shape.spans;
-    // The sequence route paints it: its first host face, the Arabic face,
-    // gives ascentPt/descentPt, which paint-space geometry (VML text path,
-    // tate-chu-yoko compression) reads.
-    expect([latin!.ascentPt, latin!.descentPt]).toEqual([11, 6]);
-    expect([shape.ascentPt, shape.descentPt]).toEqual([11, 6]);
-    // The face that draws its clusters gives the box a line reserves.
-    expect(latin!.lineBox).toEqual({ ascentPt: 6, descentPt: 7 });
-    expect(shape.lineBox).toEqual({ ascentPt: 6, descentPt: 7 });
+    for (const shape of [seen!, unseen!]) {
+      // The sequence route paints it: its first host face, the Hebrew face,
+      // gives ascentPt/descentPt, which paint-space geometry (VML text path,
+      // tate-chu-yoko compression) reads.
+      expect([shape.spans[0]!.ascentPt, shape.spans[0]!.descentPt]).toEqual([9.5, 4.5]);
+      expect([shape.ascentPt, shape.descentPt]).toEqual([9.5, 4.5]);
+      // The box a line reserves is the admitted line of the face that draws
+      // the clusters, whatever this realm's Canvas measures for its list.
+      expect(shape.spans[0]!.lineBox).toEqual({ ascentPt: 11, descentPt: 6 });
+      expect(shape.lineBox).toEqual({ ascentPt: 11, descentPt: 6 });
+    }
   });
 
-  it('matches the Latin line of a Latin-only sequence', () => {
-    expect(new Set(lines([run(fill(LATIN))]).map((line) => line.advance))).toEqual(new Set([GENERIC]));
+  it('lays out the same lines in two realms given one admitted table', () => {
+    const runs = [run(Object.values(SCRIPTS).map(({ word }) => fill(word)).join('') + fill('1234, ') + fill(LATIN))];
+    host.neutrals.set(HEBREW_FACE, null);
+    const everywhere = lines(runs);
+    // Realms that agree on the paint route's first face (the admitted line
+    // every realm verified) and differ in what the table does not bind.
+    for (const realm of [
+      { lacking: new Set([ARABIC_FACE]) }, { lacking: new Set(['Noto Sans Thai', 'Noto Sans Devanagari']) },
+      { generic: { ascent: 0.9, descent: 0.2 } },
+    ]) expect(lines(runs, realm)).toEqual(everywhere);
   });
 
-  it('sizes a mixed line by its taller face', () => {
-    const result = lines([run(fill(LATIN) + 'Latin words مرحبا '.repeat(8) + fill(LATIN))]);
-    expect(lineOf(result, /Latin.*مرحبا|مرحبا.*Latin/su)).toEqual([ARABIC_GENERIC]);
-    expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+  it('keeps the box where the list without the promotion draws its generic keyword first', () => {
+    // No face is named ahead of the generic keyword once the one promoted
+    // script is undone: that list has no admitted line.
+    for (const [script, { word }] of Object.entries(SCRIPTS) as [keyof typeof SCRIPTS, { word: string }][]) {
+      expect(lineOf(lines([run(fill(LATIN) + fill(word) + fill(LATIN))]), LATIN_ONLY)).toEqual([lineIn(script, script)]);
+    }
+    // Neither does the list reached after both promotions are undone; the
+    // box stays the paint route's, not the Arabic face's.
+    expect(lineOf(lines(besideHebrewAndArabic(LATIN)), LATIN_ONLY)).toEqual([HEBREW]);
+  });
+
+  it('keeps the box where the list without the promotion has no admitted line', () => {
+    host.declined = (list) => primaryOf(list) === ARABIC_FACE && !aheadOfGeneric(list).includes(HEBREW_FACE);
+    const runs = [run(fill(SCRIPTS.hebrew.word) + fill(SCRIPTS.arabic.word))];
+    expect(lineOf(lines(runs), ARABIC_ONLY)).toEqual([HEBREW]);
+    // Whatever the Canvas of a realm measures for that list.
+    expect(lineOf(lines(runs, { lacking: new Set([ARABIC_FACE]) }), ARABIC_ONLY)).toEqual([HEBREW]);
   });
 
   it('gives script-neutral text the box of the face that draws it', () => {
-    const runs = [run(fill('مرحبا ') + fill('1234, ') + fill('مرحبا '))];
-    const neutral = /^[0-9, ]+$/;
-    try {
-      // The Arabic face draws the digits and punctuation: its box.
-      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC]);
-      // They fall through to the generic face: its box.
-      host.neutrals = null;
-      expect(lineOf(lines(runs), neutral)).toEqual([GENERIC]);
-      // The Arabic face draws the digits, the generic face the comma: the
-      // union of both boxes.
-      host.neutrals = /[0-9 ]/;
-      expect(lineOf(lines(runs), neutral)).toEqual([ARABIC_GENERIC]);
-    } finally {
-      host.neutrals = NEUTRAL;
-    }
+    const runs = besideHebrewAndArabic('1234, ');
+    // The first face draws the digits and punctuation: its box.
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([HEBREW]);
+    // It draws none of them and the Arabic face all: the Arabic box.
+    host.neutrals.set(HEBREW_FACE, null);
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([ARABIC]);
+    // The spaces it draws have no ink to size.
+    host.neutrals.set(HEBREW_FACE, / /);
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([ARABIC]);
   });
 
-  it('gives digits beside Latin letters the box of the face that draws them', () => {
-    const runs = [run(fill('مرحبا ') + fill('A1 B2 ') + fill('مرحبا '))];
-    const lettered = /^[A-Z0-9 ]+$/;
-    try {
-      // The Arabic face draws the digits, the generic face the letters.
-      expect(lineOf(lines(runs), lettered)).toEqual([ARABIC_GENERIC]);
-      // The generic face draws all of them; the spaces the Arabic face
-      // draws have no ink to size.
-      host.neutrals = / /;
-      expect(lineOf(lines(runs), lettered)).toEqual([GENERIC]);
-    } finally {
-      host.neutrals = NEUTRAL;
-    }
-  });
-
-  it('keeps the box of a cluster a later face draws only in part', () => {
-    // In a sequence of Hebrew and Arabic the Hebrew face comes first; here
-    // it draws the Arabic letter alone, not the shadda on it. A later face
-    // may draw the whole cluster or only the mark: unsettled.
-    const runs = [run(fill('שלום ') + fill('\u0628\u0651 ') + fill('שלום '))];
-    const arabic = /^[\u0628\u0651 ]+$/u;
-    try {
-      host.hebrewExtra = /\u0628/u;
-      expect(lineOf(lines(runs), arabic)).toEqual([HEBREW]);
-      // It draws neither alone: the Arabic face draws the cluster.
-      host.hebrewExtra = null;
-      expect(lineOf(lines(runs), arabic)).toEqual([ARABIC]);
-    } finally {
-      host.hebrewExtra = null;
-    }
-  });
-
-  it('passes over the Arabic face only installed one before the generic family', () => {
-    // Noto Naskh Arabic installed, Noto Sans Arabic absent: the list Noto
-    // Sans Arabic heads draws its generic keyword first.
-    host.naskh = true;
-    host.absent.add('Noto Sans Arabic');
-    try {
-      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
-      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
-      expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([18.5]);
-    } finally {
-      host.naskh = false;
-      host.absent.clear();
-    }
-  });
-
-  describe('with both faces of the Arabic stack installed', () => {
-    const NASKH = 18.5;
-    beforeEach(() => { host.naskh = true; });
-    afterEach(() => {
-      host.naskh = false;
-      host.neutrals = NEUTRAL;
-      host.naskhNeutrals = NEUTRAL;
-      host.declined = null;
-    });
-    it('sizes a Latin-only line by the face that paints it', () => {
-      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
-      expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
-      expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([NASKH]);
-    });
-    it('keeps the box when what the host has of the second face is not admitted', () => {
-      // No admitted line for the list Noto Sans Arabic heads: whether it
-      // draws the Latin text is unsettled in every realm.
-      host.declined = /^"Noto Sans Arabic"/;
-      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
-      expect(lineOf(result, LATIN_ONLY)).toEqual([NASKH]);
-    });
-    it('keeps the box when the second face draws what the first does not', () => {
-      const runs = [run(fill('مرحبا ') + fill('1234, ') + fill('مرحبا '))];
-      host.naskhNeutrals = / /;
-      expect(lineOf(lines(runs), /^[0-9, ]+$/)).toEqual([NASKH]);
-      // Neither Arabic face draws them: the generic face's box.
-      host.neutrals = / /;
-      expect(lineOf(lines(runs), /^[0-9, ]+$/)).toEqual([GENERIC]);
-    });
+  it('keeps the box of a face that draws part of the line', () => {
+    const runs = besideHebrewAndArabic('1234, ');
+    // The first face draws the digits, a later face the comma.
+    host.neutrals.set(HEBREW_FACE, /[0-9 ]/);
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([HEBREW]);
+    // The first face draws none; the Arabic face only the digits.
+    host.neutrals.set(HEBREW_FACE, null);
+    host.neutrals.set(ARABIC_FACE, /[0-9 ]/);
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([HEBREW]);
+    // No named face draws them.
+    host.neutrals.set(ARABIC_FACE, null);
+    expect(lineOf(lines(runs), NEUTRAL_ONLY)).toEqual([HEBREW]);
   });
 
   it('keeps the box where ownership is unknown', () => {
+    host.neutrals.set(HEBREW_FACE, null);
     // The fixture's proof cannot settle '#' (as for a presentation-selected
-    // cluster in a browser).
-    const result = lines([run(fill('مرحبا ') + fill('# ') + fill('مرحبا '))]);
-    expect(lineOf(result, /^[# ]+$/u)).toEqual([ARABIC]);
+    // cluster in a browser); it settles '1'.
+    expect(lineOf(lines(besideHebrewAndArabic('# ')), /^[# ]+$/u)).toEqual([HEBREW]);
+    expect(lineOf(lines(besideHebrewAndArabic('1 ')), /^[1 ]+$/u)).toEqual([ARABIC]);
   });
 
-  it('demotes each promoted script the span lacks', () => {
-    const runs = [run(fill('مرحبا ') + fill('שלום ') + fill(LATIN) + fill('สวัสดี '))];
-    const result = lines(runs);
-    expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([ARABIC]);
-    expect(lineOf(result, /^[\p{Script=Hebrew} ]+$/u)).toEqual([HEBREW]);
-    expect(lineOf(result, /^[\p{Script=Thai} ]+$/u)).toEqual([THAI]);
-    expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
+  it('keeps the box of a cluster a later face draws only in part', () => {
+    // The Hebrew face draws the Arabic letter alone, not the shadda on it. A
+    // later face may draw the whole cluster or only the mark: unsettled.
+    const runs = [run(fill(SCRIPTS.hebrew.word) + fill('\u0628\u0651 ') + fill(SCRIPTS.hebrew.word))];
+    const arabic = /^[\u0628\u0651 ]+$/u;
+    host.hebrewExtra = /\u0628/u;
+    expect(lineOf(lines(runs), arabic)).toEqual([HEBREW]);
+    // It draws neither alone: the Arabic face draws the cluster.
+    host.hebrewExtra = null;
+    expect(lineOf(lines(runs), arabic)).toEqual([ARABIC]);
   });
 
-  it('keeps the box where the demoted route has no shared first face', () => {
-    // The list without the Hebrew promotion, whose first face is the Thai
-    // face, has no admitted line; a realm whose Canvas lacks the Thai face
-    // would otherwise size the Latin line from the generic face, and one
-    // that has it from the Thai face.
-    host.declined = /^(?:(?!Hebrew)[^])*"Noto Sans Thai"(?:(?!Hebrew)[^])*, sans-serif/;
-    try {
-      const runs = [run(fill('שלום ') + fill(LATIN) + fill('สวัสดี '))];
-      expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([HEBREW]);
-      expect(lineOf(lines(runs, new Set(['Noto Sans Thai'])), LATIN_ONLY)).toEqual([HEBREW]);
-    } finally {
-      host.declined = null;
-    }
-  });
-
-  it('demotes to the generic face only where the shared table records it first', () => {
-    const runs = [run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))];
-    // Without the generic-first record a realm may not measure the route.
-    host.declined = /^(?:(?!Arabic)[^])*, sans-serif/;
-    try {
-      expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([ARABIC]);
-    } finally {
-      host.declined = null;
-    }
-    expect(lineOf(lines(runs), LATIN_ONLY)).toEqual([GENERIC]);
+  it('keeps the box where the script\'s other face stays ahead of the generic keyword', () => {
+    const runs = [run(fill(SCRIPTS.arabic.word) + fill(SCRIPTS.hebrew.word) + fill(SCRIPTS.arabic.word),
+      ABSENT_JAPANESE)];
+    // A face of the Far East class reserves 1.3 times the measured box.
+    const farEast = (result: ReturnType<typeof lines>, only: RegExp) =>
+      lineOf(result, only).map((advance) => Math.round(advance / 1.3 * 1e6) / 1e6);
+    // The Arabic face is the only host face of its group, ahead of the
+    // Hebrew face: a Hebrew line takes the Hebrew box.
+    expect(farEast(lines(runs), ARABIC_ONLY)).toEqual([ARABIC]);
+    expect(farEast(lines(runs), HEBREW_ONLY)).toEqual([HEBREW]);
+    // Noto Naskh Arabic is first, and Noto Sans Arabic follows it ahead of
+    // the Hebrew face: nothing shared says it draws none of the line, which
+    // keeps the paint route's Canvas box (Noto Naskh Arabic's).
+    host.naskh = true;
+    expect(lineOf(lines(runs), HEBREW_ONLY)).toEqual([18.5]);
   });
 
   it('keeps the box of an authored face present on the host', () => {
-    const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill('123 ') + fill(LATIN), PRESENT_AUTHORED)]);
+    const result = lines([run(fill(LATIN) + fill(SCRIPTS.hebrew.word) + fill(SCRIPTS.arabic.word) + fill('123 '),
+      PRESENT_AUTHORED)]);
     expect([...new Set(result.map((line) => line.advance))]).toEqual([PRESENT]);
   });
 

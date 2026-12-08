@@ -32,30 +32,7 @@ export interface NativeRouteNormalLine extends NativeRouteLineRequest {
   readonly descentRatio: number;
   /** CSS normal line minus the Canvas font box; signed. */
   readonly lineGapRatio: number;
-  readonly generic?: never;
 }
-
-/** A native route whose first available family is its generic keyword:
- * every named family before it resolves to no face in the DOM realm. An
- * unnamed face keeps its Canvas box (no normal line is measured), but the
- * identification and that box are shared data like a measured line: the
- * layout realm re-identifies the keyword and compares its Canvas box
- * ({@link verifyNativeRouteNormalLines}) before admitting it, so every realm
- * that admits it reads the same face and box. */
-export interface NativeRouteGenericLine extends NativeRouteLineRequest {
-  /** Index in the family list of the generic keyword. */
-  readonly primaryIndex: number;
-  readonly primaryFamily: string;
-  readonly primaryFamilyText: string;
-  /** Em of the Canvas box measurement. */
-  readonly emPx: number;
-  readonly ascentRatio: number;
-  readonly descentRatio: number;
-  readonly generic: true;
-}
-
-/** One route's result of the DOM-realm measurement. */
-export type NativeRouteLine = NativeRouteNormalLine | NativeRouteGenericLine;
 
 /** Format policy: whether an identified first available family may be
  * measured and admitted. */
@@ -128,34 +105,22 @@ function primaryIndex(
   return undefined;
 }
 
-/** First available family of a route in this realm (a named family or the
- * generic keyword), or undefined when the route cannot be judged: a registered
+/** First available family of a route in this realm, or undefined when the
+ * route cannot be judged: a generic keyword (an unnamed face), or a registered
  * FontFace at or before it (an application or web resource whose unicode-range
  * coverage, not installation, decides which clusters it draws). */
-function routePrimary(
-  context: CanvasFontBoxProbeContext,
-  entries: readonly FamilyEntry[],
-  registered: ReadonlySet<string>,
-  memo: Map<string, boolean>,
-): number | undefined {
-  const index = primaryIndex(context, entries, memo);
-  if (index === undefined) return undefined;
-  for (let entry = 0; entry <= index; entry += 1) {
-    if (!entries[entry]!.generic && registered.has(entries[entry]!.name.toLowerCase())) return undefined;
-  }
-  return index;
-}
-
-/** The named first available family of a route ({@link routePrimary}); a
- * generic keyword (an unnamed face) has no line to measure. */
 function identifiedPrimary(
   context: CanvasFontBoxProbeContext,
   entries: readonly FamilyEntry[],
   registered: ReadonlySet<string>,
   memo: Map<string, boolean>,
 ): number | undefined {
-  const index = routePrimary(context, entries, registered, memo);
-  return index === undefined || entries[index]!.generic ? undefined : index;
+  const index = primaryIndex(context, entries, memo);
+  if (index === undefined || entries[index]!.generic) return undefined;
+  for (let entry = 0; entry <= index; entry += 1) {
+    if (registered.has(entries[entry]!.name.toLowerCase())) return undefined;
+  }
+  return index;
 }
 
 interface NormalBox { readonly height: number; readonly ascent: number; readonly descent: number }
@@ -180,17 +145,15 @@ const LINEAR_PROBE_ATTEMPTS = 4;
  * linear-scale attempt, never one per route or per segment.
  *
  * Requires the sentinels to be loaded in `owner.fonts`. A request whose first
- * available family is its generic keyword yields that identification
- * ({@link NativeRouteGenericLine}). A request whose first available family
- * cannot be identified, that `admitted` declines, whose computed list
- * differs, or whose box does not scale linearly yields null.
+ * available family cannot be identified, that `admitted` declines, whose
+ * computed list differs, or whose box does not scale linearly yields null.
  */
 export function measureNativeRouteNormalLines(
   requests: readonly NativeRouteLineRequest[],
   owner: Document,
   admitted: NativeRoutePrimaryAdmission,
-): (NativeRouteLine | null)[] {
-  const results: (NativeRouteLine | null)[] = requests.map(() => null);
+): (NativeRouteNormalLine | null)[] {
+  const results: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   const context = owner.body ? newProbeContext(owner) : null;
   const view = owner.defaultView;
   if (!context || !view || !sentinelsWork(context)) return results;
@@ -217,24 +180,8 @@ export function measureNativeRouteNormalLines(
   requests.forEach((request, index) => {
     const entries = parseFamilyList(request.familyList);
     if (!entries) return;
-    const primary = routePrimary(context, entries, registered, memo);
+    const primary = identifiedPrimary(context, entries, registered, memo);
     if (primary === undefined) return;
-    if (entries[primary]!.generic) {
-      // The families before the keyword resolve to no face: the keyword
-      // alone selects the same face and box.
-      context.font = `${request.style} ${request.weight} ${STRUT_EM}px ${entries[primary]!.text}`;
-      const box = context.measureText('');
-      if (!(Number.isFinite(box.fontBoundingBoxAscent) && box.fontBoundingBoxAscent >= 0
-        && Number.isFinite(box.fontBoundingBoxDescent) && box.fontBoundingBoxDescent >= 0)) return;
-      results[index] = Object.freeze({
-        familyList: request.familyList, weight: request.weight, style: request.style,
-        primaryIndex: primary, primaryFamily: entries[primary]!.name,
-        primaryFamilyText: entries[primary]!.text, emPx: STRUT_EM,
-        ascentRatio: box.fontBoundingBoxAscent / STRUT_EM, descentRatio: box.fontBoundingBoxDescent / STRUT_EM,
-        generic: true as const,
-      });
-      return;
-    }
     if (!admitted(entries[primary]!.name, request.weight, request.style)) return;
     primaries.set(index, primary);
     const key = JSON.stringify([entries[primary]!.text, request.weight, request.style]);
@@ -313,7 +260,7 @@ export function measureNativeRouteNormalLines(
  * Canvas font box at the measured em; otherwise this realm draws with a
  * different face and the measurement does not describe it. */
 export function verifyNativeRouteNormalLines(
-  lines: readonly NativeRouteLine[],
+  lines: readonly NativeRouteNormalLine[],
   fontSet: FontFaceSet | null,
 ): boolean[] {
   const context = newProbeContext();
@@ -324,8 +271,7 @@ export function verifyNativeRouteNormalLines(
     const entries = parseFamilyList(line.familyList);
     if (!entries || entries[line.primaryIndex]?.name !== line.primaryFamily) return false;
     if (entries[line.primaryIndex]!.text !== line.primaryFamilyText
-      || entries[line.primaryIndex]!.generic !== (line.generic === true)
-      || routePrimary(context, entries, registered, memo) !== line.primaryIndex) {
+      || identifiedPrimary(context, entries, registered, memo) !== line.primaryIndex) {
       return false;
     }
     context.font = `${line.style} ${line.weight} ${line.emPx}px ${line.primaryFamilyText}`;

@@ -6,7 +6,7 @@ import {
   type NamedFamilyOracle,
   loadNativeRouteSentinels,
   probeFontFamilyPresence,
-  type NativeRouteLine,
+  type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
 import { admitDocxNativeRouteLines } from './native-route-line-metrics.js';
 import { normalizeDocxParserError } from './internal/parser-errors.js';
@@ -191,7 +191,7 @@ function getImage(path: string, mimeType: string): Promise<Blob> {
 const servedFaceMeasurements = new Map<number, (measurements: ServedFaceLineMeasurement[]) => void>();
 /** Aborted when a parse is superseded (served-face-lines.ts probe waits). */
 let servedFaceProbe = new AbortController();
-const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteLine | null)[]) => void>();
+const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteNormalLine | null)[]) => void>();
 
 self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
   const req = e.data;
@@ -427,7 +427,7 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
       // own sentinels to re-verify each measurement and to judge glyph
       // ownership during layout.
       const pendingNativeRouteLines = nativeRouteRequests.length > 0
-        ? new Promise<(NativeRouteLine | null)[]>(resolve => {
+        ? new Promise<(NativeRouteNormalLine | null)[]>(resolve => {
             nativeRouteMeasurements.set(id, resolve);
             post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests });
           })
