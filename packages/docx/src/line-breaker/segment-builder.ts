@@ -2180,6 +2180,7 @@ function emitResolvedTextSegment(
   const resolvedSpan = shaped?.spans[0];
   // The line box follows the faces that paint the span (lineBoxFont).
   const localFont = resolvedSpan ? selectedMetric(resolvedSpan.lineBoxFont ?? resolvedSpan.font, text) : undefined;
+  const lineBoxLine = resolvedSpan?.lineBoxFont?.routeLineMetric;
   const eaResolution = environment.layoutServices?.text.resolve({
     fonts: textShapeRequest.fonts,
     themeFonts: textShapeRequest.themeFonts,
@@ -2301,6 +2302,9 @@ function emitResolvedTextSegment(
     fontSource: resolvedSpan?.font.source,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
+    ...(lineBoxLine ? { lineFontBox: Object.freeze({
+      ascentRatio: lineBoxLine.normalAscentRatio!, descentRatio: lineBoxLine.normalDescentRatio!,
+    }) } : {}),
     resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),

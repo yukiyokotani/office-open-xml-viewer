@@ -906,16 +906,11 @@ export interface TextShapeSpan extends GlyphMeasurement {
   readonly fontRoute: CanvasFontRoute;
   /** The resolution whose route's first available face paints this span's
    * clusters, when it differs from {@link font} (see lineBoxFont in
-   * createTextLayoutService): the span's line box ({@link lineBox} and the
-   * selected line metric) comes from it, while advances, ink and paint keep
-   * `font`. */
+   * createTextLayoutService). The line breaker takes a segment's line box
+   * from it (segment-builder.ts: the selected line metric and
+   * LayoutTextSeg.lineFontBox); advances, ink, ascentPt/descentPt and paint
+   * keep `font`. */
   readonly lineBoxFont?: FontResolution;
-  /** The font box of the face that paints the span, when it differs from
-   * the paint route's first face. Only line layout reads it (see
-   * {@link textShapeLineBox}); ascentPt/descentPt stay the paint route's
-   * measurement, which paint-space consumers (VML text path source
-   * rectangle, tate-chu-yoko compression, highlight and ruby boxes) keep. */
-  readonly lineBox?: Readonly<{ ascentPt: number; descentPt: number }>;
 }
 
 export interface TextShapeResult extends GlyphMeasurement {
@@ -931,19 +926,6 @@ export interface TextShapeResult extends GlyphMeasurement {
     advancePt: number;
   }>[];
   readonly diagnostics: readonly LayoutDiagnostic[];
-  /** The line box of the shaped text, when a span's differs from its paint
-   * measurement ({@link TextShapeSpan.lineBox}): the maximum over spans of
-   * each span's line box, or its paint box where it has none. */
-  readonly lineBox?: Readonly<{ ascentPt: number; descentPt: number }>;
-}
-
-/** The ascent and descent a line reserves for shaped text: the faces that
- * paint it, which can differ from the paint route's first face
- * ({@link TextShapeSpan.lineBox}). Paint-space geometry keeps the shape's own
- * ascentPt/descentPt. */
-export function textShapeLineBox(shape: Pick<TextShapeResult, 'ascentPt' | 'descentPt' | 'lineBox'>):
-  Readonly<{ ascentPt: number; descentPt: number }> {
-  return shape.lineBox ?? shape;
 }
 
 /** Native font authority acquires glyph contours before layout paint. The
@@ -1686,7 +1668,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   };
   /**
    * The resolution whose first available face paints a span, for its line
-   * box (TextShapeSpan.lineBoxFont and TextShapeSpan.lineBox), when that is
+   * box (TextShapeSpan.lineBoxFont), when that is
    * not the first available face of the paint resolution `font`. Every
    * fragment of a text sequence paints and measures advances through one
    * route that promotes the library faces of the WHOLE sequence's complex
@@ -2709,6 +2691,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       }
     }
 
+    // The line box decision of each slot (lineBoxFont), made once: spans and
+    // slots are both in text order.
+    const boxFonts: (FontResolution | null | undefined)[] = [];
+    let boxSlot = 0;
     const spans = merged.map((resolved): TextShapeSpan => {
       // An admitted language becomes part of the span's route: the route
       // measures the span here, and every later consumer compares, caches and
@@ -2730,24 +2716,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         kerning: wordArabicTextKerned(group.text) ? true : request.kerning,
         ...(request.baseDirection !== undefined ? { baseDirection: request.baseDirection } : {}),
       });
-      // The font box of the face that paints the span (lineBoxFont), from
-      // its admitted measured line: the Canvas font box of that face as the
-      // table every layout realm reads records it, never a measurement of
-      // this realm. It is the span's line box only: advance, ink and
-      // ascentPt/descentPt stay the paint route's.
       // Decided for the span's whole slot, the text as it is without language
       // seams: an applied Canvas language may partition paint, never the box.
-      const slot = !crossing ? resolved
-        : slots.find((candidate) => candidate.start <= resolved.start && resolved.end <= candidate.end);
-      const boxFont = slot && lineBoxFont(slot.font, slot.text, slot.script, slot.faceBasis, complexScripts);
-      const boxMetric = request.measure === false ? undefined : boxFont?.routeLineMetric;
+      while (boxSlot + 1 < slots.length && slots[boxSlot]!.end <= resolved.start) boxSlot += 1;
+      const slot = slots[boxSlot]!;
+      if (boxFonts[boxSlot] === undefined) {
+        boxFonts[boxSlot] = (slot.start <= resolved.start && resolved.end <= slot.end
+          ? lineBoxFont(slot.font, slot.text, slot.script, slot.faceBasis, complexScripts) : undefined) ?? null;
+      }
+      const boxFont = boxFonts[boxSlot];
       return Object.freeze({
         ...group, ...measurement, font, fontRoute,
         ...(boxFont ? { lineBoxFont: boxFont } : {}),
-        ...(boxMetric ? { lineBox: Object.freeze({
-          ascentPt: boxMetric.normalAscentRatio! * request.fontSizePt,
-          descentPt: boxMetric.normalDescentRatio! * request.fontSizePt,
-        }) } : {}),
         // Excluded spans also depend on the full run: a mark attached to a
         // Latin base must not become Arabic proof when measured in isolation.
         ...(scopeDescriptor !== undefined ? { substituteScope: substituteScript } : {}),
@@ -2777,17 +2757,11 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // metric aggregation independent of the engine's call-argument limit;
     // spreading those spans into Math.max would throw before layout starts.
     let totalAdvancePt = 0, ascentPt = 0, descentPt = 0;
-    let lineBoxAscentPt = 0, lineBoxDescentPt = 0;
     for (const span of spans) {
       totalAdvancePt += span.advancePt;
       ascentPt = Math.max(ascentPt, span.ascentPt);
       descentPt = Math.max(descentPt, span.descentPt);
-      const spanLineBox = span.lineBox ?? span;
-      lineBoxAscentPt = Math.max(lineBoxAscentPt, spanLineBox.ascentPt);
-      lineBoxDescentPt = Math.max(lineBoxDescentPt, spanLineBox.descentPt);
     }
-    const lineBox = spans.some(span => span.lineBox !== undefined)
-      ? Object.freeze({ ascentPt: lineBoxAscentPt, descentPt: lineBoxDescentPt }) : undefined;
     let nativeVisiblePrefix: NativeVisiblePrefixAuthority | undefined;
     let nativePrefixEnd: number | undefined;
     if (request.baseDirection === 'rtl' && request.measure !== false
@@ -2864,7 +2838,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         ? { horizontalInkBoundsAreTight: true }
         : {}),
       spans: Object.freeze(spans),
-      ...(lineBox ? { lineBox } : {}),
       graphemeBoundaries,
       ...(clusters ? { clusters } : {}),
       diagnostics: Object.freeze(diagnostics),

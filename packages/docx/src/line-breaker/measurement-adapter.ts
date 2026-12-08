@@ -5,7 +5,7 @@ import { wordArabicTextKerned, wordKerningApplies } from '../layout/line-compati
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { LayoutTextSeg } from '../line-layout.js';
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
-import { calcEffectiveFontPx, semanticSlotStartIndex, textShapeLineBox, type TextShapeResult } from '../layout/text.js';
+import { calcEffectiveFontPx, semanticSlotStartIndex, type TextShapeResult } from '../layout/text.js';
 import {
   charScaleFactor,
   CONDENSED_CONTEXT_GRAPHEMES,
@@ -189,15 +189,19 @@ export class LineMeasurementAdapter {
           };
         }
       }
-      // The line box follows the faces that paint the text (textShapeLineBox);
-      // the selected face box above stays the paint route's.
-      const lineBox = textShapeLineBox(shaped);
+      // The line sides follow the face that paints the segment
+      // (LayoutTextSeg.lineFontBox); the selected face box above stays the
+      // paint route's.
+      const box = segment.lineFontBox;
+      const emPx = calcEffectiveFontPx(segment, this.scale);
+      const ascent = box ? box.ascentRatio * emPx : shaped.ascentPt;
+      const descent = box ? box.descentRatio * emPx : shaped.descentPt;
       return {
         width: shaped.advancePt,
-        actualBoundingBoxAscent: lineBox.ascentPt,
-        actualBoundingBoxDescent: lineBox.descentPt,
-        fontBoundingBoxAscent: lineBox.ascentPt,
-        fontBoundingBoxDescent: lineBox.descentPt,
+        actualBoundingBoxAscent: ascent,
+        actualBoundingBoxDescent: descent,
+        fontBoundingBoxAscent: ascent,
+        fontBoundingBoxDescent: descent,
       } as TextMetrics;
     }
     this.selectSegmentFont(segment);

@@ -142,18 +142,17 @@ export function shapeNumberingMarkerText(
   let intendedSinglePt = 0;
   for (const span of shape.spans) {
     const { resourceMetric, lineMetric } = selectedFontLineMetric(
-      selectResourceMetric(metrics, span.lineBoxFont ?? span.font, span.text), true, 'word',
+      selectResourceMetric(metrics, span.font, span.text), true, 'word',
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes
     // only for markers adds device-pixel rounding to otherwise precise lines,
     // including same-face/same-size numbered headings near a keepNext boundary.
     const ownsSides = design?.designAscentRatio != null && design.designDescentRatio != null;
-    const spanBox = span.lineBox ?? span;
     ascentPt = Math.max(ascentPt, ownsSides
-      ? design.designAscentRatio! * input.fontSizePt * scale : spanBox.ascentPt);
+      ? design.designAscentRatio! * input.fontSizePt * scale : span.ascentPt);
     descentPt = Math.max(descentPt, ownsSides
-      ? design.designDescentRatio! * input.fontSizePt * scale : spanBox.descentPt);
+      ? design.designDescentRatio! * input.fontSizePt * scale : span.descentPt);
     const ratio = span.script === 'eastAsia'
       ? lineMetric?.eastAsianLineHeightRatio ?? lineMetric?.lineHeightRatio
       : lineMetric?.lineHeightRatio;

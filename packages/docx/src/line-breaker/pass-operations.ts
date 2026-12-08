@@ -15,7 +15,7 @@ import {
   type PreparedFloatWrap,
 } from '../float-layout.js';
 import { LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch } from '../layout/float-wrap.js';
-import { calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, sliceTextShapeRequest, textShapeLineBox } from '../layout/text.js';
+import { calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, sliceTextShapeRequest } from '../layout/text.js';
 import {
   wordSnapToCharsEastAsianCellCount,
   wordIdeographicSpaceLineEndAllowanceCount,
@@ -2607,13 +2607,12 @@ export function performTextSegmentBox(
       buildFont(s.bold, s.italic, probeEmPx, s.fontFamily, fontFamilyClasses, s.fontRoute),
       s.metricProbeText,
     );
-    const probeBox = probe ? textShapeLineBox(probe) : undefined;
     metricMeasurement = {
       width: measured.width,
-      actualBoundingBoxAscent: probeBox ? probeBox.ascentPt : fallback!.actualBoundingBoxAscent,
-      actualBoundingBoxDescent: probeBox ? probeBox.descentPt : fallback!.actualBoundingBoxDescent,
-      fontBoundingBoxAscent: probeBox ? probeBox.ascentPt : fallback!.fontBoundingBoxAscent,
-      fontBoundingBoxDescent: probeBox ? probeBox.descentPt : fallback!.fontBoundingBoxDescent,
+      actualBoundingBoxAscent: probe ? probe.ascentPt : fallback!.actualBoundingBoxAscent,
+      actualBoundingBoxDescent: probe ? probe.descentPt : fallback!.actualBoundingBoxDescent,
+      fontBoundingBoxAscent: probe ? probe.ascentPt : fallback!.fontBoundingBoxAscent,
+      fontBoundingBoxDescent: probe ? probe.descentPt : fallback!.fontBoundingBoxDescent,
     } as TextMetrics;
     metricEmPx = probeEmPx;
   } else if (s.smallCaps && !s.vertAlign && metricEmPx !== fullPx) {
@@ -2624,13 +2623,15 @@ export function performTextSegmentBox(
         measure: true,
         clusterGeometry: false,
       });
-      const lineBox = textShapeLineBox(shaped);
+      // As for the segment's own measurement (LayoutTextSeg.lineFontBox).
+      const ascent = s.lineFontBox ? s.lineFontBox.ascentRatio * fullPx : shaped.ascentPt;
+      const descent = s.lineFontBox ? s.lineFontBox.descentRatio * fullPx : shaped.descentPt;
       metricMeasurement = {
         width: shaped.advancePt,
-        actualBoundingBoxAscent: lineBox.ascentPt,
-        actualBoundingBoxDescent: lineBox.descentPt,
-        fontBoundingBoxAscent: lineBox.ascentPt,
-        fontBoundingBoxDescent: lineBox.descentPt,
+        actualBoundingBoxAscent: ascent,
+        actualBoundingBoxDescent: descent,
+        fontBoundingBoxAscent: ascent,
+        fontBoundingBoxDescent: descent,
       } as TextMetrics;
     } else {
       metricMeasurement = measurement.measureWithFont(

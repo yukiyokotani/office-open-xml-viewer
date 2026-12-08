@@ -276,6 +276,11 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
+  /** The font box (per em) of the face that paints the segment, where it is
+   * not the paint route's first available face (text.ts lineBoxFont): the
+   * box its admitted measured line records. The segment's measured line
+   * sides come from it; a slice of the segment keeps it. */
+  lineFontBox?: Readonly<{ ascentRatio: number; descentRatio: number }>;
   /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
    * minimum uses half this scalar; it is never a natural advance. */
   latinSpaceAverageWidthRatio?: number;

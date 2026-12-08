@@ -247,10 +247,9 @@ describe('line box of the face that paints a span in a mixed-script sequence (#2
       // tate-chu-yoko compression) reads.
       expect([shape.spans[0]!.ascentPt, shape.spans[0]!.descentPt]).toEqual([9.5, 4.5]);
       expect([shape.ascentPt, shape.descentPt]).toEqual([9.5, 4.5]);
-      // The box a line reserves is the admitted line of the face that draws
+      // The line box comes from the admitted line of the face that draws
       // the clusters, whatever this realm's Canvas measures for its list.
-      expect(shape.spans[0]!.lineBox).toEqual({ ascentPt: 11, descentPt: 6 });
-      expect(shape.lineBox).toEqual({ ascentPt: 11, descentPt: 6 });
+      expect(shape.spans[0]!.lineBoxFont?.routeLineMetric?.nativeRoutePrimaryFamily).toBe(JSON.stringify(ARABIC_FACE));
     }
   });
 
@@ -282,7 +281,7 @@ describe('line box of the face that paints a span in a mixed-script sequence (#2
     expect(spans.map((realm) => realm.map((span) => [span.text, span.fontRoute.lang]))).toEqual([
       [[text, undefined]], [['אב', 'he-il'], ['مرحبا', 'ar-sa']],
     ]);
-    for (const realm of spans) for (const span of realm) expect(span.lineBoxFont ?? span.lineBox).toBeUndefined();
+    for (const realm of spans) for (const span of realm) expect(span.lineBoxFont).toBeUndefined();
   });
 
   it('keeps the box where the list without the promotion draws its generic keyword first', () => {

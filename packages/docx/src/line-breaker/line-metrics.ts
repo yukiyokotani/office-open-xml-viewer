@@ -3,7 +3,7 @@ import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
 import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
-import { textShapeLineBox, type ParagraphLayoutSource, type TextLayoutService } from '../layout/text.js';
+import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
 import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordGridAtLeastLineHeightPx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
@@ -439,13 +439,12 @@ export function paragraphMarkLineMetrics(
         selectedFont.weight, selectedFont.style, markProbe,
       );
     }
-    const markBox = textShapeLineBox(shaped);
     const markMeasured = {
         width: shaped.advancePt,
-        actualBoundingBoxAscent: markBox.ascentPt,
-        actualBoundingBoxDescent: markBox.descentPt,
-        fontBoundingBoxAscent: markBox.ascentPt,
-        fontBoundingBoxDescent: markBox.descentPt,
+        actualBoundingBoxAscent: shaped.ascentPt,
+        actualBoundingBoxDescent: shaped.descentPt,
+        fontBoundingBoxAscent: shaped.ascentPt,
+        fontBoundingBoxDescent: shaped.descentPt,
       } as TextMetrics;
     ({ ascent: asc, descent: desc } = measuredLineMetrics(markMeasured, fs * scale));
   } else if (ctx) {
