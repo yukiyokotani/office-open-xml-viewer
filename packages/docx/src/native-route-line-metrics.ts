@@ -9,7 +9,7 @@ import {
 import { nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { docxRenderedTextUsages, type DocxRenderedTextUsage } from './document-content.js';
-import { nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
+import { nativeRouteMetricKey, nativeRouteTailLists, type NativeRouteLineMetric } from './layout/font-service.js';
 import type { TextLayoutService } from './layout/text.js';
 import type { DocxDocumentModel } from './types.js';
 
@@ -119,6 +119,14 @@ export function docxNativeRouteRequests(
     if (resolved.source !== 'native') return;
     const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
     requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
+    // A list that promotes complex-script faces: the rest of it each later
+    // family before the generic heads, from which a span's line box reads
+    // which of those faces the host has (text.ts lineBoxFaces).
+    if ((scriptMaskOf(probe) & (HAN_BIT - 1)) === 0) return;
+    for (const { list } of nativeRouteTailLists(entry.familyList)) {
+      requests.set(nativeRouteMetricKey(list, entry.weight, entry.style),
+        { familyList: list, weight: entry.weight, style: entry.style });
+    }
   };
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,

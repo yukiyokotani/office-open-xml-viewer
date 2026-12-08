@@ -9,21 +9,20 @@ import {
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
-  familyClusterOwnership,
   localFontMetricClusterOwnership,
   normalizeFontMetricFamily,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
   type CjkLang,
-  type FamilyOwnershipCache,
   type FontSubstituteScript,
   type ResolvedFontMetric,
 } from '@silurus/ooxml-core';
-import type {
-  FontResolution,
-  FontResolver,
-  FontStyle,
+import {
+  nativeRouteTailLists,
+  type FontResolution,
+  type FontResolver,
+  type FontStyle,
 } from './font-service.js';
 import {
   canvasFontRouteWithLanguage, verticalBracketFormSubstitute, verticalFormSubstitute, type CanvasFontRoute,
@@ -1668,9 +1667,6 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       style: request.style,
     });
   };
-  /** Ownership probes of the later faces of a demoted script (lineBoxFaces),
-   * scoped to this service and so to its font snapshot. */
-  const familyOwnership: FamilyOwnershipCache = new Map();
   /** The entries of a family list up to and including `primary` (the CSS
    * text of its first available family), or undefined if it holds none. */
   const familyHead = (list: string, primary: string | undefined): string[] | undefined => {
@@ -1761,6 +1757,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       let next: FontResolution | undefined;
       let demoted: FallbackScript | undefined;
       let nextEntries: readonly FamilyEntry[] | undefined;
+      const aheadOfGeneric = (entries: readonly FamilyEntry[]) => {
+        const generic = entries.findIndex((entry) => entry.generic);
+        return entries.slice(0, generic < 0 ? entries.length : generic).map((entry) => entry.text);
+      };
       for (const script of lacking) {
         const resolved = resolve(basis.request, basis.han, scripts.filter((candidate) => candidate !== script));
         const entries = parseFamilyList(resolved.route.familyList) ?? undefined;
@@ -1775,21 +1775,25 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       // The demotion also moves the later faces of that script behind the
       // generic family. They come before it in paint order, so they must
       // draw none of the clusters still to place; otherwise the faces that
-      // paint them are not those of the demoted route.
-      const currentEntries = parseFamilyList(route.familyList) ?? [];
-      const ahead = (entries: readonly FamilyEntry[]) => {
-        const generic = entries.findIndex((entry) => entry.generic);
-        return entries.slice(0, generic < 0 ? entries.length : generic).map((entry) => entry.text);
-      };
-      const stillAhead = new Set(nextEntries ? ahead(nextEntries) : []);
-      const skipped = ahead(currentEntries).slice(head.length).filter((entry) => !stillAhead.has(entry));
-      const drawsRest = skipped.some((family) => {
-        const judgeFamily = (part: string) => familyClusterOwnership(family, primary.weight ?? 400,
-          primary.style === 'italic' ? 'italic' : 'normal', part, familyOwnership);
-        const owned = judgeFamily(rest.join(''));
+      // paint them are not those of the demoted route. What the host has of
+      // them is read from the admitted measured lines of the lists they head
+      // (nativeRouteTailLists), which every layout realm shares: a list whose
+      // verified first available face is a later family shows that this one
+      // is absent; one this family heads judges its clusters. A list without
+      // an admitted line settles nothing, and the box stays.
+      const stillAhead = new Set(nextEntries ? aheadOfGeneric(nextEntries) : []);
+      const weight = primary.weight ?? 400;
+      const style = primary.style === 'italic' ? 'italic' as const : 'normal' as const;
+      const drawsRest = nativeRouteTailLists(route.familyList).slice(head.length - 1).some(({ family, list }) => {
+        if (stillAhead.has(family)) return false;
+        const tail = input.fonts.nativeRouteLineMetric?.(list, weight, style);
+        if (!tail?.requiresGlyphCoverage) return true;
+        if (tail.nativeRoutePrimaryFamily !== family) return false;
+        const judgeTail = (part: string) => localFontMetricClusterOwnership(tail as ResolvedFontMetric, part, route);
+        const owned = judgeTail(rest.join(''));
         if (!owned) return true;
         const byCluster = new Map(owned.map((entry) => [entry.cluster, entry.owned]));
-        return rest.some((cluster) => participation(judgeFamily, cluster, byCluster.get(cluster)) !== 'none');
+        return rest.some((cluster) => participation(judgeTail, cluster, byCluster.get(cluster)) !== 'none');
       });
       if (drawsRest) break;
       if (judged.some((state) => state !== 'none')) kept.push(current);

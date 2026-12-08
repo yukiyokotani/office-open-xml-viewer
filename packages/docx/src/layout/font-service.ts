@@ -64,9 +64,28 @@ export type NativeRouteLineMetric = Readonly<Pick<ResolvedFontMetric,
   | 'nativeRoutePrimaryFamily' | 'lineHeightRatio' | 'designAscentRatio' | 'designDescentRatio'
   | 'lineGapRatio' | 'normalAscentRatio' | 'normalDescentRatio' | 'normalLineGapRatio'>>;
 
+/** The lists of a native route that start at each of its named families
+ * after the first and before its generic keyword, in order: the rest of the
+ * route each such family heads. Layout reads their measured lines to learn
+ * which of those faces the host has (text.ts lineBoxFaces), so the
+ * enumeration requests every one (native-route-line-metrics.ts). */
+export function nativeRouteTailLists(familyList: string): { readonly family: string; readonly list: string }[] {
+  const entries = parseFamilyList(familyList) ?? [];
+  const generic = entries.findIndex((entry) => entry.generic);
+  const end = generic < 0 ? entries.length : generic;
+  const tails: { family: string; list: string }[] = [];
+  for (let index = 1; index < end; index += 1) {
+    tails.push({ family: entries[index]!.text, list: entries.slice(index).map((entry) => entry.text).join(', ') });
+  }
+  return tails;
+}
+
 export interface FontResolver {
   readonly fingerprint: string;
   resolve(request: Readonly<FontRequest>): FontResolution;
+  /** The admitted measured line of a native family list (as
+   * {@link FontResolution.routeLineMetric}), if any. */
+  nativeRouteLineMetric?(familyList: string, weight: number, style: FontStyle): NativeRouteLineMetric | undefined;
   /** Registry scope used only to delimit the shared run-context proof rule.
    * It does not authorize changing a scalar's slot or selected face. */
   configuredSubstituteScript?(requestedFamily: string | null | undefined): FontSubstituteScript | undefined;
@@ -406,6 +425,9 @@ export function createFontResolver(
       // substitute is insufficient when an authored resource outranks it.
       const face = selectedFace(family, normalizedWeight(weight), style ?? 'normal', script);
       return face?.source === 'substitute' && face.script === script ? script : undefined;
+    },
+    nativeRouteLineMetric(familyList: string, weight: number, style: FontStyle): NativeRouteLineMetric | undefined {
+      return ownValue(nativeRouteMetrics, nativeRouteMetricKey(familyList, normalizedWeight(weight), style));
     },
     resolve(request: Readonly<FontRequest>): FontResolution {
       const key = JSON.stringify([

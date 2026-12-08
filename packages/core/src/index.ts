@@ -874,10 +874,8 @@ export {
 } from './fonts/resource-metrics';
 export {
   measureFontFaceNormalLines,
-  familyClusterOwnership,
   localFontMetricClusterOwnership,
   localFontMetricCoversText,
-  type FamilyOwnershipCache,
   type FontFaceNormalLineRequest,
   type LocalFontNormalLine,
 } from './fonts/local-line-metrics';

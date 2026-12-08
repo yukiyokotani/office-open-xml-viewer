@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createNamedFamilyOracle } from './native-route-line-metrics.js';
-import { familyClusterOwnership, localFontMetricClusterOwnership, localFontMetricCoversText } from './local-line-metrics.js';
+import { localFontMetricClusterOwnership, localFontMetricCoversText } from './local-line-metrics.js';
 import type { ResolvedFontMetric } from './resource-metrics.js';
 import type { CanvasFontRoute } from './canvas-route.js';
 import { PROBE_EM, SENTINELS, SENTINEL_UPM } from './route-sentinels.js';
@@ -238,10 +238,6 @@ describe('named-family oracle (Canvas lang admission)', () => {
       const route = { familyList: '"Covering", serif' } as CanvasFontRoute;
       expect(localFontMetricClusterOwnership(metric, 'aж\u{1F600}', route)).toEqual([
         { cluster: 'a', owned: true }, { cluster: 'ж', owned: false }, { cluster: '\u{1F600}', owned: undefined },
-      ]);
-      // The same judgement for a family of a list that has no measured line.
-      expect(familyClusterOwnership('"Covering"', 400, 'normal', 'aж', new Map())).toEqual([
-        { cluster: 'a', owned: true }, { cluster: 'ж', owned: false },
       ]);
       // Not a measured route line, or no route: nothing to judge.
       expect(localFontMetricClusterOwnership({ family: 'Covering' } as ResolvedFontMetric, 'a', route)).toBeUndefined();

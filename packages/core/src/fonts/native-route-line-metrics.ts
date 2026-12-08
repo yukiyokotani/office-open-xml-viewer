@@ -404,6 +404,8 @@ export function nativeRouteClusterEvidence(
   if (!routed) return 'unsettled';
   const measured = measurePair(fonts, cluster);
   if (!measured) return undefined;
+  // A reading that is not a number is no evidence either way.
+  if (!measured.every((geometry) => geometry.every(Number.isFinite))) return 'unsettled';
   if (!sameGeometry(measured[0]!, measured[1]!)) return 'fallback';
   // Equal geometry proves no sentinel glyph only while the cluster's own ink
   // could not mask one: an ink box at least as tall as sentinel A's bar

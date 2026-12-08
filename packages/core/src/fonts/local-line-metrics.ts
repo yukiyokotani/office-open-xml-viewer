@@ -259,31 +259,6 @@ export function localFontMetricClusterOwnership(
   return prepared && clusterOwnership(prepared, text);
 }
 
-/** Per-family probes of {@link familyClusterOwnership}, owned by the caller
- * so that their results live no longer than the font snapshot they judged. */
-export type FamilyOwnershipCache = Map<string, object>;
-
-/** {@link localFontMetricClusterOwnership} for one family of a route's list
- * (its CSS text) that has no measured line: whether that family draws each
- * cluster, an absent family drawing none. Probes are retained in `cache`
- * per family and tuple (bounded); the caller scopes `cache` to one font
- * snapshot. */
-export function familyClusterOwnership(
-  familyText: string, weight: number, style: 'normal' | 'italic', text: string,
-  cache: FamilyOwnershipCache,
-): { readonly cluster: string; readonly owned: boolean | undefined }[] | undefined {
-  const key = `${weight}\0${style}\0${familyText}`;
-  let prepared = cache.get(key) as CoverageRoute | undefined;
-  if (!prepared) {
-    if (!nativeRouteSentinelsWork()) return undefined;
-    prepared = coverageRouteOf(nativeRouteOwnershipFonts(familyText, weight, style));
-    // Resource-governance bound, unrelated to layout or coverage decisions.
-    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
-    cache.set(key, prepared);
-  }
-  return clusterOwnership(prepared, text);
-}
-
 function clusterOwnership(
   prepared: CoverageRoute, text: string,
 ): { cluster: string; owned: boolean | undefined }[] | undefined {

@@ -25,7 +25,9 @@ const NEUTRAL = /^[\s\p{Script=Common}]$/u;
  * Arabic: `naskhNeutrals`). */
 const host = { neutrals: NEUTRAL as RegExp | null, naskhNeutrals: NEUTRAL as RegExp | null, naskh: false,
   /** Further scalars Noto Sans Hebrew draws. */
-  hebrewExtra: null as RegExp | null };
+  hebrewExtra: null as RegExp | null,
+  /** Family lists without an admitted measured line. */
+  declined: null as RegExp | null };
 const ownedBy = (family: string | undefined, cluster: string): boolean => {
   if (family === PRESENT_AUTHORED) return true;
   // An absent face draws nothing.
@@ -107,6 +109,8 @@ function measuredRoutes(model: DocxDocumentModel) {
   for (const request of nativeRouteLineRequests(model, model)) {
     const primary = primaryOf(request.familyList);
     if (!primary || primary === 'sans-serif') continue;
+    // A list this realm did not admit (its measurement declined).
+    if (host.declined?.test(request.familyList)) continue;
     const face = FACES[primary]!;
     metrics[nativeRouteMetricKey(request.familyList, request.weight, request.style)] = Object.freeze({
       family: primary, requestedFamily: primary, weight: request.weight, style: request.style,
@@ -241,11 +245,19 @@ describe('line box of the faces that paint a span in a mixed-script sequence (#2
       host.naskh = false;
       host.neutrals = NEUTRAL;
       host.naskhNeutrals = NEUTRAL;
+      host.declined = null;
     });
     it('sizes a Latin-only line by the face that paints it', () => {
       const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
       expect(lineOf(result, LATIN_ONLY)).toEqual([GENERIC]);
       expect(lineOf(result, /^[\p{Script=Arabic} ]+$/u)).toEqual([NASKH]);
+    });
+    it('keeps the box when what the host has of the second face is not admitted', () => {
+      // No admitted line for the list Noto Sans Arabic heads: whether it
+      // draws the Latin text is unsettled in every realm.
+      host.declined = /^"Noto Sans Arabic"/;
+      const result = lines([run(fill(LATIN) + fill('مرحبا ') + fill(LATIN))]);
+      expect(lineOf(result, LATIN_ONLY)).toEqual([NASKH]);
     });
     it('keeps the box when the second face draws what the first does not', () => {
       const runs = [run(fill('مرحبا ') + fill('1234, ') + fill('مرحبا '))];
