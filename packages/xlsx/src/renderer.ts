@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -5758,7 +5758,9 @@ export function drawShapeText(
       firstLineIndent,
       measureText(text, style) {
         ctx.font = style.font;
-        return ctx.measureText(text).width;
+        // An eaVert line advances by what its painter draws (sideways runs
+        // whole, every upright cell on its own).
+        return eaVertUpright ? eaVertRunAdvance(ctx, text) : ctx.measureText(text).width;
       },
       sameStyle: (left, right) => left.kind === right.kind
         && left.font === right.font && left.color === right.color
@@ -5963,7 +5965,7 @@ export function drawShapeText(
   // One text segment at an alphabetic baseline; in an eaVert frame each glyph
   // takes its UAX #50 orientation over the same advance.
   const paintText = (seg: Extract<Seg, { kind: 'text' }>, penX: number, baseline: number): void => {
-    if (eaVertUpright) drawEaVertRun(ctx, seg.text, penX, baseline, fontPx(seg.font), 0);
+    if (eaVertUpright) drawEaVertRun(ctx, seg.text, penX, baseline, fontPx(seg.font), 0, 'fill', true);
     else ctx.fillText(seg.text, penX, baseline);
   };
 

@@ -779,7 +779,7 @@ export {
 } from './text/vertical-vert-feature';
 export type { VerticalGlyphCellMetrics } from './text/vertical-vert-feature';
 export { inkCenterAboveMiddlePx } from './text/vertical-glyph-metrics';
-export { drawEaVertRun, drawEaVertRunWithCapability } from './text/ea-vert-run';
+export { drawEaVertRun, drawEaVertRunWithCapability, eaVertRunAdvance } from './text/ea-vert-run';
 // Shared Excel serial-date → UTC `Date` conversion (ECMA-376 §18.17.4.1),
 // with the 1900 Lotus leap-year-bug compat and 1900/1904 date-system select.
 // Used by the xlsx cell formatter and the core chart date formatter.

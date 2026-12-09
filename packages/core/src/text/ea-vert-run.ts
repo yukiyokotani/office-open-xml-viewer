@@ -64,7 +64,9 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  * advance keeps measure==draw at the segment boundary. Contextual shaping of a
  * consecutive SIDEWAYS (Latin) run — kerning / ligatures — is therefore not
  * preserved; an accepted tradeoff for vertical East-Asian text, where Latin runs
- * are short and their advances are context-free enough at these sizes.
+ * are short and their advances are context-free enough at these sizes. A caller
+ * whose layout measures with {@link eaVertRunAdvance} passes `sidewaysRuns` and
+ * keeps that shaping.
  *
  * @param ctx              2D context, already in the rotated eaVert frame.
  *                         `ctx.font`/`ctx.fillStyle`/`ctx.strokeStyle` are the
@@ -77,6 +79,11 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  * @param letterSpacingPx  Per-glyph extra advance (rPr @spc pitch); 0 for the
  *                         common path.
  * @param paint            `'fill'` or `'stroke'` (run outline, rPr > a:ln).
+ * @param vertCapability   Whether a long mark's `vert` glyph is reachable.
+ * @param sidewaysRuns     Paint each maximal run of sideways (vo=R) code points
+ *                         in one call, so it keeps its kerning and ligatures;
+ *                         the caller then measures the layout with
+ *                         {@link eaVertRunAdvance}. Needs letterSpacingPx 0.
  */
 export function drawEaVertRunWithCapability(
   ctx: Ctx2D,
@@ -87,6 +94,7 @@ export function drawEaVertRunWithCapability(
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
   vertCapability: VertCapability = NO_VERT_CAPABILITY,
+  sidewaysRuns = false,
 ): void {
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
@@ -98,9 +106,22 @@ export function drawEaVertRunWithCapability(
   const emBoxCenterPx = emBoxCenterAboveBaseline(ctx, text, fontPx);
   const crossCenterY = baseline - emBoxCenterPx;
   let ax = 0; // cumulative advance from the run's left (logical +x)
-  for (const ch of text) {
+  const chars = [...text];
+  for (let index = 0; index < chars.length; index++) {
+    const ch = chars[index];
     const cp = ch.codePointAt(0) ?? 0;
     const vo = verticalOrientation(cp);
+    if (sidewaysRuns && letterSpacingPx === 0 && vo === 'R') {
+      // A sideways run keeps its shaping: one draw, one measured advance.
+      const end = sidewaysRunEnd(chars, index);
+      const run = chars.slice(index, end).join('');
+      ctx.textAlign = prevAlign;
+      ctx.textBaseline = 'alphabetic';
+      draw(run, x + ax, baseline);
+      ax += ctx.measureText(run).width;
+      index = end - 1;
+      continue;
+    }
     // Advance/width uses the ORIGINAL code point (measure == draw; the text model,
     // selection and find keep the original character — substitution is glyph-only).
     const adv = ctx.measureText(ch).width + letterSpacingPx;
@@ -185,6 +206,7 @@ export function drawEaVertRun(
   fontPx: number,
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
+  sidewaysRuns = false,
 ): void {
   drawEaVertRunWithCapability(
     ctx,
@@ -195,5 +217,31 @@ export function drawEaVertRun(
     letterSpacingPx,
     paint,
     (cp) => verticalVertGlyphReachable(ctx, cp),
+    sidewaysRuns,
   );
+}
+
+/** End (exclusive) of the maximal sideways (vo=R) run starting at `start`. */
+function sidewaysRunEnd(chars: readonly string[], start: number): number {
+  let end = start + 1;
+  while (end < chars.length && verticalOrientation(chars[end].codePointAt(0) ?? 0) === 'R') end++;
+  return end;
+}
+
+/**
+ * The advance {@link drawEaVertRun} paints `text` over with `sidewaysRuns`
+ * (letter spacing 0): each maximal sideways run measured whole, every other
+ * code point on its own. A layout that measures eaVert text with this keeps
+ * measure == draw.
+ */
+export function eaVertRunAdvance(ctx: Ctx2D, text: string): number {
+  const chars = [...text];
+  let advance = 0;
+  for (let index = 0; index < chars.length;) {
+    const end = verticalOrientation(chars[index].codePointAt(0) ?? 0) === 'R'
+      ? sidewaysRunEnd(chars, index) : index + 1;
+    advance += ctx.measureText(chars.slice(index, end).join('')).width;
+    index = end;
+  }
+  return advance;
 }

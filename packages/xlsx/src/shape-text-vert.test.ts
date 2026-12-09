@@ -4,7 +4,7 @@ import type { ShapeText } from './types.js';
 
 /** A canvas that maps each fillText origin through the current transform. */
 function record() {
-  const calls: { text: string; x: number; y: number; angle: number }[] = [];
+  const calls: { text: string; x: number; y: number; angle: number; along: number; cross: number; baseline: string }[] = [];
   let m = [1, 0, 0, 1, 0, 0];
   const frames: number[][] = [];
   const mul = (n: number[]) => {
@@ -14,10 +14,23 @@ function record() {
   };
   const state = {
     font: '24px Arial',
-    measureText: (text: string) => ({ width: text.length * 10, fontBoundingBoxAscent: 18, fontBoundingBoxDescent: 4 }),
-    fillText: (text: string, x: number, y: number) => calls.push({
-      text, x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], angle: Math.atan2(m[1], m[0]),
-    }),
+    textBaseline: 'alphabetic',
+    // 10 px per code point, kerned -3 px for every "AV" pair; the 'middle'
+    // baseline sits 6 px below the alphabetic ascent of 14 px.
+    measureText(this: { textBaseline: string }, text: string) {
+      const kerns = (text.match(/AV/gu) ?? []).length;
+      return {
+        width: [...text].length * 10 - 3 * kerns,
+        fontBoundingBoxAscent: 18, fontBoundingBoxDescent: 4,
+        actualBoundingBoxAscent: this.textBaseline === 'middle' ? 8 : 14,
+      };
+    },
+    fillText(this: { textBaseline: string }, text: string, x: number, y: number) {
+      calls.push({
+        text, x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], angle: Math.atan2(m[1], m[0]),
+        along: x, cross: y, baseline: this.textBaseline,
+      });
+    },
     save() { frames.push([...m]); },
     restore() { m = frames.pop()!; },
     translate(x: number, y: number) { mul([1, 0, 0, 1, x, y]); },
@@ -25,9 +38,15 @@ function record() {
     scale(x: number, y: number) { mul([x, 0, 0, y, 0, 0]); },
     beginPath() {}, clip() {}, rect() {},
     canvas: { width: 800, height: 400 },
-    textAlign: 'left', textBaseline: 'alphabetic', fillStyle: '#000',
+    textAlign: 'left', fillStyle: '#000',
   };
-  const ctx = new Proxy(state, { get: (target, key) => target[key as keyof typeof target] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+  const ctx = new Proxy(state, {
+    get: (target, key) => {
+      const value = target[key as keyof typeof target];
+      return typeof value === 'function' ? value.bind(target) : value ?? (() => {});
+    },
+    set: (target, key, value) => { (target as Record<string | symbol, unknown>)[key] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D;
   return { ctx, calls };
 }
 
@@ -97,6 +116,33 @@ describe('DrawingML vertical shape text (vert, vert270, eaVert)', () => {
       expect(dx).toBeCloseTo(-30, 6);
       expect(dy).toBeCloseTo(20, 6);
     }
+  });
+
+  it('eaVert paints a sideways Latin run whole and lays the next run out at its shaped advance', () => {
+    const { ctx, calls } = record();
+    const text = body('eaVert');
+    text.paragraphs[0].runs = [
+      { type: 'text', text: 'AVAV', size: 18, bold: false, italic: false, fontFace: 'Arial' },
+      { type: 'text', text: '縦X', size: 18, bold: false, italic: false, fontFace: 'Arial', color: '#FF0000' },
+    ];
+    drawShapeText(ctx, text, 100, 300, 1);
+    expect(calls.map((c) => c.text)).toEqual(['AVAV', '縦', 'X']);
+    // The column runs down the page (physical y). AVAV kerns twice:
+    // 40 - 6 = 34 px; 縦 is centred in the next 10 px cell, X follows it.
+    const start = calls[0].y;
+    expect(calls[1].y - start).toBeCloseTo(39, 6);
+    expect(calls[2].y - start).toBeCloseTo(44, 6);
+  });
+
+  it('eaVert converts the middle-centred line box to an alphabetic baseline', () => {
+    const horz = record();
+    drawShapeText(horz.ctx, body('horz', 'AB'), 300, 100, 1);
+    const ea = record();
+    drawShapeText(ea.ctx, body('eaVert', 'AB'), 100, 300, 1);
+    expect(horz.calls[0].baseline).toBe('middle');
+    expect(ea.calls[0].baseline).toBe('alphabetic');
+    // alphabetic − middle ascent = 14 − 8 = 6 px below the middle line.
+    expect(ea.calls[0].cross - horz.calls[0].cross).toBeCloseTo(6, 6);
   });
 
   it('horz is unchanged', () => {
