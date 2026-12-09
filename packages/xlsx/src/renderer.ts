@@ -5702,6 +5702,18 @@ export function drawShapeText(
   // Natural (unspaced) height of each line, indexed like `lines`.
   const naturalHeights: number[] = [];
   let previousParagraph: { spaceAfter: import('./types.js').ShapeParagraph['spaceAfter']; lastNaturalHeight: number } | undefined;
+  // eaVert upright-cell advances for this body, keyed by font and cluster:
+  // the break phase probes many prefixes of the same text.
+  const eaVertCells = new Map<string, number>();
+  const eaVertCell = (cell: string): number => {
+    const key = `${ctx.font}\u0000${cell}`;
+    let width = eaVertCells.get(key);
+    if (width === undefined) {
+      width = ctx.measureText(cell).width;
+      eaVertCells.set(key, width);
+    }
+    return width;
+  };
   // The shared DrawingML break phase owns every soft opportunity. Excel keeps
   // the resource resolver, equation raster, line-box policy, and paint here.
   for (const p of txt.paragraphs) {
@@ -5760,7 +5772,7 @@ export function drawShapeText(
         ctx.font = style.font;
         // An eaVert line advances by what its painter draws (sideways runs
         // whole, every upright cell on its own).
-        return eaVertUpright ? eaVertRunAdvance(ctx, text) : ctx.measureText(text).width;
+        return eaVertUpright ? eaVertRunAdvance(ctx, text, eaVertCell) : ctx.measureText(text).width;
       },
       sameStyle: (left, right) => left.kind === right.kind
         && left.font === right.font && left.color === right.color

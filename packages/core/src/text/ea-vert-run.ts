@@ -250,16 +250,27 @@ function sidewaysRunEnd(units: readonly string[], start: number): number {
  * The advance {@link drawEaVertRun} paints `text` over when `shaped` (letter
  * spacing 0): each maximal sideways run measured whole, every other grapheme
  * cluster on its own. A layout that measures eaVert text with this keeps
- * measure == draw.
+ * measure == draw. `measureCell` measures one such cluster in the current font
+ * (default: `ctx.measureText`), so a line breaker probing many prefixes can
+ * cache it.
  */
-export function eaVertRunAdvance(ctx: Ctx2D, text: string): number {
+export function eaVertRunAdvance(
+  ctx: Ctx2D,
+  text: string,
+  measureCell: (cell: string) => number = (cell) => ctx.measureText(cell).width,
+): number {
   const units = graphemeUnits(text);
   let advance = 0;
   for (let index = 0; index < units.length;) {
-    const end = verticalOrientation(units[index].codePointAt(0) ?? 0) === 'R'
-      ? sidewaysRunEnd(units, index) : index + 1;
-    advance += ctx.measureText(units.slice(index, end).join('')).width;
-    index = end;
+    if (verticalOrientation(units[index].codePointAt(0) ?? 0) === 'R') {
+      const end = sidewaysRunEnd(units, index);
+      advance += ctx.measureText(units.slice(index, end).join('')).width;
+      index = end;
+    } else {
+      // An upright cell's advance is context-free: the caller may cache it.
+      advance += measureCell(units[index]);
+      index += 1;
+    }
   }
   return advance;
 }
