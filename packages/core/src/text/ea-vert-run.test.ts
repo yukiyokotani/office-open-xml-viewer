@@ -39,4 +39,13 @@ describe('eaVert sideways runs', () => {
     expect(draws).toEqual(['か\u3099', '葛\u{E0100}', 'A']);
     expect(eaVertRunAdvance(ctx, text)).toBe(20 + 20 + 10);
   });
+
+  it('stands a cluster with an enclosing mark upright', () => {
+    const { ctx, draws } = canvas();
+    drawEaVertRunWithCapability(ctx, '1\uFE0F\u20E3A', 0, 10, 10, 0, 'fill', () => false, true);
+    expect(draws).toEqual(['1\uFE0F\u20E3', 'A']);
+    const spans: string[] = [];
+    eaVertRunAdvance(ctx, 'AB縦1\uFE0F\u20E3CD', (span) => { spans.push(span); return 10; });
+    expect(spans).toEqual(['AB', '縦', '1\uFE0F\u20E3', 'CD']);
+  });
 });

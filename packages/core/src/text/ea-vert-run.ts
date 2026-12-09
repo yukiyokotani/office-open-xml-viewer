@@ -115,7 +115,7 @@ export function drawEaVertRunWithCapability(
   for (let index = 0; index < chars.length; index++) {
     const ch = chars[index];
     const cp = ch.codePointAt(0) ?? 0;
-    const vo = verticalOrientation(cp);
+    const vo = grouped ? clusterOrientation(ch) : verticalOrientation(cp);
     // Only a lone code point takes a substituted vertical form or `vert` glyph.
     const single = !grouped || ch.length === String.fromCodePoint(cp).length;
     if (grouped && vo === 'R') {
@@ -239,10 +239,18 @@ function graphemeUnits(text: string): string[] {
   return units;
 }
 
+/**
+ * A grapheme cluster's orientation (UAX #50 §3.2.1): its base's, except that a
+ * cluster with an enclosing mark (keycap, enclosing circle) stands upright.
+ */
+function clusterOrientation(unit: string): ReturnType<typeof verticalOrientation> {
+  return /\p{Me}/u.test(unit) ? 'U' : verticalOrientation(unit.codePointAt(0) ?? 0);
+}
+
 /** End (exclusive) of the maximal sideways (vo=R) run starting at `start`. */
 function sidewaysRunEnd(units: readonly string[], start: number): number {
   let end = start + 1;
-  while (end < units.length && verticalOrientation(units[end].codePointAt(0) ?? 0) === 'R') end++;
+  while (end < units.length && clusterOrientation(units[end]) === 'R') end++;
   return end;
 }
 
@@ -250,7 +258,7 @@ function sidewaysRunEnd(units: readonly string[], start: number): number {
  * The advance {@link drawEaVertRun} paints `text` over when `shaped` (letter
  * spacing 0): each maximal sideways run measured whole, every other grapheme
  * cluster on its own. A layout that measures eaVert text with this keeps
- * measure == draw. `measureCell` measures one such cluster in the current font
+ * measure == draw. `measureCell` measures one such span or cluster in the current font
  * (default: `ctx.measureText`), so a line breaker probing many prefixes can
  * cache it.
  */
@@ -262,15 +270,12 @@ export function eaVertRunAdvance(
   const units = graphemeUnits(text);
   let advance = 0;
   for (let index = 0; index < units.length;) {
-    if (verticalOrientation(units[index].codePointAt(0) ?? 0) === 'R') {
-      const end = sidewaysRunEnd(units, index);
-      advance += ctx.measureText(units.slice(index, end).join('')).width;
-      index = end;
-    } else {
-      // An upright cell's advance is context-free: the caller may cache it.
-      advance += measureCell(units[index]);
-      index += 1;
-    }
+    // A sideways span (shaped whole) and an upright cell are each bounded by
+    // a break in orientation, so their advances are context-free: the caller
+    // may cache them.
+    const end = clusterOrientation(units[index]) === 'R' ? sidewaysRunEnd(units, index) : index + 1;
+    advance += measureCell(units.slice(index, end).join(''));
+    index = end;
   }
   return advance;
 }

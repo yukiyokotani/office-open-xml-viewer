@@ -5702,7 +5702,7 @@ export function drawShapeText(
   // Natural (unspaced) height of each line, indexed like `lines`.
   const naturalHeights: number[] = [];
   let previousParagraph: { spaceAfter: import('./types.js').ShapeParagraph['spaceAfter']; lastNaturalHeight: number } | undefined;
-  // eaVert upright-cell advances for this body, keyed by font and cluster:
+  // eaVert span and cell advances for this body, keyed by font and text:
   // the break phase probes many prefixes of the same text.
   const eaVertCells = new Map<string, number>();
   const eaVertCell = (cell: string): number => {
