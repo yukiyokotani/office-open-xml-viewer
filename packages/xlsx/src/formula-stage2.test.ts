@@ -151,7 +151,9 @@ describe('criteria', () => {
     const ev2 = evalIn([n(1, 1, 0), n(2, 1, 5), n(1, 2, 4), n(2, 2, 6)]);
     expect(ev2('AVERAGEIF(A1:A2,C1,B1:B2)')).toEqual(value(4));
     const ev3 = evalIn([b(1, 1, true), n(2, 1, 5), n(1, 2, 4), n(2, 2, 6)]);
-    expect(ev3('AVERAGEIF(A1:A3,"<>5",B1:B3)')).toEqual(unsupported);
+    // A1 (TRUE) and A3 (blank) are ignored; only A2 is tested.
+    expect(ev3('AVERAGEIF(A1:A3,"<>5",B1:B3)')).toEqual({ kind: 'error' });
+    expect(evalIn([b(1, 1, true), n(2, 1, 6), n(1, 2, 100), n(2, 2, 20)])('AVERAGEIF(A1:A2,"<>5",B1:B2)')).toEqual(value(20));
     expect(ev3('AVERAGEIF(A1:A2,5,B1:B2)')).toEqual(value(6));
   });
 });
@@ -309,6 +311,15 @@ describe('render-wide work budget', () => {
     expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
     expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(unsupported);
     expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
+  });
+
+  it('validates an ordered text criterion once, not per cell', () => {
+    const c = { ...ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))), budget: createFormulaWorkBudget(1 << 23) };
+    const criterion = `<${'A'.repeat(254)}`;
+    const start = performance.now();
+    for (let i = 0; i < 50; i++) evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, c);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))))).toEqual(value(4000));
   });
 
   it('charges numeric criteria for scanning text cells', () => {

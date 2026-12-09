@@ -663,10 +663,15 @@ const ORDERABLE_TEXT = /^[A-Za-z0-9]*$/u;
  * order the documentation and code units agree on once case is folded, is
  * ordered; any other text is unsupported. */
 function textOrder(a: string, b: string): number {
-  if (!ORDERABLE_TEXT.test(a) || !ORDERABLE_TEXT.test(b)) throw new FormulaFailure('unsupported');
-  const x = asciiFold(a);
-  const y = asciiFold(b);
+  const x = orderKey(a);
+  const y = orderKey(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** The folded key text is ordered by, or unsupported outside [A-Za-z0-9]. */
+function orderKey(s: string): string {
+  if (!ORDERABLE_TEXT.test(s)) throw new FormulaFailure('unsupported');
+  return asciiFold(s);
 }
 
 function parseUnary(p: Parser): FormulaNode {
@@ -1460,6 +1465,7 @@ function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Crite
   const pattern = compilePattern(operand);
   const equal = op !== '<>';
   const logicalSpelling = isLogicalSpelling(operand);
+  const foldedOperand = asciiFold(operand);
   return (v) => {
     if (typeof v === 'string') return textOperandMatch(pattern, v, ctx) === equal;
     if (typeof v === 'boolean') {
@@ -1472,7 +1478,7 @@ function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Crite
     if (v instanceof FormulaErrorValue) {
       // An error code as written matches the error (previous result).
       if (operand === v.code) return equal;
-      if (asciiFold(operand) === asciiFold(v.code)) throw new FormulaFailure('unsupported');
+      if (foldedOperand === asciiFold(v.code)) throw new FormulaFailure('unsupported');
       return !equal;
     }
     // A number or a blank is never equal to non-numeric text.
@@ -1496,11 +1502,13 @@ function emptyOperandCriterion(op: string): Criterion {
  * documented. */
 function textOrderCriterion(op: string, operand: string, ctx: EvalCtx): Criterion {
   if (operand.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
+  // The operand is validated and folded once; each cell pays for its own text.
+  const folded = orderKey(operand);
   return (v) => {
     if (typeof v !== 'string') throw new FormulaFailure('unsupported');
     spend(ctx, v.length);
-    const order = textOrder(v, operand);
-    return compareNumbers(op, order, 0);
+    const key = orderKey(v);
+    return compareNumbers(op, key < folded ? -1 : key > folded ? 1 : 0, 0);
   };
 }
 
@@ -1559,13 +1567,9 @@ function ifsCriterion(criterion: Criterion): Criterion {
 }
 
 /** ECMA-376 §18.17.7.20: AVERAGEIF ignores logical and empty cells of its
- * cell range, which then must not select a cell to average. */
+ * cell range, so they never select a cell to average. */
 function averageIfCriterion(criterion: Criterion): Criterion {
-  return (v) => {
-    const result = criterion(v);
-    if (result && (v === null || typeof v === 'boolean')) throw new FormulaFailure('unsupported');
-    return result;
-  };
+  return (v) => v !== null && typeof v !== 'boolean' && criterion(v);
 }
 
 function countIf(source: EvalScalar[], criteria: EvalValue, ctx: EvalCtx): number {
