@@ -31,4 +31,12 @@ describe('eaVert sideways runs', () => {
     drawEaVertRunWithCapability(single.ctx, 'AV縦', 0, 10, 10, 0);
     expect(single.draws).toEqual(['A', 'V', '縦']);
   });
+
+  it('keeps a grapheme cluster in one draw and one advance when shaped', () => {
+    const { ctx, draws } = canvas();
+    const text = 'か\u3099葛\u{E0100}A';
+    drawEaVertRunWithCapability(ctx, text, 0, 10, 10, 0, 'fill', () => false, true);
+    expect(draws).toEqual(['か\u3099', '葛\u{E0100}', 'A']);
+    expect(eaVertRunAdvance(ctx, text)).toBe(20 + 20 + 10);
+  });
 });

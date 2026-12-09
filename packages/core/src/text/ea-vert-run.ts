@@ -46,6 +46,7 @@ import {
 import { verticalVertGlyphReachable, withVertFeature } from './vertical-vert-feature';
 import { emBoxCenterAboveBaseline } from './em-box-center';
 import { inkCenterAboveMiddlePx } from './vertical-glyph-metrics';
+import { graphemeClusterOffsets } from './sea-break';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type VertCapability = (cp: number) => boolean;
@@ -65,8 +66,8 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  * consecutive SIDEWAYS (Latin) run — kerning / ligatures — is therefore not
  * preserved; an accepted tradeoff for vertical East-Asian text, where Latin runs
  * are short and their advances are context-free enough at these sizes. A caller
- * whose layout measures with {@link eaVertRunAdvance} passes `sidewaysRuns` and
- * keeps that shaping.
+ * whose layout measures with {@link eaVertRunAdvance} passes `shaped` and
+ * keeps that shaping and its grapheme clusters.
  *
  * @param ctx              2D context, already in the rotated eaVert frame.
  *                         `ctx.font`/`ctx.fillStyle`/`ctx.strokeStyle` are the
@@ -80,10 +81,13 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  *                         common path.
  * @param paint            `'fill'` or `'stroke'` (run outline, rPr > a:ln).
  * @param vertCapability   Whether a long mark's `vert` glyph is reachable.
- * @param sidewaysRuns     Paint each maximal run of sideways (vo=R) code points
- *                         in one call, so it keeps its kerning and ligatures;
- *                         the caller then measures the layout with
- *                         {@link eaVertRunAdvance}. Needs letterSpacingPx 0.
+ * @param shaped           Paint by grapheme cluster (a base with its combining
+ *                         marks, variation selectors or ZWJ sequence stays one
+ *                         glyph, oriented by its first code point) and each
+ *                         maximal run of sideways (vo=R) clusters in one call, so
+ *                         it keeps its kerning and ligatures. The caller then
+ *                         measures the layout with {@link eaVertRunAdvance}.
+ *                         Needs letterSpacingPx 0.
  */
 export function drawEaVertRunWithCapability(
   ctx: Ctx2D,
@@ -94,7 +98,7 @@ export function drawEaVertRunWithCapability(
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
   vertCapability: VertCapability = NO_VERT_CAPABILITY,
-  sidewaysRuns = false,
+  shaped = false,
 ): void {
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
@@ -106,12 +110,15 @@ export function drawEaVertRunWithCapability(
   const emBoxCenterPx = emBoxCenterAboveBaseline(ctx, text, fontPx);
   const crossCenterY = baseline - emBoxCenterPx;
   let ax = 0; // cumulative advance from the run's left (logical +x)
-  const chars = [...text];
+  const grouped = shaped && letterSpacingPx === 0;
+  const chars = grouped ? graphemeUnits(text) : [...text];
   for (let index = 0; index < chars.length; index++) {
     const ch = chars[index];
     const cp = ch.codePointAt(0) ?? 0;
     const vo = verticalOrientation(cp);
-    if (sidewaysRuns && letterSpacingPx === 0 && vo === 'R') {
+    // Only a lone code point takes a substituted vertical form or `vert` glyph.
+    const single = !grouped || ch.length === String.fromCodePoint(cp).length;
+    if (grouped && vo === 'R') {
       // A sideways run keeps its shaping: one draw, one measured advance.
       const end = sidewaysRunEnd(chars, index);
       const run = chars.slice(index, end).join('');
@@ -132,10 +139,10 @@ export function drawEaVertRunWithCapability(
     // semicolon ；(FF1B), UPRIGHT (its FE14 form is upright dot-over-comma, not a
     // rotation). The colon/semicolon FE13/FE14 substitution was dropped in core —
     // those forms are absent from most render fonts (issue #969 follow-up).
-    const bracketCp = vo === 'Tr' ? verticalBracketFormSubstitute(cp) : null;
+    const bracketCp = single && vo === 'Tr' ? verticalBracketFormSubstitute(cp) : null;
     const uprightFallback = vo === 'Tr' && bracketCp === null && verticalTrUprightFallback(cp);
     const upright = vo === 'U' || vo === 'Tu' || bracketCp !== null || uprightFallback;
-    const vertGlyphSupported = verticalTrLongMark(cp) && vertCapability(cp);
+    const vertGlyphSupported = single && verticalTrLongMark(cp) && vertCapability(cp);
     if (vertGlyphSupported) {
       const cx = x + ax + adv / 2;
       ctx.save();
@@ -151,7 +158,7 @@ export function drawEaVertRunWithCapability(
       // stands upright. Corner-hanging Tu punctuation (、。， → U+FE10–FE12) and Tr
       // brackets (（）「」… → U+FE35–FE44) are drawn as their vertical form so the
       // font supplies the vertical shape; ！？ and small kana draw upright unchanged.
-      const puncCp = bracketCp !== null ? null : (vo === 'Tu' ? verticalFormSubstitute(cp) : null);
+      const puncCp = bracketCp !== null || !single ? null : (vo === 'Tu' ? verticalFormSubstitute(cp) : null);
       const drawCp = bracketCp !== null ? bracketCp : puncCp;
       const drawStr = drawCp !== null ? String.fromCodePoint(drawCp) : ch;
       const cx = x + ax + adv / 2;
@@ -206,7 +213,7 @@ export function drawEaVertRun(
   fontPx: number,
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
-  sidewaysRuns = false,
+  shaped = false,
 ): void {
   drawEaVertRunWithCapability(
     ctx,
@@ -217,30 +224,41 @@ export function drawEaVertRun(
     letterSpacingPx,
     paint,
     (cp) => verticalVertGlyphReachable(ctx, cp),
-    sidewaysRuns,
+    shaped,
   );
 }
 
+/** The grapheme clusters of `text` (UAX #29). */
+function graphemeUnits(text: string): string[] {
+  const units: string[] = [];
+  let start = 0;
+  for (const end of [...graphemeClusterOffsets(text), text.length]) {
+    if (end > start) units.push(text.slice(start, end));
+    start = end;
+  }
+  return units;
+}
+
 /** End (exclusive) of the maximal sideways (vo=R) run starting at `start`. */
-function sidewaysRunEnd(chars: readonly string[], start: number): number {
+function sidewaysRunEnd(units: readonly string[], start: number): number {
   let end = start + 1;
-  while (end < chars.length && verticalOrientation(chars[end].codePointAt(0) ?? 0) === 'R') end++;
+  while (end < units.length && verticalOrientation(units[end].codePointAt(0) ?? 0) === 'R') end++;
   return end;
 }
 
 /**
- * The advance {@link drawEaVertRun} paints `text` over with `sidewaysRuns`
- * (letter spacing 0): each maximal sideways run measured whole, every other
- * code point on its own. A layout that measures eaVert text with this keeps
+ * The advance {@link drawEaVertRun} paints `text` over when `shaped` (letter
+ * spacing 0): each maximal sideways run measured whole, every other grapheme
+ * cluster on its own. A layout that measures eaVert text with this keeps
  * measure == draw.
  */
 export function eaVertRunAdvance(ctx: Ctx2D, text: string): number {
-  const chars = [...text];
+  const units = graphemeUnits(text);
   let advance = 0;
-  for (let index = 0; index < chars.length;) {
-    const end = verticalOrientation(chars[index].codePointAt(0) ?? 0) === 'R'
-      ? sidewaysRunEnd(chars, index) : index + 1;
-    advance += ctx.measureText(chars.slice(index, end).join('')).width;
+  for (let index = 0; index < units.length;) {
+    const end = verticalOrientation(units[index].codePointAt(0) ?? 0) === 'R'
+      ? sidewaysRunEnd(units, index) : index + 1;
+    advance += ctx.measureText(units.slice(index, end).join('')).width;
     index = end;
   }
   return advance;
