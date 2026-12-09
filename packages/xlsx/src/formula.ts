@@ -1288,6 +1288,9 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
     const idx = hay.indexOf(pattern, from);
     return idx < 0 ? formulaError('#VALUE!') : idx + 1;
   }
+  // Whether a fractional start past the end is #VALUE! or truncates into
+  // range is not established for wildcard matching.
+  if (from > hay.length) throw new FormulaFailure('unsupported');
   checkSingleWildcard(pattern, hay);
   // A leading `*` can absorb any prefix, so only the first start can match
   // first.
@@ -1378,10 +1381,15 @@ function compareNumbers(op: string, a: number, b: number): boolean {
  * is unsupported. */
 interface WildcardPattern { units: string; kinds: Uint8Array; single: boolean }
 
+const WILDCARD_SYNTAX = /[*?~]/u;
+
 function compilePattern(operand: string): WildcardPattern | string {
   const folded = foldText(operand);
+  // A literal operand needs no wildcard state.
+  if (!WILDCARD_SYNTAX.test(folded)) return folded;
   let units = '';
-  const kinds: number[] = [];
+  const kinds = new Uint8Array(folded.length);
+  let k = 0;
   let wild = false;
   let single = false;
   for (let i = 0; i < folded.length; i++) {
@@ -1389,17 +1397,17 @@ function compilePattern(operand: string): WildcardPattern | string {
     if (c === '~') {
       const next = folded[i + 1];
       if (next !== '*' && next !== '?' && next !== '~') throw new FormulaFailure('unsupported');
-      units += next; kinds.push(0); i++;
-    } else if (c === '*' && kinds[kinds.length - 1] === 2) {
+      units += next; kinds[k++] = 0; i++;
+    } else if (c === '*' && k > 0 && kinds[k - 1] === 2) {
       // Consecutive stars match what one star does.
     } else if (c === '*' || c === '?') {
-      units += ' '; kinds.push(c === '*' ? 2 : 1); wild = true;
+      units += ' '; kinds[k++] = c === '*' ? 2 : 1; wild = true;
       if (c === '?') single = true;
     } else {
-      units += c; kinds.push(0);
+      units += c; kinds[k++] = 0;
     }
   }
-  return wild ? { units, kinds: Uint8Array.from(kinds), single } : units;
+  return wild ? { units, kinds: kinds.subarray(0, k), single } : units;
 }
 
 const SURROGATE = /[\ud800-\udfff]/;
@@ -1478,7 +1486,10 @@ function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Crite
     if (v instanceof FormulaErrorValue) {
       // An error code as written matches the error (previous result).
       if (operand === v.code) return equal;
-      if (foldedOperand === asciiFold(v.code)) throw new FormulaFailure('unsupported');
+      // Compare lengths first: a cached error string can be long.
+      if (operand.length === v.code.length && foldedOperand === asciiFold(v.code)) {
+        throw new FormulaFailure('unsupported');
+      }
       return !equal;
     }
     // A number or a blank is never equal to non-numeric text.

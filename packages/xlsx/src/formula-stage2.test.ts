@@ -296,6 +296,10 @@ describe('SEARCH wildcards', () => {
     expect(evaluateFormula.withErrorCode(formula, ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
   });
 
+  it('does not match past the end of the text', () => {
+    expect(evaluateFormula('SEARCH("*?","a",3.1)', ctx())).toEqual(unsupported);
+  });
+
   it.each(['SEARCH("~a","abc")', 'SEARCH("i","İ")', 'SEARCH("?","😀")'])('%s is unsupported', (formula) => {
     expect(evaluateFormula(formula, ctx())).toEqual(unsupported);
   });
@@ -317,9 +321,16 @@ describe('render-wide work budget', () => {
     const c = { ...ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))), budget: createFormulaWorkBudget(1 << 23) };
     const criterion = `<${'A'.repeat(254)}`;
     const start = performance.now();
-    for (let i = 0; i < 50; i++) evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, c);
+    for (let i = 0; i < 50; i++) {
+      expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, c)).toEqual(value(4000));
+    }
     expect(performance.now() - start).toBeLessThan(2000);
     expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))))).toEqual(value(4000));
+  });
+
+  it('compares a long cached error string by length before folding', () => {
+    const code = '#' + 'X'.repeat(32_000);
+    expect(evalIn([e(1, 1, code)])('COUNTIF(A1,"#n/a")')).toEqual(value(0));
   });
 
   it('charges numeric criteria for scanning text cells', () => {
