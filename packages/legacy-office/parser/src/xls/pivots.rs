@@ -768,10 +768,14 @@ mod tests {
         for value in [2u16, 0x7ffd, 0] {
             page.extend(value.to_le_bytes());
         }
+        // One column field: the data starts a row below the header
+        // (rwFirstData = rwFirstHead + cDimCol, 2.4.313).
+        let mut view = sx_view([0, 1, 1, 0, 0, 0], 0);
+        view[10..12].copy_from_slice(&10u16.to_le_bytes());
         crate::rejection::take_best_effort();
         let tables = project_with(
             &[
-                (0x00b0, sx_view([0, 1, 1, 0, 0, 0], 0)),
+                (0x00b0, view),
                 (0x00b4, 1u16.to_le_bytes().to_vec()),
                 (0x00b6, page),
                 (0x0864, style_client(0x0036, "S")),
@@ -781,6 +785,7 @@ mod tests {
         .unwrap();
         assert_eq!(tables[0].column_fields, vec![1]);
         assert_eq!(tables[0].page_fields.len(), 1);
+        assert!(tables[0].style.as_ref().unwrap().show_column_headers);
         let elements = &tables[0].style.as_ref().unwrap().elements;
         let kinds: Vec<_> = elements
             .iter()

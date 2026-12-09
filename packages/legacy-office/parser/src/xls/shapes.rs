@@ -1262,7 +1262,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
 /// and padding. Its rgce is one Ptg of the kinds the structure allows, with
 /// its operands.
 fn linked_formula(txo: &[u8]) -> Result<(), String> {
-    let invalid = || unsupported("truncated BIFF TxO formula");
+    let invalid = || crate::rejection::corrupt("truncated BIFF TxO formula");
     let size = usize::from(u16_at(txo, 16)?);
     if size % 2 != 0 || txo.len() != 18 + size {
         return Err(invalid());
@@ -1282,14 +1282,14 @@ fn single_ptg(rgce: &[u8]) -> bool {
     let Some(&ptg) = rgce.first() else {
         return false;
     };
-    let operands = match ptg {
+    // Bit 7 of every Ptg's first byte is reserved and ignored (2.5.198.25).
+    let operands = match ptg & 0x7f {
         // PtgTbl (2.5.198.92): row and column.
         0x02 => 4,
         // PtgErr (2.5.198.57).
         0x1c => 1,
-        // The other kinds carry a data type class in bits 5-6 (not 0) and
-        // keep bit 7 clear (2.5.198.25).
-        ptg if ptg & 0x60 != 0 && ptg & 0x80 == 0 => match ptg & 0x1f {
+        // The other kinds carry a data type class in bits 5-6 (not 0).
+        ptg if ptg & 0x60 != 0 => match ptg & 0x1f {
             // PtgName, PtgRef, PtgRefErr (2.5.198.76, .84, .86).
             0x03 | 0x04 | 0x0a => 4,
             // PtgNameX, PtgRef3d, PtgRefErr3d (2.5.198.77, .85, .87).

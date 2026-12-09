@@ -436,10 +436,22 @@ fn shape_facts_without_a_projection_still_reject() {
             "{size} {bytes:?}"
         );
     }
-    // Without the optional unused bytes: cce, PtgRef B2, one padding byte.
-    let compact = with(8, &[5, 0, 0x24, 1, 0, 1, 0, 0]);
-    let shape = source(&compact, 1, &RECTANGLE);
-    assert!(project(&compact, &excel_defaults(), &shape, 0xa00).is_ok());
+    // Without the optional unused bytes (cce, PtgRef B2, one padding byte),
+    // and with the reserved bit 7 of the Ptg set.
+    for linked in [
+        with(8, &[5, 0, 0x24, 1, 0, 1, 0, 0]),
+        with(12, &[5, 0, 0, 0, 0, 0, 0xa4, 1, 0, 1, 0, 0]),
+    ] {
+        let shape = source(&linked, 1, &RECTANGLE);
+        let text = project(&linked, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("linked text");
+        assert!(matches!(
+            &text.paragraphs[0].runs[0],
+            xlsx_model::ShapeTextRun::Text { text, .. } if text == "2018"
+        ));
+    }
     formula[TXO].1[16] = 12;
     formula[TXO].1.extend(valid);
     crate::rejection::take_best_effort();
