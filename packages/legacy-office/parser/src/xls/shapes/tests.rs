@@ -407,9 +407,6 @@ fn shape_facts_without_a_projection_still_reject() {
     formula[TXO].1[16] = 5;
     assert!(text_error(&formula).contains("formula"));
     assert!(text_error(&workbook(0x0244, &compressed("2018"), 4, &[(0, 0)])).contains("justified"));
-    let mut rotated = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
-    rotated[TXO].1[2] = 3;
-    assert!(text_error(&rotated).contains("rotated XLS shape text"));
     assert!(text_error(&workbook(0x0224, &compressed("2018"), 4, &[(1, 0)])).contains("runs"));
     assert!(text_error(&workbook(0x0224, &compressed("20189"), 4, &[(0, 0)])).contains("longer"));
 }
@@ -1231,12 +1228,46 @@ fn text_flow_is_the_body_direction_excel_draws() {
         assert_eq!(vert(flow), expected, "txflTextFlow {flow}");
     }
     assert!(take_best_effort().is_empty());
-    // A TxO orientation that is not the flow's is not projected.
-    for (flow, rot) in [(0, 2), (2, 3), (3, 0), (5, 3)] {
-        assert!(project_flow(flow, rot)
-            .unwrap_err()
-            .contains("rotated XLS shape text"));
+    // The drawing-layer flow wins over a disagreeing TxO orientation.
+    for (flow, rot, expected) in [
+        (0, 2, "horz"),
+        (2, 3, "vert270"),
+        (3, 0, "vert"),
+        (5, 3, "eaVert"),
+    ] {
+        let text = project_flow(flow, rot)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("shape text");
+        assert_eq!(text.vert, expected, "txflTextFlow {flow} with rot {rot}");
+        assert_eq!(
+            take_best_effort(),
+            [(
+                BestEffort::IgnoredValue,
+                "XLS TxO orientation disagreeing with the text flow"
+            )]
+        );
     }
+    // Without a flow, rot alone gives the direction (MS-XLS 2.4.329).
+    let project_rot = |rot: u8| {
+        let mut owned = owned.clone();
+        owned[TXO].1[2] = rot;
+        let shape = source(&owned, 1, &RECTANGLE);
+        project(&owned, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("shape text")
+            .vert
+    };
+    for (rot, expected) in [(0, "horz"), (1, "eaVert"), (2, "vert270"), (3, "vert")] {
+        assert_eq!(project_rot(rot), expected, "rot {rot}");
+    }
+    assert!(take_best_effort().is_empty());
+    assert_eq!(project_rot(4), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+    );
     // A value outside MSOTXFL takes the default, HorzN.
     assert_eq!(vert(6), "horz");
     assert_eq!(

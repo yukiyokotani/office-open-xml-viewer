@@ -645,7 +645,7 @@ impl Leaf {
         let mut margins = DEFAULT_MARGINS;
         let mut wrap = "square";
         let mut anchor_text = None;
-        let mut vert = "horz";
+        let mut vert = None;
         let mut direction = Direction::LeftToRight;
         let mut rotation = 0i32;
         let mut inscribed = false;
@@ -710,7 +710,7 @@ impl Leaf {
                 // (eaVert). Excel reads TtoBA as VertN and drops HorzA
                 // (MS-ODRAW 2.4.5 notes <109>, <112>).
                 0x0088 => {
-                    vert = match value {
+                    vert = Some(match value {
                         0 | 4 => "horz",
                         1 | 5 => "eaVert",
                         2 => "vert270",
@@ -718,7 +718,7 @@ impl Leaf {
                         _ => {
                             crate::rejection::spec_default("XLS text flow outside MSOTXFL", "horz")
                         }
-                    };
+                    });
                 }
                 // cdirFont (2.3.21.10): rotated glyphs are not projected.
                 0x0089 => {
@@ -1276,7 +1276,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
 
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
-    vert: &'static str,
+    vert: Option<&'static str>,
     margins: [u32; 4],
     wrap: &'a str,
     direction: Direction,
@@ -1316,19 +1316,30 @@ fn text(
             "XLS shape text linked to a formula is not projected",
         ));
     }
-    // rot (TxO 2.4.329) is the BIFF orientation Excel also writes for the
-    // text flow above, which decides: upward 2, downward 3, and stacked 1
-    // for East Asian vertical text (Excel's controls). Another orientation
-    // is not projected.
-    let echoed = match vert {
-        "vert270" => 2,
-        "vert" => 3,
-        "eaVert" => 1,
-        _ => 0,
+    // rot (TxO 2.4.329) is the BIFF orientation of the same text: no
+    // rotation 0, stacked or vertical 1, 90 degrees counter-clockwise 2,
+    // 90 degrees clockwise 3. Excel writes it beside txflTextFlow (upward 2
+    // with BtoT, downward 3 with TtoBN, 1 with VertN in Excel's controls), so
+    // it decides the body direction only where the drawing omits the flow.
+    // The drawing-layer flow wins over a disagreeing rot.
+    let from_rot = match rotation {
+        0 => "horz",
+        1 => "eaVert",
+        2 => "vert270",
+        3 => "vert",
+        _ => crate::rejection::spec_default("XLS TxO orientation outside rot", "horz"),
     };
-    if rotation != echoed {
-        return Err(unsupported("rotated XLS shape text is not projected"));
-    }
+    let vert = match vert {
+        Some(flow) => {
+            if rotation <= 3 && flow != from_rot {
+                crate::rejection::ignored_value(
+                    "XLS TxO orientation disagreeing with the text flow",
+                );
+            }
+            flow
+        }
+        None => from_rot,
+    };
     let align = match (grbit >> 1) & 7 {
         1 => "l",
         2 => "ctr",
