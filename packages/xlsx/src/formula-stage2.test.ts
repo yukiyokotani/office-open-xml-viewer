@@ -361,8 +361,11 @@ describe('render-wide work budget', () => {
     // A long text that could still be a number is not settled.
     expect(evalIn([t(1, 1, '1'.repeat(32_000) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
     expect(evalIn([t(1, 1, '1'.repeat(16_000) + 'x' + '1'.repeat(16_000))])('COUNTIF(A1,1)')).toEqual(unsupported);
-    expect(evalIn([t(1, 1, '1'.repeat(512))])('COUNTIF(A1,1)')).toEqual(unsupported);
-    expect(evalIn([t(1, 1, '1'.repeat(511) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
+    // Up to 64 characters are classified whole; beyond that, from 32 at each end.
+    expect(evalIn([t(1, 1, '1'.repeat(30) + 'x' + '1'.repeat(33))])('COUNTIF(A1,1)')).toEqual(value(0));
+    expect(evalIn([t(1, 1, '1'.repeat(32) + 'x' + '1'.repeat(32))])('COUNTIF(A1,1)')).toEqual(unsupported);
+    expect(evalIn([t(1, 1, '1'.repeat(65))])('COUNTIF(A1,1)')).toEqual(unsupported);
+    expect(evalIn([t(1, 1, '1'.repeat(64) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
   });
 
   it('never refunds the budget from SEARCH past the end of empty text', () => {
@@ -390,16 +393,31 @@ describe('render-wide work budget', () => {
     expect(spent(`ISERROR(SEARCH("${suffix}",A1))`, bs) - spent(`ISERROR(SEARCH("b*z${'b'.repeat(4)}c",A1))`, bs)).toBeGreaterThan(4 * bs.length);
   });
 
-  it('classifies a cached cell text once per sheet for numeric criteria', () => {
-    const cells = Array.from({ length: 4096 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i.toString(36).padStart(3, '0').slice(-1) + 'y'));
-    const c = ctx(cells);
+  it('charges a numeric criterion the same on every evaluation', () => {
+    const c = ctx(Array.from({ length: 128 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i + 'y')));
+    const spent = () => {
+      const budget = createFormulaWorkBudget(1 << 24);
+      expect(evaluateFormula('COUNTIF($A$1:$A$128,1)=0', { ...c, budget })).toEqual(value(true));
+      return (1 << 24) - budget.remaining;
+    };
+    const first = spent();
+    expect(spent()).toBe(first);
+    expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(63) + '2')]))).toEqual(unsupported);
+    expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(1000))]))).toEqual(unsupported);
+  });
+
+  it('stops a wildcard scan at the remaining budget', () => {
+    const budget = createFormulaWorkBudget(40_000);
     const start = performance.now();
-    for (let i = 0; i < 300; i++) expect(evaluateFormula('COUNTIF($A$1:$A$4096,1)=0', c)).toEqual(value(true));
-    expect(performance.now() - start).toBeLessThan(1500);
-    const numeric = ctx([t(1, 1, '1'.repeat(511) + '2')]);
-    for (let i = 0; i < 2; i++) expect(evaluateFormula('COUNTIF(A1,1)', numeric)).toEqual(unsupported);
-    const longNumeric = ctx([t(1, 1, '1'.repeat(1000))]);
-    for (let i = 0; i < 2; i++) expect(evaluateFormula('COUNTIF(A1,1)', longNumeric)).toEqual(unsupported);
+    expect(evaluateFormula(`SEARCH("${'b'.repeat(5)}c*",A1)`, { ...ctx([t(1, 1, 'b'.repeat(32_000))]), budget })).toEqual(unsupported);
+    expect(budget.remaining).toBeGreaterThanOrEqual(-1);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it('orders mixed-case cell text with the native fold', () => {
+    const cells = Array.from({ length: 4 }, (_, i) => t(i + 1, 1, i % 2 ? 'Ab' : 'aB'));
+    expect(evalIn(cells)('COUNTIF($A$1:$A$4,"<z")')).toEqual(value(4));
+    expect(evalIn(cells)('COUNTIF($A$1:$A$4,">AB")')).toEqual(value(0));
   });
 
   it('charges and limits CONCAT output', () => {

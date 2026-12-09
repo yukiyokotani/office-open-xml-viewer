@@ -683,7 +683,8 @@ function textOrder(a: string, b: string): number {
 /** The folded key text is ordered by, or unsupported outside [A-Za-z0-9]. */
 function orderKey(s: string): string {
   if (!ORDERABLE_TEXT.test(s)) throw new FormulaFailure('unsupported');
-  return asciiFold(s);
+  // Validated ASCII: the native lowering is exactly the A–Z fold.
+  return s.toLowerCase();
 }
 
 function parseUnary(p: Parser): FormulaNode {
@@ -1316,7 +1317,7 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
   const { units, kinds } = pattern;
   let head = 0;
   while (head < kinds.length && kinds[head] !== 2) head++;
-  const limit = wildcardStepLimit(hay.length - from, kinds.length);
+  const limit = wildcardStepLimit(hay.length - from, kinds.length, ctx);
   let steps = limit;
   let at = -1;
   for (let p = from; p + head <= hay.length; p++) {
@@ -1399,48 +1400,22 @@ function isNumberLikeText(s: string): boolean {
 }
 
 // Library resource bound, not an Excel rule: a cell text is classified from
-// at most this many characters at each end. A longer text whose ends could
-// both belong to a number is unsupported: whether Excel reads such text as
-// a number is not documented anyway.
-const NUMBER_LIKE_SCAN = 256;
-// Cached cell text is immutable and every evaluation over one sheet reads
-// the same string objects, so their classification is kept per cell index
-// (and dies with it). JavaScript engines hash a string once and keep the
-// hash, but give very long strings a length-only hash, so only texts below
-// that length are cached; longer ones pay the bounded end scan.
-const NUMBER_LIKE_CACHE_MAX_LENGTH = 16_383;
-const numberLikeCaches = new WeakMap<object, Map<string, boolean>>();
-
-function classifyCellText(s: string): boolean {
-  if (s.length <= 2 * NUMBER_LIKE_SCAN) return isNumberLikeText(s);
-  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
-  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
-  throw new FormulaFailure('unsupported');
-}
+// at most this many characters at each end, and charged that bounded scan
+// on every evaluation (no cache, so the charge never depends on earlier
+// passes). A longer text whose ends could both belong to a number is
+// unsupported: whether Excel reads such text as a number is not documented.
+const NUMBER_LIKE_SCAN = 32;
 
 /** Whether a cell text may be read as a number (see isNumberLikeText). */
 function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
-  if (s.length > NUMBER_LIKE_CACHE_MAX_LENGTH) {
-    spend(ctx, 2 * NUMBER_LIKE_SCAN);
-    return classifyCellText(s);
+  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
+    spend(ctx, s.length);
+    return isNumberLikeText(s);
   }
-  let cache = numberLikeCaches.get(ctx.cellIndex);
-  if (!cache) numberLikeCaches.set(ctx.cellIndex, cache = new Map());
-  spend(ctx, 1);
-  const cached = cache.get(s);
-  if (cached !== undefined) return cached;
-  spend(ctx, Math.min(s.length, 2 * NUMBER_LIKE_SCAN));
-  let result: boolean;
-  try {
-    result = classifyCellText(s);
-  } catch (failure) {
-    // Unsupported is cached as "number-like": the criterion then fails the
-    // same way.
-    cache.set(s, true);
-    throw failure;
-  }
-  cache.set(s, result);
-  return result;
+  spend(ctx, 2 * NUMBER_LIKE_SCAN);
+  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
+  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
+  throw new FormulaFailure('unsupported');
 }
 
 function compareNumbers(op: string, a: number, b: number): boolean {
@@ -1504,7 +1479,7 @@ function checkSingleWildcard(pattern: WildcardPattern, text: string): void {
 function wildcardMatch(pattern: WildcardPattern, text: string, from: number, prefix: boolean, ctx: EvalCtx): boolean {
   const { units, kinds } = pattern;
   const n = kinds.length;
-  const limit = wildcardStepLimit(text.length - from, n);
+  const limit = wildcardStepLimit(text.length - from, n, ctx);
   let steps = limit;
   let p = 0;
   let t = from;
@@ -1535,8 +1510,11 @@ function wildcardMatch(pattern: WildcardPattern, text: string, from: number, pre
  * needles literally, in linear time; a pattern whose backtracking needs more
  * (`a*a*a*…b` over long text) is unsupported rather than quadratic, so every
  * evaluation, including whole-sheet sweeps, costs the same order as before. */
-function wildcardStepLimit(textLength: number, patternLength: number): number {
-  return 16 * (textLength + patternLength) + 256;
+/** The steps one wildcard scan or match may take: linear in its input, and
+ * never more than the pass budget has left, so the loop stops before it
+ * could overrun the budget it is then charged to. */
+function wildcardStepLimit(textLength: number, patternLength: number, ctx: EvalCtx): number {
+  return Math.max(0, Math.min(16 * (textLength + patternLength) + 256, ctx.budget!.remaining));
 }
 
 /** Equality of a text cell with a text operand (`=`, `<>` or no operator). */
