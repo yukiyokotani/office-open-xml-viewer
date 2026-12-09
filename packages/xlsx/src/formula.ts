@@ -647,7 +647,7 @@ const CONTEXTUAL_CASE = /[\u03a3\u03c2\u03c3]/u;
  * wildcard matching. Microsoft documents that text comparisons ignore case
  * but not which Unicode case mapping Excel applies. ASCII folds A–Z. Other
  * text folds only where the mapping is one-to-one and length-preserving (so
- * character positions are unchanged) and lower→upper→lower round-trips;
+ * character positions are unchanged) and both case round trips are stable;
  * otherwise (ß, dotless ı, final sigma, ligatures, …) it is unsupported.
  * Width, kana and diacritic differences are not folded, as before; whether
  * Excel folds them is not documented. */
@@ -656,8 +656,11 @@ function foldText(s: string): string {
   if (ASCII_TEXT.test(s)) return s.toLowerCase();
   const lower = s.toLowerCase();
   const upper = s.toUpperCase();
+  // Both round trips: upper→lower rejects a lowercase letter that is not its
+  // uppercase partner's lowering (long s), lower→upper rejects a compatibility
+  // capital that shares a lowering with another letter (Kelvin sign, Ohm sign).
   if (lower.length !== s.length || upper.length !== s.length || upper.toLowerCase() !== lower
-    || CONTEXTUAL_CASE.test(s)) {
+    || lower.toUpperCase() !== upper || CONTEXTUAL_CASE.test(s)) {
     throw new FormulaFailure('unsupported');
   }
   return lower;

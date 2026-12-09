@@ -45,6 +45,10 @@ describe('comparison operators', () => {
     'A1<A2', 'A3>1', '"a">1', 'A4<"0"',
     // Undocumented case mappings and orders with punctuation or spaces.
     'A5="STRASSE"', '"ς"="Σ"', 'A7<"ab"', '"a-b">"a"', '"é"<"f"',
+    // Compatibility capitals that share a lowering with another letter
+    // (Kelvin, Ohm and angstrom signs) and the long s.
+    '"\u212a"="k"', '"\u2126"="\u03c9"', '"\u212b"="\u00e5"', '"\u017f"="s"',
+    'ISNUMBER(SEARCH("k","\u212a"))',
   ])('%s is unsupported', (formula) => {
     expect(ev(formula)).toEqual(unsupported);
   });
