@@ -40,8 +40,6 @@ pub struct DrawingAnchor {
     pub from: CellCorner,
     pub to: CellCorner,
     pub picture: Option<PictureReference>,
-    /// A picture object (ot 8) without a BLIP: see `picture::Properties::blank`.
-    pub blank_picture: bool,
     /// Absolute record range (BOF..=EOF) of the chart substream that follows
     /// this anchor's Obj record (MS-XLS 2.1.7.20.6 `OBJ = Obj *Continue *CHART`).
     pub chart: Option<(usize, usize)>,
@@ -101,8 +99,6 @@ pub struct GroupMember {
     pub groups: Vec<GroupFrame>,
     pub shape: Option<ShapeSource>,
     pub picture: Option<PictureReference>,
-    /// A picture object (ot 8) without a BLIP: see `picture::Properties::blank`.
-    pub blank_picture: bool,
 }
 
 /// Which anchors a walk returns. `Projectable` skips shapes whose sheet
@@ -762,16 +758,6 @@ struct Facts<'a> {
 }
 
 impl Facts<'_> {
-    /// [`picture::Properties::blank`], unless a `pib` in the shape's
-    /// tertiary table (or a complex one in either table) names a BLIP.
-    fn blank_picture(&self) -> bool {
-        self.picture.blank(self.shape_flags, self.object_data)
-            && !self
-                .properties
-                .iter()
-                .any(|&(opid, value)| opid & 0x3fff == 0x104 && (opid & 0x8000 != 0 || value != 0))
-    }
-
     fn source(&self) -> ShapeSource {
         ShapeSource {
             kind: self.kind,
@@ -1056,7 +1042,6 @@ fn read_group_members<'a>(
                 picture: facts
                     .picture
                     .reference(facts.shape_flags, facts.object_data)?,
-                blank_picture: object_type == 8 && facts.blank_picture(),
             });
         }
         at = next;
@@ -1124,7 +1109,6 @@ fn read_sheet_group<'a>(
         from,
         to,
         picture: None,
-        blank_picture: false,
         chart: None,
         order: group_order,
         shape: Some(facts.source()),
@@ -1260,7 +1244,6 @@ fn walk_with_policy(
                         picture: facts
                             .picture
                             .reference(facts.shape_flags, facts.object_data)?,
-                        blank_picture: object_type == 8 && facts.blank_picture(),
                         chart: facts.chart.filter(|_| object_type == 5),
                         order,
                         shape: (!matches!(object_type, 5 | 8)).then(|| facts.source()),

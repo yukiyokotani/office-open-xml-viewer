@@ -386,7 +386,6 @@ pub(super) fn session_fixture() -> (Pictures, SheetData, &'static str, Vec<u8>) 
             clipboard_format: 9,
             auto_picture: true,
         }),
-        blank_picture: false,
     };
     let bytes = vec![1, 2, 3, 4];
     (
@@ -465,7 +464,6 @@ mod tests {
                 clipboard_format: 9,
                 auto_picture: true,
             }),
-            blank_picture: false,
         }
     }
     /// Two pictures in OfficeArt document order.

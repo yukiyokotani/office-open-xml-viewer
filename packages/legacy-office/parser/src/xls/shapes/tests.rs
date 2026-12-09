@@ -436,6 +436,10 @@ fn shape_facts_without_a_projection_still_reject() {
             "{size} {bytes:?}"
         );
     }
+    // Without the optional unused bytes: cce, PtgRef B2, one padding byte.
+    let compact = with(8, &[5, 0, 0x24, 1, 0, 1, 0, 0]);
+    let shape = source(&compact, 1, &RECTANGLE);
+    assert!(project(&compact, &excel_defaults(), &shape, 0xa00).is_ok());
     formula[TXO].1[16] = 12;
     formula[TXO].1.extend(valid);
     crate::rejection::take_best_effort();
@@ -1240,65 +1244,4 @@ fn open_freeform_paths_are_projected_only_without_a_shape_fill() {
         .unwrap();
     assert!(info.fill.is_none());
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths[0].stroke));
-}
-
-#[test]
-fn drawing_group_defaults_that_name_a_blip_are_found() {
-    // MsoDrawingGroup: an OfficeArtDggContainer holding one OfficeArtFOPT.
-    let group = |properties: &[(u16, u32)]| {
-        let mut fopt = Vec::new();
-        for (opid, value) in properties {
-            fopt.extend(opid.to_le_bytes());
-            fopt.extend(value.to_le_bytes());
-        }
-        let mut child = ((properties.len() as u16) << 4 | 3).to_le_bytes().to_vec();
-        child.extend(0xf00bu16.to_le_bytes());
-        child.extend((fopt.len() as u32).to_le_bytes());
-        child.extend(fopt);
-        let mut root = 0x000fu16.to_le_bytes().to_vec();
-        root.extend(0xf000u16.to_le_bytes());
-        root.extend((child.len() as u32).to_le_bytes());
-        root.extend(child);
-        root
-    };
-    let names = |data: &[u8]| {
-        super::default_names_blip(&[Record {
-            kind: 0x00eb,
-            offset: 0,
-            data,
-        }])
-        .unwrap()
-    };
-    assert!(names(&group(&[(0x4104, 3)])));
-    assert!(!names(&group(&[(0x4104, 0), (0x0181, 0x0800_0041)])));
-    assert!(!names(&group(&[])));
-    assert!(!super::default_names_blip(&[]).unwrap());
-}
-
-#[test]
-fn tertiary_drawing_group_defaults_that_name_a_blip_are_found() {
-    // An OfficeArtDggContainer holding one OfficeArtTertiaryFOPT.
-    let mut fopt = 0x4104u16.to_le_bytes().to_vec();
-    fopt.extend(2u32.to_le_bytes());
-    let mut child = (1u16 << 4 | 3).to_le_bytes().to_vec();
-    child.extend(0xf122u16.to_le_bytes());
-    child.extend((fopt.len() as u32).to_le_bytes());
-    child.extend(fopt);
-    let mut root = 0x000fu16.to_le_bytes().to_vec();
-    root.extend(0xf000u16.to_le_bytes());
-    root.extend((child.len() as u32).to_le_bytes());
-    root.extend(child);
-    assert!(super::default_names_blip(&[Record {
-        kind: 0x00eb,
-        offset: 0,
-        data: &root,
-    }])
-    .unwrap());
-    // The shape defaults themselves still come from the primary table only.
-    assert!(super::drawing_defaults(&[Record {
-        kind: 0x00eb,
-        offset: 0,
-        data: &root,
-    }])
-    .is_ok());
 }

@@ -174,38 +174,3 @@ fn does_not_turn_complex_linked_hidden_or_script_properties_into_indices() {
         )
         .is_err());
 }
-
-#[test]
-fn only_a_well_formed_ordinary_picture_without_pib_is_blank() {
-    // No pib, or pib 0: nothing to draw.
-    for entries in [&[][..], &[(0x4104, 0)][..]] {
-        let props = parse(entries).unwrap();
-        assert_eq!(props.reference(0x200, Some(&object())).unwrap(), None);
-        assert!(props.blank(0x200, Some(&object())));
-    }
-    // A referenced picture is not blank.
-    assert!(!parse(&[(0x4104, 7)]).unwrap().blank(0x200, Some(&object())));
-    let none = parse(&[]).unwrap();
-    // Group, deleted, OLE and background shapes are not ordinary pictures.
-    for flags in [0x201, 0x204, 0x208, 0x210, 0x600] {
-        assert!(!none.blank(flags, Some(&object())));
-    }
-    // Linked, hidden and inline pictures are not blank either.
-    assert!(!parse(&[(0x0106, 1)]).unwrap().blank(0x200, Some(&object())));
-    assert!(!parse(&[(0x03bf, 0x0002_0002)])
-        .unwrap()
-        .blank(0x200, Some(&object())));
-    // Neither are DDE, icon, control, default-size or extended objects, nor
-    // a missing or malformed picture Obj (the admission rejects those).
-    let mut dde = object();
-    dde[32] = 0x02;
-    assert!(!none.blank(0x200, Some(&dde)));
-    let mut default_size = object();
-    default_size[8] |= 4;
-    assert!(!none.blank(0x200, Some(&default_size)));
-    let mut extended = object();
-    extended.extend([0; 4]);
-    assert!(!none.blank(0x200, Some(&extended)));
-    assert!(!none.blank(0x200, Some(&object()[..22])));
-    assert!(!none.blank(0x200, None));
-}

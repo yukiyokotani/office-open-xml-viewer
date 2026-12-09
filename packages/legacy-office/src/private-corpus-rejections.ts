@@ -28,6 +28,14 @@ export const LEGACY_CORPUS_REJECTIONS: readonly LegacyCorpusRejection[] = [
   {
     format: 'xls',
     class: 'pending',
+    reason: 'UNSUPPORTED:BIFF picture object without a BLIP reference',
+    sha256: [
+      '0ddede6e6e90d4b821059aa887f9313f531edb65c82958fe9f4dae36ce2808b7',
+    ],
+  },
+  {
+    format: 'xls',
+    class: 'pending',
     reason: 'UNSUPPORTED:XLS drawing shape property 0x0088=0x2 is not projected',
     sha256: [
       '18f94fbf4819a9ef15c6407dbeddac3713422debc8b9c66cd06cc3ee883cd6d6',

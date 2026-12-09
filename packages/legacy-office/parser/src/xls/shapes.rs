@@ -220,10 +220,9 @@ impl Shapes {
                         });
                         continue;
                     }
-                    // A grouped form control, or a grouped picture object
-                    // without a BLIP, is not drawn (see `admit_direct_object`,
-                    // which records it and rejects any other picture).
-                    if form_control(member.object_type) || member.blank_picture {
+                    // A grouped form control is not drawn (see
+                    // `admit_direct_object`, which records it).
+                    if form_control(member.object_type) {
                         continue;
                     }
                     if !shape_object(member.object_type) {
@@ -555,33 +554,6 @@ impl Table {
 /// The drawing group's drawingPrimaryOptions (MS-ODRAW 2.2.12): the default
 /// properties of every shape in the workbook (MsoDrawingGroup, MS-XLS 2.4.170).
 fn drawing_defaults(records: &[Record<'_>]) -> Result<Table, String> {
-    let mut table = Table::default();
-    visit_defaults(records, false, |p| table.add(p.opid, p.value))?;
-    Ok(table)
-}
-
-/// Whether the drawing group's default properties (MS-ODRAW 2.2.12
-/// OfficeArtDggContainer, drawingPrimaryOptions or drawingTertiaryOptions)
-/// name a BLIP (`pib`, 2.3.23.5) that a picture shape without its own `pib`
-/// would take.
-pub(super) fn default_names_blip(records: &[Record<'_>]) -> Result<bool, String> {
-    let mut names = false;
-    visit_defaults(records, true, |p| {
-        if p.opid & 0x3fff == 0x104 && (p.complex.is_some() || p.value != 0) {
-            names = true;
-        }
-        Ok(())
-    })?;
-    Ok(names)
-}
-
-/// Visit every property of the drawing group's primary default property
-/// table, and of its tertiary one when `tertiary` is set.
-fn visit_defaults(
-    records: &[Record<'_>],
-    tertiary: bool,
-    mut visit: impl FnMut(crate::officeart::properties::Property<'_>) -> Result<(), String>,
-) -> Result<(), String> {
     let mut bytes = Vec::new();
     let mut active = false;
     for record in records.iter().take_while(|r| r.kind != super::EOF) {
@@ -595,8 +567,9 @@ fn visit_defaults(
             active = false;
         }
     }
+    let mut table = Table::default();
     if bytes.is_empty() {
-        return Ok(());
+        return Ok(table);
     }
     let mut work = 1_000_000usize;
     let (root, end) = record_with_end(&bytes, 0, &mut work, "XLS drawing group")?;
@@ -607,13 +580,11 @@ fn visit_defaults(
     while at < end {
         let (record, next) = record_with_end(&bytes[..end], at, &mut work, "XLS drawing group")?;
         if record.kind == 0xf00b {
-            crate::officeart::properties::visit(record, &mut work, &mut visit)?;
-        } else if tertiary && record.kind == 0xf122 {
-            crate::officeart::properties::visit_tertiary(record, &mut work, &mut visit)?;
+            crate::officeart::properties::visit(record, &mut work, |p| table.add(p.opid, p.value))?;
         }
         at = next;
     }
-    Ok(())
+    Ok(table)
 }
 
 fn group_hidden(defaults: &Table, source: &ShapeSource) -> Result<bool, String> {
@@ -1287,19 +1258,32 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
 
 /// The framing of a TxO's ObjFmla (MS-XLS 2.5.187), the last field of the
 /// record: cbFmla is even and covers the rest of the record, which holds an
-/// ObjectParsedFormula (2.5.198.22, cce, four unused bytes, rgce) and
-/// padding. Its rgce is one Ptg of the kinds the structure allows, with its
-/// operands.
+/// ObjectParsedFormula (2.5.198.22: cce, four optional unused bytes, rgce)
+/// and padding. Its rgce is one Ptg of the kinds the structure allows, with
+/// its operands.
 fn linked_formula(txo: &[u8]) -> Result<(), String> {
     let invalid = || unsupported("truncated BIFF TxO formula");
     let size = usize::from(u16_at(txo, 16)?);
-    if size % 2 != 0 || txo.len() != 18 + size || size < 6 {
+    if size % 2 != 0 || txo.len() != 18 + size {
         return Err(invalid());
     }
     let cce = usize::from(u16_at(txo, 18)? & 0x7fff);
-    let rgce = txo.get(24..24 + cce).ok_or_else(invalid)?;
-    let operands = match rgce.first().copied().ok_or_else(invalid)? {
-        // PtgTbl (2.5.198.89): row and column.
+    // rgce after the unused bytes, or directly after cce without them.
+    let single = |at: usize| txo.get(at..at + cce).is_some_and(single_ptg);
+    if single(24) || single(20) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+/// `rgce` is exactly one Ptg an ObjectParsedFormula allows (2.5.198.22).
+fn single_ptg(rgce: &[u8]) -> bool {
+    let Some(&ptg) = rgce.first() else {
+        return false;
+    };
+    let operands = match ptg {
+        // PtgTbl (2.5.198.92): row and column.
         0x02 => 4,
         // PtgErr (2.5.198.57).
         0x1c => 1,
@@ -1314,14 +1298,11 @@ fn linked_formula(txo: &[u8]) -> Result<(), String> {
             0x05 | 0x0b => 8,
             // PtgArea3d, PtgAreaErr3d (2.5.198.28, .30).
             0x1b | 0x1d => 10,
-            _ => return Err(invalid()),
+            _ => return false,
         },
-        _ => return Err(invalid()),
+        _ => return false,
     };
-    if cce != 1 + operands {
-        return Err(invalid());
-    }
-    Ok(())
+    rgce.len() == 1 + operands
 }
 
 struct TextLayout<'a> {
