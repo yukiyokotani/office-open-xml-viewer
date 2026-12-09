@@ -1299,9 +1299,14 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
     const idx = hay.indexOf(pattern, from);
     return idx < 0 ? formulaError('#VALUE!') : idx + 1;
   }
-  // Whether a fractional start at or past the end is #VALUE! or truncates
-  // into range is not established for wildcard matching.
-  if (!Number.isInteger(start) && from >= hay.length) throw new FormulaFailure('unsupported');
+  // A start greater than the text length is #VALUE! (Microsoft's SEARCH
+  // page); whether a fractional start there is #VALUE! or truncates into
+  // range is not established. Checking first also keeps the scan's debit
+  // below nonnegative.
+  if (from >= hay.length) {
+    if (Number.isInteger(start)) return formulaError('#VALUE!');
+    throw new FormulaFailure('unsupported');
+  }
   checkSingleWildcard(pattern, hay);
   // The match starts where the text before the first `*` (with `?` as any
   // character) first occurs: a later occurrence leaves every later part of
@@ -1310,18 +1315,22 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
   const { units, kinds } = pattern;
   let head = 0;
   while (head < kinds.length && kinds[head] !== 2) head++;
-  let steps = wildcardStepLimit(hay.length - from, kinds.length);
+  const limit = wildcardStepLimit(hay.length - from, kinds.length);
+  let steps = limit;
   let at = -1;
   for (let p = from; p + head <= hay.length; p++) {
     let q = 0;
     while (q < head && (kinds[q] === 1 || units[q] === hay[p + q])) {
-      if (--steps < 0) throw new FormulaFailure('unsupported');
+      steps--;
       q++;
     }
-    if (--steps < 0) throw new FormulaFailure('unsupported');
+    if (--steps < 0) {
+      spend(ctx, limit);
+      throw new FormulaFailure('unsupported');
+    }
     if (q === head) { at = p; break; }
   }
-  spend(ctx, hay.length - from + 1);
+  spend(ctx, limit - steps + 1);
   if (at < 0 || !wildcardMatch(pattern, hay, at, true, ctx)) return formulaError('#VALUE!');
   return at + 1;
 }
@@ -1388,6 +1397,26 @@ function isNumberLikeText(s: string): boolean {
   return NUMBER_LIKE_CHARS.test(s) && DIGIT.test(s);
 }
 
+// Library resource bound, not an Excel rule: a cell text is classified from
+// at most this many characters at each end, so a numeric criterion costs a
+// bounded amount per cell rather than a scan of up to 32,767 characters on
+// every evaluation. A longer text whose ends could both belong to a number
+// is unsupported: whether Excel reads such text as a number is not
+// documented anyway.
+const NUMBER_LIKE_SCAN = 256;
+
+/** Whether a cell text may be read as a number (see isNumberLikeText). */
+function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
+  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
+    spend(ctx, s.length);
+    return isNumberLikeText(s);
+  }
+  spend(ctx, 2 * NUMBER_LIKE_SCAN);
+  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
+  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
+  throw new FormulaFailure('unsupported');
+}
+
 function compareNumbers(op: string, a: number, b: number): boolean {
   switch (op) {
     case '<':  return a < b;
@@ -1449,7 +1478,8 @@ function checkSingleWildcard(pattern: WildcardPattern, text: string): void {
 function wildcardMatch(pattern: WildcardPattern, text: string, from: number, prefix: boolean, ctx: EvalCtx): boolean {
   const { units, kinds } = pattern;
   const n = kinds.length;
-  let steps = wildcardStepLimit(text.length - from, n);
+  const limit = wildcardStepLimit(text.length - from, n);
+  let steps = limit;
   let p = 0;
   let t = from;
   let star = -1;
@@ -1457,14 +1487,17 @@ function wildcardMatch(pattern: WildcardPattern, text: string, from: number, pre
   while (true) {
     if (prefix && p === n) break;
     if (t === text.length) break;
-    if (--steps < 0) throw new FormulaFailure('unsupported');
+    if (--steps < 0) {
+      spend(ctx, limit);
+      throw new FormulaFailure('unsupported');
+    }
     const k = p < n ? kinds[p] : -1;
     if (k === 1 || (k === 0 && units[p] === text[t])) { p++; t++; }
     else if (k === 2) { star = p++; mark = t; }
     else if (star >= 0) { p = star + 1; t = ++mark; }
     else { p = -1; break; }
   }
-  spend(ctx, t - from + 1);
+  spend(ctx, limit - steps + 1);
   if (p < 0) return false;
   if (prefix && p === n) return true;
   while (p < n && kinds[p] === 2) p++;
@@ -1494,10 +1527,7 @@ function numberCriterion(op: string, n: number, ctx: EvalCtx): Criterion {
   return (v) => {
     if (typeof v === 'number') return compareNumbers(op, v, n);
     // Numeric text: whether Excel reads it as the number is not documented.
-    if (typeof v === 'string') {
-      spend(ctx, v.length);
-      if (isNumberLikeText(v)) throw new FormulaFailure('unsupported');
-    }
+    if (typeof v === 'string' && cellTextIsNumberLike(v, ctx)) throw new FormulaFailure('unsupported');
     // A logical against an ordered number criterion is not documented.
     if (typeof v === 'boolean' && op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
     // Text, blank, logical and error cells are not that number: only `<>`

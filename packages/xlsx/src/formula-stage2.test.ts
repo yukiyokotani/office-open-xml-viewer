@@ -351,10 +351,35 @@ describe('render-wide work budget', () => {
     expect(evalIn([e(1, 1, code)])('COUNTIF(A1,"#n/a")')).toEqual(value(0));
   });
 
-  it('charges numeric criteria for scanning text cells', () => {
-    const long = 'x'.repeat(4000);
-    const c = { ...ctx(Array.from({ length: 100 }, (_, i) => t(i + 1, 1, long))), budget: createFormulaWorkBudget(100_000) };
-    expect(evaluateFormula('COUNTIF($A$1:$A$100,">1")', c)).toEqual(unsupported);
+  it('classifies a cell text for a numeric criterion from a bounded prefix', () => {
+    const c = ctx(Array.from({ length: 1000 }, (_, i) => t(i + 1, 1, 'x' + '1'.repeat(32_000) + i)));
+    const start = performance.now();
+    for (let i = 0; i < 30; i++) {
+      expect(evaluateFormula('COUNTIF($A$1:$A$1000,1)=0', c)).toEqual(value(true));
+    }
+    expect(performance.now() - start).toBeLessThan(500);
+    // A long text that could still be a number is not settled.
+    expect(evalIn([t(1, 1, '1'.repeat(32_000) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
+    expect(evalIn([t(1, 1, '1'.repeat(16_000) + 'x' + '1'.repeat(16_000))])('COUNTIF(A1,1)')).toEqual(unsupported);
+    expect(evalIn([t(1, 1, '1'.repeat(512))])('COUNTIF(A1,1)')).toEqual(unsupported);
+    expect(evalIn([t(1, 1, '1'.repeat(511) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
+  });
+
+  it('never refunds the budget from SEARCH past the end of empty text', () => {
+    const budget = createFormulaWorkBudget(100);
+    expect(evaluateFormula.withErrorCode('SEARCH("*","",10000)', { ...ctx(), budget })).toEqual({ kind: 'error', code: '#VALUE!' });
+    expect(budget.remaining).toBeLessThanOrEqual(100);
+    expect(evaluateFormula.withErrorCode('SEARCH("*","")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+    expect(evaluateFormula.withErrorCode('SEARCH("*","abc",4)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+  });
+
+  it('charges the steps of a long near-matching head and a long suffix', () => {
+    const near = 'ab'.repeat(2000);
+    for (const formula of [`ISERROR(SEARCH("${'ab'.repeat(20)}c*",A1))`, `ISERROR(SEARCH("a*${'b'.repeat(20)}c",A1))`]) {
+      const budget = createFormulaWorkBudget(1 << 20);
+      evaluateFormula(formula, { ...ctx([t(1, 1, near)]), budget });
+      expect((1 << 20) - budget.remaining).toBeGreaterThan(near.length);
+    }
   });
 
   it('charges and limits CONCAT output', () => {
