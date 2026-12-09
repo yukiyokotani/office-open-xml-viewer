@@ -718,15 +718,18 @@ fn admit_direct_object(anchor: &drawing_anchors::DrawingAnchor) -> Result<(), St
             5 if anchor.chart.is_some() => {}
             5 => return Err(unsupported("BIFF chart object without its chart substream")),
             8 if anchor.picture.is_some() => {}
-            8 => return Err(unsupported("BIFF picture object without a BLIP reference")),
+            // A picture object whose shape names no BLIP (no `pib`, MS-ODRAW
+            // 2.3.23.1): Excel draws nothing for it. `pictures` keeps only
+            // anchors with a picture, so it produces no output.
+            8 => crate::rejection::skipped("BIFF picture object without a BLIP reference"),
             kind if shapes::shape_object(kind) => {}
             0 => {
                 for member in &anchor.members {
                     if shapes::form_control(member.object_type) {
                         crate::rejection::skipped("BIFF drawing object type is not projected");
-                    } else if !shapes::shape_object(member.object_type)
-                        && !(member.object_type == 8 && member.picture.is_some())
-                    {
+                    } else if member.object_type == 8 && member.picture.is_none() {
+                        crate::rejection::skipped("BIFF picture object without a BLIP reference");
+                    } else if !shapes::shape_object(member.object_type) && member.object_type != 8 {
                         return Err(unsupported(format!(
                             "grouped BIFF drawing object type {} is not projected",
                             member.object_type
@@ -809,9 +812,17 @@ mod direct_drawing_tests {
                 )]
             );
         }
+        // A picture object without a BLIP is not drawn, as in Excel.
+        assert!(super::admit_direct_object(&anchor(8, None, None)).is_ok());
+        assert_eq!(
+            take_best_effort(),
+            [(
+                BestEffort::Skipped,
+                "BIFF picture object without a BLIP reference"
+            )]
+        );
         for (kind, chart, expected) in [
             (5, None, "without its chart substream"),
-            (8, None, "without a BLIP reference"),
             (10, None, "type 10 is not projected"),
         ] {
             let error = super::admit_direct_object(&anchor(kind, chart, None)).unwrap_err();
@@ -838,6 +849,15 @@ mod direct_drawing_tests {
             [(
                 BestEffort::Skipped,
                 "BIFF drawing object type is not projected"
+            )]
+        );
+        group.members = vec![member(8, None)];
+        assert!(super::admit_direct_object(&group).is_ok());
+        assert_eq!(
+            take_best_effort(),
+            [(
+                BestEffort::Skipped,
+                "BIFF picture object without a BLIP reference"
             )]
         );
         group.members = vec![member(5, None)];

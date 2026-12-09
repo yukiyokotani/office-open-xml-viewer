@@ -15,9 +15,10 @@
 //!
 //! A PivotTable AutoFormat (fAutoFormat) is not drawn from the view: Excel
 //! applies it to the cells when it lays the view out and saves the result in
-//! their XFs, which are projected. Formatting the renderer cannot draw fails
-//! closed: OLAP views (SXViewEx), a built-in style in a theme-less workbook,
-//! and page-field or column-subheading style elements that would apply.
+//! their XFs, which are projected. Page-field and column-subheading style
+//! elements are carried like the XLSX parser carries them, although the
+//! renderer does not place those areas yet. OLAP views (SXViewEx) and a
+//! built-in style in a theme-less workbook still fail closed.
 
 use super::{tables, u16_at, unsupported};
 
@@ -388,7 +389,7 @@ fn table(
     // not read.
     reasons.push(feature("pivotCache"));
     let style = match &view.style {
-        Some(record) => style(record, styles, context, pages > 0, columns > 0)?,
+        Some(record) => style(record, styles, context)?,
         None => None,
     };
     Ok(xlsx_model::PivotTableMetadata {
@@ -432,8 +433,6 @@ fn style(
     record: &[u8],
     styles: &tables::Styles,
     context: &tables::Context<'_>,
-    has_pages: bool,
-    has_columns: bool,
 ) -> Result<Option<xlsx_model::PivotTableStyle>, String> {
     let flags = u16_at(record, 12)?;
     let chars = usize::from(u16_at(record, 14)?);
@@ -489,22 +488,12 @@ fn style(
                     .collect()
             }
         };
+    // Every element is projected, as the XLSX reader keeps it. The page
+    // field and column subheading elements are carried even though the
+    // worksheet renderer does not yet place those areas, so a workbook draws
+    // its pivot cells as an equivalent XLSX does.
     let mut projected = Vec::new();
     for (kind, size, dxf) in elements {
-        // The renderer draws neither the page field area nor column
-        // subheadings (it lacks the column header layout).
-        let undrawn = match kind {
-            "pageFieldLabels" | "pageFieldValues" => has_pages,
-            "firstColumnSubheading" | "secondColumnSubheading" | "thirdColumnSubheading" => {
-                has_columns && show_column_headers
-            }
-            _ => false,
-        };
-        if undrawn {
-            return Err(unsupported(
-                "XLS PivotTable style element is not representable",
-            ));
-        }
         projected.push(xlsx_model::PivotTableStyleElement {
             kind: kind.to_string(),
             size,

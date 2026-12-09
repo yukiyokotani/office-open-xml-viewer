@@ -404,9 +404,26 @@ fn shape_facts_without_a_projection_still_reject() {
         let shape = source(owned, 1, &RECTANGLE);
         project(owned, &excel_defaults(), &shape, 0xa00).unwrap_err()
     };
+    // Text linked to a cell draws the text Excel stored for it.
     let mut formula = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
     formula[TXO].1[16] = 5;
-    assert!(text_error(&formula).contains("formula"));
+    crate::rejection::take_best_effort();
+    let shape = source(&formula, 1, &RECTANGLE);
+    let linked = project(&formula, &excel_defaults(), &shape, 0xa00)
+        .unwrap()
+        .and_then(|info| info.text)
+        .expect("linked text");
+    assert!(matches!(
+        &linked.paragraphs[0].runs[0],
+        xlsx_model::ShapeTextRun::Text { text, .. } if text == "2018"
+    ));
+    assert_eq!(
+        crate::rejection::take_best_effort(),
+        [(
+            crate::rejection::BestEffort::Skipped,
+            "XLS shape text linked to a formula is not projected"
+        )]
+    );
     assert!(text_error(&workbook(0x0244, &compressed("2018"), 4, &[(0, 0)])).contains("justified"));
     let mut rotated = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
     rotated[TXO].1[2] = 3;

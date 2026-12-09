@@ -220,9 +220,10 @@ impl Shapes {
                         });
                         continue;
                     }
-                    // A grouped form control is not drawn (see
-                    // `admit_direct_object`, which records it).
-                    if form_control(member.object_type) {
+                    // A grouped form control, or a grouped picture object
+                    // without a BLIP, is not drawn (see `admit_direct_object`,
+                    // which records it).
+                    if form_control(member.object_type) || member.object_type == 8 {
                         continue;
                     }
                     if !shape_object(member.object_type) {
@@ -1291,10 +1292,11 @@ fn text(
     let rotation = u16_at(txo, 2)?;
     let characters = usize::from(u16_at(txo, 10)?);
     let run_bytes = usize::from(u16_at(txo, 12)?);
+    // fmla (ObjFmla, 2.5.200) links the text to a cell. Excel also stores
+    // the text it last showed for that cell in the Continue records read
+    // below, and draws it: the link is not re-evaluated.
     if u16_at(txo, 16)? != 0 {
-        return Err(unsupported(
-            "XLS shape text linked to a formula is not projected",
-        ));
+        crate::rejection::skipped("XLS shape text linked to a formula is not projected");
     }
     if rotation != 0 {
         return Err(unsupported("rotated XLS shape text is not projected"));
