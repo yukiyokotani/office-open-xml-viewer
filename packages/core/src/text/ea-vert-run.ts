@@ -1,14 +1,14 @@
 // ECMA-376 §20.1.10.83 ST_TextVerticalType `eaVert` ("East Asian Vertical") —
 // per-glyph orientation for a text body laid out in the +90°-rotated frame.
+// Shared by the PPTX and XLSX shape-text painters.
 //
 // The renderer draws an eaVert body by rotating the whole context +90° clockwise
-// and re-running the HORIZONTAL layout inside that rotated frame (see
-// `renderTextBody`): a plain `ctx.fillText` then advances DOWN the column (logical
-// +x → physical +y), which is the character progression a vertical line wants —
-// but every glyph is left lying on its right side (rotated with the page). Which
-// glyphs must be stood back UP is decided by the Unicode UAX#50
-// Vertical_Orientation (vo) property (core `verticalOrientation`), NOT an ad-hoc
-// CJK-vs-Latin guess:
+// and re-running the HORIZONTAL layout inside that rotated frame: a plain
+// `ctx.fillText` then advances DOWN the column (logical +x → physical +y), which
+// is the character progression a vertical line wants — but every glyph is left
+// lying on its right side (rotated with the page). Which glyphs must be stood
+// back UP is decided by the Unicode UAX#50 Vertical_Orientation (vo) property
+// (`verticalOrientation`), NOT an ad-hoc CJK-vs-Latin guess:
 //   • vo=U  (upright): CJK ideographs, kana, Hangul, fullwidth forms/digits. Drawn
 //     with a local −90° counter-rotation about the cell centre, cancelling the
 //     page rotation so the glyph stands upright while still advancing down.
@@ -30,11 +30,11 @@
 //   • vo=R  (rotated): Latin letters, Western digits, Latin punctuation stay
 //     SIDEWAYS (rotated with the page) — the conventional "縦中横 not applied" look.
 //
-// This mirrors the docx tbRl vertical draw (packages/docx/src/vertical-text.ts):
-// the geometry is the same rotate-layout, and both consume the SAME core UAX#50
-// classifier — no new shared abstraction is introduced (issue #790). The XLSX
-// stacked path is DIFFERENT geometry (no page rotation), so it keeps its own tiny
-// helper; only the classifier is shared across the three formats.
+// PowerPoint and Excel draw eaVert this way (CJK upright, Latin sideways; the
+// Windows Excel export of the public specimen xlsx-022 shows the same), so both
+// packages paint through this helper. The DOCX tbRl draw is the same geometry
+// and classifier; the XLSX stacked (wordArtVert / textRotation 255) path is a
+// different geometry and keeps its own helper.
 
 import {
   verticalOrientation,
@@ -42,11 +42,11 @@ import {
   verticalBracketFormSubstitute,
   verticalTrUprightFallback,
   verticalTrLongMark,
-  verticalVertGlyphReachable,
-  withVertFeature,
-  emBoxCenterAboveBaseline,
-  inkCenterAboveMiddlePx,
-} from '@silurus/ooxml-core';
+} from './vertical-orientation';
+import { verticalVertGlyphReachable, withVertFeature } from './vertical-vert-feature';
+import { emBoxCenterAboveBaseline } from './em-box-center';
+import { inkCenterAboveMiddlePx } from './vertical-glyph-metrics';
+import { graphemeClusterOffsets } from './sea-break';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type VertCapability = (cp: number) => boolean;
@@ -65,7 +65,9 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  * advance keeps measure==draw at the segment boundary. Contextual shaping of a
  * consecutive SIDEWAYS (Latin) run — kerning / ligatures — is therefore not
  * preserved; an accepted tradeoff for vertical East-Asian text, where Latin runs
- * are short and their advances are context-free enough at these sizes.
+ * are short and their advances are context-free enough at these sizes. A caller
+ * whose layout measures with {@link eaVertRunAdvance} passes `shaped` and
+ * keeps that shaping and its grapheme clusters.
  *
  * @param ctx              2D context, already in the rotated eaVert frame.
  *                         `ctx.font`/`ctx.fillStyle`/`ctx.strokeStyle` are the
@@ -78,6 +80,14 @@ const NO_VERT_CAPABILITY: VertCapability = () => false;
  * @param letterSpacingPx  Per-glyph extra advance (rPr @spc pitch); 0 for the
  *                         common path.
  * @param paint            `'fill'` or `'stroke'` (run outline, rPr > a:ln).
+ * @param vertCapability   Whether a long mark's `vert` glyph is reachable.
+ * @param shaped           Paint by grapheme cluster (a base with its combining
+ *                         marks, variation selectors or ZWJ sequence stays one
+ *                         glyph, oriented by its first code point) and each
+ *                         maximal run of sideways (vo=R) clusters in one call, so
+ *                         it keeps its kerning and ligatures. The caller then
+ *                         measures the layout with {@link eaVertRunAdvance}.
+ *                         Needs letterSpacingPx 0.
  */
 export function drawEaVertRunWithCapability(
   ctx: Ctx2D,
@@ -88,6 +98,7 @@ export function drawEaVertRunWithCapability(
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
   vertCapability: VertCapability = NO_VERT_CAPABILITY,
+  shaped = false,
 ): void {
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
@@ -99,9 +110,21 @@ export function drawEaVertRunWithCapability(
   const emBoxCenterPx = emBoxCenterAboveBaseline(ctx, text, fontPx);
   const crossCenterY = baseline - emBoxCenterPx;
   let ax = 0; // cumulative advance from the run's left (logical +x)
-  for (const ch of text) {
+  const grouped = shaped && letterSpacingPx === 0;
+  // Ungrouped, the string iterator streams code points.
+  for (const ch of grouped ? shapedUnits(text) : text) {
     const cp = ch.codePointAt(0) ?? 0;
-    const vo = verticalOrientation(cp);
+    const vo = grouped ? clusterOrientation(ch) : verticalOrientation(cp);
+    // Only a lone code point takes a substituted vertical form or `vert` glyph.
+    const single = !grouped || ch.length === String.fromCodePoint(cp).length;
+    if (grouped && vo === 'R') {
+      // A sideways run keeps its shaping: one draw, one measured advance.
+      ctx.textAlign = prevAlign;
+      ctx.textBaseline = 'alphabetic';
+      draw(ch, x + ax, baseline);
+      ax += ctx.measureText(ch).width;
+      continue;
+    }
     // Advance/width uses the ORIGINAL code point (measure == draw; the text model,
     // selection and find keep the original character — substitution is glyph-only).
     const adv = ctx.measureText(ch).width + letterSpacingPx;
@@ -112,10 +135,10 @@ export function drawEaVertRunWithCapability(
     // semicolon ；(FF1B), UPRIGHT (its FE14 form is upright dot-over-comma, not a
     // rotation). The colon/semicolon FE13/FE14 substitution was dropped in core —
     // those forms are absent from most render fonts (issue #969 follow-up).
-    const bracketCp = vo === 'Tr' ? verticalBracketFormSubstitute(cp) : null;
+    const bracketCp = single && vo === 'Tr' ? verticalBracketFormSubstitute(cp) : null;
     const uprightFallback = vo === 'Tr' && bracketCp === null && verticalTrUprightFallback(cp);
     const upright = vo === 'U' || vo === 'Tu' || bracketCp !== null || uprightFallback;
-    const vertGlyphSupported = verticalTrLongMark(cp) && vertCapability(cp);
+    const vertGlyphSupported = single && verticalTrLongMark(cp) && vertCapability(cp);
     if (vertGlyphSupported) {
       const cx = x + ax + adv / 2;
       ctx.save();
@@ -131,7 +154,7 @@ export function drawEaVertRunWithCapability(
       // stands upright. Corner-hanging Tu punctuation (、。， → U+FE10–FE12) and Tr
       // brackets (（）「」… → U+FE35–FE44) are drawn as their vertical form so the
       // font supplies the vertical shape; ！？ and small kana draw upright unchanged.
-      const puncCp = bracketCp !== null ? null : (vo === 'Tu' ? verticalFormSubstitute(cp) : null);
+      const puncCp = bracketCp !== null || !single ? null : (vo === 'Tu' ? verticalFormSubstitute(cp) : null);
       const drawCp = bracketCp !== null ? bracketCp : puncCp;
       const drawStr = drawCp !== null ? String.fromCodePoint(drawCp) : ch;
       const cx = x + ax + adv / 2;
@@ -186,6 +209,7 @@ export function drawEaVertRun(
   fontPx: number,
   letterSpacingPx: number,
   paint: 'fill' | 'stroke' = 'fill',
+  shaped = false,
 ): void {
   drawEaVertRunWithCapability(
     ctx,
@@ -196,5 +220,65 @@ export function drawEaVertRun(
     letterSpacingPx,
     paint,
     (cp) => verticalVertGlyphReachable(ctx, cp),
+    shaped,
   );
+}
+
+/** The grapheme clusters of `text` (UAX #29). */
+function graphemeUnits(text: string): string[] {
+  const units: string[] = [];
+  let start = 0;
+  for (const end of [...graphemeClusterOffsets(text), text.length]) {
+    if (end > start) units.push(text.slice(start, end));
+    start = end;
+  }
+  return units;
+}
+
+/**
+ * A grapheme cluster's orientation (UAX #50 §3.2.1): its base's, except that a
+ * cluster with an enclosing mark (keycap, enclosing circle) stands upright.
+ */
+function clusterOrientation(unit: string): ReturnType<typeof verticalOrientation> {
+  return /\p{Me}/u.test(unit) ? 'U' : verticalOrientation(unit.codePointAt(0) ?? 0);
+}
+
+/** End (exclusive) of the maximal sideways (vo=R) run starting at `start`. */
+function sidewaysRunEnd(units: readonly string[], start: number): number {
+  let end = start + 1;
+  while (end < units.length && clusterOrientation(units[end]) === 'R') end++;
+  return end;
+}
+
+/** The shaped paint units of `text`: whole sideways runs and single clusters. */
+function shapedUnits(text: string): string[] {
+  const units = graphemeUnits(text);
+  const out: string[] = [];
+  for (let index = 0; index < units.length;) {
+    const end = clusterOrientation(units[index]) === 'R' ? sidewaysRunEnd(units, index) : index + 1;
+    out.push(units.slice(index, end).join(''));
+    index = end;
+  }
+  return out;
+}
+
+/**
+ * The advance {@link drawEaVertRun} paints `text` over when `shaped` (letter
+ * spacing 0): each maximal sideways run measured whole, every other grapheme
+ * cluster on its own. A layout that measures eaVert text with this keeps
+ * measure == draw. `measureCell` measures one such span or cluster in the current font
+ * (default: `ctx.measureText`), so a line breaker probing many prefixes can
+ * cache it.
+ */
+export function eaVertRunAdvance(
+  ctx: Ctx2D,
+  text: string,
+  measureCell: (cell: string) => number = (cell) => ctx.measureText(cell).width,
+): number {
+  // A sideways span (shaped whole) and an upright cell are each bounded by a
+  // break in orientation, so their advances are context-free: the caller may
+  // cache them.
+  let advance = 0;
+  for (const unit of shapedUnits(text)) advance += measureCell(unit);
+  return advance;
 }

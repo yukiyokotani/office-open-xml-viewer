@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -5547,8 +5547,35 @@ export function drawShapeText(
   sw: number, sh: number,
   cs: number,
   cjkFallback?: CjkLang,
+  eaVertUpright = false,
 ): void {
   if (sw <= 0 || sh <= 0 || txt.paragraphs.length === 0) return;
+  // ECMA-376 §20.1.10.83: `vert` turns all text 90 degrees clockwise and
+  // `vert270` 270 degrees. The body is laid out horizontally in the box
+  // turned with it (width and height swapped; anchor and alignment turn with
+  // the text), as the PPTX renderer does. `eaVert` takes the clockwise frame
+  // and stands each East Asian glyph back up by its UAX #50 orientation (core
+  // drawEaVertRun). Windows Excel's export of the public specimen xlsx-022
+  // shows these placements, with CJK upright and Latin and digits sideways;
+  // an unequal-inset variant of it shows that Excel keeps each inset on its
+  // own physical side (lIns left, tIns top, ...), so the insets are handed to
+  // the turned frame by the side they land on.
+  if (txt.vert === 'vert' || txt.vert === 'vert270' || txt.vert === 'eaVert') {
+    const clockwise = txt.vert !== 'vert270';
+    const { lIns, tIns, rIns, bIns } = txt;
+    const insets = clockwise
+      // Turned frame: left = top, top = right, right = bottom, bottom = left.
+      ? { lIns: tIns, tIns: rIns, rIns: bIns, bIns: lIns }
+      // Turned frame: left = bottom, top = left, right = top, bottom = right.
+      : { lIns: bIns, tIns: lIns, rIns: tIns, bIns: rIns };
+    ctx.save();
+    ctx.translate(sw / 2, sh / 2);
+    ctx.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2);
+    ctx.translate(-sh / 2, -sw / 2);
+    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz' }, sh, sw, cs, cjkFallback, txt.vert === 'eaVert');
+    ctx.restore();
+    return;
+  }
   // The shape box (sw,sh) is already cellScale-scaled by the caller, but font
   // sizes are authored in points. Multiply every px size (padding, text, math)
   // by `cs` so the contents grow/shrink with the box on Excel's zoom slider —
@@ -5675,6 +5702,18 @@ export function drawShapeText(
   // Natural (unspaced) height of each line, indexed like `lines`.
   const naturalHeights: number[] = [];
   let previousParagraph: { spaceAfter: import('./types.js').ShapeParagraph['spaceAfter']; lastNaturalHeight: number } | undefined;
+  // eaVert span and cell advances for this body, one table per font keyed by
+  // text: the break phase probes many prefixes of the same text.
+  const eaVertFonts = new Map<string, Map<string, number>>();
+  let eaVertCells = new Map<string, number>();
+  const eaVertCell = (cell: string): number => {
+    let width = eaVertCells.get(cell);
+    if (width === undefined) {
+      width = ctx.measureText(cell).width;
+      eaVertCells.set(cell, width);
+    }
+    return width;
+  };
   // The shared DrawingML break phase owns every soft opportunity. Excel keeps
   // the resource resolver, equation raster, line-box policy, and paint here.
   for (const p of txt.paragraphs) {
@@ -5731,7 +5770,13 @@ export function drawShapeText(
       firstLineIndent,
       measureText(text, style) {
         ctx.font = style.font;
-        return ctx.measureText(text).width;
+        if (!eaVertUpright) return ctx.measureText(text).width;
+        // An eaVert line advances by what its painter draws (sideways runs
+        // whole, every upright cell on its own).
+        let cells = eaVertFonts.get(style.font);
+        if (cells === undefined) eaVertFonts.set(style.font, cells = new Map());
+        eaVertCells = cells;
+        return eaVertRunAdvance(ctx, text, eaVertCell);
       },
       sameStyle: (left, right) => left.kind === right.kind
         && left.font === right.font && left.color === right.color
@@ -5933,6 +5978,13 @@ export function drawShapeText(
   // visually centered even when blockH exceeds innerH (text clips at edge).
   const y0 = drawingMlBlockTop(txt.anchor, rect, blockH);
 
+  // One text segment at an alphabetic baseline; in an eaVert frame each glyph
+  // takes its UAX #50 orientation over the same advance.
+  const paintText = (seg: Extract<Seg, { kind: 'text' }>, penX: number, baseline: number): void => {
+    if (eaVertUpright) drawEaVertRun(ctx, seg.text, penX, baseline, fontPx(seg.font), 0, 'fill', true);
+    else ctx.fillText(seg.text, penX, baseline);
+  };
+
   let lineTop = y0;
   for (const line of lines) {
     lineTop += line.gapBefore;
@@ -5971,7 +6023,7 @@ export function drawShapeText(
         if (seg.kind === 'text') {
           ctx.font = seg.font;
           ctx.fillStyle = seg.color;
-          ctx.fillText(seg.text, penX, baseline);
+          paintText(seg, penX, baseline);
         } else if (seg.kind === 'math') {
           const img = cachedTintedMathRaster(seg.render, seg.color);
           ctx.drawImage(img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
@@ -5986,7 +6038,7 @@ export function drawShapeText(
         if (seg.kind === 'text') {
           ctx.font = seg.font;
           ctx.fillStyle = seg.color;
-          ctx.fillText(seg.text, penX, baseline);
+          paintText(seg, penX, baseline);
         }
       });
     } else {
@@ -6007,7 +6059,13 @@ export function drawShapeText(
         if (seg.kind === 'text') {
           ctx.font = seg.font;
           ctx.fillStyle = seg.color;
-          ctx.fillText(seg.text, penX, y);
+          if (eaVertUpright && shared === undefined) {
+            // The eaVert painter takes the alphabetic baseline of the
+            // run's middle-centred line box.
+            ctx.textBaseline = 'alphabetic';
+            paintText(seg, penX, y + middleToAlphabetic(seg));
+            ctx.textBaseline = 'middle';
+          } else paintText(seg, penX, y);
         }
       });
     }

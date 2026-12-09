@@ -216,7 +216,7 @@ import {
   powerPointNaturalLine, type PowerPointFaceMetrics, type PowerPointFaceMetricsCache,
   POWERPOINT_FONT_ALGN_UNIT_PT, powerPointFontAlgnOffset, powerPointFontAlgnReference,
 } from './powerpoint-line-metrics.js';
-import { drawEaVertRun } from './vertical-text.js';
+import { drawEaVertRun } from '@silurus/ooxml-core';
 import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
   emptyEastAsianSlotCjkLang,
