@@ -228,30 +228,16 @@ export function drawEaVertRun(
   );
 }
 
-/**
- * The grapheme clusters of `text` (UAX #29). Where the runtime has no
- * `Intl.Segmenter`, `graphemeClusterOffsets` splits code points; the pass below
- * then rejoins a mark, variation selector, emoji modifier or tag to the
- * cluster before it, and the code point after a ZWJ, so the orientation rule
- * still sees whole clusters.
- */
+/** The grapheme clusters of `text` (UAX #29). */
 function graphemeUnits(text: string): string[] {
   const units: string[] = [];
   let start = 0;
   for (const end of [...graphemeClusterOffsets(text), text.length]) {
-    if (end > start) {
-      const unit = text.slice(start, end);
-      const last = units.length - 1;
-      if (last >= 0 && (EXTENDS_CLUSTER.test(unit) || units[last].endsWith('\u200D'))) units[last] += unit;
-      else units.push(unit);
-    }
+    if (end > start) units.push(text.slice(start, end));
     start = end;
   }
   return units;
 }
-
-/** A code point that extends the cluster before it (UAX #29 Extend / ZWJ). */
-const EXTENDS_CLUSTER = /^[\p{M}\u200D\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]/u;
 
 /**
  * A grapheme cluster's orientation (UAX #50 §3.2.1): its base's, except that a
