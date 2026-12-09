@@ -79,6 +79,22 @@ impl Properties {
         })
     }
 
+    /// A well-formed, ordinary, passive picture object whose shape names no
+    /// BLIP: `pib` (MS-ODRAW 2.3.23.5) is absent or 0, so there is no
+    /// picture to draw. Excel draws nothing for it. Every other picture
+    /// without a [`PictureReference`] (inline, linked, hidden, OLE, DDE,
+    /// icon or control pictures) is not blank and stays unprojected.
+    ///
+    /// The picture Obj framing (FtCf, FtPioGrbit) is checked as for a
+    /// referenced picture. A malformed one is not blank, so the admission of
+    /// the drawing rejects it; reading it here does not, as before.
+    pub(super) fn blank(&self, shape_flags: u32, object: Option<&[u8]>) -> bool {
+        if self.excluded || shape_flags & (1 | 4 | 8 | 16 | 1024) != 0 || self.index.is_some() {
+            return false;
+        }
+        object.is_some_and(|object| passive_object(object).unwrap_or(false))
+    }
+
     pub(super) fn reference(
         &self,
         shape_flags: u32,

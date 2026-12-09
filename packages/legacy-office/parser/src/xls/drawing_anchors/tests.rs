@@ -95,6 +95,7 @@ fn preserves_signed_fractional_endpoints_and_exact_object_ownership() {
             members: Vec::new(),
             behavior: 3,
             picture: None,
+            blank_picture: false,
             chart: None,
             from: CellCorner {
                 column: 2,

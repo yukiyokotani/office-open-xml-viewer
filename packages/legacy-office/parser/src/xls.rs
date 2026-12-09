@@ -650,8 +650,9 @@ fn prepare_workbook(workbook: &[u8]) -> Result<PreparedXls, String> {
 /// embedded chart (MS-XLS 2.4.181 ot 5 with its chart substream), a picture
 /// (ot 8 with a BLIP reference), a shape (line, rectangle, oval, arc, text
 /// box, polygon or OfficeArt shape: `shapes`), a group (ot 0) of shapes and
-/// pictures, a cell comment (ot 25, see `comments`) or a form control, which
-/// is not drawn. A grouped chart, or a chart/picture without its data, is
+/// pictures, a cell comment (ot 25, see `comments`), or a form control or a
+/// picture that names no BLIP, which are not drawn. A grouped chart, a chart
+/// without its data, or any other picture without a BLIP reference is
 /// rejected with the reason. `shapes` reads each shape's properties.
 ///
 /// Returns the stream offset of each comment object's TxO, by BoundSheet tab
@@ -718,18 +719,23 @@ fn admit_direct_object(anchor: &drawing_anchors::DrawingAnchor) -> Result<(), St
             5 if anchor.chart.is_some() => {}
             5 => return Err(unsupported("BIFF chart object without its chart substream")),
             8 if anchor.picture.is_some() => {}
-            // A picture object whose shape names no BLIP (no `pib`, MS-ODRAW
-            // 2.3.23.1): Excel draws nothing for it. `pictures` keeps only
+            // A picture object whose shape names no BLIP (`pib`, MS-ODRAW
+            // 2.3.23.5): Excel draws nothing for it. `pictures` keeps only
             // anchors with a picture, so it produces no output.
-            8 => crate::rejection::skipped("BIFF picture object without a BLIP reference"),
+            8 if anchor.blank_picture => {
+                crate::rejection::skipped("BIFF picture object without a BLIP reference")
+            }
+            8 => return Err(unsupported("BIFF picture object without a BLIP reference")),
             kind if shapes::shape_object(kind) => {}
             0 => {
                 for member in &anchor.members {
                     if shapes::form_control(member.object_type) {
                         crate::rejection::skipped("BIFF drawing object type is not projected");
-                    } else if member.object_type == 8 && member.picture.is_none() {
+                    } else if member.object_type == 8 && member.blank_picture {
                         crate::rejection::skipped("BIFF picture object without a BLIP reference");
-                    } else if !shapes::shape_object(member.object_type) && member.object_type != 8 {
+                    } else if !shapes::shape_object(member.object_type)
+                        && !(member.object_type == 8 && member.picture.is_some())
+                    {
                         return Err(unsupported(format!(
                             "grouped BIFF drawing object type {} is not projected",
                             member.object_type
@@ -780,6 +786,7 @@ mod direct_drawing_tests {
             from: corner,
             to: corner,
             picture,
+            blank_picture: false,
             chart,
         };
         let picture = || {
@@ -812,8 +819,11 @@ mod direct_drawing_tests {
                 )]
             );
         }
-        // A picture object without a BLIP is not drawn, as in Excel.
-        assert!(super::admit_direct_object(&anchor(8, None, None)).is_ok());
+        // A picture object that names no BLIP is not drawn, as in Excel;
+        // any other picture without a reference still rejects.
+        let mut blank = anchor(8, None, None);
+        blank.blank_picture = true;
+        assert!(super::admit_direct_object(&blank).is_ok());
         assert_eq!(
             take_best_effort(),
             [(
@@ -823,6 +833,7 @@ mod direct_drawing_tests {
         );
         for (kind, chart, expected) in [
             (5, None, "without its chart substream"),
+            (8, None, "without a BLIP reference"),
             (10, None, "type 10 is not projected"),
         ] {
             let error = super::admit_direct_object(&anchor(kind, chart, None)).unwrap_err();
@@ -840,6 +851,7 @@ mod direct_drawing_tests {
             groups: Vec::new(),
             shape: None,
             picture,
+            blank_picture: false,
         };
         let mut group = anchor(0, None, None);
         group.members = vec![member(3, None), member(8, picture()), member(11, None)];
@@ -852,6 +864,10 @@ mod direct_drawing_tests {
             )]
         );
         group.members = vec![member(8, None)];
+        assert!(super::admit_direct_object(&group)
+            .unwrap_err()
+            .contains("grouped BIFF drawing object type 8"));
+        group.members[0].blank_picture = true;
         assert!(super::admit_direct_object(&group).is_ok());
         assert_eq!(
             take_best_effort(),

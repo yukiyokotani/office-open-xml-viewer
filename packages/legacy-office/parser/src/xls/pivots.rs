@@ -718,6 +718,75 @@ mod tests {
     }
 
     #[test]
+    fn page_field_and_column_subheading_elements_are_carried() {
+        // The style client does not depend on the view's page or column
+        // fields: every element of the applied style is carried, as the XLSX
+        // parser carries it, whether or not the renderer places its area.
+        let mut dxf = frt(0x088d);
+        dxf.extend([0, 0, 0, 0, 1, 0]);
+        dxf.extend(5u16.to_le_bytes());
+        dxf.extend(12u16.to_le_bytes());
+        dxf.extend([0x05, 0, 0, 0, 0x59, 0x59, 0x59, 0xff]);
+        let mut style = frt(0x088f);
+        style.extend([0x02, 0]);
+        style.extend(2u32.to_le_bytes());
+        style.extend(1u16.to_le_bytes());
+        style.extend(u16::from(b'S').to_le_bytes());
+        let element = |kind: u32| {
+            let mut element = frt(0x0890);
+            for value in [kind, 1, 0] {
+                element.extend(value.to_le_bytes());
+            }
+            element
+        };
+        let (labels, subheading) = (element(0x1a), element(0x14));
+        let globals = [
+            super::super::Record {
+                kind: 0x088d,
+                offset: 0,
+                data: &dxf,
+            },
+            super::super::Record {
+                kind: 0x088f,
+                offset: 1,
+                data: &style,
+            },
+            super::super::Record {
+                kind: 0x0890,
+                offset: 2,
+                data: &labels,
+            },
+            super::super::Record {
+                kind: 0x0890,
+                offset: 3,
+                data: &subheading,
+            },
+        ];
+        crate::rejection::take_best_effort();
+        let tables = project_with(
+            &[
+                (0x00b0, sx_view([0, 0, 0, 0, 0, 0], 0)),
+                (0x0864, style_client(0x0036, "S")),
+            ],
+            &globals,
+        )
+        .unwrap();
+        let elements = &tables[0].style.as_ref().unwrap().elements;
+        let kinds: Vec<_> = elements
+            .iter()
+            .map(|element| element.kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["firstColumnSubheading", "pageFieldLabels"]);
+        for element in elements {
+            assert_eq!(
+                element.dxf.font.as_ref().unwrap().color.as_deref(),
+                Some("#595959")
+            );
+        }
+        assert!(crate::rejection::take_best_effort().is_empty());
+    }
+
+    #[test]
     fn built_in_and_default_styles_resolve_under_the_workbook_theme() {
         let scheme = [
             [0x00, 0x00, 0x00],
