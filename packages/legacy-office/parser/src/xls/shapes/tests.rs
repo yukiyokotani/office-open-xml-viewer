@@ -440,6 +440,7 @@ fn shape_facts_without_a_projection_still_reject() {
     // and with the reserved bit 7 of the Ptg set.
     for linked in [
         with(8, &[5, 0, 0x24, 1, 0, 1, 0, 0]),
+        with(8, &[5, 0, 0xa4, 1, 0, 1, 0, 0]),
         with(12, &[5, 0, 0, 0, 0, 0, 0xa4, 1, 0, 1, 0, 0]),
     ] {
         let shape = source(&linked, 1, &RECTANGLE);
