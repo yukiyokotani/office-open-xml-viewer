@@ -1323,7 +1323,7 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
   for (let p = from; p + head <= hay.length; p++) {
     let q = 0;
     while (q < head && (kinds[q] === 1 || units[q] === hay[p + q])) {
-      steps--;
+      if (--steps < 0) break;
       q++;
     }
     if (--steps < 0) {
