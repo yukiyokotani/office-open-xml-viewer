@@ -1293,6 +1293,13 @@ fn text_flow_is_the_body_direction_excel_draws() {
         assert_eq!(vert(flow), expected, "txflTextFlow {flow}");
     }
     assert!(take_best_effort().is_empty());
+    // HorzA is removed on read (MS-ODRAW note <112>): the TxO orientation decides.
+    let text = project_flow(4, 2)
+        .unwrap()
+        .and_then(|info| info.text)
+        .expect("shape text");
+    assert_eq!(text.vert, "vert270");
+    assert!(take_best_effort().is_empty());
     // The drawing-layer flow wins over a disagreeing TxO orientation.
     for (flow, rot, expected) in [
         (0, 2, "horz"),

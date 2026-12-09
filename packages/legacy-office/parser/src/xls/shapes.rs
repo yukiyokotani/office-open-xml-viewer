@@ -710,15 +710,19 @@ impl Leaf {
                 // (eaVert). Excel reads TtoBA as VertN and drops HorzA
                 // (MS-ODRAW 2.4.5 notes <109>, <112>).
                 0x0088 => {
-                    vert = Some(match value {
-                        0 | 4 => "horz",
-                        1 | 5 => "eaVert",
-                        2 => "vert270",
-                        3 => "vert",
-                        _ => {
-                            crate::rejection::spec_default("XLS text flow outside MSOTXFL", "horz")
-                        }
-                    });
+                    vert = match value {
+                        0 => Some("horz"),
+                        1 | 5 => Some("eaVert"),
+                        2 => Some("vert270"),
+                        3 => Some("vert"),
+                        // Excel removes HorzA on read (note <112>): the shape
+                        // then has no flow, and the TxO orientation decides.
+                        4 => None,
+                        _ => Some(crate::rejection::spec_default(
+                            "XLS text flow outside MSOTXFL",
+                            "horz",
+                        )),
+                    };
                 }
                 // cdirFont (2.3.21.10): rotated glyphs are not projected.
                 0x0089 => {
@@ -1378,7 +1382,12 @@ fn text(
         1 => "eaVert",
         2 => "vert270",
         3 => "vert",
-        _ => crate::rejection::spec_default("XLS TxO orientation outside rot", "horz"),
+        // MS-XLS gives no default for another value; the reader draws the
+        // text unrotated.
+        _ => {
+            crate::rejection::ignored_value("XLS TxO orientation outside rot");
+            "horz"
+        }
     };
     let vert = match vert {
         Some(flow) => {
