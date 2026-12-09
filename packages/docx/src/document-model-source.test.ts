@@ -17,10 +17,18 @@ import type { DocumentMeta } from './worker-protocol.js';
 import type { DocxDocumentModel } from './types.js';
 import { noteContinuationBoundaryModel, noteContinuationModel } from './testing/note-continuation-model.js';
 
-vi.mock('@silurus/ooxml-core', async (load) => ({
-  ...await load<typeof import('@silurus/ooxml-core')>(),
-  probeFontFamilyPresence: async () => ({ installed: new Set<string>(), checked: new Set<string>() }),
-}));
+vi.mock('@silurus/ooxml-core', async (load) => {
+  const actual = await load<typeof import('@silurus/ooxml-core')>();
+  return {
+    ...actual,
+    probeFontFamilyPresence: async () => ({ installed: new Set<string>(), checked: new Set<string>() }),
+    releaseFontFaces: (faces: Iterable<FontFace>) => {
+      const list = [...faces];
+      loadSteps.releases.push(list);
+      actual.releaseFontFaces(list);
+    },
+  };
+});
 
 // The claimed main loader repeats DocxDocument.load's preparation, so the
 // steps a later change adds to one are observed on the other here.
@@ -28,6 +36,9 @@ const loadSteps = vi.hoisted(() => ({
   servedFaceLines: [] as unknown[],
   layoutServiceOptions: [] as Record<string, unknown>[],
   provisional: [] as object[],
+  // Faces every native-route and served-face acquisition also retains.
+  sharedFaces: [] as FontFace[],
+  releases: [] as FontFace[][],
 }));
 vi.mock('./served-face-lines.js', async (load) => {
   const actual = await load<typeof import('./served-face-lines.js')>();
@@ -35,8 +46,9 @@ vi.mock('./served-face-lines.js', async (load) => {
     ...actual,
     prepareServedFaceLines: async (...args: Parameters<typeof actual.prepareServedFaceLines>) => {
       const prepared = await actual.prepareServedFaceLines(...args);
-      loadSteps.servedFaceLines.push(prepared);
-      return prepared;
+      const withShared = { ...prepared, faces: [...prepared.faces, ...loadSteps.sharedFaces] };
+      loadSteps.servedFaceLines.push(withShared);
+      return withShared;
     },
   };
 });
@@ -44,6 +56,10 @@ vi.mock('./layout-runtime.js', async (load) => {
   const actual = await load<typeof import('./layout-runtime.js')>();
   return {
     ...actual,
+    prepareMainThreadNativeRouteMetrics: async (...args: Parameters<typeof actual.prepareMainThreadNativeRouteMetrics>) => {
+      const prepared = await actual.prepareMainThreadNativeRouteMetrics(...args);
+      return { ...prepared, faces: [...prepared.faces, ...loadSteps.sharedFaces] };
+    },
     createLayoutServices: (...args: Parameters<typeof actual.createLayoutServices>) => {
       loadSteps.layoutServiceOptions.push(args[1] as Record<string, unknown>);
       return actual.createLayoutServices(...args);
@@ -193,6 +209,8 @@ afterEach(() => {
   loadSteps.servedFaceLines.length = 0;
   loadSteps.layoutServiceOptions.length = 0;
   loadSteps.provisional.length = 0;
+  loadSteps.sharedFaces.length = 0;
+  loadSteps.releases.length = 0;
 });
 
 function install(script: Script): void {
@@ -303,6 +321,19 @@ describe('DocxDocument.load with model sources', () => {
       expect(loadSteps.layoutServiceOptions).toHaveLength(1);
       expect(loadSteps.layoutServiceOptions[0]!.servedFaceLines).toBe(loadSteps.servedFaceLines[0]);
     } finally { document.destroy(); }
+  });
+
+  it('releases a face its native routes and served faces both retained once per acquisition', async () => {
+    install(parseWorkerScript(undefined));
+    const shared = { family: 'shared sentinel' } as unknown as FontFace;
+    loadSteps.sharedFaces.push(shared);
+    const { source } = fakeSource();
+    const document = await DocxDocument.load(cfbBytes(), { legacyDoc: source });
+    loadSteps.releases.length = 0;
+    document.destroy();
+    // One release call decrements a face at most once (core font-registry.ts),
+    // so two retains need two calls.
+    expect(loadSteps.releases.filter((faces) => faces.includes(shared))).toHaveLength(2);
   });
 
   it('marks the prefixes of a claimed progressive main load provisional, and its complete layout not', async () => {

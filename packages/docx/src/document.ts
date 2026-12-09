@@ -497,8 +497,11 @@ export class DocxDocument {
   /** Library-owned exact-local or pinned substitute faces in main mode. */
   /** Why a worker-mode load continued on the main thread. */
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
-  /** Native route sentinels (native-route-line-metrics.ts), main mode. */
-  private _nativeRouteFaces: FontFace[] = [];
+  /** Native route sentinels (native-route-line-metrics.ts) and served-face
+   * probes (served-face-lines.ts), main mode, one entry per acquisition. Two
+   * acquisitions may retain the same shared face, and one release call
+   * decrements a face once, so destroy() releases each acquisition on its own. */
+  private _nativeRouteFaces: FontFace[][] = [];
   /** `vert` alias session (core vert-feature-aliases.ts): main mode, where
    * vertical text of embedded faces needs aliases. Released by destroy(). */
   private _vertFeatureAliases: VertAliasSession | null = null;
@@ -747,7 +750,7 @@ export class DocxDocument {
               releaseFontFaces(measured.faces);
               return null;
             }
-            measuringDocument._nativeRouteFaces.push(...measured.faces);
+            measuringDocument._nativeRouteFaces.push(measured.faces);
             return measured;
           }, () => null)
         : null;
@@ -840,7 +843,7 @@ export class DocxDocument {
           releaseFontFaces(servedFaceLines.faces);
           throw new PaginationAbortError();
         }
-        doc._nativeRouteFaces.push(...servedFaceLines.faces);
+        doc._nativeRouteFaces.push(servedFaceLines.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
           vertAliases: doc._vertFeatureAliases ?? undefined,
@@ -1646,7 +1649,7 @@ export class DocxDocument {
     }
     this._nativeRouteFacesReleased = true;
     if (this._nativeRouteFaces?.length > 0) {
-      releaseFontFaces(this._nativeRouteFaces);
+      for (const faces of this._nativeRouteFaces) releaseFontFaces(faces);
       this._nativeRouteFaces = [];
     }
     // Release the font-source faces this document registered into the shared

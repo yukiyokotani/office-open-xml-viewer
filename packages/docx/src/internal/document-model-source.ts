@@ -303,11 +303,11 @@ export async function loadDocxModelSource(
         );
         // destroy() may have drained this document's faces while the
         // sentinels loaded: release a late acquisition before aborting.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
           releaseFontFaces(nativeRoutes.faces);
           throw new PaginationAbortError();
         }
-        doc._nativeRouteFaces.push(...nativeRoutes.faces);
+        doc._nativeRouteFaces.push(nativeRoutes.faces);
         // As DocxDocument.load: served faces without readable tables, and
         // application FontFaces of authored families, are measured here
         // (served-face-lines.ts). destroy() or the load's signal ends the wait.
@@ -328,7 +328,7 @@ export async function loadDocxModelSource(
           releaseFontFaces(servedFaceLines.faces);
           throw new PaginationAbortError();
         }
-        doc._nativeRouteFaces.push(...servedFaceLines.faces);
+        doc._nativeRouteFaces.push(servedFaceLines.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
           vertAliases: doc._vertFeatureAliases ?? undefined,
