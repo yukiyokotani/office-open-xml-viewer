@@ -5702,15 +5702,15 @@ export function drawShapeText(
   // Natural (unspaced) height of each line, indexed like `lines`.
   const naturalHeights: number[] = [];
   let previousParagraph: { spaceAfter: import('./types.js').ShapeParagraph['spaceAfter']; lastNaturalHeight: number } | undefined;
-  // eaVert span and cell advances for this body, keyed by font and text:
-  // the break phase probes many prefixes of the same text.
-  const eaVertCells = new Map<string, number>();
+  // eaVert span and cell advances for this body, one table per font keyed by
+  // text: the break phase probes many prefixes of the same text.
+  const eaVertFonts = new Map<string, Map<string, number>>();
+  let eaVertCells = new Map<string, number>();
   const eaVertCell = (cell: string): number => {
-    const key = `${ctx.font}\u0000${cell}`;
-    let width = eaVertCells.get(key);
+    let width = eaVertCells.get(cell);
     if (width === undefined) {
       width = ctx.measureText(cell).width;
-      eaVertCells.set(key, width);
+      eaVertCells.set(cell, width);
     }
     return width;
   };
@@ -5770,9 +5770,13 @@ export function drawShapeText(
       firstLineIndent,
       measureText(text, style) {
         ctx.font = style.font;
+        if (!eaVertUpright) return ctx.measureText(text).width;
         // An eaVert line advances by what its painter draws (sideways runs
         // whole, every upright cell on its own).
-        return eaVertUpright ? eaVertRunAdvance(ctx, text, eaVertCell) : ctx.measureText(text).width;
+        let cells = eaVertFonts.get(style.font);
+        if (cells === undefined) eaVertFonts.set(style.font, cells = new Map());
+        eaVertCells = cells;
+        return eaVertRunAdvance(ctx, text, eaVertCell);
       },
       sameStyle: (left, right) => left.kind === right.kind
         && left.font === right.font && left.color === right.color
