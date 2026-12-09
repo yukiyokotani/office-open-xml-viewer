@@ -1274,6 +1274,55 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     Ok(String::from_utf16_lossy(&units))
 }
 
+/// The framing of a TxO's ObjFmla (MS-XLS 2.5.187), the last field of the
+/// record: cbFmla is even and covers the rest of the record, which holds an
+/// ObjectParsedFormula (2.5.198.22: cce, four optional unused bytes, rgce)
+/// and padding. Its rgce is one Ptg of the kinds the structure allows, with
+/// its operands.
+fn linked_formula(txo: &[u8]) -> Result<(), String> {
+    let invalid = || crate::rejection::corrupt("truncated BIFF TxO formula");
+    let size = usize::from(u16_at(txo, 16)?);
+    if size % 2 != 0 || txo.len() != 18 + size {
+        return Err(invalid());
+    }
+    let cce = usize::from(u16_at(txo, 18)? & 0x7fff);
+    // rgce after the unused bytes, or directly after cce without them.
+    let single = |at: usize| txo.get(at..at + cce).is_some_and(single_ptg);
+    if single(24) || single(20) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+/// `rgce` is exactly one Ptg an ObjectParsedFormula allows (2.5.198.22).
+fn single_ptg(rgce: &[u8]) -> bool {
+    let Some(&ptg) = rgce.first() else {
+        return false;
+    };
+    // Bit 7 of every Ptg's first byte is reserved and ignored (2.5.198.25).
+    let operands = match ptg & 0x7f {
+        // PtgTbl (2.5.198.92): row and column.
+        0x02 => 4,
+        // PtgErr (2.5.198.57).
+        0x1c => 1,
+        // The other kinds carry a data type class in bits 5-6 (not 0).
+        ptg if ptg & 0x60 != 0 => match ptg & 0x1f {
+            // PtgName, PtgRef, PtgRefErr (2.5.198.76, .84, .86).
+            0x03 | 0x04 | 0x0a => 4,
+            // PtgNameX, PtgRef3d, PtgRefErr3d (2.5.198.77, .85, .87).
+            0x19 | 0x1a | 0x1c => 6,
+            // PtgArea, PtgAreaErr (2.5.198.27, .29).
+            0x05 | 0x0b => 8,
+            // PtgArea3d, PtgAreaErr3d (2.5.198.28, .30).
+            0x1b | 0x1d => 10,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    rgce.len() == 1 + operands
+}
+
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
     vert: Option<&'static str>,
@@ -1311,10 +1360,12 @@ fn text(
     let rotation = u16_at(txo, 2)?;
     let characters = usize::from(u16_at(txo, 10)?);
     let run_bytes = usize::from(u16_at(txo, 12)?);
+    // fmla (ObjFmla, 2.5.187) links the text to a cell. Excel also stores
+    // the text it last showed for that cell in the Continue records read
+    // below, and draws it: the link is not re-evaluated.
     if u16_at(txo, 16)? != 0 {
-        return Err(unsupported(
-            "XLS shape text linked to a formula is not projected",
-        ));
+        linked_formula(txo)?;
+        crate::rejection::skipped("XLS shape text linked to a formula is not projected");
     }
     // rot (TxO 2.4.329) is the BIFF orientation of the same text: no
     // rotation 0, stacked or vertical 1, 90 degrees counter-clockwise 2,
