@@ -15,9 +15,10 @@
 //!
 //! A PivotTable AutoFormat (fAutoFormat) is not drawn from the view: Excel
 //! applies it to the cells when it lays the view out and saves the result in
-//! their XFs, which are projected. Formatting the renderer cannot draw fails
-//! closed: OLAP views (SXViewEx), a built-in style in a theme-less workbook,
-//! and page-field or column-subheading style elements that would apply.
+//! their XFs, which are projected. Page-field and column-subheading style
+//! elements are carried like the XLSX parser carries them, although the
+//! renderer does not place those areas yet. OLAP views (SXViewEx) and a
+//! built-in style in a theme-less workbook still fail closed.
 
 use super::{tables, u16_at, unsupported};
 
@@ -388,7 +389,7 @@ fn table(
     // not read.
     reasons.push(feature("pivotCache"));
     let style = match &view.style {
-        Some(record) => style(record, styles, context, pages > 0, columns > 0)?,
+        Some(record) => style(record, styles, context)?,
         None => None,
     };
     Ok(xlsx_model::PivotTableMetadata {
@@ -432,8 +433,6 @@ fn style(
     record: &[u8],
     styles: &tables::Styles,
     context: &tables::Context<'_>,
-    has_pages: bool,
-    has_columns: bool,
 ) -> Result<Option<xlsx_model::PivotTableStyle>, String> {
     let flags = u16_at(record, 12)?;
     let chars = usize::from(u16_at(record, 14)?);
@@ -489,22 +488,12 @@ fn style(
                     .collect()
             }
         };
+    // Every element is projected, as the XLSX reader keeps it. The page
+    // field and column subheading elements are carried even though the
+    // worksheet renderer does not yet place those areas, so a workbook draws
+    // its pivot cells as an equivalent XLSX does.
     let mut projected = Vec::new();
     for (kind, size, dxf) in elements {
-        // The renderer draws neither the page field area nor column
-        // subheadings (it lacks the column header layout).
-        let undrawn = match kind {
-            "pageFieldLabels" | "pageFieldValues" => has_pages,
-            "firstColumnSubheading" | "secondColumnSubheading" | "thirdColumnSubheading" => {
-                has_columns && show_column_headers
-            }
-            _ => false,
-        };
-        if undrawn {
-            return Err(unsupported(
-                "XLS PivotTable style element is not representable",
-            ));
-        }
         projected.push(xlsx_model::PivotTableStyleElement {
             kind: kind.to_string(),
             size,
@@ -726,6 +715,90 @@ mod tests {
         let border = element.dxf.border.as_ref().unwrap();
         assert_eq!(border.left.as_ref().unwrap().style, "none");
         assert!(border.top.is_none());
+    }
+
+    #[test]
+    fn page_field_and_column_subheading_elements_are_carried() {
+        // Every element of the applied style is carried, as the XLSX parser
+        // carries it, also when the view has the page field and column
+        // header areas these elements format.
+        let mut dxf = frt(0x088d);
+        dxf.extend([0, 0, 0, 0, 1, 0]);
+        dxf.extend(5u16.to_le_bytes());
+        dxf.extend(12u16.to_le_bytes());
+        dxf.extend([0x05, 0, 0, 0, 0x59, 0x59, 0x59, 0xff]);
+        let mut style = frt(0x088f);
+        style.extend([0x02, 0]);
+        style.extend(2u32.to_le_bytes());
+        style.extend(1u16.to_le_bytes());
+        style.extend(u16::from(b'S').to_le_bytes());
+        let element = |kind: u32| {
+            let mut element = frt(0x0890);
+            for value in [kind, 1, 0] {
+                element.extend(value.to_le_bytes());
+            }
+            element
+        };
+        let (labels, subheading) = (element(0x1a), element(0x14));
+        let globals = [
+            super::super::Record {
+                kind: 0x088d,
+                offset: 0,
+                data: &dxf,
+            },
+            super::super::Record {
+                kind: 0x088f,
+                offset: 1,
+                data: &style,
+            },
+            super::super::Record {
+                kind: 0x0890,
+                offset: 2,
+                data: &labels,
+            },
+            super::super::Record {
+                kind: 0x0890,
+                offset: 3,
+                data: &subheading,
+            },
+        ];
+        // A view with one column field and one page field (SXPI: field 2,
+        // all items), with column headers shown (fColumnHeaders, 0x0020).
+        let mut page = Vec::new();
+        for value in [2u16, 0x7ffd, 0] {
+            page.extend(value.to_le_bytes());
+        }
+        // One column field: the data starts a row below the header
+        // (rwFirstData = rwFirstHead + cDimCol, 2.4.313).
+        let mut view = sx_view([0, 1, 1, 0, 0, 0], 0);
+        view[10..12].copy_from_slice(&10u16.to_le_bytes());
+        crate::rejection::take_best_effort();
+        let tables = project_with(
+            &[
+                (0x00b0, view),
+                (0x00b4, 1u16.to_le_bytes().to_vec()),
+                (0x00b6, page),
+                (0x0864, style_client(0x0036, "S")),
+            ],
+            &globals,
+        )
+        .unwrap();
+        assert_eq!(tables[0].column_fields, vec![1]);
+        assert_eq!(tables[0].page_fields.len(), 1);
+        assert!(tables[0].style.as_ref().unwrap().show_column_headers);
+        let elements = &tables[0].style.as_ref().unwrap().elements;
+        let kinds: Vec<_> = elements
+            .iter()
+            .map(|element| element.kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["firstColumnSubheading", "pageFieldLabels"]);
+        for element in elements {
+            assert_eq!(
+                element.dxf.font.as_ref().unwrap().color.as_deref(),
+                Some("#595959")
+            );
+        }
+        assert!(crate::rejection::take_best_effort().is_empty());
     }
 
     #[test]

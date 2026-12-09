@@ -404,9 +404,74 @@ fn shape_facts_without_a_projection_still_reject() {
         let shape = source(owned, 1, &RECTANGLE);
         project(owned, &excel_defaults(), &shape, 0xa00).unwrap_err()
     };
+    // Text linked to a cell draws the text Excel stored for it. ObjFmla
+    // (2.5.187): cbFmla 12 = ObjectParsedFormula (cce 5, unused, PtgRef
+    // B2) plus one padding byte, ending the record.
     let mut formula = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
-    formula[TXO].1[16] = 5;
-    assert!(text_error(&formula).contains("formula"));
+    let with = |size: u8, bytes: &[u8]| {
+        let mut owned = formula.clone();
+        owned[TXO].1[16] = size;
+        owned[TXO].1.extend(bytes);
+        owned
+    };
+    let valid = [5, 0, 0, 0, 0, 0, 0x24, 1, 0, 1, 0, 0];
+    for (size, bytes) in [
+        // cbFmla past the record.
+        (12, vec![]),
+        // Odd cbFmla, otherwise a valid formula.
+        (11, valid[..11].to_vec()),
+        // Bytes after the ObjFmla.
+        (12, [valid.as_slice(), &[0, 0]].concat()),
+        // Tokens that do not fit, none, a truncated PtgRef, a second Ptg
+        // and a Ptg the structure does not allow (PtgInt).
+        (2, vec![1, 0]),
+        (6, vec![1, 0, 0, 0, 0, 0]),
+        (8, vec![0, 0, 0, 0, 0, 0, 0, 0]),
+        (8, vec![1, 0, 0, 0, 0, 0, 0x24, 0]),
+        (14, vec![6, 0, 0, 0, 0, 0, 0x24, 1, 0, 1, 0, 0x1c, 0, 0]),
+        (10, vec![3, 0, 0, 0, 0, 0, 0x1e, 1, 0, 0]),
+    ] {
+        assert!(
+            text_error(&with(size, &bytes)).contains("truncated BIFF TxO formula"),
+            "{size} {bytes:?}"
+        );
+    }
+    // Without the optional unused bytes (cce, PtgRef B2, one padding byte),
+    // and with the reserved bit 7 of the Ptg set.
+    for linked in [
+        with(8, &[5, 0, 0x24, 1, 0, 1, 0, 0]),
+        with(8, &[5, 0, 0xa4, 1, 0, 1, 0, 0]),
+        with(12, &[5, 0, 0, 0, 0, 0, 0xa4, 1, 0, 1, 0, 0]),
+    ] {
+        let shape = source(&linked, 1, &RECTANGLE);
+        let text = project(&linked, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("linked text");
+        assert!(matches!(
+            &text.paragraphs[0].runs[0],
+            xlsx_model::ShapeTextRun::Text { text, .. } if text == "2018"
+        ));
+    }
+    formula[TXO].1[16] = 12;
+    formula[TXO].1.extend(valid);
+    crate::rejection::take_best_effort();
+    let shape = source(&formula, 1, &RECTANGLE);
+    let linked = project(&formula, &excel_defaults(), &shape, 0xa00)
+        .unwrap()
+        .and_then(|info| info.text)
+        .expect("linked text");
+    assert!(matches!(
+        &linked.paragraphs[0].runs[0],
+        xlsx_model::ShapeTextRun::Text { text, .. } if text == "2018"
+    ));
+    assert_eq!(
+        crate::rejection::take_best_effort(),
+        [(
+            crate::rejection::BestEffort::Skipped,
+            "XLS shape text linked to a formula is not projected"
+        )]
+    );
     assert!(text_error(&workbook(0x0244, &compressed("2018"), 4, &[(0, 0)])).contains("justified"));
     let mut rotated = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
     rotated[TXO].1[2] = 3;
