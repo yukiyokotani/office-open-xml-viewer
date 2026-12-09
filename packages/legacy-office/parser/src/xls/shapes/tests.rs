@@ -405,29 +405,39 @@ fn shape_facts_without_a_projection_still_reject() {
         project(owned, &excel_defaults(), &shape, 0xa00).unwrap_err()
     };
     // Text linked to a cell draws the text Excel stored for it. ObjFmla
-    // (2.5.187): cbFmla 12 = ObjectParsedFormula (cce 5, reserved, PtgRef
-    // B2) plus one padding byte.
+    // (2.5.187): cbFmla 12 = ObjectParsedFormula (cce 5, unused, PtgRef
+    // B2) plus one padding byte, ending the record.
     let mut formula = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
-    let mut truncated = formula.clone();
-    truncated[TXO].1[16] = 12;
-    assert!(text_error(&truncated).contains("truncated BIFF TxO formula"));
-    // A formula whose tokens do not fit in cbFmla, or that has none.
-    for (size, cce) in [(2u8, 1u8), (6, 1), (8, 0)] {
-        let mut short = formula.clone();
-        short[TXO].1[16] = size;
-        let mut bytes = vec![0; usize::from(size)];
-        bytes[0] = cce;
-        short[TXO].1.extend(bytes);
-        assert!(text_error(&short).contains("truncated BIFF TxO formula"));
+    let with = |size: u8, bytes: &[u8]| {
+        let mut owned = formula.clone();
+        owned[TXO].1[16] = size;
+        owned[TXO].1.extend(bytes);
+        owned
+    };
+    let valid = [5, 0, 0, 0, 0, 0, 0x24, 1, 0, 1, 0, 0];
+    for (size, bytes) in [
+        // cbFmla past the record.
+        (12, vec![]),
+        // Odd cbFmla, otherwise a valid formula.
+        (11, valid[..11].to_vec()),
+        // Bytes after the ObjFmla.
+        (12, [valid.as_slice(), &[0, 0]].concat()),
+        // Tokens that do not fit, none, a truncated PtgRef, a second Ptg
+        // and a Ptg the structure does not allow (PtgInt).
+        (2, vec![1, 0]),
+        (6, vec![1, 0, 0, 0, 0, 0]),
+        (8, vec![0, 0, 0, 0, 0, 0, 0, 0]),
+        (8, vec![1, 0, 0, 0, 0, 0, 0x24, 0]),
+        (14, vec![6, 0, 0, 0, 0, 0, 0x24, 1, 0, 1, 0, 0x1c, 0, 0]),
+        (10, vec![3, 0, 0, 0, 0, 0, 0x1e, 1, 0, 0]),
+    ] {
+        assert!(
+            text_error(&with(size, &bytes)).contains("truncated BIFF TxO formula"),
+            "{size} {bytes:?}"
+        );
     }
-    let mut odd = formula.clone();
-    odd[TXO].1[16] = 11;
-    odd[TXO].1.extend([0; 11]);
-    assert!(text_error(&odd).contains("truncated BIFF TxO formula"));
     formula[TXO].1[16] = 12;
-    formula[TXO]
-        .1
-        .extend([5, 0, 0, 0, 0, 0, 0x24, 1, 0, 1, 0, 0]);
+    formula[TXO].1.extend(valid);
     crate::rejection::take_best_effort();
     let shape = source(&formula, 1, &RECTANGLE);
     let linked = project(&formula, &excel_defaults(), &shape, 0xa00)
@@ -1263,4 +1273,32 @@ fn drawing_group_defaults_that_name_a_blip_are_found() {
     assert!(!names(&group(&[(0x4104, 0), (0x0181, 0x0800_0041)])));
     assert!(!names(&group(&[])));
     assert!(!super::default_names_blip(&[]).unwrap());
+}
+
+#[test]
+fn tertiary_drawing_group_defaults_that_name_a_blip_are_found() {
+    // An OfficeArtDggContainer holding one OfficeArtTertiaryFOPT.
+    let mut fopt = 0x4104u16.to_le_bytes().to_vec();
+    fopt.extend(2u32.to_le_bytes());
+    let mut child = (1u16 << 4 | 3).to_le_bytes().to_vec();
+    child.extend(0xf122u16.to_le_bytes());
+    child.extend((fopt.len() as u32).to_le_bytes());
+    child.extend(fopt);
+    let mut root = 0x000fu16.to_le_bytes().to_vec();
+    root.extend(0xf000u16.to_le_bytes());
+    root.extend((child.len() as u32).to_le_bytes());
+    root.extend(child);
+    assert!(super::default_names_blip(&[Record {
+        kind: 0x00eb,
+        offset: 0,
+        data: &root,
+    }])
+    .unwrap());
+    // The shape defaults themselves still come from the primary table only.
+    assert!(super::drawing_defaults(&[Record {
+        kind: 0x00eb,
+        offset: 0,
+        data: &root,
+    }])
+    .is_ok());
 }

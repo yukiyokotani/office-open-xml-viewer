@@ -632,3 +632,43 @@ fn workbook_sheet_count_ceiling_is_resource_policy() {
         .unwrap()
         .starts_with("LEGACY_RESOURCE_LIMIT:"));
 }
+
+#[test]
+fn a_pib_in_the_shapes_tertiary_table_keeps_a_picture_from_being_blank() {
+    // A passive picture Obj (picture::tests::object) without a primary pib.
+    let mut object = vec![0; 38];
+    for (at, value) in [
+        (0, 0x15u16),
+        (2, 0x12),
+        (4, 8),
+        (6, 7),
+        (8, 0x11),
+        (22, 7),
+        (24, 2),
+        (26, 0xffff),
+        (28, 8),
+        (30, 2),
+    ] {
+        object[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    let facts = |properties: Vec<(u16, u32)>| Facts {
+        shape_id: 1,
+        shape_flags: 0x200,
+        kind: 75,
+        anchor: None,
+        child_anchor: None,
+        group_rect: None,
+        object: None,
+        object_data: Some(&object),
+        chart: None,
+        text: None,
+        picture: picture::Properties::default(),
+        properties,
+        complex: Vec::new(),
+    };
+    assert!(facts(Vec::new()).blank_picture());
+    assert!(facts(vec![(0x4104, 0), (0x0181, 7)]).blank_picture());
+    assert!(!facts(vec![(0x4104, 3)]).blank_picture());
+    // A complex (inline) BLIP: the value is its size.
+    assert!(!facts(vec![(0xc104, 0)]).blank_picture());
+}

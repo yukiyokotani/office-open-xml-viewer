@@ -556,16 +556,17 @@ impl Table {
 /// properties of every shape in the workbook (MsoDrawingGroup, MS-XLS 2.4.170).
 fn drawing_defaults(records: &[Record<'_>]) -> Result<Table, String> {
     let mut table = Table::default();
-    visit_defaults(records, |p| table.add(p.opid, p.value))?;
+    visit_defaults(records, false, |p| table.add(p.opid, p.value))?;
     Ok(table)
 }
 
 /// Whether the drawing group's default properties (MS-ODRAW 2.2.12
-/// OfficeArtDggContainer, drawingPrimaryOptions) name a BLIP (`pib`,
-/// 2.3.23.5) that a picture shape without its own `pib` would take.
+/// OfficeArtDggContainer, drawingPrimaryOptions or drawingTertiaryOptions)
+/// name a BLIP (`pib`, 2.3.23.5) that a picture shape without its own `pib`
+/// would take.
 pub(super) fn default_names_blip(records: &[Record<'_>]) -> Result<bool, String> {
     let mut names = false;
-    visit_defaults(records, |p| {
+    visit_defaults(records, true, |p| {
         if p.opid & 0x3fff == 0x104 && (p.complex.is_some() || p.value != 0) {
             names = true;
         }
@@ -574,9 +575,11 @@ pub(super) fn default_names_blip(records: &[Record<'_>]) -> Result<bool, String>
     Ok(names)
 }
 
-/// Visit every property of the drawing group's default property tables.
+/// Visit every property of the drawing group's primary default property
+/// table, and of its tertiary one when `tertiary` is set.
 fn visit_defaults(
     records: &[Record<'_>],
+    tertiary: bool,
     mut visit: impl FnMut(crate::officeart::properties::Property<'_>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut bytes = Vec::new();
@@ -605,6 +608,8 @@ fn visit_defaults(
         let (record, next) = record_with_end(&bytes[..end], at, &mut work, "XLS drawing group")?;
         if record.kind == 0xf00b {
             crate::officeart::properties::visit(record, &mut work, &mut visit)?;
+        } else if tertiary && record.kind == 0xf122 {
+            crate::officeart::properties::visit_tertiary(record, &mut work, &mut visit)?;
         }
         at = next;
     }
@@ -1280,6 +1285,45 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     Ok(String::from_utf16_lossy(&units))
 }
 
+/// The framing of a TxO's ObjFmla (MS-XLS 2.5.187), the last field of the
+/// record: cbFmla is even and covers the rest of the record, which holds an
+/// ObjectParsedFormula (2.5.198.22, cce, four unused bytes, rgce) and
+/// padding. Its rgce is one Ptg of the kinds the structure allows, with its
+/// operands.
+fn linked_formula(txo: &[u8]) -> Result<(), String> {
+    let invalid = || unsupported("truncated BIFF TxO formula");
+    let size = usize::from(u16_at(txo, 16)?);
+    if size % 2 != 0 || txo.len() != 18 + size || size < 6 {
+        return Err(invalid());
+    }
+    let cce = usize::from(u16_at(txo, 18)? & 0x7fff);
+    let rgce = txo.get(24..24 + cce).ok_or_else(invalid)?;
+    let operands = match rgce.first().copied().ok_or_else(invalid)? {
+        // PtgTbl (2.5.198.89): row and column.
+        0x02 => 4,
+        // PtgErr (2.5.198.57).
+        0x1c => 1,
+        // The other kinds carry a data type class in bits 5-6 (not 0) and
+        // keep bit 7 clear (2.5.198.25).
+        ptg if ptg & 0x60 != 0 && ptg & 0x80 == 0 => match ptg & 0x1f {
+            // PtgName, PtgRef, PtgRefErr (2.5.198.76, .84, .86).
+            0x03 | 0x04 | 0x0a => 4,
+            // PtgNameX, PtgRef3d, PtgRefErr3d (2.5.198.77, .85, .87).
+            0x19 | 0x1a | 0x1c => 6,
+            // PtgArea, PtgAreaErr (2.5.198.27, .29).
+            0x05 | 0x0b => 8,
+            // PtgArea3d, PtgAreaErr3d (2.5.198.28, .30).
+            0x1b | 0x1d => 10,
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
+    if cce != 1 + operands {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
     margins: [u32; 4],
@@ -1317,21 +1361,9 @@ fn text(
     let run_bytes = usize::from(u16_at(txo, 12)?);
     // fmla (ObjFmla, 2.5.187) links the text to a cell. Excel also stores
     // the text it last showed for that cell in the Continue records read
-    // below, and draws it: the link is not re-evaluated. Its framing is
-    // still checked: cbFmla is even and its bytes are in the record, and
-    // they hold an ObjectParsedFormula (2.5.198.22) whose cce (> 0) token
-    // bytes follow its four unused bytes.
-    let formula = usize::from(u16_at(txo, 16)?);
-    if formula != 0 {
-        let tokens = txo
-            .get(18..20)
-            .map(|cce| usize::from(u16::from_le_bytes([cce[0], cce[1]]) & 0x7fff));
-        if formula % 2 != 0
-            || txo.len() < 18 + formula
-            || tokens.is_none_or(|cce| cce == 0 || 6 + cce > formula)
-        {
-            return Err(unsupported("truncated BIFF TxO formula"));
-        }
+    // below, and draws it: the link is not re-evaluated.
+    if u16_at(txo, 16)? != 0 {
+        linked_formula(txo)?;
         crate::rejection::skipped("XLS shape text linked to a formula is not projected");
     }
     if rotation != 0 {
