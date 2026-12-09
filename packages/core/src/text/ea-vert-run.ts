@@ -1,14 +1,14 @@
 // ECMA-376 §20.1.10.83 ST_TextVerticalType `eaVert` ("East Asian Vertical") —
 // per-glyph orientation for a text body laid out in the +90°-rotated frame.
+// Shared by the PPTX and XLSX shape-text painters.
 //
 // The renderer draws an eaVert body by rotating the whole context +90° clockwise
-// and re-running the HORIZONTAL layout inside that rotated frame (see
-// `renderTextBody`): a plain `ctx.fillText` then advances DOWN the column (logical
-// +x → physical +y), which is the character progression a vertical line wants —
-// but every glyph is left lying on its right side (rotated with the page). Which
-// glyphs must be stood back UP is decided by the Unicode UAX#50
-// Vertical_Orientation (vo) property (core `verticalOrientation`), NOT an ad-hoc
-// CJK-vs-Latin guess:
+// and re-running the HORIZONTAL layout inside that rotated frame: a plain
+// `ctx.fillText` then advances DOWN the column (logical +x → physical +y), which
+// is the character progression a vertical line wants — but every glyph is left
+// lying on its right side (rotated with the page). Which glyphs must be stood
+// back UP is decided by the Unicode UAX#50 Vertical_Orientation (vo) property
+// (`verticalOrientation`), NOT an ad-hoc CJK-vs-Latin guess:
 //   • vo=U  (upright): CJK ideographs, kana, Hangul, fullwidth forms/digits. Drawn
 //     with a local −90° counter-rotation about the cell centre, cancelling the
 //     page rotation so the glyph stands upright while still advancing down.
@@ -30,11 +30,11 @@
 //   • vo=R  (rotated): Latin letters, Western digits, Latin punctuation stay
 //     SIDEWAYS (rotated with the page) — the conventional "縦中横 not applied" look.
 //
-// This mirrors the docx tbRl vertical draw (packages/docx/src/vertical-text.ts):
-// the geometry is the same rotate-layout, and both consume the SAME core UAX#50
-// classifier — no new shared abstraction is introduced (issue #790). The XLSX
-// stacked path is DIFFERENT geometry (no page rotation), so it keeps its own tiny
-// helper; only the classifier is shared across the three formats.
+// PowerPoint and Excel draw eaVert this way (CJK upright, Latin sideways; the
+// Windows Excel export of the public specimen xlsx-022 shows the same), so both
+// packages paint through this helper. The DOCX tbRl draw is the same geometry
+// and classifier; the XLSX stacked (wordArtVert / textRotation 255) path is a
+// different geometry and keeps its own helper.
 
 import {
   verticalOrientation,
@@ -42,11 +42,10 @@ import {
   verticalBracketFormSubstitute,
   verticalTrUprightFallback,
   verticalTrLongMark,
-  verticalVertGlyphReachable,
-  withVertFeature,
-  emBoxCenterAboveBaseline,
-  inkCenterAboveMiddlePx,
-} from '@silurus/ooxml-core';
+} from './vertical-orientation';
+import { verticalVertGlyphReachable, withVertFeature } from './vertical-vert-feature';
+import { emBoxCenterAboveBaseline } from './em-box-center';
+import { inkCenterAboveMiddlePx } from './vertical-glyph-metrics';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type VertCapability = (cp: number) => boolean;
