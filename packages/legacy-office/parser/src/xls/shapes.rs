@@ -645,6 +645,7 @@ impl Leaf {
         let mut margins = DEFAULT_MARGINS;
         let mut wrap = "square";
         let mut anchor_text = None;
+        let mut vert = "horz";
         let mut direction = Direction::LeftToRight;
         let mut rotation = 0i32;
         let mut inscribed = false;
@@ -702,9 +703,25 @@ impl Leaf {
                 0x0157 => inscribed = value != 0,
                 // Geometry Boolean Properties (2.3.6.31): fill/line vetoes.
                 0x017f => paint.property(id, value)?,
-                // txflTextFlow and cdirFont (2.3.21.9-10): horizontal text.
-                // Vertical or rotated text flow is not projected.
-                0x0088 | 0x0089 => {
+                // txflTextFlow (2.3.21.9, MSOTXFL 2.4.5) as the DrawingML
+                // body direction (ECMA-376 20.1.10.83). Excel's controls
+                // write upward text as BtoT (vert270), downward text as
+                // TtoBN (vert) and East Asian vertical text as VertN
+                // (eaVert). Excel reads TtoBA as VertN and drops HorzA
+                // (MS-ODRAW 2.4.5 notes <109>, <112>).
+                0x0088 => {
+                    vert = match value {
+                        0 | 4 => "horz",
+                        1 | 5 => "eaVert",
+                        2 => "vert270",
+                        3 => "vert",
+                        _ => {
+                            crate::rejection::spec_default("XLS text flow outside MSOTXFL", "horz")
+                        }
+                    };
+                }
+                // cdirFont (2.3.21.10): rotated glyphs are not projected.
+                0x0089 => {
                     if value != 0 {
                         return Err(unsupported(format!(
                             "XLS drawing shape property {id:#06x}={value:#x} is not projected"
@@ -828,6 +845,7 @@ impl Leaf {
                 offset,
                 TextLayout {
                     anchor_text,
+                    vert,
                     margins,
                     wrap,
                     direction,
@@ -1258,6 +1276,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
 
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
+    vert: &'static str,
     margins: [u32; 4],
     wrap: &'a str,
     direction: Direction,
@@ -1275,6 +1294,7 @@ fn text(
 ) -> Result<Option<xlsx_model::ShapeText>, String> {
     let TextLayout {
         anchor_text,
+        vert,
         margins,
         wrap,
         direction,
@@ -1296,7 +1316,17 @@ fn text(
             "XLS shape text linked to a formula is not projected",
         ));
     }
-    if rotation != 0 {
+    // rot (TxO 2.4.329) is the BIFF orientation Excel also writes for the
+    // text flow above, which decides: upward 2, downward 3, and stacked 1
+    // for East Asian vertical text (Excel's controls). Another orientation
+    // is not projected.
+    let echoed = match vert {
+        "vert270" => 2,
+        "vert" => 3,
+        "eaVert" => 1,
+        _ => 0,
+    };
+    if rotation != echoed {
         return Err(unsupported("rotated XLS shape text is not projected"));
     }
     let align = match (grbit >> 1) & 7 {
@@ -1468,7 +1498,7 @@ fn text(
         // optional DrawingML body properties; use the model defaults.
         anchor_ctr: false,
         spc_first_last_para: false,
-        vert: "horz".into(),
+        vert: vert.into(),
         paragraphs,
     }))
 }

@@ -383,8 +383,7 @@ fn shape_facts_without_a_projection_still_reject() {
         "non-solid XLS shape lines",
     );
     reject(&[(0x0085, 1)], 1, 0xa00, "wrapping");
-    // Vertical text flow and rotated fonts.
-    reject(&[(0x0088, 2)], 1, 0xa00, "property 0x0088");
+    // Rotated fonts.
     reject(&[(0x0089, 1)], 1, 0xa00, "property 0x0089");
     reject(&[(0x0087, 0)], 1, 0xa00, "disagrees");
     reject(&[(0x033f, 0x0001_0001)], 1, 0xa00, "background");
@@ -1192,4 +1191,56 @@ fn open_freeform_paths_are_projected_only_without_a_shape_fill() {
         .unwrap();
     assert!(info.fill.is_none());
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths[0].stroke));
+}
+
+#[test]
+fn text_flow_is_the_body_direction_excel_draws() {
+    let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    // Excel writes the TxO rot that goes with the flow.
+    let project_flow = |flow: u32, rot: u8| {
+        let mut owned = owned.clone();
+        owned[TXO].1[2] = rot;
+        let mut properties = RECTANGLE.to_vec();
+        properties.push((0x0088, flow));
+        let shape = source(&owned, 1, &properties);
+        project(&owned, &excel_defaults(), &shape, 0xa00)
+    };
+    let rot = |flow: u32| match flow {
+        1 | 5 => 1,
+        2 => 2,
+        3 => 3,
+        _ => 0,
+    };
+    let vert = |flow: u32| {
+        project_flow(flow, rot(flow))
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("shape text")
+            .vert
+    };
+    take_best_effort();
+    // HorzN, TtoBA (read as VertN), BtoT, TtoBN, HorzA (dropped), VertN.
+    for (flow, expected) in [
+        (0, "horz"),
+        (1, "eaVert"),
+        (2, "vert270"),
+        (3, "vert"),
+        (4, "horz"),
+        (5, "eaVert"),
+    ] {
+        assert_eq!(vert(flow), expected, "txflTextFlow {flow}");
+    }
+    assert!(take_best_effort().is_empty());
+    // A TxO orientation that is not the flow's is not projected.
+    for (flow, rot) in [(0, 2), (2, 3), (3, 0), (5, 3)] {
+        assert!(project_flow(flow, rot)
+            .unwrap_err()
+            .contains("rotated XLS shape text"));
+    }
+    // A value outside MSOTXFL takes the default, HorzN.
+    assert_eq!(vert(6), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS text flow outside MSOTXFL")]
+    );
 }
