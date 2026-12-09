@@ -75,6 +75,10 @@ export interface LayoutSourceAcquisitionFacts {
 export interface LayoutSourceFontFacts {
   readonly familyClasses: Readonly<Record<string, string>>;
   readonly familyPitches: Readonly<Record<string, string>>;
+  /** §17.8.3.13 PANOSE-1 per font-table name; absent in hand-built sources. */
+  readonly familyPanoses?: Readonly<Record<string, string>>;
+  /** §17.8.3.20 `w:sig@csb0` per font-table name; absent in hand-built sources. */
+  readonly familyCodePages?: Readonly<Record<string, string>>;
   readonly majorFamily: string | null;
   readonly minorFamily: string | null;
   readonly embeddedFonts: readonly EmbeddedFontRef[];

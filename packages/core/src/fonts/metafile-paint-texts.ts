@@ -17,9 +17,9 @@
  *   units, separately positioned cells and lone mirrored characters), ZWJ
  *   (cursive context of separately drawn cells) and the GDI metric probes
  *   (`Hg`, the weighted average-width letters). A SYMBOL_CHARSET string
- *   paints differently depending on whether the host has the face (the font
- *   mapper's substitute otherwise); both outcomes and the font-coded probe
- *   are returned. Records the player never draws (no font, malformed font,
+ *   paints differently depending on whether the host face draws its codes
+ *   (its repertoire's Unicode otherwise); both outcomes and the font-coded
+ *   probe are returned. Records the player never draws (no font, malformed font,
  *   zero height, `@` vertical face, ETO_GLYPH_INDEX) paint nothing;
  * - EMF EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8): the UTF-16 string, and for a string
  *   with Windows symbol cmap codes (U+F000–F0FF) every repertoire conversion
@@ -33,7 +33,7 @@
  */
 import { isEmf, isWmf } from '../image/wmf.js';
 import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
-import { decodeMetafileSymbolText } from './metafile-symbol-encoding.js';
+import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
  * (`faceMetrics` measures `Hg`; the average width weighs `a`–`z` and space)
@@ -73,8 +73,6 @@ const EMR_EXTTEXTOUTW = 84;
 /** The EMF player's text-unit work limit (emf.ts): a longer string throws
  * before drawing. */
 const MAX_EMF_TEXT_UNITS = 0x10000;
-/** The symbol repertoires `decodeMetafileSymbolText` knows. */
-const EMF_SYMBOL_FACES = ['Symbol', 'MT Extra'] as const;
 
 /** Visit, record by record, every text the metafile `bytes` may paint or
  * measure (see the module notes), each to be demanded literally; nothing for
@@ -117,10 +115,10 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
       probed = true;
       for (const probe of WMF_PROBE_TEXTS) if (!visit(probe)) return false;
     }
-    // A SYMBOL_CHARSET face either draws its font codes itself or is
-    // replaced by the font mapper's substitute, as the host decides at paint
-    // time (wmf-text.ts `hostFaceCovers`, which measures the font-coded
-    // string): both decodings, and that probe.
+    // A SYMBOL_CHARSET face either draws its font codes itself or, for a
+    // face with a published repertoire, converts the codes it does not draw,
+    // as the host decides at paint time (wmf-text.ts `hostFaceCovers`, which
+    // measures each font-coded character): both decodings, and that probe.
     const symbol = font.charset === SYMBOL_CHARSET;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
     for (const covers of symbol ? [false, true] : [false]) {
@@ -222,7 +220,7 @@ function visitEmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
         // A SYMBOL_CHARSET font's cmap codes are converted through its
         // published repertoire when the record has no options (emf.ts).
         if (options === 0 && /[\uf000-\uf0ff]/.test(string)) {
-          for (const face of EMF_SYMBOL_FACES) {
+          for (const face of METAFILE_SYMBOL_FACES) {
             const converted = decodeMetafileSymbolText(string, face, true);
             if (converted !== null && !visit(converted)) return;
           }

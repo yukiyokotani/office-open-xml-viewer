@@ -4,7 +4,7 @@ import type { LayoutServices, MathRenderer } from './layout/types.js';
 import type { ChartThreeDRenderer, ChartRegionMapRenderer, ChartExRenderer, ImageResourceOptions, TiffRenderer, SvgBlobDecoder } from '@silurus/ooxml-core';
 export type { DocxTextRunInfo } from './types';
 import { bodyMathOccurrences } from './layout/resources.js';
-import { paintResourceRegistryOf, privateResourceLookupOf, textAdvanceLookupOf } from './layout/runtime-state.js';
+import { paintResourceRegistryOf, privateResourceLookupOf, textAdvanceLookupOf, vertAliasSessionOf } from './layout/runtime-state.js';
 import { selectDocumentLayoutPage, withErrorPlaceholderPage } from './layout/document-layout-variants.js';
 import type { WireErrorPlaceholder } from './layout/error-page.js';
 import { rasterPaintOccurrencesForPage } from './layout/text-index.js';
@@ -144,6 +144,7 @@ function normalizeRenderOptions(
       parseError: source.fatalParse !== null,
       registry: paintResourceRegistryOf(services),
       textAdvances: textAdvanceLookupOf(services),
+      vertAliases: vertAliasSessionOf(services),
       rasterPaintOccurrences: rasterPaintOccurrencesForPage(selection.layout, pageIndex),
       privateResources: privateResourceLookupOf<CanvasImageSource>(services),
       textRuns: options.onTextRun

@@ -1,7 +1,8 @@
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { fontTableFact } from './line-breaker/font-routes.js';
+import { ScriptPreloadAccumulator, cjkPaintFaceNames, containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
+  cjkLangFromCharset,
   cjkLangFromLanguage,
   scriptPreloadNamesForText,
   substituteEntryCoversText,
@@ -16,6 +17,9 @@ import {
   type FontSubstitution,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { declaredFontSubstitutions } from './font-substitution-scope.js';
+import type { DocxFontPresence } from './font-plan.js';
+
+export { docxFontPresence, type DocxFontPresence } from './font-plan.js';
 import type { DocxDocumentModel } from './types.js';
 import { docxRenderedTextUsages } from './document-content.js';
 
@@ -94,13 +98,28 @@ export interface DocxFontDemandCandidates {
  * Eagerly fetching multi-MB CJK families for a document with no CJK glyphs
  * would block first paint for nothing, so script fallbacks follow the text.
  */
+/** The CJK text a routed chain head paints: the Japanese, Chinese and
+ * Korean heads all hold Han and Kana, but only the Korean face holds Hangul,
+ * so Hangul keeps its script demand (the Korean face, later in every chain). */
+const ROUTED_CJK_HEAD_TEXT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+
 export function docxFontDemandCandidates(
   doc: DocxDocumentModel,
   substitutions: readonly FontSubstitution[],
   fallback?: CjkLang,
 ): DocxFontDemandCandidates {
-  const cjkLang =
-    classifyCjkFont(doc.majorFont) ?? classifyCjkFont(doc.minorFont) ?? fallback ?? null;
+  // The theme faces' fontTable charsets (§17.8.3.2), else the caller's
+  // fallback; never a face name.
+  const charsets = (doc as { fontFamilyCharsets?: Record<string, string> }).fontFamilyCharsets ?? {};
+  // One fontTable lookup per family spelling.
+  const charsetLangs = new Map<string, CjkLang | null>();
+  const charsetLang = (family: string | undefined) => {
+    if (!family) return null;
+    let lang = charsetLangs.get(family);
+    if (lang === undefined) charsetLangs.set(family, lang = cjkLangFromCharset(fontTableFact(charsets, family)));
+    return lang;
+  };
+  const cjkLang = charsetLang(doc.majorFont) ?? charsetLang(doc.minorFont) ?? fallback ?? null;
   const scripts = new ScriptPreloadAccumulator(cjkLang);
   const languageNames = new Set<string>();
   const authored = new Map<string, string>();
@@ -132,17 +151,42 @@ export function docxFontDemandCandidates(
     for (const script of scopedScripts.get(fontFamilyKey(name)) ?? []) prove(fontFamilyKey(name), script);
   }
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
+    // The usage's effective CJK route is resolved first, in the paint
+    // stack's precedence (line-breaker/font-routes.ts): a face's fontTable
+    // charset (§17.8.3.2), else the run's East Asian language, and only
+    // then the generic script demand with the document hint.
+    let routed = false;
     for (const family of usage.fontFamilies) {
       const name = family?.trim();
       if (!name) continue;
       addAuthored(name);
+      // A face whose fontTable charset (§17.8.3.2) names a CJK language
+      // leads its stack's CJK chain with that language for every text
+      // (line-breaker/font-routes.ts sansTail/serifTail): preload the faces
+      // that chain paints this text with (core cjkPaintFaceNames).
+      for (const face of cjkPaintFaceNames(charsetLang(name), usage.text)) {
+        languageNames.add(face);
+        routed = true;
+      }
       const key = familyKey(name);
       for (const script of scopedScripts.get(key) ?? []) {
         if (!proven.get(key)?.has(script) && substituteEntryCoversText({ script }, usage.text, 'any')) prove(key, script);
       }
     }
     const region = cjkLangFromLanguage(usage.eastAsiaLanguage);
-    if (region) {
+    // Text without Han takes no document CJK fallback and no language list
+    // (layout/text.ts resolve): its stack leads with the Japanese chain
+    // (font-routes.ts sansTail/serifTail), whatever its Kana or Hangul, so
+    // preload that chain's head too. The script demand below still fetches
+    // the face that holds its glyphs (Hangul → Korean).
+    if (!routed && !containsHanScript(usage.text)) {
+      for (const face of cjkPaintFaceNames('jp', usage.text)) languageNames.add(face);
+    }
+    if (routed) {
+      // The route's chain head paints the Han and Kana; the rest, Hangul
+      // included, takes the generic demand.
+      scripts.addText([usage.text.replace(ROUTED_CJK_HEAD_TEXT_RE, '')]);
+    } else if (region) {
       for (const name of scriptPreloadNamesForText([usage.text], region, true)) languageNames.add(name);
     } else {
       scripts.addText([usage.text]);
@@ -154,7 +198,8 @@ export function docxFontDemandCandidates(
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
   return {
     authored: [...authored.values()],
-    fallback: [...new Set([...scripts.names(), ...languageNames])],
+    // Routed faces precede the generic script demand.
+    fallback: [...new Set([...languageNames, ...scripts.names()])],
     substituteScripts: Object.freeze(Object.fromEntries([...authored.keys()].map((key) =>
       [key, Object.freeze([...(proven.get(key) ?? [])].sort())]))),
   };
@@ -178,31 +223,26 @@ export interface DocxFontFamilyPlan {
 /**
  * Library policy: the authored family names the face to use, so an installed
  * authored face is never displaced by a source face. A family counts as
- * installed when any exact local route of it loaded, or when the family
- * presence probe that {@link docxOfficeFontFallbackRequests} queues for every
- * authored family found it. Installed families are therefore never demanded,
- * and a source is never asked for a family the host already has.
+ * installed when the family presence probe (font-plan.ts
+ * {@link docxFontPresenceFamilies}, core probeFontFamilyPresence) found it.
+ * Installed families are therefore never demanded, and a source is never
+ * asked for a family the host already has.
  */
 export function docxFontFamilyPlan(
   doc: DocxDocumentModel,
   sources: readonly FontSourceDescriptor[],
   cjkFallback: CjkLang | undefined,
-  officeFonts: DocxOfficeFontPresence,
+  presence: DocxFontPresence,
 ): DocxFontFamilyPlan {
   const substitutions = declaredFontSubstitutions(sources);
   const candidates = docxFontDemandCandidates(doc, substitutions, cjkFallback);
-  const probed = new Set(officeFonts.installed ?? []);
-  const checked = officeFonts.presenceChecked === undefined ? undefined : new Set(officeFonts.presenceChecked);
-  // Any proven face of the family counts, whichever styles produced it.
-  const routedFamilies = new Set(Object.keys(officeFonts.routes).map((key) => key.split(':')[0]));
-  const installed = (family: string) => {
-    const key = family.trim().toLowerCase();
-    return routedFamilies.has(key) || probed.has(key);
-  };
-  // Only a family proven missing is demanded: one whose presence probe did
-  // not complete (past the probe's source cap or deadline) keeps its host
-  // face, so a source face never shadows an installed font it was not
-  // checked against. Without presence facts every family counts as checked.
+  const probed = new Set(presence.installed ?? []);
+  const checked = presence.presenceChecked === undefined ? undefined : new Set(presence.presenceChecked);
+  const installed = (family: string) => probed.has(family.trim().toLowerCase());
+  // Only a family proven missing is demanded: one whose presence the realm
+  // could not judge keeps its host face, so a source face never shadows an
+  // installed font it was not checked against. Without presence facts every
+  // family counts as checked.
   const families = candidates.authored.filter((family) => !installed(family)
     && (checked === undefined || checked.has(family.trim().toLowerCase())));
   // A family with an admissible substitute: unscoped, or scoped to a script
@@ -226,45 +266,34 @@ export function docxFontFamilyPlan(
   });
 }
 
-/** The installed-face facts {@link docxFontFamilyPlan} reads: exact local
- * routes, families the presence probe found installed, and every family whose
- * presence probe completed. */
-export type DocxOfficeFontPresence = Readonly<{
-  routes: Readonly<Record<string, unknown>>;
-  installed?: readonly string[];
-  presenceChecked?: readonly string[];
-}>;
-
 /**
- * Complete the presence facts of `officeFonts` for font-source demand: the
- * office-fallback load probes at most one capped batch of families, so every
- * authored candidate it did not prove installed or check is probed now in
- * batches ({@link probeFontFamilyPresence}), and the results are merged. Only
- * called with font sources configured; the default path keeps its single
- * capped probe.
+ * Complete the presence facts of `presence` for font-source demand: every
+ * demanded authored candidate (chart faces included) that the load's probe
+ * did not prove installed or check is probed now
+ * ({@link probeFontFamilyPresence}), and the results are merged. Only called
+ * with font sources configured.
  */
-export async function completeDocxFontPresence<T extends DocxOfficeFontPresence>(
+export async function completeDocxFontPresence<T extends DocxFontPresence>(
   doc: DocxDocumentModel,
   sources: readonly FontSourceDescriptor[],
   cjkFallback: CjkLang | undefined,
-  officeFonts: T,
+  presence: T,
   probe: (families: readonly string[]) => Promise<FontFamilyPresence> = (families) => probeFontFamilyPresence(families),
 ): Promise<T> {
-  const routed = new Set(Object.keys(officeFonts.routes).map((key) => key.split(':')[0]));
-  const installed = new Set(officeFonts.installed ?? []);
-  const checked = new Set(officeFonts.presenceChecked ?? []);
+  const installed = new Set(presence.installed ?? []);
+  const checked = new Set(presence.presenceChecked ?? []);
   const unproven = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback).authored
     .filter((family) => {
       const key = family.trim().toLowerCase();
-      return !routed.has(key) && !installed.has(key) && !checked.has(key);
+      return !installed.has(key) && !checked.has(key);
     });
   if (unproven.length > 0) {
-    const presence = await probe(unproven);
-    for (const family of presence.installed) installed.add(family);
-    for (const family of presence.checked) checked.add(family);
+    const probed = await probe(unproven);
+    for (const family of probed.installed) installed.add(family);
+    for (const family of probed.checked) checked.add(family);
   }
   return {
-    ...officeFonts,
+    ...presence,
     ...(installed.size > 0 ? { installed: [...installed].sort() } : {}),
     presenceChecked: [...checked].sort(),
   };

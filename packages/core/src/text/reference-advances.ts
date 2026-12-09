@@ -39,6 +39,7 @@
  */
 
 import { saveCanvasState } from '../internal/canvas-language.js';
+import { vertFeatureScopedFont } from '../fonts/vert-feature-aliases.js';
 
 /**
  * Reference em in CSS px. Embedded bitmap strikes are indexed by a uint8 ppem
@@ -426,15 +427,51 @@ export function fillTextAtReference(
   y: number,
   lang?: string,
 ): void {
+  drawTextAtReference(ctx, reference, x, y, lang, () => ctx.fillText(text, 0, 0));
+}
+
+/** The drawing subset {@link strokeTextAtReference} uses. */
+export interface ReferenceTextStrokeTarget extends Omit<ReferenceTextPaintTarget, 'fillText'> {
+  lineWidth: number;
+  strokeText(text: string, x: number, y: number): void;
+}
+
+/** {@link fillTextAtReference} for `strokeText`: the caller's `lineWidth`
+ * keeps its width in the caller's frame under the reference scale. */
+export function strokeTextAtReference(
+  ctx: ReferenceTextStrokeTarget,
+  reference: ReferenceTextFont,
+  text: string,
+  x: number,
+  y: number,
+  lang?: string,
+): void {
+  const lineWidth = ctx.lineWidth;
+  drawTextAtReference(ctx, reference, x, y, lang, () => {
+    ctx.lineWidth = lineWidth / reference.scale;
+    ctx.strokeText(text, 0, 0);
+  });
+}
+
+function drawTextAtReference(
+  ctx: Omit<ReferenceTextPaintTarget, 'fillText'>,
+  reference: ReferenceTextFont,
+  x: number,
+  y: number,
+  lang: string | undefined,
+  draw: () => void,
+): void {
   const spacing = ctx.letterSpacing;
   if (lang === undefined) ctx.save();
   else saveCanvasState(ctx, lang);
   try {
     ctx.translate(x, y);
     ctx.scale(reference.scale, reference.scale);
-    ctx.font = reference.font;
+    // Inside a vertical draw that selected `vert` aliases, the reference
+    // shorthand selects them too (fonts/vert-feature-aliases.ts).
+    ctx.font = vertFeatureScopedFont(ctx, reference.font);
     ctx.letterSpacing = scaledLetterSpacing(spacing, 1 / reference.scale);
-    ctx.fillText(text, 0, 0);
+    draw();
   } finally {
     ctx.restore();
   }

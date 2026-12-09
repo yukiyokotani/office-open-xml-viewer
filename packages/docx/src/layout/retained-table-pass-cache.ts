@@ -34,12 +34,12 @@ import type { LayoutServices } from './types.js';
  * - `replaced`: fields table acquisition never reads from the outer state
  *   (cell states replace `floats`, `floatParaSeq`, `y` and the page-start
  *   prescan set; `frozenAnchorFrames` is consulted only by body paragraphs).
- * - `anchor`: inputs used only to position retained anchors. Acquisitions
- *   with anchors anywhere in their graph are excluded from the memo.
+ * - `anchor`: inputs used only to position retained anchors outside the
+ *   cell's local frames. Acquisitions that depend on those inputs are excluded.
  *
  * Only acquisitions whose graph is reusable across pages are stored (the same
- * proof the within-session reuse relies on: no PAGE-field text and no anchored
- * drawings), and the markup-view author colour resolver bypasses the memo.
+ * proof the within-session reuse relies on: no PAGE-field text or page-dependent
+ * anchors or stories), and the markup-view author colour resolver bypasses the memo.
  * The memo lives on the pagination services view, the scope of the paragraph
  * acquisition memo, so it is fresh for every document layout or variant.
  * Retained cell layouts require a stable bidi provider for that pagination
@@ -78,6 +78,8 @@ const BODY_ACQUISITION_STATE_FIELDS: Readonly<Record<keyof BodyAcquisitionState,
   cellParagraphAnchorReferenceDeltaPt: 'value',
   textBoxStoryHostFrames: 'value',
   storyColumnFrame: 'anchor',
+  anchorCellMinimumHeightPt: 'anchor',
+  anchorCellSplitRow: 'anchor',
   retainedTablesBySourceIndex: 'session',
   uprightPhysicalTable: 'value',
   uprightBlockIndex: 'replaced',

@@ -1,5 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { classifyCjkFont, type CjkLang, type NativeRouteLineRequest, type OfficeFontFallbackRoute } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest } from '@silurus/ooxml-core';
 import {
   activeFontSet,
   createReferenceAdvanceContext,
@@ -7,8 +7,10 @@ import {
   isHTMLCanvas,
   withReferenceAdvances,
   withVertFeatureCanvasScope,
+  bindVertAliasSession,
   type ReferenceFontState,
 } from '@silurus/ooxml-core';
+import { fontTableFact as fontTableCharset } from './line-breaker/font-routes.js';
 import type { DocxDocumentModel } from './types.js';
 import type { FontSubstitution } from '@silurus/ooxml-core/internal/font-sources';
 import type { LoadedEmbeddedFontRoute } from './embedded-fonts.js';
@@ -46,6 +48,7 @@ import {
   attachLayoutSourceStore,
   attachLayoutLimitScale,
   attachTextAdvancePlanner,
+  attachVertAliasSession,
 } from './layout/runtime-state.js';
 
 /** Reference-advance probe clusters (core reference-advances.ts): Latin
@@ -69,8 +72,12 @@ function createConcreteBodyLayoutKernel(
 }
 
 function layoutCjkFallback(source: LayoutSourceStore, requested: CjkLang | undefined): CjkLang | undefined {
+  // Text script evidence, then the theme faces' fontTable charsets
+  // (§17.8.3.2), then the caller's fallback; never a face name.
+  const charset = (family: string | null | undefined) => family
+    ? cjkLangFromCharset(fontTableCharset(source.fontFamilyCharsets, family)) : null;
   return source.fonts.scriptCjkLanguage
-    ?? classifyCjkFont(source.fonts.majorFamily) ?? classifyCjkFont(source.fonts.minorFamily) ?? requested;
+    ?? charset(source.fonts.majorFamily) ?? charset(source.fonts.minorFamily) ?? requested;
 }
 
 /** Every native route family list that {@link createLayoutServices} can
@@ -135,7 +142,6 @@ export function createLayoutServices(
      * canvas through it, on the backend that measures and paints. */
     readonly createCanvas?: import('@silurus/ooxml-core').SymbolProbeCanvasFactory;
     readonly embeddedRoutes?: readonly LoadedEmbeddedFontRoute[];
-    readonly officeRoutes?: readonly OfficeFontFallbackRoute[];
     readonly sourceFonts?: import('./source-font-metrics.js').DocxSourceFonts;
     /** Measured served/application face lines (served-face-lines.ts). */
     readonly servedFaceLines?: import('./served-face-lines.js').PreparedServedFaceLines;
@@ -144,12 +150,17 @@ export function createLayoutServices(
     readonly allowFootnoteContinuation?: boolean;
     /** Admitted native route lines (native-route-line-metrics.ts). */
     readonly nativeRouteMetrics?: Readonly<Record<string, NativeRouteLineMetric>>;
+    /** The document's OpenType `vert` alias session, where it has one
+     * (vert-feature-alias-load.ts). It is bound to the measuring canvas, and
+     * retained paint binds it to each page's paint surface. */
+    readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
   } = {},
 ): LayoutServices {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
-  // OpenType `vert` is selected through the canvas element's CSS feature state,
-  // and an OffscreenCanvas cannot prove or paint that feature route. Workers
+  // OpenType `vert` of faces the library did not register (installed, generic,
+  // fallback) is selected only through the canvas element's CSS feature state,
+  // which an OffscreenCanvas lacks (vertical-render-capability.ts). Workers
   // have no `document`, so they retain the deterministic Offscreen fallback.
   const canvasContext = options.measureContext ?? (() => {
     if (typeof document !== 'undefined') {
@@ -160,6 +171,9 @@ export function createLayoutServices(
       ? new OffscreenCanvas(1, 1).getContext('2d')
       : null;
   })();
+  if (options.vertAliases && canvasContext?.canvas) {
+    bindVertAliasSession(canvasContext.canvas, options.vertAliases);
+  }
   // Canvas may grid-fit small sizes (core reference-advances.ts): one planner
   // per measuring context decides, per font shorthand, whether text is
   // measured at its own size or at the reference em under a linear scale.
@@ -341,6 +355,7 @@ export function createLayoutServices(
   attachLayoutSourceStore(services, source);
   attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
   if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
+  if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
   attachBodyLayoutKernel(
     services,
     createConcreteBodyLayoutKernel(

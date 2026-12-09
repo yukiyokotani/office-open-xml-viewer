@@ -224,6 +224,10 @@ export interface Worksheet {
    * Omitted means false; MDW must use the same face tuple as Excel. */
   defaultFontBold?: boolean;
   defaultFontItalic?: boolean;
+  /** `<fonts>[0]` `<family val>` (ST_FontFamily, §18.18.94) and `<charset
+   *  val>`: MDW is measured with the same fallback the font paints with. */
+  defaultFontFamilyClass?: number;
+  defaultFontCharset?: number;
   /** Point size of the Normal cell style's font (`builtinId="0"`, else
    *  `<cellStyleXfs>[0]`): the automatic row-height baseline. Falls back to
    *  `defaultFontSize` when absent. */
@@ -748,6 +752,10 @@ export type ShapeTextRun =
       spacing?: number;
       color?: string;
       fontFace?: string;
+      /** `<a:latin@charset>` (ECMA-376 §20.1.10.41, a signed byte): the
+       *  document's record of {@link fontFace}'s code page. It decides Excel's
+       *  Far East line class for the face; it does not select a face. */
+      fontCharset?: number;
       /** East-Asian typeface (`<a:ea@typeface>`, ECMA-376 §21.1.2.3.1).
        *  A distinct face is retained for future script-run routing; the
        *  single-resource Office line projection declines mixed face slots. */
@@ -1116,6 +1124,9 @@ export interface RunFont {
   size?: number;
   color?: string | null;
   name?: string | null;
+  /** `<rPr><charset>` / `<family>` of the run's face (as on {@link CellFont}). */
+  charset?: number;
+  family?: number;
   /**
    * Underline style when not the default single line. ECMA-376 §18.4.13
    * (`ST_UnderlineValues`): "double" | "singleAccounting" | "doubleAccounting".
@@ -1208,6 +1219,9 @@ export interface CellFont {
   scheme?: 'major' | 'minor';
   /** Authored SpreadsheetML charset metadata; it does not select a face alone. */
   charset?: number;
+  /** ECMA-376 §18.8.18 `<family val>` (ST_FontFamily §18.18.94): 1 Roman,
+   *  2 Swiss, 3 Modern, 4 Script, 5 Decorative. The renderer's generic class. */
+  family?: number;
   /** ECMA-376 §18.4.13 ST_UnderlineValues — see RunFont.underlineStyle. */
   underlineStyle?: string;
   /** ECMA-376 §18.4.6 ST_VerticalAlignRun on a cell-level <font>. */
@@ -1387,8 +1401,11 @@ export interface RenderViewportOptions extends XlsxRenderViewportOptions {
   /** @internal Viewer/main-realm MDW for identical hit testing and worker paint.
    * Reapply after every font bind, including render-local row-height clones. */
   authoritativeMdw?: number;
-  /** @internal Exact local resources retained in this canvas's FontFaceSet. */
-  officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
+  /** @internal Shape-text faces proven to resolve as themselves in this
+   * canvas's realm (core `probeFontFamilyPresence`), by normalized family
+   * name. Absent or without a family, that family's shape lines keep the
+   * Canvas line box (shape-office-line.ts). */
+  installedFontFamilies?: ReadonlySet<string>;
   /** @internal Substitutions and aliases this canvas realm's font-source
    * session (`LoadOptions.fonts`) loaded. Absent without sources. */
   fontSources?: XlsxLoadedFontSources;

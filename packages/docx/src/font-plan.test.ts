@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fontSourceDescriptors, googleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from './font-plan.js';
+import { declaredFontSubstitutions, docxFontPresenceFamilies } from './font-plan.js';
 import {
   completeDocxFontPresence,
   docxFontDemandCandidates,
   docxFontFamilyPlan,
-  type DocxOfficeFontPresence,
+  type DocxFontPresence,
 } from './font-demand-plan.js';
 import type { DocxDocumentModel } from './types.js';
 
@@ -35,6 +35,11 @@ function docWith(text: string, major = 'Calibri', minor = 'Calibri'): DocxDocume
   } as DocxDocumentModel;
 }
 
+/** The parser's internal fontTable charset map (`w:charset w:val`). */
+function withCharsets(doc: DocxDocumentModel, charsets: Record<string, string>): void {
+  (doc as unknown as { fontFamilyCharsets: Record<string, string> }).fontFamilyCharsets = charsets;
+}
+
 describe('docxFontPreloadNames — script-aware preload', () => {
   it('pure-Latin doc preloads ONLY the theme fonts (no CJK / script faces)', () => {
     const names = docxFontPreloadNames(docWith('Hello, world.'));
@@ -52,10 +57,25 @@ describe('docxFontPreloadNames — script-aware preload', () => {
     expect(names).not.toContain('Noto Sans KR');
   });
 
-  it('Han with a Korean theme font uses the kr lang hint', () => {
-    const names = docxFontPreloadNames(docWith('漢字', 'Malgun Gothic', 'Malgun Gothic'));
+  it('Han with a Hangul-charset theme font uses the kr lang hint', () => {
+    const doc = docWith('漢字', 'Malgun Gothic', 'Malgun Gothic');
+    // HANGUL_CHARSET (0x81) in word/fontTable.xml, never the face name.
+    withCharsets(doc, { 'Malgun Gothic': '81' });
+    const names = docxFontPreloadNames(doc);
     expect(names).toContain('Noto Sans KR');
     expect(names).not.toContain('Noto Sans JP');
+  });
+
+  it('Han in a non-theme face with a GBK charset preloads the SC faces it paints with', () => {
+    const doc = docWith('漢');
+    (doc.body[0] as { runs: object[] }).runs = [
+      { type: 'text', text: '漢', fontFamily: 'Example GBK', fontFamilyEastAsia: 'Example GBK' },
+    ];
+    // GB2312_CHARSET (0x86) on a face the theme does not name: its stack's
+    // CJK chain leads with SC (font-routes.ts), so preload must fetch SC.
+    withCharsets(doc, { 'Example GBK': '86' });
+    // The face's route alone, with no generic JP demand ahead of it.
+    expect(docxFontPreloadNames(doc, 'jp')).toEqual(['Calibri', 'Example GBK', 'Noto Sans SC', 'Noto Serif SC']);
   });
 
   it('is deterministic — same model yields the same set (main == worker)', () => {
@@ -64,34 +84,14 @@ describe('docxFontPreloadNames — script-aware preload', () => {
   });
 });
 
-it('collects the distinct authored font tuples used by rendered text', () => {
+it('probes each distinct authored family once, whatever styles it is used in', () => {
   const doc = docWith('body', 'Aptos', 'Aptos');
   (doc.body[0] as { runs: object[] }).runs = [
     { type: 'text', text: 'regular', fontFamily: 'Calibri', bold: false, italic: false },
     { type: 'text', text: 'emphasis', fontFamily: 'calibri', bold: true, italic: true },
     { type: 'text', text: 'light', fontFamily: 'Calibri Light', bold: false, italic: false },
   ];
-  const requests = docxOfficeFontFallbackRequests(doc);
-  expect(requests).toContainEqual({ family: 'Calibri', weight: 400, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'calibri', weight: 700, style: 'italic', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'Calibri Light', weight: 400, style: 'normal', format: 'docx' });
-  expect(requests.filter((request) => request.family.toLowerCase() === 'calibri' && !request.presenceOnly))
-    .toHaveLength(2);
-  // One family presence probe per authored family, independent of its tuples.
-  expect(requests.filter((request) => request.presenceOnly).map((request) => request.family))
-    .toEqual(['Aptos', 'Calibri', 'Calibri Light']);
-});
-
-it('also requests the catalogued regular face of a styled tuple the catalog lacks', () => {
-  // LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY: main and worker share this list,
-  // so both load the regular face a synthesized bold run is compared with.
-  const doc = docWith('body', 'Arial', 'Arial');
-  (doc.body[0] as { runs: object[] }).runs = [
-    { type: 'text', text: '見出し', fontFamily: 'MS Mincho', bold: true, italic: false },
-  ];
-  const requests = docxOfficeFontFallbackRequests(doc);
-  expect(requests).toContainEqual({ family: 'MS Mincho', weight: 700, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'MS Mincho', weight: 400, style: 'normal', format: 'docx' });
+  expect(docxFontPresenceFamilies(doc)).toEqual(['Aptos', 'Calibri', 'Calibri Light']);
 });
 
 it('demands every rendered authored family, whatever a source serves', () => {
@@ -113,32 +113,17 @@ it('checks substitute family presence independent of the styles used', () => {
   (doc.body[0] as { runs: object[] }).runs = [
     { type: 'text', text: 'Bold only', fontFamily: 'Franklin Gothic Book', bold: true },
   ];
-  // The bold tuple, plus the catalogued regular face the uncatalogued bold
-  // is compared with (LIBRARY_SYNTHESIZED_FACE_LINE_GEOMETRY), are style
-  // requests; presence is asked for the family.
-  const requests = docxOfficeFontFallbackRequests(doc, { fontDemand: true });
-  expect(requests.filter((request) => request.family === 'Franklin Gothic Book')).toEqual([
-    { family: 'Franklin Gothic Book', weight: 700, style: 'normal', format: 'docx' },
-    { family: 'Franklin Gothic Book', weight: 400, style: 'normal', format: 'docx' },
-    { family: 'Franklin Gothic Book', presenceOnly: true },
-  ]);
-  // Without web fonts the family is still probed once (layout's installed
-  // families), so presence never depends on the styles the document uses.
-  expect(docxOfficeFontFallbackRequests(doc).filter((request) => request.presenceOnly))
-    .toEqual([{ family: 'Franklin Gothic Book', presenceOnly: true }]);
+  // Presence is asked for the family, never for the style tuple.
+  expect(docxFontPresenceFamilies(doc, { fontDemand: true })).toEqual(['Franklin Gothic Book']);
+  expect(docxFontPresenceFamilies(doc)).toEqual(['Franklin Gothic Book']);
 
-  for (const officeFonts of [
-    { routes: {}, installed: ['franklin gothic book'] },
-    { routes: { 'franklin gothic book:700:normal': {} } },
-  ]) {
-    const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, officeFonts);
-    expect(plan.families).not.toContain('Franklin Gothic Book');
-    expect(plan.installedSubstituteFamilies).toEqual(['franklin gothic book']);
-  }
-  const absent = docxFontFamilyPlan(doc, GOOGLE, undefined, { routes: {} });
+  const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, { installed: ['franklin gothic book'] });
+  expect(plan.families).not.toContain('Franklin Gothic Book');
+  expect(plan.installedSubstituteFamilies).toEqual(['franklin gothic book']);
+  const absent = docxFontFamilyPlan(doc, GOOGLE, undefined, {});
   expect(absent.families).toContain('Franklin Gothic Book');
   // An installed family without a declared substitute is not demanded either.
-  expect(docxFontFamilyPlan(doc, [], undefined, { routes: {}, installed: ['franklin gothic book'] }).families)
+  expect(docxFontFamilyPlan(doc, [], undefined, { installed: ['franklin gothic book'] }).families)
     .toEqual([]);
 });
 
@@ -147,9 +132,7 @@ it('loads the themed bold face when a run inherits its family', () => {
   (doc.body[0] as { runs: object[] }).runs = [
     { type: 'text', text: 'heading', bold: true },
   ];
-  expect(docxOfficeFontFallbackRequests(doc)).toContainEqual({
-    family: 'Calibri', weight: 700, style: 'normal', format: 'docx',
-  });
+  expect(docxFontPresenceFamilies(doc)).toContain('Calibri');
 });
 
 it('loads the inherited Latin face when only an East Asian face is authored', () => {
@@ -157,10 +140,9 @@ it('loads the inherited Latin face when only an East Asian face is authored', ()
   (doc.body[0] as { runs: object[] }).runs = [
     { type: 'text', text: 'Latin text', fontFamilyEastAsia: 'Meiryo', bold: true },
   ];
-  const requests = docxOfficeFontFallbackRequests(doc);
-  expect(requests).toContainEqual({ family: 'Calibri', weight: 400, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'Calibri', weight: 700, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'Meiryo', weight: 700, style: 'normal', format: 'docx' });
+  const families = docxFontPresenceFamilies(doc);
+  expect(families).toContain('Calibri');
+  expect(families).toContain('Meiryo');
 });
 
 it('does not load the theme face for an explicitly authored Latin face', () => {
@@ -168,10 +150,11 @@ it('does not load the theme face for an explicitly authored Latin face', () => {
   (doc.body[0] as { runs: object[] }).runs = [
     { type: 'text', text: 'Latin text', fontFamily: 'Arial', fontFamilyEastAsia: 'Meiryo', bold: true },
   ];
-  const requests = docxOfficeFontFallbackRequests(doc);
-  expect(requests).not.toContainEqual({ family: 'Calibri', weight: 700, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'Arial', weight: 700, style: 'normal', format: 'docx' });
-  expect(requests).toContainEqual({ family: 'Meiryo', weight: 700, style: 'normal', format: 'docx' });
+  // The theme face is still probed (it governs paragraph marks); the run's
+  // own faces are probed too.
+  const families = docxFontPresenceFamilies(doc);
+  expect(families).toContain('Arial');
+  expect(families).toContain('Meiryo');
 });
 
 it('demands a theme minorFont such as Ubuntu', () => {
@@ -195,10 +178,34 @@ it('preloads the configured fallback only for ambiguous Han', () => {
   expect(docxFontPreloadNames(docWith('漢字'), 'sc')).toContain('Noto Sans SC');
   expect(docxFontPreloadNames(docWith('漢字'), 'sc')).not.toContain('Noto Sans JP');
   expect(docxFontPreloadNames(docWith('Hello'), 'sc')).toEqual(['Calibri']);
-  expect(docxFontPreloadNames(docWith('漢字', 'Meiryo'), 'sc')).toContain('Noto Sans JP');
+  const shiftJisTheme = docWith('漢字', 'Meiryo');
+  withCharsets(shiftJisTheme, { Meiryo: '80' });
+  expect(docxFontPreloadNames(shiftJisTheme, 'sc')).toContain('Noto Sans JP');
+  // Without font-table data the face name alone does not choose a language.
+  expect(docxFontPreloadNames(docWith('漢字', 'Meiryo'), 'sc')).not.toContain('Noto Sans JP');
   expect(docxFontPreloadNames(docWith('漢字かな'), 'sc')).toContain('Noto Sans JP');
 });
 
+
+it('preloads the Japanese chain head that paints Hangul without Han, beside the Korean face', () => {
+  // Text without Han takes no regional choice from its script: its stack
+  // leads with the Japanese chain (font-routes.ts), so that head is fetched
+  // with the Korean face that holds the Hangul glyphs.
+  for (const fallback of [undefined, 'sc', 'kr'] as const) {
+    const names = docxFontPreloadNames(docWith('한국어'), fallback);
+    expect(names).toContain('Noto Sans JP');
+    expect(names).toContain('Noto Sans KR');
+  }
+});
+
+it('keeps the Korean face for Hangul in a face whose charset routes another region', () => {
+  const doc = docWith('한', 'Calibri');
+  Object.assign((doc.body[0] as { runs: object[] }).runs[0], { fontFamily: 'GB Face' });
+  withCharsets(doc, { 'GB Face': '86' });
+  const names = docxFontPreloadNames(doc);
+  expect(names).toContain('Noto Sans SC');
+  expect(names).toContain('Noto Sans KR');
+});
 
 it('preloads an explicitly authored East Asian run language ahead of host preference', () => {
   const doc = docWith('漢字');
@@ -221,21 +228,20 @@ it('keeps default native preflight at its existing slot projection', () => {
   (doc.body[0] as { runs: object[] }).runs = [{ type: 'text', text: 'body',
     fontFamily: 'Arial', fontSlots: { direct: { ascii: 'Arial', highAnsi: 'Cambria',
       eastAsia: 'Arial', complexScript: 'Arial' }, themePresent: {} } }];
-  expect(docxOfficeFontFallbackRequests(doc).some((request) => request.family === 'Cambria')).toBe(false);
-  expect(docxOfficeFontFallbackRequests(doc, { fontDemand: true }))
-    .toContainEqual({ family: 'Cambria', weight: 400, style: 'normal', format: 'docx' });
+  expect(docxFontPresenceFamilies(doc)).not.toContain('Cambria');
+  expect(docxFontPresenceFamilies(doc, { fontDemand: true })).toContain('Cambria');
   expect(docxFontPreloadNames(doc)).toContain('Cambria');
 });
 
-it('demands only families whose presence was probed, probing past the office-fallback cap', async () => {
-  // 33 authored families; the capped office-fallback probe checked the first
-  // 32, and "Face 33" is installed on the host.
+it('demands only families whose presence was probed, probing what the load did not check', async () => {
+  // 33 authored families; the load's probe checked the first 32, and
+  // "Face 33" is installed on the host.
   const doc = docWith('body');
   doc.majorFont = undefined;
   doc.minorFont = undefined;
   const names = Array.from({ length: 33 }, (_, index) => `Face ${index + 1}`);
   (doc.body[0] as { runs: object[] }).runs = names.map((family) => ({ type: 'text', text: 'x', fontFamily: family }));
-  const capped: DocxOfficeFontPresence = { routes: {}, presenceChecked: names.slice(0, 32).map((family) => family.toLowerCase()) };
+  const capped: DocxFontPresence = { presenceChecked: names.slice(0, 32).map((family) => family.toLowerCase()) };
   // Unproven: never demanded, so no source face can shadow it.
   expect(docxFontFamilyPlan(doc, GOOGLE, undefined, capped).families).toEqual(names.slice(0, 32));
   const probed: string[][] = [];
@@ -247,15 +253,4 @@ it('demands only families whose presence was probed, probing past the office-fal
   const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, completed);
   expect(plan.families).toEqual(names.slice(0, 32));
   expect(completed.installed).toEqual(['face 33']);
-});
-
-describe('docxOfficeFontFallbackRequests format', () => {
-  it('tags a Word document\'s requests for DOCX-evidenced profiles and leaves another producer\'s untagged', () => {
-    const word = docxOfficeFontFallbackRequests(docWith('Hello', 'Noto Sans JP', 'Noto Sans JP'));
-    expect(word.filter((request) => !request.presenceOnly)
-      .every((request) => request.format === 'docx')).toBe(true);
-    const odt = { ...docWith('Hello', 'Noto Sans JP', 'Noto Sans JP'),
-      settings: { __libreOfficeLineBoxes: true } } as unknown as DocxDocumentModel;
-    expect(docxOfficeFontFallbackRequests(odt).every((request) => request.format === undefined)).toBe(true);
-  });
 });

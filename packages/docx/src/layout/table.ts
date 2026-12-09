@@ -1841,6 +1841,7 @@ function materializeTableRow(
       ...(clipBounds ? { clipBounds } : {}),
       contentBounds,
       ...(contentClipBounds ? { contentClipBounds } : {}),
+      ...(inkOffsetPt !== margins.topPt ? { blockShiftPt: inkOffsetPt - margins.topPt } : {}),
       advancePt: cellHeightPt,
       verticalMerge: cell.verticalMerge,
       vAlign: cell.vAlign,
@@ -2054,6 +2055,13 @@ function rowCoverage(
     if (projectedMergeRole(segmentOpeningLogicalRowIndex, above, row, cell) !== 'continue') claim(cell);
   }
   return { covered, regular };
+}
+
+/** The table's leading run of §17.4.49 repeated header rows. */
+export function leadingHeaderCount(input: TableLayoutInput): number {
+  let count = 0;
+  while (input.rows[count]?.repeatedHeader === true) count += 1;
+  return count;
 }
 
 export function tablePrefixTracks(input: TableLayoutInput, services?: LayoutServices): TablePrefixTracks {

@@ -30,12 +30,12 @@ const sheet = (rows: Row[], extra: Partial<Worksheet> = {}) =>
 const scalarsOf = (text: string) => [...text].map((ch) => ch.codePointAt(0) as number);
 
 describe('XLSX font-source demand', () => {
-  it('demands every style and rich-run font, the base of a regular full name, and Calibri for an unnamed font', () => {
+  it('demands every style and rich-run font, the base of a regular full name, and no face for an unnamed font', () => {
     const demand = new XlsxFontDemand(workbook({
       fonts: [font('Lato Regular'), font(null, { bold: true }), font('Cambria', { italic: true })],
       sharedStrings: [{ text: 'ab', runs: [{ text: 'ab', font: { name: 'Roboto', bold: true, italic: false } }] }] as never,
     }), 'jp', OFFICE_FONT_SUBSTITUTIONS).take();
-    expect(demand?.families).toEqual(['Lato Regular', 'Lato', 'Calibri', 'Cambria', 'Roboto']);
+    expect(demand?.families).toEqual(['Lato Regular', 'Lato', 'Cambria', 'Roboto']);
     expect(demand?.fallbackFamilies).toEqual([]);
   });
 
@@ -218,6 +218,28 @@ describe('XLSX font-source demand', () => {
       paragraphs: [{ runs: [{ type: 'text', text: '縦書き', fontFace: 'Latin Face', fontFaceEa: 'EA Face', bold: false, italic: false, size: 11 }] }],
     } }] }] as never }));
     expect(demand.take()?.families).toEqual(['Latin Face', 'EA Face']);
+  });
+
+  it('preloads the CJK faces a later style font\'s own charset paints with', () => {
+    // Font 0 records SHIFTJIS (128), so the workbook Han hint is JP; font 1
+    // records GB2312 (134), whose stack leads with the SC chain for its text.
+    const demand = new XlsxFontDemand(workbook({
+      fonts: [font('Example JP', { charset: 128 }), font('Example SC', { charset: 134 })],
+      cellXfs: [{ numFmtId: 0, fontId: 0 }, { numFmtId: 0, fontId: 1 }],
+    }), 'jp', []);
+    demand.take();
+    demand.rows([textRow('漢', 1)]);
+    // The style font's route alone, with no generic JP demand ahead of it.
+    expect(demand.take()?.fallbackFamilies).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+  });
+
+  it('routes unstyled slicer item CJK through the workbook default font\'s charset', () => {
+    // Font 0 records GB2312 (134): an item state without a face paints with
+    // it (renderer slicerFont), whose stack leads with the SC chain.
+    const demand = new XlsxFontDemand(workbook({ fonts: [font('Example SC', { charset: 134 })] }), 'jp', []);
+    demand.take();
+    demand.worksheetParts(sheet([], { slicers: [{ caption: 'Latin', items: [{ name: '漢あ', selected: true }] }] } as never));
+    expect(demand.take()?.fallbackFamilies).toEqual(expect.arrayContaining(['Noto Sans SC']));
   });
 
   it('feeds number-format output into script evidence as well as scalars', () => {

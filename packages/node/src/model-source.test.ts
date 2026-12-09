@@ -146,7 +146,7 @@ describe('Node sessions with a model source', () => {
     const measured = fakeSource('xlsx', { hostLayoutFamily: 'Calibri', hostLayoutSizePt: 11 });
     const session = await openXlsxWorkbook(xlsxSample, { factory, legacyXls: measured.source });
     const context = factory.createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D;
-    const expected = computeMdw('Calibri', 11, undefined, undefined, 400, 'normal', context);
+    const expected = computeMdw('Calibri', 11, undefined, 400, 'normal', context);
     expect(expected).toBeGreaterThan(0);
     expect(measured.configures()).toBe(1);
     expect(measured.configuredWidth()).toBe(expected);
@@ -160,11 +160,13 @@ describe('Node sessions with a model source', () => {
     await session.close();
     expect(measured.closes()).toBe(1);
 
+    // Without a factory nothing measures; the grid's fallback width resolves
+    // the source's anchors and is recorded for a later render.
     const unmeasured = fakeSource('xlsx', { hostLayoutFamily: 'Calibri', hostLayoutSizePt: 11 });
     const withoutFactory = await openXlsxWorkbook(xlsxSample, { legacyXls: unmeasured.source });
     expect(unmeasured.configures()).toBe(1);
-    expect(unmeasured.configuredWidth()).toBeNaN();
-    expect(withoutFactory.workbookIndex.layoutMetrics).toBeUndefined();
+    expect(unmeasured.configuredWidth()).toBe(8);
+    expect(withoutFactory.workbookIndex.layoutMetrics).toEqual({ maximumDigitWidth: 8 });
     await withoutFactory.close();
   }, 30_000);
 
@@ -202,6 +204,25 @@ describe('Node sessions with a model source', () => {
     expect(declined.source.claim).toHaveBeenCalled();
     expect(fallback.length).toBeGreaterThan(0);
     expect(fallback.every(Boolean)).toBe(true);
+  }, 30_000);
+
+  it('hands a declined DOCX source the caller\'s own options object, with or without a factory', async () => {
+    // A prototype-backed limit is not an own enumerable property: a spread
+    // copy of the options would lose it and fall back to the default limits.
+    const strict = Object.create({ resourceLimits: { maxArchiveEntryBytes: 64 } }) as Record<string, unknown>;
+    for (const withFactory of [true, false]) {
+      const declined = fakeSource('docx', {}, () => false);
+      const options = Object.assign(Object.create(strict), {
+        legacyDoc: declined.source as ModelSource<'docx'>,
+        ...(withFactory ? { factory } : {}),
+      });
+      const failure = await openDocxDocument(docxSample, options).then(
+        async (session) => { await session.close(); return undefined; },
+        (error: unknown) => error,
+      );
+      expect(declined.source.claim).toHaveBeenCalledOnce();
+      expect(failure).toMatchObject({ code: 'ooxml-resource-limit' });
+    }
   }, 30_000);
 
   it('keeps unclaimed input on the OOXML path and fails closed on invalid sources', async () => {

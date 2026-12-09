@@ -22,7 +22,9 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
-    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories !== true,
+    headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
+      : mode === undefined || mode < 15 ? 'pre-mode15' : 'mode15',
+    storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
@@ -33,7 +35,6 @@ function previousGates(s: DocxCompatSettingsInput) {
     tableMode15Geometry: mode === 15,
     autofitLeadingIndentBandMode: mode === undefined || mode === 14 || mode === 15,
     autofitOuterMarginsHangOutsideBand: mode === undefined || mode === 14,
-    numberingSpaceSuffixArialMode: mode === undefined || mode === 14 || mode === 15,
     textMarkerKeepsBodyDescent: mode == null || mode === 12 || mode === 14 || mode === 15,
     textMarkerFirstLineUnionMode15: mode === 15,
     numberedWindowFrame: (mode === undefined || mode === 12 || mode === 14)

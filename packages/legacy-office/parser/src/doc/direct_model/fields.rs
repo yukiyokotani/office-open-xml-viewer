@@ -870,14 +870,13 @@ pub(in crate::doc) fn checkbox_state(data: &[u8]) -> Result<(bool, Option<f64>),
     let checked = match (result, default) {
         (0, _) => false,
         (1, _) => true,
-        // "Undefined checkboxes are treated as unchecked." Keep a checked
-        // default closed until an Office control shows which state Word draws.
+        // iRes 25 is an unset state, drawn in its default wDef (MS-DOC 2.9.78).
+        // MS-DOC 2.9.79 says undefined boxes are unchecked, but Word 16 saves
+        // a box whose default is checked and whose value was never set as
+        // (25, 1) and draws it checked, like an omitted w:checked in DOCX.
         (25, 0) => false,
-        _ => {
-            return Err(unsupported(
-                "Word check box with an undefined state and checked default",
-            ))
-        }
+        (25, 1) => true,
+        _ => return Err(invalid()),
     };
     let size = if automatic_size {
         None
@@ -1521,8 +1520,12 @@ mod tests {
             checkbox_state(&form_data(1 | (25 << 2) | (1 << 10), 0, "", 0)).unwrap(),
             (false, None)
         );
+        assert_eq!(
+            checkbox_state(&form_data(1 | (25 << 2), 20, "", 1)).unwrap(),
+            (true, Some(10.0))
+        );
         for data in [
-            form_data(1 | (25 << 2), 20, "", 1),
+            form_data(1 | (25 << 2), 20, "", 2),
             form_data(0, 20, "", 0),
             form_data(1 | (2 << 2), 20, "", 0),
             form_data(1, 1, "", 0),

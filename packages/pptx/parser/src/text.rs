@@ -205,13 +205,18 @@ pub(crate) fn merge_level_sizes(
     out
 }
 
-/// Typeface PowerPoint uses when no tier of the list-style chain names a Latin
-/// face. Observed with PowerPoint for Mac PDF export (issue #1620): a style
-/// level that is present without `<a:latin>`, a level that is absent, a theme
-/// font slot that is empty, and a placeholder cut off from the master by a
-/// layout slot without a txBody all render in Arial. It is not the theme minor
-/// font: those decks had Calibri, Verdana, Tw Cen MT or Bookman themes.
-pub(crate) const HARD_DEFAULT_LATIN_FACE: &str = "Arial";
+/// Face of a run when no tier of the list-style chain names a Latin face.
+/// PowerPoint then draws an application default face that is not the theme
+/// minor font (issue #1620, PowerPoint for Mac PDF export: a style level that
+/// is present without `<a:latin>`, a level that is absent, a theme font slot
+/// that is empty, and a placeholder cut off from the master by a layout slot
+/// without a txBody, in decks with Calibri, Verdana, Tw Cen MT and Bookman
+/// themes). ECMA-376 names no such face (§21.1.2.3.7 `latin`, §19.2.1.8
+/// `defaultTextStyle`), and the document records no data for it, so the
+/// library names none: the run takes the CSS generic sans-serif family, the
+/// fallback every face without font data takes (core font-class.ts). The
+/// application default is not the theme font, so the theme is not used.
+pub(crate) const HARD_DEFAULT_LATIN_FACE: &str = "sans-serif";
 /// Size (pt) under the same conditions as [`HARD_DEFAULT_LATIN_FACE`].
 pub(crate) const HARD_DEFAULT_FONT_SIZE: f64 = 18.0;
 /// Text colour when no tier of the chain authors a fill. Observed with
@@ -238,8 +243,9 @@ pub(crate) type LevelFaces = [Option<String>; 9];
 ///   issue #1627) and is chosen by [`finalize_latin_face`] once the run's
 ///   cascade is complete.
 /// * A literal empty `typeface=""` is an authored face that no installed font
-///   matches. PowerPoint rendered it in Arial in a run, in master txStyles and
-///   in a shape lstStyle, never falling through to the inherited face.
+///   matches. PowerPoint rendered it in its application default face in a
+///   run, in master txStyles and in a shape lstStyle, never falling through to
+///   the inherited face: it takes [`HARD_DEFAULT_LATIN_FACE`].
 pub(crate) fn resolve_latin_face(
     typeface: &str,
     theme: &HashMap<String, String>,
@@ -1346,7 +1352,22 @@ impl RunProperties {
                         }
                     }
                     let previous = merged.get(name).cloned().unwrap_or_default();
-                    merged.insert(name.clone(), merge_attributes(attrs, &previous));
+                    // CT_TextFont (§21.1.2.3.1/.3/.7/.10) describes one face:
+                    // `panose`, `pitchFamily` and `charset` are facts about
+                    // the `typeface` beside them. A nearer level naming
+                    // another face replaces the slot whole, so the new face
+                    // never inherits the old face's metadata.
+                    const FONT_SLOTS: &[&str] = &["latin", "ea", "cs", "sym"];
+                    let replaces_face = FONT_SLOTS.contains(&name.as_str())
+                        && attrs
+                            .get("typeface")
+                            .is_some_and(|face| previous.get("typeface") != Some(face));
+                    let value = if replaces_face {
+                        attrs.clone()
+                    } else {
+                        merge_attributes(attrs, &previous)
+                    };
+                    merged.insert(name.clone(), value);
                 }
                 Arc::new(merged)
             },

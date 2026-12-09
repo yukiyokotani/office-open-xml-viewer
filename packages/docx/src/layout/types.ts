@@ -245,10 +245,26 @@ export interface DrawingLayout extends LayoutNodeBase {
     sourceOrder: number;
     horizontalOwnership: 'page' | 'host';
     verticalOwnership: 'page' | 'host';
+    /** The resolved frame reads destination-page geometry even on host-owned axes. */
+    pageDependent?: true;
     /** Authored §20.4.2.3 cell ownership, independent of row-height containment. */
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
+    /** @internal `word-layout-in-cell-reference-box`: the block coordinate
+     * of this overlay is stated from the cell content top
+     * (TableCellLayout.blockShiftPt), not from its paragraph, which the
+     * cell's vAlign and the paragraph spacing move. Its text box story, its
+     * paint and its index entry all take that origin. */
+    cellTopVertical?: true;
+    /** @internal Present with `cellTopVertical`: the translation to the
+     * place this overlay has without the cell box, which it takes in a row
+     * split across pages (paragraph.ts paragraphInSplitRow). */
+    splitRowTranslationPt?: PointPt;
+    /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
+     * only the block interval of the cell clip
+     * (wordExactRowDrawingKeepsBlockIntervalOnly). */
+    exactRowBlockClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */
@@ -331,6 +347,12 @@ export interface RetainedGlyphPaintOperation {
   /** A vertical ruby guide cell (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE): painted
    * like a vertical base text cell of the same orientation. */
   readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  /** The unit belongs to a rightVertical guide column in a horizontal line
+   * (WORD_RUBY_ALIGN_PLACEMENT): `origin` is its physical point and it is
+   * painted in the frame of a tbRl line (turned a quarter clockwise about
+   * that point), so its glyph orientation and offset read as in a vertical
+   * section. */
+  readonly turnedColumn?: true;
   readonly verticalFeature?: true;
   readonly glyphOffsetPt?: PointPt;
   /** A ruby guide unit's own advance along the run (WORD_RUBY_ALIGN_PLACEMENT). */
@@ -439,6 +461,21 @@ export interface RetainedRunTypographyFacts {
   }>;
 }
 
+/** Retained geometry of ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow and
+ * §17.3.2.13 / §17.3.2.18 emboss / imprint (`word-run-text-effects`). Paint
+ * takes every colour from the run's resolved colour. */
+export interface RetainedTextEffects {
+  /** Glyphs are stroked at this width instead of filled. */
+  readonly outlineWidthPt?: number;
+  /** A copy is painted first at `offset` from each glyph, in the run colour
+   * carried `tint` of the way towards white. */
+  readonly shadow?: Readonly<{ offset: PointPt; tint: number }>;
+  /** Emboss: copies at the origin (the run colour carried `tint` of the way
+   * towards white) and two steps up-left, the glyph one step up-left.
+   * Imprint: the same towards down-right. */
+  readonly relief?: Readonly<{ kind: 'emboss' | 'imprint'; stepPt: number; tint: number }>;
+}
+
 export interface TextPlacement {
   /** The kashida plan's tatweel insertions (code point index into `text`,
    * count) this piece paints: its one paint operation holds them while the
@@ -528,6 +565,7 @@ export interface TextPlacement {
   readonly runBorderFragments?: readonly BorderSegment[];
   readonly revision?: Readonly<{ kind: string; author?: string }>;
   readonly typography?: RetainedRunTypographyFacts;
+  readonly textEffects?: RetainedTextEffects;
   readonly unsupportedGeometry?: readonly (
     | 'underline'
     | 'strikethrough'
@@ -952,6 +990,11 @@ export interface TableCellLayout extends LayoutNodeBase {
    * Absent for rotated cells, which clip all their blocks to the cell, and for
    * suppressed merge continuations. */
   readonly contentClipBounds?: LayoutRect;
+  /** How far `contentBounds.yPt`, where the cell's blocks start, lies below
+   * the cell content top (below the top rule and margin): a centered or
+   * bottom vAlign (§17.4.84) or ink above the first block moved the blocks
+   * down. Absent when 0 and for rotated cells. */
+  readonly blockShiftPt?: number;
   /** Present for rotated cell text: blocks are in the local frame. */
   readonly verticalText?: TableCellVerticalTextLayout;
 }
@@ -1290,6 +1333,11 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly frames: readonly PagePaintFrame[];
   /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
   readonly hostParagraphClip?: LayoutRect;
+  /** WORD_CELL_CONTENT_CLIP: the cell's whole exact-row clip, in the
+   * coordinates `frames` end in, for the story anchors of a layoutInCell
+   * floating drawing whose own frames carry only the block interval of that
+   * clip (page-layers.ts). Applied before the drawing's own transforms. */
+  readonly storyAnchorClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }
@@ -1721,6 +1769,15 @@ export interface TableCellLayoutInput {
   readonly mergeOpenerExceptionBorders?: TableEdgeInputs | null;
   readonly columnStart: number;
   readonly columnSpan: number;
+  /** @internal The content height of the cell box its layoutInCell anchors
+   * position against (table-acquisition.ts layoutInCellAnchorCellHeightPt),
+   * carried to page-dependent block reacquisition. Absent when 0; null when
+   * the cell has no cell box. */
+  readonly anchorCellContentHeightPt?: number | null;
+  /** @internal A cell of a fragment of a row split across pages
+   * (table-pagination.ts partialRow): its overlays keep the frames they had
+   * before `word-layout-in-cell-reference-box`. */
+  readonly splitRowFragment?: true;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
   readonly margins: Readonly<{
     topPt: number;
@@ -1841,6 +1898,9 @@ export interface FlowContainer {
   readonly quarterTurnMath?: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
   readonly quarterTurned?: boolean;
+  /** A horizontal text box inside a quarter-turned frame (its host's story is
+   * rotated), so its lines are physically turned though it is not. */
+  readonly withinRotatedFrame?: boolean;
   /** The bodyPr frame's line metrics (WORD_VERTICAL_LINE_CENTRED_BOX).
    * Stacked WordArt uses a quarter turn for projection only. */
   readonly verticalFrameLines?: 'rotated' | 'upright';

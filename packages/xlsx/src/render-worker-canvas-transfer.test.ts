@@ -21,7 +21,7 @@ vi.mock('./wasm/xlsx_parser.js', () => ({
 }));
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
-  loadOfficeFontFallbacks: async () => ({ faces: [], routes: {}, checked: [] }),
+  probeFontFamilyPresence: async () => ({ installed: new Set<string>(), checked: new Set<string>() }),
 }));
 vi.mock('./render-orchestrator.js', async (load) => ({
   ...await load<typeof import('./render-orchestrator.js')>(),

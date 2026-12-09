@@ -1,24 +1,28 @@
 import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
-  classifyCjkFont,
   cjkFallbackForText,
   scriptPreloadNamesForText,
   substituteEntryCoversText,
   symbolFontToUnicode,
-  type OfficeFontFallbackRequest,
 } from '@silurus/ooxml-core';
 import { formatAutoNum } from './autonum-label.js';
-import { ScriptPreloadAccumulator } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { bulletMarkerFamily } from './bullet-marker-family.js';
+import {
+  ScriptPreloadAccumulator,
+  cjkPaintFaceNames,
+  containsHanScript,
+} from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import {
   FONT_SUBSTITUTE_SCRIPTS,
   fontFamilyKey,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontFamilies } from '@silurus/ooxml-core/internal/chart-font-sources';
-import type { Slide, SlideElement, TextBody } from './types';
-import { officeFaceWeight } from './powerpoint-line-metrics.js';
+import type { Slide, SlideElement, TextBody, TextRunData } from './types';
+import { emptyEastAsianSlotCjkLang } from './east-asian-default.js';
+import { runAuthoredCjkLangs } from './run-font-data.js';
 
 // PPTX font requests: the families a deck paints (`fontPreloadNames`), the
-// exact local Office-face tuples one slide probes, and, when font sources are
+// authored faces whose presence one slide probes, and, when font sources are
 // configured (`LoadOptions.fonts`), the remaining facts of the font-source
 // demand. Library resource policy: DrawingML names faces (ECMA-376
 // §21.1.2.3) and leaves their provision to the host. Demand is computed from
@@ -55,15 +59,69 @@ function* fontElements(elements: readonly SlideElement[]): Generator<SlideElemen
   }
 }
 
-/** Yield every painted text string in a text body (paragraph runs). */
-function* textBodyRuns(body: TextBody | null | undefined): Generator<string> {
+/** Yield every painted text string in a text body (paragraph runs);
+ * `runText` maps a text run to the part of its text to yield. */
+function* textBodyRuns(
+  body: TextBody | null | undefined,
+  runText: (run: TextRunData) => string = (run) => run.text,
+): Generator<string> {
   for (const p of body?.paragraphs ?? []) {
     for (const fallback of p.mathFallbacks ?? []) yield fallback.text;
     for (const r of p.runs) {
-      if (r.type === 'text') yield r.text;
+      if (r.type === 'text') yield runText(r);
       if (r.type === 'math' && r.fallbackText) yield r.fallbackText;
     }
   }
+}
+
+/** Yield every text run of a text body (paragraph runs only). */
+function* textBodyTextRuns(body: TextBody | null | undefined): Generator<TextRunData> {
+  for (const paragraph of body?.paragraphs ?? []) {
+    for (const run of paragraph.runs) if (run.type === 'text') yield run;
+  }
+}
+
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * The CJK languages whose chains a run's paint stacks lead its CJK text
+ * with, or none when the run's CJK text is left to the generic script
+ * demand: a slot's recorded charset (run-font-data.ts) leads its stack's CJK
+ * chain for any CJK text, and an empty East Asian slot's lang/Kana language
+ * (east-asian-default.ts) leads the run's chain when it holds Han, as in the
+ * renderer's stacks.
+ */
+function runCjkRoute(run: TextRunData, fallback: CjkLang | null): CjkLang[] {
+  const authored = runAuthoredCjkLangs(run);
+  if (authored.length) return authored;
+  if (!run.fontFamilyEa && containsHanScript(run.text)) {
+    const lang = emptyEastAsianSlotCjkLang(run.text, run.lang, fallback);
+    if (lang) return [lang];
+  }
+  return [];
+}
+
+/**
+ * A slide's CJK demand resolved run by run, so preload and paint agree:
+ * `faces` are the library CJK faces each routed run's stack paints its CJK
+ * text with (core cjkPaintFaceNames), and `texts` the slide's painted text
+ * left for the generic script demand — a routed run contributes only its
+ * non-CJK text, so no other region's faces are requested for it.
+ */
+function slideTextDemand(slide: Slide, fallback: CjkLang | null): { faces: string[]; texts: string[] } {
+  const faces: string[] = [];
+  const routed = new Set<TextRunData>();
+  for (const el of fontElements(slide.elements)) {
+    const bodies = el.type === 'shape' ? [el.textBody]
+      : el.type === 'table' ? el.rows.flatMap((row) => row.cells.map((cell) => cell.textBody)) : [];
+    for (const body of bodies) for (const run of textBodyTextRuns(body)) {
+      const route = runCjkRoute(run, fallback);
+      for (const lang of route) faces.push(...cjkPaintFaceNames(lang, run.text));
+      if (route.length) routed.add(run);
+    }
+  }
+  const texts = [...slideTexts(slide, (run) => (routed.has(run) ? run.text.replace(CJK_SCRIPT_RE, '') : run.text))];
+  return { faces, texts };
 }
 
 /** Yield every explicitly resolved family carried by one rendered text body. */
@@ -87,12 +145,16 @@ function* textBodyFontFamilies(body: TextBody | null | undefined): Generator<str
  *  cell text and chart labels across all slides. Speaker notes and comments are
  *  not painted on the slide, so they are excluded (the renderer ignores them). */
 export function* pptxSlideTextRuns(slide: Slide): Generator<string> {
+  yield* slideTexts(slide);
+}
+
+function* slideTexts(slide: Slide, runText?: (run: TextRunData) => string): Generator<string> {
   for (const el of fontElements(slide.elements)) {
     if (el.type === 'shape') {
-      yield* textBodyRuns(el.textBody);
+      yield* textBodyRuns(el.textBody, runText);
     } else if (el.type === 'table') {
       for (const row of el.rows) {
-        for (const cell of row.cells) yield* textBodyRuns(cell.textBody);
+        for (const cell of row.cells) yield* textBodyRuns(cell.textBody, runText);
       }
     } else if (el.type === 'chart') {
       if (el.chart.title) yield el.chart.title;
@@ -142,7 +204,10 @@ export class PptxFontPreloadAccumulator {
     /** Collect {@link PptxFontDemandFacts} (font sources configured). */
     demand: boolean | DemandFactState = false,
   ) {
-    const cjkLang = classifyCjkFont(majorFont) ?? classifyCjkFont(minorFont) ?? fallback ?? null;
+    // Shared Han follows the text's scripts and the caller's fallback; a theme
+    // face name is not evidence of a language (the theme's a:latin carries
+    // no charset for it).
+    const cjkLang = fallback ?? null;
     this.scripts = scripts ?? new ScriptPreloadAccumulator(cjkLang);
     this.families = families ?? new Set();
     this.demand = demand === false ? null : demand === true ? { scripts: new Map() } : demand;
@@ -160,12 +225,15 @@ export class PptxFontPreloadAccumulator {
   addSlide(slide: Slide): void {
     if (slide.theme?.majorFont) this.addThemeFamily(slide.theme.majorFont);
     if (slide.theme?.minorFont) this.addThemeFamily(slide.theme.minorFont);
-    this.scripts.addText(pptxSlideTextRuns(slide));
+    // Each run's effective CJK route first: a routed run's CJK text paints
+    // with its route's chain and demands those faces only. The remaining
+    // text takes the generic script demand.
+    const { faces, texts } = slideTextDemand(slide, this.fallback ?? null);
+    for (const name of faces) this.scriptNames.add(name);
+    this.scripts.addText(texts);
     // Keep the union of per-slide choices: later kana must not remove a Han-only
     // slide's SC preload after that slide has already been published.
-    for (const name of scriptPreloadNamesForText(pptxSlideTextRuns(slide),
-      classifyCjkFont(slide.theme ? slide.theme.majorFont : this.majorFont)
-        ?? classifyCjkFont(slide.theme ? slide.theme.minorFont : this.minorFont) ?? this.fallback ?? null)) {
+    for (const name of scriptPreloadNamesForText(texts, this.fallback ?? null)) {
       this.scriptNames.add(name);
     }
     const body = (textBody: TextBody | null | undefined) => {
@@ -190,8 +258,7 @@ export class PptxFontPreloadAccumulator {
       // slide's theme fonts. A face is one name whatever its letter case
       // (`fontFamilyKey` downstream), so a face that already has a spelling
       // here adds none: these mandatory projection names never grow past one
-      // spelling per face. The face weight a tuple selects is the main-thread
-      // layout's business, so the parse worker needs no face catalogue.
+      // spelling per face.
       const present = new Set([...this.families].map((family) => family.toLowerCase()));
       for (const [key, family] of slideFaceSpellings(slide, major, minor)) {
         if (!present.has(key)) this.families.add(family);
@@ -226,33 +293,30 @@ export class PptxFontPreloadAccumulator {
         if (run.type !== 'text' || !mayProveSubstituteScript(run.text)) continue;
         prove(run.text, [run.fontFamily ?? paragraph.defFontFamily, run.fontFamilyEa, run.fontFamilyCs, run.fontFamilySym]);
       }
-      // Synthesized marker text paints with the marker's resolved family
-      // (renderer paragraphBullet, §21.1.2.4): a character bullet with its
-      // a:buFont (a theme font without one), unless its symbol code was mapped
-      // to a Unicode symbol painted in the generic sans-serif; an auto-number
-      // label with its a:buFont, else the first run's family. Field text is
-      // the run text above; line breaks and paragraph marks paint no glyph.
+      // Synthesized marker text paints with the marker family (its a:buFont,
+      // else the text's: bullet-marker-family.ts; renderer paragraphBullet,
+      // §21.1.2.4), unless a character bullet's symbol code was mapped to a
+      // Unicode symbol painted in the generic sans-serif. Field text is the
+      // run text above; line breaks and paragraph marks paint no glyph.
       const bullet = paragraph.bullet;
+      const markerFamily = bulletMarkerFamily(paragraph);
       if (bullet.type === 'char') {
         if (bullet.char && mayProveSubstituteScript(bullet.char)
-          && symbolFontToUnicode(bullet.char, bullet.fontFamily ?? null) === bullet.char) {
-          prove(bullet.char, [bullet.fontFamily]);
+          && symbolFontToUnicode(bullet.char, markerFamily) === bullet.char) {
+          prove(bullet.char, [markerFamily]);
         }
       } else if (bullet.type === 'autoNum') {
         // Each scheme labels every counter in one script.
         const label = formatAutoNum(bullet.startAt ?? 1, bullet.numType);
-        if (mayProveSubstituteScript(label)) {
-          const firstRunFamily = paragraph.runs.find((run) => run.type === 'text' && !!run.fontFamily);
-          prove(label, [
-            bullet.fontFamily ?? (firstRunFamily?.type === 'text' ? firstRunFamily.fontFamily : null) ?? paragraph.defFontFamily,
-          ]);
-        }
+        if (mayProveSubstituteScript(label)) prove(label, [markerFamily]);
       }
     }
   }
 
   names(): (string | null)[] {
-    return [...new Set([...this.families, ...this.scripts.names(), ...this.scriptNames])];
+    // Routed faces (scriptNames, in slide order) precede the cumulative
+    // generic script demand.
+    return [...new Set([...this.families, ...this.scriptNames, ...this.scripts.names()])];
   }
 
   /** {@link PptxFontDemandFacts} for {@link names}, or undefined when this
@@ -294,7 +358,7 @@ const CSS_GENERIC_FAMILY_NAMES = new Set(['serif', 'sans-serif', 'monospace', 'c
 function resolvedFace(family: string, majorFont: string | null, minorFont: string | null): string | null {
   // A missing family has no authored or inherited font resource. The theme
   // minor face is the renderer's CSS fallback, but it must not be treated as
-  // a document request for an exact Office face. Explicit +mn-* still is.
+  // a document request for an authored face. Explicit +mn-* still is.
   const name = family.startsWith('+mn-') ? minorFont
     : family.startsWith('+mj-') ? majorFont
       : family.split(',')[0]?.trim() ?? null;
@@ -338,13 +402,9 @@ function forEachSlideFaceTuple(
           end.italic ?? paragraph.defItalic ?? textBody?.defaultItalic ?? false);
       }
       if (paragraph.bullet.type === 'char' || paragraph.bullet.type === 'autoNum') {
-        // The marker renderer uses normal weight/style for both bullet kinds.
-        // autoNum inherits the first text run's family when buFont is absent.
-        const firstRun = paragraph.runs.find((run) => run.type === 'text' && !!run.fontFamily);
-        const firstRunFamily = firstRun?.type === 'text' ? firstRun.fontFamily : null;
-        add(paragraph.bullet.fontFamily ?? (paragraph.bullet.type === 'autoNum'
-          ? firstRunFamily ?? paragraph.defFontFamily
-          : undefined), false, false);
+        // The marker renderer uses normal weight/style for both bullet kinds,
+        // in the marker family (bullet-marker-family.ts).
+        add(bulletMarkerFamily(paragraph), false, false);
       }
     }
   };
@@ -357,9 +417,9 @@ function forEachSlideFaceTuple(
 }
 
 /** The resolved faces one slide's text paints with (the families of
- * {@link pptxSlideOfficeFontRequests}, no face weight), keyed by lower-case
- * name in first-use order. A face spelled in several letter cases is
- * represented by its last spelling, as its family-presence request is. */
+ * {@link pptxSlideFaceFamilies}), keyed by lower-case name in first-use
+ * order. A face spelled in several letter cases is represented by its last
+ * spelling. */
 function slideFaceSpellings(
   slide: Slide,
   majorFont: string | null,
@@ -379,54 +439,19 @@ function slideFaceSpellings(
   return faces;
 }
 
-/** Authored face tuples actually painted by this slide. Theme tokens resolve
- * against the same major/minor values used by the renderer. Loading is
- * delayed until the slide is requested, so unused slides and styles fetch no
- * assets. */
-export function pptxSlideOfficeFontRequests(
+/** The authored faces one slide's text paints with, one spelling per face
+ * (see slideFaceSpellings): the families whose presence layout probes
+ * (office-family-presence.ts). Theme tokens resolve against the same
+ * major/minor values used by the renderer. Probing is delayed until the
+ * slide is requested, so unused slides cost nothing. */
+export function pptxSlideFaceFamilies(
   slide: Slide,
   majorFont: string | null,
   minorFont: string | null,
-): OfficeFontFallbackRequest[] {
-  if (slide.theme) { majorFont = slide.theme.majorFont; minorFont = slide.theme.minorFont; }
-  const requests = new Map<string, OfficeFontFallbackRequest>();
-  // The two requests of one authored (family, bold, italic), computed once: a
-  // slide repeats a few tuples on every run. Each occurrence still writes
-  // both keys, so a later spelling of a name replaces an earlier one as before.
-  type Tuple = readonly [string, OfficeFontFallbackRequest, string, OfficeFontFallbackRequest];
-  const tuples = new Map<string, (Tuple | null | undefined)[]>();
-  const tuple = (family: string, bold: boolean, italic: boolean): Tuple | null => {
-    // Every authored face is probed, so layout can admit catalog geometry
-    // only for faces proven present (no family-name gate).
-    const name = resolvedFace(family, majorFont, minorFont);
-    if (!name) return null;
-    const weight = officeFaceWeight(name, bold, italic);
-    const style = italic ? 'italic' : 'normal';
-    // U+0000 separates the key fields: XML 1.0 (§2.2 Char) excludes it from
-    // every authored typeface, so no face name can collide with another
-    // face's key.
-    return [
-      `${name.toLowerCase()}\0${weight}\0${style}`, { family: name, weight, style },
-      // Family presence is probed independently of the styled tuples a slide
-      // uses, so an installed regular-only family stays present for bold runs.
-      `\0${name.toLowerCase()}`, { family: name, presenceOnly: true },
-    ];
-  };
-  forEachSlideFaceTuple(slide, (family, bold, italic) => {
-    let styles = tuples.get(family);
-    if (!styles) tuples.set(family, styles = []);
-    const index = (bold ? 2 : 0) + (italic ? 1 : 0);
-    let entry = styles[index];
-    if (entry === undefined) styles[index] = entry = tuple(family, bold, italic);
-    if (!entry) return;
-    requests.set(entry[0], entry[1]);
-    requests.set(entry[2], entry[3]);
-  });
-  return [...requests.values()];
+): string[] {
+  return [...slideFaceSpellings(slide, majorFont, minorFont).values()];
 }
 
-
-export function pptxSlideCjkFallback(slide: Slide, major: string | null, minor: string | null, fallback: CjkLang): CjkLang {
-  return cjkFallbackForText(pptxSlideTextRuns(slide),
-    classifyCjkFont(major) ?? classifyCjkFont(minor) ?? fallback);
+export function pptxSlideCjkFallback(slide: Slide, _major: string | null, _minor: string | null, fallback: CjkLang): CjkLang {
+  return cjkFallbackForText(pptxSlideTextRuns(slide), fallback);
 }

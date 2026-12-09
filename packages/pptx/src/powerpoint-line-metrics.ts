@@ -1,7 +1,5 @@
-import { findReferenceFontMetrics, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '@silurus/ooxml-core';
-import { excelDrawingMlLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
-import type { FontDecorationGeometry } from '@silurus/ooxml-core/internal/font-decoration';
-import { officeLayoutFaceName, type OfficeFaceWeight } from './office-face-name.js';
+import { canvasFontFaceBox, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
+import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 
 /**
  * PowerPoint's split of a text line at its baseline (observed behaviour; the
@@ -13,208 +11,32 @@ import { officeLayoutFaceName, type OfficeFaceWeight } from './office-face-name.
  * 16.0.20430 re-exports of all four #1610 decks (#1896) place every baseline
  * within 0.96 pt of the Mac export (median 0.18 pt):
  * - The line box is 1.2 × the largest run size for every face.
- * - A run's ascent share of that box is usWinAscent / (usWinAscent +
- *   usWinDescent). A face that sets fsSelection USE_TYPO_METRICS uses
+ * - A run's ascent share of that box is the ascent share of the face's
+ *   Windows line box: usWinAscent / (usWinAscent + usWinDescent), or
  *   (sTypoAscender + sTypoLineGap) / (sTypoAscender − sTypoDescender +
- *   sTypoLineGap) instead.
- *   - Faces that separate the tables: Yu Gothic (usWin 0.765, hhea 0.798),
- *     Baskerville Old Face, Stencil, and Gabriola (typo 0.814, usWin 0.647).
- *   - Unlike Excel, there is no Far East 1.3× leading and no dependence on
- *     the face's hhea table.
- * - Font resolution follows the face PowerPoint really used, not the name:
- *   - Office-bundled faces and the macOS Supplemental faces (Times New
- *     Roman, Georgia, Courier New) are used as named. A face present in both
- *     resolves to the Supplemental copy (Times New Roman's hhea lineGap 87 is
- *     the one embedded).
- *   - PowerPoint substitutes faces that only macOS /System/Library/Fonts
- *     provides:
- *     - Palatino → Palatino Linotype;
- *     - Helvetica and Helvetica Neue → Arial (embedded under the Helvetica
- *       name with Arial's glyphs and usWin metrics);
- *     - Avenir, Menlo and Hiragino Sans → the deck's theme font or a Far
- *       East fallback.
- *   - Only the first two mappings are pinned (`OBSERVED_SUBSTITUTES` in
- *     office-face-name.ts). Every other system-only face returns
- *     undefined, and the caller keeps its ordinary line model.
+ *   sTypoLineGap) for a face that sets fsSelection USE_TYPO_METRICS. Faces
+ *   whose usWin, typo and hhea tables disagree confirmed that PowerPoint
+ *   reads the Windows box, not hhea.
+ * - Unlike Excel, there is no Far East 1.3× leading.
+ * - PowerPoint lays a run out with the face it really draws, which may not
+ *   be the named one (it substitutes some faces a Mac provides only in its
+ *   system folder). The library likewise follows the face that paints.
+ *
+ * Library policy: the share and the glyph box come from the Canvas font box
+ * of the face that paints the run on this host (`fontBoundingBoxAscent` /
+ * `fontBoundingBoxDescent` of the run's Canvas font, measured at a large
+ * size), the same measurement for every face. Canvas reports the usWin (or
+ * typo) box on Windows and the hhea or typo box on macOS; where a face's
+ * tables differ, the macOS share differs from PowerPoint's, an accepted
+ * font-data difference (core beliefs, Fonts). The renderer measures only a
+ * face proven to paint (an embedded face of the deck, or an installed family
+ * named by the run); a CSS generic family or an absent face keeps the
+ * ordinary line model, since its box would describe a browser fallback, as
+ * does a family registered as several faces for the run's style (core
+ * `fontBoxAmbiguous`: the box may be another face's).
  */
 
-/**
- * Resolved shares keyed by face/weight/style. Font names come from document
- * content, so the cache is a bounded LRU: at most SHARE_CACHE_LIMIT entries,
- * the least recently used evicted first. A miss only re-reads the static
- * reference table, so the cap trades a little lookup work for bounded memory.
- */
-export const SHARE_CACHE_LIMIT = 256;
-const shareCache = new Map<string, number | null>();
-
-export function powerPointAscentShare(
-  family: string,
-  bold: boolean,
-  italic: boolean,
-): number | undefined {
-  const key = `${family.trim().toLocaleLowerCase('en-US')}|${bold ? 700 : 400}|${italic ? 'i' : 'n'}`;
-  const cached = shareCache.get(key);
-  if (cached !== undefined) {
-    shareCache.delete(key);
-    shareCache.set(key, cached);
-    return cached ?? undefined;
-  }
-  const share = resolveShare(family, bold, italic);
-  shareCache.set(key, share ?? null);
-  if (shareCache.size > SHARE_CACHE_LIMIT) {
-    const oldest = shareCache.keys().next().value;
-    if (oldest !== undefined) shareCache.delete(oldest);
-  }
-  return share;
-}
-
-/**
- * The catalogued face weight a run selects: the requested regular/bold weight
- * when the catalog has it, else the single cut a family name selects ("Calibri
- * Light" is weight 300; a bold run synthesizes bold on that face). Acquisition,
- * presence keys and metric lookup share this tuple so an installed named cut is
- * probed and recognized under the same weight. Uncatalogued names keep the
- * requested weight (they have no catalog geometry either way).
- */
-export const officeFaceWeight: OfficeFaceWeight = (family, bold, italic) => {
-  const requested = bold ? 700 : 400;
-  const name = officeLayoutFaceName(family);
-  if (!name) return requested;
-  const style = italic ? 'italic' : 'normal';
-  if (findReferenceFontMetrics(name, { weight: requested, style }).length > 0) return requested;
-  const named = findReferenceFontMetrics(name, { style });
-  return named.length > 0 && named.every((p) => p.weight === named[0].weight) ? named[0].weight : requested;
-};
-
-type Profile = ReturnType<typeof findReferenceFontMetrics>[number];
-
-/** The profiles of the copy PowerPoint lays the face out with (see above). */
-function chosenProfiles(family: string, bold: boolean, italic: boolean): Profile[] {
-  const name = officeLayoutFaceName(family);
-  if (!name) return [];
-  const style = italic ? 'italic' : 'normal';
-  let profiles = findReferenceFontMetrics(name, { weight: bold ? 700 : 400, style });
-  if (profiles.length === 0) {
-    // A face name that is itself one cut of a family ("Calibri Light" is
-    // weight 300) has no 400 or 700 profile; use that cut when the name
-    // selects a single weight. #1630 controls (reference PDF export): Calibri
-    // Light titles sat at the 1950 / 2500 usWin share, like Calibri. A bold
-    // Calibri Light title embedded Calibri-Light itself (#1435 deck).
-    const named = findReferenceFontMetrics(name, { style });
-    if (named.length > 0 && named.every((p) => p.weight === named[0].weight)) profiles = named;
-  }
-  const supplemental = profiles.filter((p) => p.source === 'macos-supplemental');
-  return supplemental.length > 0 ? supplemental : profiles.filter((p) => p.source === 'office-mac');
-}
-
-function resolveShare(family: string, bold: boolean, italic: boolean): number | undefined {
-  const chosen = chosenProfiles(family, bold, italic);
-  if (chosen.length === 0) return undefined;
-  let share: number | undefined;
-  for (const profile of chosen) {
-    let next: number | undefined;
-    if (profile.typoMetrics) {
-      const [ascender, descender, lineGap] = profile.typoMetrics;
-      const above = ascender + Math.max(0, lineGap);
-      next = above / (above - descender);
-    } else if (profile.win) {
-      const [ascent, descent] = profile.win;
-      next = ascent / (ascent + descent);
-    }
-    if (next === undefined || !Number.isFinite(next) || next <= 0 || next >= 1) return undefined;
-    if (share !== undefined && Math.abs(share - next) > 1e-12) return undefined;
-    share = next;
-  }
-  return share;
-}
-
-/**
- * The glyph box behind the #1610 share, as em ratios: usWinAscent over
- * usWinDescent, or (sTypoAscender + sTypoLineGap) over −sTypoDescender for a
- * USE_TYPO_METRICS face. fontAlgn t / ctr / b position each run by this box in
- * the default line model (see `powerPointFontAlgnOffset`). Undefined when the
- * copies PowerPoint may use disagree or a table is missing.
- */
-function resolveGlyphBox(family: string, bold: boolean, italic: boolean): ExcelLineBox | undefined {
-  const chosen = chosenProfiles(family, bold, italic);
-  if (chosen.length === 0) return undefined;
-  let box: ExcelLineBox | undefined;
-  for (const profile of chosen) {
-    let next: ExcelLineBox | undefined;
-    if (profile.typoMetrics) {
-      const [ascender, descender, lineGap] = profile.typoMetrics;
-      next = { ascent: (ascender + Math.max(0, lineGap)) / profile.unitsPerEm, descent: -descender / profile.unitsPerEm };
-    } else if (profile.win) {
-      const [ascent, descent] = profile.win;
-      next = { ascent: ascent / profile.unitsPerEm, descent: descent / profile.unitsPerEm };
-    }
-    if (next === undefined || !(profile.unitsPerEm > 0)) return undefined;
-    const share = next.ascent / (next.ascent + next.descent);
-    if (!Number.isFinite(share) || share <= 0 || share >= 1) return undefined;
-    if (box && (Math.abs(box.ascent - next.ascent) > 1e-12 || Math.abs(box.descent - next.descent) > 1e-12)) {
-      return undefined;
-    }
-    box = next;
-  }
-  return box;
-}
-
-/**
- * The #1604 Excel natural line box (`excelDrawingMlLineRatios`) of the copy
- * PowerPoint uses, as em ratios. PowerPoint lays a body out with it when the
- * effective `a:bodyPr@compatLnSpc` is an explicit 0 (see
- * `PowerPointFaceMetrics.excel`). The copy is the same one the #1610 share
- * uses: a macOS Supplemental copy projects with the system tables (Times New
- * Roman: hhea ascender + lineGap 87, 1.150 em), an Office-bundled copy with
- * the Windows tables. Undefined when the copies disagree or a table is
- * missing; the body then keeps the ordinary line model.
- */
-function resolveExcelBox(family: string, bold: boolean, italic: boolean): ExcelLineBox | undefined {
-  let box: ExcelLineBox | undefined;
-  for (const profile of chosenProfiles(family, bold, italic)) {
-    if (profile.farEastCodePage == null || !profile.win) return undefined;
-    const ratios = excelDrawingMlLineRatios({
-      faceSource: profile.source === 'macos-supplemental' ? 'system' : 'office-bundle',
-      unitsPerEm: profile.unitsPerEm,
-      hhea: profile.hhea,
-      win: profile.win,
-      typoMetrics: profile.typoMetrics,
-      farEastCodePage: profile.farEastCodePage,
-    });
-    if (!ratios) return undefined;
-    if (box && (box.ascent !== ratios.ascentRatio || box.descent !== ratios.descentRatio)) return undefined;
-    box = { ascent: ratios.ascentRatio, descent: ratios.descentRatio };
-  }
-  return box;
-}
-
-/**
- * The face's own underline and strikethrough geometry (post / OS/2) of the
- * copy PowerPoint lays the face out with; undefined when that copy records
- * none or the copies disagree.
- */
-function resolveDecoration(family: string, bold: boolean, italic: boolean): FontDecorationGeometry | undefined {
-  let geometry: FontDecorationGeometry | undefined;
-  for (const profile of chosenProfiles(family, bold, italic)) {
-    const decoration = profile.decoration;
-    if (!decoration || !(profile.unitsPerEm > 0)) return undefined;
-    const [underlinePosition, underlineThickness, strikeoutPosition, strikeoutSize] = decoration;
-    if (!(underlineThickness > 0) || !(strikeoutSize > 0) || !(strikeoutPosition > 0)) return undefined;
-    const em = profile.unitsPerEm;
-    const next = {
-      underlineTopEm: -underlinePosition / em,
-      underlineThicknessEm: underlineThickness / em,
-      strikeTopEm: -strikeoutPosition / em,
-      strikeThicknessEm: strikeoutSize / em,
-    };
-    if (geometry && (Object.keys(next) as (keyof FontDecorationGeometry)[])
-      .some((key) => Math.abs(geometry![key] - next[key]) > 1e-12)) return undefined;
-    geometry = Object.freeze(next);
-  }
-  return geometry;
-}
-
-/** A face's natural line box as em ratios. */
+/** A face's line box as em ratios. */
 export interface ExcelLineBox {
   ascent: number;
   descent: number;
@@ -222,54 +44,82 @@ export interface ExcelLineBox {
 
 /**
  * Everything PowerPoint's two line models need from one face. Instances are
- * interned per face/weight/style, so two segments compare equal exactly when
- * they size a line with the same face.
+ * interned per Canvas font and Far East class, so two segments compare equal
+ * exactly when they size a line with the same face.
  */
 export interface PowerPointFaceMetrics {
   /** #1610 ascent share of the 1.2 × size line box. */
   readonly share: number;
-  /** The glyph box the share is taken from (see `resolveGlyphBox`);
-   * undefined when the copies disagree on it. */
-  readonly glyph: ExcelLineBox | undefined;
-  /** #1604 natural box, used under an explicit compatLnSpc="0". */
+  /** The measured face box the share is taken from; fontAlgn t / ctr / b
+   * position each run by it in the default line model
+   * (`powerPointFontAlgnOffset`). */
+  readonly glyph: ExcelLineBox;
+  /** #1604 natural box (`excelMeasuredLineRatios`), used under an explicit
+   * compatLnSpc="0" (see `powerPointCompatOffNaturalLine`). */
   readonly excel: ExcelLineBox | undefined;
-  /** The face's own underline / strikethrough geometry (see
-   * `resolveDecoration`). Windows PowerPoint 16.0.20430 draws single
-   * underline and strikethrough from it (#1896 controls). */
-  readonly decoration: FontDecorationGeometry | undefined;
 }
 
-const faceCache = new Map<string, PowerPointFaceMetrics | null>();
+/** The probe size: Canvas font boxes are whole pixels on some engines, so a
+ * large em keeps rounding below a thousandth of an em. */
+export const FACE_METRICS_PROBE_PX = 1000;
 
 /**
- * The line metrics of a face, or undefined when its share is unresolvable
- * (the caller then keeps the ordinary line model for the whole body). Bounded
- * LRU like the share cache.
+ * Measured metrics keyed by Canvas font and class, kept by the caller for one
+ * render (the slide's RenderContext): the faces a font string resolves to
+ * belong to the painting canvas's document and can change between renders.
+ * Font strings come from document content, so the cache is a bounded LRU: at
+ * most SHARE_CACHE_LIMIT entries, the least recently used evicted first.
+ */
+export const SHARE_CACHE_LIMIT = 256;
+
+export type PowerPointFaceMetricsCache = Map<string, PowerPointFaceMetrics | null>;
+
+/**
+ * The line metrics of the face that paints the Canvas font `font` (a CSS
+ * font shorthand at {@link FACE_METRICS_PROBE_PX}), or undefined when the
+ * engine reports no usable font box or the box is ambiguous (the caller then
+ * keeps the ordinary line model). `farEast` is the Far East class of the
+ * authored face from the document's record of it (core far-east-class.ts); it
+ * selects the #1604 Far East leading of the compatLnSpc="0" box only.
+ * `cache` is the render's own cache.
  */
 export function powerPointFaceMetrics(
-  family: string,
-  bold: boolean,
-  italic: boolean,
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  farEast: boolean,
+  cache: PowerPointFaceMetricsCache = new Map(),
 ): PowerPointFaceMetrics | undefined {
-  const key = `${family.trim().toLocaleLowerCase('en-US')}|${bold ? 700 : 400}|${italic ? 'i' : 'n'}`;
-  const cached = faceCache.get(key);
+  const key = `${farEast ? 1 : 0}\0${font}`;
+  const cached = cache.get(key);
   if (cached !== undefined) {
-    faceCache.delete(key);
-    faceCache.set(key, cached);
+    cache.delete(key);
+    cache.set(key, cached);
     return cached ?? undefined;
   }
-  const share = powerPointAscentShare(family, bold, italic);
-  const metrics = share === undefined ? null
-    : Object.freeze({
-      share, glyph: resolveGlyphBox(family, bold, italic), excel: resolveExcelBox(family, bold, italic),
-      decoration: resolveDecoration(family, bold, italic),
-    });
-  faceCache.set(key, metrics);
-  if (faceCache.size > SHARE_CACHE_LIMIT) {
-    const oldest = faceCache.keys().next().value;
-    if (oldest !== undefined) faceCache.delete(oldest);
+  const metrics = measureFaceMetrics(context, font, farEast);
+  cache.set(key, metrics);
+  if (cache.size > SHARE_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
   return metrics ?? undefined;
+}
+
+function measureFaceMetrics(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  farEast: boolean,
+): PowerPointFaceMetrics | null {
+  const glyph = canvasFontFaceBox(context, font);
+  if (!glyph || !(glyph.ascent > 0 && glyph.descent >= 0)) return null;
+  const share = glyph.ascent / (glyph.ascent + glyph.descent);
+  if (!(share > 0 && share < 1)) return null;
+  const ratios = excelMeasuredLineRatios(glyph, farEast);
+  return Object.freeze({
+    share,
+    glyph: Object.freeze(glyph),
+    excel: ratios ? Object.freeze({ ascent: ratios.ascentRatio, descent: ratios.descentRatio }) : undefined,
+  });
 }
 
 /** One run's contribution to a line: its authored size and ascent share. */
@@ -438,7 +288,7 @@ export function powerPointFontAlgnReference(
  * A run's baseline relative to its line's fontAlgn reference
  * (`powerPointFontAlgnReference`), positive downwards: t puts the run's box
  * top on the reference, ctr its centre, b the midpoint of its descent. The box
- * is the glyph box (`resolveGlyphBox`) in the default model and the #1604
+ * is the measured glyph box (`PowerPointFaceMetrics.glyph`) in the default model and the #1604
  * natural box under compatLnSpc="0". Each offset is a whole export unit.
  */
 export function powerPointFontAlgnOffset(

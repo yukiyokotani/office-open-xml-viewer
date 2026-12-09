@@ -1,4 +1,3 @@
-import { measureHostFontLines, loadDocxOfficeFontFallbacks as loadOfficeFontFallbacks } from './host-font-line-metrics.js';
 import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
 import { documentRoutedFontFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
@@ -7,11 +6,14 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
-  unloadOfficeFontFallbacks,
+  probeFontFamilyPresence,
+  releaseFontFaces,
+  type VertAliasSession,
   releaseOwnedBitmap,
   unregisterEmbeddedFonts,
   WorkerBridge,
@@ -46,14 +48,13 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import type { DocxDocumentModel, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
+import type { DocxDocumentModel, DocxOutlineEntry, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
 import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type DocxTextRunInfo } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
 import { admitDocxNativeRouteLines, measureDocxNativeRouteLines } from './native-route-line-metrics.js';
 import { buildBookmarkPageMap } from './bookmark-nav';
-import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from './font-plan.js';
-import type { DocxOfficeFontPresence } from './font-demand-plan.js';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from './font-plan.js';
 import { chartFontSubstitutions, FontResolverBridge, normalizeFontOptions, optionFontSources, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from './embedded-fonts';
 import {
@@ -62,6 +63,7 @@ import {
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { documentOutlineForView } from './outline.js';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
@@ -493,11 +495,13 @@ export class DocxDocument {
    *  core, so a font shared with another open document survives until both go). */
   private _embeddedFontFaces: FontFace[] = [];
   /** Library-owned exact-local or pinned substitute faces in main mode. */
-  private _officeFontFaces: FontFace[] = [];
   /** Why a worker-mode load continued on the main thread. */
   private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
   /** Native route sentinels (native-route-line-metrics.ts), main mode. */
   private _nativeRouteFaces: FontFace[] = [];
+  /** `vert` alias session (core vert-feature-aliases.ts): main mode, where
+   * vertical text of embedded faces needs aliases. Released by destroy(). */
+  private _vertFeatureAliases: VertAliasSession | null = null;
   private _nativeRouteFacesReleased = false;
   /** This document's font-source session (`LoadOptions.fonts`) in
    *  `document.fonts` (main mode only — in worker mode the worker owns its own
@@ -740,7 +744,7 @@ export class DocxDocument {
             fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
           }), true).then((measured) => {
             if (measuringDocument._nativeRouteFacesReleased) {
-              unloadOfficeFontFallbacks(measured.faces);
+              releaseFontFaces(measured.faces);
               return null;
             }
             measuringDocument._nativeRouteFaces.push(...measured.faces);
@@ -749,14 +753,30 @@ export class DocxDocument {
         : null;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
+          // (vert-feature-alias-load.ts).
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
@@ -765,17 +785,13 @@ export class DocxDocument {
         embeddedMetrics = loadedEmbedded.metrics;
         embeddedRoutes = loadedEmbedded.routes;
       }
-      const officeFonts = doc._mode === 'main' && doc._document
-        ? await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(doc._document, { fontDemand: !!opts.fonts, cjkFallback: cjkFallback }).filter((request) =>
-            request.presenceOnly || !embeddedRoutes?.some((route) => route.requestedFamily.toLowerCase() === request.family.toLowerCase()
-              && route.weight === (request.weight ?? 400) && route.style === (request.style ?? 'normal'))))
-        : { faces: [], routes: {} };
-      if (signal?.aborted) {
-        unloadOfficeFontFallbacks(officeFonts.faces);
-        throw new PaginationAbortError();
-      }
-      doc._officeFontFaces = officeFonts.faces;
-      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, officeFonts, signal);
+      // Which authored families the host has installed (they paint as
+      // themselves and are never demanded from a font source).
+      const presence: DocxFontPresence = doc._mode === 'main' && doc._document
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        : {};
+      if (signal?.aborted) throw new PaginationAbortError();
+      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, presence, signal);
       // Equations are converted + rasterized before pagination (which reads their
       // extents synchronously). Requires the opt-in `math` engine; without it,
       // equations are skipped (and the engine asset is never bundled). Worker
@@ -795,10 +811,9 @@ export class DocxDocument {
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
           cjkFallback,
           embeddedRoutes,
-          officeRoutes: Object.values(officeFonts.routes),
           sourceFonts,
           installedSubstituteFamilies,
-          installedFamilies: 'installed' in officeFonts ? officeFonts.installed : undefined,
+          installedFamilies: presence.installed,
           mathResources: preparedMath?.records,
           mathDrawables: preparedMath?.drawables,
         };
@@ -822,12 +837,13 @@ export class DocxDocument {
           if (doc._servedFaceProbe === probe) doc._servedFaceProbe = null;
         }
         if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          unloadOfficeFontFallbacks(servedFaceLines.faces);
+          releaseFontFaces(servedFaceLines.faces);
           throw new PaginationAbortError();
         }
         doc._nativeRouteFaces.push(...servedFaceLines.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           servedFaceLines,
           nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
             ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
@@ -1098,7 +1114,7 @@ export class DocxDocument {
   private async _loadFontSources(
     fonts: readonly FontSourceDescriptor[] | undefined,
     cjkFallback: CjkLang | undefined,
-    officeFonts: DocxOfficeFontPresence,
+    hostPresence: DocxFontPresence,
     signal: AbortSignal | undefined,
   ): Promise<{
     installedSubstituteFamilies: readonly string[];
@@ -1108,9 +1124,9 @@ export class DocxDocument {
     const { completeDocxFontPresence, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     // An installed authored face is never displaced by a source face
-    // (docxFontFamilyPlan): every authored family is probed first, past the
-    // office-fallback probe's cap (completeDocxFontPresence).
-    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, officeFonts);
+    // (docxFontFamilyPlan): every demanded authored family is probed first
+    // (completeDocxFontPresence).
+    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence);
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence);
     const controller = new AbortController();
@@ -1243,13 +1259,6 @@ export class DocxDocument {
     // Any push proves the worker is alive and working, which is the only thing
     // the watchdog is asking about.
     this._rearmParseWatchdog();
-    if (res.type === 'measureHostFontLines') {
-      void measureHostFontLines(res.routes).catch(() => []).then(measurements => {
-        if (res.forId !== this._parseRequestId) return;
-        this._worker.postMessage({ type: 'hostFontLinesMeasured', forId: res.forId, measurements } satisfies RenderWorkerRequest);
-      });
-      return;
-    }
     if (res.type === 'measureServedFaceLines') {
       void measureServedFaceLines(res.requests, (this._probeLifetime ??= new AbortController()).signal).catch(() => []).then(measurements => {
         if (res.forId !== this._parseRequestId) return;
@@ -1629,17 +1638,15 @@ export class DocxDocument {
     // (main mode). Refcounted in core: a font also used by another open document
     // stays until that one is destroyed too. Without this, every opened document
     // left its FontFace objects in `document.fonts` forever (SPA memory leak).
+    this._vertFeatureAliases?.release();
+    this._vertFeatureAliases = null;
     if (this._embeddedFontFaces.length > 0) {
       unregisterEmbeddedFonts(this._embeddedFontFaces);
       this._embeddedFontFaces = [];
     }
-    if (this._officeFontFaces.length > 0) {
-      unloadOfficeFontFallbacks(this._officeFontFaces);
-      this._officeFontFaces = [];
-    }
     this._nativeRouteFacesReleased = true;
     if (this._nativeRouteFaces?.length > 0) {
-      unloadOfficeFontFallbacks(this._nativeRouteFaces);
+      releaseFontFaces(this._nativeRouteFaces);
       this._nativeRouteFaces = [];
     }
     // Release the font-source faces this document registered into the shared
@@ -2098,6 +2105,49 @@ export class DocxDocument {
    */
   getBookmarkPage(bookmarkName: string): number | undefined {
     return this._getBookmarkPages()?.get(bookmarkName);
+  }
+
+  /**
+   * The document's heading outline: every body paragraph (tables included,
+   * text boxes, headers, footers and notes excluded) whose resolved
+   * ECMA-376 §17.3.1.20 `w:outlineLvl` — set directly or through its style
+   * chain, as the built-in Heading 1–9 styles do — is 0–8, in document order,
+   * with the page each heading begins on in the active layout view (the
+   * pagination {@link pageCount} and {@link renderPage} use). Headings with
+   * no text are left out, as Word's navigation pane leaves them out.
+   *
+   * Works the same in BOTH `main` and `worker` mode; worker mode ships only
+   * the plain-data entries. During progressive loading a heading whose page
+   * is not laid out yet has no `pageIndex`; await
+   * {@link waitUntilLayoutComplete} for every page.
+   *
+   * @example
+   * const outline = await doc.getOutline();
+   * const hit = outline.find((h) => h.text === 'Results');
+   * if (hit?.pageIndex !== undefined) viewer.goToPage(hit.pageIndex);
+   */
+  async getOutline(): Promise<readonly DocxOutlineEntry[]> {
+    if (this._mode === 'worker') {
+      if (!this._meta) throw new Error('Document not loaded');
+      const view = this._layoutOptionsOfView(this._withActiveView({}));
+      const res = await this._bridge.request(
+        (id) => ({
+          type: 'outline',
+          id,
+          currentDateMs: view.currentDateMs,
+          showTrackedChanges: view.showTrackedChanges === true,
+        }) satisfies RenderWorkerRequest,
+      );
+      return (res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline;
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    if (!this._document || !runtime.services) throw new Error('Document not loaded');
+    const view = this._withActiveView<{ currentDate?: Date | number; showTrackedChanges?: boolean }>({});
+    return documentOutlineForView(runtime.services, {
+      currentDate: view.currentDate,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+      showTrackedChanges: view.showTrackedChanges,
+    });
   }
 
   /**

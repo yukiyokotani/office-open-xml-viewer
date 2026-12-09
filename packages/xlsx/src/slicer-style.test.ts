@@ -72,15 +72,15 @@ describe('custom slicer styles', () => {
     expect(roundedCorners).toBe(4);
     expect(strokes).toEqual(['#5C7D21']);
     expect(texts).toEqual([
-      { text: 'Recipient', fill: '#5C7D21', font: '12px "Meiryo UI", "Segoe UI", sans-serif' },
-      { text: 'Name 1', fill: '#5C7D21', font: '11px "Meiryo UI", "Segoe UI", sans-serif' },
+      { text: 'Recipient', fill: '#5C7D21', font: '12px "Meiryo UI", "Noto Sans", sans-serif, "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
+      { text: 'Name 1', fill: '#5C7D21', font: '11px "Meiryo UI", "Noto Sans", sans-serif, "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
     ]);
   });
 });
 
 describe('slicer text and font sources', () => {
   it('paints an authored slicer face with the substitute a font source loaded for it', async () => {
-    const { bindXlsxOfficeFontRoutes } = await import('./renderer.js');
+    const { bindXlsxCanvasFonts } = await import('./renderer.js');
     const fonts: string[] = [];
     const state: Record<string, unknown> = { font: '10px sans-serif', canvas: { width: 400, height: 300 } };
     const ctx = new Proxy(state, {
@@ -94,22 +94,32 @@ describe('slicer text and font sources', () => {
     }) as unknown as CanvasRenderingContext2D;
     const custom = { fontFamily: 'Custom UI', fontSize: 11 };
     const style = { whole: {}, header: custom, selectedItemWithData: custom, unselectedItemWithData: custom } as SlicerStyle;
-    bindXlsxOfficeFontRoutes(ctx, { rows: [] } as never, undefined, {
+    bindXlsxCanvasFonts(ctx, { rows: [] } as never, undefined, {
       substitutions: new Map([['custom ui', { family: 'Served UI' }]]),
       regularAliases: new Map(),
       families: new Map([['served ui', 'ooxml-font-source-1-0']]),
     });
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, style);
     expect(fonts.length).toBeGreaterThan(1);
-    for (const font of fonts) expect(font).toContain(`"Custom UI", "ooxml-font-source-1-0", "Served UI", "Segoe UI", sans-serif`);
+    for (const font of fonts) expect(font).toContain(`"Custom UI", "ooxml-font-source-1-0", "Served UI", "Noto Sans", sans-serif`);
+    for (const font of fonts) expect(font).not.toMatch(/Segoe|Meiryo/u);
 
-    // Unstyled slicer text paints a served default face through its private family.
+    // Unstyled slicer text paints in the workbook default font, <fonts>[0],
+    // with that font's own records (family 1, Roman: serif); no UI face is named.
     fonts.length = 0;
-    bindXlsxOfficeFontRoutes(ctx, { rows: [] } as never, undefined, {
-      substitutions: new Map(), regularAliases: new Map(), families: new Map([['meiryo ui', 'ooxml-font-source-1-1']]),
+    const workbookDefault = { rows: [], defaultFontFamily: 'Workbook Face', defaultFontFamilyClass: 1 } as never;
+    bindXlsxCanvasFonts(ctx, workbookDefault, undefined, {
+      substitutions: new Map(), regularAliases: new Map(), families: new Map([['workbook face', 'ooxml-font-source-1-1']]),
     });
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
     expect(fonts.length).toBeGreaterThan(1);
-    for (const font of fonts) expect(font).toContain('"ooxml-font-source-1-1", "Meiryo UI", "Segoe UI", sans-serif');
+    expect(fonts[0]).toMatch(/^600 12px "ooxml-font-source-1-1", "Workbook Face", "Noto Serif", serif/u);
+    expect(fonts[1]).toMatch(/^11px "ooxml-font-source-1-1", "Workbook Face", "Noto Serif", serif/u);
+
+    // A workbook whose default font names no face keeps the generic chain.
+    fonts.length = 0;
+    bindXlsxCanvasFonts(ctx, { rows: [] } as never, undefined, undefined);
+    drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
+    for (const font of fonts) expect(font).toMatch(/px "Noto Sans", sans-serif/u);
   });
 });

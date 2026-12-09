@@ -6,7 +6,7 @@ import {
   PptxFontPreloadAccumulator,
   mayProveSubstituteScript,
   pptxSlideCjkFallback,
-  pptxSlideOfficeFontRequests,
+  pptxSlideFaceFamilies,
 } from './font-requests';
 import type { Presentation, Slide } from './types';
 
@@ -30,12 +30,11 @@ describe('PPTX complex-script slot loading', () => {
     const accumulator = new PptxFontPreloadAccumulator(null, null);
     accumulator.addSlide(slide);
     expect(accumulator.names()).toContain('Calibri');
-    expect(pptxSlideOfficeFontRequests(slide, null, null))
-      .toContainEqual({ family: 'Calibri', weight: 700, style: 'italic' });
+    expect(pptxSlideFaceFamilies(slide, null, null)).toContain('Calibri');
   });
 });
 
-describe('PPTX exact Office face requests', () => {
+describe('PPTX slide face families', () => {
   it('does not pin a theme font when no run or inherited style names a face', () => {
     const slide = {
       elements: [{ type: 'shape', textBody: { paragraphs: [{
@@ -43,7 +42,7 @@ describe('PPTX exact Office face requests', () => {
         runs: [{ type: 'text', text: 'unstyled', fontFamily: null }],
       }] } }],
     } as unknown as Slide;
-    expect(pptxSlideOfficeFontRequests(slide, 'Calibri Light', 'Calibri')).toEqual([]);
+    expect(pptxSlideFaceFamilies(slide, 'Calibri Light', 'Calibri')).toEqual([]);
   });
 
   it('resolves theme, paragraph, and run style for every authored face', () => {
@@ -61,15 +60,9 @@ describe('PPTX exact Office face requests', () => {
         }],
       } }],
     } as unknown as Slide;
-    // Every authored face is probed (no family-name gate), so line metrics can
-    // admit catalog geometry only for faces proven present.
-    expect(pptxSlideOfficeFontRequests(slide, 'Cambria', 'Calibri')).toEqual([
-      { family: 'Calibri', weight: 400, style: 'normal' },
-      { family: 'Calibri', presenceOnly: true },
-      { family: 'Calibri', weight: 700, style: 'normal' },
-      { family: 'Arial', weight: 700, style: 'italic' },
-      { family: 'Arial', presenceOnly: true },
-    ]);
+    // Every authored face is probed (no family-name gate), so line metrics
+    // are measured only for faces proven present.
+    expect(pptxSlideFaceFamilies(slide, 'Cambria', 'Calibri')).toEqual(['Calibri', 'Arial']);
   });
 
   it('requests the face actually used by character and auto-number markers', () => {
@@ -80,52 +73,32 @@ describe('PPTX exact Office face requests', () => {
           runs: [{ type: 'text', text: 'Item', fontFamily: 'Calibri', bold: true, italic: true }] },
       ] } }],
     } as unknown as Slide;
-    expect(pptxSlideOfficeFontRequests(slide, null, 'Calibri')).toEqual(expect.arrayContaining([
-      { family: 'Calibri', weight: 400, style: 'normal' },
-      { family: 'Calibri', weight: 700, style: 'italic' },
-    ]));
+    expect(pptxSlideFaceFamilies(slide, null, 'Calibri')).toEqual(['Calibri']);
   });
 });
 
-describe('PPTX exact Office face requests of repeated tuples', () => {
+describe('PPTX slide face families of repeated faces', () => {
   const runs = (...families: string[]): Slide => ({ elements: [{ type: 'shape', textBody: { paragraphs: [{
     bullet: { type: 'none' }, runs: families.map((fontFamily) => ({ type: 'text', text: 'x', fontFamily })),
   }] } }] }) as unknown as Slide;
 
   it('keeps the spelling of the last run that names a face, however often a tuple repeats', () => {
-    expect(pptxSlideOfficeFontRequests(runs('Arial', 'arial', 'Arial'), null, null)).toEqual([
-      { family: 'Arial', weight: 400, style: 'normal' },
-      { family: 'Arial', presenceOnly: true },
-    ]);
-    expect(pptxSlideOfficeFontRequests(runs('Arial', 'Arial', 'arial'), null, null)).toEqual([
-      { family: 'arial', weight: 400, style: 'normal' },
-      { family: 'arial', presenceOnly: true },
-    ]);
+    expect(pptxSlideFaceFamilies(runs('Arial', 'arial', 'Arial'), null, null)).toEqual(['Arial']);
+    expect(pptxSlideFaceFamilies(runs('Arial', 'Arial', 'arial'), null, null)).toEqual(['arial']);
   });
 
-  it('keeps every face whose name reads like another face request key', () => {
-    // A typeface is any string (ST_TextTypeface), so names can spell another
-    // face's request key; every face still gets its own requests.
+  it('keeps every face whose name reads like a composite key', () => {
+    // A typeface is any string (ST_TextTypeface); every face is its own entry.
     const names = ['presence:X:400:normal', 'X:400:normal:400:normal', 'presence:presence:X'];
-    const requests = pptxSlideOfficeFontRequests(runs(...names), null, null);
-    expect(requests).toEqual(names.flatMap((family) => [
-      { family, weight: 400, style: 'normal' },
-      { family, presenceOnly: true },
-    ]));
+    expect(pptxSlideFaceFamilies(runs(...names), null, null)).toEqual(names);
     const accumulator = new PptxFontPreloadAccumulator(null, null, undefined, undefined, undefined, undefined, true);
     accumulator.addSlide(runs(...names));
     expect(accumulator.names().slice(0, accumulator.demandFacts()!.familyCount)).toEqual(names);
   });
 
-  it('returns a distinct request object for every key', () => {
-    const requests = pptxSlideOfficeFontRequests(runs('Arial', 'Calibri', 'Arial', 'serif', '+mn-lt'), null, 'Calibri');
-    expect(requests).toEqual([
-      { family: 'Arial', weight: 400, style: 'normal' },
-      { family: 'Arial', presenceOnly: true },
-      { family: 'Calibri', weight: 400, style: 'normal' },
-      { family: 'Calibri', presenceOnly: true },
-    ]);
-    expect(new Set(requests).size).toBe(requests.length);
+  it('names each face once and no CSS generic family', () => {
+    expect(pptxSlideFaceFamilies(runs('Arial', 'Calibri', 'Arial', 'serif', '+mn-lt'), null, 'Calibri'))
+      .toEqual(['Arial', 'Calibri']);
   });
 });
 
@@ -146,33 +119,26 @@ describe('PPTX font-source demand of case-variant spellings', () => {
   };
   const keys = (families: readonly (string | null)[]) => [...new Set(families.map((family) => fontFamilyKey(family!)))];
 
-  it('demands each face once, by the spelling of its family-presence request', () => {
-    // "Calibri Light" is catalogued only at weight 300, so its regular and
-    // bold marks share one face tuple; the presence request keeps the last
-    // spelling, and so does the weight-free demand.
+  it('demands each face once, by the spelling of its family-presence probe', () => {
+    // Regular and bold marks name one face; the presence probe keeps the
+    // last spelling, and so does the demand.
     const slide = endMarks({ fontFamily: 'Calibri Light', bold: false }, { fontFamily: 'CALIBRI LIGHT', bold: true });
-    const requests = pptxSlideOfficeFontRequests(slide, null, null);
-    expect(requests).toEqual([
-      { family: 'CALIBRI LIGHT', weight: 300, style: 'normal' },
-      { family: 'CALIBRI LIGHT', presenceOnly: true },
-    ]);
+    expect(pptxSlideFaceFamilies(slide, null, null)).toEqual(['CALIBRI LIGHT']);
     const { names, facts, families } = demand(slide);
     expect(families).toEqual(['CALIBRI LIGHT']);
     const session = normalizeFontDemand(pptxFontDemand(names, facts, 'all', new Map()));
     expect(session.names.map((name) => name.name)).toEqual(['CALIBRI LIGHT']);
   });
 
-  it('never demands more spellings than the face requests carry, and the same faces', () => {
-    // Weighted tuples that differ (Arial has regular and bold cuts) keep one
-    // spelling each in the face requests; the demand keeps one per face, so
-    // its mandatory projection never grows, and names the same faces.
+  it('demands the same faces as the presence probe, one spelling each', () => {
+    // The demand keeps one spelling per face, so its mandatory projection
+    // never grows, and names the same faces the presence probe names.
     const slide = endMarks({ fontFamily: 'Arial', bold: false }, { fontFamily: 'ARIAL', bold: true });
-    const requests = pptxSlideOfficeFontRequests(slide, null, null);
-    const requestSpellings = [...new Set(requests.map((request) => request.family))];
-    expect(requestSpellings).toEqual(['Arial', 'ARIAL']);
+    const probed = pptxSlideFaceFamilies(slide, null, null);
+    expect(probed).toEqual(['ARIAL']);
     const { families } = demand(slide);
     expect(families).toEqual(['ARIAL']);
-    expect(keys(families)).toEqual(keys(requestSpellings));
+    expect(keys(families)).toEqual(keys(probed));
     // A face a run already names in another case adds no second spelling.
     const named = endMarks({ fontFamily: 'TAHOMA', bold: false });
     (named.elements[0] as unknown as { textBody: { paragraphs: { runs: unknown[] }[] } })
@@ -294,6 +260,19 @@ describe('PptxFontPreloadAccumulator', () => {
 });
 
 
+it('preloads the CJK face a slot charset leads the paint stack with, for Kana too', () => {
+  // ea charset -122 (0x86, GB2312) puts the SC chain first in the run's
+  // stack, so SC paints this Kana-only run and must be fetched.
+  const slide = { elements: [{ type: 'shape', textBody: { paragraphs: [{ runs: [{
+    type: 'text', text: 'かな', fontFamilyEa: 'Example EA',
+    characterChildAttributes: { ea: { typeface: 'Example EA', charset: '-122' } },
+  }] }] } }] } as unknown as Slide;
+  const fonts = new PptxFontPreloadAccumulator('Calibri', 'Calibri', undefined, undefined, 'jp');
+  fonts.addSlide(slide);
+  // The run's route alone: no generic Kana demand for JP ahead of it.
+  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC']);
+});
+
 it('keeps the union of stable per-slide preferences during progressive preflight', () => {
   const slideWith = (text: string) => ({ elements: [{ type: 'shape', textBody: {
     paragraphs: [{ runs: [{ type: 'text', text }] }],
@@ -324,8 +303,7 @@ it.each(['shape', 'table'])('preloads override defaults and %s equation preview 
   const accumulator = new PptxFontPreloadAccumulator('Parent Heading', 'Parent Body');
   accumulator.addSlide(slide);
   expect(accumulator.names()).toEqual(expect.arrayContaining(['Override Heading', 'Override Body', 'Calibri']));
-  expect(pptxSlideOfficeFontRequests(slide, 'Parent Heading', 'Parent Body'))
-    .toEqual([{ family: 'Calibri', weight: 700, style: 'normal' }, { family: 'Calibri', presenceOnly: true }]);
+  expect(pptxSlideFaceFamilies(slide, 'Parent Heading', 'Parent Body')).toEqual(['Calibri']);
 });
 
 it('preloads script fonts present only in an inline equation branch preview', () => {

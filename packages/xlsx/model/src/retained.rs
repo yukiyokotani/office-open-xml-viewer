@@ -219,6 +219,7 @@ retained_struct!(Font {
     name,
     scheme,
     charset,
+    family,
     underline_style,
     vert_align
 });
@@ -646,6 +647,7 @@ impl RetainedBytes for ShapeTextRun {
                 spacing,
                 color,
                 font_face,
+                font_charset,
                 font_face_ea,
                 font_face_cs,
                 font_face_sym,
@@ -657,6 +659,7 @@ impl RetainedBytes for ShapeTextRun {
                 .saturating_add(spacing.heap_bytes())
                 .saturating_add(color.heap_bytes())
                 .saturating_add(font_face.heap_bytes())
+                .saturating_add(font_charset.heap_bytes())
                 .saturating_add(font_face_ea.heap_bytes())
                 .saturating_add(font_face_cs.heap_bytes())
                 .saturating_add(font_face_sym.heap_bytes()),

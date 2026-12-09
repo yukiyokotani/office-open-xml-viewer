@@ -1,5 +1,5 @@
 import type { LayoutDiagnostic } from './layout/types.js';
-import type { DocComment, DocNote, DocRevision, RenderPageOptions, WorkerResponse } from './types';
+import type { DocComment, DocNote, DocRevision, DocxOutlineEntry, RenderPageOptions, WorkerResponse } from './types';
 import type { CommentAnchorPlacement, CommentAnchorRange } from './comments';
 import type { RevisionAnchorRange } from './revisions';
 import type { DocxTextRunInfo } from './renderer';
@@ -118,7 +118,6 @@ export type WireRenderPageOptions = Omit<RenderPageOptions, 'onTextRun' | 'error
 // `init` arm is copied verbatim from `WorkerRequest`.
 export type RenderWorkerRequest =
   | { type: 'init'; wasmUrl: string }
-  | { type: 'hostFontLinesMeasured'; forId: number; measurements: import('./host-font-line-metrics.js').HostFontLineMeasurement[] }
   | { type: 'servedFaceLinesMeasured'; forId: number; measurements: import('./served-face-lines.js').ServedFaceLineMeasurement[] }
   | { type: 'nativeRouteLinesMeasured'; forId: number; lines: (import('@silurus/ooxml-core').NativeRouteNormalLine | null)[] }
   // `currentDateMs` / `showTrackedChanges` select the layout VARIANT the worker
@@ -180,14 +179,15 @@ export type RenderWorkerRequest =
     }
   | { type: 'extractImage'; id: number; path: string }
   | { type: 'resourceUsage'; id: number }
-  | { type: 'toMarkdown'; id: number };
+  | { type: 'toMarkdown'; id: number }
+  // The body heading outline, with pages read from the layout of the given view.
+  | { type: 'outline'; id: number; currentDateMs: number; showTrackedChanges: boolean };
 
 export type RenderWorkerWireRequest =
   | RenderWorkerRequest
   | PullSessionCommand<number>;
 
 export type RenderWorkerResponse =
-  | { type: 'measureHostFontLines'; forId: number; routes: import('@silurus/ooxml-core').OfficeFontFallbackRoute[] }
   | { type: 'measureServedFaceLines'; forId: number; requests: import('./served-face-lines.js').ServedFaceLineRequest[] }
   | { type: 'measureNativeRouteLines'; forId: number; requests: import('@silurus/ooxml-core').NativeRouteLineRequest[] }
   | Exclude<WorkerResponse, { type: 'documentSessionOpened' }>
@@ -204,7 +204,8 @@ export type RenderWorkerResponse =
       showTrackedChanges?: boolean;
     }
   | { type: 'layoutViewSelected'; id: number; meta: DocumentLayoutMeta }
-  // OffscreenCanvas cannot select/probe the OpenType `vert` feature. A render
+  // OffscreenCanvas cannot select/probe the OpenType `vert` feature of faces
+  // the library did not register (vertical-render-capability.ts). A render
   // worker that parses vertical East-Asian content opens a bounded model stream
   // so the proxy can continue through main-thread rendering instead of silently
   // painting horizontal glyph forms or receiving one monolithic JSON value.
@@ -247,4 +248,5 @@ export type RenderWorkerResponse =
   // has given up its request timeout for the duration of a background layout.
   // This is what tells it the worker is alive rather than wedged.
   | { type: 'layoutProgress'; forId: number; committedPages: number }
-  | { type: 'elementHit'; id: number; context: DocxElementContext | null };
+  | { type: 'elementHit'; id: number; context: DocxElementContext | null }
+  | { type: 'outlineCollected'; id: number; outline: readonly DocxOutlineEntry[] };

@@ -38,14 +38,11 @@
 // code page is the playback system's locale), JOHAB (no decoder available),
 // bytes undefined in the selected code page, and malformed records.
 
-import { findReferenceFontMetrics } from '../fonts/reference-font-metrics.js';
-import {
-  hasMetafileSymbolRepertoire,
-  metafileSymbolCodeToUnicode,
-  SYMBOL_CHARSET_SUBSTITUTE_FACE,
-} from '../fonts/metafile-symbol-encoding.js';
+import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
+import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
-import { classifyFontGeneric, cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
+import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
+import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '../internal/css-font-family.js';
 // Direct bidi modules, not the bidi index: importing the index from this
 // eagerly loaded player made Rolldown treat single-entry IIFE builds of the
@@ -54,7 +51,6 @@ import { getDefaultBidiEngine } from '../text/bidi/engine.js';
 import { buildVisualOrder, hasStrongRtl } from '../text/bidi/line-order.js';
 import { REMOVED_LEVEL } from '../text/bidi/types.js';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '../text/joining-type.js';
-import { referenceFontDecoration } from '../text/font-decoration.js';
 import { DECORATION_LINE_WIDTH_EM, STRIKE_RISE_EM } from '../text/underline.js';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -203,39 +199,42 @@ export interface TextUnit {
   start: number;
   count: number;
   /** 'authored' = the selected face; 'symbol' = a symbol code converted to
-   *  Unicode, drawn in a Unicode fallback (the symbol face would reinterpret it);
-   *  'substitute' = a font code drawn in the font mapper's symbol substitute. */
-  face: 'authored' | 'symbol' | 'substitute';
+   *  Unicode, drawn in a Unicode fallback (the symbol face would reinterpret it). */
+  face: 'authored' | 'symbol';
 }
 
-export type Decoded = { units: TextUnit[] } | { problem: string };
+/** `incomplete`: the units draw, but some text cannot paint as authored
+ *  (reported to strict callers, drawn for compatibility). */
+export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: string };
 
 /** Decode a byte string under a CharacterSet, or report why it is undefined.
- *  `hostFaceCovers` tells whether the authored face on this host supplies
- *  glyphs for a string (only consulted for symbol faces). Font demand
- *  (`metafile-paint-texts.ts`) decodes text records with it too. */
+ *  `faceDrawsCode` tells whether the authored face on this host draws a
+ *  symbol code (only consulted for symbol faces; see
+ *  {@link symbolCodeCoverage}). Font demand (`metafile-paint-texts.ts`)
+ *  decodes text records with it too. */
 export function decodeWmfTextBytes(
   bytes: Uint8Array,
   charset: number,
   face: string,
-  hostFaceCovers: (text: string) => boolean,
+  faceDrawsCode: (code: number) => boolean,
 ): Decoded {
   const units: TextUnit[] = [];
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their
-    // symbol cmap. A face the host lacks is replaced by the font mapper's
-    // symbol-charset substitute. A published repertoire converts a code to
-    // Unicode; any other code stays font-coded in the face that draws it.
-    const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte)).join('');
-    const substituted = !hasMetafileSymbolRepertoire(face) && bytes.length > 0 && !hostFaceCovers(fontCoded);
-    const repertoire = substituted ? SYMBOL_CHARSET_SUBSTITUTE_FACE : face;
-    bytes.forEach((byte, index) => {
-      const mapped = metafileSymbolCodeToUnicode(byte, repertoire);
-      units.push(mapped === undefined
-        ? { text: fontCoded[index], start: index, count: 1, face: substituted ? 'substitute' : 'authored' }
-        : { text: mapped, start: index, count: 1, face: 'symbol' });
-    });
-    return { units };
+    // symbol cmap. The record takes one disposition and paints in one face,
+    // as it did as stored (the EMF player does the same): when the host's
+    // authored face draws every code, the codes stay font-coded in it (an
+    // installed or served symbol face keeps its own glyphs); otherwise, when
+    // the face's published repertoire (metafile-symbol-encoding.ts) maps
+    // every code, they all convert, as for every other symbol text; and when
+    // it does not, the record stays font-coded and is reported
+    // (`incomplete`). No other face is substituted for the authored one.
+    const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte));
+    const authored = (): TextUnit[] => fontCoded.map((text, index) => ({ text, start: index, count: 1, face: 'authored' }));
+    if (bytes.every((byte) => faceDrawsCode(byte))) return { units: authored() };
+    const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, face));
+    if (mapped.some((text) => text === undefined)) return { units: authored(), incomplete: 'unsupported symbol encoding' };
+    return { units: mapped.map((text, index) => ({ text: text!, start: index, count: 1, face: 'symbol' })) };
   }
   if (charset === ANSI_CHARSET) {
     bytes.forEach((byte, index) => units.push({
@@ -302,24 +301,17 @@ export function parseWmfFont(params: Uint8Array): WmfFont {
 }
 
 /** CSS generic family from PitchAndFamily (MS-WMF 2.2.2.14: family in bits
- *  4–7, FamilyFont 2.1.1.8; pitch in bits 0–1, PitchFont 2.1.1.24). An
- *  FF_DONTCARE face falls back to the shared name classifier. */
+ *  4–7, FamilyFont 2.1.1.8; pitch in bits 0–3, PitchFont 2.1.1.24), by the
+ *  one rule every format uses (core font-class.ts): a face whose byte records
+ *  no class takes the default generic (sans-serif), whatever its name. */
 function genericFamily(font: WmfFont): string {
-  switch (font.pitchAndFamily & 0xf0) {
-    case 0x10: return 'serif'; // FF_ROMAN
-    case 0x20: return 'sans-serif'; // FF_SWISS
-    case 0x30: return 'monospace'; // FF_MODERN
-    case 0x40: return 'cursive'; // FF_SCRIPT
-    case 0x50: return 'fantasy'; // FF_DECORATIVE
-    default: break;
-  }
-  if ((font.pitchAndFamily & 0x3) === 1) return 'monospace'; // FIXED_PITCH
-  const generic = classifyFontGeneric(font.face);
-  return generic === 'mono' ? 'monospace' : generic === 'serif' ? 'serif' : 'sans-serif';
+  return cssGenericFamily(genericClassFromPitchFamily(font.pitchAndFamily));
 }
 
 function authoredStack(font: WmfFont, generic: string): string {
   const names = [font.face];
+  // The default Office substitution table (substitutions.ts) applies here:
+  // metafile text has no font-source session.
   const alias = officeFaceWebAlias(font.face);
   if (alias) names.push(alias);
   const cjk = DOUBLE_BYTE_CODE_PAGES[font.charset]?.cjk;
@@ -327,11 +319,11 @@ function authoredStack(font: WmfFont, generic: string): string {
   return `${names.map(quoteCssFontFamily).join(', ')}, ${generic}`;
 }
 
-/** Converted symbol text uses a Unicode face of the authored family class.
- *  An unclassified symbol face keeps the serif class of the published Symbol
- *  repertoire (its Greek and mathematical glyphs are a serif design). */
+/** Converted symbol text uses a Unicode face of the authored family class
+ *  (its PitchAndFamily); an unclassified face takes the generic sans-serif,
+ *  as every face without font data does (font-class.ts). */
 function symbolStack(font: WmfFont): string {
-  return (font.pitchAndFamily & 0xf0) === 0 ? 'serif' : genericFamily(font);
+  return genericFamily(font);
 }
 
 interface FaceMetrics {
@@ -342,34 +334,13 @@ interface FaceMetrics {
   avgCharWidthEm: () => number;
 }
 
-// OpenType OS/2 xAvgCharWidth (versions 0–2): weighted lowercase + space.
-const AVG_WIDTH_WEIGHTS: ReadonlyArray<readonly [string, number]> = [
-  ['a', 64], ['b', 14], ['c', 27], ['d', 35], ['e', 100], ['f', 20], ['g', 14],
-  ['h', 42], ['i', 63], ['j', 3], ['k', 6], ['l', 35], ['m', 20], ['n', 56],
-  ['o', 56], ['p', 17], ['q', 4], ['r', 49], ['s', 56], ['t', 71], ['u', 31],
-  ['v', 10], ['w', 18], ['x', 3], ['y', 18], ['z', 2], [' ', 166],
-];
-
 const PROBE_EM = 1000;
 
 /** GDI realizes TrueType text metrics from OS/2 usWinAscent/usWinDescent and
- *  xAvgCharWidth. Use the catalogued values for the authored face; otherwise
- *  measure the face Canvas actually selects on this host. */
-function faceMetrics(ctx: AnyCtx, font: WmfFont, css: (px: number) => string, weight: number): FaceMetrics | null {
-  const style = font.italic ? 'italic' : 'normal';
-  const profile = findReferenceFontMetrics(font.face, { weight, style })[0]
-    ?? findReferenceFontMetrics(font.face, { style })[0]
-    ?? findReferenceFontMetrics(font.face)[0];
-  if (profile && profile.unitsPerEm > 0) {
-    const upm = profile.unitsPerEm;
-    const [ascent, descent] = profile.win ?? [profile.hhea[0], -profile.hhea[1]];
-    const avg = profile.xAvgCharWidth;
-    return {
-      ascentEm: ascent / upm,
-      descentEm: descent / upm,
-      avgCharWidthEm: () => (avg && avg > 0 ? avg / upm : measuredAverageWidth(ctx, css)),
-    };
-  }
+ *  xAvgCharWidth. Those tables are not observable from Canvas, so the face
+ *  Canvas actually selects on this host is measured: its font box, and the
+ *  OS/2 weighted average width (core measured-face.ts). */
+function faceMetrics(ctx: AnyCtx, css: (px: number) => string): FaceMetrics | null {
   ctx.font = css(PROBE_EM);
   const probe = ctx.measureText('Hg');
   const ascent = probe.fontBoundingBoxAscent;
@@ -378,15 +349,8 @@ function faceMetrics(ctx: AnyCtx, font: WmfFont, css: (px: number) => string, we
   return {
     ascentEm: ascent / PROBE_EM,
     descentEm: descent / PROBE_EM,
-    avgCharWidthEm: () => measuredAverageWidth(ctx, css),
+    avgCharWidthEm: () => measureWeightedAverageCharWidth(ctx, css(PROBE_EM), PROBE_EM) ?? 0,
   };
-}
-
-function measuredAverageWidth(ctx: AnyCtx, css: (px: number) => string): number {
-  ctx.font = css(PROBE_EM);
-  let total = 0;
-  for (const [char, weight] of AVG_WIDTH_WEIGHTS) total += ctx.measureText(char).width * weight;
-  return total / 1000 / PROBE_EM;
 }
 
 const ZWJ = '\u200d';
@@ -464,12 +428,40 @@ export function cursiveCells(
 
 const MISSING_CONTROL_FAMILY = '__ooxml_wmf_missing_face_control_5b2e__';
 
+/** Whether `face`, at the weight and style the text paints with (`styleWeight`,
+ *  a CSS font shorthand prefix such as "italic 700 "), draws each symbol code
+ *  (its F000+code cmap entry) on this host, measured once per code: a record
+ *  repeats codes, and at most 256 distinct ones exist. Shared by the WMF and
+ *  EMF players. */
+export function symbolCodeCoverage(
+  ctx: AnyCtx,
+  face: string,
+  styleWeight: string,
+  families?: ReadonlyMap<string, string>,
+): (code: number) => boolean {
+  const known = new Map<number, boolean>();
+  return (code) => {
+    let covered = known.get(code);
+    if (covered === undefined) {
+      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
+      known.set(code, covered);
+    }
+    return covered;
+  };
+}
+
 /** Whether Canvas draws `text` from `face` itself on this host: compare its
  *  glyph geometry against a deliberately absent control family (CSS silently
  *  substitutes a missing family, so equal geometry means fallback). */
-function hostFaceCovers(ctx: AnyCtx, face: string, text: string, families?: ReadonlyMap<string, string>): boolean {
+function hostFaceCovers(
+  ctx: AnyCtx,
+  face: string,
+  styleWeight: string,
+  text: string,
+  families?: ReadonlyMap<string, string>,
+): boolean {
   const geometry = (family: string) => {
-    ctx.font = `${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
+    ctx.font = `${styleWeight}${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
@@ -515,7 +507,10 @@ export interface WmfTextOutput {
 
 /** Draw one text output. Returns whether anything was painted, or the reason
  *  the output is undefined for this player. */
-export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolean } | { problem: string } {
+export function drawWmfText(
+  s: WmfTextState,
+  out: WmfTextOutput,
+): { drew: boolean; incomplete?: string } | { problem: string } {
   const sx = s.vpW / s.extX;
   const sy = s.vpH / s.extY;
   if (!s.haveExt) return { problem: 'logical mapping undefined' };
@@ -544,13 +539,12 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   const generic = genericFamily(font);
   const authored = scopeServedFontFamilies(authoredStack(font, generic), s.fontFamilies);
   const symbol = symbolStack(font);
-  const substitute = scopeServedFontFamilies(`${quoteCssFontFamily(SYMBOL_CHARSET_SUBSTITUTE_FACE)}, ${symbol}`, s.fontFamilies);
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
-  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, (text) => hostFaceCovers(ctx, font.face, text, s.fontFamilies));
+  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
-  const metrics = faceMetrics(ctx, font, css(authored), weight);
+  const metrics = faceMetrics(ctx, css(authored));
   if (!metrics) return { problem: 'font metrics unavailable' };
   // Font height maps through the logical y scale (MS-WMF 2.2.1.2 Height).
   const emLogical = font.height < 0 ? -font.height : font.height / (metrics.ascentEm + metrics.descentEm);
@@ -558,10 +552,12 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   if (!(emPx > 0 && Number.isFinite(emPx))) return { problem: 'degenerate font size' };
   const ascentPx = metrics.ascentEm * emPx;
   const descentPx = metrics.descentEm * emPx;
-  const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (metrics.avgCharWidthEm() * emPx);
+  const averageEm = font.width === 0 ? 1 : metrics.avgCharWidthEm();
+  if (!(averageEm > 0)) return { problem: 'font metrics unavailable' };
+  const hScale = font.width === 0 ? 1 : (Math.abs(font.width) * Math.abs(sx)) / (averageEm * emPx);
   if (!(hScale > 0 && Number.isFinite(hScale))) return { problem: 'degenerate font width' };
   const fontFor = (unit: TextUnit) =>
-    css(unit.face === 'symbol' ? symbol : unit.face === 'substitute' ? substitute : authored)(emPx);
+    css(unit.face === 'symbol' ? symbol : authored)(emPx);
 
   // Baseline direction: escapement in tenths of a degree (sense below).
   // Logical lengths along / across it scale with the mapping.
@@ -577,7 +573,12 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   const handedness = Math.sign(sx * sy) || 1;
   const phi = theta === 0 ? 0 : -theta * handedness;
   const along = Math.hypot(cos * sx, sin * sy);
-  const across = Math.hypot(sin * sx, cos * sy) * Math.sign(sy);
+  // An ETO_PDY Dy is a font-relative offset whose positive sense is up the
+  // glyphs (ExtTextOutW leaves the sign implicit; GDI-compatible playback
+  // negates it before mapping and, in GM_COMPATIBLE, undoes an axis flip, so
+  // positive Dy always moves toward the glyph tops: Wine win32u/font.c
+  // NtGdiExtTextOutW, ReactOS freetype.c). `rise` is down the local frame.
+  const across = Math.hypot(sin * sx, cos * sy);
 
   // Advances along the baseline (device px) and perpendicular offsets.
   // CharExtra (MS-WMF 2.3.5.25) is transformed to device units and rounded;
@@ -661,7 +662,7 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
         if (out.dx) {
           for (let b = unit.start; b < unit.start + unit.count; b++) {
             advance += out.dx[pdy ? b * 2 : b] * along;
-            if (pdy) cellRise += out.dx[b * 2 + 1] * across;
+            if (pdy) cellRise -= out.dx[b * 2 + 1] * across;
           }
         }
       }
@@ -729,9 +730,6 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
   const x0 = shift * total;
   const y0 = shift * totalRise;
   const baseline = vertical === TA_BASELINE ? 0 : vertical === TA_BOTTOM ? -descentPx : ascentPx;
-  const decoration = (font.underline || font.strikeout)
-    ? referenceFontDecoration(font.face, weight, font.italic ? 'italic' : 'normal')
-    : null;
 
   let opaqued = false;
   ctx.save();
@@ -791,10 +789,10 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
     }
     if (font.underline || font.strikeout) {
       ctx.fillStyle = s.textColor;
-      const thickness = decoration ? decoration.underlineThicknessEm * emPx : Math.max(1, emPx * DECORATION_LINE_WIDTH_EM);
-      const strike = decoration ? decoration.strikeThicknessEm * emPx : thickness;
-      const underlineTop = decoration ? decoration.underlineTopEm * emPx : Math.max(2, thickness);
-      const strikeTop = decoration ? decoration.strikeTopEm * emPx : -STRIKE_RISE_EM * emPx - strike / 2;
+      const thickness = Math.max(1, emPx * DECORATION_LINE_WIDTH_EM);
+      const strike = thickness;
+      const underlineTop = Math.max(2, thickness);
+      const strikeTop = -STRIKE_RISE_EM * emPx - strike / 2;
       // One rule per baseline height: adjacent cells sharing a rise merge.
       const visual = order.map((index) => groups[index]);
       let start = 0;
@@ -828,7 +826,8 @@ export function drawWmfText(s: WmfTextState, out: WmfTextOutput): { drew: boolea
     s.currentX = refX + dxDev / sx;
     s.currentY = refY + dyDev / sy;
   }
-  return { drew: units.length > 0 || opaqued };
+  const drew = units.length > 0 || opaqued;
+  return decoded.incomplete ? { drew, incomplete: decoded.incomplete } : { drew };
 }
 
 function deviceRect(s: WmfTextState, rect: readonly [number, number, number, number]): [number, number, number, number] {

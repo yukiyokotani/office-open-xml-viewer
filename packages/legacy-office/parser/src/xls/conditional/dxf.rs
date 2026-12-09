@@ -202,6 +202,8 @@ fn dxfn(
             // BIFF differential fonts carry no theme font scheme.
             scheme: None,
             charset: None,
+            // The DXFN font block (MS-XLS 2.5.81) records no font family.
+            family: None,
             underline_style: underline_style.map(str::to_string),
             vert_align,
         });

@@ -1914,6 +1914,31 @@ describe('retained table pagination', () => {
     expect(second.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
+  // #2495: header rows whose authored exact or atLeast heights exceed every
+  // band of the section (the margin band, which a header or footer only
+  // narrows) can be repeated on no page, at any width. They are left out of
+  // an ordinary body table, below content as well. Header rows that some
+  // page may hold (the bound allows them, or only their content exceeds it:
+  // an auto row, whose lines may lay out shorter at another width) ask for a
+  // fresh page while it offers a taller band (90pt left of 100pt) and are
+  // left out of a band no fresh page enlarges (#2501), in any table context.
+  it.each([
+    ['exact header rows no page holds', 'exact', 100, 90, [1, 2]],
+    ['atLeast header rows no page holds', 'atLeast', 100, 90, [1, 2]],
+    ['exact header rows a page may hold, below content', 'exact', 130, 90, null],
+    ['auto header rows whose content exceeds every band, below content', 'auto', 100, 90, null],
+    ['exact header rows a page may hold, on a fresh band', 'exact', 130, 100, [1, 2]],
+    ['auto header rows whose content exceeds every band, on a fresh band', 'auto', 100, 100, [1, 2]],
+    ['auto header rows of a table outside the body, on a fresh band', 'auto', undefined, 100, [1, 2]],
+  ] as const)('repeats %s accordingly', (_name, heightRule, pageBandBoundPt, availablePt, rows) => {
+    const source = acquisition([row(0, 120, { repeatedHeader: true, heightRule }), row(1, 20), row(2, 20)]);
+    const next = take(source, availablePt, Object.freeze({ rowIndex: 1, rowFragmentIndex: 0, cells: Object.freeze([]) }), {
+      ...(pageBandBoundPt === undefined ? {} : { pageBandBoundPt }),
+    });
+    expect(next.requiresFreshPage).toBe(rows === null);
+    expect(next.fragment?.rows.map((item) => item.logicalRowIndex) ?? null).toEqual(rows);
+  });
+
   it('continues a nested retained table with its own immutable cursor', () => {
     const nested = acquisition([row(0, 30), row(1, 30)]);
     const outerRow = row(0, 60);

@@ -1,7 +1,6 @@
 import {
   loadNativeRouteSentinels,
   measureFontFaceNormalLines,
-  unloadOfficeFontFallbacks,
   type LocalFontNormalLine,
 } from '@silurus/ooxml-core';
 import {
@@ -298,7 +297,7 @@ export async function prepareServedFaceLines(
   if (!sentinels) return { ...NO_SERVED_FACE_LINES, faces: [] };
   const faces: FontFace[] = [...sentinels];
   if (signal?.aborted) {
-    unloadOfficeFontFallbacks(faces);
+    releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
   }
   const faceLines = new Map<number, ServedFaceLine>();
@@ -336,7 +335,7 @@ export async function prepareServedFaceLines(
     if (alias) for (const member of request.members) faceLines.set(member, { ownershipFamily: alias, lines });
   });
   if (signal?.aborted) {
-    unloadOfficeFontFallbacks(faces);
+    releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
   }
   // A loaded FontFace the application registered for an authored family
@@ -350,7 +349,7 @@ export async function prepareServedFaceLines(
     familyLines.set(fontFamilyKey(unquoted(face.family)), { ownershipFamily: unquoted(face.family), lines: appLines[position]! });
   });
   if (faceLines.size === 0 && familyLines.size === 0) {
-    unloadOfficeFontFallbacks(faces);
+    releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
   }
   return { faceLines, familyLines, faces };

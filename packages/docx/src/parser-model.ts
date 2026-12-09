@@ -350,6 +350,10 @@ export function producerDocumentSettings(doc: DocxDocumentModel): ProducerDocume
 
 export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyCharsets?: Record<string, string>;
+  /** §17.8.3.13 `<w:panose1>` per font-table name (20 hex digits). */
+  fontFamilyPanoses?: Record<string, string>;
+  /** §17.8.3.20 `<w:sig w:csb0>` per font-table name (OS/2 ulCodePageRange1, hex). */
+  fontFamilyCodePages?: Record<string, string>;
   __pageObjects?: PageObjectStoryWire[];
   readonly diagnostics?: readonly ParseDiagnosticWire[];
   readonly __pageLayoutSettings?: Readonly<{
@@ -1462,10 +1466,12 @@ function bodyLayoutSequenceInput(
     bodyIndex += 1;
     if (element.type === 'paragraph') {
       if (!isSwallowedHiddenBodyParagraph(element)) {
-        // Only the first laid-out member can start the shared frame on a new page.
+        // Only the first laid-out member can start a shared frame on a new
+        // page; a later member's break splits a text-anchored frame and owns
+        // its own group (WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME).
         const group = element.framePr && element.pageBreakBefore
           ? (frameGroups ??= collectBodyFrameGroups<DocParagraph>(
-              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph),
+              body, (paragraph) => !isSwallowedHiddenBodyParagraph(paragraph), true,
             )).get(element)
           : undefined;
         return Object.freeze({

@@ -1,9 +1,9 @@
-import { loadDocxOfficeFontFallbacks as loadOfficeFontFallbacks } from '../host-font-line-metrics.js';
 import { recordResourceDiagnostics } from '../resource-diagnostics.js';
 import { resolveBundledAssetUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
 import { resolveRegionalFormat, resolveCjkFallback } from '@silurus/ooxml-core';
 import {
-  unloadOfficeFontFallbacks,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   unregisterEmbeddedFonts,
   type AdmittedModelSourceLoad,
   workerRendererDescriptors,
@@ -17,7 +17,7 @@ import {
 import { documentHasMath, prepareMathRuns } from '../renderer';
 import { createLayoutServices, prepareMainThreadNativeRouteMetrics } from '../layout-runtime.js';
 import { mainThreadFallbackWarning } from '../main-thread-fallback.js';
-import { declaredFontSubstitutions, docxOfficeFontFallbackRequests } from '../font-plan.js';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from '../font-plan.js';
 import { optionFontSources } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from '../embedded-fonts';
 import {
@@ -36,6 +36,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
   load: AdmittedModelSourceLoad,
@@ -53,7 +54,7 @@ function modelSourceFields(
 
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
-  '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_officeFontFaces' |
+  '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_nativeRouteFaces' | '_vertFeatureAliases' | '_nativeRouteFacesReleased' |
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
@@ -228,14 +229,30 @@ export async function loadDocxModelSource(
       let embeddedRoutes: Awaited<ReturnType<typeof loadEmbeddedFonts>>['routes'] | undefined;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
           resourceOptions.policy.internalLimitScale,
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
+          // (vert-feature-alias-load.ts).
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
-        if (signal?.aborted) {
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
           unregisterEmbeddedFonts(loadedEmbedded.faces);
           throw new PaginationAbortError();
         }
@@ -244,17 +261,13 @@ export async function loadDocxModelSource(
         embeddedMetrics = loadedEmbedded.metrics;
         embeddedRoutes = loadedEmbedded.routes;
       }
-      const officeFonts = doc._mode === 'main' && doc._document
-        ? await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(doc._document, { fontDemand: !!opts.fonts, cjkFallback: cjkFallback }).filter((request) =>
-            request.presenceOnly || !embeddedRoutes?.some((route) => route.requestedFamily.toLowerCase() === request.family.toLowerCase()
-              && route.weight === (request.weight ?? 400) && route.style === (request.style ?? 'normal'))))
-        : { faces: [], routes: {} };
-      if (signal?.aborted) {
-        unloadOfficeFontFallbacks(officeFonts.faces);
-        throw new PaginationAbortError();
-      }
-      doc._officeFontFaces = officeFonts.faces;
-      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(opts.fonts, cjkFallback, officeFonts, signal);
+      // Which authored families the host has installed (they paint as
+      // themselves and are never demanded from a font source).
+      const presence: DocxFontPresence = doc._mode === 'main' && doc._document
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        : {};
+      if (signal?.aborted) throw new PaginationAbortError();
+      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(opts.fonts, cjkFallback, presence, signal);
       // Equations are converted + rasterized before pagination (which reads their
       // extents synchronously). Requires the opt-in `math` engine; without it,
       // equations are skipped (and the engine asset is never bundled). Worker
@@ -274,10 +287,9 @@ export async function loadDocxModelSource(
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
           cjkFallback,
           embeddedRoutes,
-          officeRoutes: Object.values(officeFonts.routes),
           sourceFonts,
           installedSubstituteFamilies,
-          installedFamilies: 'installed' in officeFonts ? officeFonts.installed : undefined,
+          installedFamilies: presence.installed,
           mathResources: preparedMath?.records,
           mathDrawables: preparedMath?.drawables,
         };
@@ -288,12 +300,13 @@ export async function loadDocxModelSource(
         // destroy() may have drained this document's faces while the
         // sentinels loaded: release a late acquisition before aborting.
         if (signal?.aborted) {
-          unloadOfficeFontFallbacks(nativeRoutes.faces);
+          releaseFontFaces(nativeRoutes.faces);
           throw new PaginationAbortError();
         }
-        doc._officeFontFaces = [...doc._officeFontFaces, ...nativeRoutes.faces];
+        doc._nativeRouteFaces.push(...nativeRoutes.faces);
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
           nativeRouteMetrics: nativeRoutes.nativeRouteMetrics,
         });
         const services = runtime.services;

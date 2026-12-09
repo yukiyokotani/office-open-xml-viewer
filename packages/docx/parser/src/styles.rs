@@ -13,6 +13,102 @@ pub struct FitTextSpec {
     pub id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RunVerticalAlign {
+    Baseline,
+    Superscript,
+    Subscript,
+}
+
+impl RunVerticalAlign {
+    fn script(self) -> Option<&'static str> {
+        match self {
+            Self::Baseline => None,
+            Self::Superscript => Some("super"),
+            Self::Subscript => Some("sub"),
+        }
+    }
+}
+
+impl RunFmt {
+    pub(crate) fn script_alignment(&self) -> Option<String> {
+        self.vert_align
+            .and_then(RunVerticalAlign::script)
+            .map(str::to_owned)
+    }
+}
+
+/// The run effects `w:outline` (§17.3.2.23), `w:shadow` (§17.3.2.31),
+/// `w:emboss` (§17.3.2.13) and `w:imprint` (§17.3.2.18). All four are toggle
+/// properties (§17.7.3): within one level of the style hierarchy the value
+/// nearest the style along `basedOn` wins (the set-wins merge of
+/// `apply_style_chain`), levels combine by XOR ([`RunEffectToggles::over_level`])
+/// and direct formatting sets the value outright.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunEffectToggles {
+    pub outline: Option<bool>,
+    pub shadow: Option<bool>,
+    pub emboss: Option<bool>,
+    pub imprint: Option<bool>,
+}
+
+impl RunEffectToggles {
+    fn parse(rpr: roxmltree::Node) -> Self {
+        Self {
+            outline: bool_prop(rpr, "outline"),
+            shadow: bool_prop(rpr, "shadow"),
+            emboss: bool_prop(rpr, "emboss"),
+            imprint: bool_prop(rpr, "imprint"),
+        }
+    }
+
+    fn zip(&mut self, other: &Self, mut f: impl FnMut(Option<bool>, Option<bool>) -> Option<bool>) {
+        self.outline = f(self.outline, other.outline);
+        self.shadow = f(self.shadow, other.shadow);
+        self.emboss = f(self.emboss, other.emboss);
+        self.imprint = f(self.imprint, other.imprint);
+    }
+
+    /// Set-wins merge inside one level of the hierarchy, and for direct
+    /// formatting (§17.7.3: "its value in the direct formatting shall be used").
+    fn apply(&mut self, src: &Self) {
+        self.zip(src, |dst, src| src.or(dst));
+    }
+
+    /// §17.7.3 combination of one style level (`level`, already resolved along
+    /// its own `basedOn` chain) with the levels beneath it (`self`, which starts
+    /// at the document defaults). §17.7.3 combines the levels by XOR and makes
+    /// the value true whenever the document defaults are true. Word, per
+    /// [MS-OI29500] §2.1.230 (a, b), instead lets a level that does not name the
+    /// property take the document default and makes the value true when an even
+    /// number of levels are false; this follows Word. With a false default both
+    /// readings are the plain XOR; with a true default a level set to false
+    /// toggles and a level set to true leaves the value. A level that does not
+    /// name the property leaves the value beneath it.
+    pub(crate) fn over_level(&mut self, level: &Self, defaults: &Self) {
+        let mut relative = *level;
+        relative.zip(defaults, |level, default| {
+            level.map(|level| level ^ (default == Some(true)))
+        });
+        self.zip(&relative, |below, toggle| {
+            toggle
+                .map(|toggle| below.unwrap_or(false) ^ toggle)
+                .or(below)
+        });
+    }
+
+    /// The model's run effects, or `None` when none is on.
+    pub fn resolved(&self) -> Option<crate::types::RunEffects> {
+        let effects = crate::types::RunEffects {
+            outline: self.outline == Some(true),
+            shadow: self.shadow == Some(true),
+            emboss: self.emboss == Some(true),
+            imprint: self.imprint == Some(true),
+        };
+        (effects != crate::types::RunEffects::default()).then_some(effects)
+    }
+}
+
 /// Resolved run (character) formatting.
 #[derive(Debug, Clone, Default)]
 pub struct RunFmt {
@@ -65,14 +161,18 @@ pub struct RunFmt {
     /// True only for runs of a body-story paragraph with no shading beneath
     /// them, the one context where `background_surface` is painted.
     pub auto_fill_shading_surface: bool,
-    /// "super" | "sub" — mapped from w:vertAlign val="superscript|subscript"
-    pub vert_align: Option<String>,
+    /// ECMA-376 §17.3.2.42: an omitted value inherits, while baseline clears
+    /// any inherited script alignment.
+    pub(crate) vert_align: Option<RunVerticalAlign>,
     /// All caps (w:caps)
     pub all_caps: Option<bool>,
     /// Small capitals (w:smallCaps)
     pub small_caps: Option<bool>,
     /// Double strikethrough (w:dstrike)
     pub dstrike: Option<bool>,
+    /// §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects, each a
+    /// §17.7.3 toggle property.
+    pub effects: RunEffectToggles,
     /// ECMA-376 §17.3.2.41 w:vanish — "Hidden Text". Hidden in the normal
     /// (print/page) view this renderer produces, so the parser skips the run.
     /// This is NOT `webHidden`: vanish hides in all non-web views.
@@ -1149,8 +1249,9 @@ impl StyleMap {
         // and render ~3pt taller per line than Word. This step also folds in the
         // table style's whole-table rPr (e.g. Calendar 3's gray day-number
         // color) since table styles are indexed in `self.styles`.
+        let mut table_level = RunEffectToggles::default();
         if let Some(tid) = table_style_id {
-            self.apply_style_chain(tid, &mut merged_para, &mut merged_run);
+            table_level = self.apply_style_chain(tid, &mut merged_para, &mut merged_run);
         }
 
         // §17.7.2: the row/band conditional formatting sits one layer above the
@@ -1172,14 +1273,34 @@ impl StyleMap {
         let effective_id = style_id
             .map(str::to_string)
             .or_else(|| self.default_para_style_id.clone());
-        if let Some(id) = effective_id.as_deref() {
-            self.apply_style_chain(id, &mut merged_para, &mut merged_run);
+        let paragraph_level = effective_id
+            .as_deref()
+            .map(|id| self.apply_style_chain(id, &mut merged_para, &mut merged_run))
+            .unwrap_or_default();
+
+        // §17.7.3: the run effects combine across the table level (whole-table
+        // style and its conditional formatting) and the paragraph level as
+        // toggles rather than by the set-wins merge above.
+        let defaults = self.defaults_run.effects;
+        if let Some(r) = cond.and_then(|c| c.run.as_ref()) {
+            table_level.apply(&r.effects);
         }
+        let mut effects = defaults;
+        effects.over_level(&table_level, &defaults);
+        effects.over_level(&paragraph_level, &defaults);
+        merged_run.effects = effects;
 
         (merged_para, merged_run)
     }
 
-    fn apply_style_chain(&self, id: &str, merged_para: &mut ParaFmt, merged_run: &mut RunFmt) {
+    /// The style `id` and its `basedOn` ancestors, nearest first.
+    ///
+    /// ECMA-376 Part 1 §17.7.4.3 defines the parent chain. MS-OI29500
+    /// §2.1.233 requires Word-authored chains not to contain circular
+    /// references. A malformed cycle is therefore terminated at the edge
+    /// that revisits a style; every unique style already found still
+    /// participates once.
+    fn style_chain(&self, id: &str) -> Vec<&StyleDef> {
         let mut chain = Vec::new();
         let mut visited = HashSet::new();
         let mut current = Some(id);
@@ -1193,13 +1314,33 @@ impl StyleMap {
             chain.push(def);
             current = def.based_on.as_deref();
         }
+        chain
+    }
 
-        // ECMA-376 Part 1 §17.7.4.3 defines the parent chain. MS-OI29500
-        // §2.1.233 requires Word-authored chains not to contain circular
-        // references. A malformed cycle is therefore terminated at the edge
-        // that revisits a style; every unique style already found still
-        // participates once, from the base-most entry to the requested style.
-        for def in chain.into_iter().rev() {
+    /// Lays a character style's run effects (`style`, resolved along its own
+    /// chain) over the paragraph's (`fmt`) as the next §17.7.3 level.
+    pub(crate) fn apply_character_style_effects(
+        &self,
+        fmt: &mut RunEffectToggles,
+        style: &RunEffectToggles,
+    ) {
+        fmt.over_level(style, &self.defaults_run.effects);
+    }
+
+    /// Folds the style `id` and its `basedOn` ancestors into the merged
+    /// formatting and returns that one level's run effects (§17.7.3), merged
+    /// along the chain only, for the caller to combine across levels.
+    fn apply_style_chain(
+        &self,
+        id: &str,
+        merged_para: &mut ParaFmt,
+        merged_run: &mut RunFmt,
+    ) -> RunEffectToggles {
+        let mut level_effects = RunEffectToggles::default();
+        // From the base-most entry to the requested style.
+        for def in self.style_chain(id).into_iter().rev() {
+            level_effects.apply(&def.run.effects);
+            level_effects.apply(&def.para.run.effects);
             apply_para(merged_para, &def.para);
             apply_run(merged_run, &def.run);
             // pPr/rPr (paragraph mark run properties) also apply to runs
@@ -1213,6 +1354,7 @@ impl StyleMap {
                     .apply(&def.para.run.background_surface);
             }
         }
+        level_effects
     }
 
     /// ECMA-376 §17.9.23 (`<w:lvl><w:pStyle>`) — resolve each style's
@@ -1654,7 +1796,7 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.background = src.background.clone();
     }
     if src.vert_align.is_some() {
-        dst.vert_align = src.vert_align.clone();
+        dst.vert_align = src.vert_align;
     }
     if src.vertical_align_typography.is_some() {
         dst.vertical_align_typography = src.vertical_align_typography.clone();
@@ -1668,6 +1810,7 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
     if src.dstrike.is_some() {
         dst.dstrike = src.dstrike;
     }
+    dst.effects.apply(&src.effects);
     if src.vanish.is_some() {
         dst.vanish = src.vanish;
     }
@@ -2631,16 +2774,21 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
         fmt.background_surface = SurfaceShading::from_shd(shd, fmt.background.as_deref());
     }
 
-    // Vertical alignment (superscript / subscript)
+    // §17.3.2.42 / §22.9.2.17: baseline is a valid explicit reset.
     if let Some(va) = child_w(rpr, "vertAlign") {
         let raw = attr_w(va, "val");
-        let value = raw.as_deref().and_then(|value| match value {
-            "superscript" => Some("super".to_string()),
-            "subscript" => Some("sub".to_string()),
+        fmt.vert_align = raw.as_deref().and_then(|value| match value {
+            "baseline" => Some(RunVerticalAlign::Baseline),
+            "superscript" => Some(RunVerticalAlign::Superscript),
+            "subscript" => Some(RunVerticalAlign::Subscript),
             _ => None,
         });
-        fmt.vert_align = value.clone();
-        fmt.vertical_align_typography = Some(typography_value(raw, value));
+        let mut typography = typography_value(raw, fmt.script_alignment());
+        if matches!(fmt.vert_align, Some(RunVerticalAlign::Baseline)) {
+            // The layout wire carries only script alignment as its value.
+            typography.status = crate::types::TypographyValueStatusWire::Valid;
+        }
+        fmt.vertical_align_typography = Some(typography);
     }
 
     // All caps / small caps
@@ -2649,6 +2797,9 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
 
     // Double strikethrough
     fmt.dstrike = bool_prop(rpr, "dstrike");
+
+    // §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects.
+    fmt.effects = RunEffectToggles::parse(rpr);
 
     // Hidden text. §17.3.2.41 w:vanish hides the run in the normal/print view we
     // render. §17.3.2.44 w:webHidden hides ONLY in web page view (§17.18.102),

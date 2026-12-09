@@ -159,58 +159,63 @@ function assertLinearRecovery(results: readonly { work: number }[]) {
 // Layout digests include the revised separator strokes. The admission digests
 // omit those strokes and match origin/main (d8c172fcc1603741e63aee0b2434de78fc7676a4)
 // byte for byte, including reference labels, source cuts and table clip geometry.
+// Both were re-recorded when the font stacks stopped naming platform faces
+// (font-routes.ts): the stub measures text by character count whatever the
+// font string, so only the serialized font strings changed. They were
+// re-recorded again when the generic moved ahead of the script fallbacks
+// (font-routes.ts tailList), for the same reason.
 const ordinaryLayouts = [
   { kind: 'footnote', continuation: false, shape: 'unequal-tables',
-    digest: 'ef27e88b398cece9d5d52a1f41c5ca2e0f6129aacba27530f7c46b9a0a6e74cf',
-    admissionDigest: 'f25ba28c971fcca2ad3b52e8a4929dc4868a42957512564de421f04c4dd2ddea' },
+    digest: '4573f777e4315d621557ed6d4ae6d75bea12b1a6abb839721d2b680fa65bce66',
+    admissionDigest: '47cbe264095a8e319a993e73c3c68cde69e18fdc9e216764b440c9f6cec99087' },
   { kind: 'footnote', continuation: false, shape: 'paragraph-balance',
-    digest: '767e5fa63962234a10596b837408cdd60a32945dd1c68c5018fdb4a4f37f5fea',
-    admissionDigest: 'd9199a1511c0d92c9aca6ec8810deaffcbd68ac1f2cb733e620c646170191552' },
+    digest: '185464a04cb4102c7e54a1b195608b820af302103c616f9b349d68e704b15fcc',
+    admissionDigest: '6d1f0a7d0d7074d00ddf86b6e0cf40f06edc5ce3da1303e7050b5ba6187ed1d6' },
   { kind: 'footnote', continuation: false, shape: 'fitting-table',
-    digest: '5d7f28c1a230e685c79fe69b7a37401663892591f1f59933f5cdddc5928a8631',
-    admissionDigest: '4c38b9b51834d12436a05ae6120599dced8ff15645d1bf796a6c1a156f337902' },
+    digest: 'f7eac864e92b9bf151df79267815dac8ffc5d89578214cf0a5e5aba89f7ead11',
+    admissionDigest: '5b552ec29be06fec3d33e59591a1ce8d1fd6b9ea733de438f65a4f8c588322ad' },
   { kind: 'footnote', continuation: true, shape: 'unequal-tables',
-    digest: 'ef27e88b398cece9d5d52a1f41c5ca2e0f6129aacba27530f7c46b9a0a6e74cf',
-    admissionDigest: 'f25ba28c971fcca2ad3b52e8a4929dc4868a42957512564de421f04c4dd2ddea' },
+    digest: '4573f777e4315d621557ed6d4ae6d75bea12b1a6abb839721d2b680fa65bce66',
+    admissionDigest: '47cbe264095a8e319a993e73c3c68cde69e18fdc9e216764b440c9f6cec99087' },
   { kind: 'footnote', continuation: true, shape: 'paragraph-balance',
-    digest: '767e5fa63962234a10596b837408cdd60a32945dd1c68c5018fdb4a4f37f5fea',
-    admissionDigest: 'd9199a1511c0d92c9aca6ec8810deaffcbd68ac1f2cb733e620c646170191552' },
+    digest: '185464a04cb4102c7e54a1b195608b820af302103c616f9b349d68e704b15fcc',
+    admissionDigest: '6d1f0a7d0d7074d00ddf86b6e0cf40f06edc5ce3da1303e7050b5ba6187ed1d6' },
   { kind: 'footnote', continuation: true, shape: 'fitting-table',
-    digest: '5d7f28c1a230e685c79fe69b7a37401663892591f1f59933f5cdddc5928a8631',
-    admissionDigest: '4c38b9b51834d12436a05ae6120599dced8ff15645d1bf796a6c1a156f337902' },
+    digest: 'f7eac864e92b9bf151df79267815dac8ffc5d89578214cf0a5e5aba89f7ead11',
+    admissionDigest: '5b552ec29be06fec3d33e59591a1ce8d1fd6b9ea733de438f65a4f8c588322ad' },
   { kind: 'footnote', continuation: true, shape: 'text-continuation',
-    digest: 'c61f8c771da6d3a27a5fb85b5489dc65a4b680a9e7cac43f790ed58ffa6a047b',
-    admissionDigest: '9765be3f6548bcf7672ea52377194de1d946ce9fb62af925b7e02926dcf6a036' },
+    digest: '655f0a41fd61ec3c421f4b7181f5adfcca670a5ae0ae2132d2a05a8efb2f113f',
+    admissionDigest: 'c8bdd4883a444169ddf65f0c13c2186dd88c99e589169c62bfcb3aa00e5497d5' },
   { kind: 'endnote', continuation: false, shape: 'unequal-tables',
-    digest: '4c5b0961c7024335f465d23215c0585a05038ac6402e0bb938bd75e12707d23d',
-    admissionDigest: '37a1e0247e1a414ec44706c2ae01a4f1eb4a42c2e5ea67a543787de54cd8c69c' },
+    digest: '5b77dfe408bef8e43c1e227c9d7fbafbcd7ebdc610a5b9f0d16822d4ba508341',
+    admissionDigest: 'bdf2cc5ad2446f4e3dba66954d94a9876d1ef7baa557e18b355b594583739059' },
   { kind: 'endnote', continuation: false, shape: 'paragraph-balance',
-    digest: '04dcae3bdc496c330336e196a584e3143f0e22660c089f848d71d791dfcdc188',
-    admissionDigest: 'bc68dd4e35d70a062b54786c12d2b9a6171140bbae580322e002bf31f4c25eeb' },
+    digest: '680807d1278371ca94b73e047e74c6e19998ecdab8c99d8a080a4b7563552d4c',
+    admissionDigest: 'adc2e189e760679915eab6d1bad66cdc2b2990bd42de2c347abc6aab0c068fc2' },
   { kind: 'endnote', continuation: false, shape: 'fitting-table',
-    digest: '1e75c00dd4f3536ba99ad595ef1f2e67a5135513678a4189f3de47c8014de7f7',
-    admissionDigest: '1a71cb910618a4f6098d4bc90bf128e4367ab1fe530169de5f32fbe9a3cf27c3' },
+    digest: 'ae0e61e5370b79abf3790dca120cac9b67e22e4d68285e39a9f686f0e2a18468',
+    admissionDigest: 'b22cbea6ec32e64f95cccf31c6b2292adee0ee249c73af1ac164f64032e30592' },
   { kind: 'endnote', continuation: false, shape: 'text-continuation',
-    digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
-    admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
+    digest: '12683ab87bf5d425c02f8a038d254a6d90fe8c9a6134494fe1a3394a5874421a',
+    admissionDigest: 'e701b99f099e3a574d7522e6b5e00abbad330b3ecfe5afa4718f7b483e4dbc01' },
   { kind: 'endnote', continuation: false, shape: 'three-heads',
-    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
-    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
+    digest: '2c3f8c0f9994e29a955a2ab7061aaba789c717883f7f395b0e582a3abee09724',
+    admissionDigest: '57323adb770371d6c4ff22137b64a267ade087e8f21423cf6065a7ae34dcc730' },
   { kind: 'endnote', continuation: true, shape: 'unequal-tables',
-    digest: '4c5b0961c7024335f465d23215c0585a05038ac6402e0bb938bd75e12707d23d',
-    admissionDigest: '37a1e0247e1a414ec44706c2ae01a4f1eb4a42c2e5ea67a543787de54cd8c69c' },
+    digest: '5b77dfe408bef8e43c1e227c9d7fbafbcd7ebdc610a5b9f0d16822d4ba508341',
+    admissionDigest: 'bdf2cc5ad2446f4e3dba66954d94a9876d1ef7baa557e18b355b594583739059' },
   { kind: 'endnote', continuation: true, shape: 'paragraph-balance',
-    digest: '04dcae3bdc496c330336e196a584e3143f0e22660c089f848d71d791dfcdc188',
-    admissionDigest: 'bc68dd4e35d70a062b54786c12d2b9a6171140bbae580322e002bf31f4c25eeb' },
+    digest: '680807d1278371ca94b73e047e74c6e19998ecdab8c99d8a080a4b7563552d4c',
+    admissionDigest: 'adc2e189e760679915eab6d1bad66cdc2b2990bd42de2c347abc6aab0c068fc2' },
   { kind: 'endnote', continuation: true, shape: 'fitting-table',
-    digest: '1e75c00dd4f3536ba99ad595ef1f2e67a5135513678a4189f3de47c8014de7f7',
-    admissionDigest: '1a71cb910618a4f6098d4bc90bf128e4367ab1fe530169de5f32fbe9a3cf27c3' },
+    digest: 'ae0e61e5370b79abf3790dca120cac9b67e22e4d68285e39a9f686f0e2a18468',
+    admissionDigest: 'b22cbea6ec32e64f95cccf31c6b2292adee0ee249c73af1ac164f64032e30592' },
   { kind: 'endnote', continuation: true, shape: 'text-continuation',
-    digest: '8b61c0475860939c81ca75d54264906efdde0426b0e1e6d35e5647cf07900fb9',
-    admissionDigest: 'e6d9616a952b2343804f1073f95e90e20de1138da5574087125a6611faaf8348' },
+    digest: '12683ab87bf5d425c02f8a038d254a6d90fe8c9a6134494fe1a3394a5874421a',
+    admissionDigest: 'e701b99f099e3a574d7522e6b5e00abbad330b3ecfe5afa4718f7b483e4dbc01' },
   { kind: 'endnote', continuation: true, shape: 'three-heads',
-    digest: '490374660ff1088ac930ace774b49be9b129d28cac153cafc15a3819c9f2ba63',
-    admissionDigest: '72078ccf8fa4b6a13d88bb8af5825f232d7962772499d614400ea5f4bdf5cbbe' },
+    digest: '2c3f8c0f9994e29a955a2ab7061aaba789c717883f7f395b0e582a3abee09724',
+    admissionDigest: '57323adb770371d6c4ff22137b64a267ade087e8f21423cf6065a7ae34dcc730' },
 ] as const;
 
 describe('reviewed note admission regressions', () => {
@@ -1020,9 +1025,9 @@ describe('reviewed note admission regressions', () => {
             // A fresh immutable occurrence forces a real predicate cache miss.
             return repeatScan(() => rowPredicate(source, { ...row }, charge));
           })
-        : vi.spyOn(tableAcquisition, predicate).mockImplementation((source, charge) => {
-            if (!charge) return reusePredicate(source);
-            return repeatScan(() => reusePredicate({ ...source }, charge));
+        : vi.spyOn(tableAcquisition, predicate).mockImplementation((source, charge, purpose) => {
+            if (!charge) return reusePredicate(source, undefined, purpose);
+            return repeatScan(() => reusePredicate({ ...source }, charge, purpose));
           });
       try {
         let failure: unknown;

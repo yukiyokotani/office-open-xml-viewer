@@ -15,15 +15,4 @@ describe('DrawingML font family CSS serialization', () => {
     expect(leadingFamilies(buildFont(false, false, 20, 'Face "Quoted"', context), 1))
       .toEqual(['Face "Quoted"']);
   });
-
-  it('preserves a literal backslash and inserts complete application defaults after an escaped primary', () => {
-    const families = ['Face \\31 "Quoted"', 'Default "One", Two', 'Default \\2'];
-    const font = buildFont(false, false, 20, families[0], context, '', true, families.slice(1));
-    expect(leadingFamilies(font, 3)).toEqual(families);
-  });
-
-  it('keeps replacement tokens in default family names literal', () => {
-    const font = buildFont(false, false, 20, 'Primary', context, '', true, ['Default $&']);
-    expect(leadingFamilies(font, 2)).toEqual(['Primary', 'Default $&']);
-  });
 });

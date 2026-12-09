@@ -679,3 +679,10 @@ describe('stopIfTrue needs an established match', () => {
     expect(offScale.fontColor).toBe('#FF0000');
   });
 });
+
+it('uses the worksheet date system for a conditional-formatting expression', () => {
+  const rule: CfRule = { type: 'expression', formula: 'EOMONTH(0,0)=30', stopIfTrue: false, dxfId: 0, priority: 1 };
+  const sheet = sheetFromColumn([0], [{ sqref: [fullColumnSqref(1)], rules: [rule] }]);
+  sheet.date1904 = true;
+  expect(evaluateCf(sheet.rows[0].cells[0], 0, 0, compileCf(sheet), [FILL_RED]).fill).toEqual(FILL_RED.fill);
+});

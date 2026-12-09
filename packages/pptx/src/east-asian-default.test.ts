@@ -1,57 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
-import {
-  complexScriptDefaultFace,
-  eastAsianDefaultFaces,
-  isEastAsianFace,
-  isSerifLatinFace,
-} from './east-asian-default.js';
+import { emptyEastAsianSlotCjkLang } from './east-asian-default.js';
 import { layoutParagraph } from './renderer.js';
 import type { Paragraph } from './types.js';
 
 // Issue #1627 controls D (PowerPoint reference PDF engine): a run whose East
 // Asian or complex-script slot has no face.
 describe('PowerPoint application default faces', () => {
-  it('classifies Latin faces by their installed PANOSE serif style', () => {
-    expect(isSerifLatinFace('Perpetua')).toBe(true);
-    expect(isSerifLatinFace('Georgia')).toBe(true);
-    expect(isSerifLatinFace('Garamond')).toBe(true);
-    for (const face of ['Corbel', 'Arial', 'Tahoma', 'Gill Sans MT', 'No Such Face']) {
-      expect(isSerifLatinFace(face)).toBe(false);
-    }
-    expect(isEastAsianFace('Yu Gothic')).toBe(true);
-    expect(isEastAsianFace('Tahoma')).toBe(false);
-  });
-
-  it('does not take DOCX-only catalog faces as installed PowerPoint faces', () => {
-    // Noto Sans JP is catalogued with Word evidence only (evidencedFormats).
-    expect(isEastAsianFace('Noto Sans JP')).toBe(false);
-    expect(eastAsianDefaultFaces('Noto Sans JP', '日本語')[0]).toBe('MS Gothic');
-  });
-
-  it('uses the first tier face that covers the whole East Asian text', () => {
-    expect(eastAsianDefaultFaces('Perpetua', '日本語かな')[0]).toBe('MS Mincho');
-    expect(eastAsianDefaultFaces('Perpetua', '繁體中文')[0]).toBe('MS Mincho');
-    expect(eastAsianDefaultFaces('Perpetua', '简体中文')[0]).toBe('PMingLiU');
-    expect(eastAsianDefaultFaces('Perpetua', '한국어')[0]).toBe('Batang');
-    expect(eastAsianDefaultFaces('Corbel', '日本語かな')[0]).toBe('MS Gothic');
-    expect(eastAsianDefaultFaces('Corbel', '简体中文')[0]).toBe('Microsoft JhengHei');
-    expect(eastAsianDefaultFaces('Corbel', '한국어')[0]).toBe('Malgun Gothic');
-    expect(eastAsianDefaultFaces('No Such Face', '日本語かな')[0]).toBe('MS Gothic');
-  });
-
-  it('draws East Asian text in a Latin face that is itself East Asian', () => {
-    expect(eastAsianDefaultFaces('Yu Gothic', '日本語かな'))
-      .toEqual(['Yu Gothic', 'Microsoft JhengHei', 'Malgun Gothic']);
-    expect(eastAsianDefaultFaces('SimSun', '한국어')).toEqual(['SimSun', 'PMingLiU', 'Batang']);
-  });
-
-  it('picks the complex-script default per character script', () => {
-    expect(complexScriptDefaultFace('ע')).toBe('Arial');
-    expect(complexScriptDefaultFace('ع')).toBe('Arial');
-    expect(complexScriptDefaultFace('ภ')).toBe('Angsana New');
-    expect(complexScriptDefaultFace('ह')).toBe('Mangal');
-    expect(complexScriptDefaultFace('த')).toBe('Latha');
+  it('resolves an empty East Asian slot\'s language from run data, never a face', () => {
+    expect(emptyEastAsianSlotCjkLang('日本語', 'ja-JP', 'sc')).toBe('jp');
+    expect(emptyEastAsianSlotCjkLang('简体', 'zh-CN', 'jp')).toBe('sc');
+    expect(emptyEastAsianSlotCjkLang('日本語かな', 'en-US', 'sc')).toBe('jp');
+    expect(emptyEastAsianSlotCjkLang('漢字', 'en-US', 'tc')).toBe('tc');
+    expect(emptyEastAsianSlotCjkLang('漢字', null, undefined)).toBe(null);
   });
 });
 
@@ -89,18 +50,44 @@ describe('layoutParagraph East Asian / complex-script faces', () => {
   const fonts = (runs: TextRunData[]) => layoutParagraph(measuringContext(), paragraph(runs), 2000, 20, '000000', 1, 0)
     .flatMap((line) => line.segments.map((s) => [s.text, s.font] as const));
 
-  it('draws an empty East Asian slot in the application default, not the Latin face', () => {
-    const [latin, ea] = fonts([run('Hxg 日本語')]);
-    expect(latin[1]).toMatch(/^\d+px "Corbel"/u);
-    expect(ea[0]).toBe('日本語');
-    expect(ea[1]).toMatch(/^\d+px "MS Gothic", "Microsoft JhengHei", "Malgun Gothic"/u);
+  it('paints an empty East Asian slot with the Latin stack and the run language\'s CJK chain', () => {
+    const segments = fonts([run('Hxg 日本語', { lang: 'ja-JP' })]);
+    expect(segments[0][1]).toMatch(/^\d+px "Corbel"/u);
+    const ea = segments.find(([text]) => text.includes('日本語'))?.[1] ?? '';
+    // No application tier face is named for the empty slot.
+    expect(ea).toMatch(/^\d+px "Corbel", /u);
+    expect(ea).not.toMatch(/MS Gothic|JhengHei|Malgun/u);
+    expect(ea).toContain('"Noto Sans JP"');
+    const chinese = fonts([run('简体中文', { lang: 'zh-CN' })])[0][1];
+    expect(chinese.indexOf('"Noto Sans SC"')).toBeGreaterThan(-1);
+    expect(chinese.indexOf('"Noto Sans SC"')).toBeLessThan(chinese.indexOf('"Noto Sans JP"'));
   });
 
-  it('keeps a resolved East Asian face and splits complex scripts by script default', () => {
+  it('reads each slot\'s own font data when two slots name one face', () => {
+    const attributes = {
+      latin: { typeface: 'Shared Face', charset: '0' },
+      ea: { typeface: 'Shared Face', charset: '-122' },
+    };
+    const segments = fonts([run('A漢', {
+      fontFamily: 'Shared Face', fontFamilyEa: 'Shared Face', characterChildAttributes: attributes,
+    })]);
+    const ea = segments.find(([text]) => text.includes('漢'))?.[1] ?? '';
+    expect(ea).toMatch(/^\d+px "Shared Face", "Noto Sans SC"/u);
+  });
+
+  it('keeps a resolved East Asian face and paints an empty complex-script slot with the Latin stack', () => {
     const segments = fonts([run('日本 עב ไท', { fontFamilyEa: 'Yu Mincho' })]);
     expect(segments.find(([text]) => text.includes('日本'))?.[1]).toMatch(/^\d+px "Yu Mincho"/u);
-    expect(segments.find(([text]) => text.includes('עב'))?.[1]).toMatch(/^\d+px "Arial"/u);
-    expect(segments.find(([text]) => text.includes('ไท'))?.[1]).toMatch(/^\d+px "Angsana New"/u);
+    const hebrew = segments.find(([text]) => text.includes('עב'))?.[1] ?? '';
+    const thai = segments.find(([text]) => text.includes('ไท'))?.[1] ?? '';
+    // No application default face is named: the run's Latin face leads, and
+    // the script's library fallback precedes the generic for that text.
+    expect(hebrew).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Hebrew", sans-serif/u);
+    expect(thai).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Thai", sans-serif/u);
+    for (const font of [hebrew, thai]) expect(font).not.toMatch(/Arial|Angsana|Mangal|Latha/u);
+    // An authored cs face leads its own text.
+    const authored = fonts([run('עב', { fontFamilyCs: 'David' })])[0][1];
+    expect(authored).toMatch(/^\d+px "David", /u);
   });
 
   it('draws symbols and CJK-language curly quotes in a resolved East Asian face (#1653)', () => {

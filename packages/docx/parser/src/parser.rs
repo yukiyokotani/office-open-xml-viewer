@@ -2426,8 +2426,13 @@ fn finish_document_in_final_section(
     let font_table_path = find_rel_part(&environment.rels_xml, "fontTable")
         .unwrap_or_else(|| Some("word/fontTable.xml".to_string()));
     let font_table_xml = read_part_string(zip, font_table_path.as_deref()).unwrap_or_default();
-    let (font_family_classes, font_family_pitches, font_family_charsets) =
-        parse_font_table(&font_table_xml);
+    let (
+        font_family_classes,
+        font_family_pitches,
+        font_family_charsets,
+        font_family_panoses,
+        font_family_code_pages,
+    ) = parse_font_table(&font_table_xml);
     // ECMA-376 §17.8.3.3-.6 — embedded fonts. The `<w:embed*>` r:ids resolve
     // through the fontTable part's OWN relationships (Part 2 §6.5.2.3).
     let embedded_fonts = font_table_path
@@ -2606,6 +2611,8 @@ fn finish_document_in_final_section(
         font_family_classes,
         font_family_pitches,
         font_family_charsets,
+        font_family_panoses,
+        font_family_code_pages,
         embedded_fonts,
         revisions,
         comments,
@@ -4516,28 +4523,6 @@ impl ThemeColors {
         self.fonts.get(&format!("{group}/{axis}")).cloned()
     }
 
-    /// Fill the complex-script theme slots when the theme leaves them EMPTY
-    /// (`<a:cs typeface=""/>`). ECMA-376 §17.15.1.88 `w:themeFontLang`: the
-    /// document's bidi language selects the actual face for an unspecified
-    /// theme font. Word substitutes Arial for Arabic/Hebrew here (verified
-    /// against sample-7.pdf: the no-rFonts table cells embed ArialMT while
-    /// explicit-rFonts runs embed Sakkal Majalla).
-    pub fn fill_default_cs_font(&mut self, bidi_lang: &str) {
-        let primary = bidi_lang
-            .split('-')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let default = match primary.as_str() {
-            "ar" | "he" => "Arial",
-            _ => return,
-        };
-        for group in ["minor", "major"] {
-            let key = format!("{group}/cs");
-            self.fonts.entry(key).or_insert_with(|| default.to_string());
-        }
-    }
-
     /// Apply §17.15.1.88 `w:themeFontLang`: a theme reference such as
     /// `minorEastAsia` uses the theme `<a:font script="…">` matching the
     /// configured East Asian language before falling back to `<a:ea>`.
@@ -4548,11 +4533,13 @@ impl ThemeColors {
         if let Some(script) = langs.east_asia.as_deref().and_then(theme_script_for_lang) {
             self.apply_script_font_to_axis(script, "ea");
         }
+        // A bidi language whose script the theme names no face for leaves an
+        // empty `<a:cs>` unset: the theme reference then resolves to nothing
+        // and the run's own fonts apply. Word draws such text in an
+        // application default face that the document does not record, so the
+        // library names none.
         if let Some(script) = langs.bidi.as_deref().and_then(theme_script_for_lang) {
             self.apply_script_font_to_axis(script, "cs");
-        }
-        if let Some(bidi) = langs.bidi.as_deref() {
-            self.fill_default_cs_font(bidi);
         }
     }
 
@@ -5287,9 +5274,8 @@ fn find_internal_rel_target_by_types(
 /// ECMA-376 §17.8.3.10 defines `<w:font w:name="…"><w:family w:val="…"/></w:font>`
 /// where val is one of: `roman` (serif), `swiss` (sans-serif), `modern`
 /// (monospace), `script`, `decorative`, `auto` (no info). The renderer uses
-/// this map as the primary source of serif/sans-serif classification, falling
-/// back to name-pattern matching only when the font is absent or classified
-/// as `auto`.
+/// this map as the source of serif/sans-serif classification; a font absent
+/// from the table or classified `auto` takes the default generic.
 ///
 /// ECMA-376 §17.8.3.14 defines `<w:pitch w:val="…"/>`, whose ST_Pitch value
 /// (§17.18.66) is `fixed` (Fixed Width), `variable` (Proportional Width), or
@@ -5302,9 +5288,28 @@ fn find_internal_rel_target_by_types(
 /// Explicit `<w:font w:name>` entries are inserted first and win over an alias
 /// collision, so document-authored metadata is never replaced by another font's
 /// alternate name.
+///
+/// ECMA-376 §17.8.3.2 `<w:charset>` records the character set either as the
+/// transitional hexadecimal `w:val` byte or as the IANA name in
+/// `w:characterSet` (Strict). Both are kept as the hexadecimal byte; an IANA
+/// name with no Windows charset byte is dropped. An absent element means
+/// ISO-8859-1 (§17.8.3.2), which is no East Asian evidence, so nothing is
+/// recorded for it.
+///
+/// ECMA-376 §17.8.3.13 `<w:panose1 w:val>` (ST_Panose, §22.9.2.8) is the
+/// font's own PANOSE-1 classification; it is kept so the generic class can
+/// come from it when `<w:family>` is absent or `auto`.
+///
+/// ECMA-376 §17.8.3.20 `<w:sig w:csb0>` is the font's own OS/2
+/// `ulCodePageRange1` (eight hex digits). It is kept as authored so the
+/// renderer can tell, from the document's own data, which code pages the
+/// authored face supports (the East Asian line rule keys on that).
+#[allow(clippy::type_complexity)]
 fn parse_font_table(
     xml: &str,
 ) -> (
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
@@ -5312,8 +5317,10 @@ fn parse_font_table(
     let mut classes = BTreeMap::new();
     let mut pitches = BTreeMap::new();
     let mut charsets = BTreeMap::new();
+    let mut panoses = BTreeMap::new();
+    let mut code_pages = BTreeMap::new();
     let Ok(doc) = parse_guarded(xml) else {
-        return (classes, pitches, charsets);
+        return (classes, pitches, charsets, panoses, code_pages);
     };
     let fonts = doc.root_element().descendants().filter(|n| {
         n.is_element() && n.tag_name().name() == "font" && is_w_ns(n.tag_name().namespace())
@@ -5358,11 +5365,33 @@ fn parse_font_table(
                     "val",
                 )
             });
-        let charset = font
+        let charset_element = font.children().find(|n| {
+            n.is_element() && n.tag_name().name() == "charset" && is_w_ns(n.tag_name().namespace())
+        });
+        let charset = charset_element.and_then(|n| {
+            attr_ns(
+                &n,
+                wordprocessingml::TRANSITIONAL,
+                wordprocessingml::STRICT,
+                "val",
+            )
+            .map(|value| value.to_uppercase())
+            .or_else(|| {
+                attr_ns(
+                    &n,
+                    wordprocessingml::TRANSITIONAL,
+                    wordprocessingml::STRICT,
+                    "characterSet",
+                )
+                .and_then(windows_charset_for_iana_name)
+                .map(str::to_string)
+            })
+        });
+        let panose = font
             .children()
             .find(|n| {
                 n.is_element()
-                    && n.tag_name().name() == "charset"
+                    && n.tag_name().name() == "panose1"
                     && is_w_ns(n.tag_name().namespace())
             })
             .and_then(|n| {
@@ -5372,7 +5401,28 @@ fn parse_font_table(
                     wordprocessingml::STRICT,
                     "val",
                 )
-            });
+            })
+            .filter(|value| value.len() == 20 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_uppercase);
+        let code_page = font
+            .children()
+            .find(|n| {
+                n.is_element() && n.tag_name().name() == "sig" && is_w_ns(n.tag_name().namespace())
+            })
+            .and_then(|n| {
+                attr_ns(
+                    &n,
+                    wordprocessingml::TRANSITIONAL,
+                    wordprocessingml::STRICT,
+                    "csb0",
+                )
+            })
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 8
+                    && value.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .map(str::to_uppercase);
         let alternate_names = font
             .children()
             .find(|n| {
@@ -5401,15 +5451,20 @@ fn parse_font_table(
             name.to_string(),
             family.map(str::to_string),
             pitch.map(str::to_string),
-            charset.map(|value| value.to_uppercase()),
+            charset,
+            panose,
+            code_page,
             alternate_names,
         ));
     }
     let primary_names = records
         .iter()
-        .map(|(name, _, _, _, _)| name.as_str())
+        .map(|(name, _, _, _, _, _, _)| name.as_str())
         .collect::<HashSet<_>>();
-    for (name, family, pitch, charset, _) in &records {
+    for (name, family, pitch, charset, panose, code_page, _) in &records {
+        if let Some(value) = code_page {
+            code_pages.insert(name.clone(), value.clone());
+        }
         if let Some(value) = family {
             classes.insert(name.clone(), value.clone());
         }
@@ -5419,8 +5474,11 @@ fn parse_font_table(
         if let Some(value) = charset {
             charsets.insert(name.clone(), value.clone());
         }
+        if let Some(value) = panose {
+            panoses.insert(name.clone(), value.clone());
+        }
     }
-    for (_, family, pitch, charset, alternate_names) in &records {
+    for (_, family, pitch, charset, panose, code_page, alternate_names) in &records {
         for alternate_name in alternate_names {
             // A primary font declaration owns its name as a whole. Protect it
             // even when it omits an individual metadata field; otherwise an
@@ -5443,9 +5501,46 @@ fn parse_font_table(
                     .entry(alternate_name.clone())
                     .or_insert_with(|| value.clone());
             }
+            if let Some(value) = panose {
+                panoses
+                    .entry(alternate_name.clone())
+                    .or_insert_with(|| value.clone());
+            }
+            if let Some(value) = code_page {
+                code_pages
+                    .entry(alternate_name.clone())
+                    .or_insert_with(|| value.clone());
+            }
         }
     }
-    (classes, pitches, charsets)
+    (classes, pitches, charsets, panoses, code_pages)
+}
+
+/// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
+/// IANA character-set name or alias (§17.8.3.2 `w:characterSet`). Only the
+/// sets with a Windows charset byte are listed; the names are the IANA
+/// registry's, compared case-insensitively.
+fn windows_charset_for_iana_name(name: &str) -> Option<&'static str> {
+    let name = name.trim().to_ascii_lowercase();
+    Some(match name.as_str() {
+        "iso-8859-1" | "iso_8859-1" | "latin1" | "l1" | "cp819" | "ibm819" | "csisolatin1"
+        | "windows-1252" => "00",
+        "shift_jis" | "ms_kanji" | "csshiftjis" | "windows-31j" | "cswindows31j" => "80",
+        "ks_c_5601-1987" | "ks_c_5601-1989" | "ksc_5601" | "korean" | "iso-ir-149"
+        | "csksc56011987" | "euc-kr" | "cseuckr" => "81",
+        "gbk" | "cp936" | "ms936" | "windows-936" | "csgbk" | "gb2312" | "csgb2312" => "86",
+        "big5" | "csbig5" => "88",
+        "windows-1253" => "A1",
+        "windows-1254" => "A2",
+        "windows-1258" => "A3",
+        "windows-1255" => "B1",
+        "windows-1256" => "B2",
+        "windows-1257" => "BA",
+        "windows-1251" => "CC",
+        "tis-620" | "cstis620" | "iso-8859-11" => "DE",
+        "windows-1250" => "EE",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -5468,7 +5563,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("Meiryo UI").map(String::as_str), Some("modern"));
         assert_eq!(
@@ -5497,7 +5592,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("MS Mincho").map(String::as_str), Some("roman"));
         assert_eq!(pitches.get("MS Mincho").map(String::as_str), Some("fixed"));
@@ -5532,7 +5627,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
 
         assert!(!classes.contains_key("Explicit Partial"));
         assert_eq!(
@@ -5540,6 +5635,71 @@ mod font_table_tests {
             Some("variable")
         );
         assert!(!charsets.contains_key("Explicit Partial"));
+    }
+
+    #[test]
+    fn keeps_strict_iana_charsets_and_panose() {
+        let xml = format!(
+            r#"<w:fonts xmlns:w="{W_NS}">
+                 <w:font w:name="Strict GBK">
+                   <w:charset w:characterSet="GBK"/>
+                   <w:panose1 w:val="02010600030101010101"/>
+                 </w:font>
+                 <w:font w:name="Strict JIS">
+                   <w:charset w:characterSet="Shift_JIS"/>
+                 </w:font>
+                 <w:font w:name="Both">
+                   <w:charset w:val="88" w:characterSet="Shift_JIS"/>
+                 </w:font>
+                 <w:font w:name="Unknown Set">
+                   <w:charset w:characterSet="x-unregistered"/>
+                   <w:panose1 w:val="not-hex"/>
+                 </w:font>
+                 <w:font w:name="No Charset"/>
+               </w:fonts>"#,
+        );
+
+        let (_, _, charsets, panoses, _) = parse_font_table(&xml);
+
+        assert_eq!(charsets.get("Strict GBK").map(String::as_str), Some("86"));
+        assert_eq!(charsets.get("Strict JIS").map(String::as_str), Some("80"));
+        assert_eq!(charsets.get("Both").map(String::as_str), Some("88"));
+        assert!(!charsets.contains_key("Unknown Set"));
+        assert!(!charsets.contains_key("No Charset"));
+        assert_eq!(
+            panoses.get("Strict GBK").map(String::as_str),
+            Some("02010600030101010101")
+        );
+        assert!(!panoses.contains_key("Unknown Set"));
+    }
+
+    #[test]
+    fn keeps_signature_code_pages_with_alternate_names() {
+        let xml = format!(
+            r#"<w:fonts xmlns:w="{W_NS}">
+                 <w:font w:name="Face A">
+                   <w:altName w:val="Alias A"/>
+                   <w:sig w:usb0="00000003" w:csb0="0002009f" w:csb1="00000000"/>
+                 </w:font>
+                 <w:font w:name="Face B">
+                   <w:sig w:csb0="not-hex"/>
+                 </w:font>
+                 <w:font w:name="Face C"/>
+               </w:fonts>"#,
+        );
+
+        let (_, _, _, _, code_pages) = parse_font_table(&xml);
+
+        assert_eq!(
+            code_pages.get("Face A").map(String::as_str),
+            Some("0002009F")
+        );
+        assert_eq!(
+            code_pages.get("Alias A").map(String::as_str),
+            Some("0002009F")
+        );
+        assert!(!code_pages.contains_key("Face B"));
+        assert!(!code_pages.contains_key("Face C"));
     }
 }
 
@@ -8765,6 +8925,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // §17.3.1.16: retain the resolved fact for hanging-policy admission.
         kinsoku: base_para.kinsoku.filter(|enabled| !enabled),
         ends_at_hard_break: None,
+        continues_paragraph: None,
         // ECMA-376 §17.3.1.1: omission resolves through the paragraph style
         // hierarchy and ultimately defaults to true.
         adjust_right_ind: base_para.adjust_right_ind.unwrap_or(true),
@@ -9905,7 +10066,7 @@ fn ruby_typography_wire(
                 .and_then(|style| attr_w(style, "val"))
             {
                 let style = style_map.resolve_run_style(&style_id);
-                apply_direct_run(&mut fmt, &style);
+                apply_character_style(&mut fmt, &style, style_map);
                 apply_direct_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
@@ -10054,10 +10215,11 @@ fn make_field_run(
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         background: crate::styles::run_displayed_background(fmt),
-        vert_align: fmt.vert_align.clone(),
+        vert_align: fmt.script_alignment(),
         all_caps: fmt.all_caps.unwrap_or(false),
         small_caps: fmt.small_caps.unwrap_or(false),
         double_strikethrough: fmt.dstrike.unwrap_or(false),
+        effects: fmt.effects.resolved(),
         highlight: fmt.highlight.clone(),
         emphasis_mark: fmt.emphasis_mark.clone(),
         typography_acquisition: Some(run_typography_wire(fmt, None, revision)),
@@ -10151,6 +10313,7 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && a.all_caps == b.all_caps
         && a.small_caps == b.small_caps
         && a.double_strikethrough == b.double_strikethrough
+        && a.effects == b.effects
         && a.highlight == b.highlight
         && a.emphasis_mark == b.emphasis_mark
         && a.rtl == b.rtl
@@ -10229,7 +10392,7 @@ fn run_formatting(
     if let Some(rpr) = rpr_node {
         if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
             let style_run = style_map.resolve_run_style(&rs);
-            apply_direct_run(&mut fmt, &style_run);
+            apply_character_style(&mut fmt, &style_run, style_map);
         }
         let direct = parse_run_fmt(rpr);
         apply_direct_run(&mut fmt, &direct);
@@ -10418,10 +10581,11 @@ fn parse_run_inner(
         }
         prepend_anchor_host_metrics(drawing_runs, &anchor_host_metrics);
     };
-    let vert_align = fmt.vert_align.clone();
+    let vert_align = fmt.script_alignment();
     let all_caps = fmt.all_caps.unwrap_or(false);
     let small_caps = fmt.small_caps.unwrap_or(false);
     let double_strikethrough = fmt.dstrike.unwrap_or(false);
+    let effects = fmt.effects.resolved();
     let highlight = fmt.highlight.clone();
     // ECMA-376 §17.3.2.12 w:em — emphasis mark (boten). Travels to the model so
     // the renderer can stamp the per-glyph mark; does not affect layout metrics.
@@ -10543,6 +10707,7 @@ fn parse_run_inner(
                         all_caps,
                         small_caps,
                         double_strikethrough,
+                        effects,
                         highlight: highlight.clone(),
                         emphasis_mark: emphasis_mark.clone(),
                         ruby: None,
@@ -10643,6 +10808,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -10741,6 +10907,7 @@ fn parse_run_inner(
                         all_caps,
                         small_caps,
                         double_strikethrough,
+                        effects,
                         highlight: highlight.clone(),
                         emphasis_mark: emphasis_mark.clone(),
                         ruby: None,
@@ -10808,6 +10975,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -10928,6 +11096,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -11178,6 +11347,7 @@ fn parse_run_inner(
                     all_caps,
                     small_caps,
                     double_strikethrough,
+                    effects,
                     highlight: highlight.clone(),
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
@@ -13152,6 +13322,7 @@ fn parse_anchor_acquisition_wire(container: &roxmltree::Node) -> AnchorAcquisiti
             layout_in_cell_status: anchor_value_status(layout_in_cell_raw, layout_in_cell),
         },
         group: None,
+        vml: false,
         story_top_margin_floor: false,
         story_page_position: false,
     }
@@ -14628,7 +14799,7 @@ fn extract_simple_paragraph_text(
         if let Some(rpr) = rpr_node {
             // §17.3.2.29 character style, then direct rPr; direct values win.
             if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
-                apply_direct_run(&mut fmt, &style_map.resolve_run_style(&rs));
+                apply_character_style(&mut fmt, &style_map.resolve_run_style(&rs), style_map);
             }
             apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
         }
@@ -16999,6 +17170,7 @@ fn vml_word_anchor_acquisition_in_frames(
             layout_in_cell: Some(office_bool("allowincell").unwrap_or(true)),
             layout_in_cell_status: AnchorValueStatusWire::Valid,
         },
+        vml: true,
         ..Default::default()
     }
 }
@@ -19566,6 +19738,17 @@ fn apply_direct_run(base: &mut RunFmt, direct: &RunFmt) {
     base.font_size_cs_set_here = false;
 }
 
+/// Layer a run's character style (§17.3.2.29, `style` resolved along its own
+/// `basedOn` chain) over the paragraph's run formatting. Every property merges
+/// as [`apply_direct_run`] does except the run effects, which §17.7.3 combines
+/// with the levels beneath as a toggle.
+fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap) {
+    let mut effects = fmt.effects;
+    apply_direct_run(fmt, style);
+    style_map.apply_character_style_effects(&mut effects, &style.effects);
+    fmt.effects = effects;
+}
+
 /// id → target map for a `.rels` part. Thin adapter over
 /// [`ooxml_common::rels::parse_rels`] that flattens each `RelTarget` to its raw
 /// target string (both Internal part names and External hyperlink URLs are kept
@@ -19679,12 +19862,20 @@ mod tests {
                         )
                     })
                     .collect();
+                // ...and `continuesParagraph` on every piece after the first.
+                let mut seen_paragraph = false;
                 let mut expected: Vec<_> = old
                     .into_iter()
                     .zip(followed)
                     .map(|(piece, followed)| match piece {
-                        OldParaPiece::Para(mut para) if followed => {
-                            para.ends_at_hard_break = Some(true);
+                        OldParaPiece::Para(mut para) => {
+                            if followed {
+                                para.ends_at_hard_break = Some(true);
+                            }
+                            if seen_paragraph {
+                                para.continues_paragraph = Some(true);
+                            }
+                            seen_paragraph = true;
                             old_piece_shape(OldParaPiece::Para(para))
                         }
                         piece => old_piece_shape(piece),
@@ -19706,6 +19897,8 @@ mod tests {
                             boundary.run_index = 0;
                         }
                         mark.complex_field_boundaries = kept;
+                    } else {
+                        mark.continues_paragraph = Some(true);
                     }
                     expected.push(format!("p:{}", serde_json::to_string(&mark).unwrap()));
                 }
@@ -22404,6 +22597,7 @@ mod anchor_acquisition_wire_tests {
         );
 
         assert!(wire.occurrence_id.starts_with("wp-anchor-"));
+        assert!(!wire.vml);
         assert_eq!(wire.simple_position.enabled, Some(true));
         assert_eq!(wire.simple_position.x_pt, Some(0.5));
         assert_eq!(wire.simple_position.x_status, AnchorValueStatusWire::Valid);
@@ -23741,6 +23935,99 @@ mod para_mark_rpr_tests {
     use super::*;
     use crate::xml_util::W_NS;
 
+    #[test]
+    fn vertical_alignment_baseline_cascades_in_dom_and_streamed_parsers() {
+        use std::io::{Cursor, Write};
+
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+              <w:docDefaults><w:rPrDefault><w:rPr>
+                <w:vertAlign w:val="superscript"/><w:position w:val="4"/>
+              </w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:styleId="Raised"><w:rPr>
+                <w:vertAlign w:val="superscript"/>
+              </w:rPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Plain"><w:rPr>
+                <w:vertAlign w:val="baseline"/>
+              </w:rPr></w:style>
+              <w:style w:type="character" w:styleId="Lowered"><w:rPr>
+                <w:vertAlign w:val="subscript"/>
+              </w:rPr></w:style>
+              <w:style w:type="character" w:styleId="Reset">
+                <w:basedOn w:val="Lowered"/>
+                <w:rPr><w:vertAlign w:val="baseline"/></w:rPr>
+              </w:style>
+            </w:styles>"#
+        );
+        let document = format!(
+            r#"<w:document xmlns:w="{W_NS}"><w:body>
+              <w:p><w:pPr><w:pStyle w:val="Raised"/>
+                <w:rPr><w:vertAlign w:val="baseline"/></w:rPr>
+              </w:pPr>
+                <w:r><w:rPr><w:vertAlign w:val="baseline"/></w:rPr><w:t>direct reset</w:t></w:r>
+                <w:r><w:t>inherited despite mark reset</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Lowered"/></w:rPr><w:t>character script</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Lowered"/><w:vertAlign w:val="baseline"/></w:rPr><w:t>direct over character</w:t></w:r>
+                <w:r><w:rPr><w:rStyle w:val="Reset"/></w:rPr><w:t>character reset</w:t></w:r>
+              </w:p>
+              <w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr>
+                <w:r><w:t>paragraph reset</w:t></w:r>
+                <w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>direct script</w:t></w:r>
+              </w:p>
+            </w:body></w:document>"#
+        );
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_test_content_types(&mut writer);
+        for (path, xml) in [("word/document.xml", document), ("word/styles.xml", styles)] {
+            writer
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        for document in [
+            parse_from_bytes(&bytes).unwrap(),
+            parse_from_bytes_streamed_with_limits(&bytes, None, None, "vert-align-test").unwrap(),
+        ] {
+            let actual: Vec<_> = document
+                .body
+                .iter()
+                .filter_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => Some(&paragraph.runs),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|run| match run {
+                    DocRun::Text(run) => Some(run),
+                    _ => None,
+                })
+                .map(|run| {
+                    let typography = run.typography_acquisition.as_ref().unwrap();
+                    assert_eq!(
+                        typography.vertical_align.status,
+                        TypographyValueStatusWire::Valid
+                    );
+                    assert_eq!(typography.vertical_align.value, run.vert_align);
+                    assert_eq!(run.position, Some(2.0));
+                    assert_eq!(typography.position_pt.value, Some(2.0));
+                    (run.text.as_str(), run.vert_align.as_deref())
+                })
+                .collect();
+            assert_eq!(
+                actual,
+                [
+                    ("direct reset", None),
+                    ("inherited despite mark reset", Some("super")),
+                    ("character script", Some("sub")),
+                    ("direct over character", None),
+                    ("character reset", None),
+                    ("paragraph reset", None),
+                    ("direct script", Some("sub")),
+                ]
+            );
+        }
+    }
+
     /// Style map with a paragraph style `Bolded` (basedOn Normal) whose direct
     /// `<w:rPr>` turns bold on, and `Italicized` whose `<w:rPr>` turns italic on
     /// — mirroring sample-11's TOC1/TOC2.
@@ -24229,6 +24516,82 @@ mod cs_toggle_tests {
         );
         assert_eq!(run.cs, Some(true));
     }
+
+    // §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 are §17.7.3 toggle
+    // properties: nearest value along one level's basedOn chain, XOR across the
+    // table, paragraph and character levels, and direct formatting set
+    // outright. With the document defaults on, Word ([MS-OI29500] §2.1.230)
+    // counts the levels that are off.
+    #[test]
+    fn run_effects_follow_toggle_property_combination() {
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:docDefaults><w:rPrDefault><w:rPr><w:imprint/></w:rPr></w:rPrDefault></w:docDefaults>
+            <w:style w:type="paragraph" w:styleId="Base">
+                <w:rPr><w:outline/><w:shadow/><w:emboss/></w:rPr>
+            </w:style>
+            <w:style w:type="paragraph" w:styleId="Effects">
+                <w:basedOn w:val="Base"/>
+                <w:rPr><w:emboss w:val="0"/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="Toggle">
+                <w:rPr><w:outline/><w:imprint/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="ImprintOff">
+                <w:rPr><w:imprint w:val="0"/></w:rPr>
+            </w:style>
+        </w:styles>"#;
+        let effects = |body: &str| run_of_with_styles(styles, body).effects.unwrap_or_default();
+        let para =
+            |run: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="Effects"/></w:pPr>{run}</w:p>"#);
+        let plain = effects(&para(r#"<w:r><w:t>x</w:t></w:r>"#));
+        assert_eq!(
+            (plain.outline, plain.shadow, plain.emboss, plain.imprint),
+            (true, true, false, true),
+            "the nearest basedOn value wins within the paragraph level"
+        );
+        let styled = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(
+            !styled.outline,
+            "a character style toggles the paragraph style's outline off"
+        );
+        assert!(styled.shadow);
+        assert!(
+            styled.imprint,
+            "a level set on leaves a default-on toggle on"
+        );
+        let off = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="ImprintOff"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(
+            !off.imprint,
+            "one level set off toggles a default-on toggle off"
+        );
+        let direct = effects(&para(
+            r#"<w:r><w:rPr><w:rStyle w:val="Toggle"/><w:outline/><w:imprint w:val="0"/></w:rPr><w:t>x</w:t></w:r>"#,
+        ));
+        assert!(direct.outline, "direct formatting sets the value outright");
+        assert!(
+            !direct.imprint,
+            "direct formatting overrides even the document defaults"
+        );
+    }
+
+    #[test]
+    fn run_effects_toggle_across_table_and_paragraph_levels() {
+        let sm = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="table" w:styleId="Grid"><w:rPr><w:shadow/><w:outline/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Shadowed"><w:rPr><w:shadow/></w:rPr></w:style>
+        </w:styles>"#,
+        );
+        let (_, run) = sm.resolve_para(Some("Shadowed"), Some("Grid"));
+        assert_eq!(run.effects.shadow, Some(false), "table XOR paragraph");
+        assert_eq!(run.effects.outline, Some(true));
+        let (_, run) = sm.resolve_para(Some("Shadowed"), None);
+        assert_eq!(run.effects.shadow, Some(true));
+    }
 }
 
 #[cfg(test)]
@@ -24287,24 +24650,21 @@ mod theme_cs_tests {
     use super::*;
 
     #[test]
-    fn empty_theme_cs_falls_back_to_arial_for_arabic_bidi_lang() {
+    fn empty_theme_cs_stays_unset_for_an_arabic_bidi_lang() {
         // §17.15.1.88: theme <a:cs typeface=""/> + themeFontLang bidi="ar-SA"
-        // → Word uses Arial for theme-referenced complex-script fonts
-        // (sample-7.pdf embeds ArialMT for the no-rFonts table cells).
+        // with no <a:font script="Arab">: the document names no complex-script
+        // theme face, so the reference stays unresolved (no named default).
         let theme_xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <a:themeElements><a:fontScheme name="Office">
             <a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
             <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>
           </a:fontScheme></a:themeElements></a:theme>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#;
         let mut theme = ThemeColors::parse(theme_xml);
-        assert_eq!(
-            theme.resolve_font("minorBidi"),
-            None,
-            "empty cs typeface is unset"
-        );
-        theme.fill_default_cs_font("ar-SA");
-        assert_eq!(theme.resolve_font("minorBidi").as_deref(), Some("Arial"));
-        assert_eq!(theme.resolve_font("majorBidi").as_deref(), Some("Arial"));
+        theme.apply_theme_font_langs(&parse_theme_font_langs(settings).expect("themeFontLang"));
+        assert_eq!(theme.resolve_font("minorBidi"), None);
+        assert_eq!(theme.resolve_font("majorBidi"), None);
         // Latin axes untouched
         assert_eq!(theme.resolve_font("minorHAnsi").as_deref(), Some("Calibri"));
     }
@@ -24349,26 +24709,19 @@ mod theme_cs_tests {
     }
 
     #[test]
-    fn explicit_theme_cs_font_is_not_overridden() {
+    fn explicit_theme_cs_font_is_kept_for_an_arabic_bidi_lang() {
         let theme_xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <a:themeElements><a:fontScheme name="X">
             <a:minorFont><a:latin typeface="Calibri"/><a:cs typeface="Sakkal Majalla"/></a:minorFont>
           </a:fontScheme></a:themeElements></a:theme>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#;
         let mut theme = ThemeColors::parse(theme_xml);
-        theme.fill_default_cs_font("ar-SA");
+        theme.apply_theme_font_langs(&parse_theme_font_langs(settings).expect("themeFontLang"));
         assert_eq!(
             theme.resolve_font("minorBidi").as_deref(),
             Some("Sakkal Majalla")
         );
-    }
-
-    #[test]
-    fn non_rtl_bidi_lang_adds_no_default() {
-        let mut theme = ThemeColors::parse(
-            "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>",
-        );
-        theme.fill_default_cs_font("en-US");
-        assert_eq!(theme.resolve_font("minorBidi"), None);
     }
 
     #[test]
@@ -33770,6 +34123,8 @@ mod inline_wps_shape_tests {
                 );
             }
             assert_eq!(acquisition.story_top_margin_floor, floor, "{case}");
+            // The VML provenance word-layout-in-cell-reference-box excludes.
+            assert!(acquisition.vml, "{case}");
             assert_eq!(
                 matches!(acquisition.wrap.kind, AnchorWrapKindWire::None),
                 note || wrap == "none",

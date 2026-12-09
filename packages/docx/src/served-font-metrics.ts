@@ -159,9 +159,21 @@ export function servedFontLineMetrics(
           }, face.resourceMetrics.farEastCodePage ? ['hcla', 'hcld'] : []);
           const line = instance && wordResourceLineMetric(instance);
           if (!instance?.unicodeRanges || !line || instance.farEastCodePage == null) return undefined;
+          // The other class's line, for this face drawn as the substitute of
+          // an authored face the document records in that class
+          // (line-breaker/font-metrics.ts metricInAuthoredClass). A Far East
+          // line reads usWin, which must then be size-free too.
+          const otherFarEast = !instance.farEastCodePage;
+          const otherInstance = otherFarEast
+            ? instanceOpenTypeLineMetrics(face.resourceMetrics, {
+              wght: clamp(weight, range), ital: faceStyle === 'italic' ? 1 : 0,
+            }, ['hcla', 'hcld'])
+            : instance;
+          const otherLine = otherInstance
+            && wordResourceLineMetric({ ...otherInstance, farEastCodePage: otherFarEast });
           return {
-            // The parsed class, as the installed-face catalogue carries it
-            // (reference-font-line-metrics.ts): grid allocation reads it.
+            ...(otherLine ? { otherClassLine: Object.freeze({ farEastCodePage: otherFarEast, ...otherLine }) } : {}),
+            // The parsed class: grid allocation reads it.
             farEastCodePage: instance.farEastCodePage,
             lineHeightRatio: line.lineHeightRatio,
             designAscentRatio: line.designAscentRatio,
@@ -171,7 +183,7 @@ export function servedFontLineMetrics(
           };
         }
         const ownership = prepared.faceLines.get(index);
-        const measured = ownership && measuredMetric(display, ownership.lines[tupleKey(weight, style)], ownership);
+        const measured = ownership && measuredMetric(ownership.lines[tupleKey(weight, style)], ownership);
         return measured && { ...measured, unicodeRanges: frozenDeclared(declared) };
       });
       if (projected.length === 0 || projected.some((entry) => entry === undefined)) continue;

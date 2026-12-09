@@ -28,7 +28,7 @@ function presentationFor(mode: 'main' | 'worker', firstMedia: MediaElement[] = [
     index, slideNumber: index + 1, elements: [],
     background: { fillType: 'solid', color },
   }));
-  const fonts = { routes: new Map(), installed: new Set() };
+  const fonts: string[] = [];
   const prepareFonts = vi.fn(async () => fonts);
   const requestBitmap = vi.fn();
   const fetchMedia = vi.fn<() => Promise<Blob>>();
@@ -40,7 +40,7 @@ function presentationFor(mode: 'main' | 'worker', firstMedia: MediaElement[] = [
       slides: [{ mediaElements: firstMedia }, { mediaElements: [] }],
     },
     _slides: { withSlide: async (index: number, use: (slide: Slide) => unknown) => use(slides[index]) },
-    _officeRoutesForRequests: prepareFonts,
+    _installedFamiliesFor: prepareFonts,
     _bridge: { request: requestBitmap },
     _fetchMedia: fetchMedia,
   });

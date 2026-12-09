@@ -195,7 +195,9 @@ interface MockCtx {
   };
 }
 
-function makeRecordingCtx(): MockCtx {
+/** `drawn(font, text)`: whether the font a probe sets draws `text` itself
+ *  (the host-coverage measurement); by default no face draws anything. */
+function makeRecordingCtx(drawn: (font: string, text: string) => boolean = () => false): MockCtx {
   const calls: Call[] = [];
   const styles = {
     fill: [] as string[],
@@ -270,11 +272,22 @@ function makeRecordingCtx(): MockCtx {
       calls.push({ op: 'fillText', args: [t, x, y] });
       styles.text.push(_fill);
     },
+    measureText(t: string) {
+      const covered = drawn(ctx.font, t);
+      return {
+        width: t.length * 6,
+        actualBoundingBoxAscent: covered ? 7 : 6,
+        actualBoundingBoxDescent: 0, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0,
+      };
+    },
     translate(x: number, y: number) {
       calls.push({ op: 'translate', args: [x, y] });
     },
     rotate(a: number) {
       calls.push({ op: 'rotate', args: [a] });
+    },
+    scale(x: number, y: number) {
+      calls.push({ op: 'scale', args: [x, y] });
     },
     clip(...a: unknown[]) {
       // clip(rule) or clip(path, rule): a Path2D region is recorded by name.
@@ -828,22 +841,31 @@ describe('playEmf — polygon16 fill + brush/pen select', () => {
 
 // ── playEmf: text-out ────────────────────────────────────────────────────────
 
-function symbolTextFile(face: string, charset: number, text: string, options = 0, advances: number[] = []): Uint8Array {
+function symbolTextFile(
+  face: string, charset: number, text: string, options = 0, advances: number[] = [], pitchAndFamily = 0, weight = 400,
+  { align = 0, escapement = 0, graphicsMode = 1, prefix = [] }:
+    { align?: number; escapement?: number; graphicsMode?: number; prefix?: Uint8Array[] } = {},
+): Uint8Array {
   return concat(
     emfHeader(0, 0, 100, 100),
+    ...prefix,
+    ...(align ? [record(EMR.SETTEXTALIGN, (w) => w.u32(align))] : []),
     record(EMR.EXTCREATEFONTINDIRECTW, (w) => {
-      w.u32(1).i32(-12).i32(0).i32(0).i32(0).i32(400);
-      w.raw(0, 0, 0, charset).raw(0, 0, 0, 0).utf16(face);
+      w.u32(1).i32(-12).i32(0).i32(escapement).i32(0).i32(weight);
+      w.raw(0, 0, 0, charset).raw(0, 0, 0, pitchAndFamily).utf16(face);
       for (let i = face.length; i < 32; i++) w.u16(0);
     }),
     record(EMR.SELECTOBJECT, (w) => w.u32(1)),
     record(EMR.EXTTEXTOUTW, (w) => {
-      w.i32(0).i32(0).i32(100).i32(100).u32(1).f32(1).f32(1);
+      w.i32(0).i32(0).i32(100).i32(100).u32(graphicsMode).f32(1).f32(1);
       const headerSize = options & 0x100 ? 60 : 76;
       w.i32(20).i32(30).u32(text.length).u32(headerSize).u32(options);
       if (!(options & 0x100)) w.i32(0).i32(0).i32(0).i32(0);
-      w.u32(advances.length ? headerSize + text.length * 2 : 0).utf16(text);
-      for (const advance of advances) w.u32(advance);
+      // MS-EMF 2.2.5: offDx is 32-bit aligned.
+      const padded = text.length + (text.length & 1);
+      w.u32(advances.length ? headerSize + padded * 2 : 0).utf16(text);
+      if (text.length & 1) w.u16(0);
+      for (const advance of advances) w.i32(advance);
     }),
     record(EMR.EOF, () => {}),
   );
@@ -861,21 +883,25 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const m = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 2, '\uf0ae'), m.ctx, 100, 100);
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['→', 20, 30]);
-    expect(m.ctx.font).toBe('12px serif');
+    // An unclassified face paints its converted text in the generic sans-serif;
+    // a classified one (FF_ROMAN) in its own generic. No face is assumed serif.
+    expect(m.ctx.font).toBe('12px sans-serif');
+    const roman = makeRecordingCtx();
+    playEmf(symbolTextFile('Symbol', 2, '\uf0ae', 0, [], 0x12), roman.ctx, 100, 100);
+    expect(roman.ctx.font).toBe('12px serif');
     const ordinary = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 0, '\uf0ae'), ordinary.ctx, 100, 100);
     expect(ordinary.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf0ae');
   });
 
-  it('decodes MT Extra private ellipses in the exact family, leaving other families and ANSI alone', () => {
-    const text = '\uf04b\uf04c\uf04d\uf04e\uf04f';
+  it('decodes every symbol-font table family by its table, leaving other families and ANSI alone', () => {
+    const text = '\uf04a\uf0e8';
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('MT Extra', 2, text), m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['…⋯⋮⋰⋱', 20, 30]);
-    expect(m.ctx.font).toBe('12px serif');
+    playEmf(symbolTextFile('Wingdings', 2, text), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['\u263a\ufe0e\u{1f87a}', 20, 30]);
     expect(report).not.toHaveBeenCalled();
-    for (const [face, charset] of [['MT Extra Tiger', 2], ['MT Extra', 0]] as const) {
+    for (const [face, charset] of [['Wingdings Tiger', 2], ['Wingdings', 0]] as const) {
       const other = makeRecordingCtx();
       playEmf(symbolTextFile(face, charset, text), other.ctx, 100, 100);
       expect(other.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
@@ -891,10 +917,9 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   });
 
   it.each([
-    ['Symbol', '\uf0ae\uf0e6', 0], // 0xE6 has only an Adobe Corporate-Use target
     ['SymbolMT', '\uf0ae', 0],
     ['Symbol', '\uf0ae', 0x10],
-  ])('does not partially decode unknown glyphs, faces or glyph-index options (%s)', (face, text, options) => {
+  ])('does not decode faces without a table or glyph-index options (%s)', (face, text, options) => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile(face, 2, text, options), m.ctx, 100, 100, { onUnsupported: report });
@@ -902,12 +927,409 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
   });
 
-  it('keeps real Unicode alongside a private Symbol entry and reports unimplemented advances', () => {
+  it('keeps a record its authored face fully draws as stored, and converts one it partly lacks whole', () => {
+    // The served Symbol draws U+F0AE and U+F061 but not U+F062.
+    const served = new Map([['symbol', 'served-symbol']]);
+    const draws = (font: string, text: string) => font.includes('"served-symbol"') && ['\uf0ae', '\uf061'].includes(text);
+    const full = makeRecordingCtx(draws);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf0ae'), full.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
+    expect(full.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061\uf0ae', 20, 30]]);
+    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol"');
+    expect(report).not.toHaveBeenCalled();
+    // One draw per record: a record with an undrawn code converts every code.
+    const partial = makeRecordingCtx(draws);
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
+    expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
+    expect(partial.ctx.font).toBe('12px sans-serif');
+  });
+
+  it('measures coverage once per distinct code of a long record and draws it once', () => {
+    let probes = 0;
+    const m = makeRecordingCtx(() => { probes += 1; return false; });
+    playEmf(symbolTextFile('Symbol', 2, '\uf061A'.repeat(2048)), m.ctx, 100, 100);
+    expect(m.calls.filter((c) => c.op === 'fillText')).toHaveLength(1);
+    expect(probes).toBeLessThan(10);
+  });
+
+  it('probes coverage at the weight the text paints with, and fits symbol text to its advances whichever face draws', () => {
+    // The served face draws the code upright regular only: a bold record converts it.
+    const served = new Map([['symbol', 'served-symbol']]);
+    const regularOnly = (font: string, text: string) =>
+      !font.startsWith('bold ') && font.includes('"served-symbol"') && text === '\uf061';
+    const bold = makeRecordingCtx(regularOnly);
+    playEmf(symbolTextFile('Symbol', 2, '\uf061', 0, [], 0, 700), bold.ctx, 100, 100, { fontFamilies: served });
+    expect(bold.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('α');
+    const regular = makeRecordingCtx(regularOnly);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [30, 10]), regular.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
+    expect(regular.calls.find((c) => c.op === 'fillText')?.args).toEqual(['\uf061\uf061', 0, 0]);
+    expect(regular.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(36 / 12, 9);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('keeps real Unicode alongside a private Symbol entry, fitted to the Dx extent', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, 'α\uf0ae', 0, [30, 10]), m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('α→');
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['α→', 0, 0]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  /** The record's draw calls: one fillText, with the transform it is drawn in. */
+  const drawOps = (m: MockCtx) => m.calls.filter((c) => ['translate', 'rotate', 'scale', 'fillText'].includes(c.op))
+    .map((c) => [c.op, ...c.args.map((v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))]);
+
+  it('draws a record without Dx as one string at the reference point, measuring nothing', () => {
+    let measured = 0;
+    const m = makeRecordingCtx(() => { measured += 1; return false; });
+    playEmf(symbolTextFile('Arial', 0, 'AB'), m.ctx, 100, 100);
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+    expect(measured).toBe(0);
+  });
+
+  it.each([
+    ['LTR', 'ABC', [10, 20, 30], 36 / 18],
+    ['Hebrew', '\u05d0\u05d1\u05d2', [10, 10, 10], 26 / 18],
+    ['Arabic with tatweel', '\u0628\u0640\u0628', [10, 10, 10], 26 / 18],
+    ['Arabic with shadda', '\u0628\u0651\u0628', [10, 0, 10], 16 / 18],
+    ['Devanagari conjunct', '\u0915\u094d\u0937x', [14, 0, 0, 8], 20 / 24],
+  ])('draws %s text whole, scaled along its baseline to the Dx extent', (_, text, advances, scale) => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Test Face', 0, text, 0, advances), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['translate', 20, 30], ['scale', Math.round(scale * 1e6) / 1e6, 1], ['fillText', text, 0, 0]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('keeps the TA_RIGHT and TA_CENTER anchor at the reference point while fitting', () => {
+    for (const [align, textAlign] of [[2, 'right'], [6, 'center'], [0, 'left']] as const) {
+      const m = makeRecordingCtx();
+      playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 20], 0, 400, { align }), m.ctx, 100, 100);
+      expect(drawOps(m)).toEqual([['translate', 20, 30], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', '\u05d0\u05d1', 0, 0]]);
+      expect(m.ctx.textAlign).toBe(textAlign);
+    }
+  });
+
+  it('fits along the escapement baseline and through a GM_ADVANCED world transform', () => {
+    const rotated = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 20], 0, 400, { escapement: 900 }), rotated.ctx, 100, 100);
+    expect(drawOps(rotated)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', 'AB', 0, 0]]);
+    // GM_ADVANCED, x' = 2x, y' = 2y: one unit along the baseline is 2 px.
+    const doubled = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(2).f32(0).f32(0).f32(2).f32(0).f32(0));
+    const scaled = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [doubled] }), scaled.ctx, 100, 100);
+    expect(drawOps(scaled).find(([op]) => op === 'scale')).toEqual(['scale', Math.round(((20 + 6) / 12) * 1e6) / 1e6, 1]);
+    // x' = x, y' = x + y shears the baseline off the frame this player
+    // draws: natural layout.
+    const shear = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(1).f32(1).f32(0).f32(1).f32(0).f32(0));
+    const sheared = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(sheared)).toEqual([['fillText', 'AB', 20, 50]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('draws as without Dx when the extent is not positive or ETO_PDY moves glyphs off the baseline', () => {
+    for (const [options, advances] of [[0, [-6, 0]], [0, [-10, 5]], [0x2000, [10, 5, 10, -5]]] as const) {
+      const m = makeRecordingCtx();
+      const report = vi.fn();
+      playEmf(symbolTextFile('Arial', 0, 'AB', options, [...advances]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+      expect(report).not.toHaveBeenCalled();
+    }
+    // ETO_PDY pairs that move no following glyph still fit: the last Dy
+    // only moves the current position.
+    const flat = makeRecordingCtx();
+    const flatReport = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0x2000, [10, 0, 20, 5]), flat.ctx, 100, 100, { onUnsupported: flatReport });
+    expect(drawOps(flat)).toEqual([['translate', 20, 30], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', 'AB', 0, 0]]);
+    expect(flatReport).not.toHaveBeenCalled();
+  });
+
+  it('draws as without Dx when a negative advance moves a glyph back', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'ABC', 0, [12, -12, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'ABC', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('fits GM_COMPATIBLE text through a flipped axis only along the baseline GDI maps', () => {
+    // MM_ANISOTROPIC with the y axis flipped: a horizontal baseline maps back
+    // onto itself; GDI reverses an escaped one, which this player draws the
+    // other way.
+    const flipped = [
+      record(EMR.SETMAPMODE, (w) => w.u32(8)),
+      record(EMR.SETWINDOWEXTEX, (w) => w.i32(100).i32(100)),
+      record(EMR.SETVIEWPORTEXTEX, (w) => w.i32(100).i32(-100)),
+    ];
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
+    expect(report).not.toHaveBeenCalled();
+    const escaped = makeRecordingCtx();
+    const escapedReport = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), escaped.ctx, 100, 100, { onUnsupported: escapedReport });
+    expect(escaped.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(escapedReport).not.toHaveBeenCalled();
+    // x scaled 4x against y: a 45° baseline leaves the drawn frame.
+    const wide = [
+      record(EMR.SETMAPMODE, (w) => w.u32(8)),
+      record(EMR.SETWINDOWEXTEX, (w) => w.i32(100).i32(100)),
+      record(EMR.SETVIEWPORTEXTEX, (w) => w.i32(400).i32(100)),
+    ];
+    const skewed = makeRecordingCtx();
+    const skewReport = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 450, prefix: wide }), skewed.ctx, 100, 100, { onUnsupported: skewReport });
+    expect(skewed.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(skewReport).not.toHaveBeenCalled();
+  });
+
+  it('does not fit text whose reference point maps to a non-finite position', () => {
+    const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(1).f32(NaN).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100);
+    expect(m.calls.some((c) => c.op === 'translate' || c.op === 'scale')).toBe(false);
+    expect(Number.isNaN(m.calls.find((c) => c.op === 'fillText')?.args[1])).toBe(true);
+  });
+
+  it('does not stretch text whose only placed character is a trailing space', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'A ', 0, [24, 4]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'A ', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('fits only the text through its last painted character, so trailing spaces cannot dilute the fit', () => {
+    // 45 / 12 is past the fit limit with or without trailing spaces.
+    for (const text of ['AB', 'AB          ']) {
+      const m = makeRecordingCtx();
+      const report = vi.fn();
+      playEmf(symbolTextFile('Arial', 0, text, 0, [45, ...Array(text.length - 1).fill(3)]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+      expect(report).not.toHaveBeenCalled();
+    }
+    // In range: the visible 'AB' spans 10 + 6 = 16 of its natural 12.
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AB   ', 0, [10, 3, 3, 3, 3]), m.ctx, 100, 100);
+    expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(16 / 12, 9);
+  });
+
+  it('measures the last character with the variation selector that shapes it', () => {
+    const m = makeRecordingCtx();
+    const measured: string[] = [];
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => { measured.push(t); return measure(t); };
+    playEmf(symbolTextFile('Arial', 0, 'i\u25aa\ufe0f', 0, [45, 24, 0]), m.ctx, 100, 100);
+    expect(measured).toContain('i\u25aa\ufe0f');
+    expect(measured).not.toContain('i\u25aa');
+  });
+
+  it('keeps the Ogham space mark, which draws a stem, as the last character', () => {
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, '\u1681\u1682\u1680', 0, [10, 2, 6]), m.ctx, 100, 100);
+    // Lead 12 + last 6 over natural 18.
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+  });
+
+  it('judges a trailing space by the converted symbol text', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, 'A\uf020', 0, [24, 4]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A ', 20, 30]);
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    // Unfitted symbol text with advances keeps its earlier report.
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
+  it('keeps each converted symbol a single character when its conversion adds a variation selector', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Symbol', 2, '\uf0a7\uf0a7', 0, [10, 10]), m.ctx, 100, 100, { onUnsupported: report });
+    const text = m.calls.find((c) => c.op === 'fillText')?.args[0] as string;
+    expect(Array.from(text)).toHaveLength(4);
+    // Lead 10, last piece '♣︎' measures 12 (6 per unit): 22 / 24.
+    expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(22 / 24, 9);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('ends the fitted extent at the last character that paints, past trailing format controls', () => {
+    const m = makeRecordingCtx();
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => ({ ...measure(t), width: t.replace(/\u200e/g, '').length * 6 });
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB\u200e', 0, [6, 15, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(drawOps(m)).toEqual([['fillText', 'AB\u200e', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('keeps a visible format character as the last character of the fitted extent', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB\u06dd', 0x2000, [18, 0, 12, 10, 8, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB\u06dd', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('plays a string with no width as without Dx, unreported', () => {
+    const m = makeRecordingCtx();
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (t: string) => ({ ...measure(t), width: 0 });
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, '\u200e\u200e', 0, [0, 0]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', '\u200e\u200e', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('plays a single character as without Dx: its advance places no other glyph', () => {
+    for (const [options, advances] of [[0, [2]], [0x2000, [8, 5]]] as const) {
+      const m = makeRecordingCtx();
+      const report = vi.fn();
+      playEmf(symbolTextFile('Arial', 0, 'W', options, [...advances]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(drawOps(m)).toEqual([['fillText', 'W', 20, 30]]);
+      expect(report).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not read a Dx array that overlaps the string, drawing the text at natural layout', () => {
+    const file = symbolTextFile('Arial', 0, 'AB', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 48, true), true); // offDx = offString
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('plays a glyph-index string back whole as stored and unfitted, as before Dx was read', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 178, '\u0628\u0628(', 0x10 | 0x80, [5, 6, 7]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', '\u0628\u0628(', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('does not read the Dx of a glyph-index string, so a malformed one is not reported', () => {
+    const file = symbolTextFile('Arial', 0, 'AB', 0x10, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 48, true), true); // offDx = offString
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('reports symbol text with advances even when its font is too small to draw', () => {
+    const file = symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTCREATEFONTINDIRECTW) pos += view.getUint32(pos + 4, true);
+    view.setInt32(pos + 12, 0, true); // lfHeight 0
+    const report = vi.fn();
+    playEmf(file, makeRecordingCtx().ctx, 100, 100, { onUnsupported: report });
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
+  it('still reports symbol text whose advances are not honoured, as before Dx was fitted', () => {
+    const file = symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 4, true), true); // offDx at the record end
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
+  it('falls back to the natural draw, keeping the symbol report, when measuring or scaling fails', () => {
+    for (const broken of ['measureText', 'scale'] as const) {
+      const m = makeRecordingCtx(() => false);
+      const original = (m.ctx as unknown as Record<string, (...args: unknown[]) => unknown>)[broken]!.bind(m.ctx);
+      // Only the fit's own call fails: the symbol coverage probe still measures.
+      (m.ctx as unknown as Record<string, unknown>)[broken] = (...args: unknown[]) => {
+        if (broken === 'scale' || args[0] === 'αα') throw new Error('broken');
+        return original(...args);
+      };
+      const report = vi.fn();
+      playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αα', 20, 30]]);
+      expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
+    }
+  });
+
+  it('leaves symbol text it cannot resolve unfitted', () => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('SymbolMT', 2, '\uf0ae\uf0ae', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)', 'EMR_EXTTEXTOUTW (symbol character advances)']);
+  });
+
+  it('leaves an ETO_CLIPPED record unfitted and unclipped', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0x4, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AA', 20, 30]]);
+    expect(m.calls.some((c) => c.op === 'clip')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('does not read a Dx array that runs past the record, drawing the text at natural layout', () => {
+    const file = symbolTextFile('Arial', 0, 'AB', 0, [10, 10]);
+    const view = new DataView(file.buffer);
+    let pos = view.getUint32(4, true);
+    while (view.getUint32(pos, true) !== EMR.EXTTEXTOUTW) pos += view.getUint32(pos + 4, true);
+    view.setUint32(pos + 72, view.getUint32(pos + 4, true) - 4, true); // offDx: one entry left in the record
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(file, m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('leaves a record at natural layout when its Dx asks for a stretch past the fit limit', () => {
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'IJ', 0, [2147483637, 10]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'IJ', 20, 30]]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('does not fit GM_ADVANCED text whose world transform flips it upside down', () => {
+    const flip = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(1).f32(0).f32(0).f32(-1).f32(0).f32(100).u32(4));
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Arial', 0, 'AA', 0, [18, 6], 0, 400, { graphicsMode: 2, prefix: [flip] }), m.ctx, 100, 100);
+    expect(m.calls.some((c) => c.op === 'scale' || c.op === 'clip')).toBe(false);
+  });
+
+  it('does not fit GM_ADVANCED text whose world transform mirrors the baseline', () => {
+    const mirror = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(-1).f32(0).f32(0).f32(1).f32(40).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [20, 20], 0, 400, { graphicsMode: 2, prefix: [mirror] }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('maps the Dx sum with the linear part of the transform, so a large translation cannot cancel it', () => {
+    const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(2 ** -27).f32(0).f32(0).f32(1).f32(2 ** 30).f32(0).u32(4));
+    const m = makeRecordingCtx();
+    const report = vi.fn();
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [2 ** 30, 0], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).not.toHaveBeenCalled();
+    const scale = m.calls.find((c) => c.op === 'scale');
+    expect(scale?.args[0]).toBeCloseTo((8 + 6) / 12);
   });
 
   it('does not decode Symbol text from following records when offString crosses the record boundary', () => {
@@ -1577,6 +1999,12 @@ describe('renderEmfToBitmap', () => {
             stroke() {},
             fill() {},
             fillText() {},
+            measureText(text: string) {
+              return {
+                width: text.length * 6, actualBoundingBoxAscent: 6,
+                actualBoundingBoxDescent: 0, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0,
+              };
+            },
           };
         }
       },

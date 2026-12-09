@@ -11,6 +11,7 @@ import { sourceKey } from './source-key.js';
 import type { ClusterBox } from './visual-cluster-geometry.js';
 import { lineFrameTransform } from './line-frame.js';
 import { resourcePlacementOutline } from './resource-outline.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import type {
   DocumentLayout,
   DrawingLayout,
@@ -456,7 +457,11 @@ function visitDrawing(
     }));
   }
   for (const textBox of textBoxes) {
-    visitTextBox(textBox, ownedProjection, context, promoted ? drawingProjection.clips : storyAnchorClips);
+    // Story anchors bypass the host paragraph clip and keep the entry's
+    // story anchor clip, applied before the drawing's own transforms as
+    // paint applies it (paint/canvas-text.ts paintDrawingWithOwnedTextBoxes).
+    visitTextBox(textBox, ownedProjection, context, promoted
+      ? withClip(drawingProjection, promoted.storyAnchorClip).clips : storyAnchorClips);
   }
 }
 
@@ -833,12 +838,8 @@ function visitTable(
         : cellProjection;
       for (const block of cell.blocks) {
         const child = block.layout;
-        visitNode(child, placedChildProjection(child, {
-          xPt: cell.contentBounds.xPt
-            + (child.kind === 'table' ? child.flowBounds.xPt : 0),
-          yPt: cell.flowBounds.yPt + block.offsetPt
-            + (child.kind === 'table' ? child.flowBounds.yPt : 0),
-        }, child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
+        visitNode(child, placedChildProjection(child, tableCellBlockPlacement(cell, block),
+          child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
       }
     }
   }
@@ -1046,6 +1047,28 @@ export type SplitRunIndex = ReadonlyMap<string, ReadonlyMap<number, Readonly<{
   continued: readonly number[];
   continues: readonly number[];
 }>>>;
+
+/** The first page holding laid-out runs of each wanted paragraph source key
+ * (the page a paragraph crossing a page break begins on). Stops as soon as
+ * every key is placed; a key with no laid-out run (outside the published
+ * prefix) is absent. */
+export function firstPagesOfSources(
+  layout: DocumentLayout,
+  wanted: ReadonlySet<string>,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  for (let pageIndex = 0; pageIndex < layout.pages.length && result.size < wanted.size; pageIndex += 1) {
+    const { sourceRuns } = pageGeometryIndex(layout, pageIndex, {
+      collectTextRuns: false,
+      collectTextRunSources: true,
+      collectDrawings: false,
+    });
+    for (const key of sourceRuns.keys()) {
+      if (wanted.has(key) && !result.has(key)) result.set(key, pageIndex);
+    }
+  }
+  return result;
+}
 
 /** Build every index needed by comment/revision projection in one canonical
  * geometry traversal. Progressive publications call this only when review data

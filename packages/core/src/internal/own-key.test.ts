@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classifyCjkFont } from '../fonts/scripts';
 import { buildPresetGeometryPath, hasPreset } from '../shape/preset-geometry/geometry';
 import { hasTextWarp } from '../shape/text-warp';
 import { resolveRegionMapFeature } from '../chart/region-map-renderer';
@@ -20,7 +19,6 @@ describe('lookup tables keyed by document strings', () => {
     const sink = new Proxy({}, { get: () => () => {} });
     for (const name of PROTO_NAMES) {
       expect(officeFaceWebAlias(name)).toBeUndefined();
-      expect(classifyCjkFont(name)).toBeNull();
       expect(hasPreset(name)).toBe(false);
       expect(buildPresetGeometryPath(sink as never, name, 0, 0, 10, 10)).toBe(false);
       expect(hasTextWarp(name)).toBe(false);

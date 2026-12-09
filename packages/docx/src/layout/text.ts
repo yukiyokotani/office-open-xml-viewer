@@ -4,7 +4,8 @@ import { wordArabicTextKerned } from './line-compatibility.js';
 import { canvasLanguageTag } from './language-tag.js';
 import type { LayoutDiagnostic } from './types.js';
 import {
-  classifyFontGeneric,
+  cssGenericFamily,
+  genericClassFromFontData,
   fontSubstituteScriptCoversText,
   fontSubstituteScriptScope,
   graphemeClusterOffsets,
@@ -24,7 +25,7 @@ import type {
 import {
   canvasFontRouteWithLanguage, verticalBracketFormSubstitute, verticalFormSubstitute, type CanvasFontRoute,
 } from '@silurus/ooxml-core';
-export type { ResolvedFontMetric, ResolvedLocalFontMetric } from '@silurus/ooxml-core';
+export type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import { stableFingerprint } from './fingerprint.js';
 import type {
   DocParagraph,
@@ -39,7 +40,7 @@ import type {
   SourceRef,
   VmlTextPathAcquisitionInput,
 } from './types.js';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
@@ -849,31 +850,16 @@ export interface GlyphInkBounds {
   readonly descentPt: number;
 }
 
-/** Two Canvas routes rasterizing the same text in the same tuple. */
-export interface GlyphRasterComparisonRequest {
-  readonly baseDirection?: NativeBaseDirection;
-  readonly text: string;
-  readonly weight: number;
-  readonly style: FontStyle;
-  readonly route: CanvasFontRoute;
-  /** Single private family of one loaded exact face; the comparison route. */
-  readonly faceFamily: string;
-}
-
 export interface GlyphMeasurer {
   readonly fingerprint: string;
   measure(request: Readonly<GlyphMeasureRequest>): GlyphMeasurement;
   /** Semantic opt-in BEFORE any directed call. A mismatched/missing receipt
    * is a contract error, never a retry through a stateful ordinary provider. */
   measureDirected?(request: Readonly<GlyphMeasureRequest & { baseDirection: NativeBaseDirection }>): GlyphMeasurement;
-  /** Every installed raster/ownership callback honors its request base. */
-  readonly supportsDirectedAuxiliaries?: true;
-  /** True only when both routes paint pixel-identical non-empty glyph
-   * rasters for the request. Absent or unable to rasterize → no proof. */
-  sameGlyphRaster?(request: Readonly<GlyphRasterComparisonRequest>): boolean;
-  /** True only when every grapheme of `text` shapes with zero advance
-   * through the size-adjust:0% family, i.e. that exact source owns it. */
-  ownsGlyphs?(request: Readonly<GlyphOwnershipRequest>): boolean;
+  /** The measured average character width (core weightedAverageCharWidth,
+   * the OS/2 xAvgCharWidth definition) of the face that paints `fontRoute`
+   * in the tuple, as a fraction of the em. Absent or unmeasurable: none. */
+  averageCharWidthRatio?(request: Readonly<AverageCharWidthRequest>): number | undefined;
   /** True only when NAMED families of the route (before any generic) draw
    * every grapheme of `text` (core createNamedFamilyOracle). Absent or unable
    * to judge → false. */
@@ -888,16 +874,11 @@ export interface NamedFamilyDrawRequest {
   readonly style: FontStyle;
 }
 
-/** Glyph ownership through one source's size-adjust:0% registration. */
-export interface GlyphOwnershipRequest {
-  readonly baseDirection?: NativeBaseDirection;
-  readonly text: string;
+/** One Canvas route in one weight/style tuple. */
+export interface AverageCharWidthRequest {
+  readonly fontRoute: CanvasFontRoute;
   readonly weight: number;
   readonly style: FontStyle;
-  readonly coverageProbeFamily: string;
-  /** Language of the route the certified text is measured and painted
-   * through ({@link CanvasFontRoute.lang}); the probe family is no route. */
-  readonly lang?: string;
 }
 
 export interface TextShapeSpan extends GlyphMeasurement {
@@ -1033,12 +1014,9 @@ export interface TextLayoutService {
   /** Per-source script-substitute proof, when configured. A mixed scope stays
    * a semantic face-selection boundary; plain runs return no scope key. */
   sourceScopeKey?(request: Readonly<TextShapeRequest>): string | undefined;
-  /** Cached {@link GlyphMeasurer.sameGlyphRaster} proof. */
-  sameGlyphRaster?(request: Readonly<GlyphRasterComparisonRequest>): boolean;
-  /** {@link FontResolver.exactLocalFaces} of this service's resolver. */
-  exactLocalFaces?(requestedFamily: string): readonly Readonly<{ resolvedFamily: string; weight: number; style: FontStyle; coverageProbeFamily?: string }>[];
-  /** {@link GlyphMeasurer.ownsGlyphs} of this service's measurer. */
-  ownsGlyphs?(request: Readonly<GlyphOwnershipRequest>): boolean;
+  /** Cached {@link GlyphMeasurer.averageCharWidthRatio} of the face a
+   * resolution paints with (its route and tuple). */
+  averageCharWidthRatio?(font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined;
   /** {@link GlyphMeasurer.namedFamiliesDraw} of this service's measurer:
    * generated text that joins an acquired piece (a justification kashida)
    * must pass it before it may shape through that piece's route language. */
@@ -1119,22 +1097,23 @@ export interface TextLayoutServiceInput {
   readonly libreOfficeNoExternalLeading?: boolean;
 }
 
-/** Generic tail for an authored DOCX face. fontTable family/pitch metadata is
- * authoritative; absent or `auto` entries use the shared, bounded face-name
- * classifier that also drives the native fallback list. */
+/** Generic tail for an authored DOCX face from its fontTable family/pitch
+ * records (§17.8.3.10/§17.8.3.13/§17.8.3.14, core genericClassFromFontData). A face
+ * the table does not classify takes sans-serif whatever its name. */
 export function classifyDocxFontGeneric(
   family: string | null | undefined,
   fontFamilyClasses: Readonly<Record<string, string>> = {},
   fontFamilyPitches: Readonly<Record<string, string>> = {},
+  fontFamilyPanoses: Readonly<Record<string, string>> = {},
 ): 'serif' | 'sans-serif' | 'monospace' {
   if (!family) return 'sans-serif';
   // fontTable maps are keyed by document face names: read own entries only.
-  const tableClass = ownValue(fontFamilyClasses, family);
-  if (tableClass === 'roman') return 'serif';
-  if (tableClass === 'swiss') return 'sans-serif';
-  if (tableClass === 'modern' && ownValue(fontFamilyPitches, family) === 'fixed') return 'monospace';
-  const inferred = classifyFontGeneric(family);
-  return inferred === 'mono' ? 'monospace' : inferred === 'serif' ? 'serif' : 'sans-serif';
+  // §17.8.3.10/14 family and pitch first; §17.8.3.13 PANOSE fills the gap.
+  return cssGenericFamily(genericClassFromFontData({
+    familyClass: ownValue(fontFamilyClasses, family),
+    pitch: ownValue(fontFamilyPitches, family),
+    panose: ownValue(fontFamilyPanoses, family),
+  }));
 }
 
 /** Consumer choice at the §17.3.2.26 boundary where no font slot resolves.
@@ -1218,10 +1197,19 @@ export function snapshotFontMetrics(
         && (!Number.isFinite(metric.weight) || metric.weight < 1 || metric.weight > 1000)) {
         throw new RangeError(`Font metric ${key} weight must be finite and between 1 and 1000`);
       }
+      const other = metric.otherClassLine;
+      const otherClassLine = other && typeof other.farEastCodePage === 'boolean'
+        && [other.lineHeightRatio, other.designAscentRatio, other.designDescentRatio]
+          .every((value) => Number.isFinite(value) && value >= 0)
+        ? Object.freeze({
+          farEastCodePage: other.farEastCodePage,
+          lineHeightRatio: other.lineHeightRatio,
+          designAscentRatio: other.designAscentRatio,
+          designDescentRatio: other.designDescentRatio,
+        }) : undefined;
       const copy: ResolvedFontMetric = {
         family: metric.family,
         ...(metric.requiresGlyphCoverage === undefined ? {} : { requiresGlyphCoverage: metric.requiresGlyphCoverage }),
-        ...(metric.glyphCoverageProbeFamily === undefined ? {} : { glyphCoverageProbeFamily: metric.glyphCoverageProbeFamily }),
         ...(metric.nativeRoutePrimaryFamily === undefined ? {} : { nativeRoutePrimaryFamily: metric.nativeRoutePrimaryFamily }),
         ...(metric.farEastCodePage === undefined ? {} : { farEastCodePage: metric.farEastCodePage }),
         ...(metric.lineHeightRatio === undefined ? {} : { lineHeightRatio: metric.lineHeightRatio }),
@@ -1245,6 +1233,8 @@ export function snapshotFontMetrics(
         ...(metric.eastAsianLineHeightRatio === undefined
           ? {}
           : { eastAsianLineHeightRatio: metric.eastAsianLineHeightRatio }),
+        // The other class's line, kept only whole and valid.
+        ...(otherClassLine ? { otherClassLine } : {}),
         ...(metric.fontBoxRatio === undefined ? {} : { fontBoxRatio: metric.fontBoxRatio }),
         ...(metric.averageCharWidthRatio === undefined
           ? {}
@@ -1281,9 +1271,43 @@ const SCOPE_NEUTRAL_SCALAR = /^[\s\p{Cf}\p{M}]$/u;
 const SCOPE_CACHE_LIMIT = 64;
 const SCOPE_CONFIGURATIONS_PER_RUN = 8;
 const SCOPE_SLOTS = ['ascii', 'highAnsi', 'eastAsia', 'complexScript'] as const;
-/** Tagged piece texts whose Han presence a text service retains (see
- * pieceHasHan). */
+/** Tagged piece texts whose face facts a text service retains (see
+ * pieceFaceFacts). */
 const PIECE_HAN_FACTS_LIMIT = 64;
+
+/**
+ * The script fallbacks a route moves ahead of its generic family (core
+ * fallbackFamilyList). The CJK faces follow the §17.3.2.26 font slot of
+ * the text a route paints, the script segment DOCX already routes by: East
+ * Asian text (Han, Kana, Hangul and their punctuation) reaches the library
+ * CJK faces before a browser's generic family can paint it with a host face,
+ * while Latin text (ascii, hAnsi) of the same run keeps them after the
+ * generic, so a host's CJK face never draws or sizes it (docx-034). A slot is
+ * a fact of each scalar, so every fragment, wrapped line and native unit of a
+ * text selects the same route for the same scalars.
+ * The faces of the other scripts (Arabic, Hebrew, Thai, Devanagari) follow
+ * the scripts of the whole text sequence (complexScripts in shape): §17.3.2.26
+ * routes Arabic and Hebrew text to the ascii slot unless the run is complex
+ * script, so the slot cannot separate them from Latin text, and every
+ * fragment of the sequence must share the route its native units take.
+ */
+const slotFallbackScripts = (
+  slot: FontScriptSlot,
+  complexScripts: readonly FallbackScript[],
+): readonly FallbackScript[] =>
+  slot === 'eastAsia' ? EAST_ASIAN_FALLBACK_SCRIPTS : complexScripts;
+const EAST_ASIAN_FALLBACK_SCRIPTS: readonly FallbackScript[] = Object.freeze(['cjk']);
+/** The complex script fallbacks of a text: its scripts other than CJK. */
+const complexFallbackScriptsOf = (text: string): readonly FallbackScript[] =>
+  fallbackScriptsOf(text).filter((script) => script !== 'cjk');
+
+/** What a face resolution reads from the text it paints: its Han presence
+ * (the CJK fallback and the language-selected regional list) and its complex
+ * scripts (the library faces a complex script route promotes). */
+type FaceFacts = Readonly<{ han: boolean; complexScripts: readonly FallbackScript[] }>;
+const faceFactsOf = (text: string): FaceFacts =>
+  ({ han: containsHanScript(text), complexScripts: complexFallbackScriptsOf(text) });
+
 
 /** Two resolutions select the same registered face: the same resource,
  * weight, style and source. Native and generic routes name no resource, so
@@ -1531,9 +1555,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     throw new TypeError('Native glyph contour acquisition requires an authority fingerprint');
   }
   const directedCapable = typeof input.measurer.measureDirected === 'function'
-    && (!input.glyphContours || input.glyphContoursSupportDirection === true)
-    && (!(input.measurer.sameGlyphRaster || input.measurer.ownsGlyphs)
-      || input.measurer.supportsDirectedAuxiliaries === true);
+    && (!input.glyphContours || input.glyphContoursSupportDirection === true);
   // The slot shape selects for one scalar (scriptSlot with this service's
   // East Asian charset table), shared by symbolText and scalarFamily.
   const scalarSlot = (request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string) =>
@@ -1560,9 +1582,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true } : {}),
   });
   /**
-   * Han presence of a tagged piece's whole text (TextShapeRequest.faceText),
-   * the only fact of that text a fragment's face resolution reads: Han
-   * admits the CJK fallback and the language-selected regional list. A
+   * Face facts of a tagged piece's whole text (TextShapeRequest.faceText),
+   * the only facts of that text a fragment's face resolution reads: Han
+   * admits the CJK fallback and the language-selected regional list, and its
+   * fallback scripts order the route's script fallbacks. A
    * scoped visual substitute's coverage is never read from it, because the
    * shaper carries the shared per-cluster scope (`substituteScope`) for every
    * slot that has one. All fragments of a piece share the fact, so the piece
@@ -1571,21 +1594,31 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
    * and keyed by the text: a lookup hashes a string object once. Requests
    * without faceText (untagged text, independent probes) never consult it.
    */
-  const pieceHanFacts = new Map<string, boolean>();
-  const pieceHasHan = (text: string): boolean => {
+  const pieceHanFacts = new Map<string, FaceFacts>();
+  const pieceFaceFacts = (text: string): FaceFacts => {
     // A pure fact of the text, so a hit is one lookup (no recency update).
-    let hasHan = pieceHanFacts.get(text);
-    if (hasHan !== undefined) return hasHan;
-    hasHan = containsHanScript(text);
+    let facts = pieceHanFacts.get(text);
+    if (facts !== undefined) return facts;
+    facts = faceFactsOf(text);
     if (pieceHanFacts.size >= PIECE_HAN_FACTS_LIMIT) pieceHanFacts.delete(pieceHanFacts.keys().next().value!);
-    pieceHanFacts.set(text, hasHan);
-    return hasHan;
+    pieceHanFacts.set(text, facts);
+    return facts;
   };
   // `knownHan`: the Han presence a caller already holds (a tagged piece's
   // whole text); otherwise that of the request's own text, as before
-  // languages.
-  const resolve = (request: Readonly<TextFontResolveRequest>, knownHan?: boolean): FontResolution => {
+  // languages. The fallback scripts a route promotes are those of the font
+  // slot it paints (slotFallbackScripts); `knownComplexScripts` are those of
+  // the text sequence a request belongs to, otherwise of its own text.
+  const resolve = (
+    request: Readonly<TextFontResolveRequest>,
+    knownHan?: boolean,
+    knownComplexScripts?: readonly FallbackScript[],
+  ): FontResolution => {
     const hasHan = knownHan ?? containsHanScript(request.text ?? '');
+    const fallbackScripts = slotFallbackScripts(
+      request.slot,
+      knownComplexScripts ?? complexFallbackScriptsOf(request.text ?? ''),
+    );
     const authoredFamily = requestedFamily(request, request.slot);
     const genericFamily = authoredFamily
       ? ownValue(genericFamilies, authoredFamily.trim().toLowerCase())
@@ -1611,6 +1644,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     return input.fonts.resolve({
       requestedFamily: authoredFamily,
       ...(substituteScript ? { script: substituteScript } : {}),
+      ...(fallbackScripts.length > 0 ? { fallbackScripts } : {}),
       cjkFallback: hasHan ? input.cjkFallback : undefined,
       language: request.slot === 'eastAsia' && hasHan
         ? request.eastAsiaLanguage
@@ -1746,23 +1780,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
   let scopeScans = 0;
   let scopeUtf16Units = 0;
   // Bounded per document service: authored family names are arbitrary.
-  const rasterProofs = new Map<string, boolean>();
-  const rasterProofLimit = 256;
-  const sameGlyphRaster = input.measurer.sameGlyphRaster
-    ? (request: Readonly<GlyphRasterComparisonRequest>): boolean => {
-        if (request.baseDirection !== undefined && !directedCapable) {
-          throw new TypeError('Directed raster proof is unsupported');
-        }
-        const parts: unknown[] = [request.route.fingerprint, request.faceFamily,
-          request.weight, request.style, request.text];
-        if (request.baseDirection !== undefined) parts.push(request.baseDirection);
-        const key = JSON.stringify(parts);
-        const retained = rasterProofs.get(key);
-        if (retained !== undefined) return retained;
-        const proved = input.measurer.sameGlyphRaster!(request);
-        if (rasterProofs.size >= rasterProofLimit) rasterProofs.clear();
-        rasterProofs.set(key, proved);
-        return proved;
+  const averageWidths = new Map<string, number | undefined>();
+  const averageWidthLimit = 256;
+  const averageCharWidthRatio = input.measurer.averageCharWidthRatio
+    ? (font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined => {
+        const key = JSON.stringify([font.route.fingerprint, font.weight, font.style]);
+        if (averageWidths.has(key)) return averageWidths.get(key);
+        const ratio = input.measurer.averageCharWidthRatio!({
+          fontRoute: font.route, weight: font.weight, style: font.style,
+        });
+        if (averageWidths.size >= averageWidthLimit) averageWidths.clear();
+        averageWidths.set(key, ratio);
+        return ratio;
       }
     : undefined;
   const service: TextLayoutService = Object.freeze({
@@ -1833,17 +1862,10 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       return input.glyphContours!(request);
     } } : {}),
     ...(directedCapable ? { shapeDirected: (request: Readonly<TextShapeRequest & { baseDirection: NativeBaseDirection }>) => service.shape(request) } : {}),
-    ...(sameGlyphRaster ? { sameGlyphRaster } : {}),
-    ...(input.measurer.ownsGlyphs
-      ? { ownsGlyphs: (request: Readonly<GlyphOwnershipRequest>) => {
-        if (request.baseDirection !== undefined && !directedCapable) throw new TypeError('Directed glyph ownership is unsupported');
-        return input.measurer.ownsGlyphs!(request);
-      } } : {}),
+    ...(averageCharWidthRatio ? { averageCharWidthRatio } : {}),
     ...(input.measurer.namedFamiliesDraw
       ? { namedFamiliesDraw: (request: Readonly<NamedFamilyDrawRequest>) => input.measurer.namedFamiliesDraw!(request) }
       : {}),
-    ...(input.fonts.exactLocalFaces
-      ? { exactLocalFaces: (family: string) => input.fonts.exactLocalFaces!(family) } : {}),
     scalarFamily(request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string) {
       return requestedFamily(request, scalarSlot(request, character));
     },
@@ -2171,12 +2193,20 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       shapeParts.push('verticalForms');
     }
     // A fragment resolves its faces for the piece's whole text. The key
-    // names what a resolution reads from that text (its Han presence; see
-    // pieceHasHan), never the text: its content would repeat in the key of
+    // names what a resolution reads from that text (its face facts; see
+    // pieceFaceFacts), never the text: its content would repeat in the key of
     // every fragment, quadratic in the piece's length.
     if (request.faceText !== undefined && request.faceText !== request.text) {
-      shapeParts.push(['faceText', pieceHasHan(request.faceText) ? 'H' : 'h']);
+      shapeParts.push(['faceText', pieceFaceFacts(request.faceText).han ? 'H' : 'h']);
     }
+    // The text of one sequence (a run's context or a tagged piece) shares the
+    // non-CJK scripts of the whole sequence, so its fragments, words and
+    // native units share one route (slotFallbackScripts). A sequence is
+    // scanned once for all its fragments (pieceFaceFacts).
+    const sequenceText = request.substituteContext?.text ?? request.faceText;
+    const complexScripts = sequenceText !== undefined && sequenceText !== request.text
+      ? pieceFaceFacts(sequenceText).complexScripts : complexFallbackScriptsOf(request.text);
+    if (complexScripts.length > 0) shapeParts.push(['complexScripts', complexScripts.join(',')]);
     const shapeKey = JSON.stringify(shapeParts);
     const retainedShape = cached(shapeCache, shapeKey);
     if (retainedShape) return retainedShape;
@@ -2229,9 +2259,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // text an untagged run resolves as one group, so a w:val or w:bidi seam
     // never changes a face (its Han fact, for instance). Only then do the
     // ranges' Canvas languages apply.
-    // The Han fact is the only fact of that text a resolution reads (see
-    // pieceHasHan); it is taken once per contiguous text. Other text (all
-    // text of a document without languages) allocates no table.
+    // The Han fact is the only fact of that text a resolution reads besides
+    // its slot and complex scripts; it is taken once per contiguous text. Other text
+    // (all text of a document without languages) allocates no table.
     const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined ? [] : undefined;
     if (crossing && faceHanOf) {
       faceHanTables += 1;
@@ -2266,13 +2296,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       };
       return {
         ...group,
-        // A tagged piece's fragments share its whole-text Han fact; any other
-        // request resolves its own text directly.
+        // A tagged piece's fragments share its whole-text face facts; any
+        // other request resolves its own text directly.
         font: request.faceText !== undefined
-          ? resolve(resolveRequest, pieceHasHan(request.faceText))
+          ? resolve(resolveRequest, pieceFaceFacts(request.faceText).han, complexScripts)
           : faceHanOf?.[index] !== undefined
-            ? resolve(resolveRequest, faceHanOf[index]!)
-            : resolve(resolveRequest),
+            ? resolve(resolveRequest, faceHanOf[index]!, complexScripts)
+            : resolve(resolveRequest, undefined, complexScripts),
       };
     });
     // Whether any §17.3.2.20 language can reach this text. Text without one

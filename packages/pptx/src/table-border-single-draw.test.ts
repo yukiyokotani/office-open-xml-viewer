@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Stroke } from '@silurus/ooxml-core';
 import { orderTableMerges, prepareSlideMath, probeCallLayoutsForTest, renderTable, renderTableWithLayoutMemo, renderTextBody, type TableLayoutMemo } from './renderer.js';
 import { presentFacesContext } from './test-support/present-faces.js';
+import { hostFontBox } from './test-support/host-font-boxes.js';
 import type { TableCell, TableElement, TableRow, TextBody } from './types';
 
 // DrawingML `<a:tbl>` — end-to-end render: an interior gridline SHARED by two
@@ -60,7 +61,9 @@ function makeRecordingCtx(onMeasure?: () => void, fontBox: { ascent: number; des
       const sizePx = Number(/(\d+(?:\.\d+)?)px/.exec(String(this.font))?.[1] ?? 10);
       // A kerned "AV" pair is a quarter of the size narrower.
       const kerned = text.split('AV').length - 1;
-      return { width: (text.length * 0.5 - kerned * 0.25) * sizePx, fontBoundingBoxAscent: fontBox.ascent, fontBoundingBoxDescent: fontBox.descent, actualBoundingBoxAscent: fontBox.inkFor?.(text) ?? fontBox.inkAscent ?? 8, actualBoundingBoxDescent: fontBox.inkDescent ?? 2 } as TextMetrics;
+      // A face of the test host reports its own font box (host-font-boxes.ts);
+      // any other font reports the configured box.
+      return { width: (text.length * 0.5 - kerned * 0.25) * sizePx, fontBoundingBoxAscent: fontBox.ascent, fontBoundingBoxDescent: fontBox.descent, actualBoundingBoxAscent: fontBox.inkFor?.(text) ?? fontBox.inkAscent ?? 8, actualBoundingBoxDescent: fontBox.inkDescent ?? 2, ...hostFontBox(String(this.font)) } as TextMetrics;
     },
     fillText(text: string, x: number, y: number) { texts.push({ text, x, y, font: String(this.font) }); }, strokeText() {},
     font: '10px sans-serif',
@@ -1287,10 +1290,17 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     for (const face of ['Cambria Math', 'Arial']) {
       const caseB = (autoFit: string) => body([run('Hg', face)], null, autoFit);
       const b = paint(caseB('none'), ordinary);
-      // spAutoFit and a tall design box change neither the row nor the baseline.
-      expect(paint(caseB('sp'), tall), face).toEqual(b);
-      expect(paint(caseB('none'), tall), face).toEqual(b);
+      // spAutoFit changes neither the row nor the baseline.
+      expect(paint(caseB('sp'), ordinary), face).toEqual(b);
       expect(b.rows, face).toEqual([24, 24, 24]);
+      // A taller box of the painting face keeps the 1.2 × size row. Arial
+      // reports its own host box, so the configured box leaves it alone;
+      // Cambria Math has no host box here and reports the configured one,
+      // whose ascent share places its baseline (each render measures it).
+      const tallB = paint(caseB('sp'), tall);
+      expect(tallB.rows, face).toEqual(b.rows);
+      if (face === 'Arial') expect(tallB, face).toEqual(b);
+      else expect(tallB.baselines[0]!, face).toBeCloseTo(24 * 40 / 55, 1);
     }
   });
 

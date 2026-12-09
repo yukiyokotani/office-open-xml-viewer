@@ -22,7 +22,7 @@ import type {
   NoteLayout,
   TableLayout,
 } from './types.js';
-import type { UprightBlockRegistration } from './upright-block-index.js';
+import type { UprightBlockExclusionEntry, UprightBlockRegistration } from './upright-block-index.js';
 
 /** A note can occur in multiple column bands of one physical page. */
 export function noteBandKey(bandId: string, noteId: string): string {
@@ -120,6 +120,15 @@ export interface BodyTableAcquisitionInput {
   readonly freshPageBlockExtentPt: number;
   /** Whether flow content already occupies the current page. */
   readonly pageHasContent?: boolean;
+  /** The current page's reserved body interval has zero extent: a header or
+   * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
+  readonly emptyBodyInterval?: true;
+  /** The fragment starts a page, in its first column, whose reserved body
+   * interval is positive but narrower than the margins give, because a
+   * header or footer story extends past its margin
+   * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). `clipped`: the fragment keeps
+   * the ordinary page-end clip there (its footnotes lie below the band). */
+  readonly storyNarrowedPageStart?: 'whole-row' | 'clipped';
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
@@ -193,6 +202,12 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
+  /** The fragment is a whole row placed past a story-narrowed band: the
+   * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  readonly endsPhysicalPage?: true;
+  /** Clipped at the band end because a row's authored exact or atLeast track
+   * exceeds every band (table-pagination.ts TableFragmentResult). */
+  readonly clipsAuthoredTrack?: true;
   readonly nextCursor?: BodyTableContinuationCursor | null;
   readonly flowRegistryDelta?: BodyFlowRegistryDeltaPt;
   /** Host-flow extent below the cursor occupied by a zero-advance owner,
@@ -272,6 +287,16 @@ export interface StoryLayoutAcquisitionInput {
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
    */
   readonly pagePlacedFrameWrap?: false;
+  /**
+   * `word-vertical-section-upright-block-table`: the text exclusions of the
+   * destination page's upright block tables, in this story's coordinates
+   * (the page's through the inverse of `bandTranslationPt`). Each paragraph
+   * of the story wraps around those its lines can meet, as a body paragraph
+   * does (production-body-layout.ts addUprightBlockExclusionFloats). Only
+   * document-end notes, laid out where they are painted, carry them
+   * (NoteLayoutAcquisitionInput.wrapsUprightBlocks).
+   */
+  readonly uprightExclusions?: readonly UprightBlockExclusionEntry[];
 }
 
 export interface NoteLayoutAcquisitionInput {
@@ -299,6 +324,14 @@ export interface NoteLayoutAcquisitionInput {
    * (table-owner-runs.ts tableRowsElectCarriers).
    */
   readonly bandTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  /**
+   * `word-vertical-section-upright-block-table`: the notes continue the
+   * flow of the current page, and their separator and lines wrap around
+   * the page's upright block tables as body text does. Requires
+   * `bandTranslationPt` (the notes' final page position); document-end
+   * endnotes only.
+   */
+  readonly wrapsUprightBlocks?: true;
   /**
    * Footnotes: the page-final flow top a previous pass composed for a note
    * whose story is band dependent, keyed by noteBandKey (header-footer-reserve.ts
@@ -477,6 +510,20 @@ export interface BodyLayoutSession {
    * there is none). They add no flow advance, so the flow position alone
    * does not say how far the page's content reaches. */
   uprightOccupiedBlockEndPt?(): number;
+  /** The far block edge of the current page's upright text exclusions
+   * (UprightBlockPageIndex.exclusionBlockEndPt): past it no text meets them. */
+  uprightExclusionBlockEndPt?(): number;
+  /** `word-vertical-section-upright-footnote-band`: the current page's
+   * upright text exclusions whose far block edge lies past `blockFromPt` and
+   * whose inline extent touches [`inlineStartPt`, `inlineEndPt`]
+   * (uprightBlockExclusionsAhead), as section-logical rectangles. */
+  uprightExclusionsAhead?(blockFromPt: number, inlineStartPt: number, inlineEndPt: number): readonly LayoutRect[];
+  /** `word-vertical-section-upright-block-table`: whether endnote `id` is
+   * text that wraps around the page's upright blocks
+   * (NoteLayoutAcquisitionInput.wrapsUprightBlocks): plain text with text
+   * separators, in a document that anchors no drawing, frame or floating
+   * table in any story. */
+  endnoteFlowsAroundUprightBlocks?(id: string): boolean;
 }
 
 /** Document-private acquisition adapter. Page construction and transition

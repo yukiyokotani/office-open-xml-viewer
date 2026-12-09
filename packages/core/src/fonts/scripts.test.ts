@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
-  classifyCjkFont,
-  classifyFontGeneric,
+  fallbackScriptsOf,
+  fallbackFamilyList,
   isComplexScriptCodePoint,
   cjkFallbackChain,
+  cjkPaintFaceNames,
   NON_CJK_SANS_FALLBACKS,
   NON_CJK_SERIF_FALLBACKS,
   ScriptPreloadAccumulator,
@@ -25,150 +26,6 @@ function assertResolvable(names: string[]): void {
     expect(LIBRARY_FALLBACK_FAMILIES.has(n), `${n} is not a library fallback family`).toBe(true);
   }
 }
-
-describe('classifyCjkFont — Office font name → CJK language', () => {
-  it('classifies native Noto CJK names across case and surrounding whitespace', () => {
-    expect(classifyCjkFont(' Noto Sans CJK SC ')).toBe('sc');
-    expect(classifyCjkFont('nOtO SeRiF CjK Tc')).toBe('tc');
-    expect(classifyCjkFont('Noto Sans CJK JP')).toBe('jp');
-    expect(classifyCjkFont('Noto Serif CJK KR')).toBe('kr');
-    expect(classifyCjkFont(' Noto Sans CJK HK ')).toBe('hk');
-    expect(classifyCjkFont('Noto Serif CJK HK')).toBe('hk');
-  });
-
-  it('classifies Korean faces (Malgun Gothic, Batang, Gulim, Dotum, 돋움)', () => {
-    expect(classifyCjkFont('Malgun Gothic')).toBe('kr');
-    expect(classifyCjkFont('Batang')).toBe('kr');
-    expect(classifyCjkFont('Gulim')).toBe('kr');
-    expect(classifyCjkFont('Dotum')).toBe('kr');
-    expect(classifyCjkFont('돋움')).toBe('kr');
-    expect(classifyCjkFont('맑은 고딕')).toBe('kr');
-  });
-
-  it('classifies Simplified Chinese faces (SimSun, 宋体, Microsoft YaHei, DengXian, FangSong, KaiTi)', () => {
-    expect(classifyCjkFont('SimSun')).toBe('sc');
-    expect(classifyCjkFont('宋体')).toBe('sc');
-    expect(classifyCjkFont('Microsoft YaHei')).toBe('sc');
-    expect(classifyCjkFont('微软雅黑')).toBe('sc');
-    expect(classifyCjkFont('DengXian')).toBe('sc');
-    expect(classifyCjkFont('等线')).toBe('sc');
-    expect(classifyCjkFont('FangSong')).toBe('sc');
-    expect(classifyCjkFont('KaiTi')).toBe('sc');
-    expect(classifyCjkFont('SimHei')).toBe('sc');
-  });
-
-  it('classifies Traditional Chinese faces (PMingLiU, 新細明體, Microsoft JhengHei, MingLiU, DFKai-SB)', () => {
-    expect(classifyCjkFont('PMingLiU')).toBe('tc');
-    expect(classifyCjkFont('新細明體')).toBe('tc');
-    expect(classifyCjkFont('Microsoft JhengHei')).toBe('tc');
-    expect(classifyCjkFont('微軟正黑體')).toBe('tc');
-    expect(classifyCjkFont('MingLiU')).toBe('tc');
-    expect(classifyCjkFont('DFKai-SB')).toBe('tc');
-    expect(classifyCjkFont('標楷體')).toBe('tc');
-  });
-
-  it('classifies Japanese faces (Yu Gothic, Meiryo, MS Mincho, Hiragino) as jp', () => {
-    expect(classifyCjkFont('Yu Gothic')).toBe('jp');
-    expect(classifyCjkFont('游ゴシック')).toBe('jp');
-    expect(classifyCjkFont('Meiryo')).toBe('jp');
-    expect(classifyCjkFont('MS Mincho')).toBe('jp');
-    expect(classifyCjkFont('ＭＳ 明朝')).toBe('jp');
-    expect(classifyCjkFont('Hiragino Sans')).toBe('jp');
-    expect(classifyCjkFont('ヒラギノ角ゴ')).toBe('jp');
-  });
-
-  it('returns null for non-CJK faces', () => {
-    expect(classifyCjkFont('Arial')).toBeNull();
-    expect(classifyCjkFont('Times New Roman')).toBeNull();
-    expect(classifyCjkFont('Sakkal Majalla')).toBeNull();
-    expect(classifyCjkFont('')).toBeNull();
-  });
-
-  it('is case-insensitive for Latin transliterations', () => {
-    expect(classifyCjkFont('simsun')).toBe('sc');
-    expect(classifyCjkFont('MALGUN GOTHIC')).toBe('kr');
-  });
-});
-
-describe('classifyFontGeneric — font name → CSS generic class', () => {
-  it('classifies Latin serif faces as serif', () => {
-    expect(classifyFontGeneric('Century')).toBe('serif');
-    expect(classifyFontGeneric('Garamond')).toBe('serif');
-    expect(classifyFontGeneric('Times New Roman')).toBe('serif');
-    expect(classifyFontGeneric('Cambria')).toBe('serif');
-    expect(classifyFontGeneric('Georgia')).toBe('serif');
-    expect(classifyFontGeneric('Palatino')).toBe('serif');
-    expect(classifyFontGeneric('Didot')).toBe('serif');
-    expect(classifyFontGeneric('Bodoni')).toBe('serif');
-    expect(classifyFontGeneric('Playfair Display')).toBe('serif');
-    expect(classifyFontGeneric('Source Serif Pro')).toBe('serif');
-    expect(classifyFontGeneric('Noto Serif')).toBe('serif');
-  });
-
-  it('classifies Antiqua serif faces (Book Antiqua / Palatino clones) as serif', () => {
-    // ECMA-376 documents authored in Central/Eastern Europe and Cyrillic locales
-    // frequently use "*Antiqua" serif families (Book Antiqua — a Palatino clone —
-    // plus locale variants like URW Antiqua, Antiqua). "Antiqua" is the German/
-    // typographic term for a Roman/serif face, so any "*antiqua" name is serif and
-    // must resolve to the serif Noto/Times fallback chain, not sans.
-    expect(classifyFontGeneric('Book Antiqua')).toBe('serif');
-    expect(classifyFontGeneric('Antiqua')).toBe('serif');
-    expect(classifyFontGeneric('URW Antiqua')).toBe('serif');
-    expect(classifyFontGeneric('BookAntiqua')).toBe('serif');
-  });
-
-  it('classifies CJK serif (song/ming/kai/fangsong) faces as serif', () => {
-    expect(classifyFontGeneric('SimSun')).toBe('serif');
-    expect(classifyFontGeneric('PMingLiU')).toBe('serif');
-    expect(classifyFontGeneric('MS Mincho')).toBe('serif');
-    expect(classifyFontGeneric('游明朝')).toBe('serif');
-    expect(classifyFontGeneric('Batang')).toBe('serif');
-    expect(classifyFontGeneric('KaiTi')).toBe('serif');
-    expect(classifyFontGeneric('FangSong')).toBe('serif');
-    expect(classifyFontGeneric('宋体')).toBe('serif');
-  });
-
-  it('classifies sans faces as sans', () => {
-    expect(classifyFontGeneric('Calibri')).toBe('sans');
-    expect(classifyFontGeneric('Arial')).toBe('sans');
-    expect(classifyFontGeneric('Verdana')).toBe('sans');
-    expect(classifyFontGeneric('Yu Gothic')).toBe('sans');
-    expect(classifyFontGeneric('Meiryo')).toBe('sans');
-    expect(classifyFontGeneric('Microsoft YaHei')).toBe('sans');
-    expect(classifyFontGeneric('Malgun Gothic')).toBe('sans');
-    expect(classifyFontGeneric('SimHei')).toBe('sans');
-  });
-
-  it('classifies monospace faces as mono', () => {
-    expect(classifyFontGeneric('Consolas')).toBe('mono');
-    expect(classifyFontGeneric('Courier New')).toBe('mono');
-    expect(classifyFontGeneric('Cascadia Mono')).toBe('mono');
-  });
-
-  it('returns sans for nullish / empty input', () => {
-    expect(classifyFontGeneric(null)).toBe('sans');
-    expect(classifyFontGeneric(undefined)).toBe('sans');
-    expect(classifyFontGeneric('')).toBe('sans');
-  });
-
-  it('regression guard: Century is serif (was misclassified as sans)', () => {
-    expect(classifyFontGeneric('Century')).toBe('serif');
-  });
-
-  it('disambiguates substring collisions: Century Gothic / Source Sans are SANS', () => {
-    // "Century Gothic" is a geometric SANS face that shares the "century" token
-    // with the serif Century family — it must NOT be classified serif.
-    expect(classifyFontGeneric('Century Gothic')).toBe('sans');
-    expect(classifyFontGeneric('CenturyGothic')).toBe('sans');
-    // …but the rest of the Century family stays serif.
-    expect(classifyFontGeneric('Century Schoolbook')).toBe('serif');
-    expect(classifyFontGeneric('New Century Schoolbook')).toBe('serif');
-    // "Source Serif" leads with the explicit "source serif" token, so the sans
-    // sibling does not leak into serif.
-    expect(classifyFontGeneric('Source Sans Pro')).toBe('sans');
-    expect(classifyFontGeneric('Source Serif Pro')).toBe('serif');
-  });
-});
 
 describe('cjkFallbackChain — language-specific Noto CJK ordering', () => {
   it('places the matching Noto CJK first (sans)', () => {
@@ -407,5 +264,58 @@ describe('isComplexScriptCodePoint — §17.3.2.26 cs-axis blocks', () => {
     expect(isComplexScriptCodePoint(cp('あ'))).toBe(false); // Hiragana
     expect(isComplexScriptCodePoint(cp('漢'))).toBe(false); // Han
     expect(isComplexScriptCodePoint(cp('가'))).toBe(false); // Hangul
+  });
+});
+
+describe('cjkPaintFaceNames', () => {
+  it('names the chain heads the paint stack selects for CJK text', () => {
+    expect(cjkPaintFaceNames('sc', 'かな')).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+    expect(cjkPaintFaceNames('hk', '漢')).toEqual(['Noto Sans HK']);
+    expect(cjkPaintFaceNames('kr', 'abc')).toEqual([]);
+    expect(cjkPaintFaceNames(null, '漢')).toEqual([]);
+  });
+});
+
+describe('fallbackFamilyList — order a stack by the text it paints', () => {
+  const stack = {
+    lead: ['Face', 'Noto Serif'],
+    generic: 'serif',
+    after: [
+      { script: 'hebrew' as const, families: ['Noto Serif Hebrew'] },
+      { script: 'cjk' as const, families: ['Noto Serif JP', 'Noto Serif KR'] },
+      { script: 'arabic' as const, families: ['Noto Naskh Arabic', 'Noto Sans Arabic'] },
+    ],
+  };
+  const latin = '"Face", "Noto Serif", serif, "Noto Serif Hebrew", "Noto Serif JP", "Noto Serif KR", "Noto Naskh Arabic", "Noto Sans Arabic"';
+
+  it('reads fallback scripts by Script property, ignoring inherited marks', () => {
+    expect(fallbackScriptsOf('Latin text')).toEqual([]);
+    expect(fallbackScriptsOf('A一')).toEqual(['cjk']);
+    expect(fallbackScriptsOf('あ한')).toEqual(['cjk']);
+    expect(fallbackScriptsOf('مرحبا שלום')).toEqual(['arabic', 'hebrew']);
+    expect(fallbackScriptsOf('ไทย हिन्दी')).toEqual(['thai', 'devanagari']);
+    // U+064E FATHA is Script=Inherited: it belongs to its base.
+    expect(fallbackScriptsOf('e\u064e')).toEqual([]);
+  });
+
+  it('keeps every script fallback after the generic for Latin text', () => {
+    expect(fallbackFamilyList(stack)).toBe(latin);
+  });
+
+  it('moves only the present scripts\' groups ahead of the generic', () => {
+    expect(fallbackFamilyList(stack, ['cjk'])).toBe(
+      '"Face", "Noto Serif", "Noto Serif JP", "Noto Serif KR", serif, "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic"');
+    expect(fallbackFamilyList(stack, ['arabic', 'hebrew'])).toBe(
+      '"Face", "Noto Serif", "Noto Serif Hebrew", "Noto Naskh Arabic", "Noto Sans Arabic", serif, "Noto Serif JP", "Noto Serif KR"');
+  });
+
+  it('moves by the group tag alone: the family names play no part', () => {
+    // Any family, whatever its name, follows its group's tag; an untagged
+    // group never moves.
+    const named = { lead: ['Noto Sans Arabic'], generic: 'sans-serif', after: [
+      { script: null, families: ['Noto Sans Arabic'] },
+      { script: 'arabic' as const, families: ['Any Face'] },
+    ] };
+    expect(fallbackFamilyList(named, ['arabic'])).toBe('"Noto Sans Arabic", "Any Face", sans-serif, "Noto Sans Arabic"');
   });
 });

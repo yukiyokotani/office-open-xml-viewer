@@ -21,6 +21,10 @@ struct HostLayoutRequest<'a> {
     size_pt: f64,
     bold: bool,
     italic: bool,
+    /// SpreadsheetML ST_FontFamily of the face (§18.18.94), when recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    font_family: Option<u8>,
+    charset: u8,
 }
 
 pub(crate) struct DirectWire {
@@ -67,6 +71,8 @@ impl DirectWire {
                     size_pt: font.size_points,
                     bold: font.bold,
                     italic: font.italic,
+                    font_family: font.family,
+                    charset: font.charset,
                 });
             serialize_bounded(
                 &request,
@@ -77,8 +83,12 @@ impl DirectWire {
         self.terminal(result)
     }
 
-    pub(crate) fn configure_host_layout(&mut self, mdw: Option<f64>) -> Result<(), String> {
-        self.with_session(|session| session.configure_host_layout(mdw))
+    pub(crate) fn configure_host_layout(
+        &mut self,
+        mdw: Option<f64>,
+        approximate: bool,
+    ) -> Result<(), String> {
+        self.with_session(|session| session.configure_host_layout(mdw, approximate))
     }
 
     pub(crate) fn workbook_bootstrap(&mut self) -> Result<Vec<u8>, String> {
@@ -487,7 +497,7 @@ mod tests {
     fn native_wire_cursor_chunks_rows_and_acknowledges_terminal() {
         let mut wire = DirectWire::new(super::super::direct::tests::wire_fixture());
         assert_eq!(wire.host_layout_request().unwrap(), b"null");
-        wire.configure_host_layout(None).unwrap();
+        wire.configure_host_layout(None, false).unwrap();
         let bootstrap: serde_json::Value =
             serde_json::from_slice(&wire.workbook_bootstrap().unwrap()).unwrap();
         assert_eq!(bootstrap["workbook"]["sheets"][0]["name"], "S");
@@ -540,21 +550,22 @@ mod tests {
             serde_json::from_slice(&wire.host_layout_request().unwrap()).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"family": "Calibri", "sizePt": 11.0, "bold": false, "italic": false})
+            serde_json::json!({"family": "Calibri", "sizePt": 11.0, "bold": false, "italic": false,
+                "fontFamily": 2, "charset": 0})
         );
-        wire.configure_host_layout(Some(7.0)).unwrap();
+        wire.configure_host_layout(Some(7.0), false).unwrap();
         assert_eq!(wire.host_layout_request().unwrap(), b"null");
         assert!(wire.workbook_bootstrap().is_ok());
-        assert!(wire.configure_host_layout(Some(8.0)).is_err());
+        assert!(wire.configure_host_layout(Some(8.0), false).is_err());
         assert!(wire.assert_healthy().is_err());
     }
 
     #[test]
     fn a_measured_width_without_a_pending_decision_fails_closed() {
         let mut wire = DirectWire::new(super::super::direct::tests::wire_fixture());
-        wire.configure_host_layout(None).unwrap();
-        wire.configure_host_layout(None).unwrap();
-        assert!(wire.configure_host_layout(Some(7.0)).is_err());
+        wire.configure_host_layout(None, false).unwrap();
+        wire.configure_host_layout(None, false).unwrap();
+        assert!(wire.configure_host_layout(Some(7.0), false).is_err());
         assert!(wire.assert_healthy().is_err());
     }
 

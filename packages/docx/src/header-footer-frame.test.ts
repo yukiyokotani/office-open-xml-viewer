@@ -77,11 +77,12 @@ function frame(over: Partial<FramePr> = {}): FramePr {
   };
 }
 
-function layout(footer: BodyElement[], header: BodyElement[] = []) {
+function layout(footer: BodyElement[], header: BodyElement[] = [], settings?: DocxDocumentModel['settings']) {
   const story = (body: BodyElement[]) => body.length ? { body } : null;
   const model: DocxDocumentModel = {
     body: [paragraph('body')],
     section,
+    ...(settings ? { settings } : {}),
     headers: { default: story(header), first: null, even: null },
     footers: { default: story(footer), first: null, even: null },
     footnotes: [],
@@ -286,15 +287,18 @@ describe('aligned page and margin frames in a footer (§17.3.1.11)', () => {
 // ECMA-376 §17.10 sets no limit on a header or footer's extent (#2436). Page
 // 140pt, margins 20, distances 10, 10pt lines: the body area is 20..120 and
 // a header of N lines ends at 10 + 10N. Public specimen docx-095 holds the
-// same cases at A4 size.
+// same cases at A4 size in compatibility mode 15, which these cases set
+// (word-header-footer-displayed-extent: 40% shown, the whole story reserved).
+const mode15: DocxDocumentModel['settings'] = { compatibilityMode: 15 };
 describe('headers and footers taller than the body area', () => {
-  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0) {
+  function pagesWith(headerLines: number, footerLines: number, spaceAfter = 0, settings: DocxDocumentModel['settings'] = mode15) {
     const lines = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), spaceAfter }) as BodyElement);
     const story = (body: BodyElement[]) => body.length ? { body } : null;
     const model: DocxDocumentModel = {
       body: [paragraph('b1'), paragraph('b2'), paragraph('b3')],
       section,
+      ...(settings ? { settings } : {}),
       headers: { default: story(lines('h', headerLines)), first: null, even: null },
       footers: { default: story(lines('f', footerLines)), first: null, even: null },
       footnotes: [],
@@ -351,7 +355,7 @@ describe('headers and footers taller than the body area', () => {
     const styled = (text: string, spaceAfter: number) => ({
       ...paragraph(text), styleId: 'S', contextualSpacing: true, spaceAfter,
     }) as BodyElement;
-    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)]).footer);
+    const footer = paragraphs(layout([styled('LEAD', 60), styled('x'.repeat(160), 0)], [], mode15).footer);
     const last = footer.at(-1)!;
     const lastLine = last.kind === 'paragraph' ? last.lines.at(-1)!.bounds : last.flowBounds;
     expect(footer).toHaveLength(2);
@@ -362,7 +366,7 @@ describe('headers and footers taller than the body area', () => {
     // One 80pt line (past the 56pt extent) with 10pt after: the line stays,
     // and the footer ends with its space after at the footer distance.
     const tall = { ...paragraph(''), runs: [textRun('T', 80)], defaultFontSize: 80, spaceAfter: 10 } as BodyElement;
-    const footer = paragraphs(layout([tall]).footer);
+    const footer = paragraphs(layout([tall], [], mode15).footer);
     expect(footer.map(textOf)).toEqual(['T']);
     expect(footer[0]!.advancePt).toBeCloseTo(footer[0]!.flowBounds.heightPt + 10);
     expect(footer[0]!.flowBounds.yPt + footer[0]!.advancePt).toBeCloseTo(130);
@@ -377,5 +381,1280 @@ describe('headers and footers taller than the body area', () => {
   it('puts the body at the header bottom when the header and footer together cover the body area', () => {
     // Header ends at 80, the footer starts at 60.
     expect(bodyTops(pagesWith(7, 7))).toEqual([[['b1', 80]], [['b2', 80]], [['b3', 80]]]);
+  });
+});
+
+// #2443: a body table under a header or footer that covers the body area (an
+// exactly empty body interval). Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP):
+// the table is laid out the way a paragraph is (above), one whole row per page
+// at the interval start, and the following paragraph takes the next page.
+// Under a 13- or 25-line header that start is the page bottom (140), where
+// the rows, like the paragraph lines above, are not visible; Word's docx-095
+// PDF draws no body text in that case either.
+describe('body tables under headers and footers taller than the body area', () => {
+  const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  const cell = (text: string) => ({
+    content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+    background: null, vAlign: 'top', widthPt: 80,
+  });
+  const row = (text: string, cantSplit: boolean, isHeader: boolean) => ({
+    cells: [cell(text)], rowHeight: null, rowHeightRule: 'auto', isHeader,
+    ...(cantSplit ? { cantSplit: true } : {}),
+  });
+  const tableOf = (rows: readonly object[]) => ({
+    type: 'table', colWidths: [80], rows,
+    borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+  }) as unknown as BodyElement;
+  function pagesOf(body: BodyElement[], headerLines: number, footerLines: number, settings: DocxDocumentModel['settings'] = mode15) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+    const story = (content: BodyElement[]) => content.length ? { body: content } : null;
+    const model: DocxDocumentModel = {
+      body,
+      section,
+      ...(settings ? { settings } : {}),
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  const pagesWith = (headerLines: number, footerLines: number, cantSplit: boolean, tblHeader: boolean) => pagesOf([
+    tableOf(['r1', 'r2', 'r3'].map((text, index) => row(text, cantSplit, tblHeader && index === 0))),
+    paragraph('p'),
+  ], headerLines, footerLines);
+  // Each page's body paragraphs and table rows (by their cell text), at their
+  // flow tops.
+  const bodyTops = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => {
+    if (node.kind === 'paragraph') return [[textOf(node), node.flowBounds.yPt]];
+    if (node.kind !== 'table') return [];
+    return node.rows.map((placed) => [
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''),
+      placed.flowBounds.yPt,
+    ]);
+  }));
+
+  // [header lines, footer lines, body interval start]: a header ends at the
+  // smaller of 10 + 10N and the page bottom (140); under a footer alone the
+  // body starts at the top margin (20).
+  const bands = [[13, 0, 140], [25, 0, 140], [0, 25, 20], [8, 8, 90]] as const;
+  it.each(bands.flatMap((band) => [false, true].flatMap((cantSplit) =>
+    [false, true].map((tblHeader) => [...band, cantSplit, tblHeader] as const))))(
+    'places one row per page, then the paragraph (header %i lines, footer %i lines, top %i, cantSplit %s, tblHeader %s)',
+    (headerLines, footerLines, top, cantSplit, tblHeader) => {
+      const pages = pagesWith(headerLines, footerLines, cantSplit, tblHeader);
+      expect(bodyTops(pages)).toEqual([[['r1', top]], [['r2', top]], [['r3', top]], [['p', top]]]);
+      // Painted like the paragraph line: whole, with no flow extent and no
+      // clip (a page-end clip in an empty interval would paint nothing).
+      for (const node of pages.slice(0, 3).map((page) => page.layers.body[0]!)) {
+        expect(node.kind).toBe('table');
+        expect(node.flowBounds.heightPt).toBe(0);
+        expect(node.clipBounds).toBeUndefined();
+        expect(node.inkBounds.heightPt).toBeCloseTo(10);
+      }
+    },
+  );
+
+  // One unit per page holds wherever the table starts: after a paragraph, or
+  // as the second of two tables (8-line header and footer, interval at 90).
+  it.each([
+    ['after a paragraph', [paragraph('p0'), tableOf([row('a', false, false), row('b', false, false)]), paragraph('p')], [['p0'], ['a'], ['b'], ['p']]],
+    ['after another table', [tableOf([row('a', false, false)]), tableOf([row('b', false, false)]), paragraph('p')], [['a'], ['b'], ['p']]],
+  ] as const)('starts a table %s on a fresh page', (_name, body, expected) => {
+    expect(bodyTops(pagesOf([...body], 8, 8))).toEqual(expected.map((texts) => texts.map((text) => [text, 90])));
+  });
+
+  // The row is placed whole, so content stacked in one cell keeps its own
+  // offsets: two paragraphs, or two sibling nested tables and a paragraph.
+  const cellTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => node.kind !== 'table' ? [] : node.rows
+    .flatMap((placed) => placed.cells.flatMap((placedCell) => placedCell.blocks.flatMap(({ layout, offsetPt }) => {
+      if (layout.kind !== 'table') return [[textOf(layout as PaintNode), offsetPt]];
+      expect(layout.clipBounds).toBeUndefined();
+      return layout.rows.flatMap((inner) => inner.cells.flatMap((innerCell) =>
+        innerCell.blocks.map((block) => [textOf(block.layout as PaintNode), offsetPt + inner.flowBounds.yPt - layout.flowBounds.yPt + block.offsetPt])));
+    })))));
+  it('places a row of two paragraphs whole on one page', () => {
+    const tall = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [paragraph('x1'), paragraph('x2')] }] }, row('y', false, false)]);
+    const pages = pagesOf([tall, paragraph('p')], 8, 8);
+    expect(cellTexts(pages)).toEqual([[['x1', 0], ['x2', 10]], [['y', 0]], []]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+    expect(pages[0]!.layers.body[0]!.inkBounds.heightPt).toBeCloseTo(20);
+  });
+
+  it('lays out sibling nested tables whole and apart inside the row', () => {
+    const nested = (text: string) => tableOf([row(text, false, false)]);
+    const outer = tableOf([{ ...row('', false, false), cells: [{ ...cell(''), content: [nested('n1'), nested('n2'), paragraph('after')] }] }]);
+    const pages = pagesOf([outer, paragraph('p')], 8, 8);
+    expect(cellTexts(pages)).toEqual([[['n1', 0], ['n2', 10], ['after', 20]], []]);
+    expect(bodyTops(pages).at(-1)).toEqual([['p', 90]]);
+  });
+
+  // One logical row per empty-band page, whatever else would fit with it.
+  const rowTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) =>
+    node.kind === 'paragraph' ? [textOf(node)] : node.kind !== 'table' ? [] : node.rows.map((placed) =>
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''))));
+
+  it('does not place a zero-height exact row on the page of the row before it', () => {
+    const zero = { ...row('z', false, false), rowHeight: 0, rowHeightRule: 'exact' };
+    const pages = pagesOf([tableOf([row('r1', false, false), zero, row('r2', false, false)]), paragraph('p')], 8, 8);
+    expect(rowTexts(pages)).toEqual([['r1'], ['z'], ['r2'], ['p']]);
+  });
+
+  it('ends a row continued onto an empty-band page with that row', () => {
+    // titlePage: page 1 has a one-line footer and a 100pt band; every later
+    // page has a 25-line footer and an empty interval at the top margin. A
+    // 16-line row puts its first 10 lines on page 1 and the other 6 on page 2.
+    const long = { ...row('', false, false), cells: [{ ...cell(''), content: Array.from({ length: 16 }, (_, index) => paragraph(`l${index + 1}`)) }] };
+    const model: DocxDocumentModel = {
+      body: [tableOf([long, row('a', false, false), row('b', false, false)]), paragraph('p')],
+      section: { ...section, titlePage: true },
+      settings: mode15,
+      headers: { default: null, first: null, even: null },
+      footers: {
+        default: { body: Array.from({ length: 25 }, (_, index) => paragraph(`f${index + 1}`)) },
+        first: { body: [paragraph('first')] },
+        even: null,
+      },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `l${from + index}`).join('');
+    expect(rowTexts(pages)).toEqual([[lines(1, 10)], [lines(11, 16)], ['a'], ['b'], ['p']]);
+  });
+
+  // A positive interval keeps the ordinary clipped pagination, however
+  // small: only an exactly empty interval takes the policy above. There the
+  // row is clipped to the 0.00001pt band and its 10pt hidden overflow
+  // (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) is charged page by page, which
+  // exceeds the page budget, exactly as before this policy.
+  it('keeps clipped pagination in a body interval of 0.00001pt', () => {
+    const model: DocxDocumentModel = {
+      body: [tableOf([row('r1', false, false)])],
+      section: { ...section, pageHeight: 40.00001 },
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    expect(() => layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }))
+      .toThrow('Document page budget exceeded');
+  });
+
+  // The first page keeps a body band (titlePage, a one-line first header);
+  // later pages are covered by a 13-line header. A row unit taller than the
+  // first page's band is clipped there, and its hidden overflow
+  // (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) cannot occupy an empty interval.
+  it.each([
+    ['a 150pt line', [{ ...paragraph(''), runs: [textRun('T', 150)], defaultFontSize: 150 } as BodyElement], false],
+    ['a cantSplit row of 15 lines', Array.from({ length: 15 }, (_, index) => paragraph(`c${index}`)), true],
+  ] as const)('stops charging hidden overflow of %s at a page whose body interval is empty', (_name, content, cantSplit) => {
+    const table = {
+      type: 'table', colWidths: [80],
+      rows: [{ ...row('', cantSplit, false), cells: [{ ...cell(''), content }] }],
+      borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      jc: 'left', layout: 'fixed',
+    } as unknown as BodyElement;
+    const model: DocxDocumentModel = {
+      body: [table, paragraph('p')],
+      section: { ...section, titlePage: true },
+      settings: mode15,
+      headers: {
+        default: { body: Array.from({ length: 13 }, (_, index) => paragraph(`h${index + 1}`)) },
+        first: { body: [paragraph('first')] },
+        even: null,
+      },
+      footers: { default: null, first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
+      .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
+  });
+});
+
+// word-header-footer-displayed-extent before compatibility mode 15 (an
+// earlier authored mode, or none at all): the page shows the leading lines
+// that end within 50% of the page height from the story top, and the body is
+// reserved only that shown part, so it flows directly below a tall header or
+// above a tall footer. Page 140pt, margins 20, distances 10, 10pt lines: the
+// extent is 70pt, so seven lines show (the seventh ends at 70, an eighth
+// would end at 80). Windows Word controls (#2483): a 140x200pt page shows 8
+// Arial 10pt lines (the eighth ends 92pt below the story top, the ninth
+// would end at 103.5pt), A4 shows 36, an exact-12pt variant 8, and every
+// body item fits on page 1.
+describe('headers and footers taller than the body area before compatibility mode 15', () => {
+  const noBorders = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  const cell = (text: string) => ({
+    content: [paragraph(text)], colSpan: 1, vMerge: null, borders: noBorders,
+    background: null, vAlign: 'top', widthPt: 80,
+  });
+  const row = (text: string, cantSplit = false, isHeader = false) => ({
+    cells: [cell(text)], rowHeight: null, rowHeightRule: 'auto', isHeader,
+    ...(cantSplit ? { cantSplit: true } : {}),
+  });
+  const table = (cantSplit = false, tblHeader = false) => ({
+    type: 'table', colWidths: [80],
+    rows: ['r1', 'r2', 'r3'].map((text, index) => row(text, cantSplit, tblHeader && index === 0)),
+    borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+  }) as unknown as BodyElement;
+  type Options = Readonly<{
+    headerLines?: number; footerLines?: number; body?: BodyElement[];
+    settings?: DocxDocumentModel['settings']; sectionOver?: Partial<SectionProps>;
+    lineOver?: Partial<DocParagraph>;
+  }>;
+  function pagesOf({ headerLines = 0, footerLines = 0, body, settings, sectionOver, lineOver }: Options) {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...paragraph(`${prefix}${index + 1}`), ...lineOver }) as BodyElement);
+    const story = (content: BodyElement[]) => content.length ? { body: content } : null;
+    const model: DocxDocumentModel = {
+      body: body ?? [paragraph('b1'), paragraph('b2'), paragraph('b3')],
+      section: { ...section, ...sectionOver },
+      ...(settings ? { settings } : {}),
+      headers: { default: story(lines('h', headerLines)), first: null, even: null },
+      footers: { default: story(lines('f', footerLines)), first: null, even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const services = createLayoutServices(model, { measureContext: makeCtx() });
+    return layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  }
+  // Each page's body paragraphs and table rows (by cell text), at flow tops.
+  const bodyTops = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.flatMap((node) => {
+    if (node.kind === 'paragraph') return [[textOf(node), node.flowBounds.yPt]];
+    if (node.kind !== 'table') return [];
+    return node.rows.map((placed) => [
+      placed.cells.flatMap((placedCell) => placedCell.blocks.map((block) => textOf(block.layout as PaintNode))).join(''),
+      placed.flowBounds.yPt,
+    ]);
+  }));
+  const shown = (nodes: readonly PaintNode[]) => paragraphs(nodes).map(textOf);
+  const header7 = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'];
+
+  it.each([
+    ['no compatibilityMode', undefined],
+    ['compatibilityMode 14', { compatibilityMode: 14 }],
+    ['compatibilityMode 12', { compatibilityMode: 12 }],
+  ] as const)('shows the header lines within half the page height and flows the body below them (%s)', (_name, settings) => {
+    const pages = pagesOf({ headerLines: 25, ...(settings ? { settings } : {}) });
+    expect(shown(pages[0]!.layers.header)).toEqual(header7);
+    expect(bodyTops(pages)).toEqual([[['b1', 80], ['b2', 90], ['b3', 100]]]);
+  });
+
+  it('keeps compatibility mode 15 at 40% with the whole story reserved', () => {
+    const pages = pagesOf({ headerLines: 25, settings: { compatibilityMode: 15 } });
+    expect(shown(pages[0]!.layers.header)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(bodyTops(pages)).toEqual([[['b1', 140]], [['b2', 140]], [['b3', 140]]]);
+  });
+
+  it('measures the extent from the page height (a taller page shows more lines)', () => {
+    // A 200pt page: 100pt shows ten lines, and the body starts at 110.
+    const pages = pagesOf({ headerLines: 40, sectionOver: { pageHeight: 200 } });
+    expect(shown(pages[0]!.layers.header)).toHaveLength(10);
+    expect(bodyTops(pages)).toEqual([[['b1', 110], ['b2', 120], ['b3', 130]]]);
+  });
+
+  it('judges exact lines by their line box', () => {
+    // Exact 12pt lines end at 12k: five end within 70pt, a sixth at 72.
+    const pages = pagesOf({ headerLines: 25, lineOver: { lineSpacing: { value: 12, rule: 'exact', explicit: true } } });
+    expect(shown(pages[0]!.layers.header)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(bodyTops(pages)).toEqual([[['b1', 70], ['b2', 80], ['b3', 90]]]);
+  });
+
+  it('keeps the body at the top margin above the shown footer lines', () => {
+    const pages = pagesOf({ footerLines: 25 });
+    const footer = paragraphs(pages[0]!.layers.footer);
+    expect(footer.map(textOf)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']);
+    expect(footer[0]!.flowBounds.yPt).toBeCloseTo(60);
+    expect(bodyTops(pages)).toEqual([[['b1', 20], ['b2', 30], ['b3', 40]]]);
+  });
+
+  it.each([[false, false], [true, false], [false, true]])(
+    'flows a body table below the shown header lines on one page (cantSplit %s, tblHeader %s)',
+    (cantSplit, tblHeader) => {
+      const pages = pagesOf({ headerLines: 25, body: [table(cantSplit, tblHeader), paragraph('p')] });
+      expect(bodyTops(pages)).toEqual([[['r1', 80], ['r2', 90], ['r3', 100], ['p', 110]]]);
+    },
+  );
+
+  it('flows a body table above the shown footer lines on one page', () => {
+    const pages = pagesOf({ footerLines: 25, body: [table(), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
+  });
+
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (#2491). Windows Word controls:
+  // an 8-line header and an 8-line footer on the 140x200pt page leave a band
+  // of about 6pt; each row is placed whole at the band start, one per page,
+  // and the paragraph after the table on the page after the last row. Here a
+  // 26pt header distance puts five header lines at 26..76 and five footer
+  // lines at 80..130 (both shown whole in either mode), leaving a 4pt band
+  // for 10pt rows: a row is taller than the band, and its overflow than the
+  // band. The cantSplit row is unmeasured and placed whole the same way.
+  const narrow = { headerLines: 5, footerLines: 5, sectionOver: { headerDistance: 26 } } as const;
+  const tableOf = (rows: readonly object[]) => ({
+    type: 'table', colWidths: [80], rows,
+    borders: noBorders, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+  }) as unknown as BodyElement;
+  const sized = (text: string, fontSize: number) => ({
+    ...row(''), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun(text, fontSize)] }] }],
+  });
+  const bodyTables = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.filter((node) => node.kind === 'table'));
+  it.each([[false], [true]])('places one whole row per page at a story-narrowed band start (cantSplit %s)', (cantSplit) => {
+    const pages = pagesOf({ ...narrow, body: [table(cantSplit), paragraph('p')] });
+    expect(shown(pages[0]!.layers.header)).toHaveLength(5);
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    for (const node of pages.slice(0, 3).map((page) => page.layers.body[0]!)) {
+      expect(node.kind).toBe('table');
+      expect(node.clipBounds).toBeUndefined();
+      expect(node.inkBounds.heightPt).toBeCloseTo(10);
+      expect(node.flowBounds.heightPt).toBeCloseTo(4);
+    }
+  });
+
+  // The rule is measured before mode 15 only: mode 15 and a producer that
+  // shows stories whole keep the clipped pagination (each 10pt row clipped at
+  // the 4pt band, its hidden overflow taking a page).
+  it.each([
+    ['compatibilityMode 15', { compatibilityMode: 15 }],
+    ['whole stories', { __wholeHeaderFooterStories: true }],
+  ] as const)('keeps clipped rows at a story-narrowed band with %s', (_name, settings) => {
+    const pages = pagesOf({ ...narrow, body: [table(), paragraph('p')], settings: settings as DocxDocumentModel['settings'] });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [], [['r2', 76]], [], [['r3', 76]], [], [['p', 76]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeDefined();
+  });
+
+  // Word control (a row whose cell holds three paragraphs): the whole row is
+  // on page 1, its three lines at the band start and below, past the band.
+  it('places a row of several lines whole at a story-narrowed band start', () => {
+    const lines = { ...row(''), cells: [cell('a1'), { ...cell(''), content: [paragraph('b1'), paragraph('b2'), paragraph('b3')] }] };
+    const pages = pagesOf({ ...narrow, body: [tableOf([lines, row('r2'), row('r3')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['a1b1b2b3', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(tables.map((node) => [node.flowBounds.heightPt, node.inkBounds.heightPt])).toEqual([[4, 30], [4, 10], [4, 10]]);
+  });
+
+  // Word control (exact rows of 150pt and of 250pt, the second taller than
+  // the page): each is placed whole at the band start, one per page.
+  it('places exact rows taller than the band and than the page whole, one per page', () => {
+    const exact = (text: string, heightPt: number) => ({ ...row(text), rowHeight: heightPt, rowHeightRule: 'exact' });
+    const pages = pagesOf({ ...narrow, body: [tableOf([exact('r1', 150), exact('r2', 250), row('r3')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(tables.map((node) => [node.flowBounds.heightPt, node.inkBounds.heightPt])).toEqual([[4, 150], [4, 250], [4, 10]]);
+  });
+
+  // The same content taller than the band the margins give (a 110pt line,
+  // margin band 100pt) is placed whole too.
+  it('places a row taller than the margin band whole', () => {
+    const pages = pagesOf({ ...narrow, body: [tableOf([sized('X', 110), row('z')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['X', 76]], [['z', 76]], [['p', 76]]]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined]);
+  });
+
+  // The reserve-free first pass, which opens the page with its margin band,
+  // recognises the story-narrowed page from an exact row that band clips
+  // (#2495) as from one it keeps whole: the row is placed whole, and no
+  // hidden track is charged on the way.
+  it('recognises a story-narrowed page from an exact row clipped at the margin band', () => {
+    const exact = { ...row('x'), rowHeight: 2_000_000, rowHeightRule: 'exact' };
+    const pages = pagesOf({ headerLines: 2, body: [tableOf([exact, row('z')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['x', 30]], [['z', 30], ['p', 40]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+  });
+
+  // A band that holds other rows (30..120): the row before the exact row
+  // keeps the ordinary pagination, and the exact row the band does not hold
+  // is placed whole at the next page start and charges the band.
+  it('places an exact row taller than the story-narrowed band whole', () => {
+    const exact = { ...row('x'), rowHeight: 95, rowHeightRule: 'exact' };
+    const pages = pagesOf({ headerLines: 2, body: [tableOf([row('q'), exact, row('a')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['q', 30]], [['x', 30]], [['a', 30], ['p', 40]]]);
+    const placed = pages[1]!.layers.body[0]!;
+    expect([placed.clipBounds, placed.flowBounds.heightPt, placed.inkBounds.heightPt]).toEqual([undefined, 90, 95]);
+  });
+
+  // A table reached below other content starts the next page, where the rule
+  // places its rows.
+  it('places the rows of a table that follows a paragraph from the next page start', () => {
+    const pages = pagesOf({ ...narrow, body: [paragraph('q'), table(), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['q', 76]], [['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+  });
+
+  // Ordinary pagination, unchanged: the next page offers a taller band (only
+  // the first page's stories narrow it), so the table moves there.
+  it('moves the table to a following page with a taller band', () => {
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    const model: DocxDocumentModel = {
+      body: [table(), paragraph('p')],
+      section: { ...section, headerDistance: 26, titlePage: true },
+      headers: { default: null, first: story('h'), even: null },
+      footers: { default: null, first: story('f'), even: null },
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(bodyTops(pages)).toEqual([[], [['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
+  });
+
+  // Ordinary pagination, unchanged: a table nested in the row is clipped in
+  // its own cell band, one nested row per page, and the pagination ends.
+  it('keeps a nested table clipped in its cell band', () => {
+    const nested = { ...row(''), cells: [{ ...cell(''), content: [tableOf([row('n1'), row('n2')]), paragraph('after')] }] };
+    const pages = pagesOf({ ...narrow, body: [tableOf([nested, row('z')]), paragraph('p')] });
+    expect(bodyTops(pages).slice(2)).toEqual([[['after', 76]], [['z', 76]], [['p', 76]]]);
+    expect(pages[0]!.layers.body[0]!.inkBounds.heightPt).toBeCloseTo(4);
+  });
+
+  // The page start is in the first column the page populates. A table that
+  // starts a later column keeps the ordinary pagination (unmeasured),
+  // however it got there: a leading column break, ...
+  it('keeps clipped rows for a table that starts the second column after a column break', () => {
+    const columnBreak = { ...paragraph(''), runs: [{ type: 'break', breakType: 'column' }] } as unknown as BodyElement;
+    const pages = pagesOf({
+      ...narrow, body: [columnBreak, table(), paragraph('p')],
+      sectionOver: { headerDistance: 26, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
+    });
+    const firstTable = pages.flatMap((page) => page.layers.body).find((node) => node.kind === 'table')!;
+    expect(firstTable.flowBounds.xPt).toBeGreaterThan(100);
+    expect(firstTable.clipBounds).toBeDefined();
+  });
+
+  // ... a leading nextColumn section break, ...
+  it('keeps clipped rows for a table that a leading nextColumn section break puts in the second column', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    const stories = { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+    const sectionBreak = { type: 'sectionBreak', kind: 'continuous', columns, ...stories, titlePage: false } as unknown as BodyElement;
+    const model: DocxDocumentModel = {
+      body: [sectionBreak, table(), paragraph('p')],
+      section: { ...section, headerDistance: 26, columns, sectionStart: 'nextColumn' } as SectionProps,
+      ...stories,
+      footnotes: [],
+      endnotes: [],
+      fontFamilyClasses: {},
+    };
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    const firstTable = pages.flatMap((page) => page.layers.body).find((node) => node.kind === 'table')!;
+    expect(firstTable.flowBounds.xPt).toBeGreaterThan(100);
+    expect(firstTable.clipBounds).toBeDefined();
+  });
+
+  // Word control (two columns, a table one column wide, then a paragraph of
+  // two lines): every row is in the first column, one per page; the second
+  // column is never used, and the paragraph lines follow one per page too.
+  // Mode 15 keeps the clipped rows.
+  it('places each row in the first column of a two-column page and skips the other columns', () => {
+    const twoColumnPages = (settings?: DocxDocumentModel['settings']) => pagesOf({
+      ...narrow, body: [table(), paragraph('aaaa bbbb')], ...(settings ? { settings } : {}),
+      sectionOver: { headerDistance: 26, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
+    });
+    const pages = twoColumnPages();
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['aaaa ', 76]], [['bbbb', 76]]]);
+    expect(pages.flatMap((page) => page.layers.body.map((node) => node.flowBounds.xPt))).toEqual([20, 20, 20, 20, 20]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+    expect(bodyTables(twoColumnPages({ compatibilityMode: 15 })).flat().map((node) => node.clipBounds !== undefined)).toEqual([true, true, true]);
+  });
+
+  // The page ends with the row whatever follows it: a continuous section
+  // start after the table opens the next page.
+  it('starts a continuous section that follows the table on the next page', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    const stories = { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+    const geometry = { ...section, headerDistance: 26 };
+    const model = {
+      body: [table(), { type: 'sectionBreak', kind: 'continuous', geom: geometry, columns, ...stories, titlePage: false }, paragraph('p'), paragraph('q')],
+      section: { ...geometry, columns, sectionStart: 'continuous' }, ...stories,
+      footnotes: [], endnotes: [], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]], [['q', 76]]]);
+    expect(pages.flatMap((page) => page.layers.body.map((node) => node.flowBounds.xPt))).toEqual([20, 20, 20, 20, 20]);
+  });
+
+  // A row wider than its column and taller than the band (a 70pt line in a
+  // 150pt table on a 60pt band of two 70pt columns), then a paragraph with a
+  // footnote: the row is placed whole in the first column and ends the
+  // page, so the paragraph and its note are on page 2, not in the second
+  // column beside the row, and the layout completes.
+  it('puts a footnoted paragraph after the row on the next page of a two-column page', () => {
+    const wide = {
+      ...(tableOf([sized('X', 70)]) as object), colWidths: [150],
+    };
+    const noted = { ...paragraph(''), runs: [textRun('n'), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }] };
+    const story = { body: Array.from({ length: 5 }, (_, index) => paragraph(`f${index + 1}`)) };
+    const model = {
+      body: [wide, noted],
+      section: { ...section, columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] } },
+      settings: { compatibilityMode: 14 },
+      headers: { default: null, first: null, even: null }, footers: { default: story, first: null, even: null },
+      footnotes: [{ id: 'f1', content: [paragraph('note')] }], endnotes: [], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(bodyTops(pages)).toEqual([[['X', 20]], [['n1', 20]]]);
+    const first = pages[0]!.layers.body[0]!;
+    expect([first.clipBounds, first.flowBounds.heightPt, first.inkBounds.heightPt]).toEqual([undefined, 60, 70]);
+    expect(pages[1]!.layers.body[0]!.flowBounds.xPt).toBeCloseTo(20);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
+  });
+
+  // Word control (the first row is a header row, §17.4.49, on the band that
+  // holds no row): the header row is placed once, as the first row, and is
+  // not repeated on the pages of the rows after it.
+  it('does not repeat a header row at a story-narrowed band that holds no row', () => {
+    const pages = pagesOf({ ...narrow, body: [table(false, true), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds)).toEqual([undefined, undefined, undefined]);
+  });
+
+  // Unmeasured, the same rule on a band that holds the header rows (30..120,
+  // a 10pt header row): they are repeated wherever the band also holds the
+  // first unit below them. Above a row it does not, they are left out: an
+  // 85pt line then fits the band, a 95pt line is placed whole past it.
+  it.each([[85, 85], [95, 90]])('leaves the repeated header row out above a %spt row the band does not hold below it', (fontSize, flowHeightPt) => {
+    const pages = pagesOf({
+      headerLines: 2,
+      body: [tableOf([row('hd', false, true), row('a'), sized('X', fontSize), row('b')]), paragraph('p')],
+    });
+    expect(bodyTops(pages)).toEqual([[['hd', 30], ['a', 40]], [['X', 30]], [['hd', 30], ['b', 40], ['p', 50]]]);
+    const placed = pages[1]!.layers.body[0]!;
+    expect([placed.clipBounds, placed.flowBounds.heightPt, placed.inkBounds.heightPt]).toEqual([undefined, flowHeightPt, fontSize]);
+  });
+
+  // Unmeasured: a 95pt exact header row on the 90pt band is placed whole as
+  // the first row; the band never holds it again, so the rows after it are
+  // paginated without it (on main the pagination did not end).
+  it('does not repeat a header row taller than the band above the rows after it', () => {
+    const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
+    const pages = pagesOf({ headerLines: 2, body: [tableOf([header, row('a'), row('b')]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([[['hd', 30]], [['a', 30], ['b', 40], ['p', 50]]]);
+  });
+
+  // A row split across pages keeps its repeated header above the rest: the
+  // ordinary pagination advances with it. Band 30..120 (90pt), a 10pt header
+  // row and a row of ten 10pt lines: eight lines fit on page 1.
+  it('repeats the header above the rest of a row continued from a story-narrowed page', () => {
+    const lines = { ...row('', false, false), cells: [{ ...cell(''), content: Array.from({ length: 10 }, (_, index) => paragraph(`l${index + 1}`)) }] };
+    const pages = pagesOf({ headerLines: 2, body: [tableOf([row('hd', false, true), lines]), paragraph('p')] });
+    expect(bodyTops(pages)).toEqual([
+      [['hd', 30], ['l1l2l3l4l5l6l7l8', 40]],
+      [['hd', 30], ['l9l10', 40], ['p', 60]],
+    ]);
+  });
+
+  // A custom model on the 4pt band (five header and five footer lines).
+  const narrowStories = () => {
+    const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
+    return { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
+  };
+  const narrowPages = (over: object, settings?: DocxDocumentModel['settings']) => {
+    const model = {
+      section: { ...section, headerDistance: 26 }, ...narrowStories(),
+      footnotes: [], endnotes: [], fontFamilyClasses: {}, ...(settings ? { settings } : {}), ...over,
+    } as unknown as DocxDocumentModel;
+    return layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+  };
+  const placements = (pages: ReturnType<typeof pagesOf>) => [bodyTops(pages), pages.map((page) => page.layers.body.map((node) =>
+    [node.clipBounds?.heightPt, node.flowBounds.xPt, node.flowBounds.yPt, node.flowBounds.heightPt, node.inkBounds.heightPt]))];
+
+  // Unmeasured beside footnotes, whose area starts at the band end (80pt):
+  // a row that refers to a note keeps the clip there; the next row, on a
+  // page without notes, is placed whole.
+  it('keeps the clip for a row whose footnote is placed below the band', () => {
+    const noted = { ...row(''), cells: [{ ...cell(''), content: [{
+      ...paragraph(''), runs: [textRun('r1'), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+    }] }] };
+    const pages = narrowPages({
+      body: [tableOf([noted, row('r2')]), paragraph('p')],
+      footnotes: [{ id: 'f1', content: [paragraph('note')] }],
+    });
+    expect(pages[0]!.layers.notes).toHaveLength(1);
+    const first = pages[0]!.layers.body[0]!;
+    expect(first.clipBounds?.heightPt).toBeCloseTo(4);
+    expect(first.inkBounds.yPt + first.inkBounds.heightPt).toBeLessThanOrEqual(80 + 1e-6);
+    const second = bodyTables(pages).flat()[1]!;
+    expect([second.clipBounds, second.inkBounds.heightPt]).toEqual([undefined, 10]);
+  });
+
+  // The first column is a fact of the physical page: a one-column section
+  // that a leading nextColumn break starts where the outgoing section's
+  // second column was (x 110) is in a later column of the page.
+  it('keeps the clip in a one-column section that starts in the second column of the page', () => {
+    const columns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const sectionBreak = {
+      type: 'sectionBreak', kind: 'continuous', geom: { ...section, headerDistance: 26 }, columns, ...narrowStories(), titlePage: false,
+    };
+    const pages = narrowPages({
+      body: [sectionBreak, table(), paragraph('p')],
+      section: { ...section, headerDistance: 26, marginLeft: 110, sectionStart: 'nextColumn' },
+    });
+    const tables = bodyTables(pages).flat();
+    expect(tables[0]!.flowBounds.xPt).toBeCloseTo(110);
+    // The first row starts the second column; the rows after it start pages.
+    expect(tables.map((node) => node.clipBounds !== undefined)).toEqual([true, false, false]);
+  });
+
+  // Unmeasured table paths keep the ordinary pagination, here the one mode
+  // 15 has on the same band: a table split into owner segments (a row whose
+  // first cell starts with a page-anchored frame), a floating table and an
+  // upright table of a vertical section.
+  it.each([
+    ['an owner-segmented table', () => {
+      const framed = { ...row(''), cells: [{ ...cell(''), content: [paragraph('fr', frame({ vAnchor: 'page', hAnchor: 'page', y: 30 })), paragraph('x')] }] };
+      return { body: [tableOf([row('r1'), framed]), paragraph('p')] };
+    }],
+    ['a floating table', () => ({
+      body: [{
+        ...(table() as object),
+        tblpPr: {
+          leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
+          horzAnchor: 'text', horzSpecified: true, vertAnchor: 'text', tblpX: 0, tblpY: 0,
+        },
+      }, paragraph('p')],
+    })],
+    ['an upright table of a vertical section', () => ({
+      body: [table(), paragraph('p')], section: { ...section, headerDistance: 26, textDirection: 'tbRl' },
+    })],
+  ] as const)('keeps the ordinary pagination of %s on a story-narrowed band', (_name, over) => {
+    const pages = narrowPages(over());
+    expect(bodyTables(pages).flat().length).toBeGreaterThan(0);
+    expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
+  });
+
+  // The first column, the page start and the narrowing are facts of the
+  // physical page (body-paginator.ts storyNarrowedPageStart), whatever
+  // sections start on it. Each case: the clip of the table fragments in page
+  // order, and the header and footer lines page 1 shows.
+  const geom = { ...section, headerDistance: 26 };
+  const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+  const noStories = { headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } };
+  it.each([
+    // A nextColumn start puts a one-column section where the second column
+    // was (x 110), and a continuous start follows at once at the same
+    // place: page 1 still holds the two-column section.
+    ['a nextColumn then a continuous section start in the second column', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom, columns: twoColumns, ...narrowStories(), titlePage: false },
+        { type: 'sectionBreak', kind: 'nextColumn', geom: { ...geom, marginLeft: 110 }, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, marginLeft: 110, sectionStart: 'continuous' },
+    }), [true, false, false], 110, [5, 5]],
+    // The one-column section that owns page 1 sits at x 110; a continuous
+    // start brings two columns at x 20 and x 110, and a nextColumn start a
+    // one-column section at x 110 again, the inline origin the page began
+    // at: page 1 holds the two-column section all the same.
+    ['a later column at the inline origin of the page owner', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom: { ...geom, marginLeft: 110 }, ...narrowStories(), titlePage: false },
+        { type: 'sectionBreak', kind: 'continuous', geom, columns: twoColumns, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, marginLeft: 110, sectionStart: 'nextColumn' },
+    }), [true, false, false], 110, [5, 5]],
+    // The section that owns page 1 has 76pt and 60pt margins and no
+    // stories: the 4pt band is its margins', not a story's. The section
+    // that starts on it has the stories, shown from page 2.
+    ['a band that only the margins of the page narrow', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom: { ...section, marginTop: 76, marginBottom: 60 }, ...noStories, titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, sectionStart: 'continuous' },
+    }), [true, false, false], 20, [0, 0]],
+    // A continuous section start at the very start of the page leaves the
+    // flow at the page start of the same story-narrowed band.
+    ['a continuous section start at the page start', () => ({
+      body: [
+        { type: 'sectionBreak', kind: 'continuous', geom, ...narrowStories(), titlePage: false },
+        table(), paragraph('p'),
+      ],
+      section: { ...geom, sectionStart: 'continuous' },
+    }), [false, false, false], 20, [5, 5]],
+  ] as const)('decides the page start and the narrowing from the physical page: %s', (_name, over, clipped, xPt, stories) => {
+    const pages = narrowPages(over());
+    const tables = bodyTables(pages).flat();
+    expect(tables.map((node) => node.clipBounds !== undefined)).toEqual(clipped);
+    expect(tables[0]!.flowBounds.xPt).toBeCloseTo(xPt);
+    expect([pages[0]!.layers.header.length, pages[0]!.layers.footer.length]).toEqual(stories);
+    // Mode 15 clips every row in each case.
+    expect(bodyTables(narrowPages(over(), { compatibilityMode: 15 })).flat().every((node) => node.clipBounds !== undefined)).toBe(true);
+  });
+
+  // The band is the one of the stories each page shows: with stories on odd
+  // pages only, page 2 offers a taller band, so the table moves there.
+  it('moves the table to an even page that shows no stories', () => {
+    const stories = narrowStories();
+    const pages = narrowPages({
+      body: [table(), paragraph('p')],
+      section: { ...geom, evenAndOddHeaders: true },
+      headers: { ...stories.headers, even: null }, footers: { ...stories.footers, even: null },
+    });
+    expect(bodyTops(pages)).toEqual([[], [['r1', 20], ['r2', 30], ['r3', 40], ['p', 50]]]);
+  });
+
+  // The page a whole row ends is ended for the document-end notes too: a
+  // final table (a 70pt line with an endnote reference in a 150pt table on
+  // a 60pt band of two 70pt columns) is placed whole in the first column,
+  // and its endnote starts page 2, not the second column beside the row.
+  it('starts the document-end notes on the page after a final whole row', () => {
+    const reference = { ...textRun('1'), noteRef: { kind: 'endnote', id: 'e1' }, vertAlign: 'super' };
+    const wide = {
+      ...(tableOf([{ ...row(''), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 70), reference] }] }] }]) as object),
+      colWidths: [150],
+    };
+    const story = { body: Array.from({ length: 5 }, (_, index) => paragraph(`f${index + 1}`)) };
+    const model = {
+      body: [wide], section: { ...section, columns: twoColumns }, settings: { compatibilityMode: 14 },
+      headers: { default: null, first: null, even: null }, footers: { default: story, first: null, even: null },
+      footnotes: [], endnotes: [{ id: 'e1', content: [paragraph('note')] }], fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    expect(pages.map((page) => page.layers.body.length)).toEqual([1, 0]);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
+    expect(pages.map((page) => page.layers.notes.map((note) => [note.flowBounds.xPt, note.flowBounds.yPt]))).toEqual([[], [[20, 20]]]);
+  });
+
+  // Rows with footnotes keep the page-end clip (above). The repeated header
+  // row the band does not hold stays left out there as well, or the row
+  // would ask for a fresh page on every page: a 10pt header row, then a row
+  // with a footnote reference, on the 4pt band.
+  const footnoted = (fontSize?: number) => ({ ...cell(''), content: [{
+    ...paragraph(''), runs: [textRun('r', fontSize), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+  }] });
+  const oneFootnote = [{ id: 'f1', content: [paragraph('note')] }];
+  it('keeps the header row left out above a clipped row with a footnote', () => {
+    const pages = narrowPages({
+      body: [tableOf([row('hd', false, true), { ...row(''), cells: [footnoted()] }, row('r3')]), paragraph('p')],
+      footnotes: oneFootnote,
+    });
+    // The clipped row charges no hidden continuation page at this page start.
+    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [['r3', 76]], [['p', 76]]]);
+    expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 4, undefined]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+  });
+
+  // A 4pt exact header row fills the 4pt band: repeated above the footnoted
+  // row it would leave the row no room inside the clip, and the row would be
+  // consumed unpainted while its footnote is shown. It stays left out.
+  it('leaves out a repeated header row that fills the clip above a row with a footnote', () => {
+    const header = { ...row('hd', false, true), rowHeight: 4, rowHeightRule: 'exact' };
+    const pages = narrowPages({
+      body: [tableOf([header, { ...row(''), cells: [footnoted()] }, row('r3')]), paragraph('p')],
+      footnotes: oneFootnote,
+    });
+    expect(bodyTops(pages)).toEqual([[['hd', 76]], [['r1', 76]], [['r3', 76]], [['p', 76]]]);
+    const noted = pages[1]!.layers.body[0]!;
+    expect([noted.clipBounds?.yPt, noted.clipBounds?.heightPt]).toEqual([76, 4]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+  });
+
+  // A 3pt header row above a footnoted cell with a 2pt top margin: the row
+  // starts inside the 4pt clip, its line past it. The header row stays left
+  // out, so the line is painted with its footnote.
+  it('leaves out a repeated header row whose footnoted row content would start past the clip', () => {
+    const header = { ...row('hd', false, true), rowHeight: 3, rowHeightRule: 'exact' };
+    const pages = narrowPages({
+      body: [tableOf([header, { ...row(''), cells: [{ ...footnoted(), marginTop: 2 }] }, row('r3')]), paragraph('p')],
+      footnotes: oneFootnote,
+    });
+    expect(bodyTops(pages).map((page) => page.map(([text]) => text))).toEqual([['hd'], ['r1'], ['r3'], ['p']]);
+    const noted = pages[1]!.layers.body[0]!;
+    const line = noted.kind === 'table' ? noted.rows[0]!.cells[0]! : undefined;
+    expect(line!.contentBounds.yPt).toBeLessThan(noted.clipBounds!.yPt + noted.clipBounds!.heightPt);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+  });
+
+  // The story-narrowed page start before mode 15: a 250pt exact row keeps
+  // the clip because of its footnote and, like the whole row, charges no
+  // hidden continuation page.
+  it('clips a 250pt exact row with a footnote once at a story-narrowed page start', () => {
+    const exact = { ...row(''), cells: [footnoted()], rowHeight: 250, rowHeightRule: 'exact' };
+    const pages = narrowPages({ body: [tableOf([exact, row('r2')]), paragraph('p')], footnotes: oneFootnote });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['p', 76]]]);
+    expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(4);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0, 0]);
+  });
+
+  // Every path of the rule runs only at a pre-15 story-narrowed page start.
+  // A page no story narrows (band 20..120) keeps the ordinary pagination in
+  // every mode; each case is the geometry of the renderer before the rule.
+  const ordinaryPages = (rows: readonly object[], settings?: DocxDocumentModel['settings']) => narrowPages({
+    ...noStories, section, body: [tableOf(rows), paragraph('p')], footnotes: oneFootnote,
+  }, settings);
+  const bothModes = [undefined, { compatibilityMode: 15 }] as const;
+  const tall = (heightPt: number, content: object) => ({ ...row(''), cells: [content], rowHeight: heightPt, rowHeightRule: 'exact' });
+
+  // A 250pt exact row holding a 110pt line: clipped at the band end, its
+  // 150pt overflow one hidden page, the next row on page 3.
+  it('keeps the hidden overflow of a clipped exact row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(250, { ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110)] }] }), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['X', 20]], [], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
+  // An 84pt exact repeated header row, then a row of one 110pt line with a
+  // footnote reserving 16pt: page 2 repeats the header and paints the first
+  // 16pt of the row below it, with its footnote.
+  it('repeats the header above a clipped footnoted row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
+      const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
+      expect(bodyTops(pages)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
+      expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+    }
+  });
+
+  // #2495, ordinary pages in every mode. An exact row holding one 10pt line
+  // whose track exceeds the 100pt band that every page offers is clipped at
+  // the band end like a cell unit taller than the band (above), but charges
+  // only the band: its overflow takes no further page, as at a story-narrowed
+  // page start, so the next row starts page 2 whatever the track (kept whole,
+  // admission could never place it).
+  it.each([110, 250])('clips a %spt exact row of one line at the band and charges only the band', (heightPt) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(heightPt, cell('x')), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
+  // Its footnote reference (exact or atLeast) keeps the clip, which the
+  // retry moves to the band the note leaves: a note of three 10pt lines
+  // leaves 64pt, and it lies whole on the page below the clipped row.
+  it.each(['exact', 'atLeast'])('clips a footnoted %s row taller than the band above its note', (rule) => {
+    for (const settings of bothModes) {
+      const pages = narrowPages({
+        ...noStories, section, body: [tableOf([{ ...tall(110, footnoted()), rowHeightRule: rule }, row('r2')]), paragraph('p')],
+        footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
+      }, settings);
+      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      const clip = pages[0]!.layers.body[0]!.clipBounds!;
+      expect(clip.yPt + clip.heightPt).toBeCloseTo(84);
+      const notes = pages[0]!.layers.notes;
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.flowBounds.yPt).toBeGreaterThanOrEqual(84 - 1e-6);
+      expect(notes[0]!.flowBounds.yPt + notes[0]!.flowBounds.heightPt).toBeLessThanOrEqual(120 + 1e-6);
+      expect(pages[1]!.layers.notes).toHaveLength(0);
+    }
+  });
+
+  // A line that the band holds but the band its note leaves does not (an
+  // 80pt line, 64pt left) is recovered on the retry, and the row still
+  // charges only its band: a 2,000,000pt track takes no further page.
+  it('keeps charging only the band when the note retry recovers the first line of an over-band row', () => {
+    const pages = narrowPages({
+      ...noStories, section, body: [tableOf([tall(2_000_000, footnoted(80)), row('r2')]), paragraph('p')],
+      footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
+    });
+    expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+  });
+
+  // The band shows the top of the clipped track, so a centred or bottom
+  // vAlign (§17.4.83) cell is laid out from its top there, as a recovered
+  // unit is: aligned against the 110pt track, its line would lie past the
+  // clip and never be painted.
+  it.each(['center', 'bottom'])('lays out a %s-aligned cell of a clipped exact row from its top', (vAlign) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(110, { ...cell('x'), vAlign }), row('r2')], settings);
+      const placed = pages[0]!.layers.body[0]!;
+      expect(placed.kind === 'table' && placed.rows[0]!.cells[0]!.contentBounds.yPt).toBeCloseTo(20);
+      const line = placed.kind === 'table' ? placed.rows[0]!.cells[0]!.blocks[0]! : undefined;
+      expect(line?.offsetPt).toBeCloseTo(0);
+      expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
+    }
+  });
+
+  // A repeated header row whose authored height exceeds the margin band no
+  // page can repeat: it is placed once as the first row (clipped at the band
+  // end), and the rows after it are paginated without it. Before #2495 every
+  // page asked for a fresh one.
+  it.each([
+    ['exact', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'exact' }],
+    ['atLeast', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'atLeast' }],
+  ] as const)('does not repeat an %s header row taller than the band on an ordinary page', (_rule, header) => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([header, row('a'), row('b')], settings);
+      expect(bodyTops(pages).slice(1)).toEqual([[['a', 20], ['b', 30], ['p', 40]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
+  // A 190pt exact row of one 110pt line with a footnote reserving 16pt:
+  // clipped at the 100pt band, its 90pt overflow within the next page, where
+  // the next row starts.
+  it('keeps the overflow accounting of a clipped footnoted exact row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const pages = ordinaryPages([tall(190, footnoted(110)), row('r2')], settings);
+      expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+    }
+  });
+
+  // #2501. Repeated header rows (§17.4.49) that the band does not hold ask
+  // for a fresh page only while it offers a taller band, as a source row
+  // does (canGainPageSpace); a band no fresh page enlarges leaves them out
+  // of that fragment, whatever their height rule or table path, so every
+  // page places a source row and the pagination ends. Before, each of these
+  // asked for a fresh page on every page (until the page budget threw) or
+  // threw at once. Each case: the texts of every page, nested tables
+  // included.
+  const pageTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => {
+    const walk = (node: PaintNode): string[] => node.kind === 'paragraph'
+      ? [textOf(node)].filter((text) => text.length > 0)
+      : node.kind === 'table'
+        ? node.rows.flatMap((placed) => placed.cells.flatMap((placedCell) => (
+          placedCell.blocks.flatMap((block) => walk(block.layout as PaintNode)))))
+        : [];
+    return page.layers.body.flatMap(walk).join(',');
+  });
+  // The texts of the lines that start inside every clip around them, placed
+  // as canvas-table.ts paints them: content consumed past a clip is missing.
+  const paintedTexts = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => {
+    const walk = (node: PaintNode, dyPt: number, clipEndPt: number): string[] => {
+      if (node.kind === 'paragraph') {
+        // Each line on its own: a paragraph cut by a clip shows its first lines.
+        const text = node.lines.filter((line) => dyPt + line.bounds.yPt + 1e-6 < clipEndPt)
+          .flatMap((line) => line.placements).filter((placement) => placement.kind === 'text')
+          .map((placement) => placement.text).join('');
+        return text.length > 0 ? [text] : [];
+      }
+      if (node.kind !== 'table') return [];
+      const endPt = node.clipBounds === undefined
+        ? clipEndPt : Math.min(clipEndPt, dyPt + node.clipBounds.yPt + node.clipBounds.heightPt);
+      return node.rows.flatMap((placed) => placed.cells.flatMap((placedCell) => placedCell.blocks.flatMap((block) => {
+        const blockDyPt = dyPt + placedCell.flowBounds.yPt + block.offsetPt;
+        const layout = block.layout as PaintNode;
+        return walk(layout, layout.kind === 'table' ? blockDyPt : blockDyPt - layout.flowBounds.yPt, endPt);
+      })));
+    };
+    return page.layers.body.flatMap((node) => walk(node, 0, Number.POSITIVE_INFINITY)).join(',');
+  });
+  const rowsFrom = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `r${from + index}`).join(',');
+  const sourceRows = (count: number, cantSplit = false) => Array.from({ length: count }, (_, index) => row(`r${index}`, cantSplit));
+  const linesOf = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => paragraph(`${prefix}${index + 1}`));
+  const lineTexts = (count: number) => Array.from({ length: count }, (_, index) => `l${index + 1}`).join(',');
+  // An auto header row of twelve lines (120pt), taller than every 100pt band.
+  const autoHeader = (cantSplit = false) => ({
+    ...row('', cantSplit, true), cells: [{ ...cell(''), content: linesOf('l', 12) }],
+  });
+  // An exact 95pt header row: the margin band (100pt) holds it, the 80pt band
+  // a three-line page header leaves does not.
+  const exactHeader = (cantSplit = false) => ({ ...row('hd', cantSplit, true), rowHeight: 95, rowHeightRule: 'exact' });
+  const threeLineHeader = { headers: { default: { body: linesOf('h', 3) }, first: null, even: null } };
+  const floating = (rows: readonly object[]) => ({
+    ...(tableOf(rows) as object),
+    tblpPr: {
+      leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'text', tblpX: 0, tblpY: 0,
+    },
+  });
+  const nested = (rows: readonly object[]) => tableOf([{
+    ...row(''), cells: [{ ...cell(''), content: [tableOf(rows), paragraph('')] }],
+  }]);
+  const ownerSegmented = () => tableOf([exactHeader(), {
+    ...row(''),
+    cells: [{ ...cell(''), content: [paragraph('fr', frame({ vAnchor: 'page', hAnchor: 'page', y: 30 })), paragraph('x')] }],
+  }, ...sourceRows(15)]);
+  const twelveThenRows = [lineTexts(10), `l11,l12,${rowsFrom(0, 7)}`, `${rowsFrom(8, 14)},p`];
+  const headerThenRows = ['hd', rowsFrom(0, 7), `${rowsFrom(8, 14)},p`];
+  it.each([
+    // The auto header row splits on page 1; pages 2 and 3 leave it out.
+    ['an auto header row taller than every band', () => ({ body: [tableOf([autoHeader(), ...sourceRows(15)]), paragraph('p')] }), twelveThenRows],
+    // Every page of the section offers the 80pt band (mode 15), or a
+    // story-narrowed page start places whole rows (before mode 15).
+    ['a header row between the story-narrowed band and the margin band', () => ({
+      ...threeLineHeader, body: [tableOf([exactHeader(), ...sourceRows(15)]), paragraph('p')],
+    }), headerThenRows],
+    ['a cantSplit header row between the two bands', () => ({
+      ...threeLineHeader, body: [tableOf([exactHeader(true), ...sourceRows(15, true)]), paragraph('p')],
+    }), headerThenRows],
+    // Kept whole, the cantSplit row is clipped at the band end on page 1.
+    ['a cantSplit auto header row taller than every band', () => ({
+      body: [tableOf([autoHeader(true), ...sourceRows(15, true)]), paragraph('p')],
+    }), [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]],
+    ['a floating table with a header row between the two bands', () => ({
+      ...threeLineHeader, body: [floating([exactHeader(), ...sourceRows(15)]), paragraph('p')],
+    }), headerThenRows],
+    ['a floating table with an auto header row taller than every band', () => ({
+      body: [floating([autoHeader(), ...sourceRows(15)]), paragraph('p')],
+    }), [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]],
+    // The nested table's fresh band is its cell's band on a fresh page.
+    ['a nested table with an auto header row taller than every band', () => ({
+      body: [nested([autoHeader(), ...sourceRows(15)]), paragraph('p')],
+    }), twelveThenRows],
+    ['an owner-segmented table with a header row between the two bands', () => ({
+      ...threeLineHeader, body: [ownerSegmented(), paragraph('p')],
+    }), ['hd,fr,x', rowsFrom(0, 7), `${rowsFrom(8, 14)},p`]],
+  ] as const)('ends the pagination of %s', (_name, over, expected) => {
+    for (const settings of bothModes) {
+      expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, settings))).toEqual(expected);
+    }
+  });
+
+  // A 100pt exact header row fills the 100pt band that every page offers:
+  // repeated, it would leave the source row recovered below it past the
+  // band end, consumed without being painted. It is left out of those
+  // fragments, as at a story-narrowed page start.
+  it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
+    const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
+      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
+    }
+  });
+
+  // The same with a 95pt exact header row and a 6pt top cell margin: the
+  // source row starts inside the band (115pt), its content past the band end
+  // (121pt). Its line is painted on page 2, inside the clip.
+  it('leaves out a repeated header row whose source content would start past the band end', () => {
+    const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const table = { ...(tableOf([header, ...sourceRows(15)]) as object), cellMarginTop: 6 };
+      const pages = narrowPages({ ...noStories, section, body: [table, paragraph('p')] }, settings);
+      const texts = paintedTexts(pages);
+      expect(texts).toEqual(pageTexts(pages));
+      expect(texts[0]).toBe('hd');
+      expect(texts.slice(1).join(',')).toBe(`${rowsFrom(0, 14)},p`);
+      for (const page of pages.slice(1)) {
+        const placed = page.layers.body[0]!;
+        if (placed.kind !== 'table' || placed.clipBounds === undefined) continue;
+        const clipEnd = placed.clipBounds.yPt + placed.clipBounds.heightPt;
+        for (const placedRow of placed.rows) {
+          expect(placedRow.cells[0]!.contentBounds.yPt).toBeLessThan(clipEnd);
+        }
+      }
+    }
+  });
+
+  // Round-3 shapes of the same loss, each painted on page 2 without the
+  // header row: a second cell whose 6pt top margin puts its content past
+  // the band end while the first cell's starts inside it; 6pt of paragraph
+  // spacing before the line; a nested 110pt exact row under a 100pt header
+  // row (clipped to nothing in the nested table); a nested table whose own
+  // 95pt header row and 6pt top margin leave its content past its clip.
+  const marginCell = (text: string) => ({ ...cell(text), marginTop: 6 });
+  it.each([
+    ['a second cell with a top margin', 95, () => [...sourceRows(1).map((source) => ({
+      ...source, cells: [{ ...cell('r0'), widthPt: 40 }, { ...marginCell('s0'), widthPt: 40 }],
+    })), ...sourceRows(3).slice(1)], 'r0,s0'],
+    ['paragraph spacing before the line', 95, () => [{
+      ...row(''), cells: [{ ...cell(''), content: [{ ...paragraph('r0'), spaceBefore: 6 }] }],
+    }, ...sourceRows(3).slice(1)], 'r0'],
+    ['a hidden paragraph and a top margin', 95, () => [{
+      ...row(''), cells: [{ ...marginCell(''), content: [{ ...paragraph(''), markVanish: true }, paragraph('r0')] }],
+    }, ...sourceRows(3).slice(1)], 'r0'],
+    ['a nested exact header row taller than the band', 100, () => [{
+      ...row(''), cells: [{ ...cell(''), content: [tableOf([{ ...row('x', false, true), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]), paragraph('')] }],
+    }, ...sourceRows(3).slice(1)], 'x'],
+    ['a nested exact row taller than the band', 100, () => [{
+      ...row(''), cells: [{ ...cell(''), content: [tableOf([{ ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]), paragraph('')] }],
+    }, ...sourceRows(3).slice(1)], 'x'],
+  ] as const)('leaves out a repeated header row above %s past the band end', (_name, headerPt, rows, firstShown) => {
+    const header = { ...row('hd', false, true), rowHeight: headerPt, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...rows()]), paragraph('p')] }, settings);
+      const texts = paintedTexts(pages);
+      expect(texts).toEqual(pageTexts(pages));
+      expect(texts[0]).toBe('hd');
+      expect(texts[1]!.startsWith(firstShown)).toBe(true);
+      expect(texts.join(',')).not.toMatch(/hd,.*hd/);
+    }
+  });
+
+  // A cantSplit row of rotated text (§17.4.72) with a 6pt top margin below
+  // a 95pt header row: the text box starts past the band end. The row is
+  // painted on page 2 without the header row, its text inside the clip.
+  it('leaves out a repeated header row above rotated cell text past the band end', () => {
+    const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
+    const rotated = { ...row('', true), cells: [{ ...marginCell('rotated'), textDirection: 'tbRl' }] };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, rotated, row('r1')]), paragraph('p')] }, settings);
+      const placed = pages[1]!.layers.body[0]!;
+      expect(placed.kind).toBe('table');
+      if (placed.kind !== 'table') continue;
+      expect(placed.rows.map((placedRow) => placedRow.repeatedHeader === true)).not.toContain(true);
+      // The rotated content box, mapped into the table as canvas-table.ts paints it.
+      const placedCell = placed.rows[0]!.cells[0]!;
+      const m = placedCell.verticalText!.transform;
+      const box = placedCell.contentBounds;
+      const topPt = Math.min(m.b * box.xPt + m.d * box.yPt + m.f, m.b * (box.xPt + box.widthPt) + m.d * box.yPt + m.f,
+        m.b * box.xPt + m.d * (box.yPt + box.heightPt) + m.f, m.b * (box.xPt + box.widthPt) + m.d * (box.yPt + box.heightPt) + m.f);
+      expect(placed.clipBounds === undefined || topPt < placed.clipBounds.yPt + placed.clipBounds.heightPt).toBe(true);
+      expect(pageTexts(pages).join(',')).toContain('rotated');
+    }
+  });
+
+  // A blank cell beside visible content is no content that the header rows
+  // crowd out: an 80pt header row of two labels repeats above a cantSplit
+  // row holding "V" beside an empty rotated cell, or a cell of spaces, with
+  // a 21pt top margin (its empty box would start past the band end).
+  it.each([
+    ['an empty rotated cell', { ...cell(''), marginTop: 21, textDirection: 'tbRl' }],
+    ['a cell of spaces', { ...cell('   '), marginTop: 21 }],
+  ] as const)('repeats the header row above a row with %s', (_name, blank) => {
+    const header = {
+      ...row('', false, true), rowHeight: 80, rowHeightRule: 'exact',
+      cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
+    };
+    const data = { ...row('', true), cells: [{ ...cell('V'), widthPt: 40 }, { ...blank, widthPt: 40 }] };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
+      expect(paintedTexts(pages)).toEqual(['Code,Qty', 'Code,Qty,V', 'P']);
+    }
+  });
+
+  // Header rows stay where leaving them out would not help: a floating
+  // table admits a 105pt exact row intact below its 15pt header row, and a
+  // 25pt exact cantSplit row clips its second cell's text (30pt top margin)
+  // with or without the 80pt header row above it.
+  it('repeats the header row of a floating table above an over-band exact row', () => {
+    const header = { ...row('', false, true), cells: [{ ...cell('Label'), widthPt: 40 }, { ...cell('Value'), widthPt: 40 }] };
+    const body = [header, ...sourceRows(8).map((source) => ({ ...source, cells: [{ ...source.cells[0]!, colSpan: 2 }] })),
+      { ...row('', false), cells: [{ ...cell('tall'), colSpan: 2 }], rowHeight: 105, rowHeightRule: 'exact' }];
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [floating(body), paragraph('p')] }, settings);
+      expect(paintedTexts(pages)[1]!.startsWith('Label,Value')).toBe(true);
+    }
+  });
+  it('repeats the header row above an exact cell whose own clip hides its text either way', () => {
+    const header = {
+      ...row('', false, true), rowHeight: 80, rowHeightRule: 'exact',
+      cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
+    };
+    const data = {
+      ...row('', true), rowHeight: 25, rowHeightRule: 'exact',
+      cells: [{ ...cell('V'), widthPt: 40 }, { ...cell('hidden'), marginTop: 30, widthPt: 40 }],
+    };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
+      expect(paintedTexts(pages)[1]!.startsWith('Code,Qty,V')).toBe(true);
+    }
+  });
+
+  // A nested table whose own 95pt header row and 6pt top margin leave the
+  // nested band no room: its header row is left out the same way.
+  it('leaves out the repeated header row of a nested table that crowds out its content', () => {
+    const inner = { ...(tableOf([{ ...row('nh', false, true), rowHeight: 95, rowHeightRule: 'exact' }, ...sourceRows(12)]) as object), cellMarginTop: 6 };
+    for (const settings of bothModes) {
+      const outer = tableOf([{ ...row(''), cells: [{ ...cell(''), content: [inner, paragraph('')] }] }]);
+      const pages = narrowPages({ ...noStories, section, body: [outer, paragraph('p')] }, settings);
+      const texts = paintedTexts(pages);
+      expect(texts).toEqual(pageTexts(pages));
+      expect(texts.join(',')).toBe(`nh,${rowsFrom(0, 11)},p`);
+    }
+  });
+
+  // A nested table continued below a 95pt header row and a 6pt top margin
+  // would charge 101pt on the 100pt band, which admission can never place.
+  it('leaves out a repeated header row above a nested continuation the band cannot hold with it', () => {
+    const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
+    const inner = tableOf([{ ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]);
+    const outer = { ...(tableOf([header, { ...row(''), cells: [{ ...cell(''), content: [inner, paragraph('')] }] }]) as object), cellMarginTop: 6 };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [outer, paragraph('p')] }, settings);
+      expect(pageTexts(pages).join('|')).toMatch(/^hd\|x.*y.*p$/);
+    }
+  });
+
+  // A three-line footnote referred to from a 110pt exact row nested in a
+  // body row: the nested row is clipped at the band its note leaves, as a
+  // body row is (#2495), and the note lies whole on the page.
+  it('clips a footnoted nested exact row taller than the band above its note', () => {
+    const noted = { ...row(''), cells: [footnoted()], rowHeight: 110, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const pages = narrowPages({
+        ...noStories, section, body: [nested([noted, row('r2')]), paragraph('p')],
+        footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
+      }, settings);
+      expect(pageTexts(pages)).toEqual(['r1', 'r2,p']);
+      const notes = pages[0]!.layers.notes;
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.flowBounds.yPt + notes[0]!.flowBounds.heightPt).toBeLessThanOrEqual(120 + 1e-6);
+      expect(pages[1]!.layers.notes).toHaveLength(0);
+    }
+  });
+
+  // The header rows of a page are its own occurrence (a PAGE field,
+  // §17.16.5.43, reacquired per page): seven lines and "AA I" (90pt) fit
+  // the 100pt band, "AA II" wraps to 110pt. Page 2 leaves the header row out
+  // rather than leave pages blank until a page number lays it out short
+  // enough again (page 5, "AA V").
+  it('leaves out a page-dependent header row the page does not hold instead of skipping pages', () => {
+    const pageField = {
+      type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '1', bold: false, italic: false,
+      underline: false, strikethrough: false, fontSize: 20, color: null, fontFamily: 'NotInMetrics', background: null, vertAlign: null,
+    };
+    const header = {
+      ...row('', false, true),
+      cells: [{ ...cell(''), content: [...linesOf('h', 7), { ...paragraph(''), runs: [textRun('AA ', 20), pageField] }] }],
+    };
+    for (const settings of bothModes) {
+      const pages = narrowPages({
+        ...noStories, section: { ...section, pageNumType: { start: 1, fmt: 'upperRoman' } },
+        body: [tableOf([header, row('r0'), row('r1')]), paragraph('p')],
+      }, settings);
+      expect(pageTexts(pages)).toEqual(['h1,h2,h3,h4,h5,h6,h7,AA I,r0', 'r1,p']);
+    }
+  });
+
+  // An exact or atLeast row taller than the band, nested in a body row, is
+  // clipped in its own fresh band as a body row is (#2495), on a page no
+  // story narrows at its start; kept whole, the body row could not be
+  // admitted on any page. At a story-narrowed page start before mode 15 the
+  // whole-row rule places the body row whole, as before.
+  it.each([
+    ['a nested exact row taller than every band', () => ({
+      body: [nested([row('a'), { ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, ...sourceRows(5)]), paragraph('p')],
+    }), ['a', 'x', `${rowsFrom(0, 4)},p`], ['a', 'x', `${rowsFrom(0, 4)},p`]],
+    ['a nested exact header row between the two bands', () => ({
+      ...threeLineHeader, body: [nested([exactHeader(), ...sourceRows(15)]), paragraph('p')],
+    }), headerThenRows, [`hd,${rowsFrom(0, 14)}`, 'p']],
+    ['a nested exact row between the two bands', () => ({
+      ...threeLineHeader, body: [nested([{ ...row('x'), rowHeight: 95, rowHeightRule: 'exact' }, ...sourceRows(5)]), paragraph('p')],
+    }), ['x', `${rowsFrom(0, 4)},p`], [`x,${rowsFrom(0, 4)}`, 'p']],
+  ] as const)('clips %s in its own band', (_name, over, mode15, before15) => {
+    expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, { compatibilityMode: 15 }))).toEqual(mode15);
+    expect(pageTexts(narrowPages({ ...noStories, section, ...over() }))).toEqual(before15);
+  });
+
+  // The header row a fresh page can hold is still repeated there: in a
+  // continuous section on a taller page (300pt, a 260pt band) the 200pt
+  // exact header row heads each page; a section of 140pt pages that
+  // follows such a page leaves it out, as no page of it holds the row.
+  it.each([
+    ['repeats a header row on the taller pages of its section', { ...section, pageHeight: 300 }, section,
+      ['x', `hd,${rowsFrom(0, 5)}`, `hd,${rowsFrom(6, 11)}`, `hd,${rowsFrom(12, 17)}`, `hd,${rowsFrom(18, 23)}`, `hd,${rowsFrom(24, 29)}`, 'p']],
+    ['leaves out a header row no page of its section holds', section, { ...section, pageHeight: 300 },
+      ['x', 'hd', rowsFrom(0, 9), rowsFrom(10, 19), rowsFrom(20, 29), 'p']],
+  ] as const)('%s after a continuous section break', (_name, tableSection, earlierSection, expected) => {
+    const header = { ...row('hd', false, true), rowHeight: 200, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const pages = narrowPages({
+        ...noStories, section: tableSection,
+        body: [paragraph('x'), { type: 'sectionBreak', kind: 'continuous', geom: earlierSection, titlePage: false },
+          tableOf([header, ...sourceRows(30)]), paragraph('p')],
+      }, settings);
+      expect(pageTexts(pages)).toEqual(expected);
+    }
   });
 });

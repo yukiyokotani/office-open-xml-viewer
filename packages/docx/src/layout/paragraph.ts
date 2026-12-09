@@ -26,11 +26,6 @@ import {
   segmentCharacterGridDeltaPx,
   type CondensedAdvanceUnits,
 } from '../line-breaker/advance.js';
-import {
-  authoredReferenceVerticalMetric,
-  mayUseAuthoredReferenceVerticalMetric,
-} from '../line-breaker/font-metrics.js';
-import { referenceFontDecorationMetrics, referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { shadowInkBounds } from './vml-shadow.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
@@ -40,7 +35,7 @@ import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { wordTextBoxVerticalMode } from './compatibility.js';
-import { wordCellContentClipEscapesInlinePicture } from './table-compatibility.js';
+import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
 import {
   autoContrastColor,
   canvasFontString,
@@ -87,7 +82,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -177,6 +172,7 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
+  wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
@@ -314,10 +310,6 @@ type RetainedInkMetric = Pick<
 
 interface RetainedTextGeometryPlan {
   readonly base: RetainedInkMetric;
-  readonly fontRule?: Readonly<{
-    geometry: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
-    sizePt: number;
-  }>;
   readonly underline?: Readonly<{
     authoredStyle?: string;
     color: string;
@@ -364,11 +356,6 @@ export interface MeasuredTabPlanSegment {
     readonly authoredStyle?: string;
     readonly color: string;
     readonly probe: RetainedInkMetric;
-    /** The admitted catalogued face's rule, as for text segments. */
-    readonly fontRule?: Readonly<{
-      geometry: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
-      sizePt: number;
-    }>;
   }>;
   readonly leaderShape?: Readonly<{
     glyph: string;
@@ -2077,7 +2064,6 @@ export function planLine(input: PlanLineInput): LineLayout {
             base: segment.underline.base,
             color: segment.underline.color,
             underline: segment.underline,
-            ...(segment.underline.fontRule ? { fontRule: segment.underline.fontRule } : {}),
           })
         : undefined;
       // The tab's own font box centres its over-side underline.
@@ -2212,7 +2198,6 @@ export function planLine(input: PlanLineInput): LineLayout {
             color: retainedColorString(style.color),
             ...(retainedGeometry.underline ? { underline: retainedGeometry.underline } : {}),
             ...(retainedGeometry.strike ? { strike: retainedGeometry.strike } : {}),
-            ...(retainedGeometry.fontRule ? { fontRule: retainedGeometry.fontRule } : {}),
           })
         : style.decorations;
       const emphasis = retainedGeometry?.emphasis ? {
@@ -2666,6 +2651,15 @@ export interface ParagraphAcquisitionOptions {
   readonly uprightTableWrapExclusions?: readonly WrapExclusion[];
   /** Present only while acquiring a paragraph hosted by a table cell. */
   readonly anchorCellBounds?: LayoutRect;
+  /** The authored content height of that cell (0 when it has none): the
+   * height of the cell box a horizontal-section layoutInCell anchor aligns
+   * in before the anchor grows it to its own extent
+   * (`word-layout-in-cell-reference-box`). Null when the cell has no cell
+   * box (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
+  readonly anchorCellContentHeightPt?: number | null;
+  /** The cell is a fragment of a row split across pages: an overlay keeps
+   * the frames it had before `word-layout-in-cell-reference-box`. */
+  readonly anchorCellSplitRow?: boolean;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -2698,8 +2692,11 @@ export interface ParagraphAcquisitionOptions {
    * header, footer or note story given one. Absent (a table cell, whose page
    * position only pagination knows) the page frames of its drawings' text box
    * stories are unknown. Page-owned drawing axes never receive it.
+   * `cellContentTopPt` is the block translation of a table cell's content
+   * top, which an overlay placed from it receives instead of `yPt`
+   * (DrawingLayout.anchorLayer.cellTopVertical).
    */
-  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -2911,10 +2908,23 @@ function textPlacement(
   // The vertical guide follows its positioned base. Horizontal guides
   // retain their placement relative to the line baseline.
   const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
+  // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column stands at its axis,
+  // its top half its length above the centre of the base's font box.
+  const rubyColumn = rubyCell?.column;
+  const rubyColumnBox = rubyColumn ? segment.selectedFaceFontBox : undefined;
+  if (rubyColumn && !rubyColumnBox) {
+    throw new Error('A rightVertical ruby column requires the base face font box');
+  }
+  const rubyColumnTopPt = rubyColumn && rubyColumnBox
+    ? baselineOffsetPt - (rubyColumnBox.ascentPt - rubyColumnBox.descentPt) / 2 - rubyColumn.lengthPx / rubyScale / 2
+    : 0;
   const rubyPaintOps: RetainedGlyphPaintOperation[] | undefined = rubyCell && rubyOriginsPx
     ? rubyCell.units.map((unit, index) => ({
         text: unit.text,
-        origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        origin: rubyColumn
+          ? { xPt: rubyColumn.axisPx / rubyScale, yPt: rubyColumnTopPt + rubyOriginsPx[index]! / rubyScale }
+          : { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        ...(rubyColumn ? { turnedColumn: true as const } : {}),
         advancePt: unit.advancePx / rubyScale,
         fontRoute: unit.fontRoute,
         fontSizePt: segment.ruby!.fontSizePt,
@@ -2993,6 +3003,10 @@ function textPlacement(
       paintOps: rubyPaintOps,
     } } : {}),
     ...(segment.emphasisMark ? { emphasisMark: segment.emphasisMark } : {}),
+    ...(segment.effects ? (() => {
+      const textEffects = wordRunTextEffects(segment.effects, calcEffectiveFontPx(segment, 1));
+      return textEffects ? { textEffects } : {};
+    })() : {}),
     ...(segment.highlight ? {
       highlight: retainedHighlightColor(segment.highlight),
     } : {}),
@@ -3509,16 +3523,8 @@ function retainedGeometryPlan(
       clusterInk,
     };
   })() : undefined;
-  // The admitted reference face's own rule, when the decorated text draws in
-  // that face (the low-line probe resolves to it); other faces keep the
-  // glyph-probe geometry.
-  const fontRule = (underline || strike) && segment.referenceFontDecoration
-    && shapeProbe('_').spans[0]?.font.requestedFamily === segment.authoredFontFamily
-    ? { geometry: segment.referenceFontDecoration, sizePt: request.fontSizePt }
-    : undefined;
   return {
     base,
-    ...(fontRule ? { fontRule } : {}),
     ...(underline ? { underline } : {}),
     ...(strike ? { strike } : {}),
     ...(emphasis ? { emphasis } : {}),
@@ -4604,21 +4610,9 @@ function planMeasuredLines(
         };
         if (textSource?.underline) {
           const textColor = textSource.color ? `#${textSource.color}` : '#000000';
-          // The face's own rule when its exact catalogued tuple is admitted,
-          // as for the run's text (retainedGeometryPlan).
-          const ruleFont = shapeTabGlyph('_').spans[0]?.font;
-          const ruleGeometry = ruleFont && ((ruleFont.source === 'local'
-              && ruleFont.resourceIdentity?.startsWith('office-local:') === true)
-            || (ruleFont.source === 'native' && ruleFont.installedFamily === true)
-            || (mayUseAuthoredReferenceVerticalMetric(ruleFont)
-              && authoredReferenceVerticalMetric(ruleFont, undefined, 'word', referenceFontFormatOf(textService))))
-            ? referenceFontDecorationMetrics(ruleFont.requestedFamily, ruleFont.weight, ruleFont.style,
-              referenceFontFormatOf(textService))
-            : undefined;
           underline = {
             base: selectedMetric('M'),
             probe: selectedMetric('_'),
-            ...(ruleGeometry ? { fontRule: { geometry: ruleGeometry, sizePt: tab.fontSize } } : {}),
             color: richRun?.underlineColor && richRun.underlineColor !== 'auto'
               ? `#${richRun.underlineColor}` : textColor,
             ...(richRun?.underlineStyle ? { authoredStyle: richRun.underlineStyle } : {}),
@@ -5695,10 +5689,64 @@ function acquireAnchorOccurrence(
         pageParity: baseFrames?.pageParity ?? null,
         pageBandDistances: baseFrames?.pageBandDistances ?? null,
       };
-  const acquiredResult = resolveAnchorFrame({
+  // `word-layout-in-cell-reference-box`: in a horizontal section the page and
+  // margin references of a layoutInCell object are the cell box, as tall as
+  // the cell's authored content height grown to the object's own extent. The
+  // object size keeps resolving against the frames the box replaces
+  // (sizeFrames), so a size relative to the page or margin is not resolved
+  // again against a box it has itself grown. The page band insets of `inside`
+  // and `outside` (wordPageBandAlignInsetsPt) belong to the page, not the cell.
+  // A VML shape (allowincell) is not the measured DrawingML layoutInCell
+  // and keeps the frames it had before the rule.
+  const objectSize = layoutInCellFrame && !coordinateSpace && options.anchorCellContentHeightPt !== null
+    && outer.run.anchorAcquisitionInput.vml !== true
+    ? resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames) : null;
+  let cellFrames: AnchorReferenceFramesInput | null = null;
+  if (layoutInCellFrame && objectSize) {
+    const effects = outer.run.anchorAcquisitionInput.parentEffectExtent;
+    const cellBox = {
+      ...layoutInCellFrame,
+      heightPt: wordLayoutInCellReferenceHeightPt(
+        options.anchorCellContentHeightPt ?? 0,
+        objectSize.heightPt
+          + (effects.topStatus === 'valid' ? effects.topPt ?? 0 : 0)
+          + (effects.bottomStatus === 'valid' ? effects.bottomPt ?? 0 : 0),
+      ),
+    };
+    cellFrames = {
+      ...referenceFrames,
+      page: referenceFrames.page ? { ...referenceFrames.page, ...cellBox } : null,
+      margin: referenceFrames.margin ? { ...referenceFrames.margin, ...cellBox } : null,
+      pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
+    };
+  }
+  let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: referenceFrames,
+    frames: cellFrames ?? referenceFrames,
+    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  // An overlay aligned in the cell box (cellTopVerticalAt below) is stated
+  // from the content top and authored height of a whole cell. A fragment of
+  // a row split across pages has neither, so there the overlay keeps the
+  // frames it had before the rule: directly when the cell is known to be
+  // such a fragment, otherwise through the translation retained for
+  // paragraphInSplitRow.
+  let splitRowTranslationPt: PointPt | undefined;
+  if (cellFrames && acquiredResult.status === 'resolved'
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame)
+    && !wordLayoutInCellOwnsRowContainment(behavior.allowOverlap === true, acquiredResult.geometry.wrap.kind)) {
+    const unboxed = resolveAnchorFrame({ acquisition: outer.run.anchorAcquisitionInput, frames: referenceFrames });
+    if (options.anchorCellSplitRow) {
+      acquiredResult = unboxed;
+      cellFrames = null;
+    } else if (unboxed.status === 'resolved') {
+      splitRowTranslationPt = {
+        xPt: unboxed.geometry.objectFrame.xPt - acquiredResult.geometry.objectFrame.xPt,
+        yPt: unboxed.geometry.objectFrame.yPt - acquiredResult.geometry.objectFrame.yPt,
+      };
+    }
+  }
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
   }
@@ -5742,6 +5790,17 @@ function acquireAnchorOccurrence(
   }
   const allowOverlap = behavior.allowOverlap;
   const layoutInCell = behavior.layoutInCell;
+  type ResolvedAnchor = Extract<AnchorFrameResult, { status: 'resolved' }>;
+  const containsInCellAt = (placed: ResolvedAnchor): boolean => layoutInCell
+    && options.anchorCellBounds !== undefined
+    && wordLayoutInCellOwnsRowContainment(allowOverlap, placed.geometry.wrap.kind);
+  // `word-layout-in-cell-reference-box`: an overlay aligned in the cell box
+  // states its block coordinate from the cell content top. A drawing the row
+  // contains, or one that wraps text, stays with its paragraph.
+  const cellBoxVertical = cellFrames !== null
+    && acquiredResult.axes.vertical.status === 'resolved'
+    && CELL_BOX_VERTICAL_FRAMES.has(acquiredResult.axes.vertical.referenceFrame);
+  const cellTopVerticalAt = (placed: ResolvedAnchor): boolean => cellBoxVertical && !containsInCellAt(placed);
   // The outer drawing's final placement. With `storyPageFrames` its text box
   // story's page-placed content (positioned tables of its tables) resolves
   // against those page frames (stated in the box's frame), so the placement
@@ -5905,10 +5964,15 @@ function acquireAnchorOccurrence(
       vertical: anchorAxisOwnership(placed.effectiveResult, 'vertical', inCell) === 'host',
     };
     if ((follows.horizontal || follows.vertical) && !hostFlow) return null;
+    // An overlay placed from the cell content top is painted and indexed
+    // from there (page-layers.ts), so its story's page frames come back
+    // through that origin, not through the paragraph's.
+    const fromCellTop = cellTopVerticalAt(placed.effectiveResult);
+    if (follows.vertical && fromCellTop && hostFlow!.cellContentTopPt === undefined) return null;
     const toPage = composeAffine(
       translationAffine(
         follows.horizontal ? hostFlow!.xPt : 0,
-        follows.vertical ? hostFlow!.yPt : 0,
+        follows.vertical ? fromCellTop ? hostFlow!.cellContentTopPt! : hostFlow!.yPt : 0,
       ),
       composeAffine(
         placed.uprightTransform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
@@ -5996,6 +6060,15 @@ function acquireAnchorOccurrence(
       }
     }
   }
+  const containsInCell = containsInCellAt(effectiveResult);
+  // Ownership says how the resolved drawing translates. Inside/outside
+  // position and size references can still read page parity in a cell.
+  const readsPageParity = layoutInCellFrame !== null && (
+    Object.values(effectiveResult.axes).some((axis) => axis.status === 'resolved'
+      && (axis.pageParity !== null || axis.relativeFrom === 'insideMargin' || axis.relativeFrom === 'outsideMargin'))
+    || Object.values(effectiveResult.geometry.size).some((size) => size.source === 'relative'
+      && (size.relativeFrom === 'insideMargin' || size.relativeFrom === 'outsideMargin'))
+  );
   const drawing: DrawingLayout = {
     kind: 'drawing',
     id: `${options.id}:anchor-drawing:${occurrenceId}`,
@@ -6016,6 +6089,7 @@ function acquireAnchorOccurrence(
       behindDoc: behavior.behindDoc,
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
+      ...(readsPageParity ? { pageDependent: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',
@@ -6029,14 +6103,15 @@ function acquireAnchorOccurrence(
       ...(behavior.layoutInCell && options.anchorCellBounds
         ? { layoutInCell: true as const }
         : {}),
-      ...(behavior.layoutInCell
-        && wordLayoutInCellOwnsRowContainment(
-          behavior.allowOverlap,
-          effectiveResult.geometry.wrap.kind,
-        )
-        && options.anchorCellBounds
-        ? { cellContainment: true as const }
-        : {}),
+      ...(containsInCell ? { cellContainment: true as const } : {}),
+      ...(cellTopVerticalAt(effectiveResult) ? {
+        cellTopVertical: true as const,
+        ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
+      } : {}),
+      ...(options.anchorCellBounds && wordExactRowDrawingKeepsBlockIntervalOnly({
+        layoutInCell: behavior.layoutInCell,
+        drawingMlGroupMember: outer.run.anchorAcquisitionInput.group !== null,
+      }) ? { exactRowBlockClip: true as const } : {}),
       ...(outer.run.anchorAcquisitionInput.storyPagePosition === true
         ? { storyPagePosition: true as const } : {}),
     },
@@ -6515,6 +6590,18 @@ export function acquireShapeTextBoxLayout(
       bounds: innerBounds,
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
+      // Inside a turned host (a rotated text box or cell), or turned itself
+      // by its shape rotation, a horizontal box's lines are turned: its ruby
+      // guide stays as it was (WORD_RUBY_ALIGN_PLACEMENT is unmeasured there).
+      ...(!verticalMode && (options.environment.nonHorizontalContainerFlow === true
+        || options.environment.withinRotatedFrame === true
+        || options.environment.verticalFrameLines !== undefined
+        || options.environment.verticalCJK === true
+        || (options.environment.pageWritingMode !== undefined
+          && options.environment.pageWritingMode !== 'horizontal-tb')
+        || (!shape.textUpright && (shape.rotation ?? 0) % 360 !== 0)
+        || (stackedWordArt && shape.flipV))
+        ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
       ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
@@ -7479,11 +7566,15 @@ function paragraphAcquisitionKey(
         : null,
     ] : null,
     lineOnly || !hasAnchoredPayload ? null : JSON.stringify(options.anchorCellBounds ?? null),
+    lineOnly || options.anchorCellBounds === undefined ? null
+      : options.anchorCellContentHeightPt === null ? 'none' : options.anchorCellContentHeightPt ?? 0,
+    lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
       ? null
-      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt],
+      : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
+        options.hostFlowPageTranslationPt.cellContentTopPt ?? null],
     lineOnly || !hasCompleteTextBox || options.hostPageFrames === undefined
       ? null
       : JSON.stringify(options.hostPageFrames),
@@ -8849,6 +8940,32 @@ function sliceParagraphDecoration(
     }];
   });
   return { box, borders };
+}
+
+const CELL_BOX_VERTICAL_FRAMES: ReadonlySet<string> = new Set(['page', 'margin', 'topMargin', 'bottomMargin']);
+
+/** A cell paragraph in a fragment of a row split across pages: each overlay
+ * aligned in the cell box (`word-layout-in-cell-reference-box`) returns to
+ * the place it has without the box and travels with the paragraph again. The
+ * same paragraph when it holds none. */
+export function paragraphInSplitRow(paragraph: ParagraphLayout): ParagraphLayout {
+  if (!paragraph.drawings.some((drawing) => drawing.anchorLayer?.splitRowTranslationPt)) return paragraph;
+  const moved = new Map<string, PointPt>();
+  const drawings = paragraph.drawings.map((drawing) => {
+    const delta = drawing.anchorLayer?.splitRowTranslationPt;
+    if (!delta) return drawing;
+    for (const id of [drawing.id.replace(':drawing:', ':textbox:'), ...(drawing.textBoxIds ?? [])]) moved.set(id, delta);
+    const { cellTopVertical: _cellTopVertical, splitRowTranslationPt: _translation, ...anchorLayer } = drawing.anchorLayer!;
+    return Object.freeze({ ...translateDrawing(drawing, delta), anchorLayer: Object.freeze(anchorLayer) });
+  });
+  return Object.freeze({
+    ...paragraph,
+    drawings: Object.freeze(drawings),
+    textBoxes: Object.freeze(paragraph.textBoxes.map((textBox) => {
+      const delta = moved.get(textBox.id);
+      return delta ? translateTextBox(textBox, delta) : textBox;
+    })),
+  });
 }
 
 /** Produces a continuation without reacquiring text or touching a measurer. */

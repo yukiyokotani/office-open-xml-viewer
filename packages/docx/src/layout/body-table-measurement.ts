@@ -39,7 +39,12 @@ import type {
   OwnerSegmentEntry,
 } from './body-layout-kernel.js';
 import { retainedTableRecord } from './acquisition-state.js';
-import { type RetainedTableAcquisition, shareRotatedCellReacquisition } from './table-acquisition.js';
+import {
+  type RetainedTableAcquisition,
+  hasPagePlacedContent,
+  retainedTableAcquisitionIsReusableAcrossPages,
+  shareRotatedCellReacquisition,
+} from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
 import { layoutTable as layoutRetainedTableInput } from './table.js';
 import {
@@ -322,6 +327,7 @@ export function measureBodyTableEntry(
       blockExtentPt: 0,
       nextCursor: Object.freeze({ kind: 'table' as const, cursor }),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;
@@ -1853,7 +1859,7 @@ function takeUprightFlowFragment(
 
 type InFlowTableFragment =
   | Readonly<{ kind: 'retry'; retryAtBlockStartPt: number }>
-  | Readonly<{ kind: 'fresh-flow-region' }>
+  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true }>
   | Readonly<{
       kind: 'fragment';
       result: ReturnType<typeof takeTableFragment>;
@@ -1869,11 +1875,27 @@ function takeInFlowTableFragment(
   retained: RetainedTableAcquisition,
   cursor: ReturnType<typeof startTableFragmentCursor>,
 ): InFlowTableFragment {
+  if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const, freshPage: true as const });
   const { dependencies, services, state, sessionState } = context;
   const pageHeightPt = state.pageH;
   const fragmentContext: TableFragmentContext = {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
+    // A row whose authored exact or atLeast track exceeds a fresh band is
+    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
+    clipsOverBandTrack: true,
+    // So does a table nested in its rows, on a page no story narrows at its
+    // start (TableFragmentContext.clipsNestedOverBandTrack).
+    clipsNestedOverBandTrack: true,
+    // No page of the section offers a body band taller than its margins
+    // give along the block axis (a header or footer only narrows it); in a
+    // vertical section, along either page axis.
+    pageBandBoundPt: Math.max(
+      request.freshPageBlockExtentPt,
+      state.pageH - state.marginTop - state.marginBottom,
+      state.verticalPhys === undefined ? 0 : state.pageWidth - state.marginLeft - state.marginRight,
+    ),
     placement: {
       container: {
         id: request.location.flowDomainId,
@@ -1980,6 +2002,8 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),
@@ -2017,17 +2041,10 @@ function measureAdjacentTableGroup(
   request: AdjacentBodyTableRequest,
   operations: BodyTableMeasurementOperations,
 ): TableMeasureResult {
-  const { dependencies, state } = context;
-
   if (request.cursor && request.cursor.kind !== 'adjacent-table-group') {
     throw new Error('Adjacent table group acquisition received an ordinary table cursor');
   }
-  const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
-    const table = operations.sourceElement(dependencies.source, tableInput.source);
-    if (table.type !== 'table') throw new Error('Table source kind mismatch');
-    return { table, sourceIndex: tableInput.source.path[0]! };
-  }), request.availableInlineExtentPt);
-  const combined = combinedAdjacentGroupAcquisition(context, request, operations, records);
+  const combined = acquireAdjacentTableGroup(context, request, operations);
   const groupCursor: import('./body-layout-kernel.js').AdjacentTableGroupCursor =
     request.cursor?.cursor ??
     Object.freeze({
@@ -2036,6 +2053,32 @@ function measureAdjacentTableGroup(
     });
   const rowsBefore = adjacentGroupRowOffsets(request.input.tables)[groupCursor.tableIndex] ?? 0;
   return measureAdjacentGroupAt(context, request, operations, combined, groupCursor, rowsBefore);
+}
+
+function acquireAdjacentTableGroup(
+  context: BodyTableMeasurementContext,
+  request: AdjacentBodyTableRequest,
+  operations: BodyTableMeasurementOperations,
+): RetainedTableAcquisition {
+  const { dependencies, state } = context;
+  const cached = adjacentGroupAcquisitions.get(state)?.get(request.input);
+  // During ordinary body pagination the immutable group owns these member
+  // records. Keep-next probes acquire in a copy of the retained table map.
+  // Like those records, the combined acquisition is local to the table.
+  // Only its width and fresh band affect its frame. Page-dependent members
+  // still go through acquisition on each request.
+  if (request.cursor && !state.verticalPhys
+    && cached?.reusableAcrossPages
+    && cached.widthPt === request.availableInlineExtentPt
+    && cached.heightPt === request.freshPageBlockExtentPt) {
+    return cached.combined;
+  }
+  const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
+    const table = operations.sourceElement(dependencies.source, tableInput.source);
+    if (table.type !== 'table') throw new Error('Table source kind mismatch');
+    return { table, sourceIndex: tableInput.source.path[0]! };
+  }), request.availableInlineExtentPt);
+  return combinedAdjacentGroupAcquisition(context, request, operations, records);
 }
 
 const adjacentGroupRowOffsetCache = new WeakMap<
@@ -2076,12 +2119,18 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
   };
 }
 
-const adjacentGroupAcquisitions = new WeakMap<object, Readonly<{
+type AdjacentGroupAcquisition = Readonly<{
   records: readonly RetainedTableAcquisition[];
+  reusableAcrossPages: boolean;
   widthPt: number;
   heightPt: number;
   combined: RetainedTableAcquisition;
-}>>();
+}>;
+
+const adjacentGroupAcquisitions = new WeakMap<
+  BodyAcquisitionState,
+  WeakMap<AdjacentBodyTableRequest['input'], AdjacentGroupAcquisition>
+>();
 
 /** The §17.4.37 group's combined acquisition. Reused while every member
  * acquisition and the frame are unchanged, so a group paged one owner segment
@@ -2092,8 +2141,13 @@ function combinedAdjacentGroupAcquisition(
   operations: BodyTableMeasurementOperations,
   records: readonly RetainedTableAcquisition[],
 ): RetainedTableAcquisition {
-  const { services } = context;
-  const cached = adjacentGroupAcquisitions.get(request.input);
+  const { services, state } = context;
+  let cache = adjacentGroupAcquisitions.get(state);
+  if (!cache) {
+    cache = new WeakMap();
+    adjacentGroupAcquisitions.set(state, cache);
+  }
+  const cached = cache.get(request.input);
   if (cached
     && cached.widthPt === request.availableInlineExtentPt
     && cached.heightPt === request.freshPageBlockExtentPt
@@ -2127,8 +2181,10 @@ function combinedAdjacentGroupAcquisition(
     nestedById: Object.freeze(nestedById),
     floatingTables: Object.freeze(records.flatMap((record) => record.floatingTables)),
   });
-  adjacentGroupAcquisitions.set(request.input, Object.freeze({
+  cache.set(request.input, Object.freeze({
     records: Object.freeze([...records]),
+    reusableAcrossPages: request.input.tables.every(({ source }) =>
+      retainedTableRecord(state, source.path[0]!).reusableAcrossPages),
     widthPt: request.availableInlineExtentPt,
     heightPt: request.freshPageBlockExtentPt,
     combined,
@@ -2170,9 +2226,19 @@ function measureAdjacentGroupAt(
       },
     });
   }
+  if (startsFreshRegionInEmptyBodyBand(request)) {
+    return Object.freeze({
+      layout: combined.layout,
+      blockExtentPt: 0,
+      nextCursor: Object.freeze({ kind: 'adjacent-table-group' as const, cursor: groupCursor }),
+      requiresFreshFlowRegion: true,
+      requiresFreshPage: true,
+    });
+  }
   const result = takeTableFragment(combined, cursor, {
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
+    ...emptyBodyBand(request),
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
@@ -2204,6 +2270,7 @@ function measureAdjacentGroupAt(
   return Object.freeze({
     layout: result.fragment,
     blockExtentPt: result.fragment.advancePt,
+    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),
@@ -2218,6 +2285,46 @@ function measureAdjacentGroupAt(
         }
       : {}),
   });
+}
+
+/** An ordinary in-flow body table in an empty body interval: a header or
+ * footer covers the body area of this page, so its reserved interval has
+ * exactly zero extent (#2443, TableFragmentContext.emptyBodyBand). A positive
+ * extent, however small, keeps the ordinary clipped pagination. The fresh
+ * page is not consulted: its reserve may not be measured yet in this reserve
+ * pass, and the next page decides for itself when the table reaches it. */
+function inEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  emptyBodyInterval?: true;
+}>): boolean {
+  return request.emptyBodyInterval === true && request.availableBlockExtentPt <= 0;
+}
+
+/** The body-interval policy of an ordinary in-flow body table fragment: an
+ * empty interval (above), or the page-start fragment of a positive interval
+ * that a header or footer story narrows (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT,
+ * table-pagination.ts takeTableFragment). Only the in-flow and
+ * adjacent-table-group paths pass it on; every other table path keeps the
+ * ordinary pagination. */
+function emptyBodyBand(request: Parameters<typeof inEmptyBodyBand>[0] & Readonly<{
+  storyNarrowedPageStart?: 'whole-row' | 'clipped';
+}>): { emptyBodyBand?: true; narrowedBodyBand?: 'whole-row' | 'clipped' } {
+  if (inEmptyBodyBand(request)) return { emptyBodyBand: true };
+  return request.storyNarrowedPageStart ? { narrowedBodyBand: request.storyNarrowedPageStart } : {};
+}
+
+/** Library policy (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): an empty
+ * body interval holds one row per page, as it holds one paragraph line, so a
+ * table reached on a page that already holds content starts the next page
+ * (every column of the page shares the empty interval).
+ * Relocation otherwise needs a fresh page with more extent, which an empty
+ * interval never has. */
+function startsFreshRegionInEmptyBodyBand(request: Readonly<{
+  availableBlockExtentPt: number;
+  emptyBodyInterval?: true;
+  pageHasContent?: boolean;
+}>): boolean {
+  return request.pageHasContent === true && inEmptyBodyBand(request);
 }
 
 function adjacentGroupCursorAt(
@@ -2635,6 +2742,37 @@ const ownerSegmentAcquisitions = new WeakMap<
   Map<string, RetainedTableAcquisition>
 >();
 
+const ownerSegmentHeaderPrefixes = new WeakMap<TableOwnerSegment, readonly TableRowLayoutInput[]>();
+
+function cachedOwnerSegmentHeaderPrefix(
+  input: TableLayoutInput,
+  segment: TableOwnerSegment,
+): readonly TableRowLayoutInput[] {
+  let prefix = ownerSegmentHeaderPrefixes.get(segment);
+  if (!prefix) {
+    prefix = ownerSegmentHeaderPrefix(input, segment);
+    ownerSegmentHeaderPrefixes.set(segment, prefix);
+  }
+  return prefix;
+}
+
+/** An unpainted prefix can still affect the tracks or the available
+ * synthetic band used for row selection. Preserve that geometry when a
+ * merge can cross the segment edge or the row needs a page-local probe. */
+function ownerSegmentNeedsHeaderGeometry(owner: OwnerSegmentedTable, segment: TableOwnerSegment): boolean {
+  const { retained, cursor } = owner;
+  const rows = retained.input.rows;
+  if (segment.rowStart === 0 || !rows[0]?.repeatedHeader) return false;
+  const first = rows[segment.rowStart]!;
+  return (rows[segment.rowStart - 1]?.repeatedHeader === true
+      && first.cells.some((cell) => cell.verticalMerge === 'continue'))
+    || rows[0].spacingGeometry !== first.spacingGeometry
+    || rows[cursor.rowIndex]?.cutsInPlace === true
+    || cursor.rowFragmentIndex > 0
+    || hasPagePlacedContent(retained)
+    || !retainedTableAcquisitionIsReusableAcrossPages(retained);
+}
+
 /** A segment as a retained acquisition of its own, cached per source
  * acquisition. Rows keep their cell ids, so the source table's nested
  * acquisitions and nested floating-table occurrences are shared unchanged. */
@@ -2678,10 +2816,14 @@ function ownerSegmentAcquisition(
  */
 function measureOwnerSegmentedTable(
   context: BodyTableMeasurementContext,
-  request: BodyTableRequest,
+  incoming: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
   owner: OwnerSegmentedTable,
 ): TableMeasureResult {
+  // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured for a table split
+  // into owner segments, which keeps the ordinary pagination: the page-start
+  // fact does not reach its segments.
+  const { storyNarrowedPageStart: _pageStartOnly, ...request } = incoming;
   const { retained, segments, cursor } = owner;
   const segment = ownerSegmentAt(segments, cursor.rowIndex);
   const atSegmentStart = cursor.rowIndex === segment.rowStart
@@ -2695,7 +2837,12 @@ function measureOwnerSegmentedTable(
   // inside the header block; they are never placed or registered separately.
   // A segment that starts where the previous one ended is not a continuation.
   const continuesSource = !atSegmentStart || request.cursor?.ownerSegmentEntry === 'fresh-region';
-  const leadingRows = continuesSource ? ownerSegmentHeaderPrefix(retained.input, segment) : [];
+  // An ordinary empty-band fragment takes only its source row. Omit the
+  // prefix where it cannot affect geometry, and base cursor translation on
+  // the input that actually goes to pagination.
+  const usesHeaderPrefix = continuesSource && (segment.kind === 'host' || !inEmptyBodyBand(request)
+    || context.sessionState.floatRegistry.entries.length > 0 || ownerSegmentNeedsHeaderGeometry(owner, segment));
+  const leadingRows = usesHeaderPrefix ? cachedOwnerSegmentHeaderPrefix(retained.input, segment) : [];
   const shift = segment.rowStart - leadingRows.length;
   const toLocal = (source: TableCursor): TableCursor =>
     Object.freeze({ ...source, rowIndex: source.rowIndex - shift });
@@ -2733,6 +2880,7 @@ function measureOwnerSegmentedTable(
       blockExtentPt: 0,
       nextCursor: owner.continuation(cursor, movedEntry),
       requiresFreshFlowRegion: true,
+      ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
     });
   }
   const { result, fragment } = taken;

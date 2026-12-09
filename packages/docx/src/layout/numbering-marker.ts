@@ -1,15 +1,13 @@
-import { referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
 import {
-  wordNumberingSpaceSuffixUsesArial,
   wordNumberingSuffixAcceptsCoincidentListTab,
   wordNumberingSuffixBodyFloorPt,
 } from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
-import { allowsReferenceFontMetric, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
+import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
   readonly shape: TextShapeResult;
@@ -143,12 +141,10 @@ export function shapeNumberingMarkerText(
   let descentPt = 0;
   let intendedSinglePt = 0;
   for (const span of shape.spans) {
-    const { resourceMetric, referenceMetric, lineMetric } = selectedFontLineMetric(
-      span.font, selectResourceMetric(metrics, span.font, span.text), true,
-      allowsReferenceFontMetric(metrics, span.font),
-      { text: service, probe: span.text }, 'word', referenceFontFormatOf(service),
+    const { resourceMetric, lineMetric } = selectedFontLineMetric(
+      selectResourceMetric(metrics, span.font, span.text), true, 'word',
     );
-    const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : referenceMetric;
+    const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes
     // only for markers adds device-pixel rounding to otherwise precise lines,
     // including same-face/same-size numbered headings near a keepNext boundary.
@@ -199,8 +195,7 @@ export function resolveNumberingMarkerGeometry(
     defaultTabPt: number;
     /** Document profile; absent means DEFAULT_DOCX_COMPAT_PROFILE. */
     compat?: DocxCompatProfile;
-    /** Paragraph direction; WORD_NUMBERING_SPACE_SUFFIX_ARIAL is measured for
-     * left-to-right paragraphs only, so an absent value keeps the marker face. */
+    /** Paragraph direction (the suffix body floor). */
     baseRtl?: boolean;
   }>,
   service: TextLayoutService,
@@ -295,29 +290,11 @@ export function resolveNumberingMarkerGeometry(
   const suffix = numbering.suff || 'tab';
   let bodyOffsetPt = markerEndPt;
   if (suffix === 'space') {
-    // `word-numbering-space-suffix-arial`: §17.9.28 specifies the space,
-    // while this compatibility face is independent of every marker slot
-    // and theme. Keep the marker size and measure through the same authority,
-    // including its resource resolution / metric-compatible fallback.
-    const spaceInput = wordNumberingSpaceSuffixUsesArial({
-      compat: input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE,
-      leftToRight: input.baseRtl === false,
-      markerWeight: markerInput.weight,
-      markerStyle: markerInput.style,
-      complexScriptMarker: markerInput.complexScript,
-      // A symbol-encoded marker (Private Use Area code points, or text the
-      // shared symbol-font table remaps) is not measured.
-      symbolMarker: markerText !== numbering.text || /[\uE000-\uF8FF]/u.test(numbering.text),
-    })
-      ? {
-          ...markerInput,
-          fonts: { ascii: 'Arial', highAnsi: 'Arial', eastAsia: 'Arial', complexScript: 'Arial' },
-          themeFonts: undefined,
-          themeFontPresence: undefined,
-        }
-      : markerInput;
+    // §17.9.28 / §17.18.46: the suffix is one U+0020 space. It is measured
+    // in the marker's own resolved font at the marker size, through the same
+    // text service and fallback as every other font; no face is substituted.
     bodyOffsetPt += shapeNumberingMarkerText(
-      spaceInput,
+      markerInput,
       ' ',
       1,
       service,

@@ -19,7 +19,6 @@ import { layoutSourceStore } from '../layout-source-model-adapter.js';
 import { privateResourceLookupOf } from './runtime-state.js';
 import { normalizeInternalDocumentModel } from '../parser-model.js';
 import { canvasFontString } from '@silurus/ooxml-core';
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
 
 function measureContext(): CanvasRenderingContext2D {
   return {
@@ -584,56 +583,8 @@ describe('production layout service integration', () => {
     expect(lineRatio(second)).toBe(1.4);
   });
 
-  it('routes an explicitly supplied substitute through its own vertical metric', () => {
-    const alias = '__ooxml_provided_fallback_regular';
-    const identity = 'provided:test-face';
-    const services = createLayoutServices(model(), {
-      measureContext: measureContext(),
-      officeRoutes: [{ requestedFamily: 'Calibri', family: alias,
-        source: 'substitute', resourceIdentity: identity, weight: 400,
-        style: 'normal', metric: { family: alias, requestedFamily: 'Calibri',
-          sourceIdentity: identity, weight: 400, style: 'normal',
-          lineHeightRatio: 1.22, designAscentRatio: 0.98,
-          designDescentRatio: 0.24, unicodeRanges: [[0x41, 0x5a]] } }],
-    });
-    const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
-      pageIndex: 0, totalPages: 1, layoutServices: services,
-      resolvedLocalFonts: services.text.fontMetrics,
-    });
-    expect(services.text.shape({ text: 'A', fontSizePt: 10,
-      fonts: { ascii: 'Calibri' } }).spans[0]?.font).toMatchObject({
-      source: 'substitute', resolvedFamily: alias, resourceIdentity: identity,
-    });
-    expect('text' in segment && segment.resolvedLineHeightRatio).toBe(1.22);
-  });
-
-  it('keeps a proven local Calibri face on the bounded platform reference policy', () => {
-    const alias = '__ooxml_office_local_calibri_regular';
-    const identity = 'office-local:local("Calibri")';
-    const services = createLayoutServices(model(), {
-      measureContext: measureContext(),
-      officeRoutes: [{ requestedFamily: 'Calibri', family: alias,
-        source: 'local', resourceIdentity: identity, weight: 400,
-        style: 'normal', metric: { family: alias, requestedFamily: 'Calibri',
-          sourceIdentity: identity, weight: 400, style: 'normal' } }],
-    });
-    const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
-      pageIndex: 0, totalPages: 1, layoutServices: services,
-      resolvedLocalFonts: services.text.fontMetrics,
-    });
-    const reference = referenceFontLineMetrics('Calibri');
-    expect(reference).toBeDefined();
-    expect(services.text.shape({ text: 'A', fontSizePt: 10,
-      fonts: { ascii: 'Calibri' } }).spans[0]?.font).toMatchObject({
-      source: 'local', resolvedFamily: alias, resourceIdentity: identity,
-    });
-    expect('text' in segment && segment.resolvedLineHeightRatio)
-      .toBeCloseTo(reference?.lineHeightRatio ?? NaN, 8);
-  });
-
-  it('keeps a matching authored embedded tuple ahead of a bundled substitute', () => {
+  it('sizes a matching authored embedded tuple from its own metric', () => {
     const embeddedAlias = '__ooxml_docx_embedded_calibri';
-    const bundledAlias = '__ooxml_office_fallback_carlito_regular';
     const services = createLayoutServices(model(), {
       measureContext: measureContext(),
       embeddedRoutes: [{ requestedFamily: 'Calibri', resolvedFamily: embeddedAlias,
@@ -641,11 +592,6 @@ describe('production layout service integration', () => {
       fontMetrics: { calibri: { family: embeddedAlias,
         requestedFamily: 'Calibri', weight: 400, style: 'normal',
         sourceIdentity: `embedded:${embeddedAlias}`, lineHeightRatio: 1.11 } },
-      officeRoutes: [{ requestedFamily: 'Calibri', family: bundledAlias,
-        source: 'substitute', resourceIdentity: 'bundled:test-carlito-regular',
-        weight: 400, style: 'normal', metric: { family: bundledAlias,
-          requestedFamily: 'Calibri', weight: 400, style: 'normal',
-          sourceIdentity: 'bundled:test-carlito-regular', lineHeightRatio: 1.22 } }],
     });
     const [segment] = buildSegments([textRun('A', { fontFamily: 'Calibri' })], {
       pageIndex: 0, totalPages: 1, layoutServices: services,
@@ -790,12 +736,19 @@ describe('production layout service integration', () => {
         'Swiss Face': 'swiss',
         'Fixed Modern': 'modern',
         'Variable Modern': 'modern',
+        'Default Modern': 'modern',
+        'Auto Panose': 'auto',
       },
       fontFamilyPitches: {
         'Fixed Modern': 'fixed',
         'Variable Modern': 'variable',
       },
     });
+    // §17.8.3.13 <w:panose1>: serif style 2 (Cove) fills an `auto` family.
+    (doc as unknown as { fontFamilyPanoses: Record<string, string> }).fontFamilyPanoses = {
+      'Auto Panose': '02020603050405020304',
+      'Swiss Face': '02020603050405020304',
+    };
     const services = createLayoutServices(doc, { measureContext: measureContext() });
     const generic = (family: string) => services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: family },
@@ -805,14 +758,117 @@ describe('production layout service integration', () => {
     expect(generic('Swiss Face')).toBe('sans-serif');
     expect(generic('Fixed Modern')).toBe('monospace');
     expect(generic('Variable Modern')).toBe('sans-serif');
-    expect(generic('Garamond')).toBe('serif');
+    // An omitted pitch is `default`: §17.18.30 modern is monospace.
+    expect(generic('Default Modern')).toBe('monospace');
+    expect(generic('Auto Panose')).toBe('serif');
+    // The recorded family wins over PANOSE.
+    expect(generic('Swiss Face')).toBe('sans-serif');
+    // Faces the font table does not describe take the default generic; the
+    // family name is never classified.
+    expect(generic('Garamond')).toBe('sans-serif');
     expect(generic('Arial')).toBe('sans-serif');
     expect(services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: 'Roman Face' },
     }).spans[0]?.font.route).toMatchObject({
-      familyList: expect.stringMatching(/^"Roman Face", .*"Noto Serif".*serif$/),
+      familyList: expect.stringMatching(/^"Roman Face", "Noto Serif", serif(, |$)/),
       scope: 'native',
     });
+  });
+
+  // docx-034 regression and its counterpart: Latin text keeps every script
+  // fallback after the generic (no host script face draws or sizes it), while
+  // East Asian text (Han, Kana, Hangul) and Arabic text reach their library
+  // faces before the generic, which a browser may map to a host face of the
+  // same script. The decision follows the text each span paints, so a Latin
+  // span of a run that also holds CJK keeps the Latin route.
+  it('orders script fallbacks by the scripts of the text the route paints', () => {
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: measureContext(), cjkFallback: 'jp' });
+    const spans = (text: string, eastAsiaLanguage?: string) => services.text.shape({
+      text, fontSizePt: 10, ...(eastAsiaLanguage ? { eastAsiaLanguage } : {}),
+      fonts: { ascii: 'Latin Face', highAnsi: 'Latin Face', eastAsia: 'Latin Face', complexScript: 'Latin Face' },
+    }).spans.map((span) => [span.text, span.font.route.familyList] as const);
+    const before = (list: string, family: string) => list.indexOf(`"${family}"`) < list.indexOf(', serif');
+    for (const [, list] of spans('Ab')) {
+      expect(list.startsWith('"Latin Face", "Noto Serif", serif, ')).toBe(true);
+      expect(before(list, 'Noto Serif JP')).toBe(false);
+      expect(before(list, 'Noto Sans Arabic')).toBe(false);
+    }
+    for (const text of ['A一', 'Aあ', 'A한']) {
+      const routed = spans(text);
+      expect(routed.map(([part]) => part), text).toEqual(['A', text.slice(1)]);
+      expect(before(routed[0]![1], 'Noto Serif JP'), text).toBe(false);
+      expect(before(routed[1]![1], 'Noto Serif JP'), text).toBe(true);
+      for (const [, list] of routed) expect(before(list, 'Noto Sans Arabic'), text).toBe(false);
+    }
+    // A Japanese-tagged Han span names its regional chain before the generic,
+    // so the named-family coverage proof sees the face that paints it.
+    for (const [, list] of spans('一', 'ja-JP')) expect(before(list, 'Noto Serif JP')).toBe(true);
+    const [[, arabic]] = spans('ب') as [readonly [string, string]];
+    expect(before(arabic, 'Noto Sans Arabic'), arabic).toBe(true);
+    expect(before(arabic, 'Noto Serif Hebrew')).toBe(false);
+    expect(before(arabic, 'Noto Serif JP')).toBe(false);
+  });
+
+  // The CJK region of a stack is chosen once per run (its languages and face
+  // charsets), never from the Kana or Hangul of the text a fragment paints:
+  // the `한` of a wrapped `あ한` run measures with the stack its run paints,
+  // and a Hangul run whose w:lang@val alone changes keeps that stack.
+  it('keeps the run region for Kana and Hangul fragments and Latin language changes', () => {
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: measureContext(), cjkFallback: 'jp' });
+    const route = (text: string, extra: object = {}) => services.text.shape({
+      text, fontSizePt: 10, fonts: { eastAsia: 'Latin Face' }, ...extra,
+    }).spans.map((span) => span.font.route.familyList);
+    const [run] = route('あ한');
+    expect(route('한', { substituteContext: { text: 'あ한', offset: 1 } })).toEqual([run]);
+    expect(run!.indexOf('"Noto Serif JP"'), run).toBeGreaterThan(0);
+    expect(run!.indexOf('"Noto Serif JP"'), run).toBeLessThan(run!.indexOf('"Noto Serif KR"'));
+    const english = route('한', { language: 'en-US' });
+    expect(route('한', { language: 'fr-FR' })).toEqual(english);
+    expect(english[0]).toBe(route('あ', { language: 'en-US' })[0]);
+  });
+
+  // A line that wraps inside a run holding Latin and Han keeps the Latin box:
+  // the `A` of `A一` alone on its line shapes, measures and paints with the
+  // route of a Latin-only text, never with the CJK face's taller box.
+  it('sizes a Latin-only wrapped fragment of a mixed run like Latin-only text', () => {
+    const cjkFirst = (font: string) => /"Noto Serif JP"[^]*, serif/.test(font);
+    const context = {
+      font: '',
+      letterSpacing: '0px',
+      fontKerning: 'auto',
+      measureText(this: { font: string }, text: string) {
+        const [ascent, descent] = cjkFirst(this.font) ? [11, 4] : [8, 2];
+        return {
+          width: [...text].length * 8,
+          actualBoundingBoxAscent: ascent,
+          actualBoundingBoxDescent: descent,
+          fontBoundingBoxAscent: ascent,
+          fontBoundingBoxDescent: descent,
+        };
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const services = createLayoutServices(model({
+      fontFamilyClasses: { 'Latin Face': 'roman' },
+    }), { measureContext: context, cjkFallback: 'jp' });
+    const fonts = { ascii: 'Latin Face', highAnsi: 'Latin Face', eastAsia: 'Latin Face' };
+    const box = (span: { ascentPt: number; descentPt: number; font: { route: { familyList: string } } }) =>
+      [span.ascentPt, span.descentPt, span.font.route.familyList];
+    const latinOnly = services.text.shape({ text: 'A', fontSizePt: 10, fonts }).spans[0]!;
+    const wrapped = services.text.shape({
+      text: 'A', fontSizePt: 10, fonts, substituteContext: { text: 'A一', offset: 0 },
+    });
+    expect(wrapped.spans.map(box)).toEqual([box(latinOnly)]);
+    expect([wrapped.ascentPt, wrapped.descentPt]).toEqual([latinOnly.ascentPt, latinOnly.descentPt]);
+    // The Han line of the same run takes the CJK route and its box.
+    const han = services.text.shape({
+      text: '一', fontSizePt: 10, fonts, substituteContext: { text: 'A一', offset: 1 },
+    }).spans[0]!;
+    expect(cjkFirst(`x ${han.font.route.familyList}`)).toBe(true);
+    expect(han.ascentPt).toBeGreaterThan(latinOnly.ascentPt);
   });
 
   it('uses bounded consumer defaults only when no rFonts slot resolves', () => {
@@ -1087,7 +1143,10 @@ it('retains CJK routes in registered and generic fonts with different service fi
 
 
 it('uses preserved DOCX language on Han-only runs and keeps authored fonts authoritative', () => {
-  const services = createLayoutServices(model({ majorFont: 'Calibri', fontFamilyClasses: { SimSun: 'roman' } }), {
+  const document = model({ majorFont: 'Calibri', fontFamilyClasses: { SimSun: 'roman' } });
+  // GB2312_CHARSET (0x86) in word/fontTable.xml marks the face as Simplified Chinese.
+  (document as unknown as { fontFamilyCharsets: Record<string, string> }).fontFamilyCharsets = { SimSun: '86' };
+  const services = createLayoutServices(document, {
     measureContext: measureContext(), cjkFallback: 'sc',
   });
   const japanese = services.text.resolve({

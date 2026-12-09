@@ -26,7 +26,7 @@ pub(crate) struct DirectSession {
     #[cfg(test)]
     sheet_index: usize,
     measurement_font: Option<styles::NormalFont>,
-    default_font: Option<(String, f64)>,
+    default_font: Option<DefaultFont>,
     mdw: Option<f64>,
     warnings: Vec<String>,
     model_budget: usize,
@@ -70,7 +70,7 @@ impl DirectSession {
                 |total, (name, _)| total.checked_add(name.len()),
             )
             .ok_or_else(model_error)?;
-        if let Some((name, _)) = prepared.styles.default_font() {
+        if let Some((Some(name), ..)) = prepared.styles.default_font() {
             meta_bytes = meta_bytes.checked_add(name.len()).ok_or_else(model_error)?;
         }
         if meta_bytes > MAX_MODEL_BYTES {
@@ -94,7 +94,7 @@ impl DirectSession {
         let default_font = prepared
             .styles
             .default_font()
-            .map(|(name, size)| (name.to_owned(), size));
+            .map(|(name, size, family, charset)| (name.map(str::to_owned), size, family, charset));
         let mut session = Self {
             pending_sheets: Some(std::mem::take(&mut prepared.sheets)),
             sheets: Vec::new(),
@@ -141,7 +141,16 @@ impl DirectSession {
     /// await the Normal font's maximum digit width, `Some` resolves their
     /// anchors and `None` omits them with a warning. With no decision pending
     /// `None` changes nothing and a measured width fails closed.
-    pub(crate) fn configure_host_layout(&mut self, mdw: Option<f64>) -> Result<(), String> {
+    /// `approximate` marks a width the host did not measure (a Node session
+    /// without a canvas factory, which renders nothing): geometry it cannot
+    /// place is then omitted with its warning, as an unmeasured decision omits
+    /// drawings, instead of rejecting the workbook. A measured width keeps the
+    /// fail-closed rule.
+    pub(crate) fn configure_host_layout(
+        &mut self,
+        mdw: Option<f64>,
+        approximate: bool,
+    ) -> Result<(), String> {
         self.healthy()?;
         let Some(pending) = self.pending_sheets.as_ref() else {
             if mdw.is_none() {
@@ -174,15 +183,17 @@ impl DirectSession {
             }
             // The resolvers report geometry they cannot place (a sheet without
             // stored defaults, a formula-display window or an anchor past the
-            // resolved grid) as an omission; drawn content is never dropped,
-            // so such a workbook rejects the session instead.
+            // resolved grid) as an omission; drawn content is never dropped
+            // at a measured width, so such a workbook rejects the session
+            // instead. An approximate width keeps the omission and its warning.
             if let Some(omitted) = self.warnings.iter().find(|warning| {
-                matches!(
-                    warning.as_str(),
-                    "legacy-xls:unresolved-picture-geometry-omitted"
-                        | "legacy-xls:unresolved-chart-geometry-omitted"
-                        | "legacy-xls:unresolved-shape-geometry-omitted"
-                )
+                !approximate
+                    && matches!(
+                        warning.as_str(),
+                        "legacy-xls:unresolved-picture-geometry-omitted"
+                            | "legacy-xls:unresolved-chart-geometry-omitted"
+                            | "legacy-xls:unresolved-shape-geometry-omitted"
+                    )
             }) {
                 let message = if omitted.contains("chart") {
                     "unresolved XLS chart anchor geometry"
@@ -487,14 +498,14 @@ fn project_sheet(
     sheet: &SheetData,
     date1904: bool,
     mdw: Option<f64>,
-    default_font: Option<&(String, f64)>,
+    default_font: Option<&DefaultFont>,
     budget: &mut usize,
 ) -> Result<xlsx_model::Worksheet, String> {
     charge(
         budget,
         std::mem::size_of::<xlsx_model::Worksheet>() + name.len(),
     )?;
-    if let Some((name, _)) = default_font {
+    if let Some((Some(name), ..)) = default_font {
         charge(budget, name.len())?;
     }
     let mut worksheet = empty_worksheet(name, date1904, default_font.cloned());
@@ -781,13 +792,18 @@ fn cell_value(value: &CellValue, budget: &mut usize) -> Result<xlsx_model::CellV
     })
 }
 
+/// The Normal XF font: name, size in points, bFamily and bCharSet.
+type DefaultFont = (Option<String>, f64, Option<u8>, Option<u8>);
+
 fn empty_worksheet(
     name: String,
     date1904: bool,
-    default_font: Option<(String, f64)>,
+    default_font: Option<DefaultFont>,
 ) -> xlsx_model::Worksheet {
-    let (default_font_family, default_font_size) =
-        default_font.map_or((None, None), |(name, size)| (Some(name), Some(size)));
+    let (default_font_family, default_font_size, default_font_family_class, default_font_charset) =
+        default_font.map_or((None, None, None, None), |(name, size, family, charset)| {
+            (name, Some(size), family, charset)
+        });
     xlsx_model::Worksheet {
         name,
         is_chart_sheet: false,
@@ -832,6 +848,8 @@ fn empty_worksheet(
         default_font_size,
         default_font_bold: None,
         default_font_italic: None,
+        default_font_family_class,
+        default_font_charset,
         // BIFF Normal XF is the source of default_font (MS-XLS 2.2.6.1.2.2).
         normal_font_size: default_font_size,
         theme_japanese_major_font: None,
@@ -926,6 +944,8 @@ pub(super) mod tests {
             size_points: 11.0,
             bold: false,
             italic: false,
+            family: Some(2),
+            charset: 0,
         });
         (
             DirectSession::from_prepared(prepared).unwrap(),
@@ -1234,7 +1254,8 @@ pub(super) mod tests {
         let sheet = session.next_sheet().unwrap().unwrap();
         assert_eq!(sheet.name, "S");
         assert!(sheet.date1904);
-        assert_eq!(sheet.default_font_family.as_deref(), Some("Calibri"));
+        // The stream records no FONT: the default font names no face.
+        assert_eq!(sheet.default_font_family, None);
         assert_eq!(sheet.default_font_size, Some(11.0));
         assert_eq!(sheet.rows[0].index, 1);
         assert_eq!(sheet.rows[0].cells[0].col, 3);
@@ -1349,7 +1370,7 @@ pub(super) mod tests {
         let (mut session, key, expected) = picture_session();
         assert!(session.requires_measurement_decision());
         assert_eq!(session.measurement_font().unwrap().name, "Calibri");
-        session.configure_host_layout(Some(7.0)).unwrap();
+        session.configure_host_layout(Some(7.0), false).unwrap();
         assert!(!session.requires_measurement_decision());
         session.bootstrap().unwrap();
         let sheet = session.next_sheet().unwrap().unwrap();
@@ -1359,7 +1380,7 @@ pub(super) mod tests {
         assert!(session.resource("legacy-xls/image/07").is_err());
 
         let (mut wider, _, _) = picture_session();
-        wider.configure_host_layout(Some(9.0)).unwrap();
+        wider.configure_host_layout(Some(9.0), false).unwrap();
         wider.bootstrap().unwrap();
         let wider = wider.next_sheet().unwrap().unwrap();
         assert_ne!(sheet.default_col_width, wider.default_col_width);
@@ -1367,22 +1388,59 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn approximate_width_omits_unplaceable_pictures_instead_of_rejecting() {
+        // A sheet without stored defaults cannot place the anchor at any width.
+        let unplaceable = || {
+            let (mut session, _, _) = picture_session();
+            session
+                .pending_sheets
+                .as_mut()
+                .unwrap()
+                .iter_mut()
+                .for_each(|(_, sheet)| *sheet = SheetData::default());
+            session
+        };
+        let mut measured = unplaceable();
+        assert!(measured.configure_host_layout(Some(7.0), false).is_err());
+
+        let mut approximate = unplaceable();
+        approximate.configure_host_layout(Some(8.0), true).unwrap();
+        approximate.bootstrap().unwrap();
+        let sheet = approximate.next_sheet().unwrap().unwrap();
+        assert!(sheet.images.is_empty());
+        assert!(approximate
+            .warnings
+            .iter()
+            .any(|warning| warning == "legacy-xls:unresolved-picture-geometry-omitted"));
+
+        // A placeable anchor resolves at the approximate width.
+        let (mut placeable, key, _) = picture_session();
+        placeable.configure_host_layout(Some(8.0), true).unwrap();
+        placeable.bootstrap().unwrap();
+        let sheet = placeable.next_sheet().unwrap().unwrap();
+        assert_eq!(sheet.images.len(), 1);
+        assert_eq!(sheet.images[0].image_path, key);
+    }
+
+    #[test]
     fn picture_measurement_errors_are_terminal_and_decisions_are_once_only() {
         let (mut session, _, _) = picture_session();
         assert!(session.bootstrap().is_err());
-        assert!(session.configure_host_layout(Some(7.0)).is_err());
+        assert!(session.configure_host_layout(Some(7.0), false).is_err());
 
         let (mut session, _, _) = picture_session();
-        assert!(session.configure_host_layout(Some(f64::NAN)).is_err());
+        assert!(session
+            .configure_host_layout(Some(f64::NAN), false)
+            .is_err());
         assert!(session.bootstrap().is_err());
 
         let (mut session, _, _) = picture_session();
-        session.configure_host_layout(None).unwrap();
+        session.configure_host_layout(None, false).unwrap();
         assert!(session
             .warnings()
             .iter()
             .any(|warning| warning == "legacy-xls:unmeasured-drawings-omitted"));
-        assert!(session.configure_host_layout(Some(7.0)).is_err());
+        assert!(session.configure_host_layout(Some(7.0), false).is_err());
     }
 
     #[test]

@@ -5,10 +5,8 @@ describe('chart font substitutions', () => {
   it('inserts a loaded substitute after the authored face and the Calibri head', () => {
     const chart = { fontSubstitutions: { calibri: 'Carlito', 'brand face': 'Brand Served' } };
     expect(chartFaceList('Brand Face', chart)).toBe('"Brand Face", "Brand Served"');
-    expect(chartFallbackFontStack(chart)).toBe('Calibri, "Carlito", Arial, sans-serif');
-    // Every named fallback family takes the family loaded for it.
-    expect(chartFallbackFontStack({ fontSubstitutions: { arial: 'ooxml-font-source-1-0' } }))
-      .toBe('Calibri, Arial, "ooxml-font-source-1-0", sans-serif');
+    expect(chartFallbackFontStack(chart)).toBe('Calibri, "Carlito", sans-serif');
+    expect(chartFallbackFontStack()).toBe('Calibri, sans-serif');
   });
 
   it('never resolves a document face through the object prototype', () => {

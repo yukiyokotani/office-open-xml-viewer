@@ -247,6 +247,9 @@ pub fn visit_para_on_page_breaks<E>(
         }
         let mut chunk = para.clone();
         chunk.runs = runs;
+        if emitted_paragraph {
+            chunk.continues_paragraph = Some(true);
+        }
         chunk.complex_field_boundaries = std::mem::take(&mut boundary_chunks[index]);
         // A break follows this piece: an interior separator, or a trailing one
         // after the last retained chunk.
@@ -296,6 +299,9 @@ pub fn visit_para_on_page_breaks<E>(
             for mark in &mut para.comment_marks {
                 mark.run_index = 0;
             }
+        }
+        if emitted_paragraph {
+            para.continues_paragraph = Some(true);
         }
         // Field boundaries (§17.16) that no emitted piece took, such as the end
         // of a field that began in an earlier paragraph, stay with the mark.

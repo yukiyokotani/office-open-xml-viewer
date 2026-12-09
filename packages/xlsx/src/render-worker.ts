@@ -5,7 +5,6 @@ import {
   type NormalizedXlsxWorksheetPolicy,
 } from './internal/worksheet-policy.js';
 import { bindCellFontLanguage } from './internal/cell-font-language.js';
-import { hasOwnKey, nullRecord } from '@silurus/ooxml-core/internal/own-key';
 import { type CjkLang } from '@silurus/ooxml-core';
 import { xlsxCjkFallback } from './font-requests.js';
 /**
@@ -27,9 +26,9 @@ import {
   createSymbolFaceOracleCache,
   decodeDataUrl,
   loadNativeRouteSentinels,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
-  type OfficeFontFallbackRoute,
+  normalizeLocalFontMetricFamily,
+  probeFontFamilyPresence,
+  releaseFontFaces,
   WasmParserHost,
   dropDecodedBitmapCache,
   dropSvgImageCache,
@@ -49,7 +48,7 @@ import {
   type WorkerSvgDecodeResponse,
 } from '@silurus/ooxml-core/worker';
 import { workerRenderDeps } from './worker-render-deps.js';
-import { xlsxOfficeFontRequests, xlsxWorksheetOfficeFontRequests } from './font-requests.js';
+import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import {
   FontSourceSession,
   InstalledFamilyExclusion,
@@ -58,7 +57,6 @@ import {
   metafileFontDemand,
 } from './font-source-load.js';
 import { assertFontSourceDescriptors, WorkerFontResolverClient, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
-import { officeRequestKey } from './shape-office-line.js';
 import { resolveSharedStringRows } from './shared-strings.js';
 import {
   addWorksheetCacheUsage,
@@ -111,7 +109,8 @@ let renderers: LoadedWorkerRenderers = {};
 /** Every font operation started during parse settles before its load response.
  *  Retained faces are released on replacement or unpublished parse failure. */
 let fontsLoaded: Promise<unknown> = Promise.resolve();
-let officeFontFaces: FontFace[] = [];
+/** The route sentinels this workbook's symbol oracle measures with. */
+let sentinelFaces: FontFace[] = [];
 /** This workbook's font-source session (LoadOptions.fonts) in self.fonts, its
  * incremental demand and installed-family probe; reset with every parse and
  * on a failed parse, and gone with the worker. */
@@ -121,16 +120,16 @@ let installedFamilies: InstalledFamilyExclusion | null = null;
 /** Serialises worksheet demand deltas so every render waits for the faces
  * any concurrent render demanded before it. */
 let fontSourceTail: Promise<void> = Promise.resolve();
-// Keyed by authored face names: null prototype, so merging a route for a face
-// named `__proto__` creates an own entry instead of replacing the prototype.
-let officeFontRoutes: Record<string, OfficeFontFallbackRoute> = nullRecord();
-let checkedOfficeTupleSet = new Set<string>();
-let officeSheetLoads = new WeakMap<Worksheet, Promise<void>>();
+/** Shape-line faces (shape-office-line.ts) proven present in this realm, and
+ * every face whose probe completed, by normalized family name. */
+let installedShapeFamilies = new Set<string>();
+let checkedShapeFamilies = new Set<string>();
+let shapeFontLoads = new WeakMap<Worksheet, Promise<void>>();
 /** Symbol-code verdicts across this workbook's renders, kept while the worker
  * realm's faces are unchanged (core createSymbolFaceOracleCache); replaced
  * with every parse. */
 let symbolFaces = createSymbolFaceOracleCache();
-let officeSheetLoadQueue: Promise<void> = Promise.resolve();
+let shapeFontLoadQueue: Promise<void> = Promise.resolve();
 
 function startFontLoad(parsed: ParsedWorkbook, sources: readonly FontSourceDescriptor[]): void {
   // Each load-time resource is owned and awaited by parse. Sequential adoption
@@ -144,15 +143,11 @@ function startFontLoad(parsed: ParsedWorkbook, sources: readonly FontSourceDescr
       const delta = fontDemand.take();
       if (delta) await fontSources.ensure(await installedFamilies.exclude(delta));
     }
-    const office = await loadOfficeFontFallbacks(xlsxOfficeFontRequests(parsed));
     // The symbol-font oracle of each render asks the worker realm's painting
     // context through the route sentinels (core symbol-face.ts); released
-    // with the Office faces.
+    // with the parse.
     const sentinels = await loadNativeRouteSentinels(activeFontSet()).catch(() => null);
-    if (sentinels) office.faces.push(...sentinels);
-    officeFontFaces = office.faces;
-    officeFontRoutes = office.routes;
-    checkedOfficeTupleSet = new Set(office.checked);
+    sentinelFaces = sentinels ?? [];
   })();
 }
 const sheetCache = new Map<number, Worksheet>();
@@ -340,7 +335,7 @@ self.onmessage = async (e: MessageEvent<
       // the factories did (TypeError / font-source-limit reject the parse).
       const sources: readonly FontSourceDescriptor[] = req.fonts === undefined ? [] : assertFontSourceDescriptors(req.fonts);
       await fontsLoaded;
-      await officeSheetLoadQueue;
+      await shapeFontLoadQueue;
       ownsParseResources = true;
       fontSources?.release();
       fontSources = null;
@@ -348,12 +343,12 @@ self.onmessage = async (e: MessageEvent<
       fontDemand = null;
       installedFamilies = null;
       fontSourceTail = Promise.resolve();
-      unloadOfficeFontFallbacks(officeFontFaces);
-      officeFontFaces = [];
-      officeFontRoutes = nullRecord();
-      checkedOfficeTupleSet = new Set();
-      officeSheetLoads = new WeakMap();
-      officeSheetLoadQueue = Promise.resolve();
+      releaseFontFaces(sentinelFaces);
+      sentinelFaces = [];
+      installedShapeFamilies = new Set();
+      checkedShapeFamilies = new Set();
+      shapeFontLoads = new WeakMap();
+      shapeFontLoadQueue = Promise.resolve();
       symbolFaces.dispose();
       symbolFaces = createSymbolFaceOracleCache();
       sheetCache.clear();
@@ -418,9 +413,12 @@ self.onmessage = async (e: MessageEvent<
             // Measured while the model source opens, before this workbook's
             // font sources are known: no source substitution yet.
             undefined,
-            undefined,
             font.bold ? 700 : 400,
             font.italic ? 'italic' : 'normal',
+            undefined,
+            undefined,
+            undefined,
+            { family: font.fontFamily, charset: font.charset },
           ),
           req.sourceTransfer,
           { resourcePolicy: req.resourcePolicy, worksheetPolicy },
@@ -463,27 +461,21 @@ self.onmessage = async (e: MessageEvent<
       const { renderWorksheetViewport } = await orchestratorModule;
       const ws = sheetCache.get(req.sheetIndex);
       if (!ws) throw new Error('Worksheet is not loaded through its pull session');
-      let sheetFonts = officeSheetLoads.get(ws);
+      let sheetFonts = shapeFontLoads.get(ws);
       if (!sheetFonts) {
         // Different sheets may be rendered concurrently. Serialize their
-        // worksheet-only probes so a completed missing tuple is tried once,
-        // while a tuple omitted by a preflight budget can be retried later.
-        sheetFonts = officeSheetLoadQueue.then(async () => {
-          const extraRequests = xlsxWorksheetOfficeFontRequests(ws).filter((request) => {
-            const key = officeRequestKey(request);
-            return !checkedOfficeTupleSet.has(key) && !hasOwnKey(officeFontRoutes, key);
-          });
-          if (extraRequests.length === 0) return;
-          const extra = await loadOfficeFontFallbacks(extraRequests);
-          officeFontFaces.push(...extra.faces);
-          for (const key of extra.checked) {
-            if (checkedOfficeTupleSet.has(key)) continue;
-            checkedOfficeTupleSet.add(key);
-          }
-          Object.assign(officeFontRoutes, extra.routes);
+        // shape-face probes so a face whose probe completed is probed once,
+        // while one the realm could not judge can be retried later.
+        sheetFonts = shapeFontLoadQueue.then(async () => {
+          const families = xlsxWorksheetShapeLineFamilies(ws)
+            .filter((family) => !checkedShapeFamilies.has(normalizeLocalFontMetricFamily(family)));
+          if (families.length === 0) return;
+          const presence = await probeFontFamilyPresence(families);
+          for (const key of presence.installed) installedShapeFamilies.add(key);
+          for (const key of presence.checked) checkedShapeFamilies.add(key);
         });
-        officeSheetLoadQueue = sheetFonts.catch(() => {});
-        officeSheetLoads.set(ws, sheetFonts);
+        shapeFontLoadQueue = sheetFonts.catch(() => {});
+        shapeFontLoads.set(ws, sheetFonts);
       }
       await sheetFonts;
       if (fontDemand && fontSources && installedFamilies) {
@@ -539,7 +531,7 @@ self.onmessage = async (e: MessageEvent<
         // invalidate it on first use.
         { ...renderOpts, authoritativeMdw: req.layoutMetrics?.maximumDigitWidth
           ?? workbook?.layoutMetrics?.maximumDigitWidth,
-          officeFontRoutes, fontSources: fontSources?.loaded, symbolFaces, fetchImage: getImage },
+          installedFontFamilies: installedShapeFamilies, fontSources: fontSources?.loaded, symbolFaces, fetchImage: getImage },
         svgDecodeClient.decode,
       );
       const bitmap = canvas.transferToImageBitmap();
@@ -592,7 +584,7 @@ self.onmessage = async (e: MessageEvent<
     if (ownsParseResources) {
       try { source?.closeModelSource(); } catch {}
       try { host.run(() => host.disposeArchive()); } catch {}
-      try { unloadOfficeFontFallbacks(officeFontFaces); } catch {}
+      try { releaseFontFaces(sentinelFaces); } catch {}
       symbolFaces.dispose();
       symbolFaces = createSymbolFaceOracleCache();
       try { fontSources?.release(); } catch {}
@@ -601,9 +593,9 @@ self.onmessage = async (e: MessageEvent<
       fontDemand = null;
       installedFamilies = null;
       fontSourceTail = Promise.resolve();
-      officeFontFaces = [];
-      officeFontRoutes = nullRecord();
-      checkedOfficeTupleSet.clear();
+      sentinelFaces = [];
+      installedShapeFamilies = new Set();
+      checkedShapeFamilies = new Set();
       fontsLoaded = Promise.resolve();
       workbook = null;
       archiveBacked = false;

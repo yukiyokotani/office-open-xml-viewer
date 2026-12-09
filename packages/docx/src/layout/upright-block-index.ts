@@ -107,6 +107,10 @@ export interface UprightBlockPageIndex {
   lastExclusionBucket: number;
   /** Text exclusions registered so far; numbers their float identities. */
   exclusionCount: number;
+  /** The far block edge of the text exclusions registered so far (the
+   * boxes' far edges extended by the text clearance): how far text can meet
+   * them. Negative infinity while there is none. */
+  exclusionBlockEndPt: number;
 }
 
 /** A text exclusion of an upright block: its section-logical rectangle (the
@@ -220,6 +224,7 @@ export function emptyUprightBlockPageIndex(): UprightBlockPageIndex {
     wideExclusions: [],
     lastExclusionBucket: Number.NEGATIVE_INFINITY,
     exclusionCount: 0,
+    exclusionBlockEndPt: Number.NEGATIVE_INFINITY,
   };
 }
 
@@ -233,6 +238,7 @@ export function addUprightBlockExclusion(
   const entry = Object.freeze({ exclusion, ordinal: index.exclusionCount });
   index.exclusionCount += 1;
   const { xPt, yPt, widthPt, heightPt } = exclusion.bounds;
+  index.exclusionBlockEndPt = Math.max(index.exclusionBlockEndPt, yPt + heightPt);
   const firstBlock = bucketOf(yPt);
   const lastBlock = bucketOf(yPt + heightPt);
   const firstInline = bucketOf(xPt);
@@ -251,6 +257,37 @@ export function addUprightBlockExclusion(
   }
   index.lastExclusionBucket = Math.max(index.lastExclusionBucket, lastBlock);
   return entry;
+}
+
+/**
+ * `word-vertical-section-upright-footnote-band`: the inline room of a
+ * footnote band that meets the upright text exclusions `met` (each one whose
+ * far block edge lies past the band's start). Every strip of the band starts
+ * past each exclusion that covers the column's inline start and ends where
+ * the next one begins. Null when that room is less than `leastRoomPt`, the
+ * least room in which a strip meeting a table holds text
+ * (WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT): then no strip of the band holds
+ * a line.
+ */
+export function uprightFootnoteBandInlineSpan(
+  met: readonly LayoutRect[],
+  column: Readonly<{ xPt: number; widthPt: number }>,
+  leastRoomPt: number,
+): Readonly<{ xPt: number; widthPt: number }> | null {
+  let fromXPt = column.xPt;
+  // Each pass moves past at least one exclusion for good.
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const bounds of met) {
+      if (bounds.xPt <= fromXPt && fromXPt < bounds.xPt + bounds.widthPt) {
+        fromXPt = bounds.xPt + bounds.widthPt;
+        moved = true;
+      }
+    }
+  }
+  let toXPt = column.xPt + column.widthPt;
+  for (const bounds of met) if (bounds.xPt > fromXPt) toXPt = Math.min(toXPt, bounds.xPt);
+  return toXPt - fromXPt >= leastRoomPt ? Object.freeze({ xPt: fromXPt, widthPt: toXPt - fromXPt }) : null;
 }
 
 /**

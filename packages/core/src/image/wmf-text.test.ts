@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playWmf } from './wmf.js';
-import { cursiveCells } from './wmf-text.js';
+import { cursiveCells, decodeWmfTextBytes } from './wmf-text.js';
 import { decodeRasterOrMetafile, getIncompleteMetafileReport } from './raster-or-metafile.js';
 
 // Synthetic MS-WMF byte fixtures for META_TEXTOUT / META_EXTTEXTOUT and the
@@ -159,7 +159,12 @@ describe('WMF text: Font object and DC state records', () => {
   });
 
   it('takes the generic family from PitchAndFamily and keeps the authored face first', () => {
-    const cases: Array<[number, string]> = [[0x10, 'serif'], [0x20, 'sans-serif'], [0x30, 'monospace'], [0x40, 'cursive'], [0x50, 'fantasy'], [0x01, 'monospace']];
+    const cases: Array<[number, string]> = [
+      [0x10, 'serif'], [0x20, 'sans-serif'], [0x30, 'monospace'], [0x01, 'monospace'],
+      // Variable-pitch modern says nothing about serifs; script and decorative
+      // take the default generic, as in every format (core font-class.ts).
+      [0x32, 'sans-serif'], [0x40, 'sans-serif'], [0x50, 'sans-serif'], [0x41, 'monospace'],
+    ];
     for (const [pitchAndFamily, generic] of cases) {
       const run = play(picture(font({ pitchAndFamily, weight: 700, italic: true }), extText(0, 50, ascii('A'))));
       expect(run.texts()[0].font).toBe(`italic 700 20px "Test Face", ${generic}`);
@@ -167,18 +172,21 @@ describe('WMF text: Font object and DC state records', () => {
     // Office faces with a different-family web substitute keep it as the next entry.
     const calibri = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))));
     expect(calibri.texts()[0].font).toBe('400 20px "Calibri", "Carlito", sans-serif');
-    // The document's served faces paint through its private families.
+    // An FF_DONTCARE face takes the default generic whatever its name.
+    const unclassified = play(picture(font({ face: 'Times New Roman', pitchAndFamily: 0 }), extText(0, 50, ascii('A'))));
+    expect(unclassified.texts()[0].font).toBe('400 20px "Times New Roman", sans-serif');
+    // The document's served faces paint through their private families.
     const served = play(picture(font({ face: 'Calibri', pitchAndFamily: 0x20 }), extText(0, 50, ascii('A'))),
       [], new Map([['carlito', 'ooxml-font-source-1-0']]));
     expect(served.texts()[0].font).toBe('400 20px "Calibri", "ooxml-font-source-1-0", "Carlito", sans-serif');
   });
 
-  it('uses catalogued usWinAscent/usWinDescent for the authored face', () => {
-    // Times New Roman: unitsPerEm 2048, usWinAscent 1825, usWinDescent 443.
+  it('uses the font box of the face Canvas selects, whatever the authored name', () => {
+    // usWin is not observable from Canvas: the mock face box is 0.9 / 0.3 em.
     const top = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(0), extText(0, 0, ascii('A'))));
-    expect(top.texts()[0].args.slice(1)).toEqual([0, 1825]);
+    expect(top.texts()[0].args.slice(1)).toEqual([0, 0.9 * 2048]);
     const bottom = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(8), extText(0, 0, ascii('A'))));
-    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -443]);
+    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -0.3 * 2048]);
   });
 
   it.each([
@@ -330,40 +338,46 @@ describe('WMF text: Font object and DC state records', () => {
   });
 
   it('aligns and advances by the whole ETO_PDY advance vector', () => {
-    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8).
+    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8), a
+    // positive Dy being up the glyphs (GDI-compatible playback), so 8 down.
     const pdy = (x: number, y: number) => extText(x, y, ascii('AB'), { options: 0x2000, dx: [10, -5, 10, -3] });
     const right = play(picture(font(), textAlign(0x1a), pdy(40, 50)));
-    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53]]);
+    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47]]);
     const centre = play(picture(font(), textAlign(0x1e), pdy(40, 50)));
-    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 54], ['B', 40, 49]]);
-    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 58).
+    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 46], ['B', 40, 51]]);
+    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 42).
     const cp = play(picture(font(), moveTo(40, 50), textAlign(0x1b), pdy(0, 0), textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53], ['C', 20, 58]]);
+    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47], ['C', 20, 42]]);
     // Rotated 90° counterclockwise: the same local shift, and the current
-    // position moves by the rotated start vector (+8, +20).
+    // position moves by the rotated start vector (-8, +20).
     const rotated = play(picture(font({ escapement: 900 }), moveTo(40, 50), textAlign(0x1b), pdy(0, 0),
       textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, 8], ['B', -10, 3], ['C', 0, 0]]);
+    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, -8], ['B', -10, -3], ['C', 0, 0]]);
     const origins = rotated.ops.filter((op) => op.op === 'translate').map((op) => op.args as number[]);
     expect(origins[0]).toEqual([40, 50]);
-    expect(origins[1][0]).toBeCloseTo(48);
+    expect(origins[1][0]).toBeCloseTo(32);
     expect(origins[1][1]).toBeCloseTo(70);
   });
 
-  it('scales glyphs horizontally to a non-zero Width against the catalogued xAvgCharWidth', () => {
-    // Times New Roman normal: xAvgCharWidth 821 / 2048 em.
-    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 1642 }), extText(0, 50, ascii('A'))));
+  it('scales glyphs horizontally to a non-zero Width against the measured average width', () => {
+    // The OS/2 weighted average of the mock face (every glyph 0.5 em).
+    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 2048 }), extText(0, 50, ascii('A'))));
     const scale = run.ops.find((op) => op.op === 'scale');
     expect(scale?.args[0]).toBeCloseTo(2);
     expect(scale?.args[1]).toBe(1);
   });
 
-  it('draws Underline and StrikeOut from the catalogued post/OS/2 metrics', () => {
-    // Times New Roman: underline -223/100, strikeout 530/102 design units.
+  it('draws Underline and StrikeOut with the library geometry for every face', () => {
+    // post/OS/2 decoration tables are not observable from Canvas: a 0.05 em
+    // rule one rule-width below the baseline, and a strike centred 0.32 em up.
     const run = play(picture(font({ face: 'Times New Roman', height: -2048, underline: true, strikeout: true }),
       extText(0, 3000, ascii('AB'))));
-    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args);
-    expect(rects).toEqual([[0, 3223, 2048, 100], [0, 2470, 2048, 102]]);
+    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args as number[]);
+    const rule = 0.05 * 2048;
+    expect(rects[0]![1]).toBeCloseTo(3000 + rule, 6);
+    expect(rects[0]![3]).toBeCloseTo(rule, 6);
+    expect(rects[1]![1]).toBeCloseTo(3000 - 0.32 * 2048 - rule / 2, 6);
+    expect(rects[1]![3]).toBeCloseTo(rule, 6);
   });
 });
 
@@ -383,8 +397,8 @@ describe('WMF text: META_EXTTEXTOUT options and Dx', () => {
   it('applies interleaved vertical advances with ETO_PDY to glyphs and background cells', () => {
     const run = play(join(header(), windowExt(), record(0x0201, u32(0x00ff00)), bkMode(2), font(), select(0), textAlign(0x18),
       extText(0, 50, ascii('AB'), { options: 0x2000, dx: [10, -5, 12, 0] }), eof()));
-    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 45]]);
-    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 27, 12, 24]]);
+    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 55]]);
+    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 37, 12, 24]]);
   });
 
   it('fills the ETO_OPAQUE rectangle with the background color and clips to ETO_CLIPPED', () => {
@@ -571,19 +585,32 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts()[0].font).toBe('italic 400 20px serif');
   });
 
-  it('decodes the published MT Extra ellipses', () => {
-    const run = play(picture(font({ charset: 2, face: 'MT Extra' }), extText(0, 50, [0x4b, 0x4c, 0x4d, 0x4e, 0x4f])));
-    expect(run.texts()[0].args[0]).toBe('…⋯⋮⋰⋱');
+  it('decodes every symbol-font table family by its table', () => {
+    const run = play(picture(font({ charset: 2, face: 'Wingdings' }), extText(0, 50, [0x4a, 0xe8])));
+    expect(run.texts()[0].args[0]).toBe('\u263a\ufe0e\u{1f87a}');
     expect(run.unsupported).toEqual([]);
   });
 
-  it('keeps codes without a standard Unicode target font-coded in the authored face', () => {
-    // 0xE6 (parenlefttp) maps only to an Adobe Corporate-Use code point.
-    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0xe6])));
+  it('keeps a record with a code without a standard Unicode target font-coded in the authored face, and reports it', () => {
+    // 0x80 is unassigned in the Symbol encoding: the record paints as stored.
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x80])));
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['α', '400 20px serif'],
-      ['', '400 20px "Symbol", sans-serif'],
+      ['\uf061\uf080', '400 20px "Symbol", sans-serif'],
     ]);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('never splits a record between faces, whatever codes the face draws or the table maps', () => {
+    const bytes = new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x80 : 0x61)));
+    const decoded = decodeWmfTextBytes(bytes, 2, 'Symbol', (code) => code === 0x80);
+    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'authored')).toBe(true);
+    expect('units' in decoded && decoded.incomplete).toBe('unsupported symbol encoding');
+  });
+
+  it('measures host coverage once per distinct symbol code of a record', () => {
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, new Array(4096).fill(0x61))));
+    expect(run.texts()[0].args[0]).toBe('α'.repeat(4096));
+    expect(run.counts.measureText).toBeLessThan(10);
   });
 
   it('draws an installed symbol face through its F000 symbol cmap range', () => {
@@ -591,12 +618,25 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['', '400 20px "Private Symbols", sans-serif']]);
   });
 
-  it('substitutes the Windows symbol-charset face for a symbol face the host lacks', () => {
+  it('substitutes no other face for a symbol face the host lacks, and reports it', () => {
     const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily: 0x12 }), extText(0, 50, [0x31, 0x30, 0x61, 0xe6])));
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['10α', '400 20px serif'],
-      ['', '400 20px "Symbol", serif'],
+      ['\uf031\uf030\uf061\uf0e6', '400 20px "Private Symbols", serif'],
     ]);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('gives a record one disposition: a face drawing only some codes converts them all', () => {
+    // Half the codes would stay font-coded and half convert if decided per
+    // code, splitting the record into thousands of draws.
+    const decoded = decodeWmfTextBytes(new Uint8Array(Array.from({ length: 4096 }, (_, i) => (i % 2 ? 0x62 : 0x61))),
+      2, 'Symbol', (code) => code === 0x61);
+    expect('units' in decoded && decoded.units.every((unit) => unit.face === 'symbol')).toBe(true);
+  });
+
+  it('draws a table face the host has through its own symbol cmap', () => {
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])), ['Symbol']);
+    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf061\uf062', '400 20px "Symbol", sans-serif']]);
   });
 });
 

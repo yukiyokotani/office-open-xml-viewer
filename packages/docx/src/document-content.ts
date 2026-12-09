@@ -25,6 +25,7 @@ import {
 import { requestedFamily, shapeRunToDocRun, type TextFontSlots } from './layout/text.js';
 import type { NumberingMarkerShapeInput } from './layout/types.js';
 import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
+import { revisionIsOmitted } from './layout/revision-visibility.js';
 import type { InternalRunTypographyWire } from './layout/typography-input.js';
 
 type InternalRenderedFontAxes = Readonly<InternalRunSlotMetadata>;
@@ -102,6 +103,17 @@ export interface DocxRenderedTextUsage {
   italic?: boolean;
   /** The usage of a ruby guide run (§17.3.3.24). */
   rubyGuide?: true;
+  /** The usage of the displayed text of a text or field run, even an empty
+   * one: layout joins such runs of one formatting into a text sequence
+   * (line-breaker/text-sequence.ts). Other empty-text usages (paragraph
+   * starts and marks, inline objects, anchors) record sequence boundaries. */
+  sequenceText?: true;
+  /** The field whose cached result `text` is: layout generates the result of
+   * some fields (line-breaker/text-runs.ts resolveFieldText). */
+  field?: Readonly<{ fieldType: string; instruction: string }>;
+  /** ECMA-376 §17.13.5: the final view omits the run this usage comes from
+   * (deleted or moved away, revision-visibility.ts); its neighbours join. */
+  finalViewOmitted?: true;
 }
 
 function* shapeTextUsages(shape: ShapeRun, collection: FontCollection): Generator<DocxRenderedTextUsage> {
@@ -168,6 +180,7 @@ function* shapeBlockUsages(
         latinFontFamily: run.fontFamily ?? block.fontFamily ?? null,
         bold: run.bold ?? block.bold,
         italic: run.italic ?? block.italic,
+        sequenceText: true,
       };
     }
   } else {
@@ -188,8 +201,10 @@ function* textResultUsages(
   bold: boolean | undefined,
   italic: boolean | undefined,
   collection: FontCollection,
+  field?: Readonly<{ fieldType: string; instruction: string }>,
 ): Generator<DocxRenderedTextUsage> {
   const request = runSlotRequest(ascii, facts);
+  const sequence = field ? { sequenceText: true as const, field } : { sequenceText: true as const };
   const [asciiFamily, highAnsiFamily, eastAsiaFamily] =
     collection === 'font-demand'
       ? slotFamilies(request, ['ascii', 'highAnsi', 'eastAsia'])
@@ -201,6 +216,7 @@ function* textResultUsages(
     latinFontFamily: asciiFamily ?? highAnsiFamily ?? null,
     bold,
     italic,
+    ...sequence,
   };
   if (collection === 'font-demand' ? runUsesComplexScriptSlot(facts) : facts.fontFamilyCs != null) {
     const complexScriptFamily = collection === 'font-demand'
@@ -213,11 +229,20 @@ function* textResultUsages(
       // Probe the tuple that complex-script paint actually requests.
       bold: facts.boldCs ?? false,
       italic: facts.italicCs ?? false,
+      ...sequence,
     };
   }
 }
 
 function* runUsages(run: DocRun, collection: FontCollection): Generator<DocxRenderedTextUsage> {
+  if (!revisionIsOmitted(run.revision?.kind, false)) {
+    yield* runContentUsages(run, collection);
+    return;
+  }
+  for (const usage of runContentUsages(run, collection)) yield { ...usage, finalViewOmitted: true };
+}
+
+function* runContentUsages(run: DocRun, collection: FontCollection): Generator<DocxRenderedTextUsage> {
   const inlineFont = inlineObjectShapeInput(run);
   if (inlineFont) yield shapeInputUsage('', inlineFont);
   if (run.type === 'text') {
@@ -256,7 +281,8 @@ function* runUsages(run: DocRun, collection: FontCollection): Generator<DocxRend
     }
   } else if (run.type === 'field') {
     const field = run as FieldRun & InternalRenderedFontAxes;
-    yield* textResultUsages(field.fallbackText, field.fontFamily, field, field.bold, field.italic, collection);
+    yield* textResultUsages(field.fallbackText, field.fontFamily, field, field.bold, field.italic, collection,
+      { fieldType: field.fieldType, instruction: field.instruction });
   } else if (run.type === 'shape') {
     yield* shapeTextUsages(run, collection);
   } else if (run.type === 'anchorHost') {

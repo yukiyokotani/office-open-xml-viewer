@@ -12,8 +12,8 @@ import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js
 /** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
  * the first scalar's complete request owns the selected cell and unchanged
  * native/contextual advance. Following typography supplies adjacency only.
- * Unknown glyph/route authority, prior reductions and unsupported source
- * boundaries preserve their old geometry. Evidence and the explicit absent-EA
+ * A pair no named face of its route draws, prior reductions and unsupported
+ * source boundaries preserve their old geometry. Evidence and the explicit absent-EA
  * Japanese library default are registered in layout/line-compatibility.ts;
  * document CSC eligibility is independent. */
 // Pair classes of WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: JIS X 4051 closing
@@ -43,6 +43,12 @@ export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, contex
     && environment.pageWritingMode === 'horizontal-tb' && !environment.verticalPageFrame;
 }
 
+/** A span whose face can be identified by name: any resolved family but a
+ * bare generic keyword. */
+function pairFaceIdentified(span: TextShapeResult['spans'][number] | undefined): boolean {
+  return span !== undefined && span.font.source !== 'generic';
+}
+
 function ordinary(segment: LayoutSeg | undefined, runs: readonly ParagraphLayoutSource['runs'][number][]): segment is LayoutTextSeg {
   if (!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
     || segment.metricOnly || segment.verticalRun || rubyCellOf(segment) || segment.tateChuYoko
@@ -70,7 +76,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
     && (environment.characterSpacingControl === 'compressPunctuation'
       || environment.characterSpacingControl === 'compressPunctuationAndJapaneseKana')) return;
   const service = environment.layoutServices?.text;
-  if (!service?.acquireContextualAdvances || !service.exactLocalFaces || !service.ownsGlyphs || !service.sameGlyphRaster) return;
+  if (!service?.acquireContextualAdvances || !service.namedFamiliesDraw) return;
   // A complete ordinary source class, including constituents hidden by an
   // identical-format text sequence. Fields/protected/discretionary units and
   // controls are not established pair boundaries, even if they emit no glyph.
@@ -123,12 +129,12 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
   }
   if (!groups.length || segmentsHaveRtl(segments)) return;
   // One atomic optional batch preflights ALL prefix/key work before native or
-  // glyph/raster proofs. No full-source all-grapheme acquisition and no new
+  // drawing proofs. No full-source all-grapheme acquisition and no new
   // prefix cache. Refusal keeps every source advance unchanged.
   // Metadata planning itself is bounded before its shape keys are built.
   // One possible resolver/key operation per source unit is a conservative
   // bound; cache hits count. No full context is serialized per short request.
-  const plans: Array<{ additionalWorkUtf16: number; shape?: TextShapeResult; faces?: readonly ReturnType<NonNullable<TextLayoutService['exactLocalFaces']>>[] }> = [];
+  const plans: Array<{ additionalWorkUtf16: number; shape?: TextShapeResult }> = [];
   let planningWork = 0;
   for (const group of groups) {
     const { text: _text, substituteContext: _context, ...metadata } = group.segment.textShapeRequest!;
@@ -149,45 +155,39 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
     const originalWork = checkedMetadataUtf16Work(metadata);
     if (shortWork === undefined || originalWork === undefined) return;
     let routeWork = 0;
-    const ownedFaces: Array<ReturnType<NonNullable<TextLayoutService['exactLocalFaces']>>> = [];
     for (const span of plan.shape.spans) {
-      const faces = Object.freeze(service.exactLocalFaces(span.font.requestedFamily).map(face => Object.freeze({
-        resolvedFamily: face.resolvedFamily, weight: face.weight, style: face.style,
-        ...(face.coverageProbeFamily ? { coverageProbeFamily: face.coverageProbeFamily } : {}),
-      })));
-      ownedFaces.push(faces);
-      // Include all exact faces in the planning bound, before any glyph/raster
-      // proof. The actual source/tuple is still validated from the receipt.
-      const dataWork = checkedMetadataUtf16Work({ route: span.fontRoute, faces,
+      // Every span's route and tuple enter the planning bound before any
+      // drawing proof. The actual route/tuple is still validated from the
+      // receipt.
+      const dataWork = checkedMetadataUtf16Work({ route: span.fontRoute,
         requestedFamily: span.font.requestedFamily, resourceIdentity: span.font.resourceIdentity,
         weight: span.font.weight, style: span.font.style });
       const next = dataWork === undefined ? undefined : checkedPrefixWorkTotal(routeWork, dataWork);
       if (next === undefined) return;
       routeWork = next;
     }
-    plan.faces = Object.freeze(ownedFaces);
-    // Four short A/C/P/B shape metadata keys; three ownership scalar keys,
-    // one service raster key and four native raster font selections. Charge
-    // the whole route/tuple/coverage descriptor for each, even on cache hits.
+    // Four short A/C/P/B shape metadata keys and one named-family drawing
+    // proof. Charge the whole route/tuple descriptor for each, even on cache
+    // hits.
     const proofWork = checkedPrefixWorkTotal(4 * (shortWork + originalWork),
-      8 * routeWork + 5 * 6 + 5); // five short source units + escaped key text
+      5 * routeWork + 5 * 6 + 5); // five short source units + escaped key text
     const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16,
       proofWork * group.ranges.length);
     if (total === undefined) return;
     plan.additionalWorkUtf16 = total;
   }
-  // A known missing exact tuple cannot become a positive resource receipt.
-  // Reject that whole optional acquisition before spending native prefix work;
-  // glyph ownership/raster remain mandatory after the atomic budget below.
+  // A pair no named face of its planned route draws (a generic family, or an
+  // absent face whose fallback paints) cannot become a positive receipt.
+  // Reject that whole optional acquisition before spending native prefix
+  // work; the drawing proof is repeated on the receipt's own span below.
   if (!groups.some((group, i) => {
     const plan = plans[i]!;
     let spanIndex = 0;
-    return group.ranges.some(range => {
+    return group.ranges.some((range, j) => {
       while (spanIndex < plan.shape!.spans.length && plan.shape!.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = plan.shape!.spans[spanIndex];
-      return span?.font.source === 'local' && span.font.resourceIdentity?.startsWith('office-local:')
-        && plan.faces![spanIndex]!.some(face => face.resolvedFamily === span.font.resolvedFamily
-          && face.weight === span.font.weight && face.style === span.font.style && face.coverageProbeFamily);
+      return pairFaceIdentified(span) && service.namedFamiliesDraw!({ text: group.pairs[j]! + '一',
+        fontRoute: span!.fontRoute, weight: span!.font.weight, style: span!.font.style });
     });
   })) return;
   const batch = groups.map((g, i) => ({ request: g.segment.textShapeRequest!, ranges: g.ranges,
@@ -215,19 +215,13 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
       const range = ranges[j]!, pair = pairs[j]!;
       while (spanIndex < receipt.shape.spans.length && receipt.shape.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = receipt.shape.spans[spanIndex];
-      if (!span || span.start > range.start || span.end < range.end || span.font.source !== 'local'
-        || !span.font.resourceIdentity?.startsWith('office-local:')) continue;
-      const face = plans[i]!.faces![spanIndex]!.find(f => f.resolvedFamily === span.font.resolvedFamily
-        && f.weight === span.font.weight && f.style === span.font.style);
-      // Both proofs certify the text in the language of the route it is
-      // measured and painted through (the probe family is no route).
-      if (!face?.coverageProbeFamily || !service.ownsGlyphs(span.fontRoute.lang === undefined
-        ? { text: pair + '一', weight: span.font.weight, style: span.font.style,
-          coverageProbeFamily: face.coverageProbeFamily }
-        : { text: pair + '一', weight: span.font.weight, style: span.font.style,
-          coverageProbeFamily: face.coverageProbeFamily, lang: span.fontRoute.lang })
-        || !service.sameGlyphRaster({ text: pair + '一', route: span.fontRoute, faceFamily: face.resolvedFamily,
-          weight: span.font.weight, style: span.font.style })) continue;
+      if (!span || span.start > range.start || span.end < range.end || !pairFaceIdentified(span)) continue;
+      // The pair and the ideographic cell must be drawn by a named face of
+      // the span's route (core createNamedFamilyOracle), in the language of
+      // the route they are measured and painted through: the comparands
+      // below then measure that face, never an unidentified fallback.
+      if (!service.namedFamiliesDraw({ text: pair + '一', fontRoute: span.fontRoute,
+        weight: span.font.weight, style: span.font.style })) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
       // First owner: the cell, pair and follower probes all stand in for the

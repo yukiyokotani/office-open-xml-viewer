@@ -1,6 +1,6 @@
 import { retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
-import { quoteCssFontFamily } from '../internal/css-font-family.js';
+import { parseFamilyList, quoteCssFontFamily } from '../internal/css-font-family.js';
 
 // ── Route sentinels ─────────────────────────────────────────────────────────
 //
@@ -56,9 +56,17 @@ export const SENTINEL_FAMILIES = SENTINELS.map((sentinel) => sentinel.family);
  * all. */
 export const PROBE_EM = 1024;
 
-/** Minimal TrueType face: .notdef plus one box glyph that every scalar maps to. */
-function sentinelFontBytes(
+/**
+ * Minimal TrueType face: .notdef plus one box glyph that every scalar maps to.
+ *
+ * With `vertAdvance`, a third glyph (the same box, that advance) and a GSUB
+ * table whose only feature, `vert` (DFLT script), substitutes it for the box
+ * glyph: the advance then reports whether a route applied `vert`
+ * (vert-feature-aliases.ts).
+ */
+export function sentinelFontBytes(
   advance: number, ascent: number, descent: number, inkUp: number, inkDown: number, name: string,
+  vertAdvance?: number,
 ): Uint8Array {
   const u16 = (value: number) => [(value >> 8) & 255, value & 255];
   const i16 = (value: number) => u16(value & 0xffff);
@@ -90,6 +98,8 @@ function sentinelFontBytes(
   const groups = [[0x0000, 0xd7ff], [0xe000, 0x10ffff]] as const;
   const cmap13 = [...u16(13), ...u16(0), ...u32(16 + 12 * groups.length), ...u32(0), ...u32(groups.length)];
   for (const [start, end] of groups) cmap13.push(...u32(start), ...u32(end), ...u32(1));
+  const vert = vertAdvance !== undefined;
+  const glyphCount = vert ? 3 : 2;
   const tables: Record<string, number[]> = {
     'OS/2': [
       ...u16(4), ...i16(advance), ...u16(400), ...u16(5), ...u16(0), ...zeros(16),
@@ -99,22 +109,36 @@ function sentinelFontBytes(
       ...u32(1), ...u32(0), ...i16(inkTop), ...i16(inkTop), ...u16(0), ...u16(0x20), ...u16(1),
     ],
     cmap: [...u16(0), ...u16(1), ...u16(3), ...u16(10), ...u32(12), ...cmap13],
-    glyf: glyph,
+    glyf: vert ? [...glyph, ...glyph] : glyph,
     head: [
       ...u32(0x00010000), ...u32(0x00010000), ...u32(0), ...u32(0x5f0f3cf5), ...u16(0x000b),
       ...u16(SENTINEL_UPM), ...zeros(16), ...i16(0), ...i16(-inkDown), ...i16(advance), ...i16(inkTop),
       ...u16(0), ...u16(8), ...i16(2), ...i16(0), ...i16(0),
     ],
     hhea: [
-      ...u32(0x00010000), ...i16(ascent), ...i16(-descent), ...i16(0), ...u16(advance),
-      ...i16(0), ...i16(0), ...i16(advance), ...i16(1), ...i16(0), ...i16(0), ...zeros(8), ...i16(0), ...u16(2),
+      ...u32(0x00010000), ...i16(ascent), ...i16(-descent), ...i16(0), ...u16(Math.max(advance, vertAdvance ?? 0)),
+      ...i16(0), ...i16(0), ...i16(advance), ...i16(1), ...i16(0), ...i16(0), ...zeros(8), ...i16(0), ...u16(glyphCount),
     ],
-    hmtx: [...u16(advance), ...i16(0), ...u16(advance), ...i16(0)],
-    loca: [...u16(0), ...u16(0), ...u16(glyph.length / 2)],
-    maxp: [...u32(0x00010000), ...u16(2), ...u16(4), ...u16(1), ...zeros(4), ...u16(2), ...zeros(16)],
+    hmtx: [...u16(advance), ...i16(0), ...u16(advance), ...i16(0), ...(vert ? [...u16(vertAdvance!), ...i16(0)] : [])],
+    loca: [...u16(0), ...u16(0), ...u16(glyph.length / 2), ...(vert ? u16(glyph.length) : [])],
+    maxp: [...u32(0x00010000), ...u16(glyphCount), ...u16(4), ...u16(1), ...zeros(4), ...u16(2), ...zeros(16)],
     name: [...u16(0), ...u16(4), ...u16(6 + nameRecords.length), ...nameRecords, ...nameStorage],
     post: [...u32(0x00030000), ...zeros(4), ...i16(-100), ...i16(50), ...zeros(20)],
   };
+  if (vert) {
+    tables.GSUB = [
+      // Header: ScriptList at 10, FeatureList at 30, LookupList at 44.
+      ...u16(1), ...u16(0), ...u16(10), ...u16(30), ...u16(44),
+      // ScriptList: DFLT, whose default LangSys lists feature 0.
+      ...u16(1), 0x44, 0x46, 0x4c, 0x54, ...u16(8), ...u16(4), ...u16(0),
+      ...u16(0), ...u16(0xffff), ...u16(1), ...u16(0),
+      // FeatureList: `vert` with lookup 0.
+      ...u16(1), 0x76, 0x65, 0x72, 0x74, ...u16(8), ...u16(0), ...u16(1), ...u16(0),
+      // LookupList: one single substitution (format 1, delta +1) of glyph 1.
+      ...u16(1), ...u16(4), ...u16(1), ...u16(0), ...u16(1), ...u16(8),
+      ...u16(1), ...u16(6), ...i16(1), ...u16(1), ...u16(1), ...u16(1),
+    ];
+  }
   const tags = Object.keys(tables).sort();
   let selector = 0;
   while ((1 << (selector + 1)) <= tags.length) selector += 1;
@@ -148,20 +172,56 @@ function sentinelFontBytes(
   return font;
 }
 
-export function sentinelsWork(context: CanvasFontBoxProbeContext): boolean {
-  try {
-    return SENTINELS.every((sentinel) => {
-      context.font = `${PROBE_EM}px ${quoteCssFontFamily(sentinel.family)}`;
-      const measured = context.measureText('A');
-      const scale = PROBE_EM / SENTINEL_UPM;
-      return Math.abs(measured.width - sentinel.advance * scale) < 0.01
-        && Math.abs(measured.actualBoundingBoxAscent - sentinel.inkUp * scale) < 1
-        && Math.abs(measured.fontBoundingBoxAscent - sentinel.ascent * scale) < 0.01
-        && Math.abs(measured.fontBoundingBoxDescent - sentinel.descent * scale) < 0.01;
-    });
-  } catch {
-    return false;
+/** Canvas text state that changes what measureText reports for the same font
+ * (the ink box follows the baseline; spacing changes the advance). */
+const PROBE_TEXT_STATE = [
+  ['textBaseline', 'alphabetic'], ['textAlign', 'start'], ['direction', 'ltr'],
+  ['letterSpacing', '0px'], ['wordSpacing', '0px'], ['fontKerning', 'auto'],
+  ['fontStretch', 'normal'], ['fontVariantCaps', 'normal'], ['textRendering', 'auto'],
+] as const;
+
+/**
+ * Run `probe` with the context's text state at the values the sentinel
+ * geometry is defined for, then restore the caller's state (font included).
+ * A probe on a caller-owned canvas then judges the same way whatever baseline,
+ * alignment or spacing the caller left set.
+ */
+export function withProbeTextState<T>(context: CanvasFontBoxProbeContext, probe: () => T): T {
+  // Only the text-state keys below are read or written, each guarded by `in`.
+  const target: Record<string, unknown> = Object(context);
+  const saved: [string, unknown][] = [];
+  const previousFont = context.font;
+  for (const [key, value] of PROBE_TEXT_STATE) {
+    if (!(key in target) || target[key] === value) continue;
+    saved.push([key, target[key]]);
+    try { target[key] = value; } catch { /* read-only on this engine */ }
   }
+  try {
+    return probe();
+  } finally {
+    for (const [key, value] of saved.reverse()) {
+      try { target[key] = value; } catch { /* read-only on this engine */ }
+    }
+    context.font = previousFont;
+  }
+}
+
+export function sentinelsWork(context: CanvasFontBoxProbeContext): boolean {
+  return withProbeTextState(context, () => {
+    try {
+      return SENTINELS.every((sentinel) => {
+        context.font = `${PROBE_EM}px ${quoteCssFontFamily(sentinel.family)}`;
+        const measured = context.measureText('A');
+        const scale = PROBE_EM / SENTINEL_UPM;
+        return Math.abs(measured.width - sentinel.advance * scale) < 0.01
+          && Math.abs(measured.actualBoundingBoxAscent - sentinel.inkUp * scale) < 1
+          && Math.abs(measured.fontBoundingBoxAscent - sentinel.ascent * scale) < 0.01
+          && Math.abs(measured.fontBoundingBoxDescent - sentinel.descent * scale) < 0.01;
+      });
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Register both sentinels in `fontSet` (refcounted). Returns the retained
@@ -194,3 +254,98 @@ export async function loadNativeRouteSentinels(fontSet: FontFaceSet | null): Pro
 // ── Family lists ──────────────────────────────────────────────────────────────
 
 export { parseFamilyList, type FamilyEntry } from '../internal/css-font-family.js';
+
+// ── Drawn text ────────────────────────────────────────────────────────────────
+
+const DRAWN_PROBE_PX = 64;
+
+function drawnGeometry(context: CanvasFontBoxProbeContext, font: string, text: string): readonly number[] {
+  context.font = font;
+  const m = context.measureText(text);
+  return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
+    m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
+}
+
+const sameDrawn = (a: readonly number[], b: readonly number[]) =>
+  a.every((value, index) => Number.isFinite(value) && Object.is(value, b[index]));
+
+/**
+ * Whether the faces of the Canvas font `font` (a CSS font shorthand whose
+ * size is its first `<number>px` token, as the library writes them) draw
+ * every part of `text` in this realm, rather than a system fallback face:
+ * appending a sentinel to the family list ends font fallback there, so
+ * `list, A` and `list, B` measure `text` alike exactly when no sentinel glyph
+ * was needed. A control first shows that a sentinel alone draws `text` at
+ * all. Undefined when the realm's sentinels do not work (not loaded or not
+ * applied) or the font cannot be split: callers then decline whatever the
+ * proof would admit. The context's font is restored.
+ */
+export function fontDrawsText(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  text: string,
+): boolean | undefined {
+  return withProbeTextState(context, () => fontDrawsTextProbe(context, font, text));
+}
+
+function fontDrawsTextProbe(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  text: string,
+): boolean | undefined {
+  if (!text) return true;
+  const split = /^(.*?)\d*\.?\d+px\s+(.+)$/su.exec(font);
+  if (!split) return undefined;
+  const previous = context.font;
+  try {
+    if (!sentinelsWork(context)) return undefined;
+    const prefix = `${split[1]}${DRAWN_PROBE_PX}px `;
+    const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
+    if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text))) {
+      return undefined;
+    }
+    return sameDrawn(drawnGeometry(context, `${prefix}${split[2]}, ${a}`, text),
+      drawnGeometry(context, `${prefix}${split[2]}, ${b}`, text));
+  } catch {
+    return undefined;
+  } finally {
+    context.font = previous;
+  }
+}
+
+/** The face of a family list that draws a text, as one family. */
+export interface OwningFamily {
+  /** `font` narrowed to the owning family alone, at the same size and style. */
+  readonly font: string;
+  /** The owning entry's family name (quotes removed). */
+  readonly family: string;
+  /** Whether that entry is a CSS generic family. */
+  readonly generic: boolean;
+}
+
+/**
+ * The family of `font`'s list that draws `text` (one grapheme cluster, or a
+ * run all of whose characters one face draws): the first entry that draws it
+ * whole by itself (`fontDrawsText`), as CSS font matching walks the list per
+ * character (CSS Fonts 4 §5.4). Null when no entry draws it (the engine's
+ * system fallback paints it, or the text needs several faces); undefined when
+ * the realm cannot judge (sentinels not working, a malformed list). The same
+ * proof is used for every family; no face is singled out.
+ */
+export function fontFamilyOwningText(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  text: string,
+): OwningFamily | null | undefined {
+  const split = /^(.*?\d*\.?\d+px\s+)(.+)$/su.exec(font);
+  if (!split) return undefined;
+  const entries = parseFamilyList(split[2]!);
+  if (!entries || entries.length === 0) return undefined;
+  for (const entry of entries) {
+    const single = `${split[1]}${entry.text}`;
+    const draws = fontDrawsText(context, single, text);
+    if (draws === undefined) return undefined;
+    if (draws) return { font: single, family: entry.name, generic: entry.generic };
+  }
+  return null;
+}

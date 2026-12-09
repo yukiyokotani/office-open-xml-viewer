@@ -1022,9 +1022,10 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
       }
       // A body domain may be empty: a header or footer taller than the body
       // area reserves all of it (header-footer-reserve.ts), and pagination
-      // still places body paragraph lines there, one per page (a table there
-      // still throws, #2443). Such a node has a zero-height flow extent at
-      // the domain start, which the containment check below admits.
+      // still places body paragraph lines there, one per page, and body
+      // tables one whole row per page (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
+      // Such a node has a zero-height flow extent at the domain start, which
+      // the containment check below admits.
       if (!node.ordinaryFlow) return;
       const bodyRegion = domain.kind === 'body' ? regionByDomain.get(domain.id) : undefined;
       if (domain.kind === 'body') {

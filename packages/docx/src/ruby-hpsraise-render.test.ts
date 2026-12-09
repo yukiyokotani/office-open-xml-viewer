@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSegments, rubyAscentReservePx } from './line-layout.js';
 import { layoutDocument } from './document-layout.js';
-import { referenceFontLineMetrics } from './reference-font-line-metrics.js';
+import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import type {
@@ -183,9 +183,13 @@ describe('§17.3.3.12 w:hpsRaise ruby geometry', () => {
       run.fontFamily = 'Yu Mincho';
       run.ruby = hasRuby ? { text: 'かん', fontSizePt: 6, hpsRaisePt: 2 } : undefined;
       const { canvas } = makeRecordingCanvas();
-      // Yu Mincho is present (its resource metric is the catalog usWin
-      // projection), so its design minimum governs the grid cells.
-      const yuMincho = referenceFontLineMetrics('Yu Mincho', 400, 'normal')!;
+      // Yu Mincho is present with a resource metric from fixture font tables
+      // (2048 units, hhea 1802/-455/1024, usWin 2038/598, Far East), so its
+      // design minimum governs the grid cells.
+      const ratios = wordOpenTypeAutoLineRatios({ unitsPerEm: 2048, hheaAscent: 1802, hheaDescent: -455,
+        hheaLineGap: 1024, winAscent: 2038, winDescent: 598, farEastCodePage: true })!;
+      const yuMincho = { lineHeightRatio: ratios.lineHeightRatio, farEastCodePage: true,
+        designAscentRatio: ratios.designAscentRatio, designDescentRatio: ratios.designDescentRatio };
       const layout = layoutDocument(model, createLayoutServices(model, {
         measureContext: canvas.getContext('2d'),
         localMetrics: { 'yu mincho': {

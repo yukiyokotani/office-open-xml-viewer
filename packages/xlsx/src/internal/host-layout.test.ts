@@ -15,6 +15,9 @@ describe('decodeHostLayoutRequest', () => {
   it('admits null and an exact font tuple', () => {
     expect(decodeHostLayoutRequest(encode(null))).toBeNull();
     expect(decodeHostLayoutRequest(encode(font))).toEqual(font);
+    // The face's ST_FontFamily and charset travel with it when recorded.
+    expect(decodeHostLayoutRequest(encode({ ...font, fontFamily: 3, charset: 134 })))
+      .toEqual({ ...font, fontFamily: 3, charset: 134 });
   });
 
   it('enforces the 4 KiB request budget at its boundary', () => {
@@ -36,6 +39,8 @@ describe('decodeHostLayoutRequest', () => {
     expect(() => decodeHostLayoutRequest(encode({ ...font, extra: 1 }))).toThrow(TypeError);
     expect(() => decodeHostLayoutRequest(encode({ ...font, sizePt: 0 }))).toThrow(TypeError);
     expect(() => decodeHostLayoutRequest(encode({ ...font, family: '' }))).toThrow(TypeError);
+    expect(() => decodeHostLayoutRequest(encode({ ...font, fontFamily: 256 }))).toThrow(TypeError);
+    expect(() => decodeHostLayoutRequest(encode({ ...font, charset: -1 }))).toThrow(TypeError);
   });
 });
 
@@ -62,7 +67,18 @@ describe('host layout decision', () => {
       { host_layout_request: () => encode(font), configure_host_layout: configure },
       () => 8,
     )).resolves.toBe(8);
-    expect(configure.mock.calls).toEqual([[undefined], [undefined], [8]]);
+    // An approximate width says so; an approximate decline is a plain decline.
+    await expect(configureHostLayout(
+      { host_layout_request: () => encode(font), configure_host_layout: configure },
+      () => 8,
+      { approximate: true },
+    )).resolves.toBe(8);
+    await expect(configureHostLayout(
+      { host_layout_request: () => encode(null), configure_host_layout: configure },
+      () => 8,
+      { approximate: true },
+    )).resolves.toBeUndefined();
+    expect(configure.mock.calls).toEqual([[undefined], [undefined], [8], [8, true], [undefined]]);
     await expect(configureHostLayout({}, () => 8)).resolves.toBeUndefined();
     await expect(configureHostLayout({ host_layout_request: () => encode(font) }, () => 8))
       .rejects.toThrow(TypeError);

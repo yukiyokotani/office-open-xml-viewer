@@ -3,12 +3,22 @@ import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { DocParagraph, DocxDocumentModel, DocRun, LineSpacing } from './types.js';
 import type { ParagraphLayout } from './layout/types.js';
+import { presentNativeRoutes, type FixtureFaceLine } from './test-support/present-face.test-support.js';
+
+// The controls were measured with these faces installed: the normal line a
+// host measures for each (Yu Mincho's font box as its usWin, the Windows
+// Canvas box), with Yu Mincho recorded as Far East in the font table.
+const PRESENT: Readonly<Record<string, FixtureFaceLine>> = {
+  'Arial': { unitsPerEm: 2048, ascent: 1854, descent: 434, lineGap: 67 },
+  'Times New Roman': { unitsPerEm: 2048, ascent: 1825, descent: 443, lineGap: 0 },
+  'Yu Mincho': { unitsPerEm: 2048, ascent: 2038, descent: 598, lineGap: 0 },
+};
 
 // Word printing PDFs (Mac modes 14/15; Windows mode 15 adjudication for FE
 // usWin boxes): coordinates are quantized to
 // 0.24pt. Expectations below are the measured nominal geometry, not Canvas
 // font boxes (the deliberately different stub cannot supply the Word rule).
-function render(font: string, size: number, spacing: LineSpacing, grid = false, hostSize?: number, mode = 15, underline = false, markSize = size, wrap = false, localAlias: boolean | 'provided' = false, decoratedLast = false, markCsFace?: string, numbered?: { markerSize: number; empty?: boolean; vertical?: boolean }) {
+function render(font: string, size: number, spacing: LineSpacing, grid = false, hostSize?: number, mode = 15, underline = false, markSize = size, wrap = false, provided = false, decoratedLast = false, markCsFace?: string, numbered?: { markerSize: number; empty?: boolean; vertical?: boolean }) {
   let canvasFont = '';
   const context = {
     get font() { return canvasFont; }, set font(v: string) { canvasFont = v; },
@@ -50,18 +60,20 @@ function render(font: string, size: number, spacing: LineSpacing, grid = false, 
   } as DocParagraph;
   const empty = { default: null, first: null, even: null };
   const model = { body: [paragraph], headers: empty, footers: empty, settings: { compatibilityMode: mode },
+    fontFamilyCharsets: { 'Yu Mincho': '80' },
     section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginLeft: 72,
       marginRight: 72, marginBottom: 72, headerDistance: 36, footerDistance: 36,
       titlePage: false, evenAndOddHeaders: false,
       ...(numbered?.vertical ? { textDirection: 'btLr' } : {}),
       ...(grid ? { docGridType: 'lines', docGridLinePitch: 20 } : {}) },
-  } as DocxDocumentModel;
+  } as unknown as DocxDocumentModel;
   const layout = layoutDocument(model, createLayoutServices(model, {
     measureContext: context,
-    ...(localAlias ? { localMetrics: { [font.toLowerCase()]: {
+    // An application-provided face registered under the authored name.
+    ...(!provided ? { nativeRouteMetrics: presentNativeRoutes(model, PRESENT) } : {}),
+    ...(provided ? { localMetrics: { [font.toLowerCase()]: {
       family: 'Installed test face', requestedFamily: font,
-      weight: 400, style: 'normal' as const, sourceIdentity: localAlias === 'provided'
-        ? 'provided-sfnt:test-face' : 'office-local:test-installed-face',
+      weight: 400, style: 'normal' as const, sourceIdentity: 'provided-sfnt:test-face',
       lineHeightRatio: 1.14990234375, designAscentRatio: .9052734375,
       designDescentRatio: .2119140625,
     } } } : {}),
@@ -86,11 +98,13 @@ describe('Word specified spacing for numbered lines (#1884)', () => {
     expect(line!.baselinePt - line!.bounds.yPt).toBeCloseTo((40 - 10) / 2 + 7, 8);
   });
 
+  // The 30pt Arial marker's ascent, its normal-line leading included.
+  const markerAscent = 30 * (1854 + 67) / 2048;
   it.each([
-    // The stub's 30pt marker ascent (21pt) over the text's design descent.
-    { empty: false, baseline: 21 + 24 - 21 - 434 / 2048 * 10 },
-    // An empty item stands on its mark's own (stub) 3pt descent.
-    { empty: true, baseline: 21 },
+    // The marker's ascent over the text's own descent.
+    { empty: false, baseline: markerAscent },
+    // An empty item stands on its mark's own descent.
+    { empty: true, baseline: markerAscent },
   ])('raises an atLeast line by a taller marker ascent, empty=$empty', ({ empty, baseline }) => {
     const tall = render('Arial', 10, { rule: 'atLeast', value: 18, explicit: true },
       false, undefined, 15, false, 10, false, false, false, undefined, { markerSize: 30, empty });
@@ -104,22 +118,24 @@ describe('numbered specified lines outside compatibility mode 15 (#1884)', () =>
     { empty: false, rule: 'exact' as const }, { empty: true, rule: 'exact' as const },
     { empty: false, rule: 'atLeast' as const }, { empty: true, rule: 'atLeast' as const },
   ])('keeps the established $rule line, empty=$empty', ({ empty, rule }) => {
-    // The values main produced before the mode-15 numbered class was measured;
-    // an exact line keeps four fifths in every mode (WORD_EXACT_LINE_BASELINE).
+    // An atLeast line centres its added leading around the text's own box
+    // (10pt Arial); an exact line keeps four fifths in every mode
+    // (WORD_EXACT_LINE_BASELINE).
+    const ascent = 10 * (1854 + 67) / 2048, descent = 10 * 434 / 2048;
     const paragraph = render('Arial', 10, { rule, value: 18, explicit: true },
       false, undefined, 14, false, 10, false, false, false, undefined, { markerSize: 30, empty });
-    expect(paragraph.lines[0].baselinePt - paragraph.lines[0].bounds.yPt).toBeCloseTo(rule === 'exact' ? 14.4 : 11, 9);
+    expect(paragraph.lines[0].baselinePt - paragraph.lines[0].bounds.yPt).toBeCloseTo(rule === 'exact' ? 14.4 : ascent + (18 - ascent - descent) / 2, 9);
     expect(paragraph.lines[0].advancePt).toBe(18);
   });
 });
 
 describe('atLeast with a raised marker outside the specified class (#1884)', () => {
   it('takes the larger of the minimum and the raised box', () => {
-    // Underlined text leaves WORD_SPECIFIED_TEXT_LINE_BOX; the stub's 30pt
-    // marker ascent (21pt) over the 3pt text descent still raises the box.
+    // Underlined text leaves WORD_SPECIFIED_TEXT_LINE_BOX; the 30pt marker
+    // ascent over the 10pt text descent still raises the box.
     const paragraph = render('Arial', 10, { rule: 'atLeast', value: 18, explicit: true },
       false, undefined, 15, true, 10, false, false, false, undefined, { markerSize: 30 });
-    expect(paragraph.lines[0].advancePt).toBeCloseTo(24, 6);
+    expect(paragraph.lines[0].advancePt).toBeCloseTo(30 * (1854 + 67) / 2048 + 10 * 434 / 2048, 6);
   });
 });
 
@@ -168,20 +184,18 @@ describe('Word specified spacing for ordinary Latin text', () => {
     expect(paragraph.lines[0].baselinePt - 72).toBe(24);
   });
 
-  it('uses admitted host sides for atLeast baselines instead of the authored catalog', () => {
+  it('sizes atLeast baselines from the installed face that paints', () => {
     const paragraph = render('Times New Roman', 10,
-      { rule: 'atLeast', value: 1, explicit: true },
-      false, undefined, 15, false, 10, false, true);
-    // The installed fixture has its own 2355-unit line and 434-unit descent;
-    // the authored catalog's 2268-unit line / 443-unit descent cannot replace it.
-    expect(paragraph.lines[0].advancePt).toBeCloseTo(10 * 2355 / 2048, 10);
-    expect(paragraph.lines[0].baselinePt - 72).toBeCloseTo(10 * (2355 - 434) / 2048, 10);
+      { rule: 'atLeast', value: 1, explicit: true });
+    // The installed fixture's own 2268-unit line and 443-unit descent.
+    expect(paragraph.lines[0].advancePt).toBeCloseTo(10 * 2268 / 2048, 10);
+    expect(paragraph.lines[0].baselinePt - 72).toBeCloseTo(10 * (2268 - 443) / 2048, 10);
   });
 
   it('preserves selected application-provided resources instead of borrowing authored reference geometry', () => {
     const spacing = { rule: 'exact', value: 30, explicit: true } as const;
-    const paragraph = render('Arial', 10, spacing, false, undefined, 15, false, 10, false, 'provided');
-    const previous = render('Arial', 10, spacing, false, undefined, 12, false, 10, false, 'provided');
+    const paragraph = render('Arial', 10, spacing, false, undefined, 15, false, 10, false, true);
+    const previous = render('Arial', 10, spacing, false, undefined, 12, false, 10, false, true);
     expect(paragraph.lines.map(line => line.baselinePt)).toEqual(previous.lines.map(line => line.baselinePt));
   });
 

@@ -1,16 +1,12 @@
 import { clipCanvasHorizontally } from '@silurus/ooxml-core/internal/canvas-clip';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
-import {
-  arabicFallbackFamilies,
-  containsArabicFallbackText,
-  officeFaceWebAlias,
-  quoteCssFontFamilies as quoteAll,
-} from '@silurus/ooxml-core/internal/font-stack';
+import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import { FONT_TRACKING_SENTINEL, FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
 import { preparedPowerPointText } from './font-display-text.js';
 import { pptxSlideCjkFallback } from './font-requests.js';
 import { formatAutoNum } from './autonum-label.js';
+import { bulletMarkerFamily } from './bullet-marker-family.js';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import type { CjkLang } from '@silurus/ooxml-core';
@@ -25,8 +21,11 @@ import {
   type WireErrorPlaceholder,
 } from '@silurus/ooxml-core/internal/part-failures';
 import type { PptxPartFailure } from './part-failures.js';
-import { normalizeLocalFontMetricFamily } from '@silurus/ooxml-core';
-import { containsHanScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import {
+  normalizeLocalFontMetricFamily, farEastFaceClass, fontFamilyOwningText,
+  type CanvasFontBoxProbeContext, type OwningFamily,
+} from '@silurus/ooxml-core';
+import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type {
   Slide,
   SlideElement,
@@ -110,11 +109,11 @@ import {
   clampCanvasSize,
   MAX_CANVAS_DIMENSION,
   MAX_CANVAS_AREA,
-  classifyCjkFont,
-  classifyFontGeneric,
   cjkFallbackChain,
-  NON_CJK_SANS_FALLBACKS,
-  NON_CJK_SERIF_FALLBACKS,
+  cjkLangFromCharset,
+  cssGenericFamily,
+  genericClassFromFontData,
+  isArabicCharset,
   isCjkBreakChar,
   isComplexScriptCodePoint,
   graphemeClusterOffsets,
@@ -213,16 +212,19 @@ import { resolveTableBorderConflict } from './table-border-conflict.js';
 import { isSmartArtFallbackShape, smartArtFallbackTextColor } from './smartart-fallback-contrast';
 import { resolveTabWidths } from './tab-layout.js';
 import {
-  powerPointCompatOffNaturalLine, powerPointExactLinePoints, powerPointFaceMetrics, officeFaceWeight,
-  powerPointNaturalLine, type PowerPointFaceMetrics,
+  powerPointCompatOffNaturalLine, powerPointExactLinePoints, powerPointFaceMetrics, FACE_METRICS_PROBE_PX,
+  powerPointNaturalLine, type PowerPointFaceMetrics, type PowerPointFaceMetricsCache,
   POWERPOINT_FONT_ALGN_UNIT_PT, powerPointFontAlgnOffset, powerPointFontAlgnReference,
 } from './powerpoint-line-metrics.js';
 import { drawEaVertRun } from './vertical-text.js';
 import { renderStackedText, type StackedPaintFrame, type StackedParagraphInput } from './stacked-text.js';
 import {
-  COMPLEX_SCRIPT_DEFAULT_FACES, complexScriptDefaultFace, eastAsianDefaultFaces,
+  emptyEastAsianSlotCjkLang,
   isEastAsianSlotSymbol,
 } from './east-asian-default.js';
+import {
+  parseFontDataByte, runTextFontData, type PptxFontSlot, type PptxTextFontData,
+} from './run-font-data.js';
 import {
   breakDrawingMlText,
   measureDrawingMlAdvance,
@@ -253,8 +255,8 @@ export interface RenderContext {
   tableCellTextColumns?: TableCellTextColumns;
   /** PowerPoint lone-tab wrapping, enabled for input admitted by the PPTX parser. */
   loneTabAtLeftStop?: boolean;
-  officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
-  /** Normalized authored families with any installed face (presence probes). */
+  /** Normalized authored families an installed face paints under their own
+   *  name (presence probes; office-family-presence.ts). */
   officeInstalledFamilies?: readonly string[];
   /** What this presentation's font sources (`LoadOptions.fonts`) loaded:
    *  the substitutions whose served face loaded, and the private families
@@ -266,10 +268,14 @@ export interface RenderContext {
   embeddedFontAliases?: ReadonlyMap<string, string>;
   /** Isolated FontFace alias → lower-cased authored family for fallback policy. */
   embeddedFontAuthoredFamilies?: ReadonlyMap<string, string>;
-  embeddedFontTuples?: ReadonlySet<string>;
   /** Symbol-font faces of this render (core symbol-face.ts), judged in the
    *  painting context. Absent: the 0.89 conversion subset. */
   symbolFaces?: SymbolFaceOracle;
+  /** Line-metric answers of this render (lineMetricFor): which family of a
+   *  stack paints a text, and the measured box of that face. Both depend on
+   *  the faces of the painting canvas's document at render time, so they are
+   *  kept for one render only. Created by renderSlide, or on first use. */
+  lineFaces?: RenderLineFaces;
   /** Theme hyperlink colour as a 6-char hex (no leading #), or null. */
   themeHlinkColor?: string | null;
   /**
@@ -793,8 +799,8 @@ const hexToRgba = hexToRgbaCore;
  * resolved glyph paint, which may be a CanvasPattern, before the subsequent
  * fillText.
  *
- * With the face's #1610 metrics, the band is the face's glyph box (usWin, or
- * typo under USE_TYPO_METRICS) ending at the bottom of the run's 1.2 x size
+ * With the face's #1610 metrics, the band is the face's measured glyph box
+ * (powerpoint-line-metrics.ts) ending at the bottom of the run's 1.2 x size
  * line box: Windows PowerPoint 16.0.20430 #1896 controls (Arial, Times New
  * Roman, Calibri at 48 pt, mixed sizes, lnSpc 150 %). Otherwise the shared
  * `highlightBox` library band applies.
@@ -854,14 +860,11 @@ function paintRunUnderline(ctx: CanvasRenderingContext2D, seg: LayoutSegment,
         ? resolveFillCore(seg.underlineLine.fill, ctx, x, baseline, width,
             drawSizePx * DECORATION_LINE_WIDTH_EM, 0, scale * PT_TO_EMU) ?? 'rgba(0,0,0,0)'
         : seg.underlineColor ?? glyphPaint;
-    const decoration = seg.lineMetric?.decoration;
+    // Library geometry for every face (core text/underline.ts): the face's
+    // own post/OS/2 decoration tables are not observable through Canvas.
     drawUnderline(ctx, x, baseline, width, drawSizePx,
       underlinePaint, seg.underlineStyle, dpr,
-      seg.underlineLine?.width ? emuToPx(seg.underlineLine.width, scale) : undefined,
-      decoration ? {
-        topPx: decoration.underlineTopEm * drawSizePx,
-        thicknessPx: decoration.underlineThicknessEm * drawSizePx,
-      } : undefined);
+      seg.underlineLine?.width ? emuToPx(seg.underlineLine.width, scale) : undefined);
   }
 }
 
@@ -870,13 +873,9 @@ function paintRunStrike(ctx: CanvasRenderingContext2D, seg: LayoutSegment,
   dpr: number): void {
   const drawSizePx = seg.drawSizePx ?? seg.sizePx;
   if (seg.strikethrough && !seg.noFill) {
-    // The face's own strikeout (OS/2 yStrikeoutPosition top, yStrikeoutSize)
-    // when catalogued; a double strike puts one band on each side of it
-    // (Windows PowerPoint 16.0.20430, #1896 controls).
-    const decoration = seg.lineMetric?.decoration;
-    const lineW = decoration
-      ? decoration.strikeThicknessEm * drawSizePx
-      : Math.max(1, drawSizePx * DECORATION_LINE_WIDTH_EM);
+    // Library geometry for every face: the face's own OS/2 strikeout is not
+    // observable through Canvas.
+    const lineW = Math.max(1, drawSizePx * DECORATION_LINE_WIDTH_EM);
     ctx.strokeStyle = glyphPaint;
     ctx.lineWidth = lineW;
     ctx.setLineDash([]);
@@ -885,15 +884,12 @@ function paintRunStrike(ctx: CanvasRenderingContext2D, seg: LayoutSegment,
     // y onto the nearest crisp device position (otherwise it straddles two
     // rows → blurry). Snap each line from its own y.
     // Strike rise and width: core library policy (see text/underline.ts).
-    const yMid = decoration
-      ? baseline + decoration.strikeTopEm * drawSizePx + lineW / 2
-      : baseline - drawSizePx * STRIKE_RISE_EM;
+    const yMid = baseline - drawSizePx * STRIKE_RISE_EM;
     if (seg.strikeDouble) {
-      // Two parallel lines straddling the strike position: one line width
-      // from it with the face's own strikeout (#1896 controls), else 0.9
-      // line widths (library policy; ST_TextStrikeType §20.1.10.79
-      // `dblStrike` gives no spacing).
-      const offset = decoration ? lineW : lineW * 0.9;
+      // Two parallel lines straddling the strike position, 0.9 line widths
+      // from it (library policy; ST_TextStrikeType §20.1.10.79 `dblStrike`
+      // gives no spacing).
+      const offset = lineW * 0.9;
       const yUp = yMid - offset;
       const yDn = yMid + offset;
       ctx.beginPath();
@@ -1037,12 +1033,14 @@ type LayoutSegment = {
    * (#1610 powerpoint-line-supplement-3); null when unresolved. */
   lineMetricLatin?: PowerPointFaceMetrics | null;
   /** The authored face that draws this segment's glyphs (latin, ea, cs or
-   * symbol slot after theme resolution). Stacked vertical text looks its
-   * cell and vertical glyphs up by face (`stacked-faces.ts`). */
+   * symbol slot after theme resolution). */
   faceFamily?: string;
   /** The run's latin face: it sizes a stacked column even where an East Asian
    * segment draws none of its glyphs, as it sizes a horizontal line (#1610). */
   faceFamilyLatin?: string;
+  /** The Canvas font of the run's latin face, whose measured box sizes that
+   * stacked column (stacked-text.ts). */
+  fontLatin?: string;
   /** The face of an a:br or endParaRPr mark (text ''), kept so the mark can be
    * re-sized to the run it follows (see `layoutParagraph`). */
   markFace?: { family: string; bold: boolean; italic: boolean };
@@ -1255,39 +1253,18 @@ function normalizeFontFamily(family: string | null, rc: RenderContext): string {
   return isolated(primary);
 }
 
-function hasNamedFontFamily(family: string | null | undefined): boolean {
-  return !!family?.trim();
-}
-
 /** CSS generic font families — must NOT be quoted in a canvas font string. */
 const CSS_GENERIC_FAMILIES = new Set([
   'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
 ]);
 
-/** Infer a CSS generic fallback from a named font so missing fonts degrade
- *  consistently. Delegates the serif/sans/mono decision to the shared core
- *  classifier (single source of truth); maps it to the CSS generic keyword. */
-function genericFallback(family: string): string {
-  const g = classifyFontGeneric(family);
-  return g === 'mono' ? 'monospace' : g === 'serif' ? 'serif' : 'sans-serif';
-}
+export { runTextFontData, type PptxTextFontData } from './run-font-data.js';
 
-/**
- * True when `family` names an Arabic-script face. Its Arabic runs place the
- * script fallbacks before CJK and other script tails.
- *
- * These fallback faces (esp. Noto Naskh Arabic) also carry serif-style *Latin*
- * glyphs, so appending them to every font stack made Latin text in an
- * uninstalled Latin/CJK face fall
- * into the serif Naskh face instead of degrading to the sans-serif generic.
- * Gating on actual Arabic text lets Latin/CJK runs degrade to their generic.
- */
-function isArabicScriptFace(family: string): boolean {
-  // Faces we explicitly substitute to a Noto Arabic web font are Arabic-script.
-  if (officeFaceWebAlias(family)?.includes('Arabic')) return true;
-  const l = family.toLowerCase();
-  // Common Arabic-script family-name markers (Latin transliterations + Arabic).
-  return /arabic|naskh|kufi|nastaliq|amiri|scheherazade|lateef|aldhabi|urdu|farsi|العرب|[؀-ۿ]/.test(l);
+/** CSS generic for a face from its recorded data (core font-class.ts). */
+function genericFallback(data: PptxTextFontData | undefined): string {
+  return cssGenericFamily(genericClassFromFontData(data
+    ? { pitchFamily: parseFontDataByte(data.pitchFamily), panose: data.panose }
+    : undefined));
 }
 
 /** Lower-cased authored family → the family a font source served for it
@@ -1333,8 +1310,9 @@ export function cssFontStack(
   fallback?: CjkLang,
   text = '',
   substitutions?: LoadedFontSubstitutions,
+  fontData?: PptxTextFontData,
 ): string {
-  const generic = genericFallback(authoredFamily);
+  const generic = genericFallback(fontData);
   const arabicText = containsArabicFallbackText(text);
   // A family a font source served for the authored family (Calibri → Carlito,
   // a native Noto CJK name → its distribution name, …) enters the stack only
@@ -1344,26 +1322,35 @@ export function cssFontStack(
   // substitute-script.ts) join only a run that contains their script: a CSS
   // stack cannot split a run.
   const sub = loadedSubstitute(authoredFamily, text, substitutions);
-  const subPart = sub ? `${quoteCssFontFamily(sub)}, ` : '';
-  // Arabic faces lead with script fallbacks only for Arabic runs.
-  const arabicFamilies = arabicFallbackFamilies(generic === 'serif');
-  const arabicPart = arabicText ? `${quoteAll(arabicFamilies)}, ` : '';
-  if (isArabicScriptFace(authoredFamily) && arabicText) {
-    const cjk = fallback ? cjkFallbackChain(fallback, 'sans') : [];
-    return `${quoteCssFontFamily(normalized)}, ${subPart}${arabicPart}${cjk.length ? `${quoteAll(cjk)}, ` : ''}${generic}`;
-  }
+  // Arabic fallbacks join only runs that contain Arabic text. A face whose
+  // recorded charset is Arabic (0xB2), and only such a face, leads with them,
+  // so the run's Latin/digits stay with the Arabic fallback.
   const variant: 'sans' | 'serif' = generic === 'serif' ? 'serif' : 'sans';
-  const authoredCjk = classifyCjkFont(authoredFamily);
-  const cjk = authoredCjk ?? fallback;
-  const cjkFamilies = cjk
-    ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub)
-    : [];
-  const cjkPart = cjkFamilies.length > 0 ? `${quoteAll(cjkFamilies)}, ` : '';
-  const nonCjk = variant === 'serif' ? NON_CJK_SERIF_FALLBACKS : NON_CJK_SANS_FALLBACKS;
-  const nonCjkPart = `${quoteAll(nonCjk)}, `;
-  return authoredCjk
-    ? `${quoteCssFontFamily(normalized)}, ${subPart}${cjkPart}${nonCjkPart}${arabicPart}${generic}`
-    : `${quoteCssFontFamily(normalized)}, ${subPart}${nonCjkPart}${cjkPart}${arabicPart}${generic}`;
+  const authoredCjk = cjkLangFromCharset(parseFontDataByte(fontData?.charset));
+  const [latin, ...otherScripts] = nonCjkFallbackGroups(variant);
+  const arabic: ScriptFallbackGroup[] = arabicText ? [arabicFallbackGroup(generic === 'serif')] : [];
+  // Only the families that may draw the face's own text precede the generic:
+  // its substitute, then the Arabic Notos of an Arabic face, the CJK chain of
+  // a CJK face, or the Latin Noto. Every other script's fallback follows the
+  // generic, and fallbackFamilyList moves those of the scripts this run
+  // holds ahead of it again, so a host's script face never draws or sizes a
+  // Latin run while a script run still reaches the library face first.
+  let lead: readonly string[];
+  let after: ScriptFallbackGroup[];
+  if (arabicText && isArabicCharset(parseFontDataByte(fontData?.charset))) {
+    lead = arabic[0]!.families;
+    after = fallback ? [{ script: 'cjk', families: cjkFallbackChain(fallback, 'sans') }] : [];
+  } else {
+    const cjk = authoredCjk ?? fallback;
+    const cjkFamilies = cjk ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub) : [];
+    const cjkGroup: ScriptFallbackGroup = { script: 'cjk', families: cjkFamilies };
+    lead = authoredCjk ? cjkFamilies : latin!.families;
+    after = authoredCjk ? [latin!, ...otherScripts, ...arabic] : [...otherScripts, cjkGroup, ...arabic];
+  }
+  return fallbackFamilyList(
+    { lead: [normalized, ...(sub ? [sub] : []), ...lead], generic, after },
+    fallbackScriptsOf(text),
+  );
 }
 
 
@@ -1381,7 +1368,7 @@ function hyperlinkKey(t: HyperlinkTarget | undefined): string {
 /**
  * Map weight words in a face name to the OpenType OS/2.usWeightClass name
  * classes: https://learn.microsoft.com/en-us/typography/opentype/spec/os2#usweightclass
- * This name-based substitution policy does not read catalog weights: a named
+ * This name-based substitution policy reads no font data: a named
  * weight can be a separate RIBBI family whose regular face is recorded as 400
  * (e.g. Franklin Gothic Medium), which loses the design weight on substitution.
  * Names without a weight word keep the run's regular/bold selection; explicit
@@ -1528,99 +1515,130 @@ export function buildFont(
   family: string,
   rc: RenderContext,
   text = '',
-  hasNamedFamily = true,
-  extraFamilies: readonly string[] = [],
+  fontData?: PptxTextFontData,
 ): string {
   const style  = italic ? 'italic ' : '';
   const normalized = normalizeFontFamily(family, rc);
-  const { authoredFamily, officeRoute: selectedRoute } = selectOfficeFace(normalized, bold, italic, rc);
+  const authoredFamily = authoredFamilyOf(normalized, rc);
   const inferredWeight = namedFaceWeight(authoredFamily);
   const weight = bold ? 'bold ' : inferredWeight ? `${inferredWeight} ` : '';
-  // ECMA-376 §19.3.1.52: master txStyles is an optional source of text style.
-  // The theme-minor CSS fallback when every font slot is absent is renderer
-  // policy, not evidence that an exact resource was selected. Preserve that
-  // established fallback until a run or inherited style names a face.
-  const officeRoute = hasNamedFamily ? selectedRoute : undefined;
-  const fallback = containsHanScript(text)
-    ? rc.cjkFallback ?? classifyCjkFont(rc.themeMajorFont) ?? classifyCjkFont(rc.themeMinorFont) ?? undefined
-    : undefined;
+  // Shared Han takes the presentation's CJK fallback (resolved from its text
+  // scripts and the viewer language), never a language read from a face name.
+  const fallback = containsCjkScript(text) ? rc.cjkFallback ?? undefined : undefined;
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
-    const families = fallback ? cjkFallbackChain(fallback, normalized === 'serif' ? 'serif' : 'sans') : [];
-    const latin = normalized === 'monospace' ? ['Courier New', 'Liberation Mono']
-      : normalized === 'serif' ? [...NON_CJK_SERIF_FALLBACKS, 'Times New Roman', 'Liberation Serif']
-      : [...NON_CJK_SANS_FALLBACKS, 'Arial', 'Helvetica', 'Liberation Sans'];
-    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(
-      `${families.length ? `${quoteAll([...latin, ...families])}, ` : ''}${normalized}`, rc.fontSources?.families)}`;
+    // A generic family (an authored one, or the DrawingML hard default when
+    // every font slot is empty, text.rs HARD_DEFAULT_LATIN_FACE) paints its
+    // Latin text with the host's generic face, and takes the library fallback
+    // groups of its class after it: each script's group (and the CJK chain)
+    // moves ahead of the generic only for text of its script, so none of them
+    // becomes the first available face that draws the Latin text and sizes
+    // the line box. Text with a CJK chain keeps the class's Latin face ahead
+    // of the generic instead, so a host's CJK generic never draws its Latin.
+    // Library fallback families only; no named platform face. A monospace
+    // generic has no non-CJK library groups.
+    const variant = normalized === 'serif' ? 'serif' : 'sans';
+    const [latin, ...otherScripts] = normalized === 'monospace' ? [] : nonCjkFallbackGroups(variant);
+    const cjk = fallback ? cjkFallbackChain(fallback, variant) : [];
+    const latinLeads = latin !== undefined && cjk.length > 0;
+    const after: ScriptFallbackGroup[] = [
+      ...(latin && !latinLeads ? [latin] : []),
+      ...otherScripts,
+      ...(cjk.length ? [{ script: 'cjk' as const, families: cjk }] : []),
+      ...(latin && containsArabicFallbackText(text) ? [arabicFallbackGroup(variant === 'serif')] : []),
+    ];
+    const list = after.length || latinLeads
+      ? fallbackFamilyList({ lead: latinLeads ? latin.families : [], generic: normalized, after }, fallbackScriptsOf(text))
+      : normalized;
+    return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
   const stack = cssFontStack(
-    officeRoute?.family ?? normalized, authoredFamily, fallback, text,
-    rc.fontSources?.substitutions,
+    normalized, authoredFamily, fallback, text,
+    rc.fontSources?.substitutions, fontData,
   );
-  // Application-default faces follow the primary face in their fallback
-  // order (issue #1627), ahead of the generic web fallbacks.
-  const extras = extraFamilies.filter((name) => name !== normalized);
-  // Match the complete escaped primary string. A callback keeps $&/$' in
-  // authored family names literal instead of treating them as replace tokens.
-  const families = extras.length
-    ? stack.replace(/^("(?:[^"\\]|\\.)*"), /u, (_match, first: string) => `${first}, ${quoteAll(extras)}, `) : stack;
   // Served faces are registered under this presentation's private families
   // (core source-session.ts): every family of the stack a source served is
   // preceded by its private family, so measurement and painting select this
   // presentation's faces and never another document's.
-  return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(families, rc.fontSources?.families)}`;
+  return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(stack, rc.fontSources?.families)}`;
+}
+
+/** Per-render line-metric caches (RenderContext.lineFaces). */
+interface RenderLineFaces {
+  readonly owners: Map<string, OwningFamily | null>;
+  readonly metrics: PowerPointFaceMetricsCache;
+}
+
+const OWNING_FACE_LIMIT = 4096;
+
+function renderLineFaces(rc: RenderContext): RenderLineFaces {
+  rc.lineFaces ??= { owners: new Map(), metrics: new Map() };
+  return rc.lineFaces;
+}
+
+function owningFace(
+  ctx: CanvasFontBoxProbeContext,
+  font: string,
+  text: string,
+  rc: RenderContext,
+): OwningFamily | null | undefined {
+  const entries = renderLineFaces(rc).owners;
+  const key = `${font}\0${text}`;
+  const cached = entries.get(key);
+  if (cached !== undefined) return cached;
+  const owner = fontFamilyOwningText(ctx, font, text);
+  // An unjudged realm (sentinels not loaded yet) is asked again next time.
+  if (owner !== undefined) {
+    if (entries.size >= OWNING_FACE_LIMIT) entries.clear();
+    entries.set(key, owner);
+  }
+  return owner;
+}
+
+/** A one-family Canvas font re-sized to the face-metrics probe size. */
+function atProbeSize(font: string): string {
+  return font.replace(/\d*\.?\d+px(?=\s)/u, `${FACE_METRICS_PROBE_PX}px`);
 }
 
 /**
- * The PowerPoint line metrics of a resolved family (see
- * powerPointFaceMetrics). A document-embedded face has its own bytes, which
- * the reference catalog does not describe, so it has none, and neither does
- * a CSS generic family.
+ * The PowerPoint line metrics of a run's text (powerPointFaceMetrics): the
+ * Canvas font box of the face that paints `text` in the stack buildFont
+ * selects for it (script fallbacks, served substitutes, deck-embedded
+ * aliases), proven with the route sentinels (core fontFamilyOwningText). An
+ * empty text (a break or end mark) asks which face paints a space: the first
+ * face of the stack the realm has. Text painted by a CSS generic family or a
+ * browser fallback face keeps the ordinary line model, as does a render
+ * without a measuring context. A realm that cannot judge ownership measures
+ * only a face proven to paint the authored family itself (a deck-embedded
+ * face, or an authored family installed on this host).
+ *
+ * `fontData` is the slot's DrawingML record of the AUTHORED face
+ * (run-font-data.ts); its charset gives the #1604 Far East class (core
+ * far-east-class.ts), applied to the measured box whichever face paints.
  */
 function lineMetricFor(
   family: string,
   bold: boolean,
   italic: boolean,
   rc: RenderContext,
+  ctx: CanvasFontBoxProbeContext | undefined,
+  fontData?: PptxTextFontData,
+  text = '',
+  paintFont?: string,
 ): PowerPointFaceMetrics | undefined {
-  if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
-  // Layout follows the face that paints, selected exactly as buildFont does.
-  // Catalog geometry describes a face only when that face is present (an
-  // exact local() route was loaded, or its family is installed); an absent
-  // authored face paints with a browser fallback, so the run keeps the
-  // ordinary line model instead of the absent face's ascent share.
+  if (!ctx || CSS_GENERIC_FAMILIES.has(family)) return undefined;
+  const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
+  // Ownership does not depend on the size; the box is read at the probe size.
+  const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
+  const owner = owningFace(ctx, font, text || ' ', rc);
+  const cache = renderLineFaces(rc).metrics;
+  if (owner !== undefined) {
+    return owner && !owner.generic
+      ? powerPointFaceMetrics(ctx, atProbeSize(owner.font), farEast, cache) : undefined;
+  }
   const normalized = normalizeFontFamily(family, rc);
-  const { authoredFamily, embedded, officeRoute } = selectOfficeFace(normalized, bold, italic, rc);
-  if (officeRoute) return powerPointFaceMetrics(embedded ? authoredFamily : family, bold, italic);
-  // Deck-embedded bytes (or CSS synthesis from them) paint the embedded alias;
-  // the catalog does not describe those bytes, and the alias shadows any
-  // installed system family of the same authored name.
-  if (embedded || !familyInstalled(authoredFamily, rc)) return undefined;
-  return powerPointFaceMetrics(family, bold, italic);
-}
-
-/**
- * The face selection shared by painting (buildFont) and line metrics: the
- * authored family behind a deck-embedded alias, and the exact local() route
- * that paints this tuple. A tuple the deck embeds paints its own bytes; a
- * missing embedded style falls to the exact installed route when one loaded.
- */
-function selectOfficeFace(normalized: string, bold: boolean, italic: boolean, rc: RenderContext): {
-  authoredFamily: string;
-  embedded: boolean;
-  officeRoute: import('@silurus/ooxml-core').OfficeFontFallbackRoute | undefined;
-} {
-  const embeddedAuthored = rc.embeddedFontAuthoredFamilies?.get(normalized);
-  const authoredFamily = embeddedAuthored ?? normalized;
-  const inferredWeight = namedFaceWeight(authoredFamily);
-  const embeddedTuple = `${authoredFamily.toLowerCase()}:${bold || inferredWeight === 700 ? 700 : 400}:${italic ? 'italic' : 'normal'}`;
-  const officeRoute = rc.embeddedFontTuples?.has(embeddedTuple)
-    ? undefined
-    // Own entries only: route keys are authored face names, and the routes
-    // reach render workers through structured clone as ordinary objects.
-    : rc.officeFontRoutes
-      ? ownValue(rc.officeFontRoutes, officeRouteKey(authoredFamily, officeFaceWeight(authoredFamily, bold, italic), italic))
-      : undefined;
-  return { authoredFamily, embedded: embeddedAuthored !== undefined, officeRoute };
+  const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
+  if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, cache);
 }
 
 /**
@@ -1641,7 +1659,7 @@ function symbolFaceSegments(
   keptFont: string,
   bare = false,
 ): SymbolTextSegment[] {
-  const { authoredFamily } = selectOfficeFace(family, bold, italic, rc);
+  const authoredFamily = authoredFamilyOf(family, rc);
   if (!rc.symbolFaces) return bare ? [{ text, mapped: false }] : symbolTextToUnicodeSegments(text, authoredFamily);
   if (bare && rc.symbolFaces.draws(text, keptFont) === undefined) return [{ text, mapped: false }];
   // Converted text paints in the generic sans-serif stack (paragraphInputRuns,
@@ -1655,17 +1673,11 @@ function authoredFamilyOf(family: string, rc: RenderContext): string {
   return rc.embeddedFontAuthoredFamilies?.get(family) ?? family;
 }
 
-/** Whether an installed face of the family paints the authored name (see
- * AcquiredOfficeRoutes.installed): CSS font matching then paints that
- * installed family, synthesizing weight/style. */
+/** Whether an installed face of the family paints the authored name
+ * (office-family-presence.ts): CSS font matching then paints that installed
+ * family, synthesizing weight/style. */
 function familyInstalled(family: string, rc: RenderContext): boolean {
   return rc.officeInstalledFamilies?.includes(normalizeLocalFontMetricFamily(family)) === true;
-}
-
-/** The core office-fallback route key for an authored family tuple. */
-function officeRouteKey(family: string, weight: number, italic: boolean): string {
-  const normalized = normalizeLocalFontMetricFamily(family);
-  return weight === 400 && !italic ? normalized : `${normalized}:${weight}:${italic ? 'italic' : 'normal'}`;
 }
 
 /**
@@ -1807,7 +1819,7 @@ export function naturalWidthExceedsBbox(
     const { input } = paragraphInputRuns(
       para,
       para.defFontSize != null ? para.defFontSize * PT_TO_EMU * scale : bodyDefaultFontPx,
-      '', scale, body.defaultBold ?? false, body.defaultItalic ?? false, 1, slideNumber, rc,
+      '', scale, body.defaultBold ?? false, body.defaultItalic ?? false, 1, slideNumber, rc, false, ctx,
     );
     let lineW = 0;
     let previous: LayoutSegment | undefined;
@@ -1993,20 +2005,21 @@ export function paragraphInputRuns(
       const family = normalizeFontFamily(run.fontFamily ?? para.defFontFamily ?? null, rc);
       const bold = run.bold ?? para.defBold ?? defaultBold;
       const italic = run.italic ?? para.defItalic ?? defaultItalic;
+      const breakFontData = runTextFontData(run.characterChildAttributes, 'latin', run.fontFamily ?? para.defFontFamily);
       const style: LayoutSegment | undefined = run.fontSize != null || run.fontFamily != null
         || run.bold != null || run.italic != null
         ? {
             text: '', sizePx, color: defaultColor,
             font: buildFont(bold, italic, sizePx, family, rc, ''),
             underline: false, strikethrough: false,
-            lineMetric: lineMetricFor(family, bold, italic, rc),
+            lineMetric: lineMetricFor(family, bold, italic, rc, measureCtx, breakFontData),
           }
         : undefined;
       breakMarks.set(input.length, {
         text: '', sizePx, color: defaultColor,
         font: buildFont(bold, italic, sizePx, family, rc, ''),
         underline: false, strikethrough: false,
-        lineMetric: lineMetricFor(family, bold, italic, rc),
+        lineMetric: lineMetricFor(family, bold, italic, rc, measureCtx, breakFontData),
         markFace: { family, bold, italic },
       });
       input.push({ type: 'break', style });
@@ -2048,11 +2061,15 @@ export function paragraphInputRuns(
     // empty slot takes PowerPoint's application default, never the Latin
     // face (issue #1627). The default tier is chosen from the run's whole
     // East Asian text, before any leading cluster joins the previous seam.
-    const eaDefaults = run.fontFamilyEa ? [] : eastAsianDefaultFaces(
-      run.fontFamily ?? para.defFontFamily ?? rc.themeMinorFont ?? null,
+    // An empty East Asian slot names no face: its text paints with the Latin
+    // stack, whose CJK chain follows the run's lang, its Kana, or the
+    // presentation fallback (east-asian-default.ts; the preload resolves the
+    // same language).
+    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : family;
+    const emptyEaLang = run.fontFamilyEa ? null : emptyEastAsianSlotCjkLang(
       [...rawText].filter((ch) => isCjkBreakChar(ch.codePointAt(0) ?? 0)).join(''),
+      run.lang, rc.cjkFallback,
     );
-    const familyEa = run.fontFamilyEa ? normalizeFontFamily(run.fontFamilyEa, rc) : eaDefaults[0];
     const familyCs = run.fontFamilyCs ? normalizeFontFamily(run.fontFamilyCs, rc) : null;
     // Offset of rawText's first code unit in the joined paragraph text.
     let runOffset = runStarts[sourceRunId];
@@ -2065,8 +2082,17 @@ export function paragraphInputRuns(
         runOffset = firstEnd;
       }
     }
-    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, rc, rawText, true,
-      eaDefaults.slice(1));
+    // Each slot reads only its own element's data (a:latin / a:ea / a:cs):
+    // one face named by two slots still takes each slot's own charset. The
+    // data is the authored face's: a deck-embedded face's private alias
+    // (normalizeFontFamily) only measures and paints, so the record is read
+    // under the authored typeface.
+    const childAttributes = run.characterChildAttributes;
+    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined =>
+      runTextFontData(childAttributes, slot, face ? authoredFamilyOf(face, rc) : face);
+    const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
+    const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
+    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa));
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -2076,21 +2102,23 @@ export function paragraphInputRuns(
     // caching by the resulting stack preserves clusters without inventing a
     // second text segmentation policy.
     const stackFonts = new Map<string, string>();
-    const stackFontFor = (face: string, text: string, named: boolean, extras: readonly string[] = []) => {
+    const stackFontFor = (slot: PptxFontSlot, face: string, text: string) => {
       // `buildFont` depends on text only through these script predicates. Keep
       // cache cardinality bounded by face/script class, not grapheme count.
-      const key = `${face}\0${named ? 1 : 0}\0${containsHanScript(text) ? 1 : 0}`
-        + `\0${containsArabicFallbackText(text) ? 1 : 0}\0${extras.join('\0')}`;
+      const key = `${slot}\0${face}\0${fallbackScriptsOf(text).join(',')}`
+        + `\0${containsArabicFallbackText(text) ? 1 : 0}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, named, extras);
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, fontDataFor(slot, face));
       stackFonts.set(key, built);
       return built;
     };
-    // An empty cs slot draws each complex-script character in its script's
-    // application default; the defaults also follow an authored cs face.
+    // An empty cs slot names no face: its text paints with the run's Latin
+    // face and that face's own data (east-asian-default.ts), whose script
+    // fallbacks reach the library face of the text's script.
+    const csSlot: PptxFontSlot = run.fontFamilyCs ? 'cs' : 'latin';
     const csFontFor = (face: string, text: string) =>
-      stackFontFor(face, text, true, COMPLEX_SCRIPT_DEFAULT_FACES);
+      stackFontFor(csSlot, face, text);
     const letterSpacingPx = (run.letterSpacing ?? 0) * PT_TO_EMU * scale;
     // [MS-ODRAWXML] a14:hlinkClr val="tx": the hyperlink keeps the text colour
     // its run inherits instead of the theme hlink colour.
@@ -2134,12 +2162,13 @@ export function paragraphInputRuns(
     let groupFont = '';
     let groupShare: PowerPointFaceMetrics | undefined;
     let groupFamily = family;
-    const latinShare = lineMetricFor(family, bold, italic, rc) ?? null;
+    const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family } });
+            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
     };
@@ -2167,13 +2196,13 @@ export function paragraphInputRuns(
       const eaSymbol = !isCjkBreakChar(cp) && !!run.fontFamilyEa && isEastAsianSlotSymbol(cp, run.lang);
       const eaGlyph = eaSymbol || isCjkBreakChar(cp);
       const csGlyph = isComplexScriptCodePoint(cp) || INDIC_CS_GLYPH_RE.test(ch);
-      const csFace = csGlyph ? familyCs ?? complexScriptDefaultFace(ch) : family;
-      let font = eaSymbol ? stackFontFor(familyEa, cluster, true)
-        : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor(
-          family, cluster, hasNamedFontFamily(run.fontFamily ?? para.defFontFamily),
-        );
+      const csFace = csGlyph ? familyCs ?? family : family;
+      let font = eaSymbol ? stackFontFor('ea', familyEa, cluster)
+        : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor('latin', family, cluster);
       let face = eaGlyph ? familyEa : csFace;
-      let share = lineMetricFor(face, bold, italic, rc);
+      // Measured in the stack that paints the cluster (`font` above).
+      let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
+        fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font);
       // ECMA-376 §21.1.2.3.10: a:sym draws the F0-shifted symbol codes; a
       // symbol Latin face (§21.1.2.3.7) draws them and its bare codes. Each
       // is judged against the face this render selects (symbolFaceSegments).
@@ -2338,13 +2367,14 @@ export function layoutParagraph(
   const endFamily = normalizeFontFamily(end?.fontFamily ?? para.defFontFamily ?? null, rc);
   const endBold = end?.bold ?? para.defBold ?? defaultBold;
   const endItalic = end?.italic ?? para.defItalic ?? defaultItalic;
+  const endFontData = runTextFontData(end?.characterChildAttributes, 'latin', end?.fontFamily ?? para.defFontFamily);
   const endStyle: LayoutSegment | undefined = end && (
     end.fontSize != null || end.fontFamily != null || end.bold != null || end.italic != null)
     ? {
         text: '', sizePx: endSizePx, color: defaultColor,
         font: buildFont(endBold, endItalic, endSizePx, endFamily, rc, ''),
         underline: false, strikethrough: false,
-        lineMetric: lineMetricFor(endFamily, endBold, endItalic, rc),
+        lineMetric: lineMetricFor(endFamily, endBold, endItalic, rc, ctx, endFontData),
       }
     : undefined;
   const endMark: LayoutSegment | undefined = end
@@ -2352,7 +2382,7 @@ export function layoutParagraph(
         text: '', sizePx: endSizePx, color: defaultColor,
         font: buildFont(endBold, endItalic, endSizePx, endFamily, rc, ''),
         underline: false, strikethrough: false,
-        lineMetric: lineMetricFor(endFamily, endBold, endItalic, rc),
+        lineMetric: lineMetricFor(endFamily, endBold, endItalic, rc, ctx, endFontData),
         markFace: { family: endFamily, bold: endBold, italic: endItalic },
       }
     : undefined;
@@ -4988,12 +5018,9 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
   const bulletInheritedColor = firstRunColorHex
     ? hexToRgba(firstRunColorHex)
     : paraDefaultColor;
-  const firstRunFontFamily = (() => {
-    for (const r of para.runs) {
-      if (r.type === 'text' && r.fontFamily) return r.fontFamily;
-    }
-    return para.defFontFamily ?? null;
-  })();
+  // The marker's authored family: its a:buFont, else the text's
+  // (bullet-marker-family.ts, shared with font demand and requests).
+  const markerSource = bulletMarkerFamily(para);
 
   let bulletLabel  = '';
   let bulletSizePx = bulletBaseSizePx;
@@ -5026,15 +5053,17 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
       : b.sizePct != null
         ? bulletBaseSizePx * (b.sizePct / 100)
         : bulletBaseSizePx;
-    // §21.1.2.4.3 a:buFont names the face of the marker code. A symbol face
+    // §21.1.2.4.3 a:buFont names the face of the marker code; without one
+    // (buFontTx, §21.1.2.4.7, or no typeface element) the marker follows the
+    // text, the first run's font, as an autoNum marker does. A symbol face
     // keeps every code it draws (Wingdings or Symbol where installed); a code
     // it lacks converts to Unicode, drawn in sans-serif: the symbol face's
     // cmap would re-read the converted character as its own code.
-    const markerFamily = normalizeFontFamily(b.fontFamily ?? null, rc);
+    const markerFamily = normalizeFontFamily(markerSource, rc);
     // The marker is one run in one font: where the face draws one of its
     // codes and lacks another (a face with part of its encoding), it stays
     // as authored.
-    const keptFont = buildFont(false, false, bSizePx, markerFamily, rc, bulletLabel, hasNamedFontFamily(b.fontFamily));
+    const keptFont = buildFont(false, false, bSizePx, markerFamily, rc, bulletLabel);
     const segments = bulletLabel && isSymbolFontFamily(authoredFamilyOf(markerFamily, rc))
       ? symbolFaceSegments(bulletLabel, markerFamily, false, false, rc, keptFont) : null;
     const converted = segments?.some((part) => part.mapped) === true
@@ -5053,8 +5082,7 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
     const convertedFamily = converted ? 'sans-serif' : markerFamily;
     bulletSizePx = bSizePx;
     bulletFamily = convertedFamily;
-    bulletFont  = buildFont(false, false, bSizePx, convertedFamily, rc, bulletLabel,
-      hasNamedFontFamily(b.fontFamily));
+    bulletFont  = buildFont(false, false, bSizePx, convertedFamily, rc, bulletLabel);
     bulletColor = b.color ? hexToRgba(b.color) : bulletInheritedColor;
     bulletFollowsText = !b.color;
   } else if (bullet.type === 'autoNum') {
@@ -5065,15 +5093,14 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
         ? bulletBaseSizePx * (b.sizePct / 100)
         : bulletBaseSizePx;
     bulletSizePx = bSizePx;
-    bulletFamily = normalizeFontFamily(b.fontFamily ?? firstRunFontFamily, rc);
+    bulletFamily = normalizeFontFamily(markerSource, rc);
     bulletFont = buildFont(
       false,
       false,
       bSizePx,
-      normalizeFontFamily(b.fontFamily ?? firstRunFontFamily, rc),
+      normalizeFontFamily(markerSource, rc),
       rc,
       bulletLabel,
-      hasNamedFontFamily(b.fontFamily ?? firstRunFontFamily),
     );
     // ECMA-376 §21.1.2.4.4 (buClr): an explicit `<a:buClr>` colours the
     // auto-number marker, mirroring the char-bullet branch above. Only when it
@@ -5144,7 +5171,7 @@ function renderStackedTextBody(
     const italic = para.defItalic ?? bodyDefaultItalic;
     const markStyle: LayoutSegment = firstText?.type === 'text' ? firstText.style : {
       text: '', font: buildFont(bold, italic, sizePx, family, rc, ''), sizePx, color,
-      underline: false, strikethrough: false, lineMetric: lineMetricFor(family, bold, italic, rc), faceFamily: family,
+      underline: false, strikethrough: false, lineMetric: lineMetricFor(family, bold, italic, rc, ctx), faceFamily: family,
     };
     // §21.1.2.2.2: the insertion position has its own run properties. In
     // particular an explicit noStrike must stop inherited final-mark strokes.
@@ -5166,7 +5193,7 @@ function renderStackedTextBody(
           color: marker.bulletColor, underline: false, strikethrough: false,
           gradientFill: marker.bulletFollowsText && firstText?.type === 'text'
             ? firstText.style.gradientFill : undefined,
-          faceFamily: marker.bulletFamily, lineMetric: lineMetricFor(marker.bulletFamily, false, false, rc) },
+          faceFamily: marker.bulletFamily, lineMetric: lineMetricFor(marker.bulletFamily, false, false, rc, ctx) },
       } : marker.bulletImage ? {
         advance: marker.bulletImage.sizePx, thickness: marker.bulletImage.sizePx,
       } : undefined,
@@ -9103,14 +9130,13 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
   cjkFallback?: CjkLang;
   /** Presentation’s concrete regional format for chart paint. */
   regionalFormat?: string;
-  officeFontRoutes?: Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
-  /** Normalized authored families with any installed face (presence probes). */
+  /** Normalized authored families an installed face paints under their own
+   *  name (presence probes; office-family-presence.ts). */
   officeInstalledFamilies?: readonly string[];
   /** See {@link RenderContext.fontSources}. */
   fontSources?: PptxLoadedFontSources;
   embeddedFontAliases?: ReadonlyMap<string, string>;
   embeddedFontAuthoredFamilies?: ReadonlyMap<string, string>;
-  embeddedFontTuples?: ReadonlySet<string>;
   svgDecoder?: SvgBlobDecoder;
   /** Placeholder text already resolved on the main thread. Takes precedence
    * over {@link SlideRenderOptions.errorPlaceholder}. */
@@ -9427,13 +9453,12 @@ async function renderSlideLeased(
     themeMajorFont: slide.theme ? slide.theme.majorFont : opts.majorFont ?? null,
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
+    lineFaces: { owners: new Map(), metrics: new Map() },
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
     ...(opts.tableCellTextColumns ? { tableCellTextColumns: opts.tableCellTextColumns } : {}),
     ...(opts.loneTabAtLeftStop ? { loneTabAtLeftStop: true } : {}),
     embeddedFontAliases: opts.embeddedFontAliases,
     embeddedFontAuthoredFamilies: opts.embeddedFontAuthoredFamilies,
-    embeddedFontTuples: opts.embeddedFontTuples,
-    officeFontRoutes: opts.officeFontRoutes,
     officeInstalledFamilies: opts.officeInstalledFamilies,
     fontSources: opts.fontSources,
     // Symbol-font codes are judged in the realm of this render's painting

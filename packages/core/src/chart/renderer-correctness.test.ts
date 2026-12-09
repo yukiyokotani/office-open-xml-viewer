@@ -25115,7 +25115,7 @@ describe('CH15 — chartEx treemap', () => {
     const label = rec.texts.find(text => text.text === '42');
     expect(label).toBeDefined();
     expect(label?.font).toContain('bold ');
-    expect(label?.font).toContain('"Aptos Narrow", Calibri, Arial, sans-serif');
+    expect(label?.font).toContain('"Aptos Narrow", Calibri, sans-serif');
     const px = Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(label?.font ?? '')?.[1] ?? '0');
     expect(px).toBeCloseTo(1000 / 100 * 4 / 3, 6);
   });

@@ -185,6 +185,7 @@ export interface CellFont {
     name: string | null;
     scheme?: 'major' | 'minor';
     charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
 }
@@ -2046,6 +2047,8 @@ export interface RunFont {
     size?: number;
     color?: string | null;
     name?: string | null;
+    charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
     normalColor?: boolean;
@@ -2277,6 +2280,7 @@ export type ShapeTextRun = {
     spacing?: number;
     color?: string;
     fontFace?: string;
+    fontCharset?: number;
     fontFaceEa?: string;
     fontFaceCs?: string;
     fontFaceSym?: string;
@@ -2520,6 +2524,8 @@ export interface Worksheet {
     defaultFontSize?: number;
     defaultFontBold?: boolean;
     defaultFontItalic?: boolean;
+    defaultFontFamilyClass?: number;
+    defaultFontCharset?: number;
     normalFontSize?: number;
     themeJapaneseMajorFont?: string;
     themeJapaneseMinorFont?: string;

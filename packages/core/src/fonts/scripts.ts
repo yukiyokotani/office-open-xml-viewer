@@ -17,9 +17,9 @@
  * Canvas text falls back PER GLYPH down the font-family chain, so whichever
  * Noto CJK comes first in the chain decides the shape of every shared Han
  * glyph. We therefore cannot just append all four — we must put the Noto CJK
- * matching the document's CJK language FIRST. {@link classifyCjkFont} derives
- * that language from the requested Office font name (and CJK-only Unicode
- * markers in the name). The other available CJK Notos still follow, so a stray
+ * matching the document's CJK language FIRST. That language comes from the
+ * document's own data (font charset, language tags) and the text's scripts —
+ * never from a family name (font-class.ts). The other available CJK Notos still follow, so a stray
  * codepoint missing from the primary face (rare) resolves to a sibling rather
  * than tofu.
  *
@@ -33,129 +33,14 @@
  * handled by the existing bidi line logic in each package.
  */
 
+import { quoteCssFontFamily } from '../internal/css-font-family.js';
+
 export type CjkLang = 'kr' | 'sc' | 'tc' | 'hk' | 'jp';
 export type FontVariant = 'sans' | 'serif';
 
-/**
- * Classify a requested Office font name into a CJK language, or `null` when it
- * is not a known CJK face. Based on the well-known default East-Asian fonts
- * Office ships per locale (names verified against the Windows/Office font set):
- *
- * - Korean  : Malgun Gothic (맑은 고딕), Batang/Batangche, Gulim/Gulimche,
- *             Dotum/Dotumche (돋움), Gungsuh, New Gulim. Plus the Hangul
- *             Jamo/Syllables marker in the name.
- * - Simplified Chinese : SimSun (宋体), NSimSun, SimHei (黑体), Microsoft YaHei
- *             (微软雅黑), DengXian (等线), FangSong (仿宋), KaiTi (楷体), STSong,
- *             STKaiti, STFangsong, STHeiti, STXihei, LiSu, YouYuan.
- * - Traditional Chinese : PMingLiU/MingLiU (細明體/新細明體), Microsoft JhengHei
- *             (微軟正黑體), DFKai-SB (標楷體), MingLiU_HKSCS, Kaiti TC.
- * - Hong Kong : Noto Sans/Serif CJK HK. Classification is a locale hint; the
- *             library fallback chain has no HK serif family (see
- *             {@link cjkFallbackChain}).
- * - Japanese : Yu Gothic/Mincho (游ゴシック/游明朝), Meiryo (メイリオ),
- *             MS Gothic/Mincho (ＭＳ ゴシック/明朝), Hiragino (ヒラギノ),
- *             plus the Hiragana/Katakana marker in the name.
- *
- * Detection is name + Unicode-marker based (no per-sample tuning). Where Latin
- * transliterations collide we disambiguate on the more specific token (e.g.
- * "Microsoft JhengHei" → TC vs "Microsoft YaHei" → SC; "MingLiU" → TC).
- */
-export function classifyCjkFont(family: string | null | undefined): CjkLang | null {
-  if (!family) return null;
-  const normalized = family.trim();
-  const l = normalized.toLowerCase();
-
-  const noto = l.match(/^noto\s+(?:sans|serif)\s+(?:cjk\s+)?(sc|tc|hk|jp|kr)$/);
-  if (noto) return noto[1] as CjkLang;
-
-  // --- Unicode-script markers in the name (script-exclusive ranges) ---
-  // Hangul (Jamo U+1100–11FF, Compatibility Jamo U+3130–318F, Syllables
-  // U+AC00–D7AF) → Korean. 돋움 / 맑은 고딕 etc.
-  if (/[ᄀ-ᇿ㄰-㆏가-힯]/.test(normalized)) return 'kr';
-  // Hiragana (U+3040–309F) / Katakana (U+30A0–30FF) → Japanese. メイリオ etc.
-  if (/[぀-ヿ]/.test(normalized)) return 'jp';
-
-  // --- Latin transliterations + Han names. Order matters: TC tokens that
-  //     contain an SC-looking substring are matched first. ---
-
-  // Traditional Chinese (check before SC: "jhenghei" must not be caught as a
-  // generic "hei", and MingLiU family before any "ming" heuristics).
-  if (
-    /jhenghei|微軟正黑|新細明|細明|pmingliu|mingliu|dfkai|標楷|華康|cns11643|kaiti tc|ming\s*liu/.test(l) ||
-    /新細明體|細明體|標楷體|微軟正黑體|華康/.test(normalized)
-  ) {
-    return 'tc';
-  }
-
-  // Simplified Chinese
-  if (
-    /simsun|nsimsun|simhei|simkai|simfang|yahei|dengxian|fangsong|kaiti|youyuan|lisu|stsong|stkaiti|stfangsong|stheiti|stxihei|stzhongsong|songti sc|heiti sc|微软雅黑/.test(l) ||
-    /宋体|黑体|楷体|仿宋|等线|微软雅黑|隶书|幼圆/.test(normalized)
-  ) {
-    return 'sc';
-  }
-
-  // Korean (Latin transliterations)
-  if (/malgun|batang|gulim|dotum|gungsuh|nanum|new gulim|hancom|hy(gothic|graphic|namu)?/.test(l)) {
-    return 'kr';
-  }
-
-  // Japanese (Latin transliterations). Yu/MS Gothic+Mincho, Meiryo, Hiragino.
-  if (
-    /\bmeiryo\b|\byu\s*(gothic|mincho)\b|yugothic|yumincho|hiragino|\bms\s*(gothic|mincho|pgothic|pmincho|ui\s*gothic)\b|\bms[pg]?(gothic|mincho)\b|ipa(ex)?(gothic|mincho)|noto\s+(sans|serif)\s+jp|游ゴシック|游明朝|ＭＳ|メイリオ|ヒラギノ/.test(l) ||
-    /游ゴシック|游明朝|ＭＳ ゴシック|ＭＳ 明朝|ＭＳ Ｐゴシック|メイリオ|ヒラギノ/.test(normalized)
-  ) {
-    return 'jp';
-  }
-
-  return null;
-}
-
-/** CSS generic class of a font face, inferred from its name. */
+/** CSS generic class of a font face, from the font data a document records
+ * (font-class.ts). */
 export type FontGenericClass = 'serif' | 'sans' | 'mono';
-
-/**
- * Classify a font *name* into a CSS generic class (serif / sans / monospace).
- * The shared serif/sans name heuristic for the pptx, xlsx, and docx renderers.
- * DOCX layers word/fontTable.xml `<w:family>` priority and its format-specific
- * fallback-chain construction on top; only the final name-pattern decision is
- * shared here.
- *
- * This is the NAME-pattern fallback only. A caller that has authoritative class
- * data — Word's word/fontTable.xml `<w:family>` §17.8.3.10 (roman/swiss/modern)
- * — MUST consult that first and use this only for faces absent from the table or
- * marked "auto". The token set is the union of all three renderers' prior
- * regexes; no package-specific name guessing is introduced.
- *
- * - mono : mono / courier / consolas / 等幅 …
- * - serif: Latin serifs (Times, Cambria/Caladea, Georgia, Garamond, Century,
- *          Palatino, Antiqua (Book Antiqua & other Palatino clones — "Antiqua"
- *          is the typographic term for a Roman/serif face), Didot, Bodoni,
- *          Playfair, "… Serif", roman) AND CJK
- *          song/ming/kai/fangsong faces (SimSun 宋 / Batang / PMingLiU 細明 /
- *          KaiTi 楷 / FangSong 仿宋 / *Mincho 明朝) — so the per-language Noto CJK
- *          fallback picks its serif variant.
- * - sans : everything else (gothic, hei, kaku, round, grotesk, …).
- */
-export function classifyFontGeneric(family: string | null | undefined): FontGenericClass {
-  if (!family) return 'sans';
-  const l = family.toLowerCase();
-  if (/mono|courier|consolas|等幅|gothic_m/.test(l)) return 'mono';
-  // `century(?!\s*gothic)` keeps the serif Century family (Century, Century
-  // Schoolbook, …) but excludes the geometric SANS "Century Gothic" — the one
-  // union token where a serif name collides with a real sans face. (The
-  // authoritative split is the §17.8.3.10 <w:family> class the caller checks
-  // first; this only refines the name-pattern fallback.)
-  if (
-    /roman|times|cambria|caladea|georgia|garamond|century(?!\s*gothic)|palatino|antiqua|didot|bodoni|playfair|source serif|noto serif|min\s*cho|明朝体|明朝|song|sung|simsun|nsimsun|batang|gungsuh|ming\s*liu|mingliu|pmingliu|fang\s*song|fangsong|kai\s*ti|kaiti|simkai|simfang|stsong|stkaiti|stfangsong|stzhongsong|新細明|細明|宋体|楷体|楷體|仿宋|標楷|游明朝|ＭＳ 明朝|ms mincho|yu mincho|hiragino mincho|ヒラギノ明朝/.test(
-      l,
-    ) ||
-    /新細明體|細明體|宋体|明朝|楷体|楷體|仿宋|標楷體|游明朝|ＭＳ 明朝/.test(family)
-  ) {
-    return 'serif';
-  }
-  return 'sans';
-}
 
 /**
  * True when a code point belongs to a complex-script (RTL/`cs`) Unicode block —
@@ -222,7 +107,11 @@ export function cjkFallbackChain(lang: CjkLang, variant: FontVariant): string[] 
  * Noto family because "Noto Sans" does not embed those scripts.
  *
  * No glyph-shape collision with Latin or with each other, so order is
- * immaterial and these are safe to append unconditionally.
+ * immaterial and these are safe to append unconditionally. Each face is
+ * defined with the fallback script it is for (`null`: the class's Latin face,
+ * which stays after the generic whatever the text); the tag travels with the
+ * face into every stack ({@link nonCjkFallbackGroups}), so a stack never
+ * reads a family name back to learn its script.
  */
 export const NON_CJK_SANS_FALLBACKS = [
   'Noto Sans',          // Latin + Cyrillic + Greek
@@ -230,6 +119,11 @@ export const NON_CJK_SANS_FALLBACKS = [
   'Noto Sans Thai',
   'Noto Sans Devanagari',
 ] as const;
+
+/** The fallback script of each {@link NON_CJK_SANS_FALLBACKS} face, by
+ *  position (`null`: the Latin face). */
+const NON_CJK_SANS_SCRIPTS = [null, 'hebrew', 'thai', 'devanagari'] as const satisfies
+  readonly (FallbackScript | null)[] & { length: typeof NON_CJK_SANS_FALLBACKS['length'] };
 
 /** Serif counterpart of {@link NON_CJK_SANS_FALLBACKS}. Devanagari/Thai ship
  *  primarily as sans in Office serif contexts; Cyrillic + Hebrew get serif
@@ -240,10 +134,118 @@ export const NON_CJK_SERIF_FALLBACKS = [
   'Noto Serif Hebrew',  // Hebrew (RTL; bidi handled separately)
 ] as const;
 
+/** The fallback script of each {@link NON_CJK_SERIF_FALLBACKS} face. */
+const NON_CJK_SERIF_SCRIPTS = [null, 'hebrew'] as const satisfies
+  readonly (FallbackScript | null)[] & { length: typeof NON_CJK_SERIF_FALLBACKS['length'] };
+
+/** A run of library fallback families a stack places after its generic
+ * keyword, tagged with the fallback script they are for. `null` marks faces
+ * that stay after the generic whatever the text (the Latin Noto behind a CJK
+ * face). The tag is set where the library builds the group, from the
+ * definition the families come from; no family name is ever read back. */
+export interface ScriptFallbackGroup {
+  readonly script: FallbackScript | null;
+  readonly families: readonly string[];
+}
+
+/** A font stack before it is joined for the text it paints: `lead`, the
+ * families that may draw the face's own text (authored face, its loaded
+ * substitute, the class's own fallback); the generic keyword; and the script
+ * fallback groups after it. */
+export interface FallbackFamilyStack {
+  readonly lead: readonly string[];
+  readonly generic: string;
+  readonly after: readonly ScriptFallbackGroup[];
+}
+
+/** The {@link NON_CJK_SANS_FALLBACKS} or {@link NON_CJK_SERIF_FALLBACKS}
+ * faces as one group each, tagged from their script definitions, Latin face
+ * (script `null`) first. */
+export function nonCjkFallbackGroups(variant: FontVariant): ScriptFallbackGroup[] {
+  const [families, scripts]: readonly [readonly string[], readonly (FallbackScript | null)[]] = variant === 'serif'
+    ? [NON_CJK_SERIF_FALLBACKS, NON_CJK_SERIF_SCRIPTS]
+    : [NON_CJK_SANS_FALLBACKS, NON_CJK_SANS_SCRIPTS];
+  return families.map((family, index) => ({ script: scripts[index]!, families: [family] }));
+}
+
+/** {@link cjkFallbackChain} as a CJK fallback group. */
+export function cjkFallbackGroup(lang: CjkLang, variant: FontVariant): ScriptFallbackGroup {
+  return { script: 'cjk', families: cjkFallbackChain(lang, variant) };
+}
+
 /** Shared scalar predicate for the ambiguous Han policy. Kept internal to the
  * workspace packages so preload, measurement, and paint cannot drift. */
 export function containsHanScript(text: string): boolean {
   return /\p{Script=Han}/u.test(text);
+}
+
+/** True when `text` holds a code point the Noto CJK faces paint: Han, Kana
+ * or Hangul (the scripts {@link ScriptPreloadAccumulator} routes to CJK). */
+export function containsCjkScript(text: string): boolean {
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+}
+
+/** A script whose library fallback families (the CJK chains, the Arabic,
+ * Hebrew, Thai and Devanagari Notos) a font stack names. */
+export type FallbackScript = 'cjk' | 'arabic' | 'hebrew' | 'thai' | 'devanagari';
+
+/** Code points of each fallback script by their Unicode Script property
+ * (UAX #24). Combining marks shared across scripts (Script=Inherited, such as
+ * the Arabic harakat) belong to their base, so they select nothing here. */
+const FALLBACK_SCRIPT_TEXT: ReadonlyArray<readonly [FallbackScript, RegExp]> = [
+  ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u],
+  ['arabic', /\p{Script=Arabic}/u],
+  ['hebrew', /\p{Script=Hebrew}/u],
+  ['thai', /\p{Script=Thai}/u],
+  ['devanagari', /\p{Script=Devanagari}/u],
+];
+
+/** The fallback scripts present in `text`, in a fixed order. */
+export function fallbackScriptsOf(text: string): FallbackScript[] {
+  if (!text) return [];
+  return FALLBACK_SCRIPT_TEXT.filter(([, pattern]) => pattern.test(text)).map(([script]) => script);
+}
+
+/**
+ * Join a font stack for the text it paints. A stack keeps every script
+ * fallback after its generic keyword, so for Latin text no fallback a host
+ * happens to provide becomes the first available face, which draws the Latin
+ * text and sizes the line box. Text that holds a fallback script needs that
+ * script's library faces before the generic instead: a browser's generic
+ * family can carry the script itself (a host CJK face for Han, say), and it
+ * would then paint those glyphs in place of the library face. The groups of
+ * each script in `scripts` therefore join the lead, just before the generic,
+ * keeping their order; every other group stays after it. Membership comes
+ * from the groups' own tags ({@link ScriptFallbackGroup}), never from a
+ * family name.
+ */
+export function fallbackFamilyList(
+  stack: FallbackFamilyStack,
+  scripts: readonly FallbackScript[] = [],
+): string {
+  const wanted = new Set(scripts);
+  const moves = (group: ScriptFallbackGroup) => group.script !== null && wanted.has(group.script);
+  const before = [...stack.lead, ...stack.after.filter(moves).flatMap((group) => group.families)];
+  const rest = stack.after.filter((group) => !moves(group)).flatMap((group) => group.families);
+  return [...before.map(quoteCssFontFamily), stack.generic, ...rest.map(quoteCssFontFamily)].join(', ');
+}
+
+/**
+ * The library CJK faces that paint `text` in a stack whose CJK chain is
+ * `lang`'s ({@link cjkFallbackChain}): each variant's chain head, which takes
+ * every Han, Kana and Hangul glyph it reaches. Each format passes the language
+ * its own paint stack uses for the face and text (the face's recorded
+ * charset, its language tag, the document fallback), so preload fetches the
+ * face paint selects rather than one inferred from the text's script alone
+ * (Kana in a face recorded as GB2312 paints with the SC face, not JP).
+ * Both variants are named, as the script preload does: the stack's generic
+ * class decides which one paints.
+ */
+export function cjkPaintFaceNames(lang: CjkLang | null | undefined, text: string): string[] {
+  if (!lang || !containsCjkScript(text)) return [];
+  return (['sans', 'serif'] as const)
+    .map((variant) => cjkFallbackChain(lang, variant)[0])
+    .filter((name): name is string => name !== undefined);
 }
 
 /**
@@ -278,8 +280,8 @@ export function containsHanScript(text: string): boolean {
  *
  * CJK language resolution: a Hangul codepoint forces 'kr' and a Kana codepoint
  * forces 'jp' (those scripts are language-exclusive); shared Han codepoints adopt
- * the document's `cjkLang` hint (derived by the caller from the theme font via
- * {@link classifyCjkFont}), defaulting to 'jp' when no hint and no Hangul/Kana is
+ * the document's `cjkLang` hint (derived by the caller from the document's
+ * font charsets and language tags), defaulting to 'jp' when no hint and no Hangul/Kana is
  * present. For each detected CJK language BOTH the Sans and Serif face are
  * emitted (the renderer may pick either depending on the run's serif-ness). When
  * multiple CJK languages appear (e.g. Hangul + Kana), each contributes its pair.

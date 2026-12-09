@@ -56,7 +56,10 @@ export interface RetainedTableAcquisitionDependencies<State> {
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
-    verticalMode: TableCellVerticalMode | undefined): State;
+    verticalMode: TableCellVerticalMode | undefined,
+    /** layoutInCellAnchorCellHeightPt: the content height of the cell box
+     * its layoutInCell anchors align in; null where the cell has none. */
+    anchorCellMinimumHeightPt?: number | null): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -112,6 +115,7 @@ const pagePlacedContentTables = new WeakMap<RetainedTableAcquisition, boolean>()
 const nestedPageOriginTables = new WeakMap<RetainedTableAcquisition, boolean>();
 const pageOriginRows = new WeakMap<RetainedTableAcquisition, WeakMap<TableRowLayoutInput, boolean>>();
 const pageReusableTables = new WeakMap<RetainedTableAcquisition, boolean>();
+const noteSplittableTables = new WeakMap<RetainedTableAcquisition, boolean>();
 
 /**
  * Whether this table, laid out whole at a known page origin, has anything to
@@ -199,12 +203,23 @@ export function rowNeedsPageOrigins(
 function retainedNodeIsReusableAcrossPages(
   node: PaintNode,
   visited: Set<PaintNode>,
+  allowCellAnchors: boolean,
   chargeWork?: (units: number) => void,
 ): boolean {
   chargeWork?.(1);
   if (visited.has(node)) return true;
   visited.add(node);
-  if (node.kind === 'drawing') return node.anchorLayer === undefined;
+  if (node.kind === 'drawing') {
+    const anchor = node.anchorLayer;
+    return anchor === undefined || (
+      allowCellAnchors
+      && anchor.layoutInCell === true
+      && anchor.horizontalOwnership === 'host'
+      && anchor.verticalOwnership === 'host'
+      && anchor.pageDependent !== true
+      && anchor.storyPagePosition !== true
+    );
+  }
   if (node.kind === 'paragraph') {
     chargeWork?.(node.drawings.length + node.textBoxes.length);
     return node.lines.every((line) => {
@@ -215,28 +230,28 @@ function retainedNodeIsReusableAcrossPages(
       });
     })
       && node.drawings.every((drawing) => (
-        retainedNodeIsReusableAcrossPages(drawing, visited, chargeWork)
+        retainedNodeIsReusableAcrossPages(drawing, visited, allowCellAnchors, chargeWork)
       ))
       && node.textBoxes.every((textBox) => (
-        retainedNodeIsReusableAcrossPages(textBox, visited, chargeWork)
+        retainedNodeIsReusableAcrossPages(textBox, visited, allowCellAnchors, chargeWork)
       ));
   }
   if (node.kind === 'textbox' || node.kind === 'note') {
-    return node.story.blocks.every((block) => (
-      retainedNodeIsReusableAcrossPages(block, visited, chargeWork)
+    return node.story.bandDependent !== true && node.story.blocks.every((block) => (
+      retainedNodeIsReusableAcrossPages(block, visited, allowCellAnchors, chargeWork)
     ));
   }
   return node.rows.every((row) => {
     chargeWork?.(1 + row.cells.length);
     return row.cells.every((cell) => cell.blocks.every((block) => (
-      retainedNodeIsReusableAcrossPages(block.layout, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(block.layout, visited, allowCellAnchors, chargeWork)
     )));
   })
     && (node.floatingTables ?? []).every((placement) => (
-      retainedNodeIsReusableAcrossPages(placement.child, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(placement.child, visited, allowCellAnchors, chargeWork)
     ))
     && (node.resolvedFloatingTables ?? []).every((placement) => (
-      retainedNodeIsReusableAcrossPages(placement.child, visited, chargeWork)
+      retainedNodeIsReusableAcrossPages(placement.child, visited, allowCellAnchors, chargeWork)
     ));
 }
 
@@ -249,8 +264,14 @@ function retainedNodeIsReusableAcrossPages(
  *   `pageDependent` and re-acquired per destination page during pagination
  *   (TableFragmentContext.reacquirePageDependentBlock), but only on paths that
  *   provide that hook, so a reusable acquisition must not contain them.
- * - Anchored drawings, whose reference frames (including page parity for
- *   inside/outside alignment) are resolved against the acquisition-time page.
+ * - Anchored drawings except when both axes resolve in the cell's local
+ *   frames without reading destination-page inputs, and text-box stories
+ *   with page-placed content. The public shape bridge does not supply this
+ *   cell-frame contract and can read page margins even on host-owned axes.
+ *
+ * Cell-owned wraps and collisions are acquired in the cell's own registry.
+ * Cell-top coordinates and split-row translations are also cell-relative:
+ * pagination supplies the cell or paragraph origin for each occurrence.
  *
  * The remaining folded inputs (note numbers, numbering markers, current date)
  * are constant within one body layout session. Plain retained geometry stays
@@ -260,6 +281,7 @@ function retainedNodeIsReusableAcrossPages(
 function retainedTableAcquisitionGraphIsReusableAcrossPages(
   acquisition: RetainedTableAcquisition,
   visited: Set<PaintNode>,
+  allowCellAnchors: boolean,
   chargeWork?: (units: number) => void,
 ): boolean {
   const rowsAreReusable = acquisition.input.rows.every((row) => {
@@ -267,14 +289,14 @@ function retainedTableAcquisitionGraphIsReusableAcrossPages(
     return row.cells.every((cell) => cell.blocks.every((block) => {
       chargeWork?.(1);
       return block.pageDependent !== true
-        && retainedNodeIsReusableAcrossPages(block.layout, visited, chargeWork);
+        && retainedNodeIsReusableAcrossPages(block.layout, visited, allowCellAnchors, chargeWork);
     }));
   });
   return rowsAreReusable
     && Object.values(acquisition.nestedById).every(
       (nested) => {
         chargeWork?.(1);
-        return retainedTableAcquisitionGraphIsReusableAcrossPages(nested, visited, chargeWork);
+        return retainedTableAcquisitionGraphIsReusableAcrossPages(nested, visited, allowCellAnchors, chargeWork);
       },
     );
 }
@@ -282,17 +304,20 @@ function retainedTableAcquisitionGraphIsReusableAcrossPages(
 export function retainedTableAcquisitionIsReusableAcrossPages(
   acquisition: RetainedTableAcquisition,
   chargeWork?: (units: number) => void,
+  purpose: 'reuse' | 'note-split' = 'reuse',
 ): boolean {
   // Registration can revisit an acquisition. Its immutable dependency graph
   // needs only one walk, with recovery charging that walk before each visit.
-  const known = pageReusableTables.get(acquisition);
+  const cache = purpose === 'note-split' ? noteSplittableTables : pageReusableTables;
+  const known = cache.get(acquisition);
   if (known !== undefined) return known;
   const result = retainedTableAcquisitionGraphIsReusableAcrossPages(
     acquisition,
     new Set<PaintNode>(),
+    purpose === 'reuse',
     chargeWork,
   );
-  pageReusableTables.set(acquisition, result);
+  cache.set(acquisition, result);
   return result;
 }
 
@@ -532,7 +557,7 @@ export function layoutTableFragment(
  * horizontal layout because a nested table cannot be re-acquired along the
  * rotated line axis. Those cells lay out horizontally.
  */
-function verticalCellMode(
+export function verticalCellMode(
   cell: TableLayoutSource['rows'][number]['cells'][number],
 ): TableCellVerticalMode | undefined {
   if (cell.content.some((element) => element.type === 'table')) return undefined;
@@ -705,6 +730,7 @@ export function acquireRetainedTable<State>(
   // all its rows.
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
+  const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
     const rowFormat = format.rows[rowIndex];
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
@@ -767,6 +793,8 @@ export function acquireRetainedTable<State>(
           - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
+      const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
+        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
       const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -790,7 +818,7 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -897,6 +925,7 @@ export function acquireRetainedTable<State>(
         source: sourceAt(cellPath),
         columnStart: currentColumnStart,
         columnSpan,
+        ...(anchorCellContentHeightPt !== 0 ? { anchorCellContentHeightPt } : {}),
         verticalMerge: cell.vMerge === true
           ? 'restart' as const
           : cell.vMerge === false ? 'continue' as const : 'none' as const,
@@ -1031,4 +1060,29 @@ export function acquireRetainedTable<State>(
       'RetainedTableAcquisition.floatingTables',
     ) as readonly NestedFloatingTableOccurrence[],
   });
+}
+
+/** ECMA-376 §20.4.2.3: the content height of the cell box a layoutInCell
+ * anchor positions against (word-layout-in-cell-reference-box). The cell's
+ * text height is not known while its own anchors are resolved, so the box is
+ * the authored minimum row height less the cell's top and bottom margins, or
+ * 0 for an automatic row; the anchor grows it to its own extent
+ * (paragraph.ts). Null where the cell has no cell box and keeps the page and
+ * margin frames: an exact row, whose content height also leaves out the
+ * collapsed rules resolved only once the rows are laid out together
+ * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), a vertically merged cell,
+ * whose height spans rows, a rotated cell, and a cell of a table with cell
+ * spacing (§17.4.43-§17.4.45), whose content height also leaves out the
+ * spacing insets that row layout resolves from the rows of each laid-out
+ * fragment (table.ts rowSpacingInsets). */
+function layoutInCellAnchorCellHeightPt(
+  height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
+  margins: Readonly<{ top: number; bottom: number }>,
+  vMerge: boolean | null | undefined,
+  rotated: boolean,
+  tableHasCellSpacing: boolean,
+): number | null {
+  if (vMerge === true || vMerge === false || rotated || tableHasCellSpacing || height?.rule === 'exact') return null;
+  if (!height || height.rule === 'auto' || height.valuePt === null) return 0;
+  return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }

@@ -5,14 +5,18 @@ import { layoutSourceStore } from '../layout-source-model-adapter.js';
 import { noteContinuationModel } from '../testing/note-continuation-model.js';
 import { layoutDocumentInputAsync } from './document.js';
 import type { DocParagraph } from '../types.js';
-import { referenceFontLineMetrics } from '../reference-font-line-metrics.js';
+import { wordOpenTypeAutoLineRatios } from './line-compatibility.js';
 
 /** The fixture's Times New Roman is present here, as in the convergence
- * geometry these budgets were sized for (its resource metric is the catalog
- * projection). An absent face would size lines from its painting fallback. */
+ * geometry these budgets were sized for: a resource metric from fixture font
+ * tables (2048 units, hhea and usWin 1825/443, not Far East). An absent face
+ * would size lines from its painting fallback. */
 function presentTimes() {
+  const ratios = wordOpenTypeAutoLineRatios({ unitsPerEm: 2048, hheaAscent: 1825, hheaDescent: -443,
+    hheaLineGap: 0, winAscent: 1825, winDescent: 443, farEastCodePage: false })!;
   return { 'times new roman': {
-    ...referenceFontLineMetrics('Times New Roman', 400, 'normal')!,
+    lineHeightRatio: ratios.lineHeightRatio, farEastCodePage: false,
+    designAscentRatio: ratios.designAscentRatio, designDescentRatio: ratios.designDescentRatio,
     requestedFamily: 'Times New Roman', family: 'Times New Roman', weight: 400, style: 'normal' as const,
     sourceIdentity: 'local:times-new-roman',
   } };

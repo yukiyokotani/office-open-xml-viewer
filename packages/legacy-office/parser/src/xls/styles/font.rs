@@ -60,9 +60,14 @@ pub(super) struct ResolvedFont {
 }
 
 impl ResolvedFont {
-    pub(super) fn minimal_calibri() -> Self {
+    /// The font of a synthesized minimal stylesheet (a BIFF stream without
+    /// FONT or XF records). MS-XLS 2.4.122 has no default face and the
+    /// stream records none, so it names no face: the XLSX renderer paints an
+    /// unnamed workbook default font with the generic chain, as for every
+    /// workbook whose font 0 names none.
+    pub(super) fn minimal() -> Self {
         Self {
-            name: "Calibri".into(),
+            name: String::new(),
             size_twips: 220,
             color_index: 0x7fff,
             weight: 400,
@@ -128,12 +133,16 @@ impl ResolvedFont {
             strike: self.strike,
             size: f64::from(self.size_twips) / 20.0,
             color,
-            name: Some(self.name.clone()),
+            // An empty FontName names no face.
+            name: (!self.name.is_empty()).then(|| self.name.clone()),
             // BIFF8 FONT names the face directly; there is no theme scheme.
             // bCharSet is the same authored metadata as SpreadsheetML
             // `<charset val>` (the XLSX model keeps it without behaviour).
             scheme: None,
             charset: Some(self.charset),
+            // bFamily (MS-XLS 2.4.122) uses the SpreadsheetML ST_FontFamily
+            // values (§18.18.94); 0 is "not applicable".
+            family: (self.family != 0).then_some(self.family),
             underline_style: match self.underline {
                 Underline::None | Underline::Single => None,
                 value => Some(value.model_value().to_string()),
@@ -182,11 +191,24 @@ mod tests {
                 (240, 10, 700)
             );
             assert_eq!((decoded.family, decoded.charset), (3, 0x80));
+            let model = decoded.model(None);
+            assert_eq!((model.family, model.charset), (Some(3), Some(0x80)));
             assert!(decoded.italic && decoded.strike && decoded.outline);
             assert!(decoded.shadow && decoded.condense && decoded.extend);
             assert_eq!(decoded.underline, expected);
             assert_eq!(decoded.script, Script::Subscript);
         }
+    }
+
+    #[test]
+    fn keeps_no_family_for_an_unspecified_bfamily() {
+        assert_eq!(
+            ResolvedFont::decode(&font(b"A"))
+                .unwrap()
+                .model(None)
+                .family,
+            None
+        );
     }
 
     #[test]

@@ -15,6 +15,24 @@ let { loadEmbeddedFonts } = await import('./embedded-fonts');
 let { fontFiles, googleFonts } = await import('@silurus/ooxml-core/internal/font-sources');
 import type { PptxEmbeddedFontRef } from './worker-protocol';
 
+// No family is installed on the test host: every presence probe completes and
+// finds nothing (a real realm judges presence with the core route sentinels,
+// which need a Canvas this host lacks).
+vi.mock('@silurus/ooxml-core/internal/font-sources', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@silurus/ooxml-core/internal/font-sources')>();
+  const probe = async (families: readonly string[]) => ({
+    installed: new Set<string>(),
+    checked: new Set(families.map((family) => family.trim().toLowerCase())),
+  });
+  return {
+    ...original,
+    probeFontFamilyPresence: probe,
+    InstalledFamilyExclusion: class extends original.InstalledFamilyExclusion {
+      constructor(own?: ConstructorParameters<typeof original.InstalledFamilyExclusion>[0]) { super(own ?? probe); }
+    },
+  };
+});
+
 /**
  * `PptxPresentation.destroy()` tears the parser worker down via
  * `WorkerBridge.terminate()`. That must reject any request still in flight so a
@@ -107,7 +125,7 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     // Fields destroy() clears after terminate(); undefined would throw.
     instance._rawParts = new BoundedRawPartCache({ maxEntries: 2, maxBytes: 1024 });
     instance._googleFontFaces = [];
-    instance._officeFontLoads = new Map();
+    instance._familyPresence = new Map();
     instance._symbolSentinels = new Map();
     instance._embeddedFontFaces = [];
     instance._layoutWaiters = new Set();
@@ -160,8 +178,8 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     });
     instance._slides = { withSlide, clear: vi.fn() };
     const loadRoutes = vi.spyOn(pres as unknown as {
-      _officeRoutesForRequests(requests: unknown[], set: FontFaceSet | null): Promise<object>;
-    }, '_officeRoutesForRequests').mockResolvedValue({});
+      _installedFamiliesFor(families: string[], set: FontFaceSet | null): Promise<string[]>;
+    }, '_installedFamiliesFor').mockResolvedValue([]);
     const rendering = (pres as unknown as Presentation).renderSlide({} as HTMLCanvasElement, 0);
     await Promise.resolve();
     pres.destroy();
@@ -462,8 +480,7 @@ it.each(['ordinary', 'selected-source'] as const)('filters ordinary Window prelo
   });
   // Only the subset the demanded scalars cover is fetched and registered.
   expect(added).toHaveLength(1);
-  // The family presence probe loads local() sources first; of the source
-  // faces only the subset the demanded scalars cover loads.
+  // Of the source faces only the subset the demanded scalars cover loads.
   expect(loads.filter((source) => !source.startsWith('local('))).toEqual([expect.stringContaining('a.woff2')]);
   presentation.destroy();
   expect(added).toHaveLength(0);

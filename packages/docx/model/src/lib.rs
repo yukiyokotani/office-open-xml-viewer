@@ -119,6 +119,13 @@ pub struct Document {
     /// ECMA-376 §17.8.3.1 primary/alternate font name → w:charset hexadecimal byte.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub font_family_charsets: BTreeMap<String, String>,
+    /// ECMA-376 §17.8.3.13 primary/alternate font name → w:panose1 (20 hex digits).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub font_family_panoses: BTreeMap<String, String>,
+    /// ECMA-376 §17.8.3.20 primary/alternate font name → `w:sig@csb0` (the
+    /// font's OS/2 ulCodePageRange1, uppercase hex).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub font_family_code_pages: BTreeMap<String, String>,
     /// ECMA-376 §17.8.3.3-.6 — embedded fonts declared in `word/fontTable.xml`
     /// (`<w:embedRegular>` / `embedBold` / `embedItalic` / `embedBoldItalic`),
     /// resolved through `word/_rels/fontTable.xml.rels` to their obfuscated
@@ -1558,6 +1565,17 @@ pub struct DocParagraph {
         default
     )]
     pub ends_at_hard_break: Option<bool>,
+    /// The paragraph piece continues the source paragraph of the previous
+    /// paragraph piece: normalization split one authored paragraph at a page
+    /// or column break (`w:br w:type="page|column"`, §17.3.3.1) and this is
+    /// not its first piece. Lets consumers that report source paragraphs
+    /// (the heading outline) rejoin the pieces. `Some(true)` only.
+    #[serde(
+        rename = "continuesParagraph",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub continues_paragraph: Option<bool>,
     /// ECMA-376 §17.3.1.1 `w:adjustRightInd` — permit automatic right-indent
     /// adjustment when a document grid is active. The style-hierarchy default
     /// is true; true is omitted from JSON and the TypeScript model therefore
@@ -2273,6 +2291,12 @@ pub struct AnchorAcquisitionWire {
     pub wrap: AnchorWrapWire,
     pub behavior: AnchorBehaviorWire,
     pub group: Option<AnchorGroupWire>,
+    /// The anchor is a VML shape (ECMA-376 Part 4 §19.1), not a DrawingML
+    /// `wp:anchor`: its `layout_in_cell` is `o:allowincell`, which
+    /// word-layout-in-cell-reference-box does not cover. Serialized only
+    /// when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vml: bool,
     /// word-story-vml-page-position: a text-box story's text- or
     /// line-relative wrapping VML shape stays at or below the page's top
     /// margin. Serialized only when set.
@@ -3216,6 +3240,25 @@ pub struct ParagraphTypographyWire {
     pub borders: ParagraphTypographyBordersWire,
 }
 
+/// ECMA-376 §17.3.2.13 `w:emboss`, §17.3.2.18 `w:imprint`, §17.3.2.23
+/// `w:outline` and §17.3.2.31 `w:shadow`: the run's legacy text effects after
+/// the §17.7.3 toggle combination. The specification forbids emboss or imprint
+/// together with outline or shadow, or with each other; the parser keeps what
+/// was authored and layout settles such conflicts.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunEffects {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outline: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub emboss: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imprint: bool,
+}
+
 #[derive(Serialize, Debug, Clone, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3302,6 +3345,11 @@ pub struct FieldRun {
     pub small_caps: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub double_strikethrough: bool,
+    /// ECMA-376 §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects
+    /// (`w:emboss`, `w:imprint`, `w:outline`, `w:shadow`), resolved through the
+    /// §17.7.3 toggle combination. Absent when the run has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<RunEffects>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
     /// ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark, mirrors
@@ -3445,6 +3493,11 @@ pub struct TextRun {
     /// Double strikethrough (w:dstrike)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub double_strikethrough: bool,
+    /// ECMA-376 §17.3.2.13 / §17.3.2.18 / §17.3.2.23 / §17.3.2.31 run effects
+    /// (`w:emboss`, `w:imprint`, `w:outline`, `w:shadow`), resolved through the
+    /// §17.7.3 toggle combination. Absent when the run has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<RunEffects>,
     /// OOXML highlight color name: "yellow" | "cyan" | "green" | ... (w:highlight)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,

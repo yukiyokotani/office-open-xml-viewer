@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Canvas, loadImage } from 'skia-canvas';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest';
 // @ts-ignore — wasm-pack generated JavaScript is local build output.
 import * as docxWasm from '../../docx/src/wasm/docx_parser.js';
 import { createLayoutServices } from '../../docx/src/layout-runtime.ts';
@@ -8,6 +8,9 @@ import { layoutDocument } from '../../docx/src/document-layout.ts';
 import {
   materializeDocxDocument,
   openDocxDocument,
+  type DocxDocumentSession,
+  type DocxPictureSession,
+  type OpenDocxDocumentOptions,
 } from './docx.ts';
 import type { NodeCanvasFactory } from './render.ts';
 import { OoxmlError } from '@silurus/ooxml-core';
@@ -145,6 +148,51 @@ describe('Node bounded DOCX document session', () => {
       expect(extract).toHaveBeenCalledTimes(1);
     } finally {
       extract.mockRestore();
+    }
+  });
+
+  it('types the factory-less overload without changing the rendering signature', () => {
+    // Existing wrappers keep reading the rendering signature.
+    expectTypeOf<Parameters<typeof openDocxDocument>[1]>().toEqualTypeOf<OpenDocxDocumentOptions>();
+    expectTypeOf<ReturnType<typeof openDocxDocument>>().toEqualTypeOf<Promise<DocxDocumentSession>>();
+    // Never called: the checks are on the overloads chosen per call shape.
+    const shapes = async () => {
+      expectTypeOf(await openDocxDocument(bytes)).toEqualTypeOf<DocxPictureSession>();
+      expectTypeOf(await openDocxDocument(bytes, { factory: undefined })).toEqualTypeOf<DocxPictureSession>();
+      expectTypeOf(await openDocxDocument(bytes, { factory })).toEqualTypeOf<DocxDocumentSession>();
+      // @ts-expect-error a factory-less session has no pages
+      (await openDocxDocument(bytes)).renderPage(0);
+    };
+    expect(typeof shapes).toBe('function');
+  });
+
+  it('reads pictures without a canvas factory through a session that cannot render', async () => {
+    const onResourceMetrics = vi.fn();
+    const session = await openDocxDocument(bytes, { onResourceMetrics });
+    expect('renderPage' in session).toBe(false);
+    expect('pageCount' in session).toBe(false);
+    const image = await session.getImage('word/media/image1.jpeg', 'image/jpeg');
+    expect(image.type).toBe('image/jpeg');
+    expect(image.size).toBe(202_076);
+    expect(await session.getImage('word/media/image1.jpeg', 'image/jpeg')).toBe(image);
+    await expect(session.getImage('word/document.xml')).rejects.toThrow(TypeError);
+    expect(session.resourceUsage?.distinctInflatedBytes).toBeGreaterThanOrEqual(202_076);
+    await session.close();
+    await expect(session.getImage('word/media/image1.jpeg', 'image/jpeg')).rejects.toThrow(/closed/);
+    expect(onResourceMetrics).toHaveBeenCalledWith(expect.objectContaining({ status: 'ok' }));
+  });
+
+  it('fails a factory-less picture session when a read exceeds the archive entry budget', async () => {
+    const session = await openDocxDocument(bytes, { resourceLimits: { maxArchiveEntryBytes: 150_000 } });
+    try {
+      const failure = await session.getImage('word/media/image1.jpeg', 'image/jpeg').then(
+        () => { throw new Error('resolved an over-budget picture'); },
+        (error: unknown) => error,
+      );
+      expect(failure).toMatchObject({ code: 'ooxml-resource-limit' });
+      await expect(session.getImage('word/media/image2.jpeg', 'image/jpeg')).rejects.toBe(failure);
+    } finally {
+      await session.close();
     }
   });
 

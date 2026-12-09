@@ -7,6 +7,7 @@ import type {
 } from './body-layout-input.js';
 import type { BodyLayoutKernel } from './body-layout-kernel.js';
 import { paginateBody } from './body-paginator.js';
+import { buildDocxCompatProfile } from './compat-profile.js';
 import { attachBodyLayoutKernel } from './runtime-state.js';
 import type { LayoutServices, ParagraphLayout, SourceRef, StoryLayout, TextPlacement } from './types.js';
 
@@ -229,6 +230,10 @@ function paginate(input: Readonly<{
     source: { story: 'body', storyInstance: 'body', path: [] },
     initialSection: input.initialSection,
     sequence: input.sequence,
+    // These stories are synthetic blocks of a given extent, not lines:
+    // compatibility mode 15 reserves each whole
+    // (word-header-footer-displayed-extent), as the reserve cases here state.
+    compat: buildDocxCompatProfile({ compatibilityMode: 15 }),
   }, services, { currentDateMs: 0 });
 }
 
