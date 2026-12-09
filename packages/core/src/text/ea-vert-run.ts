@@ -111,22 +111,18 @@ export function drawEaVertRunWithCapability(
   const crossCenterY = baseline - emBoxCenterPx;
   let ax = 0; // cumulative advance from the run's left (logical +x)
   const grouped = shaped && letterSpacingPx === 0;
-  const chars = grouped ? graphemeUnits(text) : [...text];
-  for (let index = 0; index < chars.length; index++) {
-    const ch = chars[index];
+  // Ungrouped, the string iterator streams code points.
+  for (const ch of grouped ? shapedUnits(text) : text) {
     const cp = ch.codePointAt(0) ?? 0;
     const vo = grouped ? clusterOrientation(ch) : verticalOrientation(cp);
     // Only a lone code point takes a substituted vertical form or `vert` glyph.
     const single = !grouped || ch.length === String.fromCodePoint(cp).length;
     if (grouped && vo === 'R') {
       // A sideways run keeps its shaping: one draw, one measured advance.
-      const end = sidewaysRunEnd(chars, index);
-      const run = chars.slice(index, end).join('');
       ctx.textAlign = prevAlign;
       ctx.textBaseline = 'alphabetic';
-      draw(run, x + ax, baseline);
-      ax += ctx.measureText(run).width;
-      index = end - 1;
+      draw(ch, x + ax, baseline);
+      ax += ctx.measureText(ch).width;
       continue;
     }
     // Advance/width uses the ORIGINAL code point (measure == draw; the text model,
@@ -254,6 +250,18 @@ function sidewaysRunEnd(units: readonly string[], start: number): number {
   return end;
 }
 
+/** The shaped paint units of `text`: whole sideways runs and single clusters. */
+function shapedUnits(text: string): string[] {
+  const units = graphemeUnits(text);
+  const out: string[] = [];
+  for (let index = 0; index < units.length;) {
+    const end = clusterOrientation(units[index]) === 'R' ? sidewaysRunEnd(units, index) : index + 1;
+    out.push(units.slice(index, end).join(''));
+    index = end;
+  }
+  return out;
+}
+
 /**
  * The advance {@link drawEaVertRun} paints `text` over when `shaped` (letter
  * spacing 0): each maximal sideways run measured whole, every other grapheme
@@ -267,15 +275,10 @@ export function eaVertRunAdvance(
   text: string,
   measureCell: (cell: string) => number = (cell) => ctx.measureText(cell).width,
 ): number {
-  const units = graphemeUnits(text);
+  // A sideways span (shaped whole) and an upright cell are each bounded by a
+  // break in orientation, so their advances are context-free: the caller may
+  // cache them.
   let advance = 0;
-  for (let index = 0; index < units.length;) {
-    // A sideways span (shaped whole) and an upright cell are each bounded by
-    // a break in orientation, so their advances are context-free: the caller
-    // may cache them.
-    const end = clusterOrientation(units[index]) === 'R' ? sidewaysRunEnd(units, index) : index + 1;
-    advance += measureCell(units.slice(index, end).join(''));
-    index = end;
-  }
+  for (const unit of shapedUnits(text)) advance += measureCell(unit);
   return advance;
 }
