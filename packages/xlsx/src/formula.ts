@@ -652,7 +652,8 @@ const CONTEXTUAL_CASE = /[\u03a3\u03c2\u03c3]/u;
  * Width, kana and diacritic differences are not folded, as before; whether
  * Excel folds them is not documented. */
 function foldText(s: string): string {
-  if (ASCII_TEXT.test(s)) return asciiFold(s);
+  // For ASCII text the native lowering is exactly the A–Z fold.
+  if (ASCII_TEXT.test(s)) return s.toLowerCase();
   const lower = s.toLowerCase();
   const upper = s.toUpperCase();
   if (lower.length !== s.length || upper.length !== s.length || upper.toLowerCase() !== lower
@@ -1398,23 +1399,48 @@ function isNumberLikeText(s: string): boolean {
 }
 
 // Library resource bound, not an Excel rule: a cell text is classified from
-// at most this many characters at each end, so a numeric criterion costs a
-// bounded amount per cell rather than a scan of up to 32,767 characters on
-// every evaluation. A longer text whose ends could both belong to a number
-// is unsupported: whether Excel reads such text as a number is not
-// documented anyway.
+// at most this many characters at each end. A longer text whose ends could
+// both belong to a number is unsupported: whether Excel reads such text as
+// a number is not documented anyway.
 const NUMBER_LIKE_SCAN = 256;
+// Cached cell text is immutable and every evaluation over one sheet reads
+// the same string objects, so their classification is kept per cell index
+// (and dies with it). JavaScript engines hash a string once and keep the
+// hash, but give very long strings a length-only hash, so only texts below
+// that length are cached; longer ones pay the bounded end scan.
+const NUMBER_LIKE_CACHE_MAX_LENGTH = 16_383;
+const numberLikeCaches = new WeakMap<object, Map<string, boolean>>();
 
-/** Whether a cell text may be read as a number (see isNumberLikeText). */
-function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
-  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
-    spend(ctx, s.length);
-    return isNumberLikeText(s);
-  }
-  spend(ctx, 2 * NUMBER_LIKE_SCAN);
+function classifyCellText(s: string): boolean {
+  if (s.length <= 2 * NUMBER_LIKE_SCAN) return isNumberLikeText(s);
   if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
   if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
   throw new FormulaFailure('unsupported');
+}
+
+/** Whether a cell text may be read as a number (see isNumberLikeText). */
+function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
+  if (s.length > NUMBER_LIKE_CACHE_MAX_LENGTH) {
+    spend(ctx, 2 * NUMBER_LIKE_SCAN);
+    return classifyCellText(s);
+  }
+  let cache = numberLikeCaches.get(ctx.cellIndex);
+  if (!cache) numberLikeCaches.set(ctx.cellIndex, cache = new Map());
+  spend(ctx, 1);
+  const cached = cache.get(s);
+  if (cached !== undefined) return cached;
+  spend(ctx, Math.min(s.length, 2 * NUMBER_LIKE_SCAN));
+  let result: boolean;
+  try {
+    result = classifyCellText(s);
+  } catch (failure) {
+    // Unsupported is cached as "number-like": the criterion then fails the
+    // same way.
+    cache.set(s, true);
+    throw failure;
+  }
+  cache.set(s, result);
+  return result;
 }
 
 function compareNumbers(op: string, a: number, b: number): boolean {
@@ -1712,7 +1738,7 @@ function ifsRect(node: FormulaNode, ctx: EvalCtx): CellRect {
 
 /**
  * COUNTIFS, SUMIFS, AVERAGEIFS, MAXIFS and MINIFS (Microsoft function pages;
- * ECMA-376 §18.17.7.21/56/309 for the first three). Ranges are paired cell by
+ * ECMA-376 §18.17.7.56/308/21 for the first three). Ranges are paired cell by
  * cell, and a target cell counts only if every criterion matches.
  * - Every range must have the shape of the first criteria range. MAXIFS and
  *   MINIFS document #VALUE! otherwise. For the others Microsoft requires the

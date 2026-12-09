@@ -375,11 +375,31 @@ describe('render-wide work budget', () => {
 
   it('charges the steps of a long near-matching head and a long suffix', () => {
     const near = 'ab'.repeat(2000);
-    for (const formula of [`ISERROR(SEARCH("${'ab'.repeat(20)}c*",A1))`, `ISERROR(SEARCH("a*${'b'.repeat(20)}c",A1))`]) {
+    const spent = (formula: string, text = near) => {
       const budget = createFormulaWorkBudget(1 << 20);
-      evaluateFormula(formula, { ...ctx([t(1, 1, near)]), budget });
-      expect((1 << 20) - budget.remaining).toBeGreaterThan(near.length);
-    }
+      evaluateFormula(formula, { ...ctx([t(1, 1, text)]), budget });
+      return (1 << 20) - budget.remaining;
+    };
+    // The same formula shape with a head or suffix that fails at once
+    // isolates the step debit of the scan and of the matcher (both below
+    // their local step limit).
+    const head = `${'ab'.repeat(5)}c*`;
+    expect(spent(`ISERROR(SEARCH("${head}",A1))`) - spent(`ISERROR(SEARCH("${'zb'.repeat(5)}c*",A1))`)).toBeGreaterThan(4 * near.length);
+    const bs = 'b'.repeat(4000);
+    const suffix = `b*${'b'.repeat(5)}c`;
+    expect(spent(`ISERROR(SEARCH("${suffix}",A1))`, bs) - spent(`ISERROR(SEARCH("b*z${'b'.repeat(4)}c",A1))`, bs)).toBeGreaterThan(4 * bs.length);
+  });
+
+  it('classifies a cached cell text once per sheet for numeric criteria', () => {
+    const cells = Array.from({ length: 4096 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i.toString(36).padStart(3, '0').slice(-1) + 'y'));
+    const c = ctx(cells);
+    const start = performance.now();
+    for (let i = 0; i < 300; i++) expect(evaluateFormula('COUNTIF($A$1:$A$4096,1)=0', c)).toEqual(value(true));
+    expect(performance.now() - start).toBeLessThan(1500);
+    const numeric = ctx([t(1, 1, '1'.repeat(511) + '2')]);
+    for (let i = 0; i < 2; i++) expect(evaluateFormula('COUNTIF(A1,1)', numeric)).toEqual(unsupported);
+    const longNumeric = ctx([t(1, 1, '1'.repeat(1000))]);
+    for (let i = 0; i < 2; i++) expect(evaluateFormula('COUNTIF(A1,1)', longNumeric)).toEqual(unsupported);
   });
 
   it('charges and limits CONCAT output', () => {
