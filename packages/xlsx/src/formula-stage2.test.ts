@@ -143,6 +143,10 @@ describe('criteria', () => {
     expect(evalIn([t(1, 1, 'a'.repeat(256))])('COUNTIF(A1,"a*")')).toEqual(value(1));
   });
 
+  it('leaves a matched text AVERAGEIF target unsupported', () => {
+    expect(evalIn([t(1, 1, 'apples')])('AVERAGEIF(A1,"a*")')).toEqual(unsupported);
+  });
+
   it('reads an empty AVERAGEIF criterion as 0 and ignores logical and empty cells', () => {
     const ev2 = evalIn([n(1, 1, 0), n(2, 1, 5), n(1, 2, 4), n(2, 2, 6)]);
     expect(ev2('AVERAGEIF(A1:A2,C1,B1:B2)')).toEqual(value(4));
@@ -238,6 +242,10 @@ describe('IFS', () => {
     expect(code('IFS(A3,1,TRUE,2)')).toEqual({ kind: 'error', code: '#VALUE!' });
   });
 
+  it('keeps the error of a selected range', () => {
+    expect(evalIn([n(1, 1, 1), e(2, 1, '#N/A')])('ISNUMBER(IFS(TRUE,A1:A2))')).toEqual(value(false));
+  });
+
   it.each([
     'IFS(1,1)', 'IFS(B1,1,TRUE,2)', 'IFS("TRUE",1)', 'IFS(A1:A2,1)',
     'IFS(TRUE,1,A2,2)', 'IFS(FALSE,1/0,TRUE,2)',
@@ -256,6 +264,10 @@ describe('AND and OR', () => {
     ['AND(A1:A4)', true], ['AND(A1,A2,A3)', true], ['OR(A2:A3,A5)', false], ['OR(A1:A5)', true],
   ] as const)('%s', (formula, expected) => {
     expect(ev(formula)).toEqual(value(expected));
+  });
+
+  it('evaluates every AND/OR argument before an error decides', () => {
+    expect(evaluateFormula('ISERROR(AND(#N/A,COUNT(A1:A5000)))', ctx())).toEqual(unsupported);
   });
 
   it('propagates IFS condition errors through ROWS', () => {
@@ -303,6 +315,18 @@ describe('render-wide work budget', () => {
     const long = 'x'.repeat(4000);
     const c = { ...ctx(Array.from({ length: 100 }, (_, i) => t(i + 1, 1, long))), budget: createFormulaWorkBudget(100_000) };
     expect(evaluateFormula('COUNTIF($A$1:$A$100,">1")', c)).toEqual(unsupported);
+  });
+
+  it('charges and limits CONCAT output', () => {
+    const big = 'x'.repeat(16_384);
+    const cells = [t(1, 1, big), t(2, 1, big)];
+    expect(evaluateFormula.withErrorCode('_xlfn.CONCAT(A1:A2)', ctx(cells))).toEqual({ kind: 'error', code: '#VALUE!' });
+    const budget = createFormulaWorkBudget(20_000);
+    expect(evaluateFormula('LEN(CONCATENATE(A1,A2))', { ...ctx(cells), budget })).toEqual(unsupported);
+  });
+
+  it('collapses consecutive stars', () => {
+    expect(evaluateFormula('SEARCH("a***b","xaYYb")', ctx())).toEqual(value(2));
   });
 
   it('parses nothing once the budget is spent', () => {

@@ -205,6 +205,12 @@ function toBool(v: EvalValue): boolean {
   return false;
 }
 
+/** Whether text spells TRUE or FALSE in any case (length-checked first, so
+ *  long text is not folded). */
+function isLogicalSpelling(s: string): boolean {
+  return (s.length === 4 || s.length === 5) && (asciiFold(s) === 'true' || asciiFold(s) === 'false');
+}
+
 function textLogical(s: string): boolean {
   if (s.length === 4 && asciiFold(s) === 'true') return true;
   if (s.length === 5 && asciiFold(s) === 'false') return false;
@@ -1151,7 +1157,15 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
       return search(needle, text, start, ctx);
     }
     case 'CONCATENATE':
-    case 'CONCAT':     return args.flatMap(flatten).map(v => toStr(v)).join('');
+    case 'CONCAT': {
+      const parts = args.flatMap(flatten).map(v => toStr(v));
+      let length = 0;
+      for (const part of parts) length += part.length;
+      spend(ctx, length);
+      // Microsoft CONCAT: a result over 32,767 characters is #VALUE!.
+      if (name === 'CONCAT' && length > 32_767) return formulaError('#VALUE!');
+      return parts.join('');
+    }
     case 'T':          { const s = operand(args[0]); return typeof s === 'string' ? s : ''; }
     case 'N':          { const s = operand(args[0]); return typeof s === 'number' ? s : typeof s === 'boolean' ? (s ? 1 : 0) : 0; }
     case 'VALUE':      return toNum(args[0]);
@@ -1193,8 +1207,7 @@ function ifsCondition(v: EvalValue): boolean | FormulaErrorValue {
   if (Array.isArray(v)) throw new FormulaFailure('unsupported');
   if (v instanceof FormulaErrorValue || typeof v === 'boolean') return v;
   if (typeof v === 'string') {
-    const folded = asciiFold(v);
-    if (folded === 'true' || folded === 'false') throw new FormulaFailure('unsupported');
+    if (isLogicalSpelling(v)) throw new FormulaFailure('unsupported');
     return formulaError('#VALUE!');
   }
   throw new FormulaFailure('unsupported');
@@ -1225,6 +1238,13 @@ function ifs(argNodes: FormulaNode[], ctx: EvalCtx): EvalValue {
     const deciding = i === used || (i < used && i % 2 === 0);
     if (!deciding && containsError(values[i]!)) throw new FormulaFailure('unsupported');
   }
+  // A selected range keeps its first error, as the previous evaluator's
+  // error propagation did, rather than an array whose first cell a caller
+  // would read.
+  if (Array.isArray(result)) {
+    const error = result.find(v => v instanceof FormulaErrorValue);
+    if (error) return error;
+  }
   return result;
 }
 
@@ -1234,9 +1254,12 @@ function ifs(argNodes: FormulaNode[], ctx: EvalCtx): EvalValue {
  * text argument is not specified (see textLogical) and is unsupported. */
 function logicalArguments(argNodes: FormulaNode[], ctx: EvalCtx): boolean[] {
   const out: boolean[] = [];
-  for (const node of argNodes) {
-    const value = evaluate(node, ctx);
-    const reference = Array.isArray(value) || referenceRect(node, ctx) !== null;
+  // §18.17.7.9: every argument is evaluated before any value is inspected,
+  // so an unsupported argument is not hidden behind an earlier error.
+  const values = argNodes.map(node => evaluate(node, ctx));
+  for (let i = 0; i < argNodes.length; i++) {
+    const value = values[i]!;
+    const reference = Array.isArray(value) || referenceRect(argNodes[i]!, ctx) !== null;
     for (const v of flatten(value)) {
       if (v instanceof FormulaErrorValue) throw new FormulaFailure('error', v.code);
       if (typeof v === 'boolean') out.push(v);
@@ -1362,6 +1385,8 @@ function compilePattern(operand: string): WildcardPattern | string {
       const next = folded[i + 1];
       if (next !== '*' && next !== '?' && next !== '~') throw new FormulaFailure('unsupported');
       units += next; kinds.push(0); i++;
+    } else if (c === '*' && kinds[kinds.length - 1] === 2) {
+      // Consecutive stars match what one star does.
     } else if (c === '*' || c === '?') {
       units += ' '; kinds.push(c === '*' ? 2 : 1); wild = true;
       if (c === '?') single = true;
@@ -1434,7 +1459,7 @@ function numberCriterion(op: string, n: number, ctx: EvalCtx): Criterion {
 function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Criterion {
   const pattern = compilePattern(operand);
   const equal = op !== '<>';
-  const logicalSpelling = asciiFold(operand) === 'true' || asciiFold(operand) === 'false';
+  const logicalSpelling = isLogicalSpelling(operand);
   return (v) => {
     if (typeof v === 'string') return textOperandMatch(pattern, v, ctx) === equal;
     if (typeof v === 'boolean') {
@@ -1498,7 +1523,7 @@ function compileCriterion(criteria: EvalValue, emptyAsZero: boolean, ctx: EvalCt
   if (typeof raw === 'boolean') {
     return (v) => {
       if (typeof v === 'boolean') return v === raw;
-      if (typeof v === 'string' && (asciiFold(v) === 'true' || asciiFold(v) === 'false')) {
+      if (typeof v === 'string' && isLogicalSpelling(v)) {
         throw new FormulaFailure('unsupported');
       }
       return false;
@@ -1571,7 +1596,9 @@ function sumIf(source: EvalScalar[], criteria: EvalValue, sumRange: EvalScalar[]
 // computed expressions retain prior index pairing (see `resizedTargetValues`).
 // Unresolved, kept as before without Excel evidence: an index past a shorter
 // computed target is counted instead of treated as a blank. A matched text,
-// boolean or error target adds nothing to the SUMIF-style numerator but counts.
+// logical or error target used to add nothing to the numerator but count in
+// the denominator; Microsoft documents #DIV/0! for text-only cells and
+// ignored logicals, which contradicts that, so such a target is unsupported.
 function averageIf(source: EvalScalar[], criteria: EvalValue, averageRange: EvalScalar[] | null, ctx: EvalCtx): EvalScalar {
   const pred = averageIfCriterion(compileCriterion(criteria, true, ctx));
   const target = averageRange ?? source;
@@ -1582,6 +1609,7 @@ function averageIf(source: EvalScalar[], criteria: EvalValue, averageRange: Eval
       const t = target[i];
       if (t === null) continue;
       if (typeof t === 'number') sum += t;
+      else if (t !== undefined) throw new FormulaFailure('unsupported');
       count++;
     }
   }
