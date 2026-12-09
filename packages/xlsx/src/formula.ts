@@ -47,10 +47,16 @@ interface EvalCtx {
  * evaluation in progress and every later one in the pass is `unsupported`,
  * so those rules neither format nor stop lower rules. The renderer resets the
  * budget at the start of each pass (`beginCfPass`), so a given viewport
- * always renders the same way. About 2^23 units take on the order of 100 ms.
+ * always renders the same way. 2^26 units take on the order of a second:
+ * far beyond an ordinary viewport (2,000 cells each counting a 4,096-cell
+ * range spend 2^23), so the budget only stops pathological input. Whole-sheet
+ * sweeps (row auto-fit, Find) start a pass per cell instead; the work the
+ * evaluator adds beyond the previous one (wildcards, folding) is bounded
+ * linearly per evaluation (see wildcardStepLimit), so a sweep costs the same
+ * order as before.
  */
 export interface FormulaWorkBudget { remaining: number }
-export const FORMULA_PASS_WORK_UNITS = 1 << 23;
+export const FORMULA_PASS_WORK_UNITS = 1 << 26;
 
 export function createFormulaWorkBudget(units = FORMULA_PASS_WORK_UNITS): FormulaWorkBudget {
   return { remaining: units };
@@ -596,6 +602,11 @@ function applyBinary(op: string, a: EvalValue, b: EvalValue, ctx: EvalCtx): Eval
  * Error operands have already propagated (see `operand`). */
 function applyCmp(op: string, a: PlainScalar, b: PlainScalar, ctx: EvalCtx): boolean {
   if (a === null && b === null) return op === '=' || op === '<=' || op === '>=';
+  // A blank equals empty text, but how it orders against text is not
+  // established (the previous evaluator read it as 0 against digit text).
+  if ((a === null && typeof b === 'string') || (b === null && typeof a === 'string')) {
+    if (op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
+  }
   if (a === null) a = typeof b === 'number' ? 0 : typeof b === 'string' ? '' : false;
   if (b === null) b = typeof a === 'number' ? 0 : typeof a === 'string' ? '' : false;
   let order: number;
@@ -1288,17 +1299,31 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
     const idx = hay.indexOf(pattern, from);
     return idx < 0 ? formulaError('#VALUE!') : idx + 1;
   }
-  // Whether a fractional start past the end is #VALUE! or truncates into
-  // range is not established for wildcard matching.
-  if (from > hay.length) throw new FormulaFailure('unsupported');
+  // Whether a fractional start at or past the end is #VALUE! or truncates
+  // into range is not established for wildcard matching.
+  if (!Number.isInteger(start) && from >= hay.length) throw new FormulaFailure('unsupported');
   checkSingleWildcard(pattern, hay);
-  // A leading `*` can absorb any prefix, so only the first start can match
-  // first.
-  const last = pattern.kinds[0] === 2 ? from : hay.length;
-  for (let p = from; p <= last; p++) {
-    if (wildcardMatch(pattern, hay, p, true, ctx)) return p + 1;
+  // The match starts where the text before the first `*` (with `?` as any
+  // character) first occurs: a later occurrence leaves every later part of
+  // the pattern fewer characters, so if the first one cannot complete the
+  // match, none can. One scan and one match bound the work linearly.
+  const { units, kinds } = pattern;
+  let head = 0;
+  while (head < kinds.length && kinds[head] !== 2) head++;
+  let steps = wildcardStepLimit(hay.length - from, kinds.length);
+  let at = -1;
+  for (let p = from; p + head <= hay.length; p++) {
+    let q = 0;
+    while (q < head && (kinds[q] === 1 || units[q] === hay[p + q])) {
+      if (--steps < 0) throw new FormulaFailure('unsupported');
+      q++;
+    }
+    if (--steps < 0) throw new FormulaFailure('unsupported');
+    if (q === head) { at = p; break; }
   }
-  return formulaError('#VALUE!');
+  spend(ctx, hay.length - from + 1);
+  if (at < 0 || !wildcardMatch(pattern, hay, at, true, ctx)) return formulaError('#VALUE!');
+  return at + 1;
 }
 
 /** §18.17.7.278 ROUND. Normative: digits 0–4 round down and 5–9 round up by
@@ -1424,22 +1449,35 @@ function checkSingleWildcard(pattern: WildcardPattern, text: string): void {
 function wildcardMatch(pattern: WildcardPattern, text: string, from: number, prefix: boolean, ctx: EvalCtx): boolean {
   const { units, kinds } = pattern;
   const n = kinds.length;
+  let steps = wildcardStepLimit(text.length - from, n);
   let p = 0;
   let t = from;
   let star = -1;
   let mark = 0;
   while (true) {
-    if (prefix && p === n) return true;
+    if (prefix && p === n) break;
     if (t === text.length) break;
-    spend(ctx, 1);
+    if (--steps < 0) throw new FormulaFailure('unsupported');
     const k = p < n ? kinds[p] : -1;
     if (k === 1 || (k === 0 && units[p] === text[t])) { p++; t++; }
     else if (k === 2) { star = p++; mark = t; }
     else if (star >= 0) { p = star + 1; t = ++mark; }
-    else return false;
+    else { p = -1; break; }
   }
+  spend(ctx, t - from + 1);
+  if (p < 0) return false;
+  if (prefix && p === n) return true;
   while (p < n && kinds[p] === 2) p++;
   return p === n;
+}
+
+/** Library resource policy (#1547): one wildcard match may take a small
+ * multiple of its text and pattern length. Main compared criteria and SEARCH
+ * needles literally, in linear time; a pattern whose backtracking needs more
+ * (`a*a*a*…b` over long text) is unsupported rather than quadratic, so every
+ * evaluation, including whole-sheet sweeps, costs the same order as before. */
+function wildcardStepLimit(textLength: number, patternLength: number): number {
+  return 16 * (textLength + patternLength) + 256;
 }
 
 /** Equality of a text cell with a text operand (`=`, `<>` or no operator). */

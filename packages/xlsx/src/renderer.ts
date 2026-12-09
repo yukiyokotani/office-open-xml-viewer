@@ -3732,7 +3732,6 @@ export function applyAutoRowHeights(
   );
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
-  beginCfPass(cfContext);
   const derived = new Map<number, number>();
   let changed = false;
   ctx.save();
@@ -3770,6 +3769,9 @@ export function applyAutoRowHeights(
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
+        // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
+        // height uses the same CF result a viewport paint of the cell does.
+        beginCfPass(cfContext);
         const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);

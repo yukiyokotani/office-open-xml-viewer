@@ -31,7 +31,7 @@ describe('comparison operators', () => {
 
   it.each([
     ['A1=A2', false], ['A1<>A2', true], ['A3=1', false], ['A3<>1', true], ['"TRUE"=A3', false],
-    ['A4=0', true], ['A4=""', true], ['A4=FALSE', true], ['A4=A4', true], ['A4<1', true], ['A4<"a"', true],
+    ['A4=0', true], ['A4=""', true], ['A4=FALSE', true], ['A4=A4', true], ['A4<1', true],
     ['"abc"="ABC"', true], ['"abc"<>"ABC"', false], ['A6="école"', true],
     ['"a"<"B"', true], ['"Zeta"<"alpha"', false], ['"10"<"9"', true], ['"9"<"A"', true],
     ['TRUE>FALSE', true], ['1<2', true],
@@ -40,8 +40,9 @@ describe('comparison operators', () => {
   });
 
   it.each([
-    // The order across types is implementation-defined (OpenFormula §6.4.9).
-    'A1<A2', 'A3>1', '"a">1',
+    // The order across types is implementation-defined (OpenFormula §6.4.9),
+    // and how a blank orders against text is not established.
+    'A1<A2', 'A3>1', '"a">1', 'A4<"0"',
     // Undocumented case mappings and orders with punctuation or spaces.
     'A5="STRASSE"', '"ς"="Σ"', 'A7<"ab"', '"a-b">"a"', '"é"<"f"',
   ])('%s is unsupported', (formula) => {
@@ -298,6 +299,23 @@ describe('SEARCH wildcards', () => {
 
   it('does not match past the end of the text', () => {
     expect(evaluateFormula('SEARCH("*?","a",3.1)', ctx())).toEqual(unsupported);
+    expect(evaluateFormula('SEARCH("*","a",2.1)', ctx())).toEqual(unsupported);
+  });
+
+  it('starts at the first occurrence of the text before the first star', () => {
+    expect(evaluateFormula('SEARCH("ab*c","aab abc")', ctx())).toEqual(value(2));
+    expect(evaluateFormula('SEARCH("a?c*z","abd abc xz")', ctx())).toEqual(value(5));
+    expect(evaluateFormula.withErrorCode('SEARCH("ab*z","ab ab ab")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+  });
+
+  it('bounds one wildcard evaluation linearly, whatever the pass budget', () => {
+    const c = ctx([t(1, 1, 'a'.repeat(4000))]);
+    const start = performance.now();
+    for (let i = 0; i < 100; i++) {
+      expect(evaluateFormula.withErrorCode(`SEARCH("${'a*'.repeat(30)}b",A1)`, c)).toEqual({ kind: 'error', code: '#VALUE!' });
+      expect(evaluateFormula(`COUNTIF(A1,"${'*a'.repeat(30)}b")`, c)).toEqual(value(0));
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it.each(['SEARCH("~a","abc")', 'SEARCH("i","İ")', 'SEARCH("?","😀")'])('%s is unsupported', (formula) => {
@@ -356,10 +374,11 @@ describe('render-wide work budget', () => {
     expect(evaluateFormula('UNKNOWN(', { ...ctx(), budget })).toEqual(unsupported);
   });
 
-  it('bounds wildcard backtracking', () => {
+  it('charges wildcard matching to the shared budget', () => {
     const long = 'a'.repeat(4000);
-    const c = { ...ctx([t(1, 1, long)]), budget: createFormulaWorkBudget(100_000) };
-    expect(evaluateFormula(`SEARCH("${'a*'.repeat(30)}b",A1)`, c)).toEqual(unsupported);
+    const c = { ...ctx([t(1, 1, long)]), budget: createFormulaWorkBudget(20_000) };
+    for (let i = 0; i < 3; i++) evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c);
+    expect(evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c)).toEqual(unsupported);
   });
 
   it('gives each render pass a fresh budget', () => {
@@ -377,10 +396,12 @@ describe('render-wide work budget', () => {
     const paint = (row: number) => evaluateCf(undefined, row, 2, cf, [dxf]).fill?.fgColor;
     beginCfPass(cf);
     expect(paint(1)).toBe('#FF0000');
-    let row = 1;
-    while (paint(++row) === '#FF0000' && row < 4000);
-    expect(row).toBeLessThan(4000);
+    // A pass that has spent its budget leaves the rule unapplied...
+    cf.formulaBudget.remaining = 5_000;
+    expect(paint(2)).toBe('#FF0000');
+    expect(paint(3)).toBeUndefined();
+    // ...and the next pass evaluates it again.
     beginCfPass(cf);
-    expect(paint(row)).toBe('#FF0000');
+    expect(paint(3)).toBe('#FF0000');
   });
 });
