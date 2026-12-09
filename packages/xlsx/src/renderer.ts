@@ -46,7 +46,7 @@ import {
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
 import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import { drawStackedVerticalChar } from './vertical-text.js';
@@ -3769,6 +3769,9 @@ export function applyAutoRowHeights(
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
+        // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
+        // height uses the same CF result a viewport paint of the cell does.
+        beginCfPass(cfContext);
         const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
@@ -4265,6 +4268,7 @@ export function renderViewport(
     hyperlinkMap, commentCells, structuredStyleMap, sparklineMap,
     nonEmptyColsByRow,
   } = getSheetRenderCache(worksheet, styles);
+  beginCfPass(cfContext);
 
   // Merge anchor sizes are cellScale-scaled, so they stay per-frame.
   const mergeAnchorMap = new Map<string, { totalW: number; totalH: number; right: number; bottom: number }>();

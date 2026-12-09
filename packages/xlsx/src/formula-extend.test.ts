@@ -22,6 +22,8 @@ const ctx = {
 afterEach(() => vi.useRealTimers());
 
 // Golden results captured from origin/main (2ce6efeb5) with the context above.
+// Entries whose main result was a heuristic that #1547 stage 2 replaced are
+// in `replacedHeuristics` below, with the specified result.
 const error = Symbol('Excel error');
 const baseline = [
   ['AND(TRUE,A1)', true],
@@ -30,7 +32,6 @@ const baseline = [
   ['IF(TRUE,7,1/0)', 7],
   ['IF(FALSE,7)', false],
   ['IFERROR(A6,3)', 3],
-  ['IFS(TRUE,1,FALSE,1/0)', error],
   ['TRUE()', true],
   ['FALSE()', false],
   ['ISBLANK(B1)', true],
@@ -64,16 +65,10 @@ const baseline = [
   ['COUNT(A1:A6)', 2],
   ['COUNTA(A1:A7)', 6],
   ['COUNTBLANK(A1:A7)', 2],
-  ['COUNTIF(A1:A7,"a*")', 1],
-  ['COUNTIF(A1:A7,"a~*")', 0],
-  ['COUNTIF(A1:A7,"a?p*")', 0],
   ['COUNTIF(A1:A7,"APPLE")', 1],
   ['COUNTIF(A1:A7,"<>apple")', 6],
-  ['COUNTIF(A1:A7,">0")', 3],
   ['COUNTIF(A1:A7,"#N/A")', 1],
   ['SUMIF(A1:A5,">0")', 2],
-  ['SUMIF(A3:A4,"a*",A1)', -3],
-  ['AVERAGEIF(A3:A4,"a*",A1)', -3],
   ['AVERAGEIF(A1:A2,">9")', error],
   ['LEN(" a ")', 3],
   ['LEFT("abc")', "a"],
@@ -86,7 +81,6 @@ const baseline = [
   ['FIND("b","abc")', 2],
   ['SEARCH("B","abc")', 2],
   ['FIND("B","abc")', error],
-  ['SEARCH("a*","abc")', error],
   ['CONCATENATE(TRUE,B1,"x")', "TRUEx"],
   ['CONCAT(A1:A5)', "2-3Applea*"],
   ['T(A3)', "Apple"],
@@ -97,7 +91,6 @@ const baseline = [
   ['ROW($A$4)', 4],
   ['COLUMN(B1)', 2],
   ['DAY(TODAY())>=14', true],
-  ['NOW()', 45427.5],
   ['DATE(2024,2,29)', 45351],
   ['YEAR(60)', 1900],
   ['MONTH(60)', 2],
@@ -129,13 +122,8 @@ const baseline = [
   ['"-.5"*4', -2],
   ['2&TRUE', "2TRUE"],
   ['B1&"x"', "x"],
-  ['A1="2x"', true],
-  ['"Apple"="apple"', false],
-  ['"10"<"2"', false],
   ['B1=0', true],
   ['A1<>A2', true],
-  ['TRUE>=1', true],
-  ['A3<=A4', true],
   ['A2>A1', false],
   ['.5+1e-2', 0.51],
   ['ISERROR(SUM(A1:A6))', true],
@@ -167,9 +155,6 @@ const baseline = [
   ['AVERAGE(TRUE,"3")', error],
   ['MIN(B1)', 0],
   ['MAX(A2,B1)', -3],
-  ['COUNTIF(A1:A7,"")', 2],
-  ['COUNTIF(A1:A7,"=")', 2],
-  ['COUNTIF(A1:A7,"<>")', 5],
   ['SUMIF(A1:A2,2,A1:B1)', 2],
   ['SUMIF(IF(TRUE,A1:A2,B1:B2),2,A1)', 2],
   ['AVERAGEIF(A1:A2,2,B1)', error],
@@ -192,6 +177,49 @@ const baseline = [
   ['DAY(61)', 1],
   ['WEEKDAY(45292,3)', 0],
 ] as const;
+
+// Stage 2 of #1547: main's result, then the specified one (or `unsupported`
+// where Excel's result is not documented).
+const unsupported = Symbol('unsupported');
+const replacedHeuristics = [
+  // IFS: an error in an argument the result does not depend on is unsettled
+  // (eager propagation was a guess).
+  ['IFS(TRUE,1,FALSE,1/0)', unsupported],
+  // Criteria wildcards * ? ~ (ECMA-376 §18.17.7.55; Microsoft COUNTIF).
+  ['COUNTIF(A1:A7,"a*")', 2],
+  ['COUNTIF(A1:A7,"a~*")', 1],
+  ['COUNTIF(A1:A7,"a?p*")', 1],
+  // A numeric criterion ignores text cells (Microsoft COUNTIF).
+  ['COUNTIF(A1:A7,">0")', 1],
+  ['SUMIF(A3:A4,"a*",A1)', -1],
+  ['AVERAGEIF(A3:A4,"a*",A1)', -0.5],
+  // SEARCH wildcards (§18.17.7.285).
+  ['SEARCH("a*","abc")', 1],
+  // Values of different types are never equal; text compares without case;
+  // the order across types is implementation-defined (OpenFormula §6.4.7-9).
+  ['A1="2x"', false],
+  ['"Apple"="apple"', true],
+  ['"10"<"2"', true],
+  ['TRUE>=1', unsupported],
+  // Ordering of punctuation against letters is not code-unit order.
+  ['A3<=A4', unsupported],
+  // A cell holding empty text against an empty criterion is unsettled.
+  ['COUNTIF(A1:A7,"")', unsupported],
+  ['COUNTIF(A1:A7,"=")', unsupported],
+  ['COUNTIF(A1:A7,"<>")', unsupported],
+] as const;
+
+it.each(replacedHeuristics)('replaces the heuristic result of %s', (formula, expected) => {
+  expect(evaluateFormula(formula, ctx)).toEqual(expected === unsupported
+    ? { kind: 'unsupported' }
+    : { kind: 'value', value: expected });
+});
+
+it('reads NOW() as the local wall-clock time', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2024, 4, 15, 12));
+  expect(evaluateFormula('NOW()', ctx)).toEqual({ kind: 'value', value: 45427.5 });
+});
 
 it.each(baseline)('preserves the 1900-system result of %s', (formula, expected) => {
   vi.useFakeTimers();
@@ -276,7 +304,6 @@ it('preserves the local calendar day and the clock fraction across epochs', () =
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2024, 4, 15, 12));
   expect(evaluateFormula('TODAY()', { ...ctx, date1904: true })).toEqual({ kind: 'value', value: 43965 });
-  vi.setSystemTime(new Date('2024-05-15T12:00:00Z'));
   expect(evaluateFormula('NOW()', { ...ctx, date1904: true })).toEqual({ kind: 'value', value: 43965.5 });
 });
 

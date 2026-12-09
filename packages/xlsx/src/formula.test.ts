@@ -452,7 +452,9 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('IF(B1=0,TRUE,A1/B1>1)', c)).toBe(true);
     expect(ev('IF(A1>0,TRUE,#N/A)', c)).toBe(true);
     expect(ev('IF(A2,TRUE,TRUE)', c)).toBe(false);
-    expect(evaluateFormula('IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'error' });
+    // Whether IFS evaluates the arguments after the selected pair is not
+    // documented, so an error there leaves the result unsupported.
+    expect(evaluateFormula('IFS(A1>0,TRUE,TRUE,#N/A)', c)).toEqual({ kind: 'unsupported' });
     expect(ev('ISNA(IFS(A1<0,TRUE))', c)).toBe(true);
     expect(ev('IFERROR(A1/B1,-1)=-1', c)).toBe(true);
     expect(ev('IFERROR(B1,"x")="x"', c)).toBe(false); // blank is not an error
@@ -516,8 +518,7 @@ describe('scalar coercion and comparison types', () => {
   });
 
   it('keeps the arithmetic #VALUE! rule out of comparison operands', () => {
-    // Comparison coercion is unchanged by the strict arithmetic conversion; a
-    // digit-led text cell must still equal the identical text.
+    // Text compares as text: a digit-led text cell equals the identical text.
     const c = ctx({ cells: [textCell(1, 1, '2024 Q1')] });
     expect(evaluateFormula('A1="2024 Q1"', c)).toEqual({ kind: 'value', value: true });
   });

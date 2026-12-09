@@ -2,7 +2,10 @@ import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule,
 import { formatSectionLocales } from '@silurus/ooxml-core';
 import { dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral, decodeCfOperandResult, type CfOperandValue } from './cf-operand.js';
-import { evaluateFormula, formulaEvaluationToBool } from './formula.js';
+import {
+  createFormulaWorkBudget, evaluateFormula, FORMULA_PASS_WORK_UNITS, formulaEvaluationToBool,
+  type FormulaWorkBudget,
+} from './formula.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 
@@ -41,6 +44,16 @@ export interface CfContext {
   worksheet: Worksheet;
   cellIndex: ReadonlyMap<string, Cell>;
   definedNames: Map<string, DefinedName>;
+  /** CF formula work of the current render pass (#1547); see beginCfPass. */
+  formulaBudget: FormulaWorkBudget;
+}
+
+/** Starts a render pass: every pass that evaluates CF for a set of cells (a
+ * viewport paint, a row-height or number-format sweep) gets the full formula
+ * work budget, so the same cells in the same order always render alike, and
+ * an adversarial workbook costs at most one budget per pass. */
+export function beginCfPass(cfCtx: CfContext): void {
+  cfCtx.formulaBudget.remaining = FORMULA_PASS_WORK_UNITS;
 }
 
 export interface CfResult {
@@ -258,7 +271,7 @@ export function compileCf(
     const pb = (b.rule as { priority: number }).priority ?? 0;
     return pa - pb;
   });
-  return { compiled, worksheet, cellIndex, definedNames };
+  return { compiled, worksheet, cellIndex, definedNames, formulaBudget: createFormulaWorkBudget() };
 }
 
 function createCellIndex(worksheet: Worksheet): Map<string, Cell> {
@@ -505,6 +518,7 @@ export function evaluateCf(
         date1904: cfCtx.worksheet.date1904,
         definedNames: cfCtx.definedNames,
         depth: 0,
+        budget: cfCtx.formulaBudget,
       });
       matched = formulaEvaluationToBool(evaluation);
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
