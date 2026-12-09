@@ -48,6 +48,12 @@ describe('comparison operators', () => {
     expect(ev(formula)).toEqual(unsupported);
   });
 
+  it('keeps an unordered intermediate unequal to everything', () => {
+    expect(evaluateFormula('ROUNDDOWN(1,400)=0', ctx())).toEqual(value(false));
+    expect(evaluateFormula('ROUNDUP(1,400)>=1', ctx())).toEqual(value(false));
+    expect(evaluateFormula('ROUNDUP(1,400)<>1', ctx())).toEqual(value(true));
+  });
+
   it('propagates an error operand', () => {
     expect(codeIn([e(1, 1, '#N/A')])('A1=1')).toEqual({ kind: 'error', code: '#N/A' });
   });
@@ -130,6 +136,11 @@ describe('criteria', () => {
     'COUNTIF(A1:A4,"ß")',
   ])('%s is unsupported', (formula) => {
     expect(ev(formula)).toEqual(unsupported);
+  });
+
+  it('limits the criterion, not the cell values, to 255 characters', () => {
+    expect(evalIn([t(1, 1, 'a'.repeat(256))])('COUNTIF(A1,"<>x")')).toEqual(value(1));
+    expect(evalIn([t(1, 1, 'a'.repeat(256))])('COUNTIF(A1,"a*")')).toEqual(value(1));
   });
 
   it('reads an empty AVERAGEIF criterion as 0 and ignores logical and empty cells', () => {
@@ -247,6 +258,10 @@ describe('AND and OR', () => {
     expect(ev(formula)).toEqual(value(expected));
   });
 
+  it('propagates IFS condition errors through ROWS', () => {
+    expect(evaluateFormula.withErrorCode('ROWS(IFS("pending",A1:A2,TRUE,A1))', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
+  });
+
   it('is #VALUE! without a logical value and unsupported for direct text', () => {
     expect(code('AND(A2:A3)')).toEqual({ kind: 'error', code: '#VALUE!' });
     expect(code('OR(A2)')).toEqual({ kind: 'error', code: '#VALUE!' });
@@ -282,6 +297,17 @@ describe('render-wide work budget', () => {
     expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
     expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(unsupported);
     expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
+  });
+
+  it('charges numeric criteria for scanning text cells', () => {
+    const long = 'x'.repeat(4000);
+    const c = { ...ctx(Array.from({ length: 100 }, (_, i) => t(i + 1, 1, long))), budget: createFormulaWorkBudget(100_000) };
+    expect(evaluateFormula('COUNTIF($A$1:$A$100,">1")', c)).toEqual(unsupported);
+  });
+
+  it('parses nothing once the budget is spent', () => {
+    const budget = createFormulaWorkBudget(0);
+    expect(evaluateFormula('UNKNOWN(', { ...ctx(), budget })).toEqual(unsupported);
   });
 
   it('bounds wildcard backtracking', () => {

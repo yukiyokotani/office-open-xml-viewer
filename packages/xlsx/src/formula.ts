@@ -483,6 +483,8 @@ function lookupDefinedName(names: ReadonlyMap<string, DefinedName>, spelling: st
 }
 
 function evalFormula(formula: string, ctx: EvalCtx): EvalValue {
+  // Parsing costs the source length; an exhausted pass parses nothing.
+  spend(ctx, formula.length + 1);
   return evaluate(parseFormula(formula, ctx.definedNames, ctx.depth,
     { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }), ctx);
 }
@@ -604,6 +606,8 @@ function applyCmp(op: string, a: PlainScalar, b: PlainScalar, ctx: EvalCtx): boo
   } else {
     const x = Number(a);
     const y = Number(b);
+    // An unordered (NaN) intermediate equals nothing, as before.
+    if (Number.isNaN(x) || Number.isNaN(y)) return op === '<>';
     order = x < y ? -1 : x > y ? 1 : 0;
   }
   switch (op) {
@@ -920,7 +924,9 @@ function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorVa
         if (containsRange(args[i])) throw new FormulaFailure('unsupported');
         const test = singleCellValue(evaluate(args[i], ctx));
         if (test instanceof FormulaErrorValue) return test;
-        if (isIf ? toBool(test) : ifsCondition(test) === true) return referenceShape(args[i + 1], ctx);
+        const condition = isIf ? toBool(test) : ifsCondition(test);
+        if (condition instanceof FormulaErrorValue) return condition;
+        if (condition) return referenceShape(args[i + 1], ctx);
       }
       if (!isIf) return formulaError('#N/A');
       return args[2] ? referenceShape(args[2], ctx) : null;
@@ -1254,6 +1260,7 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
     const idx = hay.indexOf(pattern, from);
     return idx < 0 ? formulaError('#VALUE!') : idx + 1;
   }
+  checkSingleWildcard(pattern, hay);
   // A leading `*` can absorb any prefix, so only the first start can match
   // first.
   const last = pattern.kinds[0] === 2 ? from : hay.length;
@@ -1304,7 +1311,7 @@ function roundHalfAwayFromZero(x: number, digits: number): number {
 // (any sequence); `~` before `?`, `*` or `~` makes it literal. Microsoft
 // COUNTIF: "Excel ignores blank and text values" for a numeric criterion, and
 // the function "returns incorrect results ... to match strings longer than 255
-// characters", so such text is unsupported. Where neither source settles a
+// characters", so a criterion longer than that is unsupported. Where neither source settles a
 // pairing of criterion and cell value, the criterion is unsupported (the rule
 // does not apply), never a guess; the remaining pairings keep the previous
 // evaluator's results. Each pairing is commented below.
@@ -1316,12 +1323,13 @@ type Criterion = (v: EvalScalar) => boolean;
 // Library policy: text that Excel might read as a number in some locale
 // (separators, currency, percent, dates, times, exponents) is not compared
 // as either a number or a text without Excel evidence.
-const NUMBER_LIKE = /^[\s\d.,:/+\-%$¥€£()eE]*\d[\s\d.,:/+\-%$¥€£()eE]*$/u;
+const NUMBER_LIKE_CHARS = /^[\s\d.,:/+\-%$¥€£()eE]*$/u;
+const DIGIT = /\d/u;
 const MAX_CRITERIA_TEXT = 255;
 const ERROR_CODES = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA']);
 
 function isNumberLikeText(s: string): boolean {
-  return parseNumericText(s) !== null || NUMBER_LIKE.test(s);
+  return NUMBER_LIKE_CHARS.test(s) && DIGIT.test(s);
 }
 
 function compareNumbers(op: string, a: number, b: number): boolean {
@@ -1366,13 +1374,16 @@ function compilePattern(operand: string): WildcardPattern | string {
 
 const SURROGATE = /[\ud800-\udfff]/;
 
+/** `?` is one character; whether a character outside the BMP is one or two
+ * (Compatibility Version 2) is not settled here. Checked once per text. */
+function checkSingleWildcard(pattern: WildcardPattern, text: string): void {
+  if (pattern.single && SURROGATE.test(text)) throw new FormulaFailure('unsupported');
+}
+
 /** Whether `pattern` matches `text` (already folded) from `from` to the end,
  * or, with `prefix`, any text starting at `from` (SEARCH). Greedy matching
  * with backtracking to the last `*`; every step is debited from the budget. */
 function wildcardMatch(pattern: WildcardPattern, text: string, from: number, prefix: boolean, ctx: EvalCtx): boolean {
-  // `?` is one character; whether a character outside the BMP is one or two
-  // (Compatibility Version 2) is not settled here.
-  if (pattern.single && SURROGATE.test(text)) throw new FormulaFailure('unsupported');
   const { units, kinds } = pattern;
   const n = kinds.length;
   let p = 0;
@@ -1395,18 +1406,22 @@ function wildcardMatch(pattern: WildcardPattern, text: string, from: number, pre
 
 /** Equality of a text cell with a text operand (`=`, `<>` or no operator). */
 function textOperandMatch(pattern: WildcardPattern | string, text: string, ctx: EvalCtx): boolean {
-  if (text.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
   spend(ctx, text.length);
   const folded = foldText(text);
-  return typeof pattern === 'string' ? folded === pattern : wildcardMatch(pattern, folded, 0, false, ctx);
+  if (typeof pattern === 'string') return folded === pattern;
+  checkSingleWildcard(pattern, folded);
+  return wildcardMatch(pattern, folded, 0, false, ctx);
 }
 
 /** A number criterion with comparison `op`. */
-function numberCriterion(op: string, n: number): Criterion {
+function numberCriterion(op: string, n: number, ctx: EvalCtx): Criterion {
   return (v) => {
     if (typeof v === 'number') return compareNumbers(op, v, n);
     // Numeric text: whether Excel reads it as the number is not documented.
-    if (typeof v === 'string' && isNumberLikeText(v)) throw new FormulaFailure('unsupported');
+    if (typeof v === 'string') {
+      spend(ctx, v.length);
+      if (isNumberLikeText(v)) throw new FormulaFailure('unsupported');
+    }
     // A logical against an ordered number criterion is not documented.
     if (typeof v === 'boolean' && op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
     // Text, blank, logical and error cells are not that number: only `<>`
@@ -1457,7 +1472,7 @@ function emptyOperandCriterion(op: string): Criterion {
 function textOrderCriterion(op: string, operand: string, ctx: EvalCtx): Criterion {
   if (operand.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
   return (v) => {
-    if (typeof v !== 'string' || v.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
+    if (typeof v !== 'string') throw new FormulaFailure('unsupported');
     spend(ctx, v.length);
     const order = textOrder(v, operand);
     return compareNumbers(op, order, 0);
@@ -1477,9 +1492,9 @@ function compileCriterion(criteria: EvalValue, emptyAsZero: boolean, ctx: EvalCt
   if (raw instanceof FormulaErrorValue) throw new FormulaFailure('unsupported');
   if (raw === null) {
     if (!emptyAsZero) throw new FormulaFailure('unsupported');
-    return numberCriterion('=', 0);
+    return numberCriterion('=', 0, ctx);
   }
-  if (typeof raw === 'number') return numberCriterion('=', raw);
+  if (typeof raw === 'number') return numberCriterion('=', raw, ctx);
   if (typeof raw === 'boolean') {
     return (v) => {
       if (typeof v === 'boolean') return v === raw;
@@ -1498,8 +1513,8 @@ function compileCriterion(criteria: EvalValue, emptyAsZero: boolean, ctx: EvalCt
     return emptyOperandCriterion(op);
   }
   const n = parseNumericText(operand);
-  if (n !== null) return numberCriterion(op, n);
-  if (NUMBER_LIKE.test(operand)) throw new FormulaFailure('unsupported');
+  if (n !== null) return numberCriterion(op, n, ctx);
+  if (isNumberLikeText(operand)) throw new FormulaFailure('unsupported');
   return op === '=' || op === '<>' ? textEqualityCriterion(op, operand, ctx) : textOrderCriterion(op, operand, ctx);
 }
 
