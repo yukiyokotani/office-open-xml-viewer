@@ -411,6 +411,15 @@ fn shape_facts_without_a_projection_still_reject() {
     let mut truncated = formula.clone();
     truncated[TXO].1[16] = 12;
     assert!(text_error(&truncated).contains("truncated BIFF TxO formula"));
+    // A formula whose tokens do not fit in cbFmla, or that has none.
+    for (size, cce) in [(2u8, 1u8), (6, 1), (8, 0)] {
+        let mut short = formula.clone();
+        short[TXO].1[16] = size;
+        let mut bytes = vec![0; usize::from(size)];
+        bytes[0] = cce;
+        short[TXO].1.extend(bytes);
+        assert!(text_error(&short).contains("truncated BIFF TxO formula"));
+    }
     let mut odd = formula.clone();
     odd[TXO].1[16] = 11;
     odd[TXO].1.extend([0; 11]);
@@ -1221,4 +1230,37 @@ fn open_freeform_paths_are_projected_only_without_a_shape_fill() {
         .unwrap();
     assert!(info.fill.is_none());
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths[0].stroke));
+}
+
+#[test]
+fn drawing_group_defaults_that_name_a_blip_are_found() {
+    // MsoDrawingGroup: an OfficeArtDggContainer holding one OfficeArtFOPT.
+    let group = |properties: &[(u16, u32)]| {
+        let mut fopt = Vec::new();
+        for (opid, value) in properties {
+            fopt.extend(opid.to_le_bytes());
+            fopt.extend(value.to_le_bytes());
+        }
+        let mut child = ((properties.len() as u16) << 4 | 3).to_le_bytes().to_vec();
+        child.extend(0xf00bu16.to_le_bytes());
+        child.extend((fopt.len() as u32).to_le_bytes());
+        child.extend(fopt);
+        let mut root = 0x000fu16.to_le_bytes().to_vec();
+        root.extend(0xf000u16.to_le_bytes());
+        root.extend((child.len() as u32).to_le_bytes());
+        root.extend(child);
+        root
+    };
+    let names = |data: &[u8]| {
+        super::default_names_blip(&[Record {
+            kind: 0x00eb,
+            offset: 0,
+            data,
+        }])
+        .unwrap()
+    };
+    assert!(names(&group(&[(0x4104, 3)])));
+    assert!(!names(&group(&[(0x4104, 0), (0x0181, 0x0800_0041)])));
+    assert!(!names(&group(&[])));
+    assert!(!super::default_names_blip(&[]).unwrap());
 }

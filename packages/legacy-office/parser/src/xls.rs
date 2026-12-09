@@ -669,6 +669,7 @@ fn validate_direct_drawings(
 ) -> Result<BTreeMap<(usize, u16), usize>, String> {
     let projected: std::collections::BTreeSet<_> = tabs.iter().copied().collect();
     let mut comment_texts = BTreeMap::new();
+    let mut default_blip: Option<bool> = None;
     for anchor in drawing_anchors::strict(records)? {
         // A form control is not drawn, but the TxO of its caption is part
         // of the sheet's records and must be one.
@@ -701,7 +702,14 @@ fn validate_direct_drawings(
         {
             continue;
         }
-        admit_direct_object(&anchor)?;
+        // Read only when a picture names no BLIP of its own.
+        let blank = anchor.blank_picture || anchor.members.iter().any(|m| m.blank_picture);
+        let default_blip = match default_blip {
+            Some(names) => names,
+            None if blank => *default_blip.insert(shapes::default_names_blip(records)?),
+            None => false,
+        };
+        admit_direct_object(&anchor, default_blip)?;
         if anchor.object_type == 25 {
             if let Some(text) = anchor.shape.as_ref().and_then(|shape| shape.text) {
                 // Read whether or not a Note names the object.
@@ -713,7 +721,13 @@ fn validate_direct_drawings(
     Ok(comment_texts)
 }
 
-fn admit_direct_object(anchor: &drawing_anchors::DrawingAnchor) -> Result<(), String> {
+/// `default_blip`: the drawing group's defaults name a BLIP, which a picture
+/// without its own `pib` takes (MS-ODRAW 2.3: an absent property has the
+/// value of the defaults). Such a picture is not blank.
+fn admit_direct_object(
+    anchor: &drawing_anchors::DrawingAnchor,
+    default_blip: bool,
+) -> Result<(), String> {
     {
         match anchor.object_type {
             5 if anchor.chart.is_some() => {}
@@ -722,7 +736,7 @@ fn admit_direct_object(anchor: &drawing_anchors::DrawingAnchor) -> Result<(), St
             // A picture object whose shape names no BLIP (`pib`, MS-ODRAW
             // 2.3.23.5): Excel draws nothing for it. `pictures` keeps only
             // anchors with a picture, so it produces no output.
-            8 if anchor.blank_picture => {
+            8 if anchor.blank_picture && !default_blip => {
                 crate::rejection::skipped("BIFF picture object without a BLIP reference")
             }
             8 => return Err(unsupported("BIFF picture object without a BLIP reference")),
@@ -731,7 +745,7 @@ fn admit_direct_object(anchor: &drawing_anchors::DrawingAnchor) -> Result<(), St
                 for member in &anchor.members {
                     if shapes::form_control(member.object_type) {
                         crate::rejection::skipped("BIFF drawing object type is not projected");
-                    } else if member.object_type == 8 && member.blank_picture {
+                    } else if member.object_type == 8 && member.blank_picture && !default_blip {
                         crate::rejection::skipped("BIFF picture object without a BLIP reference");
                     } else if !shapes::shape_object(member.object_type)
                         && !(member.object_type == 8 && member.picture.is_some())
@@ -800,17 +814,17 @@ mod direct_drawing_tests {
         };
         use crate::rejection::{take_best_effort, BestEffort};
         take_best_effort();
-        assert!(super::admit_direct_object(&anchor(5, Some((1, 2)), None)).is_ok());
-        assert!(super::admit_direct_object(&anchor(8, None, picture())).is_ok());
+        assert!(super::admit_direct_object(&anchor(5, Some((1, 2)), None), false).is_ok());
+        assert!(super::admit_direct_object(&anchor(8, None, picture()), false).is_ok());
         // A comment object is its cell's note, not a drawing; lines, ovals,
         // arcs and OfficeArt shapes are shapes.
         for kind in [25, 1, 2, 3, 4, 6, 9, 30] {
-            assert!(super::admit_direct_object(&anchor(kind, None, None)).is_ok());
+            assert!(super::admit_direct_object(&anchor(kind, None, None), false).is_ok());
         }
         assert!(take_best_effort().is_empty());
         // A form control is not drawn.
         for kind in [7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
-            assert!(super::admit_direct_object(&anchor(kind, None, None)).is_ok());
+            assert!(super::admit_direct_object(&anchor(kind, None, None), false).is_ok());
             assert_eq!(
                 take_best_effort(),
                 [(
@@ -823,7 +837,11 @@ mod direct_drawing_tests {
         // any other picture without a reference still rejects.
         let mut blank = anchor(8, None, None);
         blank.blank_picture = true;
-        assert!(super::admit_direct_object(&blank).is_ok());
+        // Defaults that name a BLIP give it a picture: not blank.
+        assert!(super::admit_direct_object(&blank, true)
+            .unwrap_err()
+            .contains("without a BLIP reference"));
+        assert!(super::admit_direct_object(&blank, false).is_ok());
         assert_eq!(
             take_best_effort(),
             [(
@@ -836,7 +854,7 @@ mod direct_drawing_tests {
             (8, None, "without a BLIP reference"),
             (10, None, "type 10 is not projected"),
         ] {
-            let error = super::admit_direct_object(&anchor(kind, chart, None)).unwrap_err();
+            let error = super::admit_direct_object(&anchor(kind, chart, None), false).unwrap_err();
             assert!(error.contains(expected), "{expected}: {error}");
         }
         // Group members: shapes and pictures are drawn, a form control is
@@ -855,7 +873,7 @@ mod direct_drawing_tests {
         };
         let mut group = anchor(0, None, None);
         group.members = vec![member(3, None), member(8, picture()), member(11, None)];
-        assert!(super::admit_direct_object(&group).is_ok());
+        assert!(super::admit_direct_object(&group, false).is_ok());
         assert_eq!(
             take_best_effort(),
             [(
@@ -864,11 +882,14 @@ mod direct_drawing_tests {
             )]
         );
         group.members = vec![member(8, None)];
-        assert!(super::admit_direct_object(&group)
+        assert!(super::admit_direct_object(&group, false)
             .unwrap_err()
             .contains("grouped BIFF drawing object type 8"));
         group.members[0].blank_picture = true;
-        assert!(super::admit_direct_object(&group).is_ok());
+        assert!(super::admit_direct_object(&group, true)
+            .unwrap_err()
+            .contains("grouped BIFF drawing object type 8"));
+        assert!(super::admit_direct_object(&group, false).is_ok());
         assert_eq!(
             take_best_effort(),
             [(
@@ -877,7 +898,7 @@ mod direct_drawing_tests {
             )]
         );
         group.members = vec![member(5, None)];
-        assert!(super::admit_direct_object(&group)
+        assert!(super::admit_direct_object(&group, false)
             .unwrap_err()
             .contains("grouped BIFF drawing object type 5"));
     }

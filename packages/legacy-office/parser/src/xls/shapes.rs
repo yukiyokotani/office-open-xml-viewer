@@ -555,6 +555,30 @@ impl Table {
 /// The drawing group's drawingPrimaryOptions (MS-ODRAW 2.2.12): the default
 /// properties of every shape in the workbook (MsoDrawingGroup, MS-XLS 2.4.170).
 fn drawing_defaults(records: &[Record<'_>]) -> Result<Table, String> {
+    let mut table = Table::default();
+    visit_defaults(records, |p| table.add(p.opid, p.value))?;
+    Ok(table)
+}
+
+/// Whether the drawing group's default properties (MS-ODRAW 2.2.12
+/// OfficeArtDggContainer, drawingPrimaryOptions) name a BLIP (`pib`,
+/// 2.3.23.5) that a picture shape without its own `pib` would take.
+pub(super) fn default_names_blip(records: &[Record<'_>]) -> Result<bool, String> {
+    let mut names = false;
+    visit_defaults(records, |p| {
+        if p.opid & 0x3fff == 0x104 && (p.complex.is_some() || p.value != 0) {
+            names = true;
+        }
+        Ok(())
+    })?;
+    Ok(names)
+}
+
+/// Visit every property of the drawing group's default property tables.
+fn visit_defaults(
+    records: &[Record<'_>],
+    mut visit: impl FnMut(crate::officeart::properties::Property<'_>) -> Result<(), String>,
+) -> Result<(), String> {
     let mut bytes = Vec::new();
     let mut active = false;
     for record in records.iter().take_while(|r| r.kind != super::EOF) {
@@ -568,9 +592,8 @@ fn drawing_defaults(records: &[Record<'_>]) -> Result<Table, String> {
             active = false;
         }
     }
-    let mut table = Table::default();
     if bytes.is_empty() {
-        return Ok(table);
+        return Ok(());
     }
     let mut work = 1_000_000usize;
     let (root, end) = record_with_end(&bytes, 0, &mut work, "XLS drawing group")?;
@@ -581,11 +604,11 @@ fn drawing_defaults(records: &[Record<'_>]) -> Result<Table, String> {
     while at < end {
         let (record, next) = record_with_end(&bytes[..end], at, &mut work, "XLS drawing group")?;
         if record.kind == 0xf00b {
-            crate::officeart::properties::visit(record, &mut work, |p| table.add(p.opid, p.value))?;
+            crate::officeart::properties::visit(record, &mut work, &mut visit)?;
         }
         at = next;
     }
-    Ok(table)
+    Ok(())
 }
 
 fn group_hidden(defaults: &Table, source: &ShapeSource) -> Result<bool, String> {
@@ -1294,11 +1317,19 @@ fn text(
     let run_bytes = usize::from(u16_at(txo, 12)?);
     // fmla (ObjFmla, 2.5.187) links the text to a cell. Excel also stores
     // the text it last showed for that cell in the Continue records read
-    // below, and draws it: the link is not re-evaluated. Its declared bytes
-    // (cbFmla, even, after the field itself) must be in the record.
+    // below, and draws it: the link is not re-evaluated. Its framing is
+    // still checked: cbFmla is even and its bytes are in the record, and
+    // they hold an ObjectParsedFormula (2.5.198.22) whose cce (> 0) token
+    // bytes follow its four unused bytes.
     let formula = usize::from(u16_at(txo, 16)?);
     if formula != 0 {
-        if formula % 2 != 0 || txo.len() < 18 + formula {
+        let tokens = txo
+            .get(18..20)
+            .map(|cce| usize::from(u16::from_le_bytes([cce[0], cce[1]]) & 0x7fff));
+        if formula % 2 != 0
+            || txo.len() < 18 + formula
+            || tokens.is_none_or(|cce| cce == 0 || 6 + cce > formula)
+        {
             return Err(unsupported("truncated BIFF TxO formula"));
         }
         crate::rejection::skipped("XLS shape text linked to a formula is not projected");

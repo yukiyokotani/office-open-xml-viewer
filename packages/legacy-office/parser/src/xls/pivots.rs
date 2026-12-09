@@ -719,9 +719,9 @@ mod tests {
 
     #[test]
     fn page_field_and_column_subheading_elements_are_carried() {
-        // The style client does not depend on the view's page or column
-        // fields: every element of the applied style is carried, as the XLSX
-        // parser carries it, whether or not the renderer places its area.
+        // Every element of the applied style is carried, as the XLSX parser
+        // carries it, also when the view has the page field and column
+        // header areas these elements format.
         let mut dxf = frt(0x088d);
         dxf.extend([0, 0, 0, 0, 1, 0]);
         dxf.extend(5u16.to_le_bytes());
@@ -762,15 +762,25 @@ mod tests {
                 data: &subheading,
             },
         ];
+        // A view with one column field and one page field (SXPI: field 2,
+        // all items), with column headers shown (fColumnHeaders, 0x0020).
+        let mut page = Vec::new();
+        for value in [2u16, 0x7ffd, 0] {
+            page.extend(value.to_le_bytes());
+        }
         crate::rejection::take_best_effort();
         let tables = project_with(
             &[
-                (0x00b0, sx_view([0, 0, 0, 0, 0, 0], 0)),
+                (0x00b0, sx_view([0, 1, 1, 0, 0, 0], 0)),
+                (0x00b4, 1u16.to_le_bytes().to_vec()),
+                (0x00b6, page),
                 (0x0864, style_client(0x0036, "S")),
             ],
             &globals,
         )
         .unwrap();
+        assert_eq!(tables[0].column_fields, vec![1]);
+        assert_eq!(tables[0].page_fields.len(), 1);
         let elements = &tables[0].style.as_ref().unwrap().elements;
         let kinds: Vec<_> = elements
             .iter()
